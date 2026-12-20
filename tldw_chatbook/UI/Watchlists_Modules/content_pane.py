@@ -345,10 +345,9 @@ class ContentPane(RecomposeCaptureGuard, Vertical):
                 classes="watchlists-empty-placeholder",
             )
             yield Static(
-                "Daily briefing\n\n"
-                "1. Name a Watchlist to group your feeds.\n"
-                "2. Check for new items and review what goes to your model.\n"
-                "3. Generate one saved summary. Set a schedule separately in Briefings (6).",
+                "Name a Watchlist and add a feed.\n"
+                "Check now collects stories without calling a model.\n"
+                "Review the titles and model before using paid quota.",
                 id="watchlists-intro",
                 classes="h-auto",
             )

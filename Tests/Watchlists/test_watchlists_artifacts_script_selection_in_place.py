@@ -95,6 +95,8 @@ async def _select_briefing_and_settle(pane, pilot, host, briefing_id) -> None:
     `scripts` arrives)."""
     pane.select_briefing_by_id(str(briefing_id))
     await _settle(pilot, host)
+    pane.query_one("#artifacts-optional-audio").collapsed = False
+    await pilot.pause()
 
 
 @pytest.mark.asyncio
@@ -175,7 +177,9 @@ async def test_selecting_a_script_preserves_the_tables_scroll_position():
     watchlist_id = _seed_watchlist(app)
     briefing_id = _seed_briefing_with_scripts(app, watchlist_id, count=40)
 
-    async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
+    # The production sheet bounds the table inside the audio disclosure.
+    # Without it the Collapsible auto-sizes to all 40 rows.
+    async with _open_artifacts(app, watchlist_id, visual=True) as (screen, pilot, host):
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         await _select_briefing_and_settle(pane, pilot, host, briefing_id)
 

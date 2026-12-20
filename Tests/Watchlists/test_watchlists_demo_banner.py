@@ -11,6 +11,7 @@ import tomllib
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from textual.widgets import Button
@@ -21,6 +22,7 @@ from Tests.UI.test_destination_visual_parity_correction import (
     _visual_destination_harness,
 )
 from Tests.UI.test_library_reports_demo_consent import _counts, _ZERO, _painted_flat
+from Tests.Watchlists.waits import until
 from tldw_chatbook.Subscriptions import briefing_service
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 from tldw_chatbook.UI.Screens.watchlists_collections_screen import (
@@ -44,17 +46,39 @@ def _seed_schedule(app) -> None:
 
 
 @asynccontextmanager
-async def _open(app, *, size=(180, 50)):
+async def _open(app, *, size=(180, 50), scheduled=False):
+    if not scheduled:
+        # Exercise consent independently of the Read snapshot's timeout.
+        # The real schedule lookup, consent target and DB assertions stay live.
+        app.watchlist_scope_service.list_watch_items = AsyncMock(return_value=[])
     host = _visual_destination_harness(app, "watchlists_collections")
     async with host.run_test(size=size) as pilot:
-        await pilot.pause(0.2)
-        screen = host.screen_stack[-1]
-        assert isinstance(screen, WatchlistsCollectionsScreen)
-        # Give the banner-resolution worker its turn(s).
-        for _ in range(50):
-            await pilot.pause(0.05)
-            if screen.query("#watchlists-daily-report-banner"):
-                break
+        await until(
+            pilot,
+            lambda: isinstance(host.screen, WatchlistsCollectionsScreen),
+            "Watchlists mount",
+        )
+        screen = host.screen
+        if scheduled:
+            await until(
+                pilot,
+                lambda: (
+                    not any(
+                        worker.group == "wl-daily-report-banner"
+                        for worker in host.workers
+                    )
+                ),
+                "schedule lookup",
+            )
+        else:
+            await until(
+                pilot,
+                lambda: (
+                    screen.query_one_optional("#watchlists-daily-report-demo")
+                    in screen._compositor.visible_widgets
+                ),
+                "example invitation",
+            )
         yield screen, pilot
 
 
@@ -92,9 +116,7 @@ async def test_banner_resolution_after_the_screen_detached_mounts_nothing(monkey
 async def test_banner_absent_when_a_schedule_exists():
     app = _build_test_app(configured_default="watchlists_collections")
     _seed_schedule(app)
-    async with _open(app) as (screen, pilot):
-        for _ in range(20):
-            await pilot.pause(0.05)
+    async with _open(app, scheduled=True) as (screen, pilot):
         assert not screen.query("#watchlists-daily-report-banner")
 
 
@@ -104,8 +126,11 @@ async def test_dismiss_persists_and_removes_banner(request: pytest.FixtureReques
     app = _build_test_app(configured_default="watchlists_collections")
     async with _open(app) as (screen, pilot):
         screen.query_one("#watchlists-daily-report-banner-dismiss").press()
-        for _ in range(20):
-            await pilot.pause(0.05)
+        await until(
+            pilot,
+            lambda: not screen.query("#watchlists-daily-report-banner"),
+            "banner dismissal",
+        )
         assert not screen.query("#watchlists-daily-report-banner")
         config_path = os.environ["TLDW_CONFIG_PATH"]
         data = tomllib.loads(await asyncio.to_thread(Path(config_path).read_text))
@@ -124,14 +149,11 @@ async def test_dismiss_after_worker_removed_banner_does_not_raise(
     async with _open(app) as (screen, pilot):
         dismiss = screen.query_one("#watchlists-daily-report-banner-dismiss")
         # The demo worker's own teardown path removes the banner first.
-        screen.query("#watchlists-daily-report-banner").first().remove()
-        for _ in range(5):
-            await pilot.pause(0.05)
+        await screen.query("#watchlists-daily-report-banner").first().remove()
         assert not screen.query("#watchlists-daily-report-banner")
         # The late-arriving press dispatches against a banner-less screen.
         screen.post_message(Button.Pressed(dismiss))
-        for _ in range(20):
-            await pilot.pause(0.05)
+        await pilot.pause()
         assert not screen.query("#watchlists-daily-report-banner")
         config_path = os.environ["TLDW_CONFIG_PATH"]
         data = tomllib.loads(await asyncio.to_thread(Path(config_path).read_text))
@@ -142,6 +164,7 @@ class _Demo:
     def __init__(self, result="complete"):
         self.started = 0
         self.result = result
+        self.fail_start = asyncio.Event()
 
     def run_demo_detached(self, *, consent):
         self.started += 1
@@ -149,7 +172,13 @@ class _Demo:
             return None
         if self.result == "raise":
             raise RuntimeError("private detail")
-        return asyncio.create_task(asyncio.sleep(0, result={"status": self.result}))
+
+        async def finish():
+            if self.result == "error":
+                await self.fail_start.wait()
+            return {"status": self.result, "reasons": ["private detail"]}
+
+        return asyncio.create_task(finish())
 
 
 @pytest.fixture
@@ -178,21 +207,21 @@ async def _open_consent(screen, pilot, *, keyboard=False):
         await pilot.press("enter")
     else:
         assert await pilot.click(button)
-    for _ in range(40):
-        await pilot.pause(0.03)
-        if (
+    await until(
+        pilot,
+        lambda: (
             isinstance(screen.app.screen, ConfirmationDialog)
             and screen.app.screen.focused
-        ):
-            await pilot.pause()
-            break
+        ),
+        "focused consent dialog",
+    )
     modal = screen.app.screen
     assert isinstance(modal, ConfirmationDialog)
     assert modal.focused is modal.query_one("#cancel-button")
     return modal
 
 
-@pytest.mark.parametrize("size", [(100, 30), (160, 42), (235, 52)])
+@pytest.mark.parametrize("size", [(80, 24), (100, 30), (160, 42), (235, 52)])
 @pytest.mark.asyncio
 async def test_banner_painted_and_cancel_has_no_side_effects(
     configured, monkeypatch, size
@@ -209,8 +238,16 @@ async def test_banner_painted_and_cancel_has_no_side_effects(
         record,
     )
     async with _open(app, size=size) as (screen, pilot):
+        banner = screen.query_one("#watchlists-daily-report-banner")
+        assert "Daily model calls may cost money" in _painted_flat(
+            screen, banner.region
+        )
+        assert (
+            banner.query_one("#watchlists-daily-report-demo", Button).variant
+            == "default"
+        )
         for suffix, label in (
-            ("demo", "Use example feeds"),
+            ("demo", "Use live example feeds"),
             ("banner-dismiss", "Dismiss"),
         ):
             control = screen.query_one("#watchlists-daily-report-" + suffix)
@@ -239,7 +276,7 @@ async def test_banner_painted_and_cancel_has_no_side_effects(
                 await pilot.press("escape")
             else:
                 assert await pilot.click("#cancel-button")
-            await pilot.pause()
+            await until(pilot, lambda: not banner._reviewing, "cancelled review")
             assert screen.app.screen is screen
             assert screen.focused.id == "watchlists-daily-report-demo"
             assert _counts(app) == _ZERO
@@ -256,10 +293,21 @@ async def test_demo_start_and_recovery(configured, result):
     runner = app.daily_report_demo_service
     runner.result = result
     async with _open(app) as (screen, pilot):
+        banner = screen.query_one("#watchlists-daily-report-banner")
+        button = banner.query_one("#watchlists-daily-report-demo", Button)
         await _open_consent(screen, pilot, keyboard=True)
         assert runner.started == 0
         await pilot.press("tab", "enter")
-        await pilot.pause(0.2)
+        if result == "error":
+            try:
+                await until(
+                    pilot, lambda: runner.started and button.disabled, "admission"
+                )
+                assert runner.started == 1
+                assert "Setting up" in _painted_flat(screen, banner.region)
+            finally:
+                runner.fail_start.set()
+        await until(pilot, lambda: not banner._reviewing, "demo completion")
         assert runner.started == 1
         assert screen.app.screen is screen
         if result == "complete":
@@ -269,16 +317,37 @@ async def test_demo_start_and_recovery(configured, result):
             message = _painted_flat(screen, banner.region)
             assert ("already running" if result == "busy" else "try again") in message
             assert "private detail" not in message
+            assert not button.disabled
+            assert screen.focused is button
+            if result == "error":
+                # Retry requires another explicit confirmation.
+                await pilot.press("enter")
+                await until(
+                    pilot,
+                    lambda: isinstance(screen.app.screen, ConfirmationDialog),
+                    "retry review",
+                )
+                await pilot.press("escape")
+                await until(pilot, lambda: not banner._reviewing, "cancelled retry")
+                assert runner.started == 1
+                assert _counts(app) == _ZERO
 
 
 @pytest.mark.asyncio
 async def test_changed_schedule_cannot_redirect_banner_consent(configured):
     app = configured
     async with _open(app) as (screen, pilot):
+        banner = screen.query_one("#watchlists-daily-report-banner")
         await _open_consent(screen, pilot)
+        assert _counts(app) == _ZERO
         _seed_schedule(app)
-        await pilot.click("#confirm-button")
-        await pilot.pause(0.2)
+        before = _counts(app)
+        schedules = app.subscriptions_db.list_briefing_schedules()
+        assert await pilot.click("#confirm-button")
+        await until(pilot, lambda: not banner._reviewing, "stale consent check")
+        assert screen.app.screen is screen
+        assert _counts(app) == before
+        assert app.subscriptions_db.list_briefing_schedules() == schedules
         assert app.daily_report_demo_service.started == 0
         assert not screen.query("#watchlists-daily-report-banner")
 
@@ -295,8 +364,13 @@ async def test_demo_missing_provider_explains_repair(configured, monkeypatch):
     )
     async with _open(app) as (screen, pilot):
         screen.query_one("#watchlists-daily-report-demo").press()
-        await pilot.pause(0.2)
-        assert "Settings" in _painted_flat(screen, screen.region)
+        banner = screen.query_one("#watchlists-daily-report-banner")
+        await until(
+            pilot,
+            lambda: "Settings" in _painted_flat(screen, banner.region),
+            "provider repair",
+        )
+        assert "Settings" in _painted_flat(screen, banner.region)
         assert app.daily_report_demo_service.started == 0
         assert _counts(app) == _ZERO
 
@@ -325,14 +399,25 @@ async def test_real_app_cancel_never_reaches_seeding_or_network(monkeypatch):
         "resolve_persisted_briefing_defaults",
         lambda: ("local_llm", "local-model"),
     )
+    from Tests.Watchlists.test_first_briefing_setup import _wait_for_read_start
+
+    app._cli_no_splash = True
     async with app.run_test(size=(160, 42)) as pilot:
-        await pilot.pause(0.4)
+        await until(pilot, lambda: app._ui_ready, "shell startup")
         if not isinstance(app.screen, WatchlistsCollectionsScreen):
             await pilot.press("ctrl+5")
-        for _ in range(80):
-            await pilot.pause(0.05)
-            if app.screen.query("#watchlists-daily-report-demo"):
-                break
+        await until(
+            pilot, lambda: isinstance(app.screen, WatchlistsCollectionsScreen), "Read"
+        )
+        await _wait_for_read_start(pilot, app.screen)
+        await until(
+            pilot,
+            lambda: (
+                app.screen.query_one_optional("#watchlists-daily-report-demo")
+                in app.screen._compositor.visible_widgets
+            ),
+            "shell invitation",
+        )
         screen = app.screen
         assert isinstance(screen, WatchlistsCollectionsScreen)
         assert _counts(app) == _ZERO

@@ -1,0 +1,43 @@
+160×42 · focus #briefing-schedule-kind
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+Local Watchl│                                               Morning Brief · Schedule a text briefing                                               │
+╭───────────│ Briefing schedule                                                                                                                    │──────╮│
+│Watchlists │ Daily at a local time                                                                                                                │      ││
+│ New  Renam│ Local time (HH:MM)                                                                                                                   │      ││
+│ Add existi│ 08:00                                                                                                                                │      ││
+│Counts: unr│ Time zone · open and type to search · stays fixed when you travel                                                                    │      ││
+│ ▸  All sou│ America/Los_Angeles                                                                                                                  │      ││
+│ ▸  Unassig│ Then, assuming it runs · 2026-12-21 08:00 America/Los_Angeles                                                                        │      ││
+│ ▸  All Unr│ Your chosen zone stays fixed when you travel. Reopen later that day to catch up once. Older days are skipped. Use the first repeated │      ││
+│ Today  1  │ minute or the next valid minute that day. Failed or quiet attempts use the slot. Manual attempts leave this time fixed.              │      ││
+│ ★ Starred │ Morning Brief · Saved · Off · Scheduler running                                                                                      │      ││
+│ ▸  Morning│ Feed checks · off in Settings · Last successful check 2026-12-19 18:01 PST · Check manually in Sources → select feed → Check now     │      ││
+│  Open late│ Last checked 2026-12-19 18:01 PST · Last attempt: 2026-12-19 18:01 PST. Last text written: 2026-12-19 18:01 PST.                     │      ││
+│           │ 1 of 1 feeds checked · 0 eligible items · Queued first                                                                               │      ││
+│           │ llama_cpp · guide-model — Configured. Last briefing used this pair. This model receives titles, links, excerpts and changes. Paid    │      ││
+│           │ API quota may apply.                                                                                                                 │      ││
+│           │ Text in Watchlists → Morning Brief → Briefings and Library → Reports.                                                                │      ││<---
+│           │                                                                                                                                      │      ││
+│           │ Morning Brief · Daily · Next attempt · 2026-12-20 08:00 America/Los_Angeles                                                          │      ││
+│           │ Only while Chatbook is open. Sending feed content can use paid API quota.                                                            │      ││
+│           │ Model · llama_cpp/guide-model                                                                                                        │      ││
+│           │ No new items. Quiet attempts write no text. Wait for new arrivals.                                                                   │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                  Back           Schedule anyway                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯      ││
+│                          ││    │ ▶ Briefing details                                                                                                     ││
+│                          ││    │ ╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮    ││
+│                          ││    │ │  ▶ Audio options                                                                                                │▆▆  ││
+│                          ││    │ │                                                                                                                 │    ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit

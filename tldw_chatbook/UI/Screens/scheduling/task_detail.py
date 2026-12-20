@@ -1424,6 +1424,7 @@ class TaskDetail(Vertical):
         task: ReminderTask | None,
         *,
         queue_empty: bool = False,
+        saved_briefings: bool = False,
         run_history=None,
         incidents=None,
         known_timezones: Sequence[str] = (),
@@ -1440,6 +1441,7 @@ class TaskDetail(Vertical):
             queue_empty: True when the queue has no rows at all, which
                 picks the "schedule your first task" empty copy over the
                 "select a task" one. Read only when ``task`` is ``None``.
+            saved_briefings: Offer management first when the general queue is empty.
             run_history: Pre-fetched run rows for the History group,
                 already read off the event loop by the caller (this
                 method performs no I/O of its own). ``None``/empty
@@ -1480,6 +1482,11 @@ class TaskDetail(Vertical):
                 if queue_empty
                 else "Select a task from the queue, or press n to schedule one."
             )
+            if queue_empty and saved_briefings:
+                empty_copy = (
+                    "No tasks in this queue. Choose Manage briefings above "
+                    "to read, edit or stop a saved briefing."
+                )
             empty_state.update(empty_copy)
             empty_state.display = True
             metadata.display = False

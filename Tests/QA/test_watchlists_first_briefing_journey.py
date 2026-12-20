@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 from contextlib import asynccontextmanager
 import os
 import subprocess
@@ -68,9 +69,17 @@ ZONE = "America/Los_Angeles"
 FEED = "https://example.org/news.xml"
 
 
+CASES = [
+    f"{clock}-{first}-{method}"
+    for clock in ("daily", "interval")
+    for first in ("manual", "schedule")
+    for method in ("keys", "click")
+]
+
+
 @pytest.mark.integration
 @pytest.mark.timeout(460)
-@pytest.mark.parametrize("mode", ["daily", "interval"])
+@pytest.mark.parametrize("mode", [*CASES, "poll"])
 def test_first_briefing_journey(mode, tmp_path):
     """Keep the guide driver's process-global isolation out of the pytest process."""
     result = subprocess.run(
@@ -88,7 +97,11 @@ def test_first_briefing_journey(mode, tmp_path):
         check=False,
     )
     assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-12000:]
-    assert "second edition" in (tmp_path / f"{mode}-return.txt").read_text()
+    if mode == "poll":
+        assert "City update 2" in (tmp_path / "poll.txt").read_text()
+    else:
+        assert "second edition" in (tmp_path / f"{mode}-return.txt").read_text()
+        assert (tmp_path / f"{mode}-proof.json").is_file()
 
 
 def _configure():
@@ -126,10 +139,35 @@ def _capture(app, path):
 
 async def _journey(mode, output):
     import httpx
-    from textual.events import Paste
+    from textual.events import MouseScrollDown, MouseScrollUp, Paste
+    from Tests.UI.schedules_test_helpers import painted_glyphs_at
     from tldw_chatbook.Subscriptions import briefing_service, monitoring_engine
 
-    daily = mode == "daily"
+    from tldw_chatbook.Scheduling.services.briefing_projection import (
+        next_briefing_eligibility,
+    )
+
+    daily = mode.startswith("daily")
+    schedule_first = "-schedule-" in mode
+    pointer = mode.endswith("-click") or mode == "interval"
+    steps = []
+    notices = []
+
+    def observe_completion():
+        # Observe the real dispatch without replacing the notification path.
+        dispatch_service = app._briefing_job_handler.dispatch_service
+        dispatch = dispatch_service.dispatch
+
+        def record(**kwargs):
+            result = dispatch(**kwargs)
+            if kwargs.get("category") == "briefing":
+                notices.append(
+                    {k: kwargs[k] for k in ("title", "message", "source_entity_id")}
+                )
+            return result
+
+        dispatch_service.dispatch = record
+
     calls = []
     fetched = []
 
@@ -168,35 +206,92 @@ async def _journey(mode, output):
             ) from exc
         return app.screen.query_one(selector)
 
-    async def paste(value):
+    async def paste(field_id, value):
+        if pointer:
+            await click("#" + field_id)
+        await wait_until(
+            pilot, lambda: getattr(app.focused, "id", None) == field_id, field_id
+        )
         field = app.focused
         field.post_message(Paste(value))
-        await pilot.pause()
+        await wait_until(pilot, lambda: field.value == value, f"paste in {field_id}")
         assert field.value == value
 
     async def focus(selector):
         target = await find(selector)
-        for _ in range(80):
+        for count in range(80):
             if app.focused is target:
+                await pilot.wait_for_scheduled_animations()
+                steps.append({"target": selector, "tabs": count})
                 return target
             await pilot.press("tab")
-            target = app.screen.query_one(selector)
+            target = await find(selector)
         raise AssertionError(f"Cannot reach {selector} from {app.focused}")
+
+    async def click(selector):
+        # Use actual mouse events, including wheel input if a control is clipped.
+        await pilot.wait_for_scheduled_animations()
+        for _ in range(24):
+            target = await find(selector)
+            x, y = target.content_region.offset
+            x += 2
+            if 0 <= y < app.size.height and 0 <= x < app.size.width:
+                hit, _ = app.screen.get_widget_at(x, y)
+                if hit is target or target in hit.ancestors:
+                    steps.append({"target": selector, "click": [x, y]})
+                    await pilot.click(offset=(x, y))
+                    return
+            pane = await find("#watchlists-artifacts-pane")
+            middle = pane.content_region.y + pane.content_region.height // 2
+            wheel = MouseScrollUp if y < middle else MouseScrollDown
+            await pilot._post_mouse_events(
+                [wheel], offset=(pane.content_region.x + 2, middle)
+            )
+            await pilot.wait_for_scheduled_animations()
+        raise AssertionError(f"Cannot click {selector}\n{_frame_text(app)}")
 
     async def activate(selector):
         print("activate", selector, file=sys.__stderr__, flush=True)
-        if daily:
+        if pointer:
+            await click(selector)
+        else:
             await focus(selector)
             await pilot.press("enter")
+
+    async def tick(instant):
+        scheduler = app.scheduler_loop
+        scheduler.clock = lambda: instant
+        app._briefing_job_handler._clock = scheduler.clock
+        assert await scheduler.wait_for_reload(scheduler.request_reload(), timeout=15)
+        await wait_until(
+            pilot,
+            lambda: (
+                scheduler._last_success_at == instant
+                and not app._briefing_job_handler._pending_generations
+            ),
+            "completed scheduler tick",
+        )
+
+    async def read_edition(number):
+        await find("#artifacts-citations-table")
+        if not pointer:
+            await focus("#artifacts-reader")
         else:
-            widget = await find(selector)
-            widget.scroll_visible(animate=False)
-            await pilot.pause()
-            assert await pilot.click(selector, offset=(2, 0)), selector
+            await click("#artifacts-reader")
+        await pilot.pause()
+        stage = "first" if number == 1 else "return"
+        text = _capture(app, output / f"{mode}-{stage}.txt")
+        assert ("first edition" if number == 1 else "second edition") in text, text
+        if not pointer:
+            await pilot.press("tab")
+            assert app.focused.id == "artifacts-citations-table"
+        assert f"City update {number}" in _frame_text(app)
+        assert app.screen.tree_scope.watchlist_id == wid
 
     async with boot_real_app((160, 42), _configure) as (app, pilot):
         await wait_until(pilot, lambda: app._ui_ready, "app")
         db = app.subscriptions_db
+        observe_completion()
         assert not app.watchlist_bundle_service.list_watchlists()
         await pilot.press("ctrl+5")
         await wait_until(
@@ -208,17 +303,16 @@ async def _journey(mode, output):
             await activate("#wc-retry-local-snapshot")
         await activate("#wc-setup-briefing")
         await find("#watchlist-name-input")
-        await paste("Morning Brief")
-        await pilot.press("enter")
+        await paste("watchlist-name-input", "Morning Brief")
+        if pointer:
+            await click("#watchlist-name-submit")
+        else:
+            await pilot.press("enter")
         await activate("#artifacts-input-add")
-        await wait_until(
-            pilot,
-            lambda: getattr(app.focused, "id", None) == "sources-create-name",
-            "source name",
-        )
-        await paste("City desk")
-        await pilot.press("tab")
-        await paste(FEED)
+        await paste("sources-create-name", "City desk")
+        if not pointer:
+            await pilot.press("tab")
+        await paste("sources-create-url", FEED)
         await activate("#sources-create-submit")
         await activate("#artifacts-input-check")
         await wait_until(
@@ -234,41 +328,77 @@ async def _journey(mode, output):
         wid = app.watchlist_bundle_service.list_watchlists()[0]["id"]
         sources = app.watchlist_bundle_service.list_sources(wid)
         assert len(sources) == 1
-        await activate("#artifacts-generate-button")
-        await find("#briefing-open-latest")
-        assert len(calls) == 1 and not db.list_briefing_schedules()
-        await activate("#briefing-open-latest")
-        await find("#artifacts-citations-table")
-        await focus("#artifacts-reader")
-        text = _capture(app, output / f"{mode}-first.txt")
-        assert "first edition" in text
-        await pilot.press("tab")
-        assert app.focused.id == "artifacts-citations-table"
-        assert "City update 1" in _frame_text(app)
+        if mode == "poll":
+            # Let the production watchlist handler, not the manual coordinator,
+            # fetch the next issue when the feed's own check becomes due.
+            (feed_job,) = app.scheduler_loop.queue.watchlist_projection.list_jobs()
+            assert feed_job.id == f"watchlist:{sources[0]}"
+            await tick(feed_job.next_run_at)
+            assert len(fetched) == 2 and not calls and not db.list_briefings(wid)
+            await activate("#artifacts-refresh-button")
+            await wait_until(
+                pilot, lambda: "City update 2" in _frame_text(app), "automatic check"
+            )
+            _capture(app, output / "poll.txt")
+            return
+
+        if not schedule_first:
+            await activate("#artifacts-generate-button")
+            await find("#briefing-open-latest")
+            assert len(calls) == 1 and not db.list_briefing_schedules()
+            await wait_until(
+                pilot, lambda: app.screen.query(f"#wl-tree-latest-{wid}"), "rail latest"
+            )
+            await activate("#briefing-open-latest")
+            await read_edition(1)
         await activate("#artifacts-edit-schedule")
-        kind = await focus("#briefing-schedule-kind")
+        await find("#briefing-schedule-save")
+        kind = (
+            await find("#briefing-schedule-kind")
+            if pointer
+            else await focus("#briefing-schedule-kind")
+        )
         assert kind.value == "off"
-        if daily:
-            await pilot.press("enter", "down", "enter")
+        if not pointer:
+            await pilot.press(
+                "enter", *(["down"] if daily else ["down", "down"]), "enter"
+            )
         else:
-            # The SelectCurrent child receives the click, so witness the opened menu.
             await pilot.click("#briefing-schedule-kind", offset=(2, 0))
             assert kind.expanded
             overlay = await find("#briefing-schedule-kind SelectOverlay")
-            y = overlay.content_region.y - overlay.region.y + 2
+            y = overlay.content_region.y - overlay.region.y + (1 if daily else 2)
             await pilot.click(overlay, offset=(3, y))
-            assert kind.value == "interval"
+        assert kind.value == ("daily_local" if daily else "interval")
         if daily:
-            zone = await focus("#briefing-schedule-zone")
+            zone = (
+                await find("#briefing-schedule-zone")
+                if pointer
+                else await focus("#briefing-schedule-zone")
+            )
             if zone.value != ZONE:
-                await pilot.press("enter", *"los_angeles", "enter")
+                if pointer:
+                    await pilot.click(zone, offset=(2, 0))
+                else:
+                    await pilot.press("enter")
+                await pilot.press(*"los_angeles", "enter")
             assert zone.value == ZONE
         else:
             assert (await find("#briefing-schedule-interval")).value == 86400
-        await focus("#briefing-schedule-save")
+        if not pointer:
+            await focus("#briefing-schedule-save")
+        await pilot.pause()
         assert not db.list_briefing_schedules()
+        assert len(calls) == len(db.list_briefings(wid)) == int(not schedule_first)
         preview = _capture(app, output / f"{mode}-preview.txt")
+        if daily:
+            from scripts.capture_user_guide import write_guide_svg
+
+            write_guide_svg(output / "briefing-preview.svg", app.export_screenshot())
         assert ("08:00" if daily else "Every 24 hours") in preview
+        assert "guide-model" in preview and "paid API quota" in preview
+        if schedule_first and not daily:
+            assert "May use quota immediately" in preview
         await activate("#briefing-schedule-save")
         await find("#artifacts-input-off")
         row = db.get_briefing_schedule(wid)
@@ -286,82 +416,113 @@ async def _journey(mode, output):
             due = due.astimezone(UTC)
         else:
             assert row["briefing_cadence_seconds"] == 86400
-            due = datetime.fromisoformat(row["last_attempt_at"])
-            if due.tzinfo is None:
-                due = due.replace(tzinfo=UTC)
-            due += timedelta(days=1)
-        await focus("#artifacts-input-off")
+            if schedule_first:
+                await wait_until(pilot, lambda: notices, "immediate scheduled delivery")
+                row = db.get_briefing_schedule(wid)
+                assert notices[0]["title"] == "Daily brief ready"
+            anchor = max(
+                datetime.fromisoformat(row[k])
+                for k in ("last_attempt_at", "last_completed_at")
+                if row.get(k)
+            )
+            due = anchor.astimezone(UTC) + timedelta(days=1)
+        rail_due = due.astimezone().strftime("%Y-%m-%d %H:%M")
+        rail_action = "View schedule" if daily and schedule_first else "Open latest"
+
+        def rail_is_current():
+            timing = app.screen.query_one_optional(f"#wl-tree-schedule-{wid}")
+            link = app.screen.query_one_optional(f"#wl-tree-latest-{wid}")
+            return (
+                timing is not None
+                and link is not None
+                and rail_due in painted_glyphs_at(app, timing)
+                and rail_action in painted_glyphs_at(app, link)
+            )
+
+        await wait_until(pilot, rail_is_current, "current rail time and reading route")
+        if not pointer:
+            await focus("#artifacts-input-off")
+        await pilot.pause()
         receipt = _capture(app, output / f"{mode}-saved.txt")
-        assert "Morning Brief" in receipt
-        assert (ZONE if daily else "Every 24 hours") in receipt
+        assert (
+            "Morning Brief" in receipt
+            and (ZONE if daily else "Every 24 hours") in receipt
+        ), receipt
         shown_due = due.astimezone(ZoneInfo(ZONE) if daily else None).strftime(
             "%Y-%m-%d %H:%M"
         )
-        assert shown_due in preview and shown_due in receipt
-        assert len(calls) == 1
+        if daily or not schedule_first:
+            assert shown_due in preview, preview
+        assert f"Next attempt eligible at: {shown_due}" in receipt, receipt
+        assert rail_is_current(), receipt
+        assert len(calls) == int(not (schedule_first and daily))
 
     print("restarting", flush=True)
     async with boot_real_app((235, 52)) as (app, pilot):
         await wait_until(
             pilot, lambda: app._ui_ready and app.scheduler_loop.running, "restart"
         )
+        observe_completion()
         db = app.subscriptions_db
+        scheduler = app.scheduler_loop
         assert db.get_briefing_schedule(wid) == row
+        assert scheduler.queue.briefing_projection.list_jobs()[0].next_run_at == due
+        if schedule_first:
+            now = due + timedelta(minutes=3)
+            await tick(now)
+            await tick(now + timedelta(seconds=1))
+            # The unanchored interval already wrote at confirmation. Without
+            # polling, its next occurrence must be quiet, including on replay.
+            assert len(calls) == 1 and len(fetched) == 1
+            assert [r["status"] for r in db.list_briefings(wid)] == (
+                ["complete"] if daily else ["empty", "complete"]
+            )
+            if not daily:
+                assert notices[-1]["title"] == "No new items"
+            await pilot.press("ctrl+5")
+            await activate(f"#wl-tree-latest-{wid}")
+            await read_edition(1)
+            due = next_briefing_eligibility(db.get_briefing_schedule(wid), now=now)
         coordinator = app.watchlists_operation_coordinator
         await coordinator.accept_checks(sources)
         await coordinator.wait_idle(timeout=15)
         assert len(fetched) == 2
-        scheduler = app.scheduler_loop
-        assert scheduler.queue.briefing_projection.list_jobs()[0].next_run_at == due
         now = due + timedelta(minutes=3)
-        scheduler.clock = lambda: now
-        app._briefing_job_handler._clock = lambda: now
-
-        async def reload_jobs():
-            assert await scheduler.wait_for_reload(
-                scheduler.request_reload(), timeout=15
-            )
-            await wait_until(
-                pilot,
-                lambda: (
-                    scheduler._last_success_at == now
-                    and not app._briefing_job_handler._pending_generations
-                ),
-                "completed scheduler tick",
-            )
-
-        await reload_jobs()
+        await tick(now)
         await wait_until(
             pilot,
             lambda: (
-                len(db.list_briefings(wid)) == 2
-                and db.list_briefings(wid)[0]["status"] == "complete"
+                len(calls) == 2 and not app._briefing_job_handler._pending_generations
             ),
-            "scheduled text",
+            "second edition",
         )
-        now += timedelta(seconds=1)
-        await reload_jobs()
+        await tick(now + timedelta(seconds=1))
         rows = db.list_briefings(wid)
-        assert [row["status"] for row in rows] == ["complete", "complete"]
-        assert [row["covers_through_item_id"] for row in rows] == [2, 1]
-        for briefing in rows:
+        assert len(rows) == 2 + int(schedule_first and not daily)
+        texts = [r for r in rows if r["status"] == "complete"]
+        assert [r["covers_through_item_id"] for r in texts] == [2, 1]
+        for briefing in texts:
             assert db.get_briefing_provenance_for_agent(briefing["id"])["cited"]
         assert calls == [("llama_cpp", "guide-model")] * 2
+        assert len(notices) == 1 + int(schedule_first) + int(
+            schedule_first and not daily
+        ), notices
+        assert notices[-1]["source_entity_id"] == str(texts[0]["id"])
+        assert (
+            "Open latest" in notices[-1]["message"]
+            and "Turn off briefing" in notices[-1]["message"]
+        )
         await pilot.press("ctrl+7")
         manage = await find("#scheduling-manage-briefings")
         await wait_until(pilot, lambda: not manage.disabled, "summary")
         await activate("#scheduling-manage-briefings")
-        await find("#artifacts-citations-table")
-        await focus("#artifacts-reader")
-        text = _capture(app, output / f"{mode}-return.txt")
-        assert "second edition" in text
-        await pilot.press("tab")
-        assert app.focused.id == "artifacts-citations-table"
-        assert "City update 2" in _frame_text(app)
-        assert app.screen.tree_scope.watchlist_id == wid
+        await read_edition(2)
         await pilot.resize_terminal(100, 30)
         await activate("#artifacts-input-off")
-        await focus("#briefing-schedule-save")
+        await find("#briefing-schedule-save")
+        if not pointer:
+            await focus("#briefing-schedule-save")
+        await pilot.pause()
         assert "Turn off briefing" in _capture(app, output / f"{mode}-stop.txt")
         await activate("#briefing-schedule-save")
         await wait_until(pilot, lambda: not db.list_briefing_schedules(), "off")
@@ -371,18 +532,35 @@ async def _journey(mode, output):
             "back in Briefings",
         )
         now += timedelta(days=2)
-        await reload_jobs()
+        await tick(now)
         assert not scheduler.queue.briefing_projection.list_jobs()
-        assert len(calls) == 2 and len(db.list_briefings(wid)) == 2
+        assert len(calls) == 2 and db.list_briefings(wid) == rows
         assert app.watchlist_bundle_service.list_sources(wid) == sources
         assert db.get_subscription(sources[0])["is_active"]
+        (output / f"{mode}-proof.json").write_text(
+            json.dumps(
+                {
+                    "controls": steps,
+                    "calls": calls,
+                    "fetches": len(fetched),
+                    "notifications": notices,
+                    "statuses": [r["status"] for r in rows],
+                    "stopped": True,
+                    "retained_feed": True,
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in {"daily", "interval"}:
-        raise SystemExit("Expected daily or interval and a capture directory")
+    if len(sys.argv) != 3 or sys.argv[1] not in {*CASES, "daily", "interval", "poll"}:
+        raise SystemExit("Expected CLOCK-FIRST-METHOD or poll and a capture directory")
     with tempfile.TemporaryDirectory() as temp:
         isolate_profile(Path(temp).resolve())
         with Path(os.environ["TLDW_CONFIG_PATH"]).open("a") as config:
-            config.write("\n[scheduling]\nwatchlist_checks_enabled = false\n")
+            enabled = "true" if sys.argv[1] == "poll" else "false"
+            config.write(f"\n[scheduling]\nwatchlist_checks_enabled = {enabled}\n")
         asyncio.run(_journey(sys.argv[1], Path(sys.argv[2])))

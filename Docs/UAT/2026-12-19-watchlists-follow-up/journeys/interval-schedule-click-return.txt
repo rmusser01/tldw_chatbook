@@ -1,0 +1,53 @@
+235×52 · focus #artifacts-reader
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F11 Calendar
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+╭──────────────────────────╮│    ╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                                                                                                                                   ││
+│ New  Rename  Delete      ││    │  Briefings                                                                                                                                                                                        ││
+│ Add existing  Remove     ││    │                                                                                                                                                                                                   ││
+│Counts: unread items      ││    │ Next attempt eligible at: 2026-12-22 18:07 PST. Automation: Every 24 hours for Morning Brief · active. Schedules run while the app is open.                                                       ││
+│ ▸  All sources  2        ││    │ Feed checks · off in Settings · Last successful check 2026-12-19 18:01 PST · Check manually in Sources → select feed → Check now                                                                  ││
+│ ▸  Unassigned  0         ││    │ Last attempt: 2026-12-21 18:07 PST. Last text written: 2026-12-21 18:07 PST.                                                                                                                      ││
+│ ▸  All Unread  2         ││    │   Edit schedule   Turn off briefing   Open latest                                                                                                                                                 ││
+│ Today  2                 ││    │   Preview inputs                                                                                                                                                                                  ││
+│ ★ Starred  0             ││    │ 1/1 feeds checked · Last check Today 18:01 · 0 eligible. No new items for the next attempt yet.                                                                                                   ││
+│ ▸  Morning Brief  2      ││    │ Briefings for Morning Brief · Saved on this device — scheduled every 24 hours while the app is open. Provider · llama_cpp · guide-model — Configured. Last briefing used this pair. This model    ││
+│Next attempt              ││    │ receives titles, links, excerpts and changes. Paid API quota may apply.                                                                                                                           ││
+│2026-12-22 18:07 PST      ││    │   Generate briefing  Reload history                                                                                                                                                               ││
+│  Open latest             ││    │  Mode Queued first            ▼ Preset App default           ▼     Presets…                                                                                                                       ││
+│                          ││    │ ▶ More briefing actions                                                                                                                                                                           ││
+│                          ││    │  Status    Window (local)               Items  Featured  Overflow  Created                                                                                                                        ││
+│                          ││    │  complete  Today 18:01 – Dec 21 18:07   1      0         0         Dec 21 18:07                                                                                                                   ││
+│                          ││    │  empty     Dec 20 18:04 – Dec 20 18:04  0      0         0         Dec 20 18:04                                                                                                                   ││
+│                          ││    │  complete  Dec 12 18:01 – Today 18:01   1      0         0         Today 18:01                                                                                                                    ││
+│                          ││    │ █ Local window · Today 18:01 – Dec 21 18:07 · complete                                                                                                                                            ││
+│                          ││<---│ █ Provider · llama_cpp/guide-model                                                                                                                                                                ││<---
+│                          ││    │ █                                                                                                                                                                                                 ││
+│                          ││    │ █ Library hours, second edition [item 2]                                                                                                                                                          ││
+│                          ││    │  Citation · t Schedule                                                                                                                                                          Status            ││
+│                          ││    │  [item 2] City update 2                                                                                                                                                         Available         ││
+│                          ││    │ ▶ Briefing details                                                                                                                                                                                ││
+│                          ││    │ ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮  ││
+│                          ││    │ │  ▶ Audio options                                                                                                                                                                             │  ││
+│                          ││    │ │                                                                                                                                                                                              │  ││
+│                          ││    │ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯  ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+╰──────────────────────────╯│    ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit

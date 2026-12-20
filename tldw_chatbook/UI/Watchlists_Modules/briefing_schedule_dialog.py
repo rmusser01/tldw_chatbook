@@ -21,10 +21,12 @@ from ...Scheduling.services.briefing_projection import next_briefing_eligibility
 from ...Subscriptions.db_offload import run_db_off_loop
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
 from ...config import get_cli_setting
-from .artifacts_pane import briefing_provider_display
+from .artifacts_pane import MODE_LABELS, briefing_provider_display
 from .briefing_receipts import (
     briefing_cadence_argument,
     daily_label,
+    feed_check_status,
+    schedule_history_copy,
     interval_label,
     local_schedule_time,
 )
@@ -34,6 +36,11 @@ if TYPE_CHECKING:
 
 _INTERVALS = (43_200, 86_400, 604_800)
 _MIN_SECONDS, _MAX_SECONDS = 3600, 2_678_400
+_CUSTOM_INTERVALS = {
+    "hours": ("hours", 3_600),
+    "days": ("days", 86_400),
+    "custom": ("seconds", 1),
+}
 
 
 def _zones() -> tuple[list[str], str]:
@@ -132,12 +139,10 @@ def _review_copy(row: dict[str, Any]) -> str:
     checks = ", ".join(_duration(value) for value in intervals[:4])
     if len(intervals) > 4:
         checks += " and other intervals"
-    polling = f"every {checks}" if checks and row["polling"] else "off"
-    mode = {
-        "auto": "Automatic",
-        "curated": "Queued picks only",
-        "auto_featured": "Automatic + featured",
-    }.get(inputs.mode, "Review selection mode")
+    runtime = "Scheduler running" if row["running"] else "Scheduler stopped"
+    if not row["gate"]:
+        runtime = "Scheduled briefings off in Settings"
+    mode = MODE_LABELS.get(inputs.mode, "Review selection mode")
     saved = daily_label(row) or (
         interval_label(row["briefing_cadence_seconds"])
         if row["briefing_cadence_seconds"]
@@ -146,14 +151,19 @@ def _review_copy(row: dict[str, Any]) -> str:
     provider = briefing_provider_display(
         row["provider_setup"], (row["last_written"] or {}).get("model_used") or ""
     )
+    stop = (
+        " Stop with Turn off briefing in Briefings."
+        if schedule_kind(row) != "off"
+        else ""
+    )
     return (
-        f"Saved · {saved}\n"
-        f"Feed checks · {polling} · {inputs.paused_count} paused · Last checked {local_schedule_time(inputs.last_checked_at)}\n"
-        f"{inputs.checked_count} of {inputs.member_count} feeds checked · {inputs.failed_count} failed · "
+        f"{row['name']} · Saved · {saved} · {runtime}\n"
+        f"{feed_check_status(inputs, row['polling'], checks)}\n"
+        f"Last checked {local_schedule_time(inputs.last_checked_at)} · {schedule_history_copy(row)}\n"
+        f"{inputs.checked_count} of {inputs.member_count} feeds checked · "
         f"{inputs.eligible_count} eligible items · {mode}\n"
         f"{provider}\n"
-        f"Text in Watchlists → {row['name']} → Briefings and Library → Reports. "
-        "Stop with Turn off briefing in Briefings."
+        f"Text in Watchlists → {row['name']} → Briefings and Library → Reports.{stop}"
     )
 
 
@@ -203,6 +213,7 @@ def _attempts(
             return f"{wall:%Y-%m-%d %H:%M} {zone}{device}"
 
         rules = (
+            "Your chosen zone stays fixed when you travel. "
             "Reopen later that day to catch up once. Older days are skipped. "
             "Use the first repeated minute or the next valid minute that day. "
             "Failed or quiet attempts use the slot. Manual attempts leave this time fixed."
@@ -210,13 +221,17 @@ def _attempts(
     else:
         display = local_schedule_time
         candidate["last_attempt_at"] = max(due, now)
-        rules = "Reopen to catch up once. Each attempt, including manual generation, resets the interval."
+        rules = (
+            "Reopen to catch up once. The latest attempt or completion resets the "
+            "interval, including manual, quiet and failed attempts. "
+            "Local time can shift with daylight saving."
+        )
     following = next_briefing_eligibility(candidate, now=now)
     immediate = (
         not daily and not row["last_attempt_at"] and not row["last_completed_at"]
     )
     first = (
-        "First attempt now"
+        "First attempt now · May use quota immediately"
         if immediate
         else (
             f"Due now (originally {display(due)})"
@@ -225,8 +240,7 @@ def _attempts(
         )
     )
     return (
-        f"{first}\nThen, assuming it runs · {display(following)}\n"
-        f"Only while Chatbook is open. {rules}",
+        f"{first}\nThen, assuming it runs · {display(following)}\n{rules}",
         None if immediate else due,
         due <= now,
     )
@@ -269,7 +283,6 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
                     markup=False,
                     id="briefing-schedule-title",
                 )
-                yield Static("", markup=False, id="briefing-schedule-details")
                 yield Static("Briefing schedule", classes="form-label")
                 yield Select(
                     [
@@ -306,20 +319,33 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
                     )
                     yield Select(
                         [(interval_label(n), n) for n in _INTERVALS]
-                        + [("Custom seconds", "custom")],
+                        + [
+                            (f"Custom {unit}", key)
+                            for key, (unit, _) in _CUSTOM_INTERVALS.items()
+                        ],
                         value=seconds if seconds in _INTERVALS else "custom",
                         allow_blank=False,
                         compact=True,
                         id="briefing-schedule-interval",
                     )
-                    with Vertical(id="briefing-schedule-custom"):
-                        yield Static(
-                            "Whole seconds (3,600 to 2,678,400)", classes="form-label"
-                        )
-                        yield Input(
-                            str(seconds), compact=True, id="briefing-schedule-seconds"
-                        )
-                yield Static("", markup=False, id="briefing-schedule-preview")
+                    # Keep drafts separate so switching units never reinterprets a
+                    # stored duration (e.g. 125 seconds) as a new number of hours.
+                    for unit, scale in _CUSTOM_INTERVALS.values():
+                        minimum = max(1, _MIN_SECONDS // scale)
+                        maximum = _MAX_SECONDS // scale
+                        with Vertical(id=f"briefing-schedule-custom-{unit}"):
+                            yield Static(
+                                f"Whole {unit} ({minimum:,} to {maximum:,})",
+                                classes="form-label",
+                            )
+                            yield Input(
+                                str(seconds // scale) if seconds % scale == 0 else "",
+                                compact=True,
+                                id=f"briefing-schedule-{unit}",
+                            )
+                yield Static("", markup=False, id="briefing-schedule-timing")
+                yield Static("", markup=False, id="briefing-schedule-details")
+            yield Static("", markup=False, id="briefing-schedule-preview")
             yield Static("", markup=False, id="briefing-schedule-status")
             with Horizontal(classes="dialog-buttons"):
                 yield Button("Back", id="briefing-schedule-back")
@@ -349,14 +375,15 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
             }
         if kind == "interval":
             seconds = self.query_one("#briefing-schedule-interval", Select).value
-            if seconds == "custom":
-                text = self.query_one("#briefing-schedule-seconds", Input).value
+            if seconds in _CUSTOM_INTERVALS:
+                unit, scale = _CUSTOM_INTERVALS[seconds]
+                text = self.query_one(f"#briefing-schedule-{unit}", Input).value
                 if not text.isascii() or not text.isdecimal() or len(text) > 7:
-                    raise ValueError("Enter whole seconds between 3,600 and 2,678,400.")
-                seconds = int(text)
+                    raise ValueError(f"Enter a whole number of {unit}.")
+                seconds = int(text) * scale
             if type(seconds) is not int or not _MIN_SECONDS <= seconds <= _MAX_SECONDS:
                 raise ValueError(
-                    "Enter 3,600 to 2,678,400 seconds. Back keeps the saved interval."
+                    "Use 1 hour to 31 days. Back keeps the saved interval."
                 )
             return {"cadence": seconds}
         return {"cadence": "off"}
@@ -369,28 +396,49 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
         kind = self.query_one("#briefing-schedule-kind", Select).value
         self.query_one("#briefing-schedule-daily").display = kind == "daily_local"
         self.query_one("#briefing-schedule-rolling").display = kind == "interval"
-        self.query_one("#briefing-schedule-custom").display = (
-            self.query_one("#briefing-schedule-interval", Select).value == "custom"
-        )
+        interval = self.query_one("#briefing-schedule-interval", Select).value
+        for key, (unit, _) in _CUSTOM_INTERVALS.items():
+            self.query_one(f"#briefing-schedule-custom-{unit}").display = (
+                interval == key
+            )
         self.query_one("#briefing-schedule-title", Static).update(
             f"{row['name']} · Schedule a text briefing"
         )
         self.query_one("#briefing-schedule-details", Static).update(_review_copy(row))
         button = self.query_one("#briefing-schedule-save", Button)
         self.reviewed = None
-        label = (
-            "Save schedule"
-            if schedule_kind(row) != "off"
-            else "Start briefing schedule"
-        )
-        blocked = ""
+        scheduled = schedule_kind(row) != "off"
+        label = "Save schedule" if scheduled else "Start briefing schedule"
+        choosing = kind == "off" and not scheduled
+        button.display = not choosing
+        blocked = timing = ""
         try:
             draft = self._draft()
             preview, due, overdue = _attempts(row, draft, _now())
-            if kind == "off":
+            if choosing:
+                preview = (
+                    f"{row['name']} · Saved · Off. Choose a daily time or rolling interval.\n"
+                    "Daily keeps the same time in a chosen zone. A rolling interval "
+                    "counts elapsed time from the last attempt or completion."
+                )
+            elif kind == "off":
+                preview = f"{row['name']} · Stop scheduled writing. {preview}"
                 label = "Turn off briefing"
-                if schedule_kind(row) == "off":
-                    blocked = "Already off. Choose a schedule to preview it."
+            else:
+                first, _, timing = preview.partition("\n")
+                clock = (
+                    "Daily"
+                    if kind == "daily_local"
+                    else interval_label(draft["cadence"])
+                )
+                preview = (
+                    f"{row['name']} · {clock} · {first}\n"
+                    "Only while Chatbook is open. Sending feed content can use paid API quota.\n"
+                    f"Model · {row['provider_setup'].model_used}"
+                )
+            if kind == "off":
+                if scheduled:
+                    self.reviewed = draft, due, overdue
             elif not row["gate"]:
                 blocked = "Scheduled briefings are off in Settings. Saved timing resumes when enabled."
             elif not row["provider_setup"].ready:
@@ -399,6 +447,8 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
                 self.reader._guided_briefing() and inputs.check_targets
             ):
                 blocked = "Add and successfully check feeds before scheduling."
+            elif self.reader._guided_briefing() and inputs.state == "needs_picks":
+                blocked = "Queue stories in Read before scheduling."
             else:
                 if not row["running"]:
                     preview += "\nScheduler stopped. Timing will be saved for when the scheduler runs."
@@ -412,7 +462,6 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
                         }[inputs.state]
                     )
                     label = "Schedule anyway"
-            if not blocked:
                 self.reviewed = draft, due, overdue
         except (ValueError, OverflowError) as exc:
             preview = ""
@@ -423,6 +472,7 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
             )
         button.label = label
         button.disabled = self.reviewed is None
+        self.query_one("#briefing-schedule-timing", Static).update(timing)
         self.query_one("#briefing-schedule-preview", Static).update(preview)
         self.query_one("#briefing-schedule-status", Static).update(
             " ".join(filter(None, (notice, blocked)))
@@ -541,6 +591,12 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
                 scroll.disabled = False
                 self._render_review(notice)
         if _current(screen, self.db, self.wid):
-            screen._show_saved_schedule(payload)
+            screen._show_saved_schedule(
+                dict(
+                    payload,
+                    input_snapshot=row["input_snapshot"],
+                    polling=row["polling"],
+                )
+            )
         # Ctrl+Q's question may cover the dialog now: close once it is on top.
         self.dismiss_safe_once_when_on_top(None)

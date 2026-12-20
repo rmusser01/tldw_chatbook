@@ -38,12 +38,12 @@ import pytest
 from textual.widgets import Button, Input, Select, Switch, TextArea
 
 from Tests.UI.full_app_destination_context import (
-    StaticWatchlistsScopeService,
     active_destination_screen as _active_destination_screen,
     full_app_destination_context as _visual_destination_harness,
     wait_for_selector as _wait_for_selector,
 )
 from Tests.UI.app_factory import _build_test_app
+from Tests.UI.test_destination_shells import StaticWatchlistsScopeService
 from tldw_chatbook.UI.Watchlists_Modules.sources_pane import SourcesPane
 
 pytestmark = pytest.mark.bootstrap_profile
@@ -275,9 +275,8 @@ async def test_backend_switch_preserves_the_complete_open_create_draft():
             ("Atom", "atom"),
             ("Web page", "url"),
         ]
-        assert pane.query_one("#sources-create-type", Select).value == "rss"
+        assert pane.query_one("#sources-create-type", Select).value == "url"
         assert pane.query_one("#sources-create-frequency", Select).value == 86_400
-        await _choose_source_type(pilot, pane, "url")
         assert (
             pane.query_one("#sources-create-ignore-selectors", TextArea).text
             == ".ad\n.counter"

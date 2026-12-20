@@ -60,10 +60,14 @@
 
 /* Guide only a confirmed empty local reader. Keep populated and search states intact. */
 #watchlists-intro,
+#watchlists-daily-report-banner,
 .watchlists-first-read .watchlists-empty-placeholder,
-.watchlists-first-read #items-empty-state,
-.watchlists-in-setup #watchlists-daily-report-banner {
+.watchlists-first-read #watchlists-items-pane {
     display: none;
+}
+
+.watchlists-first-read #watchlists-daily-report-banner {
+    display: block;
 }
 
 .watchlists-first-read #watchlists-intro {
@@ -881,6 +885,56 @@ WatchlistPickerDialog {
     height: $ds-size-3;
 }
 
+#sources-create-form .source-address-field {
+    width: $ds-width-fill;
+    height: $ds-control-height;
+}
+
+/* Keep short forms in the centre, retaining the side grips and the draft. */
+.watchlists-compact #watchlists-detail-pane {
+    padding: $ds-space-0;
+    height: $ds-height-full;
+    min-height: $ds-size-0;
+}
+
+.watchlists-compact #watchlists-detail-title,
+.watchlists-compact .editing-source #sources-toolbar,
+.watchlists-compact .editing-source #sources-table {
+    display: none;
+}
+
+.watchlists-compact #sources-create-form {
+    height: $ds-height-fill;
+    min-height: $ds-size-0;
+    overflow-y: auto;
+}
+
+.watchlists-compact #sources-create-form .sources-create-identity-row {
+    layout: vertical;
+    height: $ds-size-2;
+}
+
+.watchlists-compact #sources-create-form .source-address-field {
+    width: $ds-width-full;
+    height: $ds-control-height-compact;
+}
+
+.watchlists-compact #sources-create-form .sources-create-identity-row .sources-create-field-label,
+.watchlists-compact #sources-create-form #sources-create-name,
+.watchlists-compact #sources-create-form #sources-create-url {
+    height: $ds-control-height-compact;
+    border: none;
+    padding: $ds-space-0 $ds-space-inline;
+}
+
+/* These responsive inputs become one row without Textual's compact
+ * class. Use the compact focus cue so an outline cannot cover the value. */
+.watchlists-compact #sources-create-form #sources-create-name:focus,
+.watchlists-compact #sources-create-form #sources-create-url:focus {
+    outline: none;
+    background: $ds-focus-bg;
+}
+
 #sources-create-form #sources-create-name,
 #sources-create-form #sources-create-url {
     width: $ds-width-fill;
@@ -905,6 +959,7 @@ WatchlistPickerDialog {
 }
 
 #sources-create-form #sources-create-active:focus {
+    outline: none;
     background: $ds-focus-bg;
     color: $ds-focus-fg;
 }
@@ -1177,7 +1232,7 @@ WatchlistPickerDialog {
 }
 
 /* The scope line states which watchlist these briefings belong to and that
- * they are written locally -- muted, like every other standing statement of
+ * they are saved locally -- muted, like every other standing statement of
  * provenance on this screen (`.watchlists-region-placeholder`).
  */
 #artifacts-scope-note {
@@ -1320,6 +1375,11 @@ App.-wide-viewport #watchlists-schedule-dialog {
 #watchlists-schedule-scroll Input {
     height: $ds-control-height-compact;
     margin: $ds-space-0;
+}
+
+/* Reserve enough space when Save changes to Start or Turn off in place. */
+#briefing-schedule-save {
+    min-width: $ds-size-28;
 }
 
 #watchlists-schedule-dialog > Static {

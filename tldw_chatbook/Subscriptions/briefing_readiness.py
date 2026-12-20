@@ -49,6 +49,7 @@ class BriefingInputs:
     check_targets: tuple[tuple[int, str], ...] = ()
     paused_count: int = 0
     overdue_count: int = 0
+    last_successful_check: str | None = None
 
 
 def _label(value: str | None) -> str:
@@ -99,6 +100,7 @@ def inspect_inputs(
         rows = conn.execute(
             """WITH coverage AS (
                  SELECT s.id, s.name, s.is_active AND NOT s.is_paused AS polling, s.last_checked,
+                        s.last_successful_check,
                         (s.last_checked IS NULL OR s.last_successful_check IS NULL
                          OR s.consecutive_failures > 0 OR s.last_successful_check != s.last_checked) AS failed,
                         (s.last_checked IS NOT NULL AND
@@ -107,6 +109,7 @@ def inspect_inputs(
                  WHERE ws.watchlist_id = ?
                )
                SELECT id, name, failed, overdue,
+                      MAX(datetime(last_successful_check)) OVER () AS latest_success,
                       SUM(NOT polling) OVER () AS paused_count,
                       SUM(overdue) OVER () AS overdue_count
                FROM coverage
@@ -135,4 +138,5 @@ def inspect_inputs(
         check_targets=targets,
         paused_count=rows[0]["paused_count"] or 0,
         overdue_count=rows[0]["overdue_count"] or 0,
+        last_successful_check=rows[0]["latest_success"],
     )

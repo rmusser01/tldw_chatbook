@@ -11,6 +11,7 @@ import pytest
 from textual.widgets import Button, DataTable, Input, Select, Static, TextArea
 
 from Tests.app_module_patches import patch_app_global
+from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.Subscriptions.noise_defaults import default_ignore_selectors_text
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
@@ -1298,7 +1299,8 @@ async def test_a_burst_of_toggles_persists_only_the_final_state(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_bracket_toggle_preserves_in_progress_create_form_draft():
+@private_profile_test
+async def test_bracket_toggle_preserves_in_progress_create_form_draft(request):
     app = _build_test_app()
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
@@ -3146,7 +3148,8 @@ async def test_z_with_focus_in_the_centre_header_does_not_toggle_a_stale_region(
 
 
 @pytest.mark.asyncio
-async def test_focusing_the_tab_strip_on_read_leaves_the_focused_region_alone():
+@private_profile_test
+async def test_focusing_the_tab_strip_on_read_leaves_the_focused_region_alone(request):
     """TASK-2312: before this task, the Read ("items") tab was the ONE
     section where the tab strip did NOT live in `#wl-centre-status` -- it
     was mounted INSIDE FEEDS's own bordered body instead, so focusing it

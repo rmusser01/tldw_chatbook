@@ -379,10 +379,14 @@ $ds-writing-modal-height: 88%;
 
 /* Guide only a confirmed empty local reader. Keep populated and search states intact. */
 #watchlists-intro,
+#watchlists-daily-report-banner,
 .watchlists-first-read .watchlists-empty-placeholder,
-.watchlists-first-read #items-empty-state,
-.watchlists-in-setup #watchlists-daily-report-banner {
+.watchlists-first-read #watchlists-items-pane {
     display: none;
+}
+
+.watchlists-first-read #watchlists-daily-report-banner {
+    display: block;
 }
 
 .watchlists-first-read #watchlists-intro {
@@ -1099,6 +1103,40 @@ $ds-writing-modal-height: 88%;
     height: $ds-size-3;
 }
 
+/* Keep short forms in the centre, retaining the side grips and the draft. */
+.watchlists-compact #watchlists-detail-pane {
+    padding: $ds-space-0;
+    height: $ds-height-full;
+    min-height: $ds-size-0;
+}
+
+.watchlists-compact #sources-create-form {
+    height: $ds-height-fill;
+    min-height: $ds-size-0;
+    overflow-y: auto;
+}
+
+.watchlists-compact #sources-create-form .sources-create-identity-row {
+    layout: vertical;
+    height: $ds-size-2;
+}
+
+.watchlists-compact #sources-create-form .sources-create-identity-row .sources-create-field-label,
+.watchlists-compact #sources-create-form #sources-create-name,
+.watchlists-compact #sources-create-form #sources-create-url {
+    height: $ds-control-height-compact;
+    border: none;
+    padding: $ds-space-0 $ds-space-inline;
+}
+
+/* These responsive inputs become one row without Textual's compact
+ * class. Use the compact focus cue so an outline cannot cover the value. */
+.watchlists-compact #sources-create-form #sources-create-name:focus,
+.watchlists-compact #sources-create-form #sources-create-url:focus {
+    outline: none;
+    background: $ds-focus-bg;
+}
+
 #sources-create-form #sources-create-name,
 #sources-create-form #sources-create-url {
     width: $ds-width-fill;
@@ -1123,6 +1161,7 @@ $ds-writing-modal-height: 88%;
 }
 
 #sources-create-form #sources-create-active:focus {
+    outline: none;
     background: $ds-focus-bg;
     color: $ds-focus-fg;
 }
@@ -1395,7 +1434,7 @@ $ds-writing-modal-height: 88%;
 }
 
 /* The scope line states which watchlist these briefings belong to and that
- * they are written locally -- muted, like every other standing statement of
+ * they are saved locally -- muted, like every other standing statement of
  * provenance on this screen (`.watchlists-region-placeholder`).
  */
 #artifacts-scope-note {

@@ -1,0 +1,43 @@
+160×42 · focus #artifacts-refresh-button
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                                                        ││
+│ New  Rename  Delete      ││    │  Briefings                                                                                                             ││
+│ Add existing  Remove     ││    │                                                                                                                        ││
+│Counts: unread items      ││    │ Daily briefing · Review the stories and model. Generating once saves a summary and marks these stories as covered.     ││
+│ ▸  All sources  1        ││    │ Scheduling is optional.                                                                                                ││
+│ ▸  Unassigned  0         ││    │        Back                                                                                                            ││
+│ ▸  All Unread  1         ││    │      Add feed     Link existing                                                                                        ││
+│ Today  1                 ││    │    Hide preview                                                                                                        ││
+│ ★ Starred  0             ││    │ 1/1 feeds checked · Last check Today 17:42 · 2 eligible. Review the selection and model before sending.                ││
+│ ▸  Morning Brief  1      ││    │ 2 included · 0 via queue · 0 omitted by the 40-item limit.                                                             ││
+│                          ││    │ Queued first · Start with uncovered picks, then new arrivals. The first briefing uses arrivals from the last 7 days.   ││
+│                          ││    │ Later briefings use new arrivals since the last covered item.                                                          ││
+│                          ││    │ Read status and stars do not affect selection.                                                                         ││
+│                          ││    │ • City update 2                                                                                                        ││
+│                          ││<---│ • City update 1                                                                                                        ││<---
+│                          ││    │ Briefings for Morning Brief · Saved on this device, on request. Provider · llama_cpp · guide-model — Configured,       ││
+│                          ││    │ untested for this Watchlist. This model receives titles, links, excerpts and changes. Paid API quota may apply.        ││
+│                          ││    │   Generate once   Choose a schedule  Reload history                                                                    ││
+│                          ││    │ ▶ More briefing actions                                                                                                ││
+│                          ││    │  Status  Window (local)  Items  Featured  Overflow  Created                                                            ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │ ▊ No saved text for this Watchlist yet.                                                                                ││
+│                          ││    │ ▊                                                                                                                      ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit

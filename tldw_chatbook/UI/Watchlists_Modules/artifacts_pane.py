@@ -72,6 +72,7 @@ from typing import TYPE_CHECKING, Any
 from rich.console import Group, RenderableType
 from rich.markdown import Markdown
 from rich.text import Text
+from textual import events, on
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.coordinate import Coordinate
 from textual.css.query import NoMatches
@@ -132,7 +133,7 @@ _EMPTY_COPY = (
 #: What a `generating` row means when it is still on screen.
 _GENERATING_COPY = "This briefing is being written now."
 
-_NO_BRIEFINGS = "No briefings yet. Press Generate to write one."
+_NO_BRIEFINGS = "No saved text for this Watchlist yet."
 _NO_SELECTION = "Select a briefing to read it."
 
 
@@ -378,11 +379,12 @@ class CitationActivated(Message):
 #: The selection-mode picker's options, in the order defined by
 #: `briefing_selection.VALID_MODES` (the DB's own three-string pact,
 #: verbatim -- see `Subscriptions_DB.set_watchlist_briefing_settings`).
-_MODE_OPTIONS: list[tuple[str, str]] = [
-    ("Auto (window)", MODE_AUTO),
-    ("Curated (queue only)", MODE_CURATED),
-    ("Auto + featured", MODE_AUTO_FEATURED),
-]
+MODE_LABELS = {
+    MODE_AUTO: "New arrivals",
+    MODE_CURATED: "Queued only",
+    MODE_AUTO_FEATURED: "Queued first",
+}
+_MODE_OPTIONS = [(label, mode) for mode, label in MODE_LABELS.items()]
 
 #: Label for the "no override" preset choice. Carries the value `None`,
 #: which is a REAL option value here (not `Select.NULL`): with
@@ -400,7 +402,7 @@ def briefing_provider_display(route: BriefingProvider | None, last_model: str) -
         return "Checking provider setup…"
     pair = " · ".join(value for value in (route.provider, route.model) if value)
     if not route.ready:
-        status = f"Unavailable. {route.issue}. Open Settings and return with Ctrl+5."
+        status = f"Unavailable.\n{route.issue}. Open Settings → Providers & Models. Return with Ctrl+5."
     elif last_model == route.model_used:
         status = "Configured. Last briefing used this pair."
     else:
@@ -410,7 +412,7 @@ def briefing_provider_display(route: BriefingProvider | None, last_model: str) -
         status += f" Last working pair: {previous}."
     return (
         f"{pair or 'Provider'} — {status} "
-        "Sending titles, links, excerpts and changes can use paid API quota."
+        "This model receives titles, links, excerpts and changes. Paid API quota may apply."
     )
 
 
@@ -674,7 +676,11 @@ class ScriptDetailRegion(RecomposeCaptureGuard, Vertical):
 
 
 def _inputs_summary(
-    snapshot: BriefingInputs, scheduled: bool, *, guided: bool = False
+    snapshot: BriefingInputs,
+    scheduled: bool,
+    *,
+    guided: bool = False,
+    saved: bool = False,
 ) -> str:
     if snapshot.state == "no_scope":
         return "Choose or create a Watchlist."
@@ -685,12 +691,18 @@ def _inputs_summary(
         "unchecked": "Check now to collect items.",
         "checks_failed": "No successful checks. Inspect Runs or retry.",
         "partial": "Partial coverage. Retry or use the collected items.",
-        "quiet": "No new items. Wait for new arrivals or schedule anyway.",
-        "needs_picks": "Queue items in Read or switch to Auto. Waiting requires future picks.",
-        "ready": "Preview inputs before generating.",
+        "quiet": "No new items.",
+        "needs_picks": "Queue items in Read or choose New arrivals. This mode waits for your picks.",
+        "ready": "Review the selection and model before sending.",
     }[snapshot.state]
-    if guided and snapshot.state == "quiet":
-        action = "No new items. Check again later."
+    if snapshot.state == "quiet" and (guided or scheduled):
+        action = (
+            "No new items. Check again later."
+            if not scheduled
+            else "No new items for the next attempt yet."
+        )
+    if saved and snapshot.state == "quiet":
+        action = "0 remaining."
     if snapshot.state == "quiet" and snapshot.overdue_count:
         action = "Saved items may be out of date."
     last = (
@@ -700,7 +712,8 @@ def _inputs_summary(
     )
     status = (
         f"{snapshot.checked_count}/{snapshot.member_count} feeds checked · "
-        f"{snapshot.failed_count} failed · Last check {last} · "
+        + (f"{snapshot.failed_count} failed · " if snapshot.failed_count else "")
+        + f"Last check {last} · "
         f"{snapshot.eligible_count} eligible. {action}"
     )
     if snapshot.paused_count:
@@ -715,18 +728,25 @@ def _inputs_summary(
 
 def _input_preview(snapshot: BriefingInputs) -> str:
     window = (
-        f"New arrivals after the last covered item. The first window covers "
-        f"items added in the last {FIRST_WINDOW_DAYS} days."
+        f"The first briefing uses arrivals from the last {FIRST_WINDOW_DAYS} days. "
+        "Later briefings use new arrivals since the last covered item."
     )
     rule = {
-        MODE_AUTO: f"Automatic · {window}",
-        MODE_AUTO_FEATURED: f"Auto + featured · Uncovered queued picks first. {window}",
-        MODE_CURATED: "Queue only · Picks not yet covered here. Automatic coverage stays unchanged.",
+        MODE_AUTO: f"New arrivals · Queued picks get no priority. {window}",
+        MODE_AUTO_FEATURED: f"Queued first · Start with uncovered picks, then new arrivals. {window}",
+        MODE_CURATED: "Queued only · Use your uncovered picks from Read, regardless of age. This leaves automatic coverage unchanged.",
+    }[snapshot.mode]
+    # Count items chosen via the queue, even if a queued item also qualifies
+    # by arrival time. Only the mixed mode marks those items as featured.
+    queued = {
+        MODE_AUTO: 0,
+        MODE_AUTO_FEATURED: snapshot.featured_count,
+        MODE_CURATED: snapshot.eligible_count,
     }[snapshot.mode]
     lines = [
+        f"{snapshot.eligible_count} included · {queued} via queue · "
+        f"{snapshot.overflow_count} omitted by the {DEFAULT_ITEM_CAP}-item limit.",
         rule,
-        f"{snapshot.eligible_count} eligible · {snapshot.featured_count} featured · "
-        f"{snapshot.overflow_count} omitted by the {DEFAULT_ITEM_CAP}-item limit. "
         "Read status and stars do not affect selection.",
         *(f"• {title}" for title in snapshot.titles),
     ]
@@ -792,11 +812,14 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
     #: Compact operational state for the selected collection's automation:
     #: interval, app-open boundary, eligibility/history, and reload attention.
     automation_receipt = reactive("", recompose=True)
+    reload_acknowledged = reactive(False, recompose=True)
     #: False when no single watchlist is in scope -- briefings are per
     #: watchlist by schema, so there is nothing for Generate to act on.
     guided = reactive(False, recompose=True)
+    saved_confirmation = reactive("", recompose=True)
     local_setup = reactive(True, recompose=True)
     polling_enabled = reactive(True, recompose=True)
+    choosing_watchlist = reactive(False, recompose=True)
     can_generate = reactive(False, recompose=True)
     input_snapshot = reactive["BriefingInputs | None"](None, recompose=True)
 
@@ -990,6 +1013,7 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
     def on_mount(self) -> None:
         self._update_view_state_ui()
         self._update_more_actions_ui()
+        self._focus_guided_step()
 
     async def recompose(self) -> None:
         """Reapply state to the newly mounted controls, even for unchanged values."""
@@ -1000,9 +1024,13 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             and focused in self.query(CitationTable)
             else None
         )
+        previous = focused.id if focused and self in focused.ancestors else None
+        position = focused.scroll_y if previous == "artifacts-reader" else None
         await super().recompose()
         if citation:
             self.call_after_refresh(self.focus_citation, *citation)
+        elif not self._focus_guided_step(previous) and previous:
+            self.call_after_refresh(self._restore_reader_focus, previous, position)
         self._update_view_state_ui()
         self._update_more_actions_ui()
 
@@ -1039,6 +1067,111 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             "storage_mismatch": "Briefing saved, but this view could not reload it.",
         }.get(self.view_state, "")
         status.update(Text(self.view_message or fallback))
+
+    def on_descendant_focus(self, event: events.DescendantFocus) -> None:
+        if event.widget.id in {
+            "briefing-open-latest",
+            "artifacts-generate-button",
+            "artifacts-provider-settings",
+        }:
+            self.call_after_refresh(self._reveal_send_context)
+
+    def on_resize(self, event: events.Resize) -> None:
+        self.call_after_refresh(self._reveal_send_context)
+
+    def _reveal_send_context(self) -> None:
+        """Keep the disclosure in view without refocusing a reader."""
+        if not self.is_attached:
+            return
+        action = self.screen.focused
+        if action is None or self not in action.ancestors:
+            return
+        if self.guided and action.id == "briefing-open-latest":
+            # Generation replaces a scrolled preview. Reveal the saved result
+            # and its action together after layout, only while focus is here.
+            self.scroll_home(animate=False, immediate=True)
+            return
+        if action.id not in {
+            "artifacts-generate-button",
+            "artifacts-provider-settings",
+        }:
+            return
+        note = self.query_one_optional("#artifacts-scope-note")
+        if note is not None:
+            self.scroll_to_widget(note, animate=False, immediate=True)
+            self.scroll_to_widget(action, animate=False, immediate=True)
+
+    def _focus_guided_step(self, previous: str | None = None) -> bool:
+        """Advance once on entry or replacement of the initiating control."""
+        if (
+            not self.guided
+            or not self.is_attached
+            or self.app.screen is not self.screen
+        ):
+            return False
+        setup = getattr(self.screen, "_briefing_setup", None)
+        inputs = self.input_snapshot
+        if not (
+            setup
+            and inputs
+            and setup.watchlist_id == inputs.watchlist_id
+            and setup.matches(self.screen)
+        ):
+            return False
+        if not setup.focus_next and previous not in {
+            "artifacts-input-check",
+            "artifacts-input-link",
+            "artifacts-generate-button",
+        }:
+            return False
+        if self.saved_confirmation:
+            target = "briefing-open-latest"
+        elif not inputs.member_count:
+            target = "artifacts-input-add"
+        elif inputs.check_targets:
+            target = "artifacts-input-check"
+        elif inputs.state == "quiet":
+            target = "briefing-setup-quiet"
+        elif inputs.state == "needs_picks":
+            target = "artifacts-input-read"
+        elif self.provider_setup and not self.provider_setup.ready:
+            target = "artifacts-provider-settings"
+        else:
+            target = "artifacts-preview-inputs"
+        action = self.query_one_optional(f"#{target}", Button)
+        if not action or not action.is_attached:
+            return False
+        # Set focus before processing the next key. The preview deliberately
+        # precedes Generate, which requires a separate Tab and Enter.
+        self.screen.set_focus(action)
+        setup.focus_next = False
+        return True
+
+    def _restore_reader_focus(self, previous: str, position: float | None) -> None:
+        """Restore the replaced control, including the reader's scroll position."""
+        if not self.is_attached:
+            return
+        if not self.guided:
+            previous = {
+                "briefing-open-latest": "artifacts-reader",
+                "briefing-setup-done": "artifacts-edit-schedule",
+                "briefing-setup-quiet": "artifacts-edit-schedule",
+                "briefing-setup-back": "artifacts-start-setup",
+            }.get(previous, previous)
+            if previous not in {
+                "artifacts-reader",
+                "artifacts-edit-schedule",
+                "artifacts-input-off",
+                "artifacts-start-setup",
+            }:
+                return
+        if previous == "artifacts-input-off" and not self.scheduled:
+            previous = "artifacts-edit-schedule"
+        replacement = self.query_one_optional(f"#{previous}")
+        if replacement and replacement.can_focus and not replacement.disabled:
+            replacement.focus()
+            if position is not None:
+                replacement.scroll_to(y=position, animate=False, immediate=True)
 
     def focus_setup_action(self) -> None:
         """Move focus after the pane has finished mounting its new controls."""
@@ -1281,10 +1414,7 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             from .briefing_setup import guide_controls
 
             yield from guide_controls(self)
-        scope_text = (
-            self.scope_label
-            or "Briefings are written on this device from the local watchlist store."
-        )
+        scope_text = self.scope_label or "Briefings are saved on this device."
         if (
             self.can_generate
             and self.default_provider_display
@@ -1293,40 +1423,42 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
                 or (self.input_snapshot and self.input_snapshot.member_count)
             )
         ):
+            if (
+                not self.local_setup
+                and self.provider_setup
+                and not self.provider_setup.ready
+            ):
+                scope_text += ". Switch to Local for setup to repair this model"
             scope_text = f"{scope_text}. Provider · {self.default_provider_display}"
         receipt = Static(
-            Text(
-                self.automation_receipt
-                or "Automation: select a collection to inspect its schedule."
-            ),
+            Text(self.automation_receipt),
             id="artifacts-automation-receipt",
         )
-        receipt.display = not self.guided or self.scheduled
+        receipt.display = (
+            bool(self.automation_receipt)
+            and self.can_generate
+            and (not self.guided or self.scheduled)
+        )
         yield receipt
         if self.can_generate and self.local_setup:
             from .briefing_setup import schedule_controls
 
             yield from schedule_controls(self)
-        yield Static(Text(scope_text), id="artifacts-scope-note")
-        if self.guided and not self.polling_enabled:
+        note = Static(Text(scope_text), id="artifacts-scope-note")
+        if not self.can_generate:
+            yield note
+        if self.choosing_watchlist and self.local_setup:
+            from .briefing_choices import BriefingChoices
+
+            yield BriefingChoices(classes="h-auto")
+        if self.guided and not self.scheduled and not self.polling_enabled:
             yield Static(
-                "Automatic feed checks are off in Settings. Use Check now.",
+                "Automatic feed checks are off in Settings. Check manually in Sources → select feed → Check now.",
                 classes="h-auto",
             )
         inputs = self.input_snapshot if self.can_generate else None
-        if inputs is not None:
-            yield Static(
-                _inputs_summary(
-                    inputs,
-                    self.scheduled,
-                    guided=self.guided,
-                ),
-                markup=False,
-                id="artifacts-input-status",
-                classes="h-auto",
-            )
         with Horizontal(classes="destination-filter-strip"):
-            if not self.guided:
+            if not self.guided and (not self.scheduled or not self.local_setup):
                 yield Button(
                     "Set up a daily briefing"
                     if self.local_setup
@@ -1334,7 +1466,7 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
                     id="artifacts-start-setup",
                     compact=True,
                 )
-            if not self.can_generate:
+            if self.choosing_watchlist and self.local_setup:
                 yield Button("New Watchlist", id="artifacts-input-new", compact=True)
             elif inputs is not None and not inputs.member_count:
                 if not self.guided:
@@ -1356,6 +1488,18 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
                     id="artifacts-preview-inputs",
                     compact=True,
                 )
+        if inputs is not None:
+            yield Static(
+                _inputs_summary(
+                    inputs,
+                    self.scheduled,
+                    guided=self.guided,
+                    saved=bool(self.saved_confirmation),
+                ),
+                markup=False,
+                id="artifacts-input-status",
+                classes="h-auto",
+            )
         if inputs is not None and inputs.member_count:
             preview = Static(
                 _input_preview(inputs),
@@ -1377,6 +1521,8 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
                 id="artifacts-inspect-runs-button",
                 compact=True,
             )
+        if self.can_generate:
+            yield note
         with Horizontal(id="artifacts-toolbar", classes="destination-filter-strip"):
             # `compact=True` for the reason TASK-995 records for the Sources
             # toolbar: `.destination-filter-strip` is `height: 1`, and a
@@ -1385,8 +1531,8 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             yield Button(
                 "Generate again"
                 if unresolved_failure(self.briefings)
-                else "Generate first briefing"
-                if self.guided and not self.briefings
+                else "Generate once"
+                if self.guided
                 else "Generate briefing",
                 id="artifacts-generate-button",
                 variant="primary",
@@ -1405,8 +1551,11 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
                     else "Write a new briefing for this watchlist."
                 ),
             )
+            if self.can_generate and self.local_setup:
+                yield from schedule_controls(self, beside_generate=True)
             if (
                 self.can_generate
+                and self.local_setup
                 and self.provider_setup
                 and not self.provider_setup.ready
             ):
@@ -1473,6 +1622,8 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             collapsed=True,
             id="artifacts-more-actions",
         ):
+            if self.reload_acknowledged:
+                yield Static("Scheduler reload acknowledged.", classes="h-auto")
             with Horizontal(
                 id="artifacts-more-actions-toolbar",
                 classes="destination-filter-strip",
@@ -1596,69 +1747,86 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             _status_text(row) == STATUS_COMPLETE
             and str(row.get("body_markdown") or "").strip()
         ):
-            guidance = (
-                "Schedules write text only. Optional scripts need a speaker preset. "
-                "Audio needs a voice profile per speaker. Both can use paid quota."
-            )
-            if not briefing_audio.PYDUB_AVAILABLE:
-                guidance += f" {_MISSING_AUDIO}"
-            if self.guided:
-                guidance += " Open latest to choose a preset."
-            elif not self.presets:
-                guidance += " Create one in Presets…"
-            elif not any(p.get("id") == self.default_preset_id for p in self.presets):
-                guidance += " Choose a preset above."
-            cast_disabled = not self.presets and self.default_preset_id is None
-            requirements = Static(
-                guidance, classes="h-auto", id="artifacts-audio-requirements"
-            )
-            # When Tab skips the disabled action, keep its explanation reachable.
-            requirements.can_focus = cast_disabled
-            yield requirements
-            with Horizontal(
-                id="artifacts-scripts-toolbar", classes="destination-filter-strip"
+            with Collapsible(
+                title="Audio options",
+                id="artifacts-optional-audio",
+                collapsed=self._audio_options_for != row["id"],
             ):
-                yield Button(
-                    "Create audio script",
-                    id="artifacts-cast-button",
-                    compact=True,
-                    disabled=cast_disabled,
-                    tooltip=guidance,
-                )
-            if not self.scripts:
-                return
+                yield from self._audio_controls()
 
-            selected_script_key = (
-                str(self.selected_script.get("id")) if self.selected_script else None
-            )
-            scripts_table = DataTable(id="artifacts-scripts-table")
-            # The keys are kept so `_restyle_script_row` can update cells on
-            # the MOUNTED table when the selection moves (task-16852) --
-            # mirrors `_briefings_column_keys` above.
-            self._scripts_column_keys = tuple(
-                scripts_table.add_columns("Preset", "Status", "Created", "Audio")
-            )
-            selected_script_index: int | None = None
-            for index, row in enumerate(self.scripts):
-                row_key = str(row.get("id"))
-                if row_key == selected_script_key:
-                    selected_script_index = index
-                style = (
-                    self._SELECTED_ROW_STYLE if row_key == selected_script_key else ""
-                )
-                scripts_table.add_row(*self._script_row_cells(row, style), key=row_key)
-            if selected_script_index is not None:
-                # Same TASK-1105 seeding as the briefings table above.
-                scripts_table.cursor_coordinate = Coordinate(selected_script_index, 0)
-            yield scripts_table
+    _audio_options_for: int | None = None
 
-            # Task-16852: everything below the scripts table is SCRIPT-
-            # selection-dependent, so it lives behind its own nested
-            # recompose boundary -- selecting a script rebuilds
-            # `ScriptDetailRegion` alone, and the scripts table above it
-            # (focus, cursor, scroll) survives. See the class's own
-            # docstring; mirrors `BriefingDetailRegion` one level down.
-            yield ScriptDetailRegion(self, id="artifacts-script-detail-region")
+    @on(Collapsible.Toggled, "#artifacts-optional-audio")
+    def _remember_audio_options(self, event: Collapsible.Toggled) -> None:
+        """Retain the requested disclosure across a cast or preset refresh."""
+        if event.collapsible.is_attached and self.selected_briefing:
+            self._audio_options_for = (
+                None if event.collapsible.collapsed else self.selected_briefing["id"]
+            )
+
+    def _audio_controls(self):
+        """Show optional script creation and playback after a completed text."""
+        guidance = (
+            "Schedules write text only. Optional scripts need a speaker preset. "
+            "Audio needs a voice profile per speaker. Both can use paid quota."
+        )
+        if not briefing_audio.PYDUB_AVAILABLE:
+            guidance += f" {_MISSING_AUDIO}"
+        if self.guided:
+            guidance += " Open latest to choose a preset."
+        elif not self.presets:
+            guidance += " Create one in Presets…"
+        elif not any(p.get("id") == self.default_preset_id for p in self.presets):
+            guidance += " Choose a preset above."
+        cast_disabled = not self.presets and self.default_preset_id is None
+        requirements = Static(
+            guidance, classes="h-auto", id="artifacts-audio-requirements"
+        )
+        # When Tab skips the disabled action, keep its explanation reachable.
+        requirements.can_focus = cast_disabled
+        yield requirements
+        with Horizontal(
+            id="artifacts-scripts-toolbar", classes="destination-filter-strip"
+        ):
+            yield Button(
+                "Create audio script",
+                id="artifacts-cast-button",
+                compact=True,
+                disabled=cast_disabled,
+                tooltip=guidance,
+            )
+        if not self.scripts:
+            return
+
+        selected_script_key = (
+            str(self.selected_script.get("id")) if self.selected_script else None
+        )
+        scripts_table = DataTable(id="artifacts-scripts-table")
+        # The keys are kept so `_restyle_script_row` can update cells on
+        # the MOUNTED table when the selection moves (task-16852) --
+        # mirrors `_briefings_column_keys` above.
+        self._scripts_column_keys = tuple(
+            scripts_table.add_columns("Preset", "Status", "Created", "Audio")
+        )
+        selected_script_index: int | None = None
+        for index, row in enumerate(self.scripts):
+            row_key = str(row.get("id"))
+            if row_key == selected_script_key:
+                selected_script_index = index
+            style = self._SELECTED_ROW_STYLE if row_key == selected_script_key else ""
+            scripts_table.add_row(*self._script_row_cells(row, style), key=row_key)
+        if selected_script_index is not None:
+            # Same TASK-1105 seeding as the briefings table above.
+            scripts_table.cursor_coordinate = Coordinate(selected_script_index, 0)
+        yield scripts_table
+
+        # Task-16852: everything below the scripts table is SCRIPT-
+        # selection-dependent, so it lives behind its own nested
+        # recompose boundary -- selecting a script rebuilds
+        # `ScriptDetailRegion` alone, and the scripts table above it
+        # (focus, cursor, scroll) survives. See the class's own
+        # docstring; mirrors `BriefingDetailRegion` one level down.
+        yield ScriptDetailRegion(self, id="artifacts-script-detail-region")
 
     def compose_script_detail(self):
         """The nested script-detail region's content, yielded by
@@ -1741,6 +1909,8 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
         """
         row = self.selected_briefing
         if row is None:
+            if not self.can_generate or self.input_snapshot is None:
+                return Text("")
             return Text(_NO_SELECTION if self.briefings else _NO_BRIEFINGS)
 
         status = _status_text(row)
@@ -2327,6 +2497,7 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             "artifacts-start-setup": "setup",
             "briefing-setup-back": "back",
             "briefing-setup-quiet": "quiet",
+            "briefing-setup-done": "done",
             "briefing-open-latest": "latest",
         }
         if button_id in guide_actions:

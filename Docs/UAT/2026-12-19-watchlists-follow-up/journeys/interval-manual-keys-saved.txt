@@ -1,0 +1,43 @@
+160×42 · focus #artifacts-input-off
+   ────╮
+ ‹ sts │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F11 Calendar   More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                                                        ││
+│ New  Rename  Delete      ││    │  Briefings                                                                                                             ││
+│ Add existing  Remove     ││    │                                                                                                                        ││
+│Counts: unread items      ││    │ Next attempt eligible at: 2026-12-20 17:58 PST. Automation: saved Every 24 hours for Morning Brief · active.           ││
+│ ▸  All sources  1        ││    │ Schedules run while the app is open.                                                                                   ││
+│ ▸  Unassigned  0         ││    │ Feed checks · off in Settings · Last successful check 2026-12-19 17:58 PST · Check manually in Sources → select        ││
+│ ▸  All Unread  1         ││    │ feed → Check now                                                                                                       ││
+│ Today  1                 ││    │ Last attempt: 2026-12-19 17:58 PST. Last text written: 2026-12-19 17:58 PST.                                           ││
+│ ★ Starred  0             ││    │ Read the next text via Ctrl+5 → Open latest or Library Reports. Stop in Briefings → Turn off briefing.                 ││
+│ ▸  Morning Brief  1      ││    │   Edit schedule   Turn off briefing   Open latest                                                                      ││
+│Next attempt              ││    │   Preview inputs                                                                                                       ││
+│2026-12-20 17:58 PST      ││    │ 1/1 feeds checked · Last check Today 17:58 · 0 eligible. No new items for the next attempt yet.                        ││
+│  Open latest             ││    │ Briefings for Morning Brief · Saved on this device — scheduled every 24 hours while the app is open. Provider ·        ││
+│                          ││    │ llama_cpp · guide-model — Configured. Last briefing used this pair. This model receives titles, links, excerpts and    ││
+│                          ││<---│ changes. Paid API quota may apply.                                                                                     ││<---
+│                          ││    │   Generate briefing  Reload history                                                                                    ││
+│                          ││    │  Mode Queued first            ▼ Preset App default           ▼     Presets…                                            ││
+│                          ││    │ ▶ More briefing actions                                                                                                ││
+│                          ││    │  Status    Window (local)              Items  Featured  Overflow  Created                                              ││
+│                          ││    │  complete  Dec 12 17:58 – Today 17:58  1      0         0         Today 17:58                                          ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │ ▊ Local window · Dec 12 17:58 – Today 17:58 · complete                                                                 ││
+│                          ││    │ ▊ Provider · llama_cpp/guide-model                                                                                     ││
+│                          ││    │ ▊                                                                                                                  ▁▁  ││
+│                          ││    │ ▊ Library hours, first edition [item 1]                                                                                ││
+│                          ││    │  Citation · t Schedule                                                                             Status              ││
+│                          ││    │  [item 1] City update 1                                                                            Available           ││
+│                          ││    │ ▶ Briefing details                                                                                                     ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit

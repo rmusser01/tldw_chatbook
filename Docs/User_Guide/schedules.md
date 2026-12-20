@@ -2,42 +2,79 @@
 
 ## Recurring Watchlists briefings
 
-Press **Ctrl+7** and look for **Local Watchlist briefings**. The count
-includes saved schedules even when scheduling is disabled. An empty task
-queue can still have scheduled briefings.
+Open **Schedules** (**Ctrl+7**) and look for **Local Watchlist briefings**.
+You'll see saved briefing schedules here even when scheduling is disabled
+or the task queue is empty.
 
-- **Manage briefings** opens **Watchlists → Briefings**. Choose a list if
-  several have schedules. Use **Open latest**, **Edit schedule** or
-  **Turn off briefing** there. If you're starting from scratch, follow the
-  [Watchlists quickstart](watchlists-quickstart.md).
-- **Library Reports** opens the briefing history across Watchlists, including
-  kept copies. Reading a report makes no new model call.
-- **Watchlists → Sources → Next check** shows when a feed is due to be
-  fetched. A briefing attempts to write text from items already collected.
-  Turning a briefing off leaves automatic feed checks alone.
+- Click **Manage briefings** or tab to it and press **Enter**. A single
+  scheduled list opens directly in **Watchlists → Briefings**. If several
+  are scheduled, click a name or use the arrow keys and **Enter**.
+- Choose **Open latest** for the last written summary. **Last attempt**
+  can be later than **Last text written** if a run was quiet or failed.
+  **Library Reports** in Schedules opens reports across Watchlists,
+  including kept copies. Reading makes no model call.
+- Choose **Edit schedule** to review a new time. Confirm **Save schedule**
+  or review any warning before choosing **Schedule anyway**. **Back**
+  or **Escape** discards the draft.
 
-**Daily at a local time** uses the chosen time zone and can catch up once
-on the same local day. **Rolling interval** counts elapsed time from the
-latest attempt or completion, including manual attempts. An overdue
-interval can run once when you reopen Chatbook. Both require the local
-app to be open. Use **F4 Settings → Domain Defaults → Schedules** to
-enable or disable scheduled briefings across all lists. See
-[Scheduled briefings](watchlists.md#scheduled-briefings) for timing examples.
+### Start with your own feed
 
-Recurring briefing model resolution is independent of the currently open chat.
-The scheduler first uses the collection's persisted briefing provider/model
-preset. Without one, it reads the persisted `chat_defaults` provider and model
-at run time; if that model is empty, it uses the configured model saved for that
-same provider. Changing a conversation's model does not silently change future
-briefings; edit a persisted briefing or provider setting when you want the
-recurrence to use a different model.
+Open **Watchlists** (**Ctrl+5**) and choose **Set up a daily briefing**
+in empty **Read**. With existing feeds, select **All sources** and open
+**Briefings** (**6**) to start setup. Follow the
+[Watchlists quickstart](watchlists-quickstart.md) to check a local feed.
+**Generate once** writes now. **Choose a schedule** opens the review
+without a sample run. In ordinary **Briefings**, use **Schedule briefing**.
+Review the model and timing before choosing **Start briefing schedule**.
+Each summary can send titles, links and excerpts to your provider and
+use paid quota. The text is saved on this device.
 
-The Watchlists editor requires a configured provider and a successful
-feed check to start a schedule. An existing schedule can stay saved
-when the provider becomes unavailable. A Console receipt with
-`briefing_route_ready: false` calls for provider setup in Settings.
-Check **Last attempt** and **Last text written** in **Briefings**.
-A scheduler reload alone cannot tell you whether the model wrote text.
+After a successful check with **No new items**, use **Schedule briefing**
+and **Schedule anyway** for future attempts using collected stories. A quiet
+attempt makes no model call and leaves earlier text intact.
+
+### When the next attempt runs
+
+Keep Chatbook open. **Next attempt** shows when the scheduler can try.
+A reload confirms the scheduler saw your changes. Check **Last text written**
+for the result.
+
+- **Daily at a local time** keeps **08:00** in `America/Los_Angeles`
+  even if you travel or generate manually. The first slot is the next
+  08:00 after confirmation. Reopening later that day allows one late
+  attempt. Earlier dates are skipped. A quiet or failed scheduled attempt
+  uses that day's slot.
+- **Rolling interval → Every 24 hours** counts from the latest attempt
+  or completion, including manual, quiet and failed attempts. With no
+  previous attempt, confirming can use quota immediately. On reopening,
+  an overdue schedule can run once and the interval starts over.
+
+**Sources → Next check** shows when a feed is due for a refresh. Writing
+uses collected stories. If feed checks are off, select the feed in
+**Sources** and choose **Check now**. Check **Last successful check**
+before expecting new stories.
+
+For a missing model, choose **Open Settings → Providers & Models** and
+return with **Ctrl+5**. The scheduler uses the Watchlist's saved briefing
+preset first, then the provider and model saved in `chat_defaults`. If
+that model is empty, it uses the saved model for the same provider.
+Changing the model in an open chat leaves scheduled writing unchanged.
+An existing schedule can stay saved when the model is unavailable.
+If you use Console, a receipt with `briefing_route_ready: false` calls for
+the same provider setup.
+
+### Stop writing or pause feed checks
+
+In **Briefings**, choose **Turn off briefing** and confirm with the same
+button. A run in progress can finish. History and feed checks stay
+in place. **F4 Settings → Domain Defaults → Schedules** controls scheduled
+writing across all lists.
+
+To pause a feed too, open **Sources** (**2**) and press **Enter** on the
+row, or click its name and open the **Inspector** on the right. Choose
+**Pause feed checks**, review all affected Watchlists and confirm **Pause**.
+If the Inspector or button is hidden, try a 100×42 terminal and reopen the Inspector.
+See [Stop or pause](watchlists.md#stop-or-pause) to resume monitoring.
 
 ## What this screen is for
 

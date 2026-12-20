@@ -1,0 +1,147 @@
+{
+  "controls": [
+    {
+      "target": "#wc-setup-briefing",
+      "click": [
+        3,
+        10
+      ]
+    },
+    {
+      "target": "#watchlist-name-input",
+      "click": [
+        58,
+        19
+      ]
+    },
+    {
+      "target": "#watchlist-name-submit",
+      "click": [
+        66,
+        23
+      ]
+    },
+    {
+      "target": "#artifacts-input-add",
+      "click": [
+        38,
+        14
+      ]
+    },
+    {
+      "target": "#sources-create-name",
+      "click": [
+        46,
+        16
+      ]
+    },
+    {
+      "target": "#sources-create-url",
+      "click": [
+        103,
+        16
+      ]
+    },
+    {
+      "target": "#sources-create-submit",
+      "click": [
+        38,
+        24
+      ]
+    },
+    {
+      "target": "#artifacts-input-check",
+      "click": [
+        38,
+        17
+      ]
+    },
+    {
+      "target": "#artifacts-generate-button",
+      "click": [
+        38,
+        27
+      ]
+    },
+    {
+      "target": "#briefing-open-latest",
+      "click": [
+        54,
+        14
+      ]
+    },
+    {
+      "target": "#artifacts-reader",
+      "click": [
+        39,
+        29
+      ]
+    },
+    {
+      "target": "#artifacts-edit-schedule",
+      "click": [
+        38,
+        17
+      ]
+    },
+    {
+      "target": "#briefing-schedule-save",
+      "click": [
+        74,
+        32
+      ]
+    },
+    {
+      "target": "#scheduling-manage-briefings",
+      "click": [
+        201,
+        9
+      ]
+    },
+    {
+      "target": "#artifacts-reader",
+      "click": [
+        39,
+        28
+      ]
+    },
+    {
+      "target": "#artifacts-input-off",
+      "click": [
+        25,
+        16
+      ]
+    },
+    {
+      "target": "#briefing-schedule-save",
+      "click": [
+        44,
+        26
+      ]
+    }
+  ],
+  "calls": [
+    [
+      "llama_cpp",
+      "guide-model"
+    ],
+    [
+      "llama_cpp",
+      "guide-model"
+    ]
+  ],
+  "fetches": 2,
+  "notifications": [
+    {
+      "title": "Daily brief ready",
+      "message": "Morning Brief \u2014 Briefing text written. Watchlists \u2192 Briefings \u2192 Open latest. Use Turn off briefing to stop future runs.",
+      "source_entity_id": "2"
+    }
+  ],
+  "statuses": [
+    "complete",
+    "complete"
+  ],
+  "stopped": true,
+  "retained_feed": true
+}

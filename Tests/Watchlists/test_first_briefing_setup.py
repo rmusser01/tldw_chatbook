@@ -26,6 +26,19 @@ async def _wait(pilot, predicate, description):
     raise AssertionError(f"Timed out waiting for {description}")
 
 
+async def _wait_for_read_start(pilot, screen):
+    """Use the local read retry once if the initial lookup hit its deadline."""
+    await _wait(
+        pilot,
+        lambda: screen.query("#wc-setup-briefing, #wc-retry-local-snapshot"),
+        "local read",
+    )
+    if screen.query("#wc-retry-local-snapshot"):
+        assert not screen.query("#wc-setup-briefing")
+        assert await pilot.click("#wc-retry-local-snapshot")
+    await _wait(pilot, lambda: screen.query("#wc-setup-briefing"), "setup invitation")
+
+
 async def _activate(pilot, screen, selector):
     """Reach a mounted action with the keyboard, including after recomposition."""
     await _wait(pilot, lambda: bool(screen.query(selector)), selector)
@@ -84,7 +97,32 @@ async def test_guided_review_does_not_activate_recurrence(monkeypatch, item_coun
         assert str(screen.query_one("#wl-tab-artifacts", Button).label) == "Briefings"
         await _activate(pilot, screen, "#artifacts-start-setup")
         await _wait(pilot, lambda: bool(screen.query("#briefing-setup-back")), "guide")
-        assert bool(screen.query("#artifacts-edit-schedule")) == (not item_count)
+        assert screen.query("#artifacts-edit-schedule")
+        if item_count:
+            await _wait(
+                pilot,
+                lambda: screen.focused is screen.query_one("#artifacts-preview-inputs"),
+                "preview focus",
+            )
+            await pilot.press("tab")
+            assert screen.focused is screen.query_one("#artifacts-generate-button")
+            await pilot.press("tab")
+            choice = screen.query_one("#artifacts-edit-schedule", Button)
+            assert screen.focused is choice and str(choice.label) == "Choose a schedule"
+            await pilot.press("enter")
+            await _wait(
+                pilot, lambda: host.screen.query("#briefing-schedule-kind"), "review"
+            )
+            await pilot.press("enter", "down", "down", "enter")
+            await _wait(
+                pilot,
+                lambda: not host.screen.query_one("#briefing-schedule-save").disabled,
+                "rolling preview",
+            )
+            await pilot.press("escape")
+            await _wait(pilot, lambda: host.screen is screen, "back to guide")
+            assert screen.focused is choice
+            assert not db.list_briefing_schedules()
         assert not chat.calls and not db.list_briefings(wid)
         if not item_count:
             await _activate(pilot, screen, "#briefing-setup-quiet")
@@ -98,7 +136,7 @@ async def test_guided_review_does_not_activate_recurrence(monkeypatch, item_coun
             assert "quota" in str(
                 screen.query_one("#artifacts-scope-note", Static).content
             )
-            await _activate(pilot, screen, "#artifacts-generate-button")
+            await pilot.press("shift+tab", "enter")
             await _wait(
                 pilot, lambda: screen.query("#briefing-open-latest"), "written text"
             )
@@ -114,7 +152,8 @@ async def test_guided_review_does_not_activate_recurrence(monkeypatch, item_coun
         assert not db.list_briefing_schedules()
 
 
-async def test_keyboard_first_briefing_from_feed_to_saved_text(monkeypatch):
+@pytest.mark.parametrize("size", [(80, 24), (160, 42)])
+async def test_keyboard_first_briefing_from_feed_to_saved_text(monkeypatch, size):
     from datetime import datetime, timezone
 
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-api-key")
@@ -122,7 +161,7 @@ async def test_keyboard_first_briefing_from_feed_to_saved_text(monkeypatch):
     chat = _FakeChat()
     _use_fake_chat(monkeypatch, chat)
     app._cli_no_splash = True
-    async with app.run_test(size=(160, 42)) as pilot:
+    async with app.run_test(size=size) as pilot:
         await _wait(pilot, lambda: app._ui_ready, "shell startup")
         await pilot.press("ctrl+5")
         await _wait(pilot, lambda: app.screen.query("#wc-setup-briefing"), "Read")
@@ -148,10 +187,30 @@ async def test_keyboard_first_briefing_from_feed_to_saved_text(monkeypatch):
 
         monkeypatch.setattr(app, "watchlists_operation_coordinator", None)
         monkeypatch.setattr(screen._controller, "check_now", check)
-        await _activate(pilot, screen, "#wc-setup-briefing")
+
+        async def continue_to(target):
+            await _wait(
+                pilot,
+                lambda: any(w.is_mounted for w in screen.query("#" + target)),
+                target,
+            )
+            await pilot.pause()
+            tabs = 0
+            if getattr(screen.focused, "id", None) != target:
+                tabs = 1
+                await pilot.press("tab")
+            print("handoff", size, target, tabs, flush=True)
+            assert screen.focused is screen.query_one("#" + target), (
+                target,
+                screen.focused,
+            )
+            assert screen.focused in screen._compositor.visible_widgets
+            await pilot.press("enter")
+
+        await continue_to("wc-setup-briefing")
         await _wait(pilot, lambda: app.screen.query("#watchlist-name-input"), "name")
         await pilot.press(*"Daily", "enter")
-        await _activate(pilot, screen, "#artifacts-input-add")
+        await continue_to("artifacts-input-add")
         await _wait(
             pilot,
             lambda: getattr(screen.focused, "id", None) == "sources-create-name",
@@ -167,7 +226,9 @@ async def test_keyboard_first_briefing_from_feed_to_saved_text(monkeypatch):
         assert screen.query("#briefing-setup-back")
         assert len(service.list_sources(wid)) == 1
         assert not checks and not chat.calls
-        await _activate(pilot, screen, "#artifacts-input-check")
+        await pilot.resize_terminal(100, 30)
+        await pilot.resize_terminal(*size)
+        await continue_to("artifacts-input-check")
         await _wait(
             pilot,
             lambda: (
@@ -179,8 +240,14 @@ async def test_keyboard_first_briefing_from_feed_to_saved_text(monkeypatch):
         )
         assert not chat.calls
         assert checks == [("local", service.list_sources(wid)[0])]
-        await _activate(pilot, screen, "#artifacts-generate-button")
+        await continue_to("artifacts-generate-button")
         await _wait(pilot, lambda: screen.query("#briefing-open-latest"), "saved text")
+        await continue_to("briefing-open-latest")
+        await _wait(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == "artifacts-reader",
+            "saved reader",
+        )
         assert [row["status"] for row in db.list_briefings(wid)] == ["complete"]
         assert not db.list_briefing_schedules()
         assert len(chat.calls) == 1
@@ -295,7 +362,7 @@ async def test_no_clipped_first_actions_or_fictitious_reader_at_compact_size():
     host = _visual_destination_harness(app, "watchlists_collections")
     async with host.run_test(size=(100, 30)) as pilot:
         screen = host.screen
-        await _wait(pilot, lambda: screen.query("#wc-setup-briefing"), "start")
+        await _wait_for_read_start(pilot, screen)
         await pilot.pause()
 
         def paint():
@@ -313,5 +380,173 @@ async def test_no_clipped_first_actions_or_fictitious_reader_at_compact_size():
         await pilot.pause()
         frame = paint()
         assert "Add feed" in frame and "Link existing" in frame
-        assert "Use example feeds" not in frame
+        assert "Use live example feeds" not in frame
         assert "New source" not in frame
+
+
+async def test_done_after_writing_last_story_confirms_the_saved_result(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-api-key")
+    app = _build_test_app()
+    wid = _seed_watchlist(app, items=1)
+    db = app.watchlist_bundle_service.db
+    chat = _FakeChat()
+    _use_fake_chat(monkeypatch, chat)
+    async with _open_artifacts(app, wid, visual=True) as (screen, pilot, host):
+        notices = []
+        notify = screen._notify_watchlists
+
+        def record_notice(msg, **kwargs):
+            notices.append(str(msg))
+            return notify(msg, **kwargs)
+
+        monkeypatch.setattr(screen, "_notify_watchlists", record_notice)
+        await _activate(pilot, screen, "#artifacts-start-setup")
+        await _wait(pilot, lambda: screen.query("#briefing-setup-back"), "guide")
+        await _activate(pilot, screen, "#artifacts-generate-button")
+        await _wait(pilot, lambda: screen.query("#briefing-open-latest"), "written")
+        heading = str(screen.query_one("#briefing-setup-step", Static).content)
+        assert "Saved Morning AI Brief" in heading and "1 story covered" in heading
+        assert "0 remaining" in str(
+            screen.query_one("#artifacts-input-status", Static).content
+        )
+        assert screen.query("#artifacts-edit-schedule")
+        assert not screen.query("#briefing-setup-quiet")
+        await _activate(pilot, screen, "#briefing-setup-done")
+        await _wait(pilot, lambda: not screen.query("#briefing-setup-back"), "done")
+        assert "Saved Morning AI Brief" in notices[-1]
+        assert [row["status"] for row in db.list_briefings(wid)] == ["complete"]
+        assert len(chat.calls) == 1 and not db.list_briefing_schedules()
+
+
+async def test_saved_schedule_and_quiet_inputs_do_not_offer_another_setup():
+    app = _build_test_app()
+    wid = _seed_watchlist(app, items=0)
+    app.subscriptions_db.set_watchlist_briefing_settings(
+        wid, briefing_cadence_seconds=86400
+    )
+    async with _open_artifacts(app, wid, visual=True) as (screen, pilot, host):
+        assert screen.query("#artifacts-input-off")
+        assert not screen.query("#artifacts-start-setup")
+        assert (
+            "schedule anyway"
+            not in str(
+                screen.query_one("#artifacts-input-status", Static).content
+            ).lower()
+        )
+
+
+async def test_aggregate_briefings_require_explicit_choice_and_revalidate_identity():
+    app = _build_test_app()
+    service = app.watchlist_bundle_service
+    db = service.db
+    wid = _seed_watchlist(app)
+    db.update_briefing(
+        db.insert_briefing(wid), status="complete", body_markdown="Saved here"
+    )
+    db.set_watchlist_briefing_settings(wid, briefing_cadence_seconds=86400)
+    other = service.create("[bold]Other")["id"]
+    async with _open_artifacts(app, None, visual=True) as (screen, pilot, host):
+        assert "Choose a Watchlist" in str(
+            screen.query_one("#artifacts-scope-note", Static).content
+        )
+        assert "No saved" not in str(
+            screen.query_one("#artifacts-detail", Static).content
+        )
+        assert "[bold]Other" in str(
+            screen.query_one(f"#briefing-choice-{other}", Button).label
+        )
+        assert "Off" in str(
+            screen.query_one(f"#briefing-timing-{other}", Static).content
+        )
+        timing = str(screen.query_one(f"#briefing-timing-{wid}", Static).content)
+        assert (
+            "Last text written" in timing
+            and "Next attempt" in timing
+            and "Never" not in timing
+        )
+        start = screen.query_one("#artifacts-start-setup", Button)
+        start.focus()
+        await pilot.press("enter")
+        await _wait(pilot, lambda: host.screen is not screen, "choice")
+        await pilot.press("escape")
+        await _wait(
+            pilot, lambda: host.screen is screen and screen.focused is start, "cancel"
+        )
+        service.delete(other)
+        screen.query_one(f"#briefing-choice-{other}", Button).press()
+        await _wait(
+            pilot,
+            # Removing the old page precedes mounting its replacement.
+            lambda: (
+                not screen.query(f"#briefing-choice-{other}")
+                and screen.query(f"#briefing-choice-{wid}")
+            ),
+            "refreshed Watchlists after a stale choice",
+        )
+        assert screen._briefing_watchlist_id() is None
+        before = db.conn.total_changes
+        screen.query_one(f"#briefing-choice-{wid}", Button).press()
+        await _wait(pilot, lambda: bool(screen._selected_briefing), "saved briefing")
+        assert screen._briefing_watchlist_id() == wid
+        assert screen._selected_briefing["body_markdown"] == "Saved here"
+        assert db.conn.total_changes == before
+
+
+async def test_aggregate_read_failure_is_retryable_and_distinct_from_zero_lists(
+    monkeypatch,
+):
+    app = _build_test_app()
+    db = app.watchlist_bundle_service.db
+    with monkeypatch.context() as patch:
+
+        def broken(*args, **kwargs):
+            raise RuntimeError("private error")
+
+        patch.setattr(db, "list_briefing_choices", broken, raising=False)
+        async with _open_artifacts(app, None, visual=True) as (screen, pilot, host):
+            assert "Could not" in str(
+                screen.query_one("#briefing-choices-status", Static).content
+            )
+            patch.undo()
+            screen.query_one("#briefing-choices-retry", Button).press()
+            await _wait(
+                pilot,
+                lambda: (
+                    "Create"
+                    in str(screen.query_one("#briefing-choices-status", Static).content)
+                ),
+                "empty choices",
+            )
+            assert not screen.query_one("#artifacts-input-new", Button).disabled
+
+
+async def test_short_editor_global_help_and_pane_cycle_keep_draft():
+    app = _build_test_app()
+    app._cli_no_splash = True
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _wait(pilot, lambda: app._ui_ready, "startup")
+        await pilot.press("ctrl+5")
+        await _wait(pilot, lambda: app.screen.query("#wc-setup-briefing"), "empty read")
+        screen = app.screen
+        preferred = screen.region_layout
+        await pilot.press("n")
+        await _wait(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == "sources-create-name",
+            "name",
+        )
+        await pilot.press(*"Daily", "tab")
+        field = screen.focused
+        assert field.id == "sources-create-url"
+        await pilot.press("f6")
+        assert screen.focused is not field
+        assert screen.focused in screen._compositor.visible_widgets
+        await pilot.press("f6", "f6")
+        assert screen.focused.id == "wl-region-items"
+        await pilot.press("f1")
+        await _wait(pilot, lambda: app.screen is not screen, "help")
+        await pilot.press("escape")
+        await _wait(pilot, lambda: app.screen is screen, "return")
+        assert screen.query_one("#sources-create-name").value == "Daily"
+        assert screen.region_layout == preferred
+        assert not app.watchlist_bundle_service.list_watchlists()

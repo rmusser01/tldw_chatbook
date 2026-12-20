@@ -1,0 +1,31 @@
+100×30 · focus #briefing-schedule-kind
+                                                ╭───────────────╮
+ ⌃╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+──│                           Morning Brief · Schedule a text briefing                           │──
+ W│ Briefing schedule                                                                            │
+ B│ Off · On request only                                                                        │
+  │                                                                                              │
+  │ Morning Brief · Saved · daily at 08:00 America/Los_Angeles · Scheduler running               │
+  │ Feed checks · off in Settings · Last successful check 2026-12-19 18:02 PST · Check manually  │
+Lo│ in Sources → select feed → Check now                                                         │
+│ │ Last checked 2026-12-19 18:02 PST · Last attempt: 2026-12-20 08:03 PST. Last text written:   │
+│ │ 2026-12-20 08:03 PST.                                                                        │
+│ │ 1 of 1 feeds checked · 0 eligible items · Queued first                                       │
+│ │ llama_cpp · guide-model — Configured. Last briefing used this pair. This model receives      │
+│ │ titles, links, excerpts and changes. Paid API quota may apply.                               │
+│ │ Text in Watchlists → Morning Brief → Briefings and Library → Reports. Stop with Turn off     │
+│ │ briefing in Briefings.                                                                       │
+│ │                                                                                              │
+│ │                                                                                              │
+│-│                                                                                              │--
+│ │                                                                                              │
+│ │                                                                                              │
+│ │                                                                                              │
+│ │ Morning Brief · Stop scheduled writing. On request only. Feed checks, membership, presets    │
+│ │ and history stay unchanged. A briefing already in progress can finish.                       │
+│ │                                                                                              │
+│ │                                                                                              │
+│ │                              Back          Turn off briefing                                 │
+│ │                                                                                              │
+│ ╰──────────────────────────────────────────────────────────────────────────────────────────────╯
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit

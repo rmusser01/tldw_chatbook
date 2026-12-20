@@ -1,0 +1,1198 @@
+ 0 Tabs to wc-setup-briefing · wc-setup-briefing
+ 0 Tabs to wc-setup-briefing · wc-setup-briefing
+ 0 Tabs to watchlist-name-input · watchlist-name-input
+ 0 Tabs to artifacts-input-add · artifacts-input-add
+ 0 Tabs to sources-create-name · sources-create-name
+ 1 Tabs to sources-create-url · sources-create-name → sources-create-url
+ 7 Tabs to sources-create-submit · sources-create-url → sources-create-type → sources-create-active → sources-create-watchlist → sources-create-new-watchlist → sources-create-tags → sources-create-frequency → sources-create-submit
+ 0 Tabs to sources-create-url · sources-create-url
+ 1 Tabs to sources-create-type · sources-create-url → sources-create-type
+ 1 Tabs to sources-create-active · sources-create-type → sources-create-active
+ 1 Tabs to sources-create-watchlist · sources-create-active → sources-create-watchlist
+ 1 Tabs to sources-create-new-watchlist · sources-create-watchlist → sources-create-new-watchlist
+ 1 Tabs to sources-create-tags · sources-create-new-watchlist → sources-create-tags
+ 1 Tabs to sources-create-frequency · sources-create-tags → sources-create-frequency
+ 1 Tabs to sources-create-submit · sources-create-frequency → sources-create-submit
+ 0 Tabs to artifacts-input-check · artifacts-input-check
+ 1 Tabs to artifacts-generate-button · artifacts-preview-inputs → artifacts-generate-button
+ 0 Tabs to briefing-open-latest · briefing-open-latest
+ 0 Tabs to artifacts-reader · artifacts-reader
+ 1 Tabs to artifacts-citations-table · artifacts-reader → artifacts-citations-table
+t from citations
+ 0 Tabs to artifacts-edit-schedule · artifacts-edit-schedule
+ 0 Tabs to briefing-schedule-kind · briefing-schedule-kind
+ 3 Tabs to briefing-schedule-back · briefing-schedule-kind → briefing-schedule-time → briefing-schedule-zone → briefing-schedule-back
+ 0 Tabs to artifacts-edit-schedule · artifacts-edit-schedule
+ 0 Tabs to briefing-schedule-kind · briefing-schedule-kind
+ 4 Tabs to briefing-schedule-save · briefing-schedule-kind → briefing-schedule-time → briefing-schedule-zone → briefing-schedule-back → briefing-schedule-save
+ 1 Tabs to artifacts-input-off · artifacts-edit-schedule → artifacts-input-off
+ 2 Tabs to briefing-schedule-save · briefing-schedule-kind → briefing-schedule-back → briefing-schedule-save
+ 0 Tabs to artifacts-edit-schedule · artifacts-edit-schedule
+
+Entry · 120x36 · focus #wc-setup-briefing Region(x=1, y=10, width=25, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Read: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Use your feeds. Generate once or Choose a schedule after checking them.
+
+  Set up a daily briefing    New source     Import OPML
+
+│    ╭────────────────────────────────────────────────╮│    ╭─────────────────────────────────────────────────────╮│
+│    │                                                ││    │Content                                              ││
+│    │  Read                                          ││    │                                                     ││
+│    │                                                ││    │ Name a Watchlist and add a feed.                    ││
+│    │                                                ││    │ Check now collects stories without calling a model. ││
+│    │                                                ││    │ Review the titles and model before using paid       ││
+│    │                                                ││    │ quota.                                              ││
+│    │                                                ││    │                                                     ││
+│    │                                                ││    │                                                     ││
+│    │                                                ││    │                                                     ││
+│--->│                                                ││<---│                                                     ││<---
+│    │                                                ││    │                                                     ││
+│    │                                                ││    │                                                     ││
+│    │                                                ││    │                                                     ││
+│    │                                                ││    │                                                     ││
+│    │                                                ││    │                                                     ││
+│    │                                                ││    │                                                     ││
+│    │                                                ││    │                                                     ││
+│    │                                                ││    │                                                     ││
+│    │                                                ││    │                                                     ││
+│    │                                                ││    │                                                     ││
+│    ╰────────────────────────────────────────────────╯│    ╰─────────────────────────────────────────────────────╯│
+ Daily model calls may cost money                                             Use live example feeds…      Dismiss
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Entry · 100x30 · focus #wc-setup-briefing Region(x=1, y=10, width=25, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflo  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Read: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Use your feeds. Generate once or Choose a schedule after checking them.
+
+  Set up a daily briefing    New source     Import OPML
+
+│    │    ╭───────────────────────────────────────────────────────────────────────────────────╮│
+│    │    │Content                                                                            ││
+│    │    │                                                                                   ││
+│    │    │ Name a Watchlist and add a feed.                                                  ││
+│    │    │ Check now collects stories without calling a model.                               ││
+│    │    │ Review the titles and model before using paid quota.                              ││
+│    │    │                                                                                   ││
+│--->│--->│                                                                                   ││<---
+│    │    │                                                                                   ││
+│    │    │                                                                                   ││
+│    │    │                                                                                   ││
+│    │    │                                                                                   ││
+│    │    │                                                                                   ││
+│    │    │                                                                                   ││
+│    │    │                                                                                   ││
+│    │    ╰───────────────────────────────────────────────────────────────────────────────────╯│
+ Daily model calls may cost money                         Use live example feeds…      Dismiss
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+F1 · 120x36 · focus #workbench-help-scroll Region(x=25, y=4, width=70, height=26)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+──────────────────────╭──────────────────────────────────────────────────────────────────────────╮──────────────────────
+ Watchlists | Monitore│                                                                          │
+ Backend Local     ▼ R│  Watchlists                                                              │
+                      │  First briefing:                                                         │
+                      │  - Local → Read or 6 Briefings → Set up a daily briefing. Name a         │
+   Read     Sources   │  Watchlist and choose Add feed. Check now fetches stories. Review the    │
+Use your feeds. Genera│  model, then Generate once or Choose a schedule.                         │
+                      │  - Review makes no model call. Writing can send titles, links and        │
+  Set up a daily brief│  excerpts to a paid model. Use live example feeds… offers real feeds     │
+                      │  and recurring costs.                                                    │
+│    ╭────────────────│  - 1=Read 2=Sources 3=Runs 4=Rules 5=Notifications 6=Briefings           │────────────────╮│
+│    │                │  7=Overview                                                              │                ││
+│    │  Read          │  Shortcuts:                                                              │                ││
+│    │                │  - j/k: Move between items                                               │                ││
+│    │                │  - Space: Next unread                                                    │alling a model. ││
+│    │                │  - m / s / o: Toggle read / star / open in browser                       │sing paid       ││
+│    │                │  - a / u: Mark all read / undo                                           │                ││
+│    │                │  - /: Search                                                             │                ││
+│    │                │  - r: Refresh all                                                        │                ││
+│    │                │  - Z: Article Focus                                                      │                ││
+│--->│                │  - n: New source                                                         │                ││<---
+│    │                │  - ?: Quick help                                                         │                ││
+│    │                │  - c / p: Check now / preview source                                     │                ││
+│    │                │  - d: Delete / ignore                                                    │                ││
+│    │                │  - F6: Move between panes and grips                                      │                ││
+│    │                │  - z: Toggle focused side pane                                           │                ││
+│    │                │  - [ / ]: Navigation / Inspector                                         │                ││
+│    │                │  └────────────────────────────────────────────────────────────────────┘  │                ││
+│    │                │                                                                          │                ││
+│    │                │       Close                                                              │                ││
+│    │                │                                                                          │                ││
+│    ╰────────────────╰──────────────────────────────────────────────────────────────────────────╯────────────────╯│
+ Daily model calls may cost money                                             Use live example feeds…      Dismiss
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Name saved · 120x36 · focus #artifacts-input-add Region(x=7, y=11, width=16, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│    │Daily briefing · Watchlist saved. Add a feed or link one you already follow. Scheduling is optional.        ││
+│    │       Back                                                                                                 ││
+│    │     Add feed     Link existing                                                                             ││
+│    │Automatic feed checks are off in Settings. Check manually in Sources → select feed → Check now.             ││
+│    │                                                                                                            ││
+│    │This Watchlist has no sources. Add a feed to continue.                                                      ││
+│    │Briefings for Morning Brief · Saved on this device, on request                                              ││
+│    │  Generate once   Reload history                                                                            ││
+│    │▶ More briefing actions                                                                                     ││
+│    │ Status  Window (local)  Items  Featured  Overflow  Created                                                 ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│--->│                                                                                                            ││<---
+│    │▊ No saved text for this Watchlist yet.                                                                     ││
+│    │▊                                                                                                           ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed name · 120x36 · focus #sources-create-name Region(x=41, y=15, width=32, height=3)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+No Watchlists sources yet.
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                ││
+│ New  Rename  Delete      ││    │  Sources                                                                       ││
+│ Add existing  Remove     ││    │                                                                                ││
+│Counts: unread items      ││    │  Search sources...                        New source  Add several…  Filters    ││
+│ ▸  All sources  0        ││    │      Preview        Check now      Import OPML     Export OPML                 ││
+│ ▸  Unassigned  0         ││    │       ┌──────────────────────────────┐     ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  ││
+│ ▸  All Unread  0         ││    │  Name │  City desk                   │ URL ▊  https://…                     ▎  ││
+│ Today  0                 ││    │       └──────────────────────────────┘     ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎  ││
+│ ★ Starred  0             ││    │ RSS or Atom feeds use https://example.org/feed                                 ││
+│ ▸  Morning Brief  0      ││    │ Web page tracks changes at https://example.org/news                            ││
+│                          ││    │  Type RSS                                             ▼  Active · On           ││
+│                          ││<---│  Watchlist Morning Brief                                 ▼   New Watchlist…    ││<---
+│                          ││    │  Tags Optional                                   Feed checks Every 1h      ▼   ││
+│                          ││    │ Feed checks only. Schedule briefings separately.                               ││
+│                          ││    │     Create       Cancel    Save before opening Settings.                       ││
+│                          ││    │  Name  Type  Status  Last checked  Next check  Active                          ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Address error · 120x36 · focus #sources-create-url Region(x=78, y=15, width=34, height=3)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+No Watchlists sources yet.
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                ││
+│ New  Rename  Delete      ││    │  Sources                                                                       ││
+│ Add existing  Remove     ││    │                                                                                ││
+│Counts: unread items      ││    │  Search sources...                        New source  Add several…  Filters    ││
+│ ▸  All sources  0        ││    │      Preview        Check now      Import OPML     Export OPML                 ││
+│ ▸  Unassigned  0         ││    │       ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎     ┌────────────────────────────────┐  ││
+│ ▸  All Unread  0         ││    │  Name ▊  City desk                   ▎ URL │  bad                           │  ││
+│ Today  0                 ││    │       ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎     └────────────────────────────────┘  ││
+│ ★ Starred  0             ││    │ Enter a full URL such as https://example.org/feed                              ││
+│ ▸  Morning Brief  0      ││    │  Type RSS                                             ▼  Active · On           ││
+│                          ││    │  Watchlist Morning Brief                                 ▼   New Watchlist…    ││
+│                          ││<---│  Tags Optional                                   Feed checks Every 1h      ▼   ││<---
+│                          ││    │ Feed checks only. Schedule briefings separately.                               ││
+│                          ││    │     Create       Cancel    Save before opening Settings.                       ││
+│                          ││    │  Name  Type  Status  Last checked  Next check  Active                          ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Address error · 100x30 · focus #sources-create-url Region(x=11, y=11, width=82, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflo  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+No Watchlists sources yet.
+│    ╭────────────────────────────────────────────────────────────────────────────────────────╮│
+│    │ Name  City desk                                                                        ││
+│    │ URL  bad                                                                               ││
+│    │Enter a full URL such as https://example.org/feed                                       ││
+│    │ Type RSS                                                       ▼  Active · On          ││
+│    │ Watchlist Morning Brief                                           ▼   New Watchlist…   ││
+│    │ Tags Optional                                             Feed checks Every 1h      ▼  ││
+│    │Feed checks only. Schedule briefings separately.                                        ││
+│    │    Create       Cancel    Save before opening Settings.                                ││
+│--->│                                                                                        ││<---
+│    │                                                                                        ││
+│    │                                                                                        ││
+│    │                                                                                        ││
+│    │                                                                                        ││
+│    │                                                                                        ││
+│    │                                                                                        ││
+│    │                                                                                        ││
+│    │                                                                                        ││
+│    │                                                                                        ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed URL · 120x36 · focus #sources-create-url Region(x=78, y=15, width=34, height=3)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+No Watchlists sources yet.
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                ││
+│ New  Rename  Delete      ││    │  Sources                                                                       ││
+│ Add existing  Remove     ││    │                                                                                ││
+│Counts: unread items      ││    │  Search sources...                        New source  Add several…  Filters    ││
+│ ▸  All sources  0        ││    │      Preview        Check now      Import OPML     Export OPML                 ││
+│ ▸  Unassigned  0         ││    │       ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎     ┌────────────────────────────────┐  ││
+│ ▸  All Unread  0         ││    │  Name ▊  City desk                   ▎ URL │  ttps://example.org/news.xml   │  ││
+│ Today  0                 ││    │       ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎     └────────────────────────────────┘  ││
+│ ★ Starred  0             ││    │ RSS or Atom feeds use https://example.org/feed                                 ││
+│ ▸  Morning Brief  0      ││    │ Web page tracks changes at https://example.org/news                            ││
+│                          ││    │  Type RSS                                             ▼  Active · On           ││
+│                          ││<---│  Watchlist Morning Brief                                 ▼   New Watchlist…    ││<---
+│                          ││    │  Tags Optional                                   Feed checks Every 1h      ▼   ││
+│                          ││    │ Feed checks only. Schedule briefings separately.                               ││
+│                          ││    │     Create       Cancel    Save before opening Settings.                       ││
+│                          ││    │  Name  Type  Status  Last checked  Next check  Active                          ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed type · 120x36 · focus #sources-create-type Region(x=41, y=20, width=50, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+No Watchlists sources yet.
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                ││
+│ New  Rename  Delete      ││    │  Sources                                                                       ││
+│ Add existing  Remove     ││    │                                                                                ││
+│Counts: unread items      ││    │  Search sources...                        New source  Add several…  Filters    ││
+│ ▸  All sources  0        ││    │      Preview        Check now      Import OPML     Export OPML                 ││
+│ ▸  Unassigned  0         ││    │       ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎     ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  ││
+│ ▸  All Unread  0         ││    │  Name ▊  City desk                   ▎ URL ▊  ttps://example.org/news.xml   ▎  ││
+│ Today  0                 ││    │       ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎     ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎  ││
+│ ★ Starred  0             ││    │ RSS or Atom feeds use https://example.org/feed                                 ││
+│ ▸  Morning Brief  0      ││    │ Web page tracks changes at https://example.org/news                            ││
+│                          ││    │  Type RSS                                             ▼  Active · On           ││
+│                          ││<---│  Watchlist Morning Brief                                 ▼   New Watchlist…    ││<---
+│                          ││    │  Tags Optional                                   Feed checks Every 1h      ▼   ││
+│                          ││    │ Feed checks only. Schedule briefings separately.                               ││
+│                          ││    │     Create       Cancel    Save before opening Settings.                       ││
+│                          ││    │  Name  Type  Status  Last checked  Next check  Active                          ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed active · 120x36 · focus #sources-create-active Region(x=104, y=20, width=8, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+No Watchlists sources yet.
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                ││
+│ New  Rename  Delete      ││    │  Sources                                                                       ││
+│ Add existing  Remove     ││    │                                                                                ││
+│Counts: unread items      ││    │  Search sources...                        New source  Add several…  Filters    ││
+│ ▸  All sources  0        ││    │      Preview        Check now      Import OPML     Export OPML                 ││
+│ ▸  Unassigned  0         ││    │       ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎     ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  ││
+│ ▸  All Unread  0         ││    │  Name ▊  City desk                   ▎ URL ▊  ttps://example.org/news.xml   ▎  ││
+│ Today  0                 ││    │       ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎     ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎  ││
+│ ★ Starred  0             ││    │ RSS or Atom feeds use https://example.org/feed                                 ││
+│ ▸  Morning Brief  0      ││    │ Web page tracks changes at https://example.org/news                            ││
+│                          ││    │  Type RSS                                             ▼  Active · On           ││
+│                          ││<---│  Watchlist Morning Brief                                 ▼   New Watchlist…    ││<---
+│                          ││    │  Tags Optional                                   Feed checks Every 1h      ▼   ││
+│                          ││    │ Feed checks only. Schedule briefings separately.                               ││
+│                          ││    │     Create       Cancel    Save before opening Settings.                       ││
+│                          ││    │  Name  Type  Status  Last checked  Next check  Active                          ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed watchlist · 120x36 · focus #sources-create-watchlist Region(x=46, y=21, width=48, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+No Watchlists sources yet.
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                ││
+│ New  Rename  Delete      ││    │  Sources                                                                       ││
+│ Add existing  Remove     ││    │                                                                                ││
+│Counts: unread items      ││    │  Search sources...                        New source  Add several…  Filters    ││
+│ ▸  All sources  0        ││    │      Preview        Check now      Import OPML     Export OPML                 ││
+│ ▸  Unassigned  0         ││    │       ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎     ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  ││
+│ ▸  All Unread  0         ││    │  Name ▊  City desk                   ▎ URL ▊  ttps://example.org/news.xml   ▎  ││
+│ Today  0                 ││    │       ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎     ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎  ││
+│ ★ Starred  0             ││    │ RSS or Atom feeds use https://example.org/feed                                 ││
+│ ▸  Morning Brief  0      ││    │ Web page tracks changes at https://example.org/news                            ││
+│                          ││    │  Type RSS                                             ▼  Active · On           ││
+│                          ││<---│  Watchlist Morning Brief                                 ▼   New Watchlist…    ││<---
+│                          ││    │  Tags Optional                                   Feed checks Every 1h      ▼   ││
+│                          ││    │ Feed checks only. Schedule briefings separately.                               ││
+│                          ││    │     Create       Cancel    Save before opening Settings.                       ││
+│                          ││    │  Name  Type  Status  Last checked  Next check  Active                          ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed new-watchlist · 120x36 · focus #sources-create-new-watchlist Region(x=94, y=21, width=18, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+No Watchlists sources yet.
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                ││
+│ New  Rename  Delete      ││    │  Sources                                                                       ││
+│ Add existing  Remove     ││    │                                                                                ││
+│Counts: unread items      ││    │  Search sources...                        New source  Add several…  Filters    ││
+│ ▸  All sources  0        ││    │      Preview        Check now      Import OPML     Export OPML                 ││
+│ ▸  Unassigned  0         ││    │       ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎     ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  ││
+│ ▸  All Unread  0         ││    │  Name ▊  City desk                   ▎ URL ▊  ttps://example.org/news.xml   ▎  ││
+│ Today  0                 ││    │       ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎     ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎  ││
+│ ★ Starred  0             ││    │ RSS or Atom feeds use https://example.org/feed                                 ││
+│ ▸  Morning Brief  0      ││    │ Web page tracks changes at https://example.org/news                            ││
+│                          ││    │  Type RSS                                             ▼  Active · On           ││
+│                          ││<---│  Watchlist Morning Brief                                 ▼   New Watchlist…    ││<---
+│                          ││    │  Tags Optional                                   Feed checks Every 1h      ▼   ││
+│                          ││    │ Feed checks only. Schedule briefings separately.                               ││
+│                          ││    │     Create       Cancel    Save before opening Settings.                       ││
+│                          ││    │  Name  Type  Status  Last checked  Next check  Active                          ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed tags · 120x36 · focus #sources-create-tags Region(x=41, y=22, width=42, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+No Watchlists sources yet.
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                ││
+│ New  Rename  Delete      ││    │  Sources                                                                       ││
+│ Add existing  Remove     ││    │                                                                                ││
+│Counts: unread items      ││    │  Search sources...                        New source  Add several…  Filters    ││
+│ ▸  All sources  0        ││    │      Preview        Check now      Import OPML     Export OPML                 ││
+│ ▸  Unassigned  0         ││    │       ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎     ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  ││
+│ ▸  All Unread  0         ││    │  Name ▊  City desk                   ▎ URL ▊  ttps://example.org/news.xml   ▎  ││
+│ Today  0                 ││    │       ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎     ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎  ││
+│ ★ Starred  0             ││    │ RSS or Atom feeds use https://example.org/feed                                 ││
+│ ▸  Morning Brief  0      ││    │ Web page tracks changes at https://example.org/news                            ││
+│                          ││    │  Type RSS                                             ▼  Active · On           ││
+│                          ││<---│  Watchlist Morning Brief                                 ▼   New Watchlist…    ││<---
+│                          ││    │  Tags Optional                                   Feed checks Every 1h      ▼   ││
+│                          ││    │ Feed checks only. Schedule briefings separately.                               ││
+│                          ││    │     Create       Cancel    Save before opening Settings.                       ││
+│                          ││    │  Name  Type  Status  Last checked  Next check  Active                          ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed frequency · 120x36 · focus #sources-create-frequency Region(x=96, y=22, width=16, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+No Watchlists sources yet.
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                ││
+│ New  Rename  Delete      ││    │  Sources                                                                       ││
+│ Add existing  Remove     ││    │                                                                                ││
+│Counts: unread items      ││    │  Search sources...                        New source  Add several…  Filters    ││
+│ ▸  All sources  0        ││    │      Preview        Check now      Import OPML     Export OPML                 ││
+│ ▸  Unassigned  0         ││    │       ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎     ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  ││
+│ ▸  All Unread  0         ││    │  Name ▊  City desk                   ▎ URL ▊  ttps://example.org/news.xml   ▎  ││
+│ Today  0                 ││    │       ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎     ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎  ││
+│ ★ Starred  0             ││    │ RSS or Atom feeds use https://example.org/feed                                 ││
+│ ▸  Morning Brief  0      ││    │ Web page tracks changes at https://example.org/news                            ││
+│                          ││    │  Type RSS                                             ▼  Active · On           ││
+│                          ││<---│  Watchlist Morning Brief                                 ▼   New Watchlist…    ││<---
+│                          ││    │  Tags Optional                                   Feed checks Every 1h      ▼   ││
+│                          ││    │ Feed checks only. Schedule briefings separately.                               ││
+│                          ││    │     Create       Cancel    Save before opening Settings.                       ││
+│                          ││    │  Name  Type  Status  Last checked  Next check  Active                          ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed submit · 120x36 · focus #sources-create-submit Region(x=36, y=24, width=12, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+No Watchlists sources yet.
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                ││
+│ New  Rename  Delete      ││    │  Sources                                                                       ││
+│ Add existing  Remove     ││    │                                                                                ││
+│Counts: unread items      ││    │  Search sources...                        New source  Add several…  Filters    ││
+│ ▸  All sources  0        ││    │      Preview        Check now      Import OPML     Export OPML                 ││
+│ ▸  Unassigned  0         ││    │       ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎     ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  ││
+│ ▸  All Unread  0         ││    │  Name ▊  City desk                   ▎ URL ▊  ttps://example.org/news.xml   ▎  ││
+│ Today  0                 ││    │       ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎     ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎  ││
+│ ★ Starred  0             ││    │ RSS or Atom feeds use https://example.org/feed                                 ││
+│ ▸  Morning Brief  0      ││    │ Web page tracks changes at https://example.org/news                            ││
+│                          ││    │  Type RSS                                             ▼  Active · On           ││
+│                          ││<---│  Watchlist Morning Brief                                 ▼   New Watchlist…    ││<---
+│                          ││    │  Tags Optional                                   Feed checks Every 1h      ▼   ││
+│                          ││    │ Feed checks only. Schedule briefings separately.                               ││
+│                          ││    │     Create       Cancel    Save before opening Settings.                       ││
+│                          ││    │  Name  Type  Status  Last checked  Next check  Active                          ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+│                          ││    │                                                                                ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed submit · 100x30 · focus #sources-create-submit Region(x=7, y=18, width=12, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflo  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+No Watchlists sources yet.
+│    ╭────────────────────────────────────────────────────────────────────────────────────────╮│
+│    │ Name  City desk                                                                        ││
+│    │ URL  https://example.org/news.xml                                                      ││
+│    │RSS or Atom feeds use https://example.org/feed                                          ││
+│    │Web page tracks changes at https://example.org/news                                     ││
+│    │ Type RSS                                                       ▼  Active · On          ││
+│    │ Watchlist Morning Brief                                           ▼   New Watchlist…   ││
+│    │ Tags Optional                                             Feed checks Every 1h      ▼  ││
+│    │Feed checks only. Schedule briefings separately.                                        ││
+│--->│    Create       Cancel    Save before opening Settings.                                ││<---
+│    │                                                                                        ││
+│    │                                                                                        ││
+│    │                                                                                        ││
+│    │                                                                                        ││
+│    │                                                                                        ││
+│    │                                                                                        ││
+│    │                                                                                        ││
+│    │                                                                                        ││
+│    │                                                                                        ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed saved · 120x36 · focus #artifacts-input-check Region(x=7, y=15, width=16, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│    │Daily briefing · Check now fetches feeds. Review the results before choosing how to write. Scheduling is    ││
+│    │optional.                                                                                                   ││
+│    │       Back                                                                                                 ││
+│    │     Add feed     Link existing                                                                             ││
+│    │Automatic feed checks are off in Settings. Check manually in Sources → select feed → Check now.             ││
+│    │    Check now      Hide preview                                                                             ││
+│    │0/1 feeds checked · Last check never · 0 eligible. Check now to collect items. Check now contacts City      ││
+│    │desk.                                                                                                       ││
+│    │0 included · 0 via queue · 0 omitted by the 40-item limit.                                                  ││
+│    │Queued first · Start with uncovered picks, then new arrivals. The first briefing uses arrivals from the     ││
+│    │last 7 days. Later briefings use new arrivals since the last covered item.                                  ││
+│--->│Read status and stars do not affect selection.                                                              ││<---
+│    │Briefings for Morning Brief · Saved on this device, on request. Provider · llama_cpp · guide-model —        ││
+│    │Configured, untested for this Watchlist. This model receives titles, links, excerpts and changes. Paid API  ││
+│    │quota may apply.                                                                                            ││
+│    │  Generate once   Reload history                                                                            ││
+│    │▶ More briefing actions                                                                                     ││
+│    │ Status  Window (local)  Items  Featured  Overflow  Created                                                 ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │▊ No saved text for this Watchlist yet.                                                                     ││
+│    │▊                                                                                                           ││
+│    │                                                                                                            ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Review · 120x36 · focus #artifacts-generate-button Region(x=7, y=25, width=16, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│    │Daily briefing · Review the stories and model. Generating once saves a summary and marks these stories as   ││
+│    │covered. Scheduling is optional.                                                                            ││
+│    │       Back                                                                                                 ││
+│    │     Add feed     Link existing                                                                             ││
+│    │Automatic feed checks are off in Settings. Check manually in Sources → select feed → Check now.             ││
+│    │   Hide preview                                                                                             ││
+│    │1/1 feeds checked · Last check Today 18:02 · 1 eligible. Review the selection and model before sending.     ││
+│    │1 included · 0 via queue · 0 omitted by the 40-item limit.                                                  ││
+│    │Queued first · Start with uncovered picks, then new arrivals. The first briefing uses arrivals from the     ││
+│    │last 7 days. Later briefings use new arrivals since the last covered item.                                  ││
+│    │Read status and stars do not affect selection.                                                              ││
+│--->│• City update                                                                                               ││<---
+│    │Briefings for Morning Brief · Saved on this device, on request. Provider · llama_cpp · guide-model —        ││
+│    │Configured, untested for this Watchlist. This model receives titles, links, excerpts and changes. Paid API  ││
+│    │quota may apply.                                                                                            ││
+│    │  Generate once   Choose a schedule  Reload history                                                         ││
+│    │▶ More briefing actions                                                                                     ││
+│    │ Status  Window (local)  Items  Featured  Overflow  Created                                                 ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │▊ No saved text for this Watchlist yet.                                                                     ││
+│    │▊                                                                                                           ││
+│    │                                                                                                            ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Review · 100x30 · focus #artifacts-generate-button Region(x=7, y=27, width=16, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflo  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+│    ╭────────────────────────────────────────────────────────────────────────────────────────╮│
+│    │marks these stories as covered. Scheduling is optional.                              ▃▃ ││
+│    │       Back                                                                             ││
+│    │     Add feed     Link existing                                                         ││
+│    │Automatic feed checks are off in Settings. Check manually in Sources → select feed →    ││
+│    │Check now.                                                                              ││
+│    │   Hide preview                                                                         ││
+│    │1/1 feeds checked · Last check Today 18:02 · 1 eligible. Review the selection and       ││
+│    │model before sending.                                                                   ││
+│--->│1 included · 0 via queue · 0 omitted by the 40-item limit.                              ││<---
+│    │Queued first · Start with uncovered picks, then new arrivals. The first briefing uses   ││
+│    │arrivals from the last 7 days. Later briefings use new arrivals since the last          ││
+│    │covered item.                                                                           ││
+│    │Read status and stars do not affect selection.                                          ││
+│    │• City update                                                                        ▇▇ ││
+│    │Briefings for Morning Brief · Saved on this device, on request. Provider · llama_cpp    ││
+│    │· guide-model — Configured, untested for this Watchlist. This model receives titles,    ││
+│    │links, excerpts and changes. Paid API quota may apply.                                  ││
+│    │  Generate once   Choose a schedule  Reload history                                     ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Written · 120x36 · focus #briefing-open-latest Region(x=23, y=11, width=16, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│    │Daily briefing · Saved Morning Brief · 1 story covered. Scheduling is optional.                          ▂▂ ││
+│    │       Back        Open latest         Done                                                                 ││
+│    │     Add feed     Link existing                                                                             ││
+│    │  Schedule briefing                                                                                         ││
+│    │Automatic feed checks are off in Settings. Check manually in Sources → select feed → Check now.             ││
+│    │   Hide preview                                                                                             ││
+│    │1/1 feeds checked · Last check Today 18:02 · 0 eligible. 0 remaining.                                       ││
+│    │0 included · 0 via queue · 0 omitted by the 40-item limit.                                                  ││
+│    │Queued first · Start with uncovered picks, then new arrivals. The first briefing uses arrivals from the     ││
+│    │last 7 days. Later briefings use new arrivals since the last covered item.                                  ││
+│    │Read status and stars do not affect selection.                                                              ││
+│--->│Briefings for Morning Brief · Saved on this device, on request. Provider · llama_cpp · guide-model —        ││<---
+│    │Configured. Last briefing used this pair. This model receives titles, links, excerpts and changes. Paid     ││
+│    │API quota may apply.                                                                                        ││
+│    │  Generate once   Reload history                                                                            ││
+│    │▶ More briefing actions                                                                                     ││
+│    │ Status    Window (local)              Items  Featured  Overflow  Created                                   ││
+│    │ complete  Dec 12 18:02 – Today 18:02  1      0         0         Today 18:02                               ││
+│    │                                                                                                         ▂▂ ││
+│    │                                                                                                            ││
+│    │▊ Local window · Dec 12 18:02 – Today 18:02 · complete                                                      ││
+│    │▊ Provider · llama_cpp/guide-model                                                                          ││
+│    │▊                                                                                                           ││
+│    │▊ Library hours extended [item 1]                                                                           ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Written · 100x30 · focus #briefing-open-latest Region(x=23, y=11, width=16, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflo  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+│    ╭────────────────────────────────────────────────────────────────────────────────────────╮│
+│    │Daily briefing · Saved Morning Brief · 1 story covered. Scheduling is optional.      ▄▄ ││
+│    │       Back        Open latest         Done                                             ││
+│    │     Add feed     Link existing                                                         ││
+│    │  Schedule briefing                                                                     ││
+│    │Automatic feed checks are off in Settings. Check manually in Sources → select feed →    ││
+│    │Check now.                                                                              ││
+│    │   Hide preview                                                                         ││
+│    │1/1 feeds checked · Last check Today 18:02 · 0 eligible. 0 remaining.                   ││
+│--->│0 included · 0 via queue · 0 omitted by the 40-item limit.                              ││<---
+│    │Queued first · Start with uncovered picks, then new arrivals. The first briefing uses   ││
+│    │arrivals from the last 7 days. Later briefings use new arrivals since the last       ▇▇ ││
+│    │covered item.                                                                           ││
+│    │Read status and stars do not affect selection.                                          ││
+│    │Briefings for Morning Brief · Saved on this device, on request. Provider · llama_cpp    ││
+│    │· guide-model — Configured. Last briefing used this pair. This model receives titles,   ││
+│    │links, excerpts and changes. Paid API quota may apply.                                  ││
+│    │  Generate once   Reload history                                                        ││
+│    │▶ More briefing actions                                                                 ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Reader · 120x36 · focus #artifacts-reader Region(x=6, y=27, width=105, height=4)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│    │Off for Morning Brief · History kept · Sources → Inspector → Pause feed checks                           ▂▂ ││
+│    │Feed checks · off in Settings · Last successful check 2026-12-19 18:02 PST · Check manually in Sources →    ││
+│    │select feed → Check now                                                                                     ││
+│    │Last attempt: 2026-12-19 18:02 PST. Last text written: 2026-12-19 18:02 PST.                                ││
+│    │  Schedule briefing                                                                                         ││
+│    │  Set up a daily briefing  Preview inputs                                                                   ││
+│    │1/1 feeds checked · Last check Today 18:02 · 0 eligible. No new items.                                      ││
+│    │Briefings for Morning Brief · Saved on this device, on request. Provider · llama_cpp · guide-model —        ││
+│    │Configured. Last briefing used this pair. This model receives titles, links, excerpts and changes. Paid     ││
+│    │API quota may apply.                                                                                        ││
+│    │  Generate briefing  Reload history                                                                         ││
+│--->│ Mode Queued first            ▼ Preset App default           ▼     Presets…                                 ││<---
+│    │▶ More briefing actions                                                                                     ││
+│    │ Status    Window (local)              Items  Featured  Overflow  Created                                   ││
+│    │ complete  Dec 12 18:02 – Today 18:02  1      0         0         Today 18:02                               ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │█ Local window · Dec 12 18:02 – Today 18:02 · complete                                                      ││
+│    │█ Provider · llama_cpp/guide-model                                                                          ││
+│    │█                                                                                                           ││
+│    │█ Library hours extended [item 1]                                                                        ▃▃ ││
+│    │ Citation · t Schedule                                                                   Status             ││
+│    │ [item 1] City update                                                                    Available          ││
+│    │▶ Briefing details                                                                                          ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Citations · 120x36 · focus #artifacts-citations-table Region(x=6, y=31, width=105, height=2)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│    │Off for Morning Brief · History kept · Sources → Inspector → Pause feed checks                           ▂▂ ││
+│    │Feed checks · off in Settings · Last successful check 2026-12-19 18:02 PST · Check manually in Sources →    ││
+│    │select feed → Check now                                                                                     ││
+│    │Last attempt: 2026-12-19 18:02 PST. Last text written: 2026-12-19 18:02 PST.                                ││
+│    │  Schedule briefing                                                                                         ││
+│    │  Set up a daily briefing  Preview inputs                                                                   ││
+│    │1/1 feeds checked · Last check Today 18:02 · 0 eligible. No new items.                                      ││
+│    │Briefings for Morning Brief · Saved on this device, on request. Provider · llama_cpp · guide-model —        ││
+│    │Configured. Last briefing used this pair. This model receives titles, links, excerpts and changes. Paid     ││
+│    │API quota may apply.                                                                                        ││
+│    │  Generate briefing  Reload history                                                                         ││
+│--->│ Mode Queued first            ▼ Preset App default           ▼     Presets…                                 ││<---
+│    │▶ More briefing actions                                                                                     ││
+│    │ Status    Window (local)              Items  Featured  Overflow  Created                                   ││
+│    │ complete  Dec 12 18:02 – Today 18:02  1      0         0         Today 18:02                               ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │▊ Local window · Dec 12 18:02 – Today 18:02 · complete                                                      ││
+│    │▊ Provider · llama_cpp/guide-model                                                                          ││
+│    │▊                                                                                                           ││
+│    │▊ Library hours extended [item 1]                                                                        ▃▃ ││
+│    │ Citation · t Schedule                                                                   Status             ││
+│    │ [item 1] City update                                                                    Available          ││
+│    │▶ Briefing details                                                                                          ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Schedule · 120x36 · focus #artifacts-edit-schedule Region(x=7, y=14, width=19, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│    │Off for Morning Brief · History kept · Sources → Inspector → Pause feed checks                           ▂▂ ││
+│    │Feed checks · off in Settings · Last successful check 2026-12-19 18:02 PST · Check manually in Sources →    ││
+│    │select feed → Check now                                                                                     ││
+│    │Last attempt: 2026-12-19 18:02 PST. Last text written: 2026-12-19 18:02 PST.                                ││
+│    │  Schedule briefing                                                                                         ││
+│    │  Set up a daily briefing  Preview inputs                                                                   ││
+│    │1/1 feeds checked · Last check Today 18:02 · 0 eligible. No new items.                                      ││
+│    │Briefings for Morning Brief · Saved on this device, on request. Provider · llama_cpp · guide-model —        ││
+│    │Configured. Last briefing used this pair. This model receives titles, links, excerpts and changes. Paid     ││
+│    │API quota may apply.                                                                                        ││
+│    │  Generate briefing  Reload history                                                                         ││
+│--->│ Mode Queued first            ▼ Preset App default           ▼     Presets…                                 ││<---
+│    │▶ More briefing actions                                                                                     ││
+│    │ Status    Window (local)              Items  Featured  Overflow  Created                                   ││
+│    │ complete  Dec 12 18:02 – Today 18:02  1      0         0         Today 18:02                               ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │▊ Local window · Dec 12 18:02 – Today 18:02 · complete                                                      ││
+│    │▊ Provider · llama_cpp/guide-model                                                                          ││
+│    │▊                                                                                                           ││
+│    │▊ Library hours extended [item 1]                                                                        ▃▃ ││
+│    │ Citation · t Schedule                                                                   Status             ││
+│    │ [item 1] City update                                                                    Available          ││
+│    │▶ Briefing details                                                                                          ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Discard draft · 120x36 · focus #briefing-schedule-back Region(x=39, y=29, width=12, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Loc╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+            │                          Morning Brief · Schedule a text briefing                            │
+            │ Briefing schedule                                                                            │
+   Read     │ Daily at a local time                                                                        │
+Local Watchl│ Local time (HH:MM)                                                                           │
+│    ╭──────│ 08:00                                                                                        │──────╮│
+│    │Off fo│ Time zone · open and type to search · stays fixed when you travel                            │   ▂▂ ││
+│    │Feed c│ America/Los_Angeles                                                                          │ →    ││
+│    │select│ Then, assuming it runs · 2026-12-21 08:00 America/Los_Angeles                                │      ││
+│    │Last a│ Your chosen zone stays fixed when you travel. Reopen later that day to catch up once. Older  │      ││
+│    │  Sche│ days are skipped. Use the first repeated minute or the next valid minute that day. Failed    │      ││
+│    │  Set │ or quiet attempts use the slot. Manual attempts leave this time fixed.                       │      ││
+│    │1/1 fe│ Morning Brief · Saved · Off · Scheduler running                                              │      ││
+│    │Briefi│ Feed checks · off in Settings · Last successful check 2026-12-19 18:02 PST · Check manually  │      ││
+│    │Config│ in Sources → select feed → Check now                                                         │d     ││
+│    │API qu│ Last checked 2026-12-19 18:02 PST · Last attempt: 2026-12-19 18:02 PST. Last text written:   │      ││
+│    │  Gene│ 2026-12-19 18:02 PST.                                                                        │      ││
+│--->│ Mode │ 1 of 1 feeds checked · 0 eligible items · Queued first                                     ▆ │      ││<---
+│    │▶ More│ llama_cpp · guide-model — Configured. Last briefing used this pair. This model receives      │      ││
+│    │ Statu│ Morning Brief · Daily · Next attempt · 2026-12-20 08:00 America/Los_Angeles                  │      ││
+│    │ compl│ Only while Chatbook is open. Sending feed content can use paid API quota.                    │      ││
+│    │      │ Model · llama_cpp/guide-model                                                                │      ││
+│    │      │ No new items. Quiet attempts write no text. Wait for new arrivals.                           │      ││
+│    │▊ Loca│                                                                                              │      ││
+│    │▊ Prov│                                                                                              │      ││
+│    │▊     │                              Back           Schedule anyway                                  │      ││
+│    │▊ Libr│                                                                                              │   ▃▃ ││
+│    │ Citat╰──────────────────────────────────────────────────────────────────────────────────────────────╯      ││
+│    │ [item 1] City update                                                                    Available          ││
+│    │▶ Briefing details                                                                                          ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Activate · 120x36 · focus #briefing-schedule-save Region(x=52, y=29, width=28, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Loc╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+            │                          Morning Brief · Schedule a text briefing                            │
+            │ Briefing schedule                                                                            │
+   Read     │ Daily at a local time                                                                        │
+Local Watchl│ Local time (HH:MM)                                                                           │
+│    ╭──────│ 08:00                                                                                        │──────╮│
+│    │Off fo│ Time zone · open and type to search · stays fixed when you travel                            │   ▂▂ ││
+│    │Feed c│ America/Los_Angeles                                                                          │ →    ││
+│    │select│ Then, assuming it runs · 2026-12-21 08:00 America/Los_Angeles                                │      ││
+│    │Last a│ Your chosen zone stays fixed when you travel. Reopen later that day to catch up once. Older  │      ││
+│    │  Sche│ days are skipped. Use the first repeated minute or the next valid minute that day. Failed    │      ││
+│    │  Set │ or quiet attempts use the slot. Manual attempts leave this time fixed.                       │      ││
+│    │1/1 fe│ Morning Brief · Saved · Off · Scheduler running                                              │      ││
+│    │Briefi│ Feed checks · off in Settings · Last successful check 2026-12-19 18:02 PST · Check manually  │      ││
+│    │Config│ in Sources → select feed → Check now                                                         │d     ││
+│    │API qu│ Last checked 2026-12-19 18:02 PST · Last attempt: 2026-12-19 18:02 PST. Last text written:   │      ││
+│    │  Gene│ 2026-12-19 18:02 PST.                                                                        │      ││
+│--->│ Mode │ 1 of 1 feeds checked · 0 eligible items · Queued first                                     ▆ │      ││<---
+│    │▶ More│ llama_cpp · guide-model — Configured. Last briefing used this pair. This model receives      │      ││
+│    │ Statu│ Morning Brief · Daily · Next attempt · 2026-12-20 08:00 America/Los_Angeles                  │      ││
+│    │ compl│ Only while Chatbook is open. Sending feed content can use paid API quota.                    │      ││
+│    │      │ Model · llama_cpp/guide-model                                                                │      ││
+│    │      │ No new items. Quiet attempts write no text. Wait for new arrivals.                           │      ││
+│    │▊ Loca│                                                                                              │      ││
+│    │▊ Prov│                                                                                              │      ││
+│    │▊     │                              Back           Schedule anyway                                  │      ││
+│    │▊ Libr│                                                                                              │   ▃▃ ││
+│    │ Citat╰──────────────────────────────────────────────────────────────────────────────────────────────╯      ││
+│    │ [item 1] City update                                                                    Available          ││
+│    │▶ Briefing details                                                                                          ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Activate · 100x30 · focus #briefing-schedule-save Region(x=42, y=26, width=28, height=1)
+                                                ╭───────────────╮
+ ⌃╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+──│                          Morning Brief · Schedule a text briefing                            │──
+ W│ Briefing schedule                                                                            │
+ B│ Daily at a local time                                                                        │
+  │ Local time (HH:MM)                                                                           │
+  │ 08:00                                                                                        │
+  │ Time zone · open and type to search · stays fixed when you travel                            │
+Lo│ America/Los_Angeles                                                                          │
+│ │ Then, assuming it runs · 2026-12-21 08:00 America/Los_Angeles                                │
+│ │ Your chosen zone stays fixed when you travel. Reopen later that day to catch up once. Older  │
+│ │ days are skipped. Use the first repeated minute or the next valid minute that day. Failed    │
+│ │ or quiet attempts use the slot. Manual attempts leave this time fixed.                       │
+│ │ Morning Brief · Saved · Off · Scheduler running                                              │
+│ │ Feed checks · off in Settings · Last successful check 2026-12-19 18:02 PST · Check manually  │
+│ │ in Sources → select feed → Check now                                                         │
+│ │ Last checked 2026-12-19 18:02 PST · Last attempt: 2026-12-19 18:02 PST. Last text written:   │
+│ │ 2026-12-19 18:02 PST.                                                                        │
+│-│ 1 of 1 feeds checked · 0 eligible items · Queued first                                     ▆ │--
+│ │ llama_cpp · guide-model — Configured. Last briefing used this pair. This model receives      │
+│ │ Morning Brief · Daily · Next attempt · 2026-12-20 08:00 America/Los_Angeles                  │
+│ │ Only while Chatbook is open. Sending feed content can use paid API quota.                    │
+│ │ Model · llama_cpp/guide-model                                                                │
+│ │ No new items. Quiet attempts write no text. Wait for new arrivals.                           │
+│ │                                                                                              │
+│ │                                                                                              │
+│ │                              Back           Schedule anyway                                  │
+│ │                                                                                              │
+│ ╰──────────────────────────────────────────────────────────────────────────────────────────────╯
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Active · 120x36 · focus #artifacts-input-off Region(x=23, y=16, width=19, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│    │Next attempt eligible at: 2026-12-20 08:00 America/Los_Angeles. Automation: saved daily at 08:00         ▂▂ ││
+│    │America/Los_Angeles for Morning Brief · active. Schedules run while the app is open.                        ││
+│    │Feed checks · off in Settings · Last successful check 2026-12-19 18:02 PST · Check manually in Sources →    ││
+│    │select feed → Check now                                                                                     ││
+│    │Last attempt: 2026-12-19 18:02 PST. Last text written: 2026-12-19 18:02 PST.                                ││
+│    │Read the next text via Ctrl+5 → Open latest or Library Reports. Stop in Briefings → Turn off briefing.      ││
+│    │  Edit schedule   Turn off briefing   Open latest                                                           ││
+│    │  Preview inputs                                                                                            ││
+│    │1/1 feeds checked · Last check Today 18:02 · 0 eligible. No new items for the next attempt yet.             ││
+│    │Briefings for Morning Brief · Saved on this device — scheduled daily at 08:00 America/Los_Angeles while     ││
+│    │the app is open. Provider · llama_cpp · guide-model — Configured. Last briefing used this pair. This        ││
+│--->│model receives titles, links, excerpts and changes. Paid API quota may apply.                               ││<---
+│    │  Generate briefing  Reload history                                                                         ││
+│    │ Mode Queued first            ▼ Preset App default           ▼     Presets…                                 ││
+│    │▶ More briefing actions                                                                                     ││
+│    │ Status    Window (local)              Items  Featured  Overflow  Created                                   ││
+│    │ complete  Dec 12 18:02 – Today 18:02  1      0         0         Today 18:02                               ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │▊ Local window · Dec 12 18:02 – Today 18:02 · complete                                                   ▅▅ ││
+│    │▊ Provider · llama_cpp/guide-model                                                                          ││
+│    │▊                                                                                                           ││
+│    │▊ Library hours extended [item 1]                                                                           ││
+│    │ Citation · t Schedule                                                                   Status             ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Active · 100x30 · focus #artifacts-input-off Region(x=23, y=18, width=19, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflo  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+│    ╭────────────────────────────────────────────────────────────────────────────────────────╮│
+│    │Next attempt eligible at: 2026-12-20 08:00 America/Los_Angeles. Automation: saved    ▄▄ ││
+│    │daily at 08:00 America/Los_Angeles for Morning Brief · active. Schedules run while      ││
+│    │the app is open.                                                                        ││
+│    │Feed checks · off in Settings · Last successful check 2026-12-19 18:02 PST · Check      ││
+│    │manually in Sources → select feed → Check now                                           ││
+│    │Last attempt: 2026-12-19 18:02 PST. Last text written: 2026-12-19 18:02 PST.            ││
+│    │Read the next text via Ctrl+5 → Open latest or Library Reports. Stop in Briefings →     ││
+│    │Turn off briefing.                                                                      ││
+│--->│  Edit schedule   Turn off briefing   Open latest                                       ││<---
+│    │  Preview inputs                                                                     ▁▁ ││
+│    │1/1 feeds checked · Last check Today 18:02 · 0 eligible. No new items for the next      ││
+│    │attempt yet.                                                                            ││
+│    │Briefings for Morning Brief · Saved on this device — scheduled daily at 08:00           ││
+│    │America/Los_Angeles while the app is open. Provider · llama_cpp · guide-model —         ││
+│    │Configured. Last briefing used this pair. This model receives titles, links, excerpts   ││
+│    │and changes. Paid API quota may apply.                                                  ││
+│    │  Generate briefing  Reload history                                                     ││
+│    │ Mode Queued first            ▼ Preset App default           ▼     Presets…             ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Stop · 120x36 · focus #briefing-schedule-save Region(x=52, y=29, width=28, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Loc╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+            │                           Morning Brief · Schedule a text briefing                           │
+            │ Briefing schedule                                                                            │
+   Read     │ Off · On request only                                                                        │
+Local Watchl│                                                                                              │
+│    ╭──────│ Morning Brief · Saved · daily at 08:00 America/Los_Angeles · Scheduler running               │──────╮│
+│    │Next a│ Feed checks · off in Settings · Last successful check 2026-12-19 18:02 PST · Check manually  │   ▂▂ ││
+│    │Americ│ in Sources → select feed → Check now                                                         │      ││
+│    │Feed c│ Last checked 2026-12-19 18:02 PST · Last attempt: 2026-12-19 18:02 PST. Last text written:   │ →    ││
+│    │select│ 2026-12-19 18:02 PST.                                                                        │      ││
+│    │Last a│ 1 of 1 feeds checked · 0 eligible items · Queued first                                       │      ││
+│    │Read t│ llama_cpp · guide-model — Configured. Last briefing used this pair. This model receives      │      ││
+│    │  Edit│ titles, links, excerpts and changes. Paid API quota may apply.                               │      ││
+│    │  Prev│ Text in Watchlists → Morning Brief → Briefings and Library → Reports. Stop with Turn off     │      ││
+│    │1/1 fe│ briefing in Briefings.                                                                       │      ││
+│    │Briefi│                                                                                              │e     ││
+│    │the ap│                                                                                              │      ││
+│--->│model │                                                                                              │      ││<---
+│    │  Gene│                                                                                              │      ││
+│    │ Mode │                                                                                              │      ││
+│    │▶ More│                                                                                              │      ││
+│    │ Statu│ Morning Brief · Stop scheduled writing. On request only. Feed checks, membership, presets    │      ││
+│    │ compl│ and history stay unchanged. A briefing already in progress can finish.                       │      ││
+│    │      │                                                                                              │      ││
+│    │      │                                                                                              │      ││
+│    │▊ Loca│                              Back          Turn off briefing                                 │   ▅▅ ││
+│    │▊ Prov│                                                                                              │      ││
+│    │▊     ╰──────────────────────────────────────────────────────────────────────────────────────────────╯      ││
+│    │▊ Library hours extended [item 1]                                                                           ││
+│    │ Citation · t Schedule                                                                   Status             ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Stop · 100x30 · focus #briefing-schedule-save Region(x=42, y=26, width=28, height=1)
+                                                ╭───────────────╮
+ ⌃╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+──│                           Morning Brief · Schedule a text briefing                           │──
+ W│ Briefing schedule                                                                            │
+ B│ Off · On request only                                                                        │
+  │                                                                                              │
+  │ Morning Brief · Saved · daily at 08:00 America/Los_Angeles · Scheduler running               │
+  │ Feed checks · off in Settings · Last successful check 2026-12-19 18:02 PST · Check manually  │
+Lo│ in Sources → select feed → Check now                                                         │
+│ │ Last checked 2026-12-19 18:02 PST · Last attempt: 2026-12-19 18:02 PST. Last text written:   │
+│ │ 2026-12-19 18:02 PST.                                                                        │
+│ │ 1 of 1 feeds checked · 0 eligible items · Queued first                                       │
+│ │ llama_cpp · guide-model — Configured. Last briefing used this pair. This model receives      │
+│ │ titles, links, excerpts and changes. Paid API quota may apply.                               │
+│ │ Text in Watchlists → Morning Brief → Briefings and Library → Reports. Stop with Turn off     │
+│ │ briefing in Briefings.                                                                       │
+│ │                                                                                              │
+│ │                                                                                              │
+│-│                                                                                              │--
+│ │                                                                                              │
+│ │                                                                                              │
+│ │                                                                                              │
+│ │ Morning Brief · Stop scheduled writing. On request only. Feed checks, membership, presets    │
+│ │ and history stay unchanged. A briefing already in progress can finish.                       │
+│ │                                                                                              │
+│ │                                                                                              │
+│ │                              Back          Turn off briefing                                 │
+│ │                                                                                              │
+│ ╰──────────────────────────────────────────────────────────────────────────────────────────────╯
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Stopped · 120x36 · focus #artifacts-edit-schedule Region(x=7, y=16, width=19, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│    │Automation: saved Off for Morning Brief. History and feed checks stay unchanged. Work in progress can    ▂▂ ││
+│    │finish. Sources → select feed → Inspector → Pause feed checks requires separate confirmation for shared     ││
+│    │feeds.                                                                                                      ││
+│    │Feed checks · off in Settings · Last successful check 2026-12-19 18:02 PST · Check manually in Sources →    ││
+│    │select feed → Check now                                                                                     ││
+│    │Last attempt: 2026-12-19 18:02 PST. Last text written: 2026-12-19 18:02 PST.                                ││
+│    │  Schedule briefing                                                                                         ││
+│    │  Set up a daily briefing  Preview inputs                                                                   ││
+│    │1/1 feeds checked · Last check Today 18:02 · 0 eligible. No new items.                                      ││
+│    │Briefings for Morning Brief · Saved on this device, on request. Provider · llama_cpp · guide-model —        ││
+│    │Configured. Last briefing used this pair. This model receives titles, links, excerpts and changes. Paid     ││
+│--->│API quota may apply.                                                                                        ││<---
+│    │  Generate briefing  Reload history                                                                         ││
+│    │ Mode Queued first            ▼ Preset App default           ▼     Presets…                                 ││
+│    │▶ More briefing actions                                                                                     ││
+│    │ Status    Window (local)              Items  Featured  Overflow  Created                                   ││
+│    │ complete  Dec 12 18:02 – Today 18:02  1      0         0         Today 18:02                               ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │▊ Local window · Dec 12 18:02 – Today 18:02 · complete                                                   ▅▅ ││
+│    │▊ Provider · llama_cpp/guide-model                                                                          ││
+│    │▊                                                                                                           ││
+│    │▊ Library hours extended [item 1]                                                                           ││
+│    │ Citation · t Schedule                                                                   Status             ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
