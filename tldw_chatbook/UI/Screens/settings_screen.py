@@ -18841,7 +18841,7 @@ class SettingsScreen(BaseAppScreen):
         return _INSPECTOR_GUIDANCE_FALLBACK
 
     DOMAIN_DEFAULTS_GROUP_TITLE = "Domain Defaults"
-    #: TASK-47897: a group's purpose, added to its rows' tooltips (Tab shows them).
+    #: TASK-47897: a group's purpose, added to its rows' tooltips (Tab shows them); Privacy & Security's own text already says it.
     GROUP_PURPOSES = {"Data & Privacy": "Data & Privacy: where your data lives and what may reach it; secrets and redaction are Privacy & Security."}
 
     def _domain_group_is_expanded(self) -> bool:
@@ -18916,7 +18916,7 @@ class SettingsScreen(BaseAppScreen):
                     self._category_button_label(summary, is_active=is_active),
                     id=f"settings-category-{summary.category.value}",
                     classes="settings-category-button",
-                    tooltip=" ".join(filter(None, (summary.description, self.GROUP_PURPOSES.get(group_title)))),
+                    tooltip=" ".join(filter(None, (summary.description, None if summary.category is SettingsCategoryId.PRIVACY_SECURITY else self.GROUP_PURPOSES.get(group_title)))),
                 )
                 if is_active:
                     button.add_class("settings-active-section")

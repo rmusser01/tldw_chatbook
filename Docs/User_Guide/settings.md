@@ -215,9 +215,10 @@ page links to each backend's setup guide and displays these restrictions.
 ### The category map
 
 Hover a category, or Tab to it (Settings repeats the focused control's tooltip
-in a help line), for its one-line description. Each row in **Data & Privacy** adds the group's purpose:
+in a help line), for its one-line description. The other rows in **Data & Privacy** add the group's purpose:
 where your data lives and what may reach it. Its **Privacy & Security**
-category covers secrets, redaction and what may leave this machine.
+category covers secrets, redaction and what may leave this machine, and its
+description says how it differs from the group.
 
 | Group | Category | What it configures | Save model |
 |---|---|---|---|
