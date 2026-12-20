@@ -7734,8 +7734,8 @@ async def test_tool_call_only_stream_yields_no_fallback_copy() -> None:
 
 
 def _slow_fs_write_gateway(release: threading.Event, *, silent_after: int | None = None):
-    """A tools= stream whose one call's arguments trickle in every 0.05 s."""
-    pieces = ['{"path": "a.txt", "content": "'] + ["x" * 64] * 18 + ['"}']
+    """A tools= stream whose one call's arguments trickle in for ~2 s."""
+    pieces = ['{"path": "a.txt", "content": "'] + ["x" * 64] * 38 + ['"}']
 
     def script():
         yield _sse(_delta_fragment(0, call_id="w1", name="fs_write"))
@@ -7777,7 +7777,11 @@ async def test_streamed_tool_call_arguments_keep_the_stall_watchdog_fed(monkeypa
     stream = gateway.stream_chat(
         resolution, [{"role": "user", "content": "q"}], tools=TOOLS
     )
-    items = [item async for item in watch_content_stalls(stream, 0.1)]
+    # 2 s of arguments through a 0.3 s window. The first window also covers
+    # request setup (over 0.6 s on a loaded machine), so it gets 1.2 s:
+    # still short of the ~2 s a progress-less stream takes to yield anything.
+    watched = watch_content_stalls(stream, 0.3, first_item_timeout_seconds=1.2)
+    items = [item async for item in watched]
 
     assert isinstance(items[-1], ProviderToolCalls)
     assert items[-1].tool_calls[0]["function"] == {
@@ -7816,15 +7820,18 @@ async def test_a_tool_call_that_goes_silent_mid_stream_still_trips_the_watchdog(
         resolution, [{"role": "user", "content": "q"}], tools=TOOLS
     )
     try:
-        with pytest.raises(StreamStallError):
-            async for _item in watch_content_stalls(stream, 0.1):
+        with pytest.raises(StreamStallError) as stalled:
+            async for _item in watch_content_stalls(
+                stream, 0.3, first_item_timeout_seconds=5.0
+            ):
                 pass
     finally:
         release.set()
+    assert not stalled.value.first_token  # it stalled mid-call
 
 
-def test_plain_streams_never_report_tool_call_progress():
-    """Only requests with tools accumulate calls, so only they get progress."""
+def test_tool_call_accumulator_reports_progress_once_per_interval():
+    """Growth is reported at once, then at most once per interval (TASK-47845)."""
     from tldw_chatbook.Chat.console_provider_gateway import _ToolCallAccumulator
 
     accumulator = _ToolCallAccumulator()
