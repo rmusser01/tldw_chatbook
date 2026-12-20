@@ -262,7 +262,9 @@ EXCLUDED: dict[str, str] = {
     ),
     **dict.fromkeys(
         (
+            "collections_capture_repository",
             "collections_capture_scope_service",
+            "collections_offline_store",
             "collections_legacy_recovery_service",
             "notes_organization_repository",
             "notes_organization_sync_service",

@@ -6704,15 +6704,49 @@ async def test_a_submission_we_cannot_track_fails_instead_of_queueing_forever(
 
 
 @pytest.mark.asyncio
-async def test_duplicate_content_at_different_path_resolves_existing_media_id(
+async def test_separately_selected_files_keep_independent_originals(
     tmp_path: Path,
 ) -> None:
-    """(task-2013) Byte-identical content at a DIFFERENT path takes the DB's
-    duplicate-skip path (``add_media_with_keywords`` returns ``media_id=None``)
-    and the writer's URL fallback misses (URLs differ). The job must still
-    resolve the EXISTING item's id -- so the row keeps "Open in Library" --
-    and must say it was a duplicate instead of impersonating a fresh ingest.
-    """
+    """ADR-378 keeps separate file records even when their stored bytes match."""
+    from tldw_chatbook.DB.media_originals import open_original, original_for
+
+    db = _make_db(tmp_path)
+    app = _IngestRunnerHarness(db)
+    body = "identical body " * 20
+    ids = set()
+    async with app.run_test() as pilot:
+        for name in ("report.txt", "copy_of_report.txt"):
+            source = _write_text_file(tmp_path, name, body)
+            job = app.submit_library_ingest_job(source_path=str(source))
+            done = await _wait_for_job_state(
+                app, pilot, job.job_id, IngestJobState.DONE
+            )
+            assert done.media_id is not None
+            assert done.progress["message"].startswith("Imported ")
+            ids.add(done.media_id)
+            row = db.get_media_by_id(done.media_id)
+            original = original_for(db, row["uuid"])
+            assert original is not None and original.filename == name
+            with open_original(db, original) as stream:
+                assert stream.read() == body.encode()
+        assert len(ids) == 2
+        await _wait_for_runner_idle(app, pilot)
+
+
+@pytest.fixture
+def parsed_only_import(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise the hash fallback for parsed content without a managed original."""
+    monkeypatch.setattr(
+        _ingest_queue_module, "selected_original_for_job", lambda origin, source: None
+    )
+
+
+@pytest.mark.asyncio
+async def test_duplicate_content_at_different_path_resolves_existing_media_id(
+    tmp_path: Path,
+    parsed_only_import: None,
+) -> None:
+    """TASK-2013 keeps Open in Library available after a parsed-only duplicate."""
     db = _make_db(tmp_path)
     body = "identical body " * 20
     first = _write_text_file(tmp_path, "report.txt", body)
@@ -6744,6 +6778,7 @@ async def test_duplicate_content_at_different_path_resolves_existing_media_id(
 @pytest.mark.asyncio
 async def test_duplicate_hash_lookup_db_error_keeps_job_done_without_media_id(
     tmp_path: Path,
+    parsed_only_import: None,
 ) -> None:
     """(task-2013, review follow-up) A ``DatabaseError`` from the hash-fallback
     lookup must not fail the job (the media row exists -- the DB deduped

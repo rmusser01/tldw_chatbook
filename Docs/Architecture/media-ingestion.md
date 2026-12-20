@@ -31,7 +31,7 @@ Library local-STT dispatch preserves HTTP(S) input as an immutable `URLIngestSou
 
 2. **Extraction** per type: web articles (trafilatura, streamed with a size cap; permanent vs retryable errors distinctly typed), video (yt-dlp download → audio extraction → STT; transcripts keyed by whisper model), audio (STT), PDF, ebooks, images (OCR), plaintext. Empty extraction hard-fails (`_reject_empty_extraction`).
 3. **Optional LLM analysis** runs in-band during parse; a literal `"Error: …"` analysis body is forbidden — failures degrade to a recorded `analysis_failed_reason`.
-4. **Persist** (single writer thread): `add_media_with_keywords` — Media row (unique url/content-hash dedup, `overwrite` flag, Library-only `restore_trashed`), keyword links, Python-side FTS sync, chunks into `UnvectorizedMediaChunks` with `chunk_engine_version` and `chunking_template`/`chunking_params` stamped on every chunk, optional `DocumentVersions`.
+4. **Persist** (single writer thread): `add_media_with_keywords` — Media row (URL and source-specific duplicate handling, `overwrite` flag, Library-only `restore_trashed`), keyword links, Python-side FTS sync, chunks into `UnvectorizedMediaChunks` with `chunk_engine_version` and `chunking_template`/`chunking_params` stamped on every chunk, optional `DocumentVersions`.
 5. **Semantic indexing**: the post-commit hook enqueues the new item for background chunk → embed → vector upsert (see [rag.md](./rag.md)). The `generate_embeddings=False` path suppresses indexing for that write.
 
 ## Media type mapping
@@ -64,7 +64,8 @@ quiet behavior.
 | Permanent URL error (4xx, bad content type) | Typed permanent failure — no retry |
 | Transport error (timeout, 5xx) | Typed retryable failure |
 | Empty extraction | Hard fail with the reason |
-| Duplicate (same url/content hash) | Skipped unless `overwrite`; trashed duplicates restored only by the Library writer |
+| Duplicate URL or matching content hash for parsed-only media | Skipped unless `overwrite`. Only the Library writer restores trashed duplicates. |
+| Separately selected local files at different paths with identical bytes | Each import retains a distinct media record and original filename. Verified storage can share bytes under [ADR-378](../../backlog/decisions/378-native-chat-attachments-and-managed-media-originals.md). |
 | LLM analysis failure | Warning + `analysis_failed_reason`; item still ingests |
 | Parse worker crash | No DB effects (parse is DB-free) |
 | SSRF-shaped fetch | Refused by the egress guard |
