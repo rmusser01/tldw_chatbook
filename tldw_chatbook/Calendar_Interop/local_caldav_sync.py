@@ -13,6 +13,8 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 from pydantic import BaseModel, ValidationError
 
+from ..Utils import egress
+from ..Utils.sensitive_config_keys import is_sensitive_config_key
 from ..runtime_policy.server_credentials import RECOVERY_SETUP_REQUIRED
 from ..tldw_api.calendar_schemas import (
     CalDavAccountMutationResponse,
@@ -91,14 +93,29 @@ def _has_control_chars(value: str) -> bool:
     return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
 
 
+def _is_secret_metadata_key(key: object) -> bool:
+    return (
+        str(key).strip().lower() in _SECRET_METADATA_KEYS
+        or is_sensitive_config_key(key)
+    )
+
+
+def _sanitize_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            str(k): _sanitize_value(v)
+            for k, v in value.items()
+            if not _is_secret_metadata_key(k)
+        }
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_value(item) for item in value]
+    return value
+
+
 def _sanitize_metadata(metadata: Mapping[str, Any] | None) -> dict[str, Any]:
     if not metadata:
         return {}
-    return {
-        str(key): value
-        for key, value in metadata.items()
-        if str(key).strip().lower() not in _SECRET_METADATA_KEYS
-    }
+    return _sanitize_value(metadata)
 
 
 def _sanitize_url_for_metadata(url: str) -> str:
@@ -460,6 +477,12 @@ class LocalCalDavSyncService:
         new_secret = _build_transient_secret(
             username=next_username, password=req.password, token=req.token
         )
+        is_cross_origin = not egress.same_origin(row.server_url, next_url)
+        if is_cross_origin and new_secret is None and row.secret_ref is not None:
+            raise CalendarValidationError(
+                "Changing CalDAV server_url to a different origin requires "
+                "supplying new credentials."
+            )
         if new_secret is None and (
             row.secret_ref == RECOVERY_SETUP_REQUIRED
             or row.revoked_at is not None
@@ -469,18 +492,34 @@ class LocalCalDavSyncService:
                 "Provide a new password or bearer token to re-authenticate this account."
             )
 
+        existing_basic_secret: CalDavSecret | None = None
+        username_changed = (
+            "username" in req.model_fields_set and next_username != row.username
+        )
+        if (
+            new_secret is None
+            and row.secret_ref is not None
+            and row.secret_ref != RECOVERY_SETUP_REQUIRED
+            and (verify or username_changed)
+        ):
+            loaded = self._get_credential_store().load_credentials(row.secret_ref)
+            if loaded is None:
+                raise CalendarSyncError(
+                    f"Stored credentials for CalDAV account {account_id} are missing; "
+                    "please re-authenticate."
+                )
+            if loaded.auth_type == "basic":
+                existing_basic_secret = CalDavSecret(
+                    auth_type="basic",
+                    username=next_username,
+                    secret=loaded.secret,
+                )
+            else:
+                existing_basic_secret = loaded
+
         next_status = "active"
         if verify:
-            probe_secret = new_secret
-            if probe_secret is None and row.secret_ref is not None:
-                probe_secret = self._get_credential_store().load_credentials(
-                    row.secret_ref
-                )
-                if probe_secret is None:
-                    raise CalendarSyncError(
-                        f"Stored credentials for CalDAV account {account_id} are missing; "
-                        "please re-authenticate."
-                    )
+            probe_secret = new_secret if new_secret is not None else existing_basic_secret
             with self._http_client_ctx() as http_client:
                 outcome = verify_caldav_account(
                     next_url,
@@ -507,6 +546,18 @@ class LocalCalDavSyncService:
             )
             if is_fresh:
                 created_fresh_ref = next_secret_ref
+        elif (
+            username_changed
+            and existing_basic_secret is not None
+            and existing_basic_secret.auth_type == "basic"
+            and row.secret_ref is not None
+        ):
+            store = self._get_credential_store()
+            next_secret_ref = store.store_credentials(
+                username=next_username,
+                password=existing_basic_secret.secret,
+                existing_ref=row.secret_ref,
+            )
 
         try:
             updated = self.db.update_external_account(
@@ -567,6 +618,31 @@ class LocalCalDavSyncService:
             )
         else:
             target_url = row.server_url
+
+        if (
+            not has_override_cred
+            and secret is not None
+            and not egress.same_origin(row.server_url, target_url)
+        ):
+            raise CalendarValidationError(
+                "Cannot forward stored CalDAV credentials to a different origin; "
+                "provide new credentials to verify a different server URL."
+            )
+
+        if (
+            not has_override_cred
+            and "username" in req.model_fields_set
+            and secret is not None
+            and secret.auth_type == "basic"
+        ):
+            effective_username = (
+                req.username.strip() or None if isinstance(req.username, str) else None
+            )
+            secret = CalDavSecret(
+                auth_type="basic",
+                username=effective_username,
+                secret=secret.secret,
+            )
 
         started_at = self._now().isoformat()
         with self._http_client_ctx() as http_client:
@@ -640,7 +716,9 @@ class LocalCalDavSyncService:
     ) -> CalDavAccountMutationResponse:
         row = self.db.get_external_account(account_id)
         if row.secret_ref and row.secret_ref != RECOVERY_SETUP_REQUIRED:
-            self._get_credential_store().delete_credentials(row.secret_ref)
+            await asyncio.to_thread(
+                self._get_credential_store().delete_credentials, row.secret_ref
+            )
         now_iso = self._now().isoformat()
         self.db.revoke_external_account(account_id, timestamp=now_iso)
         self.db.record_sync_event(
@@ -657,7 +735,9 @@ class LocalCalDavSyncService:
     ) -> CalDavAccountMutationResponse:
         row = self.db.get_external_account(account_id)
         if row.secret_ref and row.secret_ref != RECOVERY_SETUP_REQUIRED:
-            self._get_credential_store().delete_credentials(row.secret_ref)
+            await asyncio.to_thread(
+                self._get_credential_store().delete_credentials, row.secret_ref
+            )
         deleted = self.db.soft_delete_external_account(
             account_id, timestamp=self._now().isoformat()
         )
@@ -679,6 +759,11 @@ class LocalCalDavSyncService:
         remote_url, _ = validate_caldav_url(
             req.remote_calendar_id.strip(), resolver=self._resolver
         )
+        if not egress.same_origin(account.server_url, remote_url):
+            raise CalendarValidationError(
+                "External calendar binding URL must share the same origin "
+                "(scheme, host, and port) as its CalDAV account."
+            )
         row = self.db.create_external_binding(
             account_id=req.account_id,
             calendar_id=req.calendar_id,
@@ -829,6 +914,13 @@ class LocalCalDavSyncService:
                 if skip_if_unavailable:
                     return None
                 raise
+            if not egress.same_origin(account.server_url, binding.remote_calendar_id):
+                if skip_if_unavailable:
+                    return None
+                raise CalendarSyncError(
+                    f"External calendar binding {binding.id} points to a different origin "
+                    f"than CalDAV account {account.id}; refusing to send credentials."
+                )
 
             event_type = (
                 "auto_sync_on_open"
@@ -987,7 +1079,9 @@ class LocalCalDavSyncService:
                 )
 
             next_cursor = (
-                outcome.ctag if not outcome.partial else binding.sync_cursor
+                outcome.ctag
+                if not outcome.partial and not custom_window
+                else binding.sync_cursor
             )
             self.db.update_external_binding(
                 binding.id,

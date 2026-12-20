@@ -3971,7 +3971,6 @@ except tomllib.TOMLDecodeError as e:
         f"FATAL: Could not parse internal DEFAULT_CONFIG_TOML_CONTENT: {e}. Application cannot start correctly."
     )
     DEFAULT_CONFIG_FROM_TOML = {}  # Should not happen with valid TOML string
-DEFAULT_CONFIG_FROM_TOML.setdefault("calendar", {"auto_sync_caldav_on_open": False})
 
 
 def _merge_user_config_over_shipped_defaults(
@@ -7276,8 +7275,6 @@ def get_cli_setting(
 
     # Flat lookup first: preserves every previously-working shape bit-for-bit
     # (a literal dotted top-level key, while impossible from TOML, wins).
-    if section == "calendar" and key == "auto_sync_caldav_on_open" and (raw_env := os.getenv("TLDW_CALENDAR_AUTO_SYNC_CALDAV_ON_OPEN", "").strip()):
-        return coerce_bool_setting(raw_env, resolved_default)
     section_data = config.get(section)
     if isinstance(section_data, dict) and isinstance(key, str) and key in section_data:
         return section_data[key]

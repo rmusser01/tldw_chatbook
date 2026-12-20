@@ -471,13 +471,8 @@ async def test_full_local_caldav_lifecycle_and_secret_hygiene(tmp_path: Path) ->
         assert enabled.sync_enabled is True
         assert enabled.disabled_at is None
 
-        # Sync 1: imports both VEVENTs with provider ownership & read-only enforcement.
-        window = CalendarSyncTriggerRequest(
-            reason="manual",
-            window_start="2026-12-01T00:00:00Z",
-            window_end="2027-02-01T00:00:00Z",
-        )
-        res1 = await scope.trigger_external_calendar_sync(binding.id, window)
+        # Sync 1: default window imports both VEVENTs and advances sync_cursor to ctag-v1.
+        res1 = await scope.trigger_external_calendar_sync(binding.id)
         assert res1.queued is False
         assert res1.status == "succeeded"
 
@@ -542,7 +537,7 @@ async def test_full_local_caldav_lifecycle_and_secret_hygiene(tmp_path: Path) ->
                 ),
             ),
         }
-        res3 = await scope.trigger_external_calendar_sync(binding.id, window)
+        res3 = await scope.trigger_external_calendar_sync(binding.id)
         assert res3.status == "succeeded"
         events3 = await scope.list_external_calendar_binding_sync_events(binding.id)
         assert events3.items[0].items_upserted == 1
@@ -675,24 +670,20 @@ async def test_multiget_unchanged_hrefs_preserved_and_partial_sync_skips_tombsto
                 remote_calendar_id=server.calendar_url,
             )
         )
-        win = CalendarSyncTriggerRequest(
-            window_start="2026-12-01T00:00:00Z",
-            window_end="2027-02-01T00:00:00Z",
-        )
-        assert (await scope.trigger_external_calendar_sync(binding.id, win)).status == "succeeded"
+        assert (await scope.trigger_external_calendar_sync(binding.id)).status == "succeeded"
 
         # Now ev1 is unchanged (same etag -> skipped by multiget) and ev2 vanishes.
         server.ctag = "ctag-v2"
         del server.resources["/dav/calendars/alice/work/ev2.ics"]
         server.requests.clear()
-        assert (await scope.trigger_external_calendar_sync(binding.id, win)).status == "succeeded"
+        assert (await scope.trigger_external_calendar_sync(binding.id)).status == "succeeded"
         # Multiget must NOT request ev1.ics again.
         mg_bodies = [b for m, _p, b in server.requests if m == "REPORT" and "multiget" in b]
         assert not any("ev1.ics" in b for b in mg_bodies)
         agenda = await scope.get_agenda("2026-12-20T00:00:00Z", "2026-12-24T00:00:00Z")
         assert [i.title for i in agenda.items] == ["Kept Event"]
 
-        # Partial sync must NOT tombstone ev1 and must NOT advance sync_cursor.
+        # Partial sync (even on default window) must NOT tombstone ev1 or advance sync_cursor.
         from tldw_chatbook.Calendar_Interop import local_caldav_sync
 
         monkeypatch.setattr(
@@ -708,7 +699,7 @@ async def test_multiget_unchanged_hrefs_preserved_and_partial_sync_skips_tombsto
                 warnings=["truncated"],
             ),
         )
-        assert (await scope.trigger_external_calendar_sync(binding.id, win)).status == "succeeded"
+        assert (await scope.trigger_external_calendar_sync(binding.id)).status == "succeeded"
         agenda2 = await scope.get_agenda("2026-12-20T00:00:00Z", "2026-12-24T00:00:00Z")
         assert [i.title for i in agenda2.items] == ["Kept Event"]
         st = await scope.get_external_calendar_binding_sync_status(binding.id)
@@ -872,21 +863,212 @@ def test_local_calendar_service_does_not_eagerly_import_caldav_modules(
 def test_calendar_config_default_and_env_override(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import copy
-
     from tldw_chatbook import config as config_mod
+    from tldw_chatbook.Calendar_Interop import calendar_config
+
+    saved: list[tuple[str, str, object]] = []
+    config_value: dict[str, object] = {}
 
     monkeypatch.setattr(
         config_mod,
-        "load_cli_config_and_ensure_existence",
-        lambda: copy.deepcopy(config_mod.DEFAULT_CONFIG_FROM_TOML),
+        "get_cli_setting",
+        lambda section, key=None, default=None: config_value.get((section, key), default),
     )
-    assert config_mod.DEFAULT_CONFIG_FROM_TOML["calendar"]["auto_sync_caldav_on_open"] is False
-    monkeypatch.delenv("TLDW_CALENDAR_AUTO_SYNC_CALDAV_ON_OPEN", raising=False)
-    assert config_mod.get_cli_setting("calendar", "auto_sync_caldav_on_open", False) is False
+    monkeypatch.setattr(
+        config_mod,
+        "save_setting_to_cli_config",
+        lambda section, key, value: saved.append((section, key, value)) or True,
+    )
 
-    monkeypatch.setenv("TLDW_CALENDAR_AUTO_SYNC_CALDAV_ON_OPEN", "true")
-    assert config_mod.get_cli_setting("calendar", "auto_sync_caldav_on_open", False) is True
+    monkeypatch.delenv(calendar_config.AUTO_SYNC_CALDAV_ON_OPEN_ENV, raising=False)
+    assert calendar_config.get_auto_sync_caldav_on_open() is False
 
-    monkeypatch.setenv("TLDW_CALENDAR_AUTO_SYNC_CALDAV_ON_OPEN", "false")
-    assert config_mod.get_cli_setting("calendar", "auto_sync_caldav_on_open", True) is False
+    config_value[("calendar", "auto_sync_caldav_on_open")] = True
+    assert calendar_config.get_auto_sync_caldav_on_open() is True
+
+    monkeypatch.setenv(calendar_config.AUTO_SYNC_CALDAV_ON_OPEN_ENV, "false")
+    assert calendar_config.get_auto_sync_caldav_on_open() is False
+
+    config_value[("calendar", "auto_sync_caldav_on_open")] = False
+    monkeypatch.setenv(calendar_config.AUTO_SYNC_CALDAV_ON_OPEN_ENV, "true")
+    assert calendar_config.get_auto_sync_caldav_on_open() is True
+
+    assert calendar_config.set_auto_sync_caldav_on_open(True) is True
+    assert saved == [("calendar", "auto_sync_caldav_on_open", True)]
+
+
+@pytest.mark.asyncio
+async def test_cross_origin_stored_credentials_refused(tmp_path: Path) -> None:
+    server = _FakeCalDavServer()
+    server.resources = {
+        "/dav/calendars/alice/work/ev1.ics": (
+            '"etag-1"',
+            _make_ics("uid-1", "Safe Event", "20261221T150000Z", "20261221T160000Z"),
+        )
+    }
+    _db_path, _keyring, _store, local, scope = _build_env(tmp_path, server)
+    try:
+        cal = await scope.create_calendar(CalendarCreateRequest(name="Origin Check"))
+        acct = await scope.create_external_calendar_account(
+            ExternalCalendarAccountCreateRequest(
+                provider="caldav",
+                display_name="Primary",
+                server_url="https://cal.example.test/dav/",
+                username="alice",
+                password=server.expected_password,
+            )
+        )
+        server.requests.clear()
+
+        # Cross-origin verify without fresh credentials must fail with zero HTTP traffic.
+        with pytest.raises(CalendarValidationError, match="different origin"):
+            await scope.verify_external_calendar_account(
+                acct.id,
+                CalDavAccountVerifyRequest(server_url="https://evil.example.test/dav/"),
+            )
+        assert server.requests == []
+
+        # Cross-origin credential update without fresh credentials must fail.
+        with pytest.raises(CalendarValidationError, match="different origin"):
+            await scope.update_external_calendar_account_credentials(
+                acct.id,
+                CalDavAccountVerifyRequest(server_url="https://evil.example.test/dav/"),
+            )
+        assert server.requests == []
+
+        # Cross-origin binding creation must fail.
+        with pytest.raises(CalendarValidationError, match="same origin"):
+            await scope.create_external_calendar_binding(
+                ExternalCalendarBindingCreateRequest(
+                    account_id=acct.id,
+                    calendar_id=cal.id,
+                    remote_calendar_id="https://evil.example.test/dav/calendars/alice/work/",
+                )
+            )
+
+        # Defense-in-depth: pre-existing cross-origin binding refuses sync before HTTP call.
+        bad_binding = local.db.create_external_binding(
+            account_id=acct.id,
+            calendar_id=cal.id,
+            remote_calendar_id="https://evil.example.test/dav/calendars/alice/work/",
+        )
+        with pytest.raises(CalendarSyncError, match="different origin"):
+            await scope.trigger_external_calendar_sync(bad_binding.id)
+        assert server.requests == []
+    finally:
+        local.close()
+
+
+@pytest.mark.asyncio
+async def test_custom_window_sync_does_not_advance_sync_cursor(tmp_path: Path) -> None:
+    server = _FakeCalDavServer()
+    server.resources = {
+        "/dav/calendars/alice/work/ev1.ics": (
+            '"etag-1"',
+            _make_ics("uid-1", "Window Event", "20261221T150000Z", "20261221T160000Z"),
+        )
+    }
+    _db_path, _keyring, _store, local, scope = _build_env(tmp_path, server)
+    try:
+        cal = await scope.create_calendar(CalendarCreateRequest(name="Cursor Test"))
+        acct = await scope.create_external_calendar_account(
+            ExternalCalendarAccountCreateRequest(
+                provider="caldav",
+                display_name="Primary",
+                server_url="https://cal.example.test/dav/",
+                username="alice",
+                password=server.expected_password,
+            )
+        )
+        binding = await scope.create_external_calendar_binding(
+            ExternalCalendarBindingCreateRequest(
+                account_id=acct.id,
+                calendar_id=cal.id,
+                remote_calendar_id=server.calendar_url,
+            )
+        )
+        win = CalendarSyncTriggerRequest(
+            window_start="2026-12-01T00:00:00Z",
+            window_end="2027-01-15T00:00:00Z",
+        )
+        assert (await scope.trigger_external_calendar_sync(binding.id, win)).status == "succeeded"
+        assert (await scope.get_external_calendar_binding_sync_status(binding.id)).sync_cursor is None
+
+        # Default-window sync DOES advance sync_cursor to ctag-v1.
+        assert (await scope.trigger_external_calendar_sync(binding.id)).status == "succeeded"
+        assert (await scope.get_external_calendar_binding_sync_status(binding.id)).sync_cursor == "ctag-v1"
+
+        # Subsequent custom-window sync with a new ctag leaves sync_cursor at ctag-v1.
+        server.ctag = "ctag-custom-window"
+        assert (await scope.trigger_external_calendar_sync(binding.id, win)).status == "succeeded"
+        assert (await scope.get_external_calendar_binding_sync_status(binding.id)).sync_cursor == "ctag-v1"
+    finally:
+        local.close()
+
+
+@pytest.mark.asyncio
+async def test_nested_secret_metadata_stripped_and_username_only_sync(
+    tmp_path: Path,
+) -> None:
+    server = _FakeCalDavServer()
+    db_path, _keyring, store, local, scope = _build_env(tmp_path, server)
+    try:
+        acct = await scope.create_external_calendar_account(
+            ExternalCalendarAccountCreateRequest(
+                provider="caldav",
+                display_name="Nested Meta",
+                server_url="https://cal.example.test/dav/",
+                username="alice",
+                password=server.expected_password,
+                account_metadata={
+                    "note": "keep-me",
+                    "auth": {
+                        "password": "nested-password-leak",
+                        "api_key": "nested-api-key-leak",
+                        "realm": "keep-realm",
+                    },
+                    "entries": [
+                        {"label": "ok", "access_token": "list-token-leak"},
+                        {"label": "ok2", "client_secret": "list-secret-leak"},
+                    ],
+                },
+            )
+        )
+        assert acct.account_metadata is not None
+        assert acct.account_metadata["note"] == "keep-me"
+        assert acct.account_metadata["auth"] == {"realm": "keep-realm"}
+        assert acct.account_metadata["entries"] == [{"label": "ok"}, {"label": "ok2"}]
+        raw_db = db_path.read_bytes()
+        for leaked in (
+            b"nested-password-leak",
+            b"nested-api-key-leak",
+            b"list-token-leak",
+            b"list-secret-leak",
+        ):
+            assert leaked not in raw_db
+
+        # Verify with username-only override sends the requested username.
+        bad_user_res = await scope.verify_external_calendar_account(
+            acct.id, CalDavAccountVerifyRequest(username="wrong-user")
+        )
+        assert bad_user_res.verified is False
+        assert bad_user_res.status == "auth_failed"
+
+        # Username-only update on Basic Auth keeps DB and keyring in sync.
+        server.expected_user = "alice-renamed"
+        updated = await local.update_external_calendar_account_credentials(
+            acct.id,
+            CalDavAccountVerifyRequest(username="alice-renamed"),
+            verify=True,
+        )
+        assert updated.status == "verified"
+        assert updated.account_metadata is not None
+        assert updated.account_metadata["username"] == "alice-renamed"
+        row = local.db.get_external_account(acct.id)
+        assert row.username == "alice-renamed"
+        stored = store.load_credentials(row.secret_ref)
+        assert stored is not None
+        assert stored.username == "alice-renamed"
+        assert stored.secret == server.expected_password
+    finally:
+        local.close()
