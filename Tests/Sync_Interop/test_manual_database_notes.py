@@ -1,6 +1,6 @@
 """Database Notes activation binds one product, enrolled device and deletion home."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 import pytest
 
@@ -8,6 +8,7 @@ from Tests.Sync_Interop.test_notes_first_link_run import Home
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Sync_Interop import notes_purge_sync
 from tldw_chatbook.Sync_Interop.server_sync_service import ServerSyncService
+from tldw_chatbook.Sync_Interop.sync_state import SyncV2EnrollmentError
 from tldw_chatbook.Sync_Interop.sync_state_repository import SyncStateRepository
 from tldw_chatbook.tldw_api.exceptions import APIResponseError
 from tldw_chatbook.tldw_api.sync_schemas import SyncV2CapabilitiesResponse
@@ -407,6 +408,33 @@ async def test_fresh_enrollment_joins_the_authenticated_default_home_without_con
     assert ("bootstrap", ()) in home.calls
     assert home.bootstrap_features.get(feature) is True
     assert not home.keys and "barriers" not in home.calls
+
+
+@pytest.mark.asyncio
+async def test_fresh_enrollment_refuses_a_credential_client_that_is_not_the_service_client(
+    owner,
+):
+    """TASK-47961: the enrolled credential must yield this service's client."""
+    _, state, service, home = owner
+    state.clear_server_profile_state(server_profile_id="home")
+    home.default_exists = home.registered = False
+    home.reservation_feature = "manual_profile_reservation_v1"
+    other = SettingsHome()
+    home.sync_client_for_principal = lambda server, principal: nullcontext(other)
+
+    with pytest.raises(SyncV2EnrollmentError, match="account changed"):
+        await service.run_v2_dry_run(
+            **SCOPE,
+            display_name="Laptop",
+            domains=DOMAINS,
+            encryption_policy="server_trusted_v1",
+            enrollment_only=True,
+        )
+
+    for client in (home, other):
+        assert not {
+            c for c in client.calls if isinstance(c, tuple) and c[0] in {"register", "bootstrap"}
+        }
 
 
 @pytest.mark.asyncio
