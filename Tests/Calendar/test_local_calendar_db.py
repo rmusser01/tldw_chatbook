@@ -25,7 +25,7 @@ def test_open_is_side_effect_free_and_passes_foreign_key_check(tmp_path):
             row = conn.execute(
                 "SELECT value FROM local_calendar_schema_meta WHERE key='schema_version'"
             ).fetchone()
-            assert row["value"] == "1"
+            assert row["value"] == "2"
     finally:
         db.close()
 
