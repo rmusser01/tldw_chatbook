@@ -294,6 +294,21 @@ def test_genuine_v71_preserves_archived_rows_columns_indexes_and_triggers(
                     ),
                 ),
             )
+            + tuple(
+                (
+                    "trigger",
+                    name,
+                    _migration_statement(
+                        "chachanotes_v95_to_v96_chat_replica.sql",
+                        f"CREATE TRIGGER {name}",
+                    ),
+                )
+                for name in (
+                    "chat_sync_conversation_insert",
+                    "chat_sync_conversation_update",
+                    "chat_sync_conversation_remove",
+                )
+            )
             + tuple((*key, sql) for key, sql in rewritten.items())
         )
         kept = tuple(
