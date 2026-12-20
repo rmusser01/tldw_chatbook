@@ -19,7 +19,7 @@ route, target = sys.argv[1:]
 assert route == 'compact_models' and target in {'compose', 'mount'}
 selected = Path(os.environ['TLDW_CONFIG_PATH']).absolute()
 assert 'tldw_chatbook.config' not in sys.modules and 'tldw_chatbook.app' not in sys.modules
-selected.write_text('[general]\nusers_name="compact-read"\n[first_run]\nsetup_completed=true\n[splash_screen]\nenabled=false\n[api_settings.openai]\napi_key="compact-fixture-not-a-real-key"\n[chat_defaults]\nprovider="openai"\nmodel="gpt-4o-mini"\n', encoding='utf-8')
+selected.write_text('[general]\nusers_name="compact-read"\n[first_run]\nsetup_completed=true\n[splash_screen]\nenabled=false\n[api_settings.openai]\napi_key="compact-fixture-not-a-real-key"\n[chat_defaults]\nprovider="openai"\nmodel="gpt-4o-mini"\n[media_cleanup]\nenabled=true\ncleanup_on_startup=true\n', encoding='utf-8')
 selected.chmod(0o600)
 
 

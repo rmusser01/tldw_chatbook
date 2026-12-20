@@ -7,6 +7,7 @@ import os
 import sys
 import threading
 import time
+from functools import partial
 from pathlib import Path
 from types import ModuleType
 
@@ -148,8 +149,12 @@ async def finish_deferred_startup_jobs(app):
 
     Raises:
         AssertionError: A job was not scheduled as itself through
-            ``set_timer`` (renamed, wrapped or moved), so its timer could not
-            be awaited; or a timer did not fire within 15 s.
+            ``set_timer`` (renamed, wrapped or moved; media cleanup is also
+            unscheduled when ``[media_cleanup]`` is off, which both fixtures
+            pin on, or Backup_Recovery refuses ``db.media.primary``); Textual
+            no longer delivers a fired ``set_timer`` callback through
+            ``app.call_next``, which the sentinel's ordering rests on; or a
+            timer did not fire within 15 s.
         TimeoutError: The App's callback queue did not reach the sentinel
             within 30 s: a fired job hung, or raised and Textual dropped the
             rest of that callback batch.
@@ -161,7 +166,20 @@ async def finish_deferred_startup_jobs(app):
         if callback in jobs.values()
     }
     missing = sorted(jobs.keys() - timers.keys())
-    assert not missing, ("deferred_startup_job_not_found", missing)
+    assert not missing, (
+        "deferred_startup_job_not_found",
+        missing,
+        "renamed, wrapped or moved off set_timer; or, for perform_media_cleanup only, "
+        "[media_cleanup] enabled/cleanup_on_startup false or db.media.primary refused by Backup_Recovery",
+    )
+    # The sentinel below runs after the jobs only because Textual 8.2.8 delivers
+    # a fired set_timer callback as partial(app.call_next, job), and the App runs
+    # that queue in order. Awaiting the timer tasks alone leaves the jobs queued.
+    for name, timer in timers.items():
+        delivery = timer._callback
+        assert (
+            type(delivery) is partial and delivery.func == app.call_next and delivery.args == (jobs[name],)
+        ), ("textual_set_timer_delivery_changed", name, repr(delivery))
     unfired = [t._task for t in timers.values() if t._task is not None and not t._task.done()]
     if unfired:
         _, late = await asyncio.wait(unfired, timeout=15)

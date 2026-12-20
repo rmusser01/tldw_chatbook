@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-19 23:58'
-updated_date: '2026-12-20 06:12'
+updated_date: '2026-12-20 07:09'
 labels:
   - flaky-test
   - perf-guard
@@ -88,9 +88,18 @@ after physical retirement. Every failure was the gate or the loop timing, never 
   The timers come from `record_startup_timers(app)`, which each test calls right after constructing the App: it
   keeps every `(callback, Timer)` the App's `set_timer` creates. `app._timers` is a WeakSet, so a one-shot timer that
   has fired can drop out of it; the record still has it. If either job was not scheduled as itself (renamed, wrapped
-  in a lambda, moved off `set_timer`), the helper fails with `('deferred_startup_job_not_found', [<job>])`, so
-  neither a Textual nor a product change can make it silently match nothing (review r2; this replaces review r1's
-  canary on Textual's private `partial(call_next, callback)` wrapper, which the helper no longer reads). The record
+  in a lambda, moved off `set_timer`), the helper fails with `deferred_startup_job_not_found` and the job's name
+  (review r2). Media cleanup is also legitimately unscheduled when `[media_cleanup] enabled` or `cleanup_on_startup`
+  is false, or Backup_Recovery refuses `db.media.primary`, so both fixture configs pin the two keys true and the
+  message names those cases (review r3).
+- The match no longer reads Textual's wrapper, but the drain does. The `call_next` sentinel runs after the jobs only
+  because Textual 8.2.8 delivers a fired `set_timer` callback as `partial(app.call_next, job)` and the App flushes
+  that queue in order; awaiting the timer tasks alone left both jobs still queued in every run of review r3's probe.
+  So each recorded job timer must carry exactly that delivery, or the helper fails with
+  `('textual_set_timer_delivery_changed', <job>, <callback repr>)`. Round 3 dropped round 2's canary on the claim
+  that the helper no longer read that wrapper; the claim was wrong. With delivery moved to `call_after_refresh`, that
+  helper passed and both jobs ran 1.5-2.3 s after it returned, inside the probe window (review r3, probe B). This
+  check replaces the canary and pins the recorded job timers themselves. The record
   is an instance attribute that delegates to the stock `set_timer`; no product code reads `set_timer` from the App's
   instance dict, so this does not repeat TASK-42140's lesson, where replacing a stock service's method on the instance
   made the Console refuse the send. A timer that does not fire is named by its job.
@@ -186,6 +195,26 @@ scratch-only, reverted, and `git diff -- tldw_chatbook` was empty afterwards:
 Soak on the round-3 code (load 15-22): both compact files three times at `-n 4` and once serial
 (`-p no:xdist -v --timeout=300`), 68 of 68 node runs passed. The record found both jobs in every run. The light shard
 passed in full (load 12-17).
+
+**Review r3 follow-ups** (one Important, one Minor; round-4 code, `-n 4 --timeout=180`, load 15-19). Mutations were
+scratch-only, reverted, and `git diff -- tldw_chatbook` was empty afterwards:
+- delivery guard (Important): with Textual's `MessagePump.set_timer` patched in the child to deliver a fired callback
+  through `call_after_refresh` (review r3's probe B), the round-3 helper passed `[normal]`, `[body]`,
+  `[queued_reader]` and checked-read `[compose]` silently, and this helper fails all 4 with
+  `('textual_set_timer_delivery_changed', 'perform_media_cleanup', "functools.partial(<bound method
+  MessagePump.call_after_refresh ...")`. On real Textual 8.2.8 the soak below passes;
+- config named (Minor): both fixture configs pin `[media_cleanup] enabled = true` and `cleanup_on_startup = true`.
+  The not-found message names the config and Backup_Recovery cases. The Notes lambda wrap fails `[normal]`,
+  `[malformed]` and checked-read `[compose]`; the media lambda wrap fails `[normal]`, `[recancel]` and checked-read
+  `[mount]`, each with `deferred_startup_job_not_found` and the job's name;
+- unchanged reds: the recancel product mutation fails `[recancel]` at child line 228 with
+  `(True, ('compact_control:AssertionError',))` (`remove`, `dispose`, `closing` pass), and a 150 ms stall before the
+  probe fails `body`, `queued_body`, `normal` (lags 150-151 ms) and both checked-read nodes (152 ms), all named.
+
+Soak on the round-4 code (load 17-23): both compact files three times at `-n 4` and once serial
+(`-p no:xdist -v --timeout=300`), 68 of 68 node runs passed, so the delivery guard holds on real Textual 8.2.8 in
+every node. The light shard passed in full (load 16-19).
+
 
 **Not fixed (owner).**
 - The other loop holders seen at misses (compositor reflow, `_sync_native_console_chat_ui`, the workspace context

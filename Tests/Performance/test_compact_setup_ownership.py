@@ -20,7 +20,7 @@ assert route == 'compact_models'
 assert outcome in {'normal', 'mapping', 'body', 'choice', 'recancel', 'remove', 'queued_reader', 'queued_body', 'custom_reader', 'custom_body', 'malformed', 'missing_providers', 'missing_defaults', 'dispose', 'closing'}
 selected = Path(os.environ['TLDW_CONFIG_PATH']).absolute()
 assert 'tldw_chatbook.config' not in sys.modules and 'tldw_chatbook.app' not in sys.modules
-selected.write_text('[general]\nusers_name="compact-owner"\n[first_run]\nsetup_completed=true\n[splash_screen]\nenabled=false\n[api_settings.openai]\napi_key="compact-fixture-not-a-real-key"\n[providers]\nopenai=["compact-first","compact-second"]\n[chat_defaults]\nprovider="openai"\nmodel="compact-second"\n', encoding='utf-8')
+selected.write_text('[general]\nusers_name="compact-owner"\n[first_run]\nsetup_completed=true\n[splash_screen]\nenabled=false\n[api_settings.openai]\napi_key="compact-fixture-not-a-real-key"\n[providers]\nopenai=["compact-first","compact-second"]\n[chat_defaults]\nprovider="openai"\nmodel="compact-second"\n[media_cleanup]\nenabled=true\ncleanup_on_startup=true\n', encoding='utf-8')
 selected.chmod(0o600)
 
 
