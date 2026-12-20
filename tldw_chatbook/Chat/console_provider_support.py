@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from threading import get_ident
 from typing import Any, Literal
 
 from loguru import logger
@@ -839,9 +840,10 @@ def warm_session_context_window(runtime: Any, session_id: str | None) -> None:
     send after a chat opened or its model was chosen always planned against
     the unverified fallback (4,096 tokens for a self-hosted server). The
     runtime calls this on session activation and on every settings write. It
-    runs on a later loop turn, never blocks or raises, and waits for
-    ``_ui_ready``: serving-metadata discovery stays off the boot census
-    (ADR-097).
+    runs on the app's own loop (a worker thread's short-lived loop would
+    cancel the probe and leave a failure record), never blocks or raises,
+    and waits for ``_ui_ready``: serving-metadata discovery stays off the
+    boot census (ADR-097).
 
     Args:
         runtime: The ``ConsoleRuntime`` that owns the store and gateway.
@@ -849,32 +851,61 @@ def warm_session_context_window(runtime: Any, session_id: str | None) -> None:
     """
     if not session_id:
         return
+    app_loop = getattr(getattr(runtime, "app", None), "_loop", None)
     try:
-        asyncio.get_running_loop().call_soon(_warm_when_ready, runtime, session_id)
-    except RuntimeError:  # a worker-thread write: its first send refreshes
+        if app_loop is not None:
+            app_loop.call_soon_threadsafe(_warm_when_ready, runtime, session_id)
+        elif get_ident() == getattr(runtime, "_receipt_owner_thread_id", None):
+            asyncio.get_running_loop().call_soon(_warm_when_ready, runtime, session_id)
+    except RuntimeError:  # no live app loop: the chat's first send refreshes
         return
 
 
 def _warm_when_ready(runtime: Any, session_id: str) -> None:
     if getattr(runtime, "_disposed", False):
         return
+    loop = asyncio.get_running_loop()
     if not getattr(runtime.app, "_ui_ready", True):
         # ponytail: one 50 ms poll per pre-ready call (boot is ~1 s); coalesce
         # per runtime if a long pre-ready phase ever makes these pile up.
-        asyncio.get_running_loop().call_later(
-            0.05, _warm_when_ready, runtime, session_id
-        )
+        loop.call_later(0.05, _warm_when_ready, runtime, session_id)
         return
     gateway, store = runtime.provider_gateway, runtime.chat_store
-    if gateway is None or store is None:
+    refreshes = getattr(gateway, "_context_window_refreshes", None)
+    if store is None or refreshes is None:
         return
+    task = loop.create_task(_warm_send_target(gateway, store, session_id))
+    refreshes.add(task)
+    task.add_done_callback(refreshes.discard)
+
+
+async def _warm_send_target(gateway: Any, store: Any, session_id: str) -> None:
+    """Resolve the chat exactly as its send does; that schedules the probe.
+
+    The send's model can be explicit, the configured default, or the one a
+    llama.cpp server lists, so the warm uses the send's own selection builder
+    and ``resolve_for_send`` rather than the settings' Model field.
+    """
     try:
+        from .console_chat_controller import (
+            build_console_provider_selection_from_settings,
+        )
         from .console_context_window import SERVER_REPORTED_WINDOW_FAMILIES
 
         settings = store.effective_session_settings(session_id)
-        target = gateway._context_window_target(settings) if settings else None
-        if target is not None and target.family in SERVER_REPORTED_WINDOW_FAMILIES:
-            gateway._schedule_context_window_refresh(target)
+        if settings is None or (
+            gateway._context_window_target(settings).family
+            not in SERVER_REPORTED_WINDOW_FAMILIES
+        ):
+            return
+        await gateway.resolve_for_send(
+            build_console_provider_selection_from_settings(
+                settings,
+                app_config=gateway._config_provider() or {},
+                workspace_context=store.workspace_context,
+                endpoint_policy=store.session_ephemeral_endpoint_policy(session_id),
+            )
+        )
     except Exception as exc:  # noqa: BLE001 -- an optional warm must never raise
         logger.debug(
             "Context-window warm skipped (error_type={})", type(exc).__name__

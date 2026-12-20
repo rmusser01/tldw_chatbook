@@ -955,20 +955,26 @@ async def test_a_server_window_outlives_its_freshness_and_a_failed_reprobe(
 
 
 async def _settle_window_warms(gateway):
-    # The warm runs on a later loop turn (or the 0.05 s readiness poll), then
-    # schedules the gateway's own background refresh.
+    # The warm runs on a later loop turn (or the 0.05 s readiness poll),
+    # resolves the chat's send target, then the gateway's background refresh.
     await asyncio.sleep(0.1)
-    await asyncio.gather(*set(gateway._context_window_refreshes))
+    while pending := {
+        *gateway._context_window_refreshes,
+        *gateway._reasoning_metadata_refreshes.values(),
+    }:
+        await asyncio.gather(*pending)
 
 
-def _llama_server(probed):
+def _llama_server(probed, *, models=(), delay=0.0):
     async def handler(request):
         if request.url.path == "/props":
-            probed.append(request.url.params.get("model"))
+            await asyncio.sleep(delay)
+            if "autoload" in request.url.params:  # the window probe, not templates
+                probed.append(request.url.params.get("model"))
             return httpx.Response(
                 200, json={"default_generation_settings": {"n_ctx": 262144}}
             )
-        return httpx.Response(200, json={"data": []})
+        return httpx.Response(200, json={"data": [{"id": name} for name in models]})
 
     return handler
 
@@ -1055,6 +1061,116 @@ async def test_a_chat_opened_before_first_paint_is_probed_after_it():
             assert gateway._context_window_refreshes == set()
             app._ui_ready = True
             await _settle_window_warms(gateway)
+            assert probed == ["qwen"]
+        finally:
+            await runtime.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_llama_cpp_server_window_is_probed_without_a_model_id():
+    """TASK-47843 review (Major): llama.cpp's ``/props`` reports the server's
+    own window, but the probe returned nothing for a blank model id, so a
+    chat whose Model was left blank (normal for one loaded model) planned as
+    4,096 tokens. The per-server probe no longer needs a model id."""
+    probed = []
+    target = ContextWindowTarget(
+        "llama_cpp", "llama_cpp", "http://localhost:9000", ""
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(_llama_server(probed))
+    ) as client:
+        window = await ContextWindowCache().resolve(target, client)
+    assert _window_facts(window) == _SERVED_WINDOW
+    assert probed == [None]  # no model selects nothing on a router
+
+
+@pytest.mark.asyncio
+async def test_a_stale_window_lasts_three_ttls_after_the_servers_last_report(
+    monkeypatch,
+):
+    """TASK-47843 review: a window kept past its freshness had no bound, and a
+    probe that answered without a window relabelled the old value "server
+    metadata" forever. A restart with a smaller ``-c`` replaces it on the
+    next probe; while probes fail or report none, the last reported window
+    lasts three TTLs after that report, then the send plans unverified."""
+    from tldw_chatbook.Chat import console_context_window
+
+    ttl = console_context_window.METADATA_SUCCESS_TTL
+    clock = [1000.0]
+    monkeypatch.setattr(console_context_window, "monotonic", lambda: clock[0])
+    served = [262144]
+
+    def handler(request):
+        props = {"default_generation_settings": {"n_ctx": served[0]}}
+        return httpx.Response(200, json=props if served[0] else {})
+
+    target = ContextWindowTarget(
+        "llama_cpp", "llama_cpp", "http://localhost:9000", "qwen"
+    )
+    cache = ContextWindowCache()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        await cache.resolve(target, client)
+        served[0] = 8192  # restarted with -c 8192
+        clock[0] += ttl + 1
+        assert (await cache.resolve(target, client)).tokens == 8192
+        assert _window_facts(cache.cached(target)) == (8192, "server metadata", True)
+
+        reported_at = clock[0]
+        served[0] = 0  # still answers, no longer reports a window
+        for _ in range(2):
+            clock[0] += ttl + 1
+            assert (await cache.resolve(target, client)).tokens == 8192
+        clock[0] = reported_at + 3 * ttl + 1
+        stale = await cache.resolve(target, client)
+    assert stale.verified is False and stale.source != "server metadata"
+    assert cache.cached(target).verified is False
+
+
+@pytest.mark.asyncio
+async def test_a_settings_write_on_a_worker_loop_warms_on_the_app_loop():
+    """TASK-47843 review: a settings write made inside a worker thread's own
+    ``asyncio.run`` loop warmed on that short-lived loop; the loop closed,
+    cancelled the probe, and the failure record it left suppressed the app
+    loop's refresh. The warm runs on the app's own loop."""
+    import threading
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+    from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
+
+    probed = []
+    chosen = ConsoleSessionSettings(
+        provider="llama_cpp", model="qwen", base_url="http://localhost:9000"
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(_llama_server(probed, delay=0.2))
+    ) as client:
+        gateway = ConsoleProviderGateway(http_client=client)
+        runtime = ConsoleRuntime(app=SimpleNamespace(_loop=asyncio.get_running_loop()))
+        runtime.set_provider_gateway(gateway)
+        store = ConsoleChatStore()
+        runtime.set_chat_store(store)
+        try:
+            session = store.create_session(
+                settings=ConsoleSessionSettings(provider="openai", model="gpt-x")
+            )
+
+            async def write_on_worker_loop():
+                store.replace_session_settings(session.id, chosen)
+                await asyncio.sleep(0.05)  # then the worker loop closes
+
+            worker = threading.Thread(
+                target=asyncio.run, args=(write_on_worker_loop(),)
+            )
+            worker.start()
+            await asyncio.to_thread(worker.join, 10)
+            await _settle_window_warms(gateway)
+            assert (
+                _window_facts(gateway.cached_context_window(chosen))
+                == _SERVED_WINDOW
+            )
             assert probed == ["qwen"]
         finally:
             await runtime.dispose()
