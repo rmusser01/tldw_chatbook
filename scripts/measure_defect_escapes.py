@@ -41,9 +41,10 @@ _RECORD_SEP = "\x1e"
 _FIELD_SEP = "\x1f"
 
 _REVERT_HEADLINE_RE = re.compile(
-    r'(?:^revert\b|from\s+\S+/(?:revert[-/])|revert\s+")',
+    r'(?:^revert(?:\s+"|(?:\([^)]*\))?!?:)|from\s+\S+/revert[-/])',
     re.IGNORECASE,
 )
+_ISO_DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _REVERT_BODY_RE = re.compile(r"\bThis reverts commit\s+[0-9a-f]{7,40}\b", re.IGNORECASE)
 _FIX_HEADLINE_RE = re.compile(
     r"(?:^(?:fix|hotfix|bugfix)(?:\([^)]*\))?!?:|from\s+\S+/(?:fix|hotfix|bugfix)[-/])",
@@ -74,7 +75,10 @@ def subsystem_for_path(path: str) -> str | None:
         Top-level package name under ``tldw_chatbook/``, ``"<root>"`` for direct
         package-root files, or ``None`` for non-product paths.
     """
-    norm = path.replace("\\", "/").lstrip("./")
+    norm = path.replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    norm = norm.lstrip("/")
     if not norm.startswith(PACKAGE_PREFIX):
         return None
     rest = norm.removeprefix(PACKAGE_PREFIX)
@@ -99,9 +103,10 @@ def classify_message(subject: str, body: str) -> tuple[bool, bool]:
     return False, is_fix
 
 
-def _parse_iso_utc_timestamp(raw: str) -> datetime | None:
+def _parse_iso_utc_timestamp(raw: str, *, end_of_day: bool = False) -> datetime | None:
     """Parse an ISO-8601 date or datetime string into an aware UTC datetime."""
     text = raw.strip()
+    is_date_only = bool(_ISO_DATE_ONLY_RE.match(text))
     if text.endswith("Z"):
         text = text[:-1] + "+00:00"
     try:
@@ -109,8 +114,12 @@ def _parse_iso_utc_timestamp(raw: str) -> datetime | None:
     except ValueError:
         return None
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        dt = dt.replace(tzinfo=timezone.utc)
+    else:
+        dt = dt.astimezone(timezone.utc)
+    if end_of_day and is_date_only:
+        dt = dt.replace(hour=23, minute=59, second=59)
+    return dt
 
 
 def _positive_int(value: str) -> int:
@@ -145,13 +154,14 @@ def load_first_parent_commits(
         RuntimeError: If git exits with a non-zero status.
     """
     rev_spec = commit_range if commit_range else ref
-    fmt = f"{_RECORD_SEP}%H{_FIELD_SEP}%ct{_FIELD_SEP}%s{_FIELD_SEP}%b{_FIELD_SEP}"
+    if not rev_spec or rev_spec.startswith("-"):
+        raise RuntimeError(f"invalid git revision spec: {rev_spec!r}")
+    fmt = "%x1e%H%x1f%ct%x1f%s%x1f%b%x1f"
     cmd = [
         "git",
         "-c",
         "core.quotepath=false",
         "log",
-        rev_spec,
         "-m",
         "--first-parent",
         "--no-renames",
@@ -164,8 +174,20 @@ def load_first_parent_commits(
         cmd.append(f"--until={until}")
     if limit is not None:
         cmd.extend(["-n", str(limit)])
+    cmd.extend([rev_spec, "--"])
 
-    proc = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True, check=False)
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    except OSError as exc:
+        raise RuntimeError(f"git log failed: {exc}") from exc
     if proc.returncode != 0:
         raise RuntimeError(
             f"git log failed (exit {proc.returncode}): {proc.stderr.strip()}"
@@ -210,6 +232,8 @@ def analyze_commits(
     commits: list[LandedCommit],
     followup_days: int,
     window_start_ts: int | None = None,
+    window_end_ts: int | None = None,
+    window_limit: int | None = None,
 ) -> dict[str, object]:
     """Compute overall and per-subsystem revert and short-window fixup rates.
 
@@ -219,12 +243,30 @@ def analyze_commits(
         followup_days: Short-window threshold in days for post-merge fixups.
         window_start_ts: Optional UNIX timestamp; commits strictly earlier than
             this seed file-touch history without entering window totals.
+        window_end_ts: Optional inclusive UNIX timestamp upper bound.
+        window_limit: Optional cap on the newest in-window commits counted in
+            totals while retaining earlier commits for lookback seeding.
 
     Returns:
         Schema-v1 JSON-serializable report dictionary.
     """
     window_seconds = followup_days * 86_400
     last_touch_by_file: dict[str, int] = {}
+
+    bounded = [
+        commit
+        for commit in commits
+        if window_end_ts is None or commit.timestamp <= window_end_ts
+    ]
+    eligible_indices = [
+        idx
+        for idx, commit in enumerate(bounded)
+        if window_start_ts is None or commit.timestamp >= window_start_ts
+    ]
+    if window_limit is not None and len(eligible_indices) > window_limit:
+        counted_indices = set(eligible_indices[-window_limit:])
+    else:
+        counted_indices = set(eligible_indices)
 
     commits_scanned = 0
     product_commits = 0
@@ -243,8 +285,8 @@ def analyze_commits(
         }
     )
 
-    for commit in commits:
-        in_window = window_start_ts is None or commit.timestamp >= window_start_ts
+    for idx, commit in enumerate(bounded):
+        in_window = idx in counted_indices
         if in_window:
             commits_scanned += 1
             if commit.product_files:
@@ -289,7 +331,9 @@ def analyze_commits(
                     total_escapes += 1
 
         for path in commit.product_files:
-            last_touch_by_file[path] = commit.timestamp
+            prev = last_touch_by_file.get(path)
+            if prev is None or commit.timestamp > prev:
+                last_touch_by_file[path] = commit.timestamp
 
     subsystems = []
     for sub, row in sub_counts.items():
@@ -415,14 +459,27 @@ def main(argv: list[str] | None = None) -> int:
             lookback_dt = parsed_since - timedelta(days=args.followup_days)
             git_since = lookback_dt.isoformat()
 
+    git_until = args.until
+    window_end_ts: int | None = None
+    if args.until:
+        parsed_until = _parse_iso_utc_timestamp(args.until, end_of_day=True)
+        if parsed_until is not None:
+            window_end_ts = int(parsed_until.timestamp())
+            git_until = parsed_until.isoformat()
+
+    # Keep the full lookback buffer when --since is bounded; apply --limit to
+    # in-window commits inside analyze_commits instead of truncating git log.
+    git_limit = None if window_start_ts is not None else args.limit
+    window_limit = args.limit if window_start_ts is not None else None
+
     try:
         commits = load_first_parent_commits(
             repo_root=repo_root,
             ref=args.ref,
             commit_range=args.commit_range,
             since=git_since,
-            until=args.until,
-            limit=args.limit,
+            until=git_until,
+            limit=git_limit,
         )
     except RuntimeError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -432,9 +489,11 @@ def main(argv: list[str] | None = None) -> int:
         commits=commits,
         followup_days=args.followup_days,
         window_start_ts=window_start_ts,
+        window_end_ts=window_end_ts,
+        window_limit=window_limit,
     )
     report["window"] = {
-        "ref": args.ref,
+        "ref": None if args.commit_range else args.ref,
         "range": args.commit_range,
         "since": args.since,
         "until": args.until,

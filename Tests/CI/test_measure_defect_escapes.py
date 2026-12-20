@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import json
 import os
@@ -14,12 +15,26 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+
+
+def _load_module():
+    path = REPO_ROOT / "scripts" / "measure_defect_escapes.py"
+    spec = importlib.util.spec_from_file_location("measure_defect_escapes", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_MOD = _load_module()
 
 
 def _git(repo: Path, *args: str, date: str | None = None) -> str:
-    env = dict(os.environ)
+    # Isolate from inherited GIT_* repository vars (TASK-45912) and global git config.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
     env["GIT_AUTHOR_NAME"] = "Test Author"
     env["GIT_AUTHOR_EMAIL"] = "test@example.com"
     env["GIT_COMMITTER_NAME"] = "Test Author"
@@ -28,11 +43,13 @@ def _git(repo: Path, *args: str, date: str | None = None) -> str:
         env["GIT_AUTHOR_DATE"] = date
         env["GIT_COMMITTER_DATE"] = date
     proc = subprocess.run(
-        ["git", *args],
+        ["git", "-c", "commit.gpgsign=false", *args],
         cwd=repo,
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     )
     return proc.stdout.strip()
@@ -77,7 +94,7 @@ def _merge_branch(
 
 class TestMeasureDefectEscapes(unittest.TestCase):
     def test_subsystem_mapping_and_non_product_filtering(self) -> None:
-        from scripts import measure_defect_escapes as m
+        m = _MOD
 
         self.assertEqual(m.subsystem_for_path("tldw_chatbook/Chat/controller.py"), "Chat")
         self.assertEqual(m.subsystem_for_path("tldw_chatbook/DB/base_db.py"), "DB")
@@ -87,7 +104,7 @@ class TestMeasureDefectEscapes(unittest.TestCase):
         self.assertIsNone(m.subsystem_for_path("backlog/tasks/task-1.md"))
 
     def test_revert_and_per_subsystem_short_window_fixup_attribution(self) -> None:
-        from scripts import measure_defect_escapes as m
+        m = _MOD
 
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
@@ -194,7 +211,7 @@ class TestMeasureDefectEscapes(unittest.TestCase):
             )
 
     def test_since_lookback_catches_fixup_near_window_start(self) -> None:
-        from scripts import measure_defect_escapes as m
+        m = _MOD
 
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
@@ -239,7 +256,7 @@ class TestMeasureDefectEscapes(unittest.TestCase):
             self.assertAlmostEqual(payload["subsystems"][0]["escape_rate"], 1.0)
 
     def test_empty_window_and_table_output(self) -> None:
-        from scripts import measure_defect_escapes as m
+        m = _MOD
 
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
@@ -289,7 +306,7 @@ class TestMeasureDefectEscapes(unittest.TestCase):
             self.assertIn("Subsystem", out)
 
     def test_invalid_arguments_rejected(self) -> None:
-        from scripts import measure_defect_escapes as m
+        m = _MOD
 
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
             m.main(["--followup-days", "0"])
@@ -298,6 +315,154 @@ class TestMeasureDefectEscapes(unittest.TestCase):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx2:
             m.main(["--limit", "0"])
         self.assertEqual(ctx2.exception.code, 2)
+
+    def test_prose_revert_not_misclassified_and_dotfile_path_safe(self) -> None:
+        m = _MOD
+        self.assertEqual(
+            m.classify_message('fix(notes): allow user to revert "archived" draft', ""),
+            (False, True),
+        )
+        self.assertEqual(
+            m.classify_message('feat(theme): add button to revert "Try" preview', ""),
+            (False, False),
+        )
+        self.assertEqual(
+            m.classify_message('Revert "feat(ui): new screen"', ""),
+            (True, False),
+        )
+        self.assertEqual(
+            m.classify_message("revert(ui): undo broken banner", ""),
+            (True, False),
+        )
+        self.assertIsNone(m.subsystem_for_path(".tldw_chatbook/Chat/a.py"))
+        self.assertEqual(m.subsystem_for_path("./tldw_chatbook/Chat/a.py"), "Chat")
+
+    def test_range_until_since_limit_non_ascii_short_revert_and_errors(self) -> None:
+        m = _MOD
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_repo(repo)
+            base_sha = _write_and_commit(
+                repo,
+                {"tldw_chatbook/Notes/sync.py": "v = 1\n"},
+                "feat(notes): initial sync — baseline",
+                date="2026-10-30T10:00:00Z",
+            )
+            # Inside Nov 1..Nov 3 window: short-window revert (must NOT double-count escapes).
+            _write_and_commit(
+                repo,
+                {"tldw_chatbook/Notes/sync.py": "v = 0\n"},
+                'Revert "feat(notes): initial sync — baseline"\n\nThis reverts commit abc1234.',
+                date="2026-11-01T12:00:00Z",
+            )
+            # Inside Nov 1..Nov 3 window: short-window fixup on same file.
+            end_sha = _write_and_commit(
+                repo,
+                {"tldw_chatbook/Notes/sync.py": "v = 2\n"},
+                "fix(notes): handle em-dash — UTF-8 message",
+                date="2026-11-02T22:00:00Z",
+            )
+            # Outside --until 2026-11-02 (Nov 3 UTC).
+            _write_and_commit(
+                repo,
+                {"tldw_chatbook/Notes/sync.py": "v = 3\n"},
+                "feat(notes): later feature",
+                date="2026-11-03T01:00:00Z",
+            )
+
+            # 1) --range A..B sets window.ref to None and deduplicates short-window revert.
+            buf_range = io.StringIO()
+            with redirect_stdout(buf_range):
+                rc = m.main(
+                    [
+                        "--repo-root",
+                        str(repo),
+                        "--range",
+                        f"{base_sha}..{end_sha}",
+                        "--format",
+                        "json",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            p_range = json.loads(buf_range.getvalue())
+            self.assertIsNone(p_range["window"]["ref"])
+            self.assertEqual(p_range["window"]["range"], f"{base_sha}..{end_sha}")
+            self.assertEqual(p_range["totals"]["product_commits"], 2)
+            self.assertEqual(p_range["totals"]["reverts"], 1)
+            self.assertEqual(p_range["totals"]["escapes"], 2)
+
+            # 2) --since + --limit retains pre-window lookback & --until is UTC end-of-day.
+            buf_sl = io.StringIO()
+            with redirect_stdout(buf_sl):
+                rc = m.main(
+                    [
+                        "--repo-root",
+                        str(repo),
+                        "--ref",
+                        "dev",
+                        "--since",
+                        "2026-11-01",
+                        "--until",
+                        "2026-11-02",
+                        "--limit",
+                        "1",
+                        "--followup-days",
+                        "7",
+                        "--format",
+                        "json",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            p_sl = json.loads(buf_sl.getvalue())
+            # Newest 1 in-window commit (2026-11-02 fix) still sees earlier touches -> fixup=1!
+            self.assertEqual(p_sl["totals"]["product_commits"], 1)
+            self.assertEqual(p_sl["totals"]["short_window_fixups"], 1)
+            self.assertEqual(p_sl["totals"]["escapes"], 1)
+
+            # 3) Short-window revert alone yields escapes == 1 (union, never 2).
+            buf_rev = io.StringIO()
+            with redirect_stdout(buf_rev):
+                rc = m.main(
+                    [
+                        "--repo-root",
+                        str(repo),
+                        "--ref",
+                        "dev",
+                        "--since",
+                        "2026-11-01",
+                        "--until",
+                        "2026-11-01",
+                        "--followup-days",
+                        "7",
+                        "--format",
+                        "json",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            p_rev = json.loads(buf_rev.getvalue())
+            self.assertEqual(p_rev["totals"]["reverts"], 1)
+            self.assertEqual(p_rev["totals"]["short_window_fixups"], 1)
+            self.assertEqual(p_rev["totals"]["escapes"], 1)
+
+            # 4) Bad ref and missing --repo-root exit cleanly with code 1.
+            err_bad_ref = io.StringIO()
+            with redirect_stderr(err_bad_ref):
+                rc_bad = m.main(["--repo-root", str(repo), "--ref", "no-such-ref"])
+            self.assertEqual(rc_bad, 1)
+            self.assertIn("ERROR:", err_bad_ref.getvalue())
+
+            err_missing = io.StringIO()
+            with redirect_stderr(err_missing):
+                rc_missing = m.main(["--repo-root", str(repo / "does-not-exist")])
+            self.assertEqual(rc_missing, 1)
+            self.assertIn("ERROR:", err_missing.getvalue())
+
+            err_dash = io.StringIO()
+            with redirect_stderr(err_dash):
+                rc_dash = m.main(["--repo-root", str(repo), "--ref=--all"])
+            self.assertEqual(rc_dash, 1)
+            self.assertIn("ERROR:", err_dash.getvalue())
 
 
 if __name__ == "__main__":
