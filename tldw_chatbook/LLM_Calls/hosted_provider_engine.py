@@ -136,6 +136,7 @@ from tldw_chatbook.Provider_Contract import (
     ChatBadRequestError,
     ChatConfigurationError,
     ChatProviderError,
+    ChatReplyBudgetExhaustedError,
 )
 from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationCall,
@@ -1501,14 +1502,7 @@ class HostedPresetFinishPolicy:
             # stop on the limit with no reply. Say so, as a 400: the agent
             # runtime retries 5xx, and this request cannot succeed unchanged
             # (TASK-33504).
-            raise ChatProviderError(
-                provider=record.key,
-                message=(
-                    f"{record.display_name} reached the max-tokens limit "
-                    "before writing a reply. Raise Max tokens and try again."
-                ),
-                status_code=400,
-            )
+            raise ChatReplyBudgetExhaustedError(record.display_name, provider=record.key)
         elif has_calls or (
             not has_text and not record.tolerant_response_extras
         ):

@@ -145,6 +145,57 @@ class ChatProviderError(ChatAPIError):
         super().__init__(message, status_code=status_code, provider=provider)
 
 
+class ChatReplyBudgetExhaustedError(ChatProviderError):
+    """The model stopped on the Max tokens limit before it wrote any reply.
+
+    A reasoning model can spend the whole budget thinking: the reply ends with
+    finish_reason ``length``, no content and no tool call. TASK-33504 raised
+    this for hosted presets; TASK-47844 gave it a type and raised it on the
+    local OpenAI-compatible paths too. ``message`` reaches every caller (a
+    summarizer too), so only ``console_copy``, the finished Console sentence,
+    names where the settings are. A 400: the same request stops the same way,
+    so ``Agents/model_retry`` never retries it.
+    """
+
+    def __init__(self, display_name: str, provider: str | None = None) -> None:
+        lead = (
+            f"{display_name} reached the max-tokens limit before writing a reply: "
+            "the model used its whole Max tokens budget thinking. Raise Max tokens "
+            "or lower "
+        )
+        super().__init__(
+            lead + "the reasoning effort, then try again.",
+            status_code=400,
+            provider=provider,
+        )
+        self.console_copy = (
+            lead + "Reasoning effort (Chat settings ▸ Model and generation, "
+            "Ctrl+O), then send again."
+        )
+        self.gateway_sentence = True
+
+
+def length_stop_facts(payload: object) -> tuple[bool, bool]:
+    """Read one OpenAI-shaped completion or stream chunk (TASK-47844).
+
+    Args:
+        payload: A decoded completion or ``data:`` chunk; anything else reads
+            as neither.
+
+    Returns:
+        Whether it stopped on the token limit (finish_reason ``length``), and
+        whether it carried reply content or a tool call. Reasoning is neither.
+    """
+    choices = payload.get("choices") if isinstance(payload, dict) else None
+    choice = choices[0] if isinstance(choices, list) and choices else None
+    if not isinstance(choice, dict):
+        return False, False
+    part = choice.get("delta") or choice.get("message")
+    part = part if isinstance(part, dict) else {}
+    replied = bool(part.get("content") or part.get("tool_calls"))
+    return choice.get("finish_reason") == "length", replied
+
+
 class ChatModelUnavailableError(ChatProviderError):
     """Provider explicitly classified this model as unavailable."""
 

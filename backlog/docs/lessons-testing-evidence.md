@@ -61,6 +61,7 @@
   - Record failing line numbers (`traceback.extract_tb`) when `sys.monitoring` swallows bare `AssertionError`.
 - **An assertion you change behind an inherited red never runs (TASK-34100.16.1.3).** Disable only the earlier red for one local run, check that your block executed, and record the run as such.
 - **Run big directories with `-o tmp_path_retention_policy=failed` (TASK-34100.16.1.3).** Passing tests' temp folders filled the shared disk. Read a wall of `E` on one xdist worker as one cascade, not as many failures.
+- **A runner that resets its scratch HOME and `--basetemp` is single-use while it runs (TASK-47844).** A second call, even for one file, deleted the profile under a background sweep's workers, and about an hour of results (5,401 setup errors) had to be thrown away. Read the running sweep's own log for an early look; give a parallel run its own runner and home.
 
 ## Static Censuses, Benchmarks & Assertions
 

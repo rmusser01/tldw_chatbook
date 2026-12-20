@@ -36,7 +36,10 @@ def _run(script, *, provider="openai", model="gpt-x"):
     remaining = list(script)
 
     def call_model(messages, active_schemas):
-        return remaining.pop(0)
+        turn = remaining.pop(0)
+        if isinstance(turn, Exception):
+            raise turn
+        return turn
 
     deps = LoopDeps(
         call_model=call_model,
@@ -245,3 +248,19 @@ def test_an_empty_turn_never_persists_a_final_continuation():
     )
     assert outcome.status == RUN_DONE
     assert outcome.final_text == "Recovered."
+
+
+def test_a_reply_budget_spent_thinking_stops_at_once():
+    """TASK-47844: not an empty turn, so not generated a second time.
+
+    Live, a llama.cpp reasoning model spent all 4,096 Max tokens thinking; the
+    run retried the empty turn (a second ~3-minute generation) and then said
+    "stuck" without naming Max tokens. The transport now raises the token-limit
+    error instead of returning the empty reply, and the run ends on it.
+    """
+    from tldw_chatbook.Provider_Contract import ChatReplyBudgetExhaustedError
+
+    error = ChatReplyBudgetExhaustedError("llama.cpp", provider="llama_cpp")
+    # A retry would be answered by the second turn and finish RUN_DONE.
+    with pytest.raises(ChatReplyBudgetExhaustedError):
+        _run([error, ModelTurn(text="never asked")], provider="llama_cpp")

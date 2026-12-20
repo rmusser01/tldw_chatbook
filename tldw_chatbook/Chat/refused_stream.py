@@ -28,6 +28,7 @@ from tldw_chatbook.Provider_Contract import (
     ChatAuthenticationError,
     ChatModelUnavailableError,
     ChatRateLimitError,
+    ChatReplyBudgetExhaustedError,
 )
 
 #: Statuses a server uses to refuse a request shape it does not support:
@@ -59,10 +60,17 @@ def is_refused_stream(exc: BaseException) -> bool:
 
     Returns:
         True for a refusal status from :data:`REFUSED_STREAM_STATUSES` that is
-        not a model-unavailable or context-length failure.
+        not a model-unavailable or context-length failure, nor a whole reply
+        spent thinking (TASK-47844: it streamed; asking again stops the same way).
     """
     if isinstance(
-        exc, (ChatAuthenticationError, ChatRateLimitError, ChatModelUnavailableError)
+        exc,
+        (
+            ChatAuthenticationError,
+            ChatRateLimitError,
+            ChatModelUnavailableError,
+            ChatReplyBudgetExhaustedError,
+        ),
     ):
         return False
     status = getattr(exc, "status_code", None)
