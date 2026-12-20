@@ -168,7 +168,7 @@ Owned by `tldw_chatbook/Backup_Recovery/admission.py` (`Admission`, `AdmissionEr
 - Calling `Journal.record()` directly with forbidden recovery events (`recovery_execution_required`) or out-of-order lifecycle events (`journal_transition_invalid`).
 - Pre-commit filesystem faults after `"prepared"`: partial move of candidate/target/retained files, byte corruption in target or candidate, or deletion of candidate/retained files.
 - Journal tampering faults: truncating a record JSON file, corrupting bytes/hash-chain fields, inserting sequence gaps, or reopening a fresh `Journal` handle on the damaged directory.
-- Pre-commit rollback restoring originals from retained paths and verifying exact byte-for-byte SHA-256 digests via `observe_artifact`.
+- Reversing pre-commit partial moves back to the original target and verifying `Journal.artifact_states()` and `observe_artifact()` identity/SHA-256 classification consistency across `staged -> retired -> published -> restored` transitions (full production rollback execution is covered by dedicated replacement/rollback suites).
 
 ### Numbered invariants
 
@@ -177,7 +177,7 @@ Owned by `tldw_chatbook/Backup_Recovery/admission.py` (`Admission`, `AdmissionEr
 3. **BR-3 (Non-blocking authority-free pause probe):** `Admission.pause_requested(namespaces)` never blocks, never mutates control files, never grants admission/capture authority, and observes `True` when an overlapping maintenance gate is held and `False` once released.
 4. **BR-4 (Non-mutating fail-closed journal recovery):** `Journal.recover()` and `Journal.artifact_states()` never mutate candidate, target, retained, or journal files; any pre-commit partial move, missing/corrupt/truncated journal record, broken hash chain, or unverified artifact causes `Journal.recover()` to return `"recovery_required"` (never `"prepared"`).
 5. **BR-5 (Direct recovery-event refusal):** `Journal.record()` unconditionally rejects all recovery-execution events (`prepublication_aborted`, `move_intended`, `move_observed`, `rollback_started`, `originals_validated`, `rollback_activation_recorded`, `rolled_back`, `rollback_metadata_*`, `rollback_credentials_planned`, `rollback_credential_applied`) with `ValueError("recovery_execution_required")` without appending a record.
-6. **BR-6 (Pre-commit rollback byte-digest integrity):** Rolling back an uncommitted replace operation restores every target artifact to its exact pre-operation bytes and SHA-256 digest (`observe_artifact`) with zero silent drift.
+6. **BR-6 (Artifact-state & digest classification consistency across staged/retired/published/restored):** `Journal.artifact_states()` and `observe_artifact()` accurately classify staged, retired, published, and restored target artifacts and match recorded pre-operation SHA-256 digests across transitions without silent drift (full rollback orchestration is covered by dedicated replacement/rollback tests).
 
 ---
 

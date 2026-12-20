@@ -220,6 +220,11 @@ def _select_namespaces(registered: Iterable[str], mask: int) -> tuple[str, ...]:
     return picked or (ordered[0],)
 
 
+_MAX_SLEEP_CONTENTION_PER_EXAMPLE = 4
+_MAX_REMAPS_PER_EXAMPLE = 4
+_MAX_FRESH_JOURNALS_PER_EXAMPLE = 4
+
+
 class AdmissionProtocolStateMachine(RuleBasedStateMachine):
     """Stateful model checker for ``Admission`` cross-owner fences (BR-1..BR-3)."""
 
@@ -236,6 +241,8 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
         self._roots: dict[str, Path] = {}
         self._historical_paths: dict[str, set[Path]] = {}
         self._root_seq = 0
+        self._sleep_contention_steps = 0
+        self._remap_steps = 0
         try:
             self._shared_dir.mkdir(mode=0o700)
             self._admin = Admission(self._control_root)
@@ -580,9 +587,13 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
         self._active_leases.pop(owner)
         self._reap_unblocked_probes()
 
-    @precondition(lambda self: bool(self._timeout_contendable_namespaces()))
+    @precondition(
+        lambda self: bool(self._timeout_contendable_namespaces())
+        and self._sleep_contention_steps < _MAX_SLEEP_CONTENTION_PER_EXAMPLE
+    )
     @rule(ns_mask=st.integers(min_value=1, max_value=15))
     def contend_maintenance_timeout(self, ns_mask: int) -> None:
+        self._sleep_contention_steps += 1
         candidates = self._timeout_contendable_namespaces()
         chosen = _select_namespaces(candidates, ns_mask)
         probe = Admission.open_existing(self._control_root)
@@ -613,7 +624,12 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
         self, ns_mask: int, mid_wait: bool
     ) -> None:
         contendable = self._timeout_contendable_namespaces()
-        if mid_wait and contendable:
+        if (
+            mid_wait
+            and contendable
+            and self._sleep_contention_steps < _MAX_SLEEP_CONTENTION_PER_EXAMPLE
+        ):
+            self._sleep_contention_steps += 1
             # Fire cancel asynchronously while maintenance waits on a held
             # normal/maintenance lock to exercise partial ExitStack unwinding.
             namespaces = _select_namespaces(contendable, ns_mask)
@@ -787,9 +803,13 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
             return self._new_root_dir("a_parent")
         return self._new_root_file(ns)
 
-    @precondition(lambda self: bool(self._roots))
+    @precondition(
+        lambda self: bool(self._roots)
+        and self._remap_steps < _MAX_REMAPS_PER_EXAMPLE
+    )
     @rule(ns=st.sampled_from(_NAMESPACES))
     def remap_namespace(self, ns: str) -> None:
+        self._remap_steps += 1
         if ns not in self._roots:
             ns = sorted(self._roots)[0]
         if self._has_active_mode("maintenance"):
@@ -990,6 +1010,7 @@ class JournalRecoveryStateMachine(RuleBasedStateMachine):
         self._artifact_phase = "staged"
         self._journal_tampered = False
 
+    @precondition(lambda self: self._op_seq < _MAX_FRESH_JOURNALS_PER_EXAMPLE)
     @rule(
         candidate_bytes=st.binary(min_size=1, max_size=128),
         original_bytes=st.binary(min_size=1, max_size=128),

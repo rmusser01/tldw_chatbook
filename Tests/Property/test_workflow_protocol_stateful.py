@@ -814,7 +814,6 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
                 kind="workflow",
             )
         _COUNTERS["window_transitions"] += 1
-        _COUNTERS["window_mutex_refusals"] += 1
 
     @precondition(lambda self: bool(self._anchorable_window_ids()))
     @rule(idx=st.integers(min_value=0, max_value=5))
