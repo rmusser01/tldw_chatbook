@@ -356,6 +356,21 @@ def test_cross_origin_redirect_suppresses_client_and_call_auth() -> None:
     assert "authorization" not in captured[1]
     assert "authorization" not in captured[2]
 
+    captured.clear()
+    with httpx.Client(transport=httpx.MockTransport(_handler)) as client:
+        resp = caldav_request(
+            "GET",
+            "https://a.example.com/start",
+            client=client,
+            auth=("call-user", "call-pass"),
+        )
+
+    assert resp.status_code == 200
+    assert len(captured) == 3
+    assert captured[0]["authorization"].startswith("Basic ")
+    assert "authorization" not in captured[1]
+    assert "authorization" not in captured[2]
+
 
 @pytest.mark.parametrize("method", ["PROPFIND", "REPORT"])
 def test_cross_origin_redirect_refuses_non_empty_xml_body(method: str) -> None:
@@ -437,6 +452,18 @@ def test_redirect_limit_and_missing_location_fail_cleanly() -> None:
     with httpx.Client(transport=httpx.MockTransport(_missing_location)) as client:
         with pytest.raises(CalendarSyncError, match="Location"):
             caldav_request("GET", "https://caldav.example.com/0", client=client)
+
+
+def test_malformed_redirect_location_raises_validation_error() -> None:
+    def _bad_location(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(302, headers={"Location": "http://[invalid"})
+
+    with httpx.Client(transport=httpx.MockTransport(_bad_location)) as client:
+        with pytest.raises(CalendarValidationError, match="Invalid CalDAV redirect Location") as exc_info:
+            caldav_request("GET", "https://caldav.example.com/0", client=client)
+
+    assert exc_info.value.__cause__ is None
+    assert "https://caldav.example.com" in str(exc_info.value)
 
 
 def test_response_exceeding_max_bytes_aborts_streaming_early() -> None:

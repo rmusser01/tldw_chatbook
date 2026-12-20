@@ -105,8 +105,10 @@ def _parse_caldav_url(url: str) -> tuple[str, str, str, str, int | None, str]:
 
     try:
         port = parsed.port
-    except ValueError as exc:
-        raise CalendarValidationError(f"Invalid CalDAV URL port for {origin}") from exc
+    except ValueError:
+        raise CalendarValidationError(
+            f"Invalid CalDAV URL port for {origin}"
+        ) from None
     if port is not None and not (1 <= port <= 65535):
         raise CalendarValidationError(f"Invalid CalDAV URL port for {origin}")
 
@@ -127,7 +129,8 @@ def _classify_caldav_ip(ip_str: str, origin: str) -> str:
             f"CalDAV host resolved to an invalid IP address for {origin}"
         ) from exc
 
-    if egress._classify_ip(clean) == "metadata":
+    egress_class = egress._classify_ip(clean)
+    if egress_class == "metadata":
         return "metadata"
     if ip.is_link_local:
         return "link_local"
@@ -137,7 +140,7 @@ def _classify_caldav_ip(ip_str: str, origin: str) -> str:
         return "unspecified"
     if ip.is_loopback:
         return "loopback"
-    if egress._classify_ip(clean) == "public":
+    if egress_class == "public":
         return "public"
     return "private"
 
@@ -380,9 +383,14 @@ def caldav_request(
                     raise CalendarSyncError(
                         f"CalDAV redirect missing Location header for {origin}"
                     )
-                next_url = urljoin(current_url, location)
+                try:
+                    next_url = urljoin(current_url, location)
+                    next_scheme = urlsplit(next_url).scheme.lower()
+                except ValueError:
+                    raise CalendarValidationError(
+                        f"Invalid CalDAV redirect Location for {origin}"
+                    ) from None
                 current_scheme = urlsplit(current_url).scheme.lower()
-                next_scheme = urlsplit(next_url).scheme.lower()
                 if current_scheme == "https" and next_scheme == "http":
                     raise CalendarValidationError(
                         "CalDAV HTTPS to HTTP redirect downgrade blocked "
