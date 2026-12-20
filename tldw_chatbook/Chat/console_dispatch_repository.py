@@ -2489,6 +2489,18 @@ def pending_dispatch_branch_refusal(
     )
 
 
+def branches_held(store: Any, session_id: str) -> bool:
+    """Whether a dispatch checkpoint in the chat makes the store's branch guard
+    refuse any branch change (another window's reply, or this one's)."""
+    try:
+        with store._dispatch_branch_mutation(session_id):
+            return False
+    except ValueError as error:
+        if str(error) != PENDING_BRANCH_REFUSAL:
+            raise
+        return True
+
+
 def pending_dispatch_refusal_copy(controller: Any, session_id: str) -> str:
     """Re-read the chat's owner, so its card appears, and return the refusal.
 

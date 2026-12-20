@@ -322,6 +322,79 @@ async def test_a_window_opened_before_the_other_reply_started_is_refused_too(
     assert checkpoints(console.db) == [] and lock_files(console.db) == []
 
 
+def hold_before_the_save(other, monkeypatch) -> tuple[asyncio.Event, asyncio.Event]:
+    """Hold window B's reply after its branch guard passed, just before its save."""
+    from tldw_chatbook.Chat.console_prompt_mixin_service import (
+        ConsolePromptMixinService,
+    )
+
+    reached, release = asyncio.Event(), asyncio.Event()
+    real = ConsolePromptMixinService.accept_attempt
+
+    async def gated(service, *args, **kwargs):
+        if service.store is other.store and not release.is_set():
+            reached.set()
+            await release.wait()
+        return await real(service, *args, **kwargs)
+
+    monkeypatch.setattr(ConsolePromptMixinService, "accept_attempt", gated)
+    return reached, release
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["send", "regenerate"])
+@pytest.mark.parametrize("action", ["regenerate", "edit", "continue"])
+async def test_a_reply_that_passed_the_branch_guard_first_is_refused_too(
+    tmp_path, databases, monkeypatch, action, route
+) -> None:
+    """AC#8, the race: B's action passed the branch guard, then A's reply began.
+
+    B's save finds A's checkpoint and refuses with the reason, and the card
+    appears. B's branch ends on its failed reply and the reason, since A's
+    checkpoint refuses any branch move. Nothing is sent and A's reply is
+    untouched. Red before review r2: B's Regenerate moved its failure row back
+    to the original reply through the branch guard, whose "Resolve pending
+    dispatch ..." error escaped its worker.
+    """
+    console = window(tmp_path, databases)
+    _user_id, reply_id = await first_turn(console)
+    other = await relaunch(second_window(console, databases), conversation_of(console))
+    reached, release = hold_before_the_save(other, monkeypatch)
+    b_user, b_reply = _path(other)[:2]
+    b_task = asyncio.create_task(
+        other.controller.regenerate_message(b_reply.id)
+        if action == "regenerate"
+        else other.controller.continue_from_message(b_reply.id)
+        if action == "continue"
+        else other.controller.edit_and_resend_message(b_user.id, "edited")
+    )
+    await asyncio.wait_for(reached.wait(), 10)
+    task, reply = await start_hanging(
+        console,
+        (lambda: console.controller.submit_draft("second question"))
+        if route == "send"
+        else (lambda: console.controller.regenerate_message(reply_id)),
+    )
+    rows_before = console.db.get_messages_for_conversation(
+        conversation_of(console), limit=50
+    )
+
+    release.set()
+    result = await asyncio.wait_for(b_task, 10)
+
+    assert result.visible_copy == STILL_WRITING
+    assert other.store.dispatch_recovery_held_elsewhere(other.session_id)
+    assert other.gateway.calls == 0
+    failed, reason = _path(other)[-2:]
+    assert (failed.role.value, failed.status, failed.content) == ("assistant", "failed", "")
+    assert (reason.role.value, reason.content) == ("system", STILL_WRITING)
+    rows = console.db.get_messages_for_conversation(conversation_of(console), limit=50)
+    assert rows == rows_before
+    assert (await finish(console, task)).accepted
+    assert row(console.db, reply)["content"] == REPLY
+    assert checkpoints(console.db) == [] and lock_files(console.db) == []
+
+
 # -- review round (2026-11-29): the gap before the provider call -------------
 
 

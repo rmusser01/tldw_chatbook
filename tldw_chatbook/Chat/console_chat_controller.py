@@ -19369,7 +19369,15 @@ class ConsoleChatController:
             persisted_sibling = self.store.get_message(new_message.id)
         except KeyError:
             persisted_sibling = None
-        if persisted_sibling is not None and persisted_sibling.status == "failed":
+        from .console_dispatch_repository import branches_held
+
+        if (
+            persisted_sibling is not None
+            and persisted_sibling.status == "failed"
+            # TASK-33621.195: another reply's checkpoint refuses any branch move,
+            # so this one stays on its failed sibling, as an Edit & resend does.
+            and not branches_held(self.store, session_id)
+        ):
             active_messages = self.store.messages_for_session(session_id)
             failure_row = active_messages[-1] if active_messages else None
             if (

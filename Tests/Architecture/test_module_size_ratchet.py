@@ -574,7 +574,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-20, PR #3839 review r1 (same rule): +5, a pending reply's save that
     # finds another window's owner refuses with that reason (the typed error's
     # import and its except clause): 29,300, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29300,
+    # 2026-12-20, PR #3839 review r2 (same rule): +8, a failed Regenerate stays on
+    # its sibling while a dispatch checkpoint holds the chat: 29,308, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29308,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
