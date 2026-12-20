@@ -35,7 +35,7 @@ Avoid paying for profile interviews, recovery catalogs and SSH execution in ordi
 - [x] #17 Sync test subprocesses introduced by #4140 have isolated homes and a null keyring.
 - [x] #18 Historical bootstrap, migration and restore checks cover the integrated sync schema.
 - [x] #19 Sync API, application service, SQL ownership, modal and review boundary checks account for current routes.
-- [x] #20 Console send recovery, roleplay, trace index and media duplicate behavior pass targeted regressions. Voice retries reject unexpected attachment names for either role.
+- [x] #20 Console send recovery, roleplay, trace index and media duplicate behavior pass targeted regressions. Voice retries reject unexpected attachment names for either role. The voice benchmark samples all forbidden locators at the original volumes.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -91,4 +91,5 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 - Verified the Sync integration with 253 schema and recovery checks and 305 SDK, service and architecture checks. Updated the modal and Notes launch inventory and separated managed originals from parsed-only duplicate handling. The Library run passed 166 tests with one skip.
 - Local review reproduced adoption of unexpected attachment names on both voice roles. Require absent names on retry. All 459 voice, SQL inventory and module size checks passed. Both worker-retirement cases passed locally after a CI timeout.
 - The holding turn and queued turn now prepare trust independently. The combined rerun passed 713 tests with one opt-in skip, including 187 ordinary and 193 SSH imports under 203. The final local Superpowers review found no blockers.
+- Perf Guard exposed a stale voice benchmark split. Adapted the ownership and benchmark changes from #4307 (a6170cca8a). Reproduced a false retry conflict with independent note links and frozen uploads. Preserve those records and reject undo and research detail owners. Verified 33 references, 1,000 and 100,000 observations, and zero scans. 485 checks passed with one existing strict xfail retained per TASK-42659.
 <!-- SECTION:NOTES:END -->

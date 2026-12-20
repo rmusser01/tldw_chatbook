@@ -141,9 +141,6 @@ _VOICE_PROMOTION_FORBIDDEN_MESSAGE_LOCATORS = frozenset(
     {
         ("canvas_revisions", "origin_message_id"),
         ("chat_sync_undo_items", "message_id"),
-        ("notes", "message_id"),
-        ("research_chat_message_details", "message_id"),
-        ("research_chat_pending_files", "message_id"),
         ("console_dispatch_checkpoints", "assistant_message_id"),
         ("console_dispatch_checkpoints", "user_message_id"),
         ("console_prompt_mixin_attempts", "user_message_id"),
@@ -163,6 +160,7 @@ _VOICE_PROMOTION_FORBIDDEN_MESSAGE_LOCATORS = frozenset(
         ("message_trajectory_metadata", "message_id"),
         ("rag_citation_traces", "legacy_message_id"),
         ("rag_message_trace_owners", "message_id"),
+        ("research_chat_message_details", "message_id"),
         ("transcript_annotations", "message_id"),
     }
 )
@@ -195,6 +193,10 @@ _VOICE_PROMOTION_LOCATOR_EXEMPTIONS = frozenset(
         ("conversations", "topic_last_tagged_message_id"),
         ("messages", "parent_message_id"),
         ("messages", "variant_of"),
+        # The Note owns its link. The pending Research Chat upload owns
+        # frozen bytes keyed by its own uid, independent of the live message.
+        ("notes", "message_id"),
+        ("research_chat_pending_files", "message_id"),
     }
 )
 
@@ -701,9 +703,7 @@ class ChatPersistenceService:
         ``root_fork`` marker when the destination is a root fork, otherwise
         ``None`` (TASK-33628.12).
         """
-        from tldw_chatbook.Chat.console_voice_promotion import (
-            CompletedVoicePairCommit,
-        )
+        from tldw_chatbook.Chat.console_voice_promotion import CompletedVoicePairCommit
         message_ids = (identities.user_message_id, identities.assistant_message_id)
         messages = cursor.execute(
             """SELECT id, conversation_id, parent_message_id, sender, content,

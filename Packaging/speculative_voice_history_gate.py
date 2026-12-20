@@ -82,10 +82,9 @@ def completed_pair_locator_inventory() -> dict[str, Any]:
 
 def _locator_distribution() -> list[dict[str, Any]]:
     # Columns of one table share a physical row and use the same count.
-    # Two checkpoint columns at 50 and 25 other columns at 36 make 1,000
-    # observations, including the new mix-in result-revision locator.
+    # Two checkpoint columns at 41 and 27 other columns at 34 make 1,000.
     baseline = {
-        locator: 50 if locator[0] == _CHECKPOINT_TABLE else 36
+        locator: 41 if locator[0] == _CHECKPOINT_TABLE else 34
         for locator in _forbidden_locators()
     }
     if sum(baseline.values()) != BASELINE_LOCATOR_ROWS:
