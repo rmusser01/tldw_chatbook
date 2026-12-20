@@ -141,7 +141,7 @@ Verification after review r1 (head rebuilt on dev `a67d951e7c`, 2026-12-20):
 - Screen pre-import payload: unchanged (this PR touches no product code).
 - `ruff --select F` on the two changed test files: one F811 in `test_console_chat_store.py`, a duplicate
   `test_messages_for_session_defers_pending_row_persistence_off_thread` (lines 289 and 9750) present on dev since
-  `940a2e82b8` (2026-09-27); not touched here. `ruff_gate` and preflight: green.
+  `940a2e82b8` (2026-09-27); not touched here: the copies are identical and open PR #3636 deletes the first. `ruff_gate` and preflight: green.
 
 Files: `Tests/Chat/test_console_chat_store.py`, `Tests/Chat/test_console_transaction_contribution.py`.
 <!-- SECTION:NOTES:END -->
