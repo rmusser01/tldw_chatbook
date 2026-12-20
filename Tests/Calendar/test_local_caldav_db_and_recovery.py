@@ -1033,3 +1033,582 @@ def test_due_bindings_skips_malformed_timestamp_and_whitespace_rrule_ignored(tmp
         assert db.list_recurrences_for_items([item.id]) == {}
     finally:
         db.close()
+
+
+# ---------------------------------------------------------------------------
+# ADR-126 Backup_Recovery credential integration (TASK-47970)
+# ---------------------------------------------------------------------------
+
+
+class _FakeCalDavKeyring:
+    def __init__(self) -> None:
+        self.values: dict[tuple[str, str], str] = {}
+        self.reads: list[tuple[str, str]] = []
+        self.writes: list[tuple[str, str]] = []
+
+    def get_password(self, service: str, username: str) -> str | None:
+        self.reads.append((service, username))
+        return self.values.get((service, username))
+
+    def set_password(self, service: str, username: str, password: str) -> None:
+        self.writes.append((service, username))
+        self.values[(service, username)] = password
+
+    def delete_password(self, service: str, username: str) -> None:
+        self.values.pop((service, username), None)
+
+
+def _calendar_inventory(db_path: Path):
+    from tldw_chatbook.Backup_Recovery.models import Inventory, StorageItem
+
+    return Inventory(
+        (
+            StorageItem(
+                "calendar.local",
+                "profile:p:calendar.local",
+                db_path,
+                "included",
+                (),
+            ),
+        ),
+        True,
+        "scope",
+        (),
+    )
+
+
+def _stage_caldav_db(tmp_path: Path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Backup_Recovery import credentials
+    from tldw_chatbook.Calendar_Interop.caldav_credentials import (
+        CALENDAR_CALDAV_KEYRING_SERVICE,
+    )
+
+    backend = _FakeCalDavKeyring()
+    monkeypatch.setattr(
+        credentials, "_credential_store", lambda: SimpleNamespace(_keyring=backend)
+    )
+
+    staging = tmp_path / "stage"
+    staging.mkdir(mode=0o700, parents=True)
+    db_path = staging / "tldw_chatbook_calendar.db"
+
+    active_ref = "caldav:" + "1" * 32
+    revoked_ref = "caldav:" + "2" * 32
+    deleted_ref = "caldav:" + "3" * 32
+    active_secret = json.dumps(
+        {
+            "v": 1,
+            "auth_type": "basic",
+            "username": "alice",
+            "secret": "caldav-active-secret-sentinel",
+        }
+    )
+    revoked_secret = json.dumps(
+        {
+            "v": 1,
+            "auth_type": "bearer",
+            "username": None,
+            "secret": "caldav-revoked-secret-sentinel",
+        }
+    )
+    deleted_secret = json.dumps(
+        {
+            "v": 1,
+            "auth_type": "bearer",
+            "username": None,
+            "secret": "caldav-deleted-secret-sentinel",
+        }
+    )
+
+    db = LocalCalendarDB(db_path)
+    try:
+        cal = db.create_calendar(name="Work", timezone="UTC")
+        active = db.create_external_account(
+            provider="caldav",
+            display_name="Active",
+            server_url="https://alice:url-pass-sentinel@cal.example.com/dav/?token=url-tok-sentinel&sig=url-sig-sentinel&keep=yes",
+            username="alice",
+            secret_ref=active_ref,
+        )
+        no_secret = db.create_external_account(
+            provider="caldav",
+            display_name="Public",
+            server_url="https://public.example.com/dav/",
+            secret_ref=None,
+        )
+        setup_req = db.create_external_account(
+            provider="caldav",
+            display_name="Setup Required",
+            server_url="https://setup.example.com/dav/",
+            secret_ref="recovery:setup_required",
+        )
+        revoked = db.create_external_account(
+            provider="caldav",
+            display_name="Revoked",
+            server_url="https://revoked.example.com/dav/",
+            secret_ref=revoked_ref,
+        )
+        deleted = db.create_external_account(
+            provider="caldav",
+            display_name="Deleted",
+            server_url="https://deleted.example.com/dav/",
+            secret_ref=deleted_ref,
+        )
+        binding = db.create_external_binding(
+            account_id=active.id,
+            calendar_id=cal.id,
+            remote_calendar_id="https://cal.example.com/dav/alice/work/",
+        )
+        item = db.upsert_provider_item(
+            binding_id=binding.id,
+            source_uid="uid-keep",
+            title="Preserved Event",
+            start_at="2026-12-20T15:00:00+00:00",
+            end_at="2026-12-20T16:00:00+00:00",
+        )
+        # Mark revoked/deleted directly while keeping their stale secret_ref values
+        # to prove include mode skips rows with revoked_at / deleted_at set.
+        with db.connection() as conn:
+            conn.execute(
+                "UPDATE external_calendar_accounts SET revoked_at=?, status='revoked' WHERE id=?",
+                ("2026-12-20T10:00:00+00:00", revoked.id),
+            )
+            conn.execute(
+                "UPDATE external_calendar_accounts SET deleted_at=? WHERE id=?",
+                ("2026-12-20T10:00:00+00:00", deleted.id),
+            )
+            conn.commit()
+    finally:
+        db.close()
+
+    db_path.chmod(0o600)
+    backend.values[(CALENDAR_CALDAV_KEYRING_SERVICE, active_ref)] = active_secret
+    backend.values[(CALENDAR_CALDAV_KEYRING_SERVICE, revoked_ref)] = revoked_secret
+    backend.values[(CALENDAR_CALDAV_KEYRING_SERVICE, deleted_ref)] = deleted_secret
+    return {
+        "staging": staging,
+        "db_path": db_path,
+        "backend": backend,
+        "active_id": active.id,
+        "active_ref": active_ref,
+        "active_secret": active_secret,
+        "no_secret_id": no_secret.id,
+        "setup_req_id": setup_req.id,
+        "revoked_id": revoked.id,
+        "revoked_ref": revoked_ref,
+        "deleted_id": deleted.id,
+        "deleted_ref": deleted_ref,
+        "binding_id": binding.id,
+        "item_id": item.id,
+        "cal_id": cal.id,
+    }
+
+
+def test_backup_credential_policies_declare_caldav_owner_and_columns():
+    from tldw_chatbook.Backup_Recovery.credential_policies import (
+        CALENDAR_CALDAV_OWNER,
+        CALENDAR_CALDAV_SERVICE,
+        SQLITE_CREDENTIAL_COLUMNS,
+        SQLiteCredentialColumn,
+    )
+    from tldw_chatbook.Calendar_Interop.caldav_credentials import (
+        CALENDAR_CALDAV_KEYRING_SERVICE,
+    )
+
+    assert CALENDAR_CALDAV_OWNER == "calendar.local"
+    assert CALENDAR_CALDAV_SERVICE == CALENDAR_CALDAV_KEYRING_SERVICE
+    assert (
+        SQLiteCredentialColumn(
+            CALENDAR_CALDAV_OWNER, "external_calendar_accounts", "secret_ref", "caldav"
+        )
+        in SQLITE_CREDENTIAL_COLUMNS
+    )
+    assert (
+        SQLiteCredentialColumn(
+            CALENDAR_CALDAV_OWNER, "external_calendar_accounts", "server_url", "url"
+        )
+        in SQLITE_CREDENTIAL_COLUMNS
+    )
+
+
+def test_backup_credential_exclude_mode_sanitizes_refs_and_urls(tmp_path, monkeypatch):
+    from tldw_chatbook.Backup_Recovery.credentials import process_credentials
+    from tldw_chatbook.runtime_policy.server_credentials import RECOVERY_SETUP_REQUIRED
+
+    ctx = _stage_caldav_db(tmp_path, monkeypatch)
+    # Also exercise empty-string preservation on a separate row via direct SQL.
+    conn = sqlite3.connect(ctx["db_path"])
+    try:
+        conn.execute(
+            "INSERT INTO external_calendar_accounts "
+            "(provider, display_name, server_url, secret_ref, status, created_at, updated_at) "
+            "VALUES ('caldav', 'EmptyRef', 'https://empty.example.com/dav/', '', 'active', "
+            "'2026-12-20T10:00:00+00:00', '2026-12-20T10:00:00+00:00')"
+        )
+        empty_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        conn.commit()
+    finally:
+        conn.close()
+    ctx["db_path"].chmod(0o600)
+
+    before_keyring = dict(ctx["backend"].values)
+    issues = process_credentials(
+        ctx["staging"],
+        _calendar_inventory(ctx["db_path"]),
+        mode="exclude",
+        encrypted=False,
+    )
+    assert issues == ()
+    assert ctx["backend"].values == before_keyring
+    assert ctx["backend"].reads == []
+    assert ctx["backend"].writes == []
+
+    raw = ctx["db_path"].read_bytes()
+    assert ctx["active_ref"].encode() not in raw
+    assert b"url-pass-sentinel" not in raw
+    assert b"url-tok-sentinel" not in raw
+    assert b"url-sig-sentinel" not in raw
+
+    conn = sqlite3.connect(ctx["db_path"])
+    try:
+        rows = {
+            row[0]: (row[1], row[2], row[3])
+            for row in conn.execute(
+                "SELECT id, secret_ref, server_url, username FROM external_calendar_accounts"
+            )
+        }
+        assert rows[ctx["active_id"]] == (
+            RECOVERY_SETUP_REQUIRED,
+            "https://cal.example.com/dav/?keep=yes",
+            "alice",
+        )
+        assert rows[ctx["no_secret_id"]][0] is None
+        assert rows[empty_id][0] == ""
+        assert rows[ctx["setup_req_id"]][0] == RECOVERY_SETUP_REQUIRED
+        assert rows[ctx["revoked_id"]][0] == RECOVERY_SETUP_REQUIRED
+        assert rows[ctx["deleted_id"]][0] == RECOVERY_SETUP_REQUIRED
+        assert conn.execute(
+            "SELECT id, title FROM calendar_items WHERE id=?", (ctx["item_id"],)
+        ).fetchone() == (ctx["item_id"], "Preserved Event")
+        assert conn.execute(
+            "SELECT id FROM external_calendar_bindings WHERE id=?", (ctx["binding_id"],)
+        ).fetchone() == (ctx["binding_id"],)
+    finally:
+        conn.close()
+
+    assert recovery_adapters()[0].validate(ctx["db_path"]) == ()
+
+
+def test_backup_credential_include_mode_captures_active_only(tmp_path, monkeypatch):
+    import json
+
+    from tldw_chatbook.Backup_Recovery.credentials import process_credentials
+    from tldw_chatbook.Calendar_Interop.caldav_credentials import (
+        CALENDAR_CALDAV_KEYRING_SERVICE,
+    )
+
+    ctx = _stage_caldav_db(tmp_path, monkeypatch)
+    before_bytes = ctx["db_path"].read_bytes()
+
+    issues = process_credentials(
+        ctx["staging"],
+        _calendar_inventory(ctx["db_path"]),
+        mode="include",
+        encrypted=True,
+    )
+    assert issues == ()
+    assert ctx["db_path"].read_bytes() == before_bytes
+    assert b"caldav-active-secret-sentinel" not in ctx["db_path"].read_bytes()
+
+    material = json.loads((ctx["staging"] / "credential-recovery.json").read_text())
+    assert material["version"] == 1
+    assert material["mode"] == "include"
+    records = material["records"]
+    assert len(records) == 1
+    record = records[0]
+    assert record["kind"] == "caldav"
+    assert record["service"] == CALENDAR_CALDAV_KEYRING_SERVICE
+    assert record["username"] == ctx["active_ref"]
+    assert record["remappable"] is True
+    assert record["status"] == "captured"
+    assert record["value"] == ctx["active_secret"]
+    assert record["file"] == "tldw_chatbook_calendar.db"
+
+
+def test_backup_credential_v1_db_is_clean_noop(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Backup_Recovery import credentials
+    from tldw_chatbook.Backup_Recovery.credentials import process_credentials
+
+    backend = _FakeCalDavKeyring()
+    monkeypatch.setattr(
+        credentials, "_credential_store", lambda: SimpleNamespace(_keyring=backend)
+    )
+    staging = tmp_path / "stage_v1"
+    staging.mkdir(mode=0o700, parents=True)
+    db_path = staging / "tldw_chatbook_calendar.db"
+    _create_populated_v1_db(db_path)
+    db_path.chmod(0o600)
+
+    assert (
+        process_credentials(
+            staging, _calendar_inventory(db_path), mode="exclude", encrypted=False
+        )
+        == ()
+    )
+    assert recovery_adapters()[0].validate(db_path) == ()
+
+    assert (
+        process_credentials(
+            staging, _calendar_inventory(db_path), mode="include", encrypted=True
+        )
+        == ()
+    )
+    material = json.loads((staging / "credential-recovery.json").read_text())
+    assert material["records"] == []
+    assert backend.reads == []
+    assert backend.writes == []
+
+
+def test_backup_credential_live_restore_fresh_creates_and_remaps(tmp_path, monkeypatch):
+    import json
+    import re
+
+    from tldw_chatbook.Backup_Recovery.credentials import (
+        plan_credential_scopes,
+        process_credentials,
+        restore_credential_values,
+    )
+    from tldw_chatbook.Calendar_Interop.caldav_credentials import (
+        CALENDAR_CALDAV_KEYRING_SERVICE,
+    )
+
+    ctx = _stage_caldav_db(tmp_path, monkeypatch)
+    assert (
+        process_credentials(
+            ctx["staging"],
+            _calendar_inventory(ctx["db_path"]),
+            mode="include",
+            encrypted=True,
+        )
+        == ()
+    )
+
+    before_values = dict(ctx["backend"].values)
+    plan = plan_credential_scopes(ctx["staging"], isolated=False, fresh=True)
+    assert len(plan) == 1
+    assert "caldav-active-secret-sentinel" not in repr(plan)
+    assert ctx["backend"].values == before_values
+
+    plan_entry = json.loads(next(iter(plan.values())))
+    assert plan_entry["action"] == "create"
+    new_ref = plan_entry["target_ref"]
+    assert re.fullmatch(r"caldav:recovery_[0-9a-f]{32}", new_ref)
+    assert new_ref != ctx["active_ref"]
+
+    assert restore_credential_values(ctx["staging"], plan) == ()
+    assert (
+        ctx["backend"].values[(CALENDAR_CALDAV_KEYRING_SERVICE, new_ref)]
+        == ctx["active_secret"]
+    )
+    assert (
+        ctx["backend"].values[(CALENDAR_CALDAV_KEYRING_SERVICE, ctx["active_ref"])]
+        == ctx["active_secret"]
+    )
+
+    conn = sqlite3.connect(ctx["db_path"])
+    try:
+        refs = {
+            row[0]: row[1]
+            for row in conn.execute(
+                "SELECT id, secret_ref FROM external_calendar_accounts"
+            )
+        }
+        assert refs[ctx["active_id"]] == new_ref
+        assert refs[ctx["no_secret_id"]] is None
+        assert refs[ctx["revoked_id"]] == ctx["revoked_ref"]
+        assert refs[ctx["deleted_id"]] == ctx["deleted_ref"]
+    finally:
+        conn.close()
+
+    assert recovery_adapters()[0].validate(ctx["db_path"]) == ()
+
+
+def test_backup_credential_live_restore_reuse_when_matching(tmp_path, monkeypatch):
+    import json
+
+    from tldw_chatbook.Backup_Recovery.credentials import (
+        plan_credential_scopes,
+        process_credentials,
+        restore_credential_values,
+    )
+
+    ctx = _stage_caldav_db(tmp_path, monkeypatch)
+    assert (
+        process_credentials(
+            ctx["staging"],
+            _calendar_inventory(ctx["db_path"]),
+            mode="include",
+            encrypted=True,
+        )
+        == ()
+    )
+
+    before_values = dict(ctx["backend"].values)
+    ctx["backend"].writes.clear()
+    plan = plan_credential_scopes(ctx["staging"], isolated=False, fresh=False)
+    plan_entry = json.loads(next(iter(plan.values())))
+    assert plan_entry["action"] == "reuse"
+    assert plan_entry["target_ref"] == ctx["active_ref"]
+
+    assert restore_credential_values(ctx["staging"], plan) == ()
+    assert ctx["backend"].values == before_values
+    assert ctx["backend"].writes == []
+
+
+def test_backup_credential_restore_rejects_occupied_slot_after_plan(
+    tmp_path, monkeypatch
+):
+    import json
+
+    from tldw_chatbook.Backup_Recovery.credentials import (
+        plan_credential_scopes,
+        process_credentials,
+        restore_credential_values,
+    )
+    from tldw_chatbook.Calendar_Interop.caldav_credentials import (
+        CALENDAR_CALDAV_KEYRING_SERVICE,
+    )
+
+    ctx = _stage_caldav_db(tmp_path, monkeypatch)
+    assert (
+        process_credentials(
+            ctx["staging"],
+            _calendar_inventory(ctx["db_path"]),
+            mode="include",
+            encrypted=True,
+        )
+        == ()
+    )
+    plan = plan_credential_scopes(ctx["staging"], isolated=False, fresh=True)
+    new_ref = json.loads(next(iter(plan.values())))["target_ref"]
+    ctx["backend"].values[(CALENDAR_CALDAV_KEYRING_SERVICE, new_ref)] = "other-owner"
+    before_values = dict(ctx["backend"].values)
+    before_db = ctx["db_path"].read_bytes()
+
+    assert restore_credential_values(ctx["staging"], plan) == (
+        "credential_scope_apply_unavailable",
+    )
+    assert ctx["backend"].values == before_values
+    assert ctx["db_path"].read_bytes() == before_db
+
+
+def test_backup_credential_isolated_restore_retains_without_host_writes(
+    tmp_path, monkeypatch
+):
+    import json
+
+    from tldw_chatbook.Backup_Recovery.credentials import (
+        plan_credential_scopes,
+        process_credentials,
+        restore_credential_values,
+    )
+
+    ctx = _stage_caldav_db(tmp_path, monkeypatch)
+    assert (
+        process_credentials(
+            ctx["staging"],
+            _calendar_inventory(ctx["db_path"]),
+            mode="include",
+            encrypted=True,
+        )
+        == ()
+    )
+
+    ctx["backend"].reads.clear()
+    ctx["backend"].writes.clear()
+    before_values = dict(ctx["backend"].values)
+    before_db = ctx["db_path"].read_bytes()
+
+    plan = plan_credential_scopes(ctx["staging"], isolated=True)
+    record_id = next(iter(plan))
+    assert json.loads(plan[record_id])["action"] == "retain"
+    assert restore_credential_values(ctx["staging"], plan) == (
+        f"credential_manual_recovery_required:{record_id}",
+    )
+    assert ctx["backend"].reads == []
+    assert ctx["backend"].writes == []
+    assert ctx["backend"].values == before_values
+    assert ctx["db_path"].read_bytes() == before_db
+
+
+def test_backup_credential_tampered_material_and_redacted_errors(tmp_path, monkeypatch):
+    import json
+
+    from tldw_chatbook.Backup_Recovery.credentials import (
+        plan_credential_scopes,
+        process_credentials,
+    )
+
+    ctx = _stage_caldav_db(tmp_path, monkeypatch)
+    assert (
+        process_credentials(
+            ctx["staging"],
+            _calendar_inventory(ctx["db_path"]),
+            mode="include",
+            encrypted=True,
+        )
+        == ()
+    )
+
+    material_path = ctx["staging"] / "credential-recovery.json"
+    original = json.loads(material_path.read_text())
+
+    # Unknown secret_ref not present in external_calendar_accounts
+    tampered = json.loads(json.dumps(original))
+    tampered["records"][0]["username"] = "caldav:" + "f" * 32
+    material_path.write_text(json.dumps(tampered))
+    material_path.chmod(0o600)
+    with pytest.raises(ValueError, match="^credential_reference_changed$"):
+        plan_credential_scopes(ctx["staging"])
+
+    # Revoked account's secret_ref must also be rejected
+    tampered_revoked = json.loads(json.dumps(original))
+    tampered_revoked["records"][0]["username"] = ctx["revoked_ref"]
+    material_path.write_text(json.dumps(tampered_revoked))
+    material_path.chmod(0o600)
+    with pytest.raises(ValueError, match="^credential_reference_changed$"):
+        plan_credential_scopes(ctx["staging"])
+
+    # Wrong service or remappable=False rejected as unsupported_credential_material
+    tampered_svc = json.loads(json.dumps(original))
+    tampered_svc["records"][0]["service"] = "other.service"
+    material_path.write_text(json.dumps(tampered_svc))
+    material_path.chmod(0o600)
+    with pytest.raises(ValueError, match="^unsupported_credential_material$"):
+        plan_credential_scopes(ctx["staging"])
+
+    tampered_remap = json.loads(json.dumps(original))
+    tampered_remap["records"][0]["remappable"] = False
+    material_path.write_text(json.dumps(tampered_remap))
+    material_path.chmod(0o600)
+    with pytest.raises(ValueError, match="^unsupported_credential_material$"):
+        plan_credential_scopes(ctx["staging"])
+
+    # Restore original material and verify keyring read error is redacted
+    material_path.write_text(json.dumps(original))
+    material_path.chmod(0o600)
+
+    def boom(_service, _username):
+        raise RuntimeError("backend-secret-leak-sentinel")
+
+    monkeypatch.setattr(ctx["backend"], "get_password", boom)
+    with pytest.raises(ValueError, match="^credential_store_unavailable$") as exc_info:
+        plan_credential_scopes(ctx["staging"])
+    assert "backend-secret-leak-sentinel" not in str(exc_info.value)
+    assert exc_info.value.__suppress_context__

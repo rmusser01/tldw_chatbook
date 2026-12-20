@@ -30,6 +30,8 @@ from tldw_chatbook.Utils.sensitive_config_keys import is_sensitive_config_key
 
 from .credential_policies import (
     AUTH_FIELDS,
+    CALENDAR_CALDAV_OWNER,
+    CALENDAR_CALDAV_SERVICE,
     CITATION_OWNER,
     CITATION_SERVICE,
     CONFIG_OWNERS,
@@ -305,6 +307,7 @@ def _material(staging):
             "encrypted_config",
             "citation",
             "personal_context",
+            "caldav",
         }:
             raise ValueError("unsupported_credential_material")
         seen.add(record["id"])
@@ -424,6 +427,44 @@ def _material(staging):
                     source, record["username"], record.get("value")
                 ):
                     raise ValueError("unsupported_credential_material")
+        elif record["kind"] == "caldav":
+            from tldw_chatbook.Calendar_Interop.caldav_credentials import (
+                CALDAV_SECRET_REF_PATTERN,
+            )
+            from tldw_chatbook.DB.private_sqlite import open_recovery_validation
+
+            from .sqlite_validation import _check, _installed_owner
+
+            if (
+                record.get("service") != CALENDAR_CALDAV_SERVICE
+                or not record["remappable"]
+                or not isinstance(record.get("username"), str)
+                or not CALDAV_SECRET_REF_PATTERN.fullmatch(record["username"])
+            ):
+                raise ValueError("unsupported_credential_material")
+            installed = _installed_owner(CALENDAR_CALDAV_OWNER)
+            with open_recovery_validation(
+                installed.owner_id,
+                Path(staging) / record["file"],
+                writable=False,
+                with_restrictions=True,
+            ) as (source, restrictions):
+                has_table = source.execute(
+                    "SELECT 1 FROM sqlite_schema "
+                    "WHERE type='table' AND name='external_calendar_accounts'"
+                ).fetchone()
+                if (
+                    _check(source, installed, installed.schema_policy(), restrictions)[
+                        0
+                    ]
+                    or not has_table
+                    or not source.execute(
+                        "SELECT 1 FROM external_calendar_accounts "
+                        "WHERE secret_ref=? AND deleted_at IS NULL AND revoked_at IS NULL",
+                        (record["username"],),
+                    ).fetchone()
+                ):
+                    raise ValueError("credential_reference_changed")
         elif record["kind"] != "encrypted_config":
             raise ValueError("unsupported_credential_material")
         if record["status"] == "captured" and not isinstance(record.get("value"), str):
@@ -450,9 +491,45 @@ def plan_credential_scopes(
     for record in _material(staging):
         if record["status"] != "captured":
             continue
-        if isolated or record["kind"] != "server" or not record["remappable"]:
+        if (
+            isolated
+            or record["kind"] not in {"server", "caldav"}
+            or not record["remappable"]
+        ):
             plans[record["id"]] = json.dumps(
                 {"action": "retain", "material": _fingerprint(record)}
+            )
+            continue
+        if record["kind"] == "caldav":
+            try:
+                current = _read_scope(record, _credential_store())
+            except Exception:  # noqa: BLE001 - backend errors can contain secret values
+                raise ValueError("credential_store_unavailable") from None
+            if not fresh and current == record["value"]:
+                action = "reuse"
+                target_ref = record["username"]
+            else:
+                action = "create"
+                target_ref = f"caldav:recovery_{uuid4().hex}"
+                try:
+                    occupied = (
+                        _read_scope(
+                            {**record, "username": target_ref}, _credential_store()
+                        )
+                        is not None
+                    )
+                except Exception:  # noqa: BLE001 - backend errors can contain secret values
+                    raise ValueError("credential_store_unavailable") from None
+                if occupied:
+                    raise ValueError("credential_scope_collision")
+            plans[record["id"]] = json.dumps(
+                {
+                    "action": action,
+                    "target_ref": target_ref,
+                    "expected": _fingerprint(current),
+                    "material": _fingerprint(record),
+                },
+                sort_keys=True,
             )
             continue
         destination = (
@@ -514,6 +591,33 @@ def restore_credential_values(
                 raise ValueError("credential_scope_changed")
             if plan.get("action") == "retain":
                 return
+            if record["kind"] == "caldav":
+                if not record["remappable"]:
+                    raise ValueError("credential_scope_changed")
+                target_ref = plan.get("target_ref")
+                if plan.get("action") == "reuse":
+                    if target_ref != record["username"]:
+                        raise ValueError("credential_scope_changed")
+                elif plan.get("action") == "create":
+                    if not isinstance(target_ref, str) or not re.fullmatch(
+                        r"caldav:recovery_[0-9a-f]{32}", target_ref
+                    ):
+                        raise ValueError("credential_scope_changed")
+                else:
+                    raise ValueError("credential_scope_changed")
+                store = _credential_store()
+                current = _read_scope(record, store)
+                if _fingerprint(current) != plan.get("expected") or (
+                    plan["action"] == "reuse" and current != record["value"]
+                ):
+                    raise ValueError("credential_scope_changed")
+                if (
+                    plan["action"] == "create"
+                    and _read_scope({**record, "username": target_ref}, store)
+                    is not None
+                ):
+                    raise ValueError("credential_scope_changed")
+                return
             if record["kind"] != "server" or not record["remappable"]:
                 raise ValueError("credential_scope_changed")
             if plan.get("action") == "reuse":
@@ -556,6 +660,9 @@ def restore_credential_values(
                 continue
             check(record, plan)
             if plan["action"] == "create":
+                if record["kind"] == "caldav":
+                    _apply_caldav_remap(staging, record, plan["target_ref"])
+                    continue
                 _credential_store().set_recovery_secret_if_absent(
                     _server_scope(_planned_record(record, plan), plan["purpose"]),
                     record["value"],
@@ -751,6 +858,8 @@ def _sanitize_column(value, kind):
         return RECOVERY_SETUP_REQUIRED
     if value is None or value == "":
         return value
+    if kind == "caldav":
+        return RECOVERY_SETUP_REQUIRED
     if kind == "url":
         return _sanitize_url(value)
     decoded = json.loads(value)
@@ -794,6 +903,96 @@ def _capture_profile_key(source, account, file, material, issues):
     )
 
 
+def _capture_caldav_records(source, file, material, issues):
+    """Capture active local CalDAV keyring references without touching revoked rows."""
+    from tldw_chatbook.Calendar_Interop.caldav_credentials import (
+        CALDAV_SECRET_REF_PATTERN,
+    )
+
+    for (secret_ref,) in source.execute(
+        "SELECT DISTINCT secret_ref FROM external_calendar_accounts "
+        "WHERE deleted_at IS NULL AND revoked_at IS NULL "
+        "ORDER BY secret_ref"
+    ):
+        if (
+            secret_ref is None
+            or secret_ref == ""
+            or secret_ref == RECOVERY_SETUP_REQUIRED
+        ):
+            continue
+        if not isinstance(secret_ref, str) or not CALDAV_SECRET_REF_PATTERN.fullmatch(
+            secret_ref
+        ):
+            raise TypeError("unsupported_credential_format")
+        _capture_record(
+            {
+                "kind": "caldav",
+                "file": file,
+                "service": CALENDAR_CALDAV_SERVICE,
+                "username": secret_ref,
+                "remappable": True,
+            },
+            material,
+            issues,
+        )
+
+
+def _has_sqlite_sidecars(path):
+    return any(
+        Path(str(path) + suffix).exists() for suffix in ("-wal", "-shm", "-journal")
+    )
+
+
+def _apply_caldav_remap(staging, record, target_ref):
+    """Update a staged calendar.local DB copy and write its new keyring slot."""
+    from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
+    from tldw_chatbook.Utils.private_paths import open_private_binary
+
+    from .sqlite_validation import _installed_owner, validate_candidate
+
+    staging = Path(staging)
+    db_path = _staged_path(staging, staging / record["file"])
+    if _has_sqlite_sidecars(db_path):
+        raise ValueError("credential_sidecar_unprocessed")
+    installed = _installed_owner(CALENDAR_CALDAV_OWNER)
+    destination = staging / (".credential-" + uuid4().hex + ".sqlite")
+    try:
+        with open_private_binary(db_path) as opened:
+            if not opened.result.verified_private:
+                raise ValueError("credential_staging_required")
+            fd = os.open(
+                destination,
+                os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+                0o600,
+            )
+            with os.fdopen(fd, "wb") as out_stream:
+                while chunk := opened.stream.read(1024 * 1024):
+                    out_stream.write(chunk)
+        with closing(
+            connect_private_sqlite("recovery.credentials", destination, must_exist=True)
+        ) as output:
+            output.execute("PRAGMA trusted_schema=OFF")
+            cursor = output.execute(
+                "UPDATE external_calendar_accounts SET secret_ref=? "
+                "WHERE secret_ref=? AND deleted_at IS NULL AND revoked_at IS NULL",
+                (target_ref, record["username"]),
+            )
+            if cursor.rowcount < 1:
+                raise ValueError("credential_reference_changed")
+            output.commit()
+        if validate_candidate(installed, destination, Event(), migrate=False):
+            raise ValueError("credential_reconstruction_failed")
+        _staged_path(staging, db_path)
+        if _has_sqlite_sidecars(db_path):
+            raise ValueError("credential_sidecar_unprocessed")
+        _credential_store()._keyring.set_password(
+            CALENDAR_CALDAV_SERVICE, target_ref, record["value"]
+        )
+        os.replace(destination, db_path)
+    finally:
+        destination.unlink(missing_ok=True)
+
+
 def _rewrite_database(staging, path, owner_id, *, export=None):
     from tldw_chatbook.DB.private_sqlite import (
         connect_private_sqlite,
@@ -824,7 +1023,26 @@ def _rewrite_database(staging, path, owner_id, *, export=None):
                 raise ValueError("unsupported_credential_schema")
             if export is not None:
                 material, coverage = export
+                existing_tables = {
+                    row[0]
+                    for row in source.execute(
+                        "SELECT name FROM sqlite_schema WHERE type='table'"
+                    )
+                }
                 for (table, column), kind in rules.items():
+                    if (
+                        owner_id == CALENDAR_CALDAV_OWNER
+                        and table not in existing_tables
+                    ):
+                        continue
+                    if kind == "caldav":
+                        _capture_caldav_records(
+                            source,
+                            path.relative_to(staging).as_posix(),
+                            material,
+                            coverage,
+                        )
+                        continue
                     # Identifiers come only from the frozen installed policy.
                     for rowid, value in source.execute(
                         f'SELECT rowid,"{column}" FROM "{table}"'  # nosec B608 - installed policy identifiers only
