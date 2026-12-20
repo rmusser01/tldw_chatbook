@@ -29,8 +29,54 @@ def _model_loop_handles(database):
     ]
 
 
+@pytest.fixture
+def probe_handles(monkeypatch):
+    """Observe the real cancellation check before its worker guard closes SQLite."""
+    from tldw_chatbook.Agents.automatic_work_runtime import AutomaticWorkContext
+
+    original = AutomaticWorkContext.should_cancel
+    observed = {}
+
+    def observe(context):
+        cancelled = original(context)
+        thread = threading.current_thread()
+        if not thread.name.startswith(("console-agent-loop", "child-loop-")):
+            return cancelled
+        database = context.ledger._db
+        key = (database, thread.name, cancelled)
+        if key not in observed:
+            handles = [
+                connection
+                for connection, lease in tuple(
+                    database._maintenance_participant.connections.items()
+                )
+                if lease.resource_thread is thread
+            ]
+            if cancelled or handles:
+                observed[key] = (
+                    thread,
+                    handles,
+                    sqlite3.Connection.in_transaction.__get__(handles[0])
+                    if handles
+                    else None,
+                )
+        return cancelled
+
+    monkeypatch.setattr(AutomaticWorkContext, "should_cancel", observe)
+    return observed
+
+
+async def _idle_probe(probe_handles, database, loop_name):
+    key = (database, loop_name, False)
+    assert await _settle(lambda: key in probe_handles)
+    thread, handles, in_transaction = probe_handles[key]
+    assert len(handles) == 1 and not in_transaction
+    assert thread is not threading.current_thread() and thread.is_alive()
+    return handles[0], thread
+
+
 async def test_accepted_wake_kill_checks_and_retires_actual_model_loop_handle(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, probe_handles
 ):
     gateway = _SilentGateway()
     bridge, db, store, session, assistant = _bridge_with_gateway(tmp_path, gateway)
@@ -52,12 +98,7 @@ async def test_accepted_wake_kill_checks_and_retires_actual_model_loop_handle(
     task = asyncio.create_task(asyncio.to_thread(run))
     try:
         assert await _settle(gateway.entered.is_set), task
-        assert await _settle(lambda: bool(_model_loop_handles(db)))
-        handles = _model_loop_handles(db)
-        assert len(handles) == 1
-        connection, thread = handles[0]
-        assert thread is not threading.current_thread() and thread.is_alive()
-        assert not sqlite3.Connection.in_transaction.__get__(connection)
+        connection, _ = await _idle_probe(probe_handles, db, "console-agent-loop")
         monkeypatch.setenv("TLDW_AGENTS_AUTOWAKE_ENABLED", "false")
         assert await _settle(gateway.closed.is_set)
         outcome = await asyncio.wait_for(task, 15)
@@ -83,7 +124,7 @@ async def test_accepted_wake_kill_checks_and_retires_actual_model_loop_handle(
 
 
 async def test_accepted_goal_kill_retires_model_loop_runs_and_nested_goal_handles(
-    stores, monkeypatch
+    stores, monkeypatch, probe_handles
 ):
     entered, release = threading.Event(), threading.Event()
 
@@ -99,13 +140,9 @@ async def test_accepted_goal_kill_retires_model_loop_runs_and_nested_goal_handle
     task = asyncio.create_task(coordinator.dispatch_once(goal.id))
     try:
         assert await _settle(entered.is_set)
-        assert await _settle(lambda: bool(_model_loop_handles(db)))
-        handles = _model_loop_handles(db)
-        assert len(handles) == 1
-        connection, thread = handles[0]
-        assert thread is not threading.current_thread() and thread.is_alive()
-        assert not sqlite3.Connection.in_transaction.__get__(connection)
+        connection, _ = await _idle_probe(probe_handles, db, "console-agent-loop")
         monkeypatch.setenv("TLDW_AGENTS_GOAL_RUNS_ENABLED", "false")
+        assert await _settle(lambda: (db, "console-agent-loop", True) in probe_handles)
         assert await _settle(lambda: not _model_loop_handles(db))
         with pytest.raises(sqlite3.ProgrammingError):
             sqlite3.Connection.in_transaction.__get__(connection)
@@ -128,7 +165,7 @@ async def test_accepted_goal_kill_retires_model_loop_runs_and_nested_goal_handle
 
 
 async def test_automatic_survivor_kill_retires_its_exact_child_loop_handle(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, probe_handles
 ):
     from Tests.Chat.test_console_agent_bridge import (
         SUBAGENT_PROMPT_PREFIX,
@@ -146,8 +183,7 @@ async def test_automatic_survivor_kill_retires_its_exact_child_loop_handle(
                 self.child_calls += 1
                 self.entered_event.set()
                 try:
-                    while not release.is_set():
-                        await asyncio.sleep(0.01)
+                    assert await _settle(release.is_set, seconds=15)
                     yield "must not require release for cancellation"
                 finally:
                     closed.set()
@@ -205,12 +241,8 @@ async def test_automatic_survivor_kill_retires_its_exact_child_loop_handle(
                 if lease.resource_thread.name == loop_name
             ]
 
-        assert await _settle(lambda: bool(child_handles()))
-        handles = child_handles()
-        assert len(handles) == 1
-        connection, loop_thread = handles[0]
-        assert loop_thread.is_alive() and child_thread.is_alive()
-        assert not sqlite3.Connection.in_transaction.__get__(connection)
+        connection, loop_thread = await _idle_probe(probe_handles, db, loop_name)
+        assert child_thread.is_alive()
         monkeypatch.setenv("TLDW_AGENTS_AUTOWAKE_ENABLED", "false")
         assert await _settle(closed.is_set)
         await asyncio.to_thread(child_thread.join, 5)
@@ -256,15 +288,13 @@ async def test_native_coupled_or_inline_child_keeps_primary_stop(
                 self.child_calls += 1
                 self.entered_event.set()
                 try:
-                    while not release.is_set():
-                        await asyncio.sleep(0.01)
+                    assert await _settle(release.is_set, seconds=15)
                     yield "must not need provider release"
                 finally:
                     closed.set()
                 return
             if len(self._parent) == 1:
-                while not cancel.is_set():
-                    await asyncio.sleep(0.01)
+                assert await _settle(cancel.is_set, seconds=15)
             async for chunk in super().stream_chat(
                 resolution, messages, tools=tools, **kwargs
             ):
