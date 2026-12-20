@@ -14,6 +14,9 @@ class CompactSetupControlGate(OriginalCompactModelReadGate):
         self.action = action
         self.queued = queued
         self.action_task = None
+        self.acted = threading.Event()
+        self.decision = threading.Lock()
+        self.decided = False
         self.mount_task = None
         self.entry_request = None
         self.reader_started = 0
@@ -27,13 +30,26 @@ class CompactSetupControlGate(OriginalCompactModelReadGate):
         except BaseException as error:  # noqa: BLE001 - record observer failures without skipping physical test cleanup.
             self.invalid.append("compact_control:" + type(error).__name__)
         finally:
-            self.progress.set()
+            self.acted.set()
 
     def _probe(self):
         self.loop_probe_called_at = time.monotonic()
-        self.loop_probe_called_after_release = self.release.is_set()
-        if not self.release.is_set():
-            self.action_task = asyncio.create_task(self._act())
+        with self.decision:
+            late = self.decided or self.release.is_set()
+            self.loop_probe_called_after_release = late
+            if not late:
+                self.action_task = asyncio.create_task(self._act())
+                self.progress.set()
+
+    def _after_probe(self):
+        # TASK-47818: a probe answered in time used to get only what was left
+        # of the 100 ms before the release, so the action could run after the
+        # worker moved on. Hold the read until the action has finished.
+        with self.decision:
+            self.decided = True
+            started = self.action_task is not None
+        if started and not self.acted.wait(10):
+            self.invalid.append("compact_control_action_unfinished_while_held")
 
     def _start(self, code, offset):
         if self.active and code in (self.populate_code, self.sync_code):

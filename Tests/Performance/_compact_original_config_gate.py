@@ -97,6 +97,38 @@ def coordinate_fixture_editor(source, selected, deadline):
     }
 
 
+async def finish_deferred_startup_jobs(app):
+    """Run the App's 5 s deferred startup jobs to the end before a gate is armed.
+
+    ``install()`` holds the UI loop for seconds while it compiles each pinned
+    module. The Notes wiring and media cleanup timers fell due under it, so
+    their synchronous work (the agent-lessons seed's IMMEDIATE transaction, the
+    media cleanup pass) ran beside the mount, inside the probe's 100 ms window
+    (TASK-47818). Await their exact timers, then the App callback queue that
+    runs them.
+
+    Args:
+        app: The running ``TldwCli``.
+
+    Returns:
+        How many of the two timers had not fired yet.
+    """
+    deferred = (app._deferred_wire_notes_sync_services, app.perform_media_cleanup)
+    timers = [
+        timer
+        for timer in list(app._timers)
+        if getattr(timer._callback, "args", (None,))[0] in deferred
+    ]
+    unfired = [t._task for t in timers if t._task is not None and not t._task.done()]
+    if unfired:
+        _, late = await asyncio.wait(unfired, timeout=15)
+        assert not late, ("deferred_startup_timers_unfired", sorted(t.name for t in timers))
+    drained = asyncio.Event()
+    app.call_next(drained.set)  # Queued behind the fired timers' callbacks.
+    await asyncio.wait_for(drained.wait(), timeout=30)
+    return len(unfired)
+
+
 class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
     def __init__(self, widget, loop, selected_path, target):
         super().__init__({}, lambda: False, lambda _unit: None)
@@ -147,6 +179,7 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
         self.loop_probe_called_at = None
         self.loop_probe_release_at = None
         self.loop_probe_called_after_release = None
+        self.probe_answered_in_bound = None
         self.local_timeout_stack_lead = []
 
     def _ancestry(self, frame, wanted):
@@ -518,6 +551,9 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
         if not self.release.is_set():
             self.progress.set()
 
+    def _after_probe(self):
+        """Run between the probe bound and the release; subclasses hold here."""
+
     def _control(self):
         try:
             self.controller_stage = "waiting_original_target_start"
@@ -535,9 +571,10 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
             self.controller_stage = "actual_loop_probe"
             self.loop_probe_queued_at = time.monotonic()
             self.loop.call_soon_threadsafe(self._probe)
-            progressed = self.progress.wait(0.1)
-            if not progressed and os.environ.get("TLDW_LOCAL_COMPACT_STACKS") == "1":
-                # Local-only diagnostic lead after the unchanged response bound.
+            progressed = self.probe_answered_in_bound = self.progress.wait(0.1)
+            if not progressed:
+                # Diagnostic lead after the unchanged response bound, so a CI
+                # miss names the step that held the loop (TASK-47818).
                 # Keep code names/lines only, never locals or frame references.
                 frame = sys._current_frames().get(self.main_thread.ident)
                 try:
@@ -554,6 +591,7 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
                         frame = frame.f_back
                 finally:
                     del frame
+            self._after_probe()
         except BaseException as error:  # noqa: BLE001 - record observer failures without skipping physical test cleanup.
             self.editor_error = {
                 "phase": self.controller_stage,

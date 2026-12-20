@@ -38,7 +38,7 @@ def external_editor():
 async def run():
     from tldw_chatbook.app import TldwCli
     from tldw_chatbook.Widgets.compact_model_bar import CompactModelBar
-    from Tests.Performance._compact_original_config_gate import OriginalCompactModelReadGate
+    from Tests.Performance._compact_original_config_gate import OriginalCompactModelReadGate, finish_deferred_startup_jobs
     app = TldwCli()
     runtime = app.console_runtime
     gate = None
@@ -84,6 +84,8 @@ async def run():
                 'mapping_or_cache_overridden': False,
                 'not_a_generic_idle_or_permission_proof': True,
             }
+            # The App's 5 s startup jobs would otherwise run inside the probe window (TASK-47818).
+            prearm_facts['deferred_startup_timers_awaited'] = await finish_deferred_startup_jobs(app)
             await old.remove()
             widget = CompactModelBar(app, id='compact-native-read-control')
             gate = OriginalCompactModelReadGate(widget, asyncio.get_running_loop(), selected, target)
@@ -109,7 +111,7 @@ async def run():
     assert receipt['controller_retired'] and receipt['original_body_normal_RETURN']
     assert receipt['original_raw_scope_and_leases_retired'] and receipt['normal_original_runtime_disposal']
     assert receipt['network_refusals'] == receipt['profile_refusals'] == 0
-    assert receipt['actual_loop_progress_while_original_checked_read_held'], 'Original compact model settings read blocked its actual shared loop'
+    assert receipt['actual_loop_progress_while_original_checked_read_held'], ('Original compact model settings read blocked its actual shared loop', tuple(gate.local_timeout_stack_lead[:12]))
     print('retired and reopened')
 
 

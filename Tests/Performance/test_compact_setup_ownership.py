@@ -51,6 +51,7 @@ async def run():
     from tldw_chatbook.Widgets import compact_model_bar as module
     from textual.widgets import Select, Input
     from Tests.Performance._compact_setup_ownership_controls import CompactSetupControlGate
+    from Tests.Performance._compact_original_config_gate import finish_deferred_startup_jobs
     app = TldwCli()
     runtime = app.console_runtime
     original_mapping = app.app_config
@@ -199,6 +200,9 @@ async def run():
                 if tasks:
                     _, pending = await asyncio.wait(tasks, timeout=10)
                     assert not pending, 'view_agent_runs_read_unsettled'
+            # Like skill trust above, finish the App's unrelated 5 s startup jobs
+            # before arming, or they run inside the probe window (TASK-47818).
+            prearm_facts['deferred_startup_timers_awaited'] = await finish_deferred_startup_jobs(app)
             if outcome in {'missing_providers', 'missing_defaults'}:
                 app.app_config = dict(original_mapping)
                 app.app_config.pop('providers' if outcome == 'missing_providers' else 'chat_defaults', None)
@@ -229,7 +233,13 @@ async def run():
                     await dispose_job
                 if gate is not None:
                     assert gate.entered.is_set() and not gate.invalid, (gate.entered.is_set(), tuple(gate.invalid))
-                    assert gate.action_task is not None and gate.action_task.done()
+                    # The gate holds the read until its action finishes; no action
+                    # Task means the loop ran the probe after the 100 ms bound.
+                    assert gate.probe_answered_in_bound and gate.action_task is not None and gate.action_task.done(), (
+                        'loop_probe_missed_100ms_bound_while_read_held',
+                        gate.loop_probe_called_at and round((gate.loop_probe_called_at - gate.loop_probe_queued_at) * 1000),
+                        tuple(gate.local_timeout_stack_lead[:12]),
+                    )
                     assert facts.get('actual_callback_held_at_intervention') is True
                     request = gate.entry_request if gate.queued else gate.worker_request
                     assert request is not None and gate._physically_retired(request)
