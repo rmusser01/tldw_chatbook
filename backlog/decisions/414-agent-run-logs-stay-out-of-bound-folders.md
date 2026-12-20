@@ -32,17 +32,23 @@ process-local locator, and `search_run_log` resolves it by run id.
    (`native_source_storage._AgentSources.prepare`) both choose it.
 2. The app no longer writes, renames or deletes anything under a bound
    folder for run logs. A log an older version left there stays where it is.
-3. Readers still find those logs. `legacy_log_roots()` returns the bound
-   folders (read roots), `resolve_existing_log_dir` searches them after the
-   log root, and `search_run_log scope="conversation"` admits them as
-   `agents.history` sources before reading, only for a run it cannot find
-   under the log root, so an ordinary search never enumerates folders. The backup owner
-   (`Agents/recovery.py`) keeps claiming `<folder>/.agent-runs` for
-   registered folders, unchanged.
-4. TASK-1270's guarantee holds without depending on where the log lands. The
-   directory stays dotted everywhere, and the log now sits outside every
-   folder the file tools search, apart from the sandbox root, where the dot
-   already hid it.
+3. Readers still find those logs. `search_run_log scope="conversation"`
+   searches the resolved log root and the current writer's own root (a
+   Console chat's scratch, which the global root does not name), admitting
+   both as `agents.history` sources. Only for a run it cannot find there
+   does it call `legacy_log_roots(writer)`: the Console chat's own admitted
+   folders (read roots), read through the chat's own Workspace registry with
+   its handle retired afterwards (TASK-46524). Any other writer gets no
+   folders, and the app's active Workspace is never read. That lookup is
+   best effort: a refused or failed admission leaves the run reported as not
+   located. The backup owner (`Agents/recovery.py`) keeps claiming
+   `<folder>/.agent-runs` for registered folders, unchanged.
+4. TASK-1270's guarantee holds without renaming anything in a user's folder.
+   New logs sit outside every folder the file tools search, apart from the
+   sandbox root, where the dot hides them. An undotted `agent-runs/` an older
+   version left at the top of a bound folder is hidden from `grep_files` and
+   `glob_files` like a dotted one (`_is_hidden_within`), so a sub-agent
+   cannot read the tool results it holds.
 
 Per-folder keying under the app data directory was considered and skipped:
 run ids are UUIDs, and every reader resolves a log by run id.
@@ -56,5 +62,7 @@ run ids are UUIDs, and every reader resolves a log by run id.
   sit in the folder, but not logs written after it.
 - TASK-1270's undotted-to-dotted rename now runs only under the log root. A
   folder whose last agent run predates 2026-07-28 may still hold an undotted
-  `agent-runs/`. The app leaves it alone, and the user guide says it is safe
-  to delete.
+  `agent-runs/`. The app leaves it on disk but hides it from the file tools,
+  and the user guide says it is safe to delete. A user's own top-level
+  directory with the run-log name is hidden from those tools too; deeper ones
+  are not.

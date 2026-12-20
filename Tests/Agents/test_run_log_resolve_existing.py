@@ -128,40 +128,87 @@ def _plant_folder_log(folder: Path, run_id: str) -> Path:
     return folder / ".agent-runs" / run_id
 
 
-def test_finds_a_log_left_in_a_bound_folder_before_the_move(
-    root, tmp_path, monkeypatch
-):
+def test_finds_a_log_left_in_a_bound_folder_before_the_move(root, tmp_path):
     folder = tmp_path / "project"
     folder.mkdir()
     old_dir = _plant_folder_log(folder, "run-old")
-    monkeypatch.setattr(run_log_module, "legacy_log_roots", lambda: (folder,))
 
-    assert resolve_existing_log_dir("run-old") == old_dir
-    # An explicit root never consults global discovery on its own...
+    # No form looks in a folder on its own...
+    assert resolve_existing_log_dir("run-old") is None
     assert resolve_existing_log_dir("run-old", root=root) is None
-    # ...but a caller that admitted the folder can pass it.
+    # ...a caller that admitted the folder passes it.
     assert (
-        resolve_existing_log_dir("run-old", root=root, legacy_roots=(folder,))
+        resolve_existing_log_dir("run-old", root=root, extra_roots=(folder,))
         == old_dir
     )
     assert old_dir.is_dir(), "reading must never move the user's old log"
 
 
-def test_legacy_log_roots_are_the_bound_folders_not_the_sandbox(
+def test_legacy_log_roots_are_only_this_chats_admitted_folders(
     tmp_path, monkeypatch
 ):
-    import tldw_chatbook.Tools.file_operation_tools as file_tools
+    """Review of TASK-47900: the old-folder lookup reads the chat's own
+    Workspace through the chat's own registry (real SQLite here): never the
+    app's active Workspace, never a folder this chat did not admit, and it
+    retires the registry handle it opens so a backup pause drains
+    (TASK-46524). A writer with no Console source gets no folders."""
+    from types import SimpleNamespace
+
     import tldw_chatbook.Tools.workspace_file_roots as ws_roots
+    from Tests.Tools.test_workspace_file_roots import _frozen_authority_for
+    from tldw_chatbook.Agents.native_source_storage import NativeAgentSources
+    from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
+    from tldw_chatbook.Workspaces import LocalWorkspaceRegistryService
 
-    sandbox, folder = tmp_path / "sandbox", tmp_path / "project"
-    monkeypatch.setattr(file_tools, "_tool_sandbox_root", lambda: sandbox)
-    seen = {}
+    registry = LocalWorkspaceRegistryService(
+        WorkspaceDB(tmp_path / "ws.sqlite", client_id="t")
+    )
+    registry.ensure_default_workspace()
+    registry.create_workspace(workspace_id="ws-a", name="A")
+    registry.create_workspace(workspace_id="ws-b", name="B")
+    admitted, unadmitted, other, scratch = (
+        tmp_path / name for name in ("admitted", "unadmitted", "other", "scratch")
+    )
+    for folder in (admitted, unadmitted, other, scratch):
+        folder.mkdir()
+    binding = registry.add_folder_binding("ws-a", admitted)
+    registry.add_folder_binding("ws-a", unadmitted)
+    registry.add_folder_binding("ws-b", other)
+    frozen = SimpleNamespace(
+        **{
+            **vars(_frozen_authority_for(admitted)),
+            "binding_id": binding.binding_id,
+            "allow_write": False,
+        }
+    )
+    opened = []
+    monkeypatch.setattr(ws_roots, "_registry_factory", lambda: opened.append(1))
+    writer = RunLogWriter(root=scratch)
+    source = object.__new__(NativeAgentSources)
+    vars(source).update(
+        registry=registry,
+        databases=(None, None, registry.db),
+        scratch=SimpleNamespace(root=scratch),
+        root=scratch,
+        writer=writer,
+        configuration=SimpleNamespace(
+            project_authority=SimpleNamespace(workspace_id="ws-a", options=(frozen,))
+        ),
+        # The same-source guards check app wiring this test does not build.
+        check_memory=lambda: None,
+        writer_root=lambda _writer: scratch,
+    )
+    writer._console_storage_source = source
+    registry.db.close()  # the setup's handle; the lookup must retire its own
 
-    def fake_roots(write=False, sandbox_root=None):
-        seen["write"] = write
-        return (sandbox_root, folder)
+    legacy = run_log_module.legacy_log_roots(writer)
 
-    monkeypatch.setattr(ws_roots, "allowed_file_roots", fake_roots)
-
-    assert run_log_module.legacy_log_roots() == (folder,)
-    assert seen["write"] is False, "a folder made read-only still holds old logs"
+    assert legacy == (admitted,)
+    assert getattr(registry.db._thread_local, "conn", None) is None
+    assert not opened, "the app's registry was opened"
+    old_dir = _plant_folder_log(admitted, "run-old")
+    assert (
+        resolve_existing_log_dir("run-old", root=scratch, extra_roots=legacy)
+        == old_dir
+    )
+    assert run_log_module.legacy_log_roots(RunLogWriter(root=scratch)) == ()

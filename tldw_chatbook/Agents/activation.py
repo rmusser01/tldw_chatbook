@@ -257,28 +257,38 @@ def _explicit_writer_root(service):
 
 
 @contextmanager
-def history_execution(service: object) -> Iterator[Path | None]:
-    """Admit saved history at selection and retain it through segment loading."""
+def history_execution(
+    service: object, writer_root: Path | None = None
+) -> Iterator[tuple[Path, ...]]:
+    """Admit saved history at selection and retain it through segment loading.
+
+    Yields the roots to search, the resolved log root first, then the current
+    writer's own root when it differs: a Console chat logs to its private
+    scratch (ADR-414), which the global root does not name.
+    """
     from .run_log import resolve_log_root
 
     with execution(service):
-        root = resolve_log_root()
-        sources = (("agents.history", root),) if root is not None else ()
-        with execution(service, sources=sources):
-            yield root
+        roots = tuple(
+            dict.fromkeys(p for p in (resolve_log_root(), writer_root) if p is not None)
+        )
+        with execution(service, sources=tuple(("agents.history", p) for p in roots)):
+            yield roots
 
 
 @contextmanager
-def legacy_history_execution(service: object) -> Iterator[tuple[Path, ...]]:
-    """Admit the bound folders that may hold logs written before TASK-47900.
+def legacy_history_execution(
+    service: object, writer: object
+) -> Iterator[tuple[Path, ...]]:
+    """Admit this chat's folders that may hold logs written before TASK-47900.
 
-    Opened only when a run's log is not under the log root, so an ordinary
-    history search never enumerates folders (ADR-414).
+    Opened only when a run's log is not under the history roots, so an
+    ordinary history search never enumerates folders (ADR-414).
     """
     from .run_log import legacy_log_roots
 
     with execution(service):
-        legacy = legacy_log_roots()
+        legacy = legacy_log_roots(writer)
         with execution(service, sources=tuple(("agents.history", p) for p in legacy)):
             yield legacy
 

@@ -1060,7 +1060,9 @@ def _rejects_traversal(pattern: str) -> bool:
     )
 
 
-def _is_hidden_within(resolved: Path, root_resolved: Path) -> bool:
+def _is_hidden_within(
+    resolved: Path, root_resolved: Path, run_log_dirs: frozenset[str] = frozenset()
+) -> bool:
     """Whether a resolved candidate has a dot-prefixed component under root.
 
     Mirrors the hidden-component rule ``Utils.path_validation.validate_path``
@@ -1083,11 +1085,16 @@ def _is_hidden_within(resolved: Path, root_resolved: Path) -> bool:
         resolved: The already-resolved candidate path (the return value of
             ``path.resolve()``, not the raw candidate from ``glob()``).
         root_resolved: The already-resolved sandbox root.
+        run_log_dirs: Run-log directory names, hidden when one is the
+            first component under ``root_resolved``. TASK-47900 (ADR-414):
+            an older version left an undotted run-log tree (tool results)
+            at the top of a bound folder, and it is no longer renamed there.
 
     Returns:
         True if any path component between `root_resolved` and `resolved`
-        starts with `.`, or if `resolved` is not actually under
-        `root_resolved`. The latter should not occur in practice --
+        starts with `.`, or is a top-level `run_log_dirs` name, or if
+        `resolved` is not actually under `root_resolved`. The latter should
+        not occur in practice --
         `is_within` is the real containment check and must always be
         called first -- but failing closed here costs nothing.
     """
@@ -1095,7 +1102,25 @@ def _is_hidden_within(resolved: Path, root_resolved: Path) -> bool:
         relative_parts = resolved.relative_to(root_resolved).parts
     except ValueError:
         return True
+    if relative_parts and relative_parts[0] in run_log_dirs:
+        return True
     return any(part.startswith(".") for part in relative_parts)
+
+
+def _run_log_dir_names() -> frozenset[str]:
+    """The default and configured run-log directory names, undotted.
+
+    An old log sits under whichever name was configured when it was written.
+    """
+    from tldw_chatbook.Agents.run_log import (
+        DEFAULT_DIR_NAME,
+        _coerce_dir_name,
+        _setting,
+    )
+
+    configured = _setting("run_log_dir_name", DEFAULT_DIR_NAME)
+    names = (DEFAULT_DIR_NAME, _coerce_dir_name(configured, DEFAULT_DIR_NAME))
+    return frozenset(name.lstrip(".") for name in names)
 
 
 def _sandbox_root_is_hidden(root: Path) -> bool:
@@ -1214,6 +1239,7 @@ def _iter_candidates_across_roots(
     """
     seen_resolved: set[Path] = set()
     examined = 0
+    run_log_dirs = _run_log_dir_names()
     for root in roots:
         if examined >= _MAX_CANDIDATES:
             return
@@ -1233,7 +1259,7 @@ def _iter_candidates_across_roots(
                 resolved = path.resolve()
             except (OSError, RuntimeError):
                 continue
-            if _is_hidden_within(resolved, root_resolved):
+            if _is_hidden_within(resolved, root_resolved, run_log_dirs):
                 continue
             if resolved in seen_resolved:
                 continue

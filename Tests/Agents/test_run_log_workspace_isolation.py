@@ -231,6 +231,28 @@ def test_bound_workspace_folder_log_is_hidden_from_grep_and_glob(tmp_path, monke
     )
 
 
+def test_legacy_undotted_log_left_in_a_bound_folder_stays_hidden_from_grep_and_glob(
+    tmp_path, monkeypatch
+):
+    """TASK-47900 (ADR-414): an older version's undotted run-log tree in a
+    bound folder is no longer renamed there, so the file tools must hide it
+    in place -- the guarantee TASK-1270's migration used to give. A user's
+    own deeper ``agent-runs`` directory stays visible."""
+    sandbox = tmp_path / "sandbox"
+    workspace = tmp_path / "genuine-workspace"
+    _workspace_seams(monkeypatch, sandbox, workspace)
+    secret = "LEGACY_FOLDER_SECRET=sk-live-legacy555"
+    _plant_legacy_record(workspace / "agent-runs" / "old-run", "old-run", secret)
+    nested = workspace / "src" / "agent-runs"
+    nested.mkdir(parents=True)
+    (nested / "notes.txt").write_text("NESTED_VISIBLE_6c1f\n", encoding="utf-8")
+
+    assert _grep("NESTED_VISIBLE_6c1f"), "positive control: deeper dirs stay visible"
+    assert _grep("LEGACY_FOLDER_SECRET") == []
+    assert not [m for m in _glob("**/*") if "old-run" in m]
+    assert (workspace / "agent-runs" / "old-run" / "logs.0001.txt").is_file()
+
+
 def test_spawned_subagent_cannot_read_parents_log_via_grep_files_in_bound_workspace(
     tmp_path, monkeypatch
 ):

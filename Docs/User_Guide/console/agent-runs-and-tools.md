@@ -454,8 +454,9 @@ Other activity rows include:
   The log is kept in the chat's private scratch space and removed when the
   chat closes. It is never written into a folder you bind, even a writable
   one. Older versions wrote it into the folder as `.agent-runs/` (before
-  July 2026, `agent-runs/`). The app leaves those folders alone, can still
-  read them, and you can delete them.
+  July 2026, `agent-runs/`). The app leaves those folders on disk, hides
+  them from the agent's file search, can still read them, and you can
+  delete them.
 
 **In the Inspector** (right rail) — the "Status:" line tracks the run
 (`Status: Ready` / `Status: Generating…` / `Status: Needs approval` /

@@ -235,7 +235,7 @@ def test_older_run_logged_in_a_bound_folder_before_the_move_is_still_found(
     app_root.mkdir()
     folder.mkdir()
     monkeypatch.setattr(run_log_module, "resolve_log_root", lambda: app_root)
-    monkeypatch.setattr(run_log_module, "legacy_log_roots", lambda: (folder,))
+    monkeypatch.setattr(run_log_module, "legacy_log_roots", lambda writer: (folder,))
     db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
     reg = ToolCatalogRegistry()
     reg.register_provider(BuiltinToolProvider())
@@ -283,6 +283,126 @@ def test_older_run_logged_in_a_bound_folder_before_the_move_is_still_found(
     assert "could not be located" not in text
     assert (folder / ".agent-runs" / older_run_id).is_dir()
     assert not (folder / ".agent-runs" / current[0]["id"]).exists()
+
+
+def _console_writer(manager, snapshot):
+    """A writer built the way the Console builds one: the chat's scratch
+    root under the chat's scratch lease (console_agent_preparation)."""
+    import functools
+
+    from tldw_chatbook.Agents.run_log import RunLogWriter
+
+    return RunLogWriter(
+        root=snapshot.root, access_scope=functools.partial(manager.lease, snapshot)
+    )
+
+
+def _search_result(db, run_id):
+    run = db.get_run(run_id)
+    return next(
+        s["result"]
+        for s in run["steps"]
+        if s["kind"] == "tool_result" and s.get("tool_name") == SEARCH_RUN_LOG_TOOL_NAME
+    )
+
+
+@pytest.mark.bootstrap_profile
+def test_console_chats_second_run_finds_the_first_runs_scratch_log(tmp_path):
+    """Review of TASK-47900: a Console chat logs to its private scratch, but
+    conversation search looked only under the global log root, so run 2
+    reported run 1 as "could not be located" in the same chat. No log-root
+    patch here: the real global root is not the chat's scratch."""
+    from tldw_chatbook.Chat.console_scratch_space import ConsoleScratchSpaceManager
+
+    manager = ConsoleScratchSpaceManager(temp_parent=tmp_path)
+    snapshot = manager.snapshot("session-a")
+    db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
+    marker = "SCRATCH_RUN_MARKER_51d0"
+    replies = [
+        {"choices": [{"message": {"content": f"tried {marker}"}}]},
+        _svc_fence(
+            SEARCH_RUN_LOG_TOOL_NAME, {"contains": marker, "scope": "conversation"}
+        ),
+        {"choices": [{"message": {"content": "done"}}]},
+    ]
+    run_ids = []
+    for _turn in range(2):
+        reg = ToolCatalogRegistry()
+        reg.register_provider(BuiltinToolProvider())
+        service = AgentService(
+            db,
+            reg,
+            chat_call=lambda **kwargs: replies.pop(0),
+            run_log_writer=_console_writer(manager, snapshot),
+        )
+        run_id, outcome = service.run_turn(
+            conversation_id="c1",
+            messages=[{"role": "user", "content": "what did I try last time?"}],
+            config=AgentConfig(
+                model="m",
+                system_prompt="s",
+                allowed_tools=("calculator",),
+                budget=RunBudget(),
+            ),
+            api_endpoint="llama_cpp",
+        )
+        assert outcome.status == RUN_DONE
+        run_ids.append(run_id)
+
+    text = _search_result(db, run_ids[1])
+    assert f"an earlier run ({run_ids[0]})" in text, text
+    assert "could not be located" not in text
+
+
+@pytest.mark.bootstrap_profile
+def test_a_refused_old_folder_lookup_leaves_the_search_running(tmp_path, monkeypatch):
+    """Review of TASK-47900: looking in old folders is best effort. A refused
+    admission there must not turn the whole search into "Cross-run search
+    failed"; the run stays reported as not located."""
+    import contextlib
+
+    from tldw_chatbook.Agents import agent_run_tools
+    from tldw_chatbook.Agents import run_log as run_log_module
+    from tldw_chatbook.Agents.activation import AgentActivationRequired
+
+    monkeypatch.setattr(run_log_module, "resolve_log_root", lambda: tmp_path)
+
+    @contextlib.contextmanager
+    def refused(*_args):
+        raise AgentActivationRequired()
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(agent_run_tools, "legacy_history_execution", refused)
+    db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
+    reg = ToolCatalogRegistry()
+    reg.register_provider(BuiltinToolProvider())
+    marker = "BEST_EFFORT_MARKER_08ac"
+    _plant_older_run(db, run_log_module, "c1", with_log=True, content=marker)
+    _plant_older_run(db, run_log_module, "c1", with_log=False)
+    script = [
+        _svc_fence(
+            SEARCH_RUN_LOG_TOOL_NAME, {"contains": marker, "scope": "conversation"}
+        ),
+        {"choices": [{"message": {"content": "done"}}]},
+    ]
+    service = AgentService(db, reg, chat_call=lambda **kwargs: script.pop(0))
+    run_id, outcome = service.run_turn(
+        conversation_id="c1",
+        messages=[{"role": "user", "content": "what did I try last time?"}],
+        config=AgentConfig(
+            model="m",
+            system_prompt="s",
+            allowed_tools=("calculator",),
+            budget=RunBudget(),
+        ),
+        api_endpoint="llama_cpp",
+    )
+    assert outcome.status == RUN_DONE
+
+    text = _search_result(db, run_id)
+    assert "Cross-run search failed" not in text, text
+    assert marker in text
+    assert "1 could not be located" in text
 
 
 @pytest.mark.bootstrap_profile

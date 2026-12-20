@@ -34,6 +34,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
+from pathlib import Path
 import sys
 import time
 import uuid
@@ -98,6 +99,24 @@ if TYPE_CHECKING:
     from .fleet_coordinator import FleetCoordinator, FleetHandle, PeerMessenger
     from .fleet_messages import MessageReader, MessageSender
     from .run_log import RunLogWriter
+
+
+def _writer_log_root(writer: object) -> Path | None:
+    """Return the root this run's writer logs under, if it names one.
+
+    A Console chat's writer logs to the chat's private scratch (ADR-414),
+    which the global log root does not name, so conversation search must
+    look there too.
+    """
+    import inspect
+
+    from .native_source_storage import console_writer_source
+
+    source = console_writer_source(writer)
+    if source is not None:
+        return source.root
+    root = inspect.getattr_static(writer, "_explicit_root", None)
+    return root if isinstance(root, Path) else None
 
 
 class AgentRunTools:
@@ -1896,7 +1915,10 @@ class AgentRunTools:
         scope = str(args.get("scope") or "run").strip().lower()
         if scope == "conversation":
             try:
-                with history_execution(self.service) as history_root:
+                with history_execution(
+                    self.service, _writer_log_root(self.writer)
+                ) as history_roots:
+                    history_root = history_roots[0] if history_roots else None
                     offset = int(args.get("offset") or 0)
                     # task-1273 review finding A: the cap is pushed INTO the
                     # query (both `limit` and `agent_kind`) rather than
@@ -1934,7 +1956,9 @@ class AgentRunTools:
                             if standard_resolver:
                                 directory = (
                                     resolve_existing_log_dir(
-                                        candidate_id, root=history_root
+                                        candidate_id,
+                                        root=history_root,
+                                        extra_roots=history_roots[1:],
                                     )
                                     if history_root is not None
                                     else None
@@ -1942,28 +1966,37 @@ class AgentRunTools:
                             else:
                                 directory = resolve_existing_log_dir(candidate_id)
                             resolved_runs.append((candidate_id, directory))
-                    # TASK-47900 (ADR-414): a run logged into a bound folder
-                    # before the move is looked up there, only when missing.
+                    # TASK-47900 (ADR-414): a run logged into one of this
+                    # chat's folders before the move is looked up there --
+                    # only when missing, and best effort: a refused or
+                    # failed lookup leaves the run reported as not located.
                     missing = standard_resolver and history_root is not None and any(
                         d is None for i, d in resolved_runs if i != self.run_id
                     )
-                    with (
-                        legacy_history_execution(self.service)
-                        if missing
-                        else contextlib.nullcontext(())
-                    ) as legacy:
-                        if legacy:
+                    with contextlib.ExitStack() as legacy_scope:
+                        try:
+                            legacy = (
+                                legacy_scope.enter_context(
+                                    legacy_history_execution(self.service, self.writer)
+                                )
+                                if missing
+                                else ()
+                            )
                             resolved_runs = [
                                 (
                                     i,
                                     d
-                                    if d is not None or i == self.run_id
+                                    if d is not None or i == self.run_id or not legacy
                                     else resolve_existing_log_dir(
-                                        i, root=history_root, legacy_roots=legacy
+                                        i,
+                                        root=history_root,
+                                        extra_roots=(*history_roots[1:], *legacy),
                                     ),
                                 )
                                 for i, d in resolved_runs
                             ]
+                        except Exception:  # noqa: BLE001 -- old logs are best effort
+                            pass
                         cross_result = search_across_runs(
                             resolved_runs,
                             current_run_id=self.run_id,

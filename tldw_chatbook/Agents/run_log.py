@@ -365,19 +365,22 @@ def resolve_log_root(
     return roots[0]
 
 
-def legacy_log_roots() -> tuple[Path, ...]:
-    """Return the bound folders that may hold logs written before TASK-47900.
+def legacy_log_roots(writer: object = None) -> tuple[Path, ...]:
+    """Return this chat's folders that may hold logs written before TASK-47900.
 
-    Read roots, not write roots: a folder made read-only since still holds
-    its old logs. Any failure resolves to ``()``.
+    Only a Console chat's own admitted folders, read through its writer's
+    original source (read roots: a folder made read-only since still holds
+    its old logs). Any other writer, and any failure, resolves to ``()`` --
+    never the app's active Workspace (ADR-414).
+
+    Args:
+        writer: The current run's writer.
     """
     try:
-        from tldw_chatbook.Tools.file_operation_tools import _tool_sandbox_root
-        from tldw_chatbook.Tools.workspace_file_roots import allowed_file_roots
+        from .native_source_storage import console_writer_source
 
-        return tuple(
-            allowed_file_roots(write=False, sandbox_root=_tool_sandbox_root())[1:]
-        )
+        source = console_writer_source(writer) if writer is not None else None
+        return source.legacy_log_roots() if source is not None else ()
     except Exception as exc:  # noqa: BLE001 -- old logs are best-effort
         logger.debug(
             "run log: legacy roots unavailable category={}",
@@ -390,7 +393,7 @@ def resolve_existing_log_dir(
     run_id: str,
     *,
     root: Path | None = None,
-    legacy_roots: tuple[Path, ...] | None = None,
+    extra_roots: tuple[Path, ...] = (),
 ) -> Path | None:
     """Locate an already-written run log directory for ``run_id``, if any.
 
@@ -430,9 +433,9 @@ def resolve_existing_log_dir(
             value).
         root: Optional explicit confinement root. When supplied, global
             Workspace and sandbox discovery is never consulted.
-        legacy_roots: Bound folders to search after ``root`` for a log
-            written there before TASK-47900. Defaults to
-            ``legacy_log_roots()`` without an explicit ``root``, else ``()``.
+        extra_roots: Roots to search after ``root``: the current writer's
+            own root, and a chat's folders holding logs written there before
+            TASK-47900 (ADR-414).
 
     Returns:
         The run's log directory when it exists and holds at least one
@@ -447,11 +450,9 @@ def resolve_existing_log_dir(
     resolved_root = Path(root).resolve() if root is not None else resolve_log_root()
     if resolved_root is None:
         return None
-    if legacy_roots is None:
-        legacy_roots = () if root is not None else legacy_log_roots()
     configured = _setting("run_log_dir_name", DEFAULT_DIR_NAME)
     dir_name = _coerce_dir_name(configured, DEFAULT_DIR_NAME)
-    for base in (resolved_root, *legacy_roots):
+    for base in (resolved_root, *extra_roots):
         for candidate_dir_name in (dir_name, f".{dir_name}"):
             run_dir = Path(base) / candidate_dir_name / safe_run_id
             try:
