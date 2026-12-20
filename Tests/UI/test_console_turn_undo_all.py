@@ -29,6 +29,8 @@ from tldw_chatbook.Workspaces.change_review_provider import (
 )
 from tldw_chatbook.Widgets.Console.console_turn_file_card import ConsoleTurnFileCard
 from tldw_chatbook.Workspaces.change_revert import (
+    KEPT_LINK,
+    KEPT_SKIPPED,
     RevertOutcome,
     RevertPreflight,
 )
@@ -823,10 +825,19 @@ def test_prepare_skips_files_an_earlier_undo_settled(tmp_path):
     ("outcomes", "before", "expected"),
     [
         pytest.param(
-            [RevertOutcome(path=".env", ok=False, error="kept", kept_reason="r")],
+            [RevertOutcome(".env", ok=False, error="kept", kept_reason=KEPT_SKIPPED)],
             (0, 0),
             {"success": True, "kept": 1, "reverted": 0},
             id="all-kept",
+        ),
+        pytest.param(
+            [
+                RevertOutcome("sub/x", ok=False, error="kept", kept_reason=KEPT_LINK),
+                RevertOutcome("b.txt", ok=True),
+            ],
+            (0, 1),
+            {"success": False, "kept": 1, "reverted": 1},
+            id="kept-for-now-stays-retryable",
         ),
         pytest.param(
             [RevertOutcome(path="b.txt", ok=True)],

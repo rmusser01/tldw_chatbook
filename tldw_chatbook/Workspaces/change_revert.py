@@ -67,14 +67,14 @@ KEPT_LINK = (
 #: prefix. Paths never hold NUL, so a reader that predates it matches none.
 KEPT_PREFIX = "\0kept\0"
 
-#: Moves whenever an Undo records reverted or kept paths, so a turn card can
-#: tell when its rows are worth reading again.
-_settled_revision = 0
+#: Per run id, moves whenever an Undo records reverted or kept paths on one
+#: of the run's rows, so only that run's turn card reads its rows again.
+_settled_runs: dict[str, int] = {}
 
 
-def settled_revision() -> int:
-    """The current :data:`_settled_revision`."""
-    return _settled_revision
+def settled_revision(run_id: str) -> int:
+    """How many Undos have recorded paths on ``run_id``'s rows."""
+    return _settled_runs.get(str(run_id), 0)
 
 
 def settled_paths(record: object) -> tuple[frozenset[str], frozenset[str]]:
@@ -123,6 +123,15 @@ class RevertOutcome:
     error: str = ""
     settled: bool = True
     kept_reason: str = ""
+
+    @property
+    def kept_for_good(self) -> bool:
+        """Kept for a fact about the turn's start, so the row records it.
+
+        Any other reason (an unreadable record, a link, a spelling) is disk
+        state that can change, so the next Undo tries the file again.
+        """
+        return self.kept_reason == KEPT_SKIPPED
 
 
 @dataclass(frozen=True)
@@ -246,7 +255,6 @@ def revert_paths(
         RevertRefusedError: A run is active, or the original native call does not
             authorize this exact unconsumed selection.
     """
-    global _settled_revision
     from .change_revert_ownership import native_undo_call
 
     native = native_undo_call()
@@ -305,9 +313,9 @@ def revert_paths(
                 )
             )
 
-    # Kept files are settled too: a reloaded card and a later Undo All must
-    # not start over on them (TASK-47905).
-    recorded = [*reverted, *(KEPT_PREFIX + o.path for o in outcomes if o.kept_reason)]
+    # Files kept for good are settled too: a reloaded card and a later Undo
+    # All must not start over on them (TASK-47905).
+    recorded = [*reverted, *(KEPT_PREFIX + o.path for o in outcomes if o.kept_for_good)]
     if recorded or native is not None and attempted:
         snapshot_proven = False
         try:
@@ -321,7 +329,8 @@ def revert_paths(
         try:
             if recorded:
                 db.update_change_snapshot_reverted(int(row["id"]), recorded)
-                _settled_revision += 1
+                run_id = str(row.get("run_id"))
+                _settled_runs[run_id] = settled_revision(run_id) + 1
         except Exception:  # noqa: BLE001 -- bookkeeping must not undo the revert
             logger.opt(exception=True).warning(
                 "change_review: could not record reverted paths"

@@ -44,7 +44,7 @@ import time
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Collection, Sequence
 
 from loguru import logger
 
@@ -1245,12 +1245,15 @@ class ShadowRepo:
             return None
         return frozenset(os.fsdecode(token) for token in body.split(b"\0") if token)
 
-    def prune_skip_records(self, older_than: float) -> None:
-        """Drop pointers unused since ``older_than``, then orphaned records.
+    def prune_skip_records(self, older_than: float, keep: Collection[str] = ()) -> None:
+        """Drop pointers no row names and unused since ``older_than``, then
+        orphaned records.
 
         Args:
-            older_than: POSIX timestamp; older pointers go, and a record goes
-                once no remaining pointer names it.
+            older_than: POSIX timestamp. A pointer written or reused since
+                stays even if no row names it yet (a turn in progress).
+            keep: Shas surviving rows name; their pointers always stay. A
+                record goes once no remaining pointer names it.
         """
         folder = self.git_dir / "tldw-baseline-skips"
         if not folder.is_dir():
@@ -1260,12 +1263,14 @@ class ShadowRepo:
             try:
                 if not pointer.is_file():
                     continue
-                if pointer.stat().st_mtime < older_than:
+                if pointer.name not in keep and pointer.stat().st_mtime < older_than:
                     pointer.unlink()
                 else:
                     live.add(pointer.read_text("ascii"))
-            except (OSError, ValueError):
-                continue
+            except ValueError:
+                continue  # not ASCII, so not a digest: names no record
+            except OSError:
+                return  # an unread pointer may name any record; next pass
         records = folder / "by-hash"
         for record in records.iterdir() if records.is_dir() else ():
             if record.name not in live:

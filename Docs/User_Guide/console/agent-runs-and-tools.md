@@ -1338,10 +1338,13 @@ every file is done.
 Undo removes a file the turn added only when it can prove the file didn't
 exist before the turn. When it can't, it keeps the file as the agent left it.
 The notice is a warning that lists the kept files, with one sentence per
-reason. The button reads **Undone, N kept** when everything else was undone,
-or **Kept N** when Undo kept every file, and it still reads that after you
-reopen the conversation. Delete a kept file yourself if the agent created
-it. Undo keeps a file when:
+reason. A file kept for the first reason below is kept for good: the button
+reads **Undone, N kept** when everything else was undone, or **Kept N** when
+Undo kept every file, and it still reads that after you reopen the
+conversation. Delete such a file yourself if the agent created it. The other
+reasons can change, so the button returns to **Undo All**, and the next try
+checks those files again, for example once you put a linked folder back.
+Undo keeps a file when:
 
 - The file was there at the start of the turn but Change review didn't save a
   copy: Git ignored it (your `.gitignore` or your global Git excludes list it,

@@ -1021,9 +1021,89 @@ def test_undo_records_the_files_it_kept_on_the_row(tmp_path):
     )
     assert changed == {".env": "A", "a.txt": "M"}, changed
 
-    before = settled_revision()
+    before = settled_revision(row["run_id"])
     revert_paths(service, db, row, sorted(changed), run_active=lambda: False)
 
     (fresh,) = db.change_snapshots_for_run(row["run_id"])
     assert settled_paths(fresh["reverted"]) == ({"a.txt"}, {".env"})
-    assert settled_revision() == before + 1
+    assert settled_revision(row["run_id"]) == before + 1
+    assert settled_revision("another-run") == 0
+
+
+def _retry_after(tmp_path, during, rel, upset, mend):
+    """Undo ``rel`` while ``upset`` holds, then again after ``mend``.
+
+    Returns:
+        The first outcome, the row's settled paths in between, and the
+        second outcome.
+    """
+    from tldw_chatbook.Workspaces.change_revert import settled_paths
+
+    service, db, root, row, changed = _tracked_turn(tmp_path, lambda root: None, during)
+    assert changed == {rel: "A"}, changed
+    upset(root, service.repo_for_root(root))
+    (first,) = revert_paths(service, db, row, [rel], run_active=lambda: False)
+    assert (root / rel).exists()
+    (fresh,) = db.change_snapshots_for_run(row["run_id"])
+    mend(root)
+    (second,) = revert_paths(service, db, fresh, [rel], run_active=lambda: False)
+    assert not (root / rel).exists(), second
+    return first, settled_paths(fresh["reverted"]), second
+
+
+def test_undo_tries_again_once_an_unreadable_skip_record_reads(tmp_path, monkeypatch):
+    """KEPT_NO_RECORD can come from a passing read error, not a fact about
+    the turn's start: the row must not settle the file, so the next Undo,
+    once the record reads, deletes the file the turn created."""
+    from pathlib import Path
+
+    from tldw_chatbook.Workspaces.change_revert import KEPT_NO_RECORD
+
+    def during(root):
+        (root / "new.txt").write_text("created\n")
+
+    real = Path.read_text
+    pointers = []
+
+    def busy(self, *args, **kwargs):
+        if self in pointers:
+            raise PermissionError(13, "busy", str(self))
+        return real(self, *args, **kwargs)
+
+    def upset(root, repo):
+        pointers.extend((repo.git_dir / "tldw-baseline-skips").iterdir())
+        monkeypatch.setattr(Path, "read_text", busy)
+
+    first, settled, second = _retry_after(
+        tmp_path, during, "new.txt", upset, lambda root: monkeypatch.undo()
+    )
+
+    assert first.kept_reason == KEPT_NO_RECORD, first
+    assert settled == (set(), set())
+    assert second.ok, second
+
+
+def test_undo_tries_again_once_a_linked_folder_is_put_back(tmp_path):
+    """A folder that became a link is disk state the user can put back, so
+    Undo keeps the file this time only and the next Undo removes it."""
+    from tldw_chatbook.Workspaces.change_revert import KEPT_LINK
+
+    def during(root):
+        (root / "sub").mkdir()
+        (root / "sub" / "new.txt").write_text("created\n")
+
+    moved = tmp_path / "moved"
+
+    def upset(root, _repo):
+        (root / "sub").rename(moved)
+        os.symlink(moved, root / "sub")
+
+    def mend(root):
+        os.unlink(root / "sub")
+        moved.rename(root / "sub")
+
+    first, settled, second = _retry_after(tmp_path, during, "sub/new.txt", upset, mend)
+
+    assert first.kept_reason == KEPT_LINK, first
+    assert settled == (set(), set())
+    assert second.ok, second

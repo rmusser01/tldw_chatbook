@@ -353,9 +353,7 @@ async def test_reverts_made_on_another_screen_update_the_card_on_return(
         undo = card.query_one(".console-turn-file-undo-all-btn", Button)
         await app.push_screen(Screen())
         provider._row["reverted"] = json.dumps(["a.py", "b.md"])
-        monkeypatch.setattr(
-            change_revert, "_settled_revision", change_revert._settled_revision + 1
-        )
+        monkeypatch.setitem(change_revert._settled_runs, "run-1", 1)
         await app.pop_screen()
         for _ in range(60):
             if str(undo.label) == "Undone":
@@ -364,6 +362,36 @@ async def test_reverts_made_on_another_screen_update_the_card_on_return(
 
         assert str(undo.label) == "Undone"
         assert undo.disabled is True
+
+
+@pytest.mark.asyncio
+async def test_a_revert_in_another_run_does_not_re_read_this_card(monkeypatch):
+    """A revert names its run: back on the Console, only that run's card
+    reads its rows again, not every unfinished card in the transcript."""
+    from textual.screen import Screen
+
+    from tldw_chatbook.Workspaces import change_revert
+
+    class _CountingProvider(_FakeProvider):
+        reads = 0
+
+        def turns(self):
+            self.reads += 1
+            return super().turns()
+
+    provider = _CountingProvider()
+    app = _UndoCaptureHost(provider)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _undo_ready_card(pilot)
+        loaded = provider.reads
+        for run_id, expected in (("run-2", loaded), ("run-1", loaded + 1)):
+            monkeypatch.setitem(change_revert._settled_runs, run_id, 1)
+            await app.push_screen(Screen())
+            await app.pop_screen()
+            for _ in range(15):
+                await pilot.pause(0.02)
+
+            assert provider.reads == expected, run_id
 
 
 @pytest.mark.asyncio

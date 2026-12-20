@@ -8,7 +8,7 @@ labels:
 - change-review
 - data-loss
 priority: high
-updated_date: 2026-12-20 22:33
+updated_date: 2026-12-20 23:46
 ---
 
 ## Description
@@ -59,6 +59,16 @@ Round 4 (re-review of 2897b9ed6b):
 - Kept is persisted and settled. revert_paths records kept paths in the row's `reverted` list as KEPT_PREFIX ("\0kept\0") + path: paths never hold NUL, so readers that predate it match nothing, and native observe_reverted compares the same merged list. A new column was not used: AgentRuns_DB.py is at its size budget, and a v32 schema would ripple through the recovery catalog and its legacy bridges. settled_paths() splits the record. The card derives its end state from the rows (reload included): "Undone", "Undone, N kept", or "Kept N" when nothing was reverted. prepare_console_turn_undo skips settled paths, so a retry neither restores them again nor lists them as edited since, and the plan carries their counts into the label.
 - Review-screen undos update the card. revert_paths bumps settled_revision() after recording; each card subscribes to App.screen_change_signal and, back on its own screen with Undo All still open and the revision moved, re-reads its turn's rows off-thread. No read happens unless some revert ran.
 - chat_screen.py: the Undo All judgment moved to review_selection.console_turn_undo_report, so the screen is 18 lines shorter despite the new counts.
+
+Round 5 (re-review of 6cd3f65299; supersedes round 4's "kept is persisted" and revision bullets, and round 3's retention bullet):
+- Only KEPT_SKIPPED is recorded. It is a fact about the turn's start; the other reasons (no readable record, which a passing OSError also gives, a link, a spelling) are disk state that can change. RevertOutcome.kept_for_good decides it in one place: revert_paths records only those, and console_turn_undo_report ends the card only when every kept file is kept for good, counting only those in "Kept N"/"Undone, N kept". A file kept for another reason leaves Undo All open, as a reload shows, and the next try checks it again.
+- Retention keeps every record a surviving row names. Row retention spares old rows a workflow still refers to, but their pointers went at 31 days by mtime, so every un-create there was refused. prune_change_history now reads the root's rows' baseline_sha/end_sha under the container lock it already holds and passes them as keep; a pointer goes only when no row names it and it is older than the cutoff plus a day (a turn in progress has a pointer but no row yet). No race: snapshots write or touch their pointer under the same lock, and the row comes later. A pointer that won't read now stops the record sweep for that pass instead of costing whatever record it named. The read is a query in change_retention because AgentRuns_DB.py is at its size budget.
+- The card signal names the run. settled_revision(run_id) counts Undos per run; a card re-reads only when its own run's count moved.
+
+Round 5 evidence and checks (2026-12-20, load average 40 to 68 from other sessions):
+- New tests, each red on 6cd3f65299: a passing read error on the record, then a retry that deletes once it reads; a linked folder put back between two Undos; an exempt (workflow-window) row older than 31 days whose un-create still works after retention; a pointer that won't read keeps every record; the Console report leaves Undo All open for a file kept for a reason that can change; a card ignores another run's revert and re-reads for its own. Negative control: settled_revision ignoring the run id turns the card test red.
+- 25 change-tracking, revert and Undo files (round 4's 24 plus test_finite_db_retirement), -n 3: 698 passed, 36 failed, 1 skipped, all timing waits at load ~50. Serially, 23 pass; 9 of the other 13 fail on base 1337708e6d too, and the last 4 pass on a later serial run here (root_identity_read passed 3 of 3 alternating with base).
+- Both size ratchets: 246 passed. ruff --select F on tldw_chatbook and the touched tests: clean. ruff_gate: RATCHET OK. check_markup_interpolation: OK. preflight (PYTHON=.venv, scratch HOME): passed; no new diagnostics.
 
 Trade-offs: Undo keeps genuinely new files for turns recorded before this change, and refuses a twin that is a hard link to the path. Every snapshot runs up to four more git commands: ls-files for the record, check-ignore when it lists folders, and ls-files --cached in each of the two force-path passes.
 

@@ -394,16 +394,20 @@ def console_turn_undo_report(plan: Any, outcomes: list) -> ConsoleTurnUndoReport
 
     Returns:
         The notice text and severity, whether every file was reverted or
-        kept, and how many were each, counting earlier runs' settled files.
+        kept for good, and how many were each, counting earlier runs'
+        settled files. A file kept for a reason that can change stays
+        open, so the card offers Undo All again, as it does on reload.
     """
     from tldw_chatbook.Workspaces.change_revert import revert_notice
 
     unsettled = [outcome for outcome in outcomes if not outcome.settled]
     kept = [outcome for outcome in outcomes if outcome.kept_reason]
+    held = [outcome for outcome in kept if outcome.kept_for_good]
     failed = [o for o in outcomes if not o.ok and not o.kept_reason]
     success = (
         bool(outcomes)
         and not failed
+        and len(held) == len(kept)
         and not unsettled
         and len(outcomes) == plan.total_files
     )
@@ -426,7 +430,7 @@ def console_turn_undo_report(plan: Any, outcomes: list) -> ConsoleTurnUndoReport
         message=message,
         severity=severity,
         success=success,
-        kept=len(kept) + plan.kept_before,
+        kept=len(held) + plan.kept_before,
         reverted=sum(o.ok for o in outcomes) + plan.reverted_before,
     )
 

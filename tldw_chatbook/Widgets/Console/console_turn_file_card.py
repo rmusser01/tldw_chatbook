@@ -270,7 +270,7 @@ class ConsoleTurnFileCard(Vertical):
         #: turn created them, and files it reverted (TASK-47905).
         self._undo_kept = 0
         self._undo_reverted = 0
-        #: ``change_revert.settled_revision()`` when the rows were read.
+        #: ``change_revert.settled_revision(run_id)`` when the rows were read.
         self._settled_seen = -1
 
     @property
@@ -385,7 +385,7 @@ class ConsoleTurnFileCard(Vertical):
             and screen is self.screen
             and self._undo_available
             and not (self._undo_complete or self._undo_in_flight)
-            and settled_revision() != self._settled_seen
+            and settled_revision(self._run_id) != self._settled_seen
         ):
             self.run_worker(
                 self._reload_settled_rows(),
@@ -399,7 +399,7 @@ class ConsoleTurnFileCard(Vertical):
 
         try:
             provider = self._provider_factory()
-            seen = settled_revision()
+            seen = settled_revision(self._run_id)
             turn = await asyncio.to_thread(self._turn_of, provider)
         except Exception:
             logger.opt(exception=True).warning("Turn file card row re-read failed.")
@@ -480,7 +480,7 @@ class ConsoleTurnFileCard(Vertical):
                 notes = provider.notes_for_run(self._run_id) if notes_capable else []
                 return entries, mapping, notes, notes_capable
 
-            self._settled_seen = settled_revision()
+            self._settled_seen = settled_revision(self._run_id)
             entries, mapping, notes, notes_capable = await asyncio.to_thread(_read)
             if not self.is_mounted or not entries:
                 return
