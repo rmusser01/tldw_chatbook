@@ -1331,13 +1331,24 @@ relabels the button **Undone** and keeps the rows and **Review**. If some
 files could not be reverted, a notice counts them and names the first five,
 and the button returns to **Undo All** so you can try again.
 
-Undo never deletes a file Git ignores. Change review saves no copy of an
-ignored file (one your `.gitignore` lists, such as `.env`, or one under
-folders it always skips, such as `node_modules/`), so when the agent writes
-one, Undo can't tell whether the file existed before the turn. It keeps the
-file as the agent left it and names it in the notice as kept. Delete it
-yourself if the agent created it. This applies to the Review screen's
-revert too.
+Undo removes a file the turn added only when it can prove the file didn't
+exist before the turn. When it can't, it keeps the file as the agent left it
+and names it in the notice as kept, with the reason. Delete the file yourself
+if the agent created it. That happens when:
+
+- Git ignores the file: your `.gitignore` lists it (such as `.env`), or it is
+  in a folder Change review always skips (such as `node_modules/`).
+- Change review skipped the file at the start of the turn because it was over
+  the size limit (10 MB), or because it was inside another Git repository.
+- The turn changed a `.gitignore`. **Undo All** restores an edited
+  `.gitignore` first, so the rest of the turn can still be undone. If you undo
+  files one at a time while the edit is still in place, Undo keeps every file
+  the turn added. If the turn created the `.gitignore`, Undo keeps it too, and
+  every other file the turn added.
+- An older version of Chatbook recorded the turn. Those versions didn't note
+  which files they skipped.
+
+This applies to the Review screen's revert too.
 
 Undo All refuses while a run is active in any of the turn's folders, when
 change tracking failed for any of them, and when files change while the

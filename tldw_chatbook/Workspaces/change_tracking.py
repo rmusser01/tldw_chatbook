@@ -1026,7 +1026,7 @@ class ShadowRepo:
                 if had_tip:
                     staged = self._run("diff", "--cached", "--quiet", check=False)
                     if staged.returncode == 0:
-                        return self.tip()  # type: ignore[return-value]
+                        return self._record_skips(self.tip())  # type: ignore[arg-type]
                     if staged.returncode not in (0, 1):
                         raise ChangeTrackingError(
                             "git diff --cached failed while checking cleanliness"
@@ -1038,7 +1038,98 @@ class ShadowRepo:
                 new_tip = self.tip()
                 if not new_tip:
                     raise ChangeTrackingError("snapshot commit produced no tip")
-                return new_tip
+                return self._record_skips(new_tip)
+
+    def _skips_path(self, sha: str) -> Path | None:
+        """Where ``sha``'s skip record lives; ``None`` for a non-sha value."""
+        if not sha or not set(sha) <= set("0123456789abcdef"):
+            return None
+        return self.git_dir / "tldw-baseline-skips" / sha
+
+    def _record_skips(self, sha: str) -> str:
+        """Union this snapshot's skipped existing paths into ``sha``'s record.
+
+        TASK-47905: a file a snapshot leaves out (over the size cap, or
+        inside a nested repo) reads as Added once a turn makes it trackable,
+        and Undo would delete it. One sha can be the baseline of several
+        windows, so the record is the union over every snapshot that
+        produced it: that only ever makes Undo refuse more. Paths only;
+        nested repos as their directory with a trailing ``/``.
+
+        Args:
+            sha: The snapshot tip this call produced.
+
+        Returns:
+            ``sha``, unchanged.
+        """
+        record = self._skips_path(sha)
+        if record is None:
+            return sha
+        known = set(self.skipped_at(sha) or ())
+        skipped = {
+            *self.last_oversize_excluded,
+            *(f"{rel}/" for rel in self.last_nested_repos),
+        }
+        if record.exists() and skipped <= known:
+            return sha
+        record.parent.mkdir(parents=True, exist_ok=True)
+        staging = record.with_name(f"{record.name}.tmp")
+        staging.write_bytes(
+            b"".join(os.fsencode(rel) + b"\0" for rel in sorted(known | skipped))
+        )
+        staging.replace(record)
+        return sha
+
+    def skipped_at(self, sha: str) -> tuple[str, ...] | None:
+        """Existing paths the snapshots that produced ``sha`` left out.
+
+        Args:
+            sha: A snapshot sha.
+
+        Returns:
+            Root-relative paths (nested repos end in ``/``), or ``None``
+            when no snapshot recorded any (taken before TASK-47905, or the
+            record was lost) -- callers must then assume anything was.
+        """
+        record = self._skips_path(sha)
+        if record is None:
+            return None
+        try:
+            raw = record.read_bytes()
+        except OSError:
+            return None
+        return tuple(os.fsdecode(token) for token in raw.split(b"\0") if token)
+
+    def ignore_rules_changed(self, baseline: str) -> bool:
+        """Whether the root's ``.gitignore`` files differ from ``baseline``'s.
+
+        Compares the rule files in the baseline's tree with the ones on disk
+        now: one added, removed or edited since means today's ignore answers
+        are not the ones the baseline was taken under (TASK-47905).
+
+        Args:
+            baseline: The baseline snapshot sha.
+
+        Returns:
+            True when any rule file differs.
+        """
+
+        def rule_files(names: list[str]) -> set[str]:
+            return {name for name in names if Path(name).name == ".gitignore"}
+
+        at_baseline = rule_files(
+            self._z_tokens("ls-tree", "-r", "-z", "--name-only", baseline)
+        )
+        listed = self._z_tokens(
+            "ls-files", "-z", "--cached", "--others", "--exclude-standard"
+        )
+        now = {name for name in rule_files(listed) if (self.root / name).is_file()}
+        if at_baseline != now:
+            return True
+        return any(
+            self.file_bytes(baseline, name) != (self.root / name).read_bytes()
+            for name in now
+        )
 
     # -- reading changes ---------------------------------------------------
 

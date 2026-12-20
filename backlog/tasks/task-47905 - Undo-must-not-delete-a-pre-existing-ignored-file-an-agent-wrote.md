@@ -8,7 +8,7 @@ labels:
 - change-review
 - data-loss
 priority: high
-updated_date: 2026-12-20 18:22
+updated_date: 2026-12-20 18:56
 ---
 
 ## Description
@@ -37,25 +37,31 @@ Found in the 2026-12-19 independent review of the folder-mode design (Docs/super
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-The bug reproduced, and Undo now refuses to delete the file instead.
+The bug reproduced. Undo now never deletes a file it can't prove the turn created: it keeps the file and gives a plain reason.
 
 Reproduction (red on base 833ac8d952): a real temp root whose .gitignore lists .env, with user content in .env. A tracked turn rewrites the file. Its touched paths come from ChangeTurnTracker.tool_touched_paths over a write_file step, the same way production derives them. The test then runs the real Console Undo All: prepare/apply_console_turn_undo over AgentRunsChangeReviewProvider. The diff called .env "A", and Undo All deleted it: `AssertionError: Undo All deleted the user's .env`.
 
-Fix: change_revert._guarded_uncreate is the only delete in Change review. Every Undo route reaches it through revert_paths: the Console card's Undo All, the Review screen's u/U, and native confirmed Undo. A path absent from B is now deleted only when B would have captured it. The new ShadowRepo.is_ignored runs `git check-ignore --no-index` in the shadow repo, which applies the same .gitignore, info/exclude and global-excludes rules as a snapshot's `add -A`. --no-index makes a force-added path still count as ignored. Any answer other than a clean "not ignored", git errors included, refuses that path as a per-path outcome with a plain reason and leaves the file in place. The path goes to git as ./<path> because check-ignore reads a leading ':' as pathspec magic: probed, a bare ':env' answered "not ignored".
+Root cause: a file absent from the turn's baseline (B) is not proof that the turn created it, because B only holds what its snapshot captured. change_revert._guarded_uncreate is the only delete in Change review, and every Undo route reaches it through revert_paths: the Console card's Undo All, the Review screen's u/U, and native confirmed Undo. It now deletes a B-absent path only when none of these refusals (_uncreate_refusal) applies:
+1. Ignored now. ShadowRepo.is_ignored runs `git check-ignore --no-index ./<path>` in the shadow repo, with the same .gitignore, info/exclude and global-excludes rules as `add -A`. --no-index makes a force-added path still count as ignored. The ./ prefix stops a leading ':' from being read as pathspec magic: probed, a bare ':env' answered "not ignored".
+2. Skipped by B. Every snapshot now unions the existing paths it left out (over the size cap, and nested repos as a "dir/" prefix) into git_dir/tldw-baseline-skips/<sha>, written atomically under the repo lock. A path found there is refused. If a baseline has no record (taken before this change, or the record was lost), every un-create is refused. Because one sha can be the baseline of several windows, the record is a union and can only cause more refusals. It is keyed by the B sha, not stored on the DB row: every window's baseline is a snapshot sha, while rows are written by four different callers, so the DB route would have needed a schema change and plumbing through each of them.
+3. Ignore rules changed. ShadowRepo.ignore_rules_changed compares the .gitignore files in B's tree (ls-tree) with those on disk (ls-files --cached --others --exclude-standard, then a byte comparison). If any were added, removed or edited, every un-create is refused with "kept: this turn changed the folder's ignore rules, so Chatbook can't tell whether this file existed before". revert_paths reverts .gitignore paths first (outcomes keep request order) and memoizes the comparison until a rule file is reverted. So Undo All of an edited .gitignore restores it, and the rest of the turn still undoes. The user's own .git/info/exclude is not checked: the shadow repo reads its own info/exclude, so the user's never affected what B captured.
 
-Why refuse instead of capturing the pre-turn content: rewriting a turn's B after the fact would break the shared-sha boundary between a survivor window and its successor (end_turn and _defer_to_successor compare baselines by sha). The folder-mode design (§4.2) also already treats writes to ignored files as "can't be undone".
-
-Trade-offs: Undo no longer deletes an ignored file the agent genuinely created, such as a new .env or files under dist/ or node_modules/. The notice says the file was kept and why. Un-create of non-ignored files is unchanged. Two holes remain, noted in a ponytail comment in _guarded_uncreate. Ignore state is read at revert time, so these cases still show as Added and can be deleted: a turn that un-ignores a pre-existing file in .gitignore and then writes it, and a turn that shrinks a pre-existing file over the 10 MB cap to under it. Closing them needs B-time exclusions recorded with the snapshot.
+Trade-offs: Undo keeps several kinds of genuinely new file that it used to delete: ignored files (a new .env, files under dist/ or node_modules/); every file added in a turn that created a .gitignore; and files added by turns recorded before this change. Each notice says why, and the safe direction was the coordinator's call. Un-create of non-ignored files in a turn that left the rules alone is unchanged.
 
 AC#3 does not apply, because the bug reproduced.
 
-Evidence. The regression test is parametrized over three cases: a .gitignore'd .env, a forced-exclude path (node_modules/pkg/index.js) and a name with a leading ':'. Each case asserts three things: the file survives with the user's content, the path is refused with "ignored" in the reason, and a new tracked file from the same turn is still un-created. Negative controls: with base change_revert.py, all 3 cases fail ("Undo All deleted the user's ..."). With the ./ prefix removed, the ':env' case fails.
+Evidence. Regression tests in Tests/Workspaces/test_change_revert.py, all red on the previous head e083db45c9:
+- a .gitignore'd .env, a forced-exclude path and a ':env' file, each written during Undo All;
+- a root .gitignore rule removed and then the file written; the same with a nested .gitignore;
+- a sparse file of 10 MB + 1 byte shrunk under the cap;
+- a nested repo whose .git the turn removed;
+- a missing skip record.
+Positive controls: Undo All of an edited .gitignore still removes a new .editorconfig, which sorts before .gitignore. A new tracked file in a turn that left the rules alone is still removed. Negative controls: disabling the rules check reds both rule tests; disabling the skip check reds the size, nested-repo and missing-record tests; removing the rule-files-first ordering reds the Undo All test; removing ./ reds the ':env' case.
 
-Checks (2026-12-20, branch fix/task-47905-undo-ignored on 833ac8d952):
-- The 74 non-Architecture test files that import the touched modules (-n 3): 249 failed, dominated by "Native workflow stores are unavailable" and "RecoveryRequired" from mounted Console tests under a 2-hour loaded run. I reran exactly those 249 node IDs with base sources swapped in (29 fail) and on the branch (26 fail). No test fails on the branch only; the branch's 26 are a subset of base's 29.
-- Architecture tests, run serially (3 importer files plus both size ratchets): 3 reds, all in files this change doesn't touch: layer_direction (LLM_Management imports), and the size ratchet for Model_Artifacts/service.py and for llm_screen.py.
-- ruff --select F: clean. ruff_gate: RATCHET OK. check_markup_interpolation: OK.
-- preflight: only "Canvas Mermaid generated assets" fails ("use the pinned Python build version"), a toolchain check over files this change doesn't touch.
+Checks (2026-12-20, rebased onto 1337708e6d):
+- Change-tracking, revert and Undo files (12 files, -n 3): 401 passed, 6 failed. Rerun serially, 5 of the 6 pass on both base and branch; they were native await_baseline timeouts under load. test_workspace_shadow_roundtrip fails on base too.
+- Both size ratchets: 246 passed.
+- ruff --select F: clean. ruff_gate: RATCHET OK. check_markup_interpolation: OK. preflight (PYTHON=.venv): all derived-artifact checks passed.
 
 Files: tldw_chatbook/Workspaces/change_revert.py, tldw_chatbook/Workspaces/change_tracking.py, Tests/Workspaces/test_change_revert.py, Docs/User_Guide/console/agent-runs-and-tools.md.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->

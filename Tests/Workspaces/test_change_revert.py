@@ -313,3 +313,183 @@ def test_undo_all_keeps_a_pre_existing_ignored_file_an_agent_wrote(
     assert by_path["new.txt"].ok and not (root / "new.txt").exists(), (
         "a genuinely new tracked file must still be un-created"
     )
+
+
+def _tracked_turn(tmp_path, before, during, touched=()):
+    """Run one real tracked turn and record its row; return the pieces."""
+    root = tmp_path / "root"
+    root.mkdir()
+    before(root)
+    service = ShadowRepoService(data_dir=tmp_path / "appdata")
+    tracker = ChangeTurnTracker(service=service)
+    db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
+    run = db.create_run(conversation_id="c", agent_kind="primary")
+    handle = tracker.begin_turn([root])
+    handle.await_baseline()
+    during(root)
+    steps = [
+        {"tool_name": "write_file", "args": {"file_path": str(root / rel)}}
+        for rel in touched
+    ]
+    (rec,) = tracker.end_turn(
+        handle, touched_paths=ChangeTurnTracker.tool_touched_paths(steps)
+    )
+    db.record_change_snapshot(
+        run_id=run,
+        root=rec.root,
+        baseline_sha=rec.baseline_sha,
+        end_sha=rec.end_sha,
+        files_changed=rec.files_changed,
+        adds=rec.adds,
+        dels=rec.dels,
+    )
+    row = db.change_snapshots_for_run(run)[0]
+    changed = {
+        c.path: c.status
+        for c in service.repo_for_root(root).changed_files(
+            row["baseline_sha"], row["end_sha"]
+        )
+    }
+    return service, db, root, row, changed
+
+
+_USER_TEXT = "API_KEY=users-own-secret\n"
+
+
+@pytest.mark.parametrize(
+    ("rules_file", "target"),
+    [(".gitignore", ".env"), ("sub/.gitignore", "sub/secret.txt")],
+)
+def test_undo_keeps_a_file_whose_ignore_rule_the_turn_removed(
+    tmp_path, rules_file, target
+):
+    """TASK-47905: the turn deletes the ignore rule that hid a pre-existing
+    file, then writes the file. B never had it, and at Undo it reads as not
+    ignored -- but the rules it is judged by are not B's. While the turn's
+    ignore rules still differ from B, no un-create may run.
+    """
+    name = target.rsplit("/", 1)[-1]
+
+    def before(root):
+        (root / target).parent.mkdir(parents=True, exist_ok=True)
+        (root / rules_file).write_text(f"{name}\n")
+        (root / target).write_text(_USER_TEXT)
+
+    def during(root):
+        (root / rules_file).write_text("# rule removed by the agent\n")
+        (root / target).write_text(_USER_TEXT + "AGENT_ADDED=1\n")
+
+    service, db, root, row, changed = _tracked_turn(
+        tmp_path, before, during, touched=(target,)
+    )
+    assert changed == {rules_file: "M", target: "A"}, changed
+
+    (outcome,) = revert_paths(service, db, row, [target], run_active=lambda: False)
+
+    assert (root / target).read_text().startswith(_USER_TEXT), (
+        f"Undo deleted the user's {target} after the turn un-ignored it"
+    )
+    assert not outcome.ok and "ignore rules" in outcome.error, outcome
+
+
+def test_undo_all_restores_edited_ignore_rules_before_any_uncreate(tmp_path):
+    """Undo All reverts the turn's .gitignore edit first, so the rules are
+    B's again and a genuinely new file the same turn made is still removed,
+    while the un-ignored pre-existing file is kept. The new file sorts
+    BEFORE .gitignore, so this fails unless rule files are reverted first."""
+
+    def before(root):
+        (root / ".gitignore").write_text(".env\n")
+        (root / ".env").write_text(_USER_TEXT)
+
+    def during(root):
+        (root / ".gitignore").write_text("# rule removed by the agent\n")
+        (root / ".env").write_text(_USER_TEXT + "AGENT_ADDED=1\n")
+        (root / ".editorconfig").write_text("root = true\n")
+
+    service, db, root, row, changed = _tracked_turn(
+        tmp_path, before, during, touched=(".env",)
+    )
+
+    outcomes = revert_paths(service, db, row, sorted(changed), run_active=lambda: False)
+
+    by_path = {o.path: o for o in outcomes}
+    assert [o.path for o in outcomes] == sorted(changed), "outcome order changed"
+    assert (root / ".gitignore").read_text() == ".env\n"
+    assert (root / ".env").read_text().startswith(_USER_TEXT)
+    assert not by_path[".env"].ok
+    assert by_path[".editorconfig"].ok, by_path[".editorconfig"]
+    assert not (root / ".editorconfig").exists()
+
+
+def test_undo_keeps_a_pre_existing_oversize_file_the_turn_shrank(tmp_path):
+    """A file over the size cap is left out of B. Shrunk under the cap by
+    the turn, it is captured at E and reads as Added; Undo must keep it."""
+    from tldw_chatbook.Workspaces.change_bounds import DEFAULT_MAX_FILE_BYTES
+
+    def before(root):
+        with open(root / "big.bin", "wb") as fh:
+            fh.truncate(DEFAULT_MAX_FILE_BYTES + 1)
+        (root / "keep.txt").write_text("tracked\n")
+
+    def during(root):
+        (root / "big.bin").write_bytes(b"agent shrank this\n")
+        (root / "new.txt").write_text("created\n")
+
+    service, db, root, row, changed = _tracked_turn(
+        tmp_path, before, during, touched=("big.bin",)
+    )
+    assert changed == {"big.bin": "A", "new.txt": "A"}, changed
+
+    outcomes = revert_paths(service, db, row, sorted(changed), run_active=lambda: False)
+
+    by_path = {o.path: o for o in outcomes}
+    assert (root / "big.bin").is_file(), "Undo deleted the pre-existing big file"
+    assert not by_path["big.bin"].ok and "skipped" in by_path["big.bin"].error
+    assert by_path["new.txt"].ok and not (root / "new.txt").exists(), (
+        "a genuinely new tracked file, ignore rules untouched, must still go"
+    )
+
+
+def test_undo_keeps_files_of_a_nested_repo_the_turn_dissolved(tmp_path):
+    """B leaves a nested repo's files out. A turn that removes its .git makes
+    them read as Added; Undo must keep them."""
+    import subprocess
+
+    def before(root):
+        (root / "child").mkdir()
+        (root / "child" / "notes.txt").write_text(_USER_TEXT)
+        subprocess.run(
+            ["git", "init", "-q", str(root / "child")],
+            check=True,
+            env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"},
+        )
+
+    def during(root):
+        import shutil
+
+        shutil.rmtree(root / "child" / ".git")
+
+    service, db, root, row, changed = _tracked_turn(tmp_path, before, during)
+    assert changed == {"child/notes.txt": "A"}, changed
+
+    (outcome,) = revert_paths(
+        service, db, row, ["child/notes.txt"], run_active=lambda: False
+    )
+
+    assert (root / "child" / "notes.txt").read_text() == _USER_TEXT
+    assert not outcome.ok and "skipped" in outcome.error, outcome
+
+
+def test_undo_refuses_an_uncreate_when_the_baseline_has_no_skip_record(turn):
+    """No record of what B skipped means nothing proves the file is new."""
+    import shutil
+
+    service, db, root, row = turn
+    repo = service.repo_for_root(root)
+    shutil.rmtree(repo.git_dir / "tldw-baseline-skips", ignore_errors=True)
+
+    (outcome,) = revert_paths(service, db, row, ["new.txt"], run_active=lambda: False)
+
+    assert (root / "new.txt").exists()
+    assert not outcome.ok and "no record" in outcome.error, outcome

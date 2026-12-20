@@ -12,8 +12,9 @@ spec demands:
   turn) changed them, and the confirm dialog must list them BY NAME before
   anything is overwritten.
 * **Un-create is a guarded delete** — ``checkout B -- path`` errors on a
-  path absent from B; a created file is removed explicitly, and only when it
-  is genuinely absent at B.
+  path absent from B; a created file is removed explicitly, and only when B
+  would have captured it had it existed (not ignored, not skipped, ignore
+  rules unchanged). Otherwise it is kept, with the reason (TASK-47905).
 * **Per-path outcomes** — one failing path reports itself and the rest
   complete; a partial failure is never silent.
 * **History stays true** — every revert takes a fresh snapshot and updates
@@ -190,22 +191,26 @@ def revert_paths(
     end = str(row["end_sha"])
     changed = {c.path: c for c in repo.changed_files(baseline, end)}
 
-    outcomes: list[RevertOutcome] = []
+    by_index: dict[int, RevertOutcome] = {}
     reverted: list[str] = []
     attempted = False
-    for path in paths:
+    # TASK-47905: ignore-rule files go first, so the un-create guard judges
+    # the remaining paths by the rules as Undo leaves them; outcomes still
+    # come back in request order.
+    rules_memo: dict[str, bool] = {}
+    order = sorted(range(len(paths)), key=lambda i: not _is_rule_file(paths[i]))
+    for index in order:
+        path = paths[index]
         unsafe = _unsafe_reason(path)
         if unsafe is not None:
-            outcomes.append(RevertOutcome(path=path, ok=False, error=unsafe))
+            by_index[index] = RevertOutcome(path=path, ok=False, error=unsafe)
             continue
         change = changed.get(path)
         if change is None:
-            outcomes.append(
-                RevertOutcome(
-                    path=path,
-                    ok=False,
-                    error="not part of this turn's changes",
-                )
+            by_index[index] = RevertOutcome(
+                path=path,
+                ok=False,
+                error="not part of this turn's changes",
             )
             continue
         try:
@@ -213,19 +218,22 @@ def revert_paths(
             if native is not None:
                 native.required_proven = False
             if change.status == "A":
-                _guarded_uncreate(repo, root, baseline, path)
+                _guarded_uncreate(repo, root, baseline, path, rules_memo)
             elif change.status == "R" and change.old_path:
                 repo.restore_paths(baseline, [change.old_path])
-                _guarded_uncreate(repo, root, baseline, path)
+                _guarded_uncreate(repo, root, baseline, path, rules_memo)
             else:
                 # M, D, and the verbatim rare letters all restore from B.
                 repo.restore_paths(baseline, [path])
-            outcomes.append(RevertOutcome(path=path, ok=True))
+            by_index[index] = RevertOutcome(path=path, ok=True)
             reverted.append(path)
         except Exception as exc:  # Native partial effects require snapshot.
             if native is None and not isinstance(exc, (ChangeTrackingError, OSError)):
                 raise
-            outcomes.append(RevertOutcome(path=path, ok=False, error=str(exc)[:300]))
+            by_index[index] = RevertOutcome(path=path, ok=False, error=str(exc)[:300])
+        if _is_rule_file(path):
+            rules_memo.clear()
+    outcomes = [by_index[index] for index in range(len(paths))]
 
     if reverted or native is not None and attempted:
         snapshot_proven = False
@@ -255,12 +263,68 @@ def revert_paths(
     return outcomes
 
 
-def _guarded_uncreate(repo, root: Path, baseline: str, path: str) -> None:
+def _is_rule_file(path: str) -> bool:
+    """Whether ``path`` is an ignore-rule file the snapshot honors."""
+    return Path(path).name == ".gitignore"
+
+
+def _uncreate_refusal(repo, baseline: str, path: str, rules_memo: dict) -> str | None:
+    """Why B's lack of ``path`` does not prove the turn created it.
+
+    Absent at B proves a file new only when B would have captured it.
+    Ignored paths never reach B; files over the size cap or inside a nested
+    repo are skipped (recorded with B); and once the turn has edited the
+    ignore rules, today's answers are not B's. Any of these refuses, so a
+    pre-existing file is never deleted (TASK-47905).
+
+    Args:
+        repo: The root's shadow repo.
+        baseline: The B snapshot sha.
+        path: Root-relative path absent at B.
+        rules_memo: Per-revert cache of the ignore-rule comparison.
+
+    Returns:
+        The refusal copy, or ``None`` when deleting is safe.
+    """
+    if repo.is_ignored(path):
+        return (
+            "kept: this file is ignored by Git, so Change review never saved "
+            "a copy from before the turn and can't tell whether it existed. "
+            "Delete it yourself if the agent created it"
+        )
+    skipped = repo.skipped_at(baseline)
+    if skipped is None:
+        return (
+            "kept: Change review has no record of what this turn's starting "
+            "snapshot left out, so it can't tell whether this file existed before"
+        )
+    if any(
+        path == rel or (rel.endswith("/") and path.startswith(rel)) for rel in skipped
+    ):
+        return (
+            "kept: the turn's starting snapshot skipped this file (too large, "
+            "or inside another Git repository), so Change review has no copy "
+            "and can't tell whether it existed before"
+        )
+    if "changed" not in rules_memo:
+        rules_memo["changed"] = repo.ignore_rules_changed(baseline)
+    if rules_memo["changed"]:
+        return (
+            "kept: this turn changed the folder's ignore rules, so Chatbook "
+            "can't tell whether this file existed before"
+        )
+    return None
+
+
+def _guarded_uncreate(
+    repo, root: Path, baseline: str, path: str, rules_memo: dict
+) -> None:
     """Remove a turn-created file — explicitly, and only if absent at B.
 
     ``checkout B -- path`` errors on a B-absent path, so un-create is a
     delete; the guard makes it impossible to delete something the baseline
-    actually contained (that case restores instead). A directory now
+    actually contained (that case restores instead), or anything B's lack
+    of it cannot prove new (:func:`_uncreate_refusal`). A directory now
     squatting the path is removed only when empty — a non-empty one raises
     (→ an honest per-path failure), never an rmtree of the user's data.
 
@@ -269,31 +333,18 @@ def _guarded_uncreate(repo, root: Path, baseline: str, path: str) -> None:
         root: The root directory.
         baseline: The B snapshot sha.
         path: Root-relative path to un-create.
-
-    Absent at B proves the file is new only when B would have captured it.
-    An ignored path (``.env``, anything under the forced excludes) never
-    reaches B, so a pre-existing one an agent wrote looks Added; deleting
-    it would destroy the user's file (TASK-47905). Such a path is refused
-    and left in place.
+        rules_memo: Per-revert cache of the ignore-rule comparison.
 
     Raises:
         OSError: A non-empty directory occupies the path.
-        ChangeTrackingError: The path is ignored, so B cannot prove it new.
+        ChangeTrackingError: B cannot prove the path new; it is kept.
     """
     if repo.file_bytes(baseline, path) is not None:
         repo.restore_paths(baseline, [path])
         return
-    # ponytail: exclusion is judged NOW, not as it was at B. Two contrived
-    # holes stay open: a turn that un-ignores a pre-existing file in a
-    # .gitignore and then writes it, and a pre-existing file over the size
-    # cap that a write shrinks under it. Closing them needs B-time
-    # exclusions recorded with the snapshot.
-    if repo.is_ignored(path):
-        raise ChangeTrackingError(
-            "kept: this file is ignored by Git, so Change review never saved "
-            "a copy from before the turn and can't tell whether it existed. "
-            "Delete it yourself if the agent created it"
-        )
+    refusal = _uncreate_refusal(repo, baseline, path, rules_memo)
+    if refusal is not None:
+        raise ChangeTrackingError(refusal)
     target = root / path
     if target.is_dir() and not target.is_symlink():
         target.rmdir()
