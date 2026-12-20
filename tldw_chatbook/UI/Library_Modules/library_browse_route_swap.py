@@ -40,6 +40,7 @@ from textual.widget import Widget
 from textual.widgets import Button, Static
 
 from tldw_chatbook.Library.library_shell_state import build_library_shell_state
+from .library_notes_state import uses_server_notes_source
 from tldw_chatbook.Widgets.Library import (
     LIBRARY_BROWSE_ROUTE_MEDIA,
     LIBRARY_BROWSE_ROUTE_NOTES,
@@ -182,15 +183,16 @@ def _build_library_browse_list_child(
     """Build the canvas-host child the destination route shows in list view."""
     if route == LIBRARY_BROWSE_ROUTE_MEDIA:
         return screen._build_library_media_active_child()
-    if not screen._library_loaded and not screen._library_lookup_error:
-        return Static(
-            "Loading local Library sources…",
-            id="library-canvas-loading",
-            classes="destination-purpose",
-            markup=False,
-        )
-    if screen._library_lookup_error:
-        return screen._library_canvas_error_widget()
+    if not uses_server_notes_source(screen):
+        if not screen._library_loaded and not screen._library_lookup_error:
+            return Static(
+                "Loading local Library sources…",
+                id="library-canvas-loading",
+                classes="destination-purpose",
+                markup=False,
+            )
+        if screen._library_lookup_error:
+            return screen._library_canvas_error_widget()
     return LibraryNotesCanvas(
         **screen._library_notes_list_canvas_kwargs(),
         id="library-notes-canvas",

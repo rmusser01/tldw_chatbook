@@ -31,6 +31,9 @@ from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
 from tldw_chatbook.Workspaces import LocalWorkspaceRegistryService
 from tldw_chatbook.app import TldwCli
 
+# The real Research footer reads the active configuration participant.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 class _LocalWorkspaceService:
     def __init__(self, workspace_id: str = "local-research") -> None:

@@ -2030,7 +2030,7 @@ class NotesInteropService:
         """
         return bool(
             self._get_db(user_id).hard_delete_note(
-                note_id, expected_version=expected_version
+                note_id, expected_version=expected_version, require_unenrolled=True
             )
         )
 

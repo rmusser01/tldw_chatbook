@@ -1,4 +1,4 @@
-"""Reviewed release pins and private llama.cpp bundle extraction (ADR-378)."""
+"""Reviewed release pins and private llama.cpp bundle extraction (ADR-411)."""
 
 from __future__ import annotations
 

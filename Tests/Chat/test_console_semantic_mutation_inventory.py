@@ -137,6 +137,7 @@ BOUNDARY_CALL_ROUTE_CLASSIFICATION: dict[str, str] = {
     **dict.fromkeys(
         {
             "tldw_chatbook/Character_Chat/Character_Chat_Lib.py::add_message_to_conversation::call:db:add_message",
+            "tldw_chatbook/Sync_Interop/chat_replica.py::ChatReplicaOwner._project::call:db:add_message",
             "tldw_chatbook/Character_Chat/Character_Chat_Lib.py::create_conversation::call:db:add_message",
             "tldw_chatbook/Character_Chat/Character_Chat_Lib.py::edit_message_content::call:db:update_message",
             "tldw_chatbook/Character_Chat/Character_Chat_Lib.py::load_chat_history_from_file_and_save_to_db::call:db:add_message",
@@ -193,6 +194,7 @@ BOUNDARY_CALL_ROUTE_CLASSIFICATION: dict[str, str] = {
     **dict.fromkeys(
         {
             "tldw_chatbook/Character_Chat/Character_Chat_Lib.py::remove_message_from_conversation::call:db:soft_delete_message",
+            "tldw_chatbook/Sync_Interop/chat_replica.py::ChatReplicaOwner._project::call:db:soft_delete_message",
             "tldw_chatbook/Character_Chat/local_character_persona_service.py::LocalCharacterPersonaService._delete_character_chat_message::call:db:soft_delete_message",
             "tldw_chatbook/Chat/chat_persistence_service.py::ChatPersistenceService.delete_message_subtree::call:db:soft_delete_message_subtree",
             "tldw_chatbook/Chat/chat_persistence_service.py::ChatPersistenceService.restore_message_subtree::call:db:restore_message_subtree",
@@ -3833,11 +3835,11 @@ def test_inventory_document_exists_and_names_the_contract() -> None:
         classification: all_classifications.count(classification)
         for classification in CLASSIFICATIONS
     } == {
-        "model-visible": 67,
-        "visibility/ownership-only": 14,
+        "model-visible": 68,
+        "visibility/ownership-only": 15,
         "presentation-only": 30,
     }
-    assert "67 model-visible, 14 visibility/ownership-only, and 30" in inventory
+    assert "68 model-visible, 15 visibility/ownership-only, and 30" in inventory
     for phrase in (
         "generation settlement",
         "Edit and regeneration replacement",

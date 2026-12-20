@@ -32,6 +32,8 @@ from Tests.UI.test_library_shell import (
     _wait_for_selector,
 )
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def _notes_host(*, notes: int = 1) -> LibraryHarness:
     app = _build_test_app()
@@ -201,8 +203,7 @@ async def test_the_details_panel_says_where_the_content_lives():
 
         note = screen.query_one("#library-workspace-create-local-copy", Static)
         assert str(note.renderable) == (
-            "Everything here is stored on this machine · syncing to a server "
-            "isn't available yet."
+            "Workspaces are stored on this machine. Workspace sync is unavailable."
         )
         rendered = " ".join(
             str(getattr(widget, "renderable", ""))

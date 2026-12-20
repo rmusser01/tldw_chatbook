@@ -883,7 +883,7 @@ def test_local_service_add_media_persists_url_content_and_files(
     assert file_detail["content"] == "# File body\n\nStored locally"
     assert (
         service.check_media_file(result["items"][1]["media_id"])["source"]
-        == "file_path"
+        == "managed_original"
     )
 
 
@@ -1610,6 +1610,7 @@ def test_local_service_persists_file_artifacts_and_reference_images(memory_db_fa
     assert purged == {"removed": 1, "files_deleted": 0}
 
 
+@pytest.mark.bootstrap_profile
 def test_local_service_processes_text_like_files_without_persisting(
     memory_db_factory, tmp_path
 ):
@@ -1644,6 +1645,7 @@ def test_local_service_processes_text_like_files_without_persisting(
     assert service.list_media_items()["pagination"]["total_items"] == 0
 
 
+@pytest.mark.bootstrap_profile
 def test_local_service_processes_pdf_and_ebook_files_without_persisting(
     memory_db_factory, tmp_path
 ):
@@ -2514,6 +2516,7 @@ def test_local_service_reattaches_detached_ingestion_source_item(memory_db_facto
     assert reattached["binding"]["sync_status"] == "sync_managed"
 
 
+@pytest.mark.bootstrap_profile
 def test_local_service_submit_ingest_jobs_executes_url_article_and_file_jobs(
     memory_db_factory, tmp_path
 ):
@@ -2589,6 +2592,7 @@ def test_local_service_executes_url_article_ingest_jobs_with_injected_scraper(
     ]
 
 
+@pytest.mark.bootstrap_profile
 def test_local_service_executes_url_file_download_ingest_jobs_with_injected_downloader(
     memory_db_factory, tmp_path
 ):
@@ -2661,6 +2665,7 @@ async def test_local_service_default_url_scraper_is_safe_from_async_scope(
     assert media["title"] == "Async Safe URL"
 
 
+@pytest.mark.bootstrap_profile
 def test_local_service_executes_local_file_ingest_jobs(memory_db_factory, tmp_path):
     db = memory_db_factory()
     service = LocalMediaReadingService(db)
@@ -2685,6 +2690,7 @@ def test_local_service_executes_local_file_ingest_jobs(memory_db_factory, tmp_pa
     assert db.fetch_keywords_for_media_batch([media["id"]])[media["id"]] == ["offline"]
 
 
+@pytest.mark.bootstrap_profile
 def test_local_service_dispatches_completed_ingest_job_notifications(
     memory_db_factory, tmp_path
 ):

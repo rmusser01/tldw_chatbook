@@ -3,6 +3,7 @@
 import sqlite3
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from threading import Event
 from typing import Mapping
@@ -15,6 +16,13 @@ from tldw_chatbook.Backup_Recovery.models import (
     storage_logical_id,
 )
 from tldw_chatbook.Backup_Recovery.profile_paths import database_path
+
+
+@lru_cache(maxsize=1)
+def _note_graph_variants(schemas):
+    from .recovery_core_schema import with_note_graph
+
+    return tuple((version, with_note_graph(schema)) for version, schema in schemas if version >= 90)
 
 
 @dataclass(frozen=True)
@@ -66,29 +74,9 @@ class _CoreAdapter:
                         owner for owner in dependent_owners if owner not in absent
                     )
         elif self.owner_id == "db.library_collections" and status == "included":
-            from .private_sqlite import connect_private_sqlite
-
-            if not self.validate(path):
-                with closing(
-                    connect_private_sqlite(self.backup_owner_id, path, read_only=True)
-                ) as connection:
-                    kinds = {
-                        row[0].lower()
-                        for row in connection.execute(
-                            "SELECT DISTINCT source_type FROM library_collection_items"
-                        )
-                    }
-                    targets = {
-                        "media": "db.media.primary",
-                        "note": "db.chachanotes.primary",
-                        "conversation": "db.chachanotes.primary",
-                        "prompt": "db.prompts.primary",
-                        "skill": "skills",
-                    }
-                    required = {targets[kind] for kind in kinds if kind in targets}
-                    dependent_owners = tuple(
-                        owner for owner in dependent_owners if owner in required
-                    )
+            # Both legacy and editable memberships survive without their targets.
+            # Restoring this owner copies the references and never activates them.
+            dependent_owners = ()
         elif self.owner_id == "db.library_ingest_jobs" and status == "included":
             from .private_sqlite import connect_private_sqlite
 
@@ -298,6 +286,12 @@ class _CoreAdapter:
                     payload_issues = _canvas_payload_issues(connection, restrictions)
                     if payload_issues:
                         return payload_issues
+                    if self.owner_id == "db.library_collections" and versions[0] == 8:
+                        from .personal_collection_recovery import personal_collection_issues
+
+                        issues = personal_collection_issues(connection, restrictions.expired)
+                        if issues:
+                            return issues
                     if connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
                         return ("invalid_sqlite_integrity",)
                     return ()
@@ -376,9 +370,8 @@ class _CoreAdapter:
                         "SELECT source_type,source_id FROM library_collection_items"
                     ):
                         target = targets.get(kind.lower())
-                        if target is None:
-                            return ("unsupported_domain_reference",)
-                        references.append((*target, identity))
+                        if target is not None:
+                            references.append((*target, identity))
                 elif self.owner_id == "db.chachanotes.primary":
                     # No normal constructor, filesystem probing from DB text, or
                     # invented owner/tombstone authority is involved in this check.
@@ -434,6 +427,8 @@ class _CoreAdapter:
                         target = candidate
                     else:
                         if key not in item.dependencies or key not in candidates:
+                            if self.owner_id == "db.library_collections":
+                                continue
                             return ("dependency_unavailable",)
                         target = candidates[key]
                     if owner not in peers:
@@ -458,7 +453,7 @@ class _CoreAdapter:
                     ):
                         return ("unsupported_domain_reference",)
                     query = f"SELECT 1 FROM {escape_identifier(table)} WHERE {escape_identifier(column)}=?"
-                    if peer.execute(query, (identity,)).fetchone() is None:
+                    if peer.execute(query, (identity,)).fetchone() is None and self.owner_id != "db.library_collections":
                         return ("invalid_domain_reference",)
                 return ()
         except (OSError, ValueError, sqlite3.Error):
@@ -495,23 +490,37 @@ class _CoreAdapter:
             CHACHANOTES_V90_SCHEMAS,
             CHACHANOTES_V91_SCHEMAS,
             CHACHANOTES_V92_SCHEMAS,
+            CHACHANOTES_CHECKPOINT_SCHEMAS,
+            CHACHANOTES_V98_SCHEMAS,
+            CHACHANOTES_V99_SCHEMAS,
+            CHACHANOTES_V100_SCHEMAS,
+            MEDIA_V9_SCHEMA,
+            MEDIA_FILES_V9_TO_V10_SQL,
             CHACHANOTES_MIXINS_V85_TO_V86_SQL,
             CHACHANOTES_CHILD_SEGMENTS_V86_TO_V87_SQL,
             CHACHANOTES_LOCATOR_INDEXES_V87_TO_V88_SQL,
             CHACHANOTES_DROP_RESPONSE_REVISION_V88_TO_V89_SQL,
             CHACHANOTES_TRACE_CALL_RUN_INDEX_V89_TO_V90_SQL,
             CHACHANOTES_SEQUENCE_LINEAGE_V90_TO_V91_SQL,
-            CHACHANOTES_TOOL_OVERRIDES_V91_TO_V92_SQL,
             CHACHANOTES_ARCHIVE_V84_TO_V85_SQL,
             COLLECTIONS_V4_SCHEMA,
             COLLECTIONS_V4_TO_V5_SQL,
             COLLECTIONS_V5_SCHEMAS,
+            COLLECTIONS_V5_TO_V6_SQL,
+            COLLECTIONS_V6_SCHEMAS,
+            COLLECTIONS_V6_TO_V7_SQL,
+            COLLECTIONS_V7_SCHEMAS,
+            COLLECTIONS_V7_TO_V8_SQL,
+            COLLECTIONS_V8_SCHEMAS,
             CORE_SCHEMAS,
             INGEST_JOBS_V7_TO_V8_SQL,
             INGEST_JOBS_V8_TABLE_SQL,
             PROMPTS_V4_SCHEMA,
             PROMPTS_V5_SCHEMA,
+            PROMPTS_V6_SCHEMA,
+            PROMPTS_V6_TO_V7_SQL,
             PROMPTS_V4_TO_V5_SQL,
+            with_prompt_collections,
         )
 
         _, version, sql = next(row for row in CORE_SCHEMAS if row[0] == self.owner_id)
@@ -557,8 +566,17 @@ class _CoreAdapter:
             schemas += tuple((89, schema) for schema in CHACHANOTES_V89_SCHEMAS)
             schemas += tuple((90, schema) for schema in CHACHANOTES_V90_SCHEMAS)
             schemas += tuple((91, schema) for schema in CHACHANOTES_V91_SCHEMAS)
-            schemas += tuple((92, schema) for schema in CHACHANOTES_V92_SCHEMAS[2:])
-            versions += (91, 90, 89, 88, 87, 86, 85, 84, 83, 82, 81, 80, 79, 78, 77, 76, 75)
+            schemas += tuple((92, schema) for schema in CHACHANOTES_V92_SCHEMAS)
+            schemas += tuple(
+                (stamp, schema)
+                for stamp, variants in CHACHANOTES_CHECKPOINT_SCHEMAS.items()
+                for schema in variants
+            )
+            schemas += tuple((98, schema) for schema in CHACHANOTES_V98_SCHEMAS)
+            schemas += tuple((99, schema) for schema in CHACHANOTES_V99_SCHEMAS)
+            schemas += tuple((version, schema) for schema in CHACHANOTES_V100_SCHEMAS[2:])
+            schemas += _note_graph_variants(schemas)
+            versions += tuple(range(99, 74, -1))
             migrations = (
                 (76, 77, CHACHANOTES_NATIVE_V76_TO_V77_SQL),
                 (77, 78, CHACHANOTES_FLEET_V77_TO_V78_SQL),
@@ -575,16 +593,28 @@ class _CoreAdapter:
                 (88, 89, CHACHANOTES_DROP_RESPONSE_REVISION_V88_TO_V89_SQL),
                 (89, 90, CHACHANOTES_TRACE_CALL_RUN_INDEX_V89_TO_V90_SQL),
                 (90, 91, CHACHANOTES_SEQUENCE_LINEAGE_V90_TO_V91_SQL),
-                (91, 92, CHACHANOTES_TOOL_OVERRIDES_V91_TO_V92_SQL),
             )
+        elif self.owner_id == "db.media.primary":
+            schemas += ((9, MEDIA_V9_SCHEMA),)
+            versions = (10, 9)
+            migrations = ((9, 10, MEDIA_FILES_V9_TO_V10_SQL),)
         elif self.owner_id == "db.library_collections":
-            versions = (5, 4)
-            schemas = tuple((5, schema) for schema in COLLECTIONS_V5_SCHEMAS)
+            versions = (8, 7, 6, 5, 4)
+            schemas = tuple((8, schema) for schema in COLLECTIONS_V8_SCHEMAS)
+            schemas += tuple((7, schema) for schema in COLLECTIONS_V7_SCHEMAS)
+            schemas += tuple((6, schema) for schema in COLLECTIONS_V6_SCHEMAS)
+            schemas += tuple((5, schema) for schema in COLLECTIONS_V5_SCHEMAS)
             schemas += ((4, COLLECTIONS_V4_SCHEMA),)
-            migrations = ((4, 5, COLLECTIONS_V4_TO_V5_SQL),)
+            migrations = (
+                (4, 5, COLLECTIONS_V4_TO_V5_SQL),
+                (5, 6, COLLECTIONS_V5_TO_V6_SQL),
+                (6, 7, COLLECTIONS_V6_TO_V7_SQL),
+                (7, 8, COLLECTIONS_V7_TO_V8_SQL),
+            )
         elif self.owner_id == "db.prompts.primary":
-            schemas += ((4, PROMPTS_V4_SCHEMA), (5, PROMPTS_V5_SCHEMA))
-            versions += (4, 5)
+            schemas += ((4, PROMPTS_V4_SCHEMA), (5, PROMPTS_V5_SCHEMA), (6, PROMPTS_V6_SCHEMA))
+            schemas += tuple((stamp, with_prompt_collections(catalog)) for stamp, catalog in schemas)
+            versions += (4, 5, 6)
             migration = (
                 Path(__file__).parent / "migrations" / "prompts_literal_mixins.sql"
             )
@@ -610,7 +640,7 @@ class _CoreAdapter:
                 )
                 or item.startswith("CREATE TRIGGER prompts_validate_sync_update")
             )
-            migrations = ((4, 5, PROMPTS_V4_TO_V5_SQL), (5, 6, tuple(statements)))
+            migrations = ((4, 5, PROMPTS_V4_TO_V5_SQL), (5, 6, tuple(statements)), (6, 7, PROMPTS_V6_TO_V7_SQL))
         return SchemaPolicy(self.owner_id, versions, schemas, migrations)
 
 

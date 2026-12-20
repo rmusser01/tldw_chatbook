@@ -17,7 +17,7 @@ dependencies:
 documentation:
   - Docs/superpowers/plans/2026-09-17-llamacpp-management-roadmap.md
   - Docs/superpowers/reviews/2026-09-17-catapult-llamacpp-management-review.md
-  - backlog/decisions/378-llamacpp-runtime-ownership.md
+  - backlog/decisions/411-llamacpp-runtime-ownership.md
   - Docs/superpowers/specs/2026-12-10-llamacpp-runtime-management-design.md
   - Docs/superpowers/plans/2026-12-10-llamacpp-runtime-management.md
   - Docs/User_Guide/lab.md
@@ -41,7 +41,7 @@ No universal dynamic flag editor, persistent hardware inventory, automatic multi
 
 ### Architecture gate
 
-ADR required: no additional ADR. ADR path: backlog/decisions/378-llamacpp-runtime-ownership.md. ADR-165 also governs tuning profiles. Device choices and hardware observations stay session-local.
+ADR required: no additional ADR. ADR path: backlog/decisions/411-llamacpp-runtime-ownership.md. ADR-165 also governs tuning profiles. Device choices and hardware observations stay session-local.
 
 ### Affected areas
 
@@ -78,8 +78,8 @@ This is a scoped To Do ticket. Read its dependencies and the linked roadmap befo
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: yes (covered by existing ADR)
-ADR path: backlog/decisions/378-llamacpp-runtime-ownership.md
-Reason: ADR-378 defines exact-generation runtime evidence and session-local device controls. ADR-165 governs tuning profiles and expert arguments.
+ADR path: backlog/decisions/411-llamacpp-runtime-ownership.md
+Reason: ADR-411 defines exact-generation runtime evidence and session-local device controls. ADR-165 governs tuning profiles and expert arguments.
 
 1. Project bounded help and device evidence from the checked executable and invalidate it when its identity or selection changes.
 2. Use the same runtime-aware argument validation for Preview and Start, and recheck explicit device choices on the leased executable before spawning the server.
@@ -96,6 +96,6 @@ The device selector keeps current backend choices in the Lab session. Start chec
 
 Verified 389 backend tests, 13 mounted Lab tests, 8 design-token checks, Ruff and whitespace. An isolated native Homebrew capability check passed. Native model inference remains a release qualification task.
 
-Governing ADRs: backlog/decisions/378-llamacpp-runtime-ownership.md and backlog/decisions/165-llamacpp-tuning-profiles-and-startup-diagnostics.md
+Governing ADRs: backlog/decisions/411-llamacpp-runtime-ownership.md and backlog/decisions/165-llamacpp-tuning-profiles-and-startup-diagnostics.md
 Evidence: Docs/superpowers/reviews/2026-12-11-llamacpp-runtime-capability-verification.md
 <!-- SECTION:NOTES:END -->

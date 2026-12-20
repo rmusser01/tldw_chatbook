@@ -429,7 +429,8 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     # 2026-12-17, TASK-35902 PR #4159 rebased onto dev 4b2bd65944 (dev
     # measures 24654/744; this branch adds 36 lines and 1 method):
     # 24714 -> 24690, exact measurement.
-    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24690, 745),
+    # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
+    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24670, 745),
     #: Added 2026-09 by the Library decomposition plan (PR 0b): this row was
     #: missing for the entire month in which library_screen.py tripled from
     #: 15,819 to 46,109 lines while chat_screen.py shrank under its budget.
@@ -1846,7 +1847,8 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: message replaces the hidden-box Changed handler and places focus on
     #: Read (+19 lines): 33785 -> 33804 lines on dev 5de0c86294, methods
     #: unchanged (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33804, 1319),
+    # PR #4140 on dev 0b0e405206: delegate editor parsing to Library.
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33785, 1319),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

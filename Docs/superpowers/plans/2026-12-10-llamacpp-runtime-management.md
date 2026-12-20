@@ -4,11 +4,11 @@
 
 ```text
 ADR required: yes
-ADR path: backlog/decisions/378-llamacpp-runtime-ownership.md
+ADR path: backlog/decisions/411-llamacpp-runtime-ownership.md
 Reason: Downloading executable code and retaining runtime/model ownership across launch, failure and restart require one shared decision.
 ```
 
-[ADR-378](../../../backlog/decisions/378-llamacpp-runtime-ownership.md) · [Design spec and limits](../specs/2026-12-10-llamacpp-runtime-management-design.md) · [Original roadmap](2026-09-17-llamacpp-management-roadmap.md)
+[ADR-411](../../../backlog/decisions/411-llamacpp-runtime-ownership.md) · [Design spec and limits](../specs/2026-12-10-llamacpp-runtime-management-design.md) · [Original roadmap](2026-09-17-llamacpp-management-roadmap.md)
 
 ## Execution order
 

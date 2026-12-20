@@ -34,24 +34,128 @@ def test_failed_workspace_initialization_closes_owned_native_connection(
             connection.close()
 
 
+def _installed_workspace_predecessor(path, version):
+    """Run only the installed migrations available when this database was created."""
+    with pytest.MonkeyPatch.context() as historical:
+        for start in range(version, WorkspaceDB._CURRENT_SCHEMA_VERSION):
+            historical.setattr(
+                WorkspaceDB, f"_migrate_v{start}_to_v{start + 1}", lambda self: None
+            )
+        db = WorkspaceDB(path)
+    assert db.get_schema_version() == version
+    return db
+
+
+@pytest.mark.parametrize("detached", [False, True])
+def test_studio_upgrade_keeps_populated_workspace_and_acknowledgement(
+    tmp_path, detached
+):
+    from threading import Event
+    from uuid import uuid4
+
+    from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate
+    from tldw_chatbook.DB.recovery_operations import recovery_adapters
+    from tldw_chatbook.Workspaces.workspace_sync import WorkspaceSync
+
+    path = tmp_path / "workspace.sqlite"
+    old = _installed_workspace_predecessor(path, 13)
+    workspace = str(uuid4())
+    with closing(old):
+        sync = WorkspaceSync(
+            LocalWorkspaceRegistryService(old), "home", "device", lambda: None
+        )
+        sync.select()
+        sync.apply(
+            workspace,
+            "known",
+            dict(v=1, name="Research", description="", archived=False),
+        )
+        native = sync.registry.list_workspaces()[0].workspace_id
+        sync.registry.link_membership(native, item_type="media", item_id="42")
+    adapter = next(a for a in recovery_adapters() if a.owner_id == "db.workspaces")
+    if detached:
+        assert validate_candidate(adapter, path, Event(), migrate=True) == ()
+    else:
+        WorkspaceDB(path).close()
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute(
+            "SELECT count(*) FROM research_studio_artifacts"
+        ).fetchone() == (0,)
+    assert adapter.validate(path) == ()
+    with closing(WorkspaceDB(path)) as current:
+        sync = WorkspaceSync(
+            LocalWorkspaceRegistryService(current), "home", "device", lambda: None
+        )
+        assert sync.acknowledged_head(workspace) == "known"
+        assert sync.outgoing(workspace) is None
+        assert sync.registry.list_workspace_media_source_ids(native) == ("42",)
+
+
+@pytest.mark.parametrize("detached", [False, True])
+def test_v15_upgrade_preserves_v14_studio_snapshots(tmp_path, detached):
+    from threading import Event
+
+    from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate
+    from tldw_chatbook.DB.recovery_operations import recovery_adapters
+    from tldw_chatbook.Workspaces.research_studio import ResearchStudioStore
+
+    path = tmp_path / "studio-v14.sqlite"
+    with closing(_installed_workspace_predecessor(path, 14)) as old:
+        registry = LocalWorkspaceRegistryService(old)
+        registry.create_workspace(workspace_id="local", name="Existing")
+        saved = ResearchStudioStore(registry).create(
+            "local", title="Report", content="Existing text", artifact_type="report"
+        )
+    adapter = next(a for a in recovery_adapters() if a.owner_id == "db.workspaces")
+    assert adapter.validate(path) == ()
+    if detached:
+        assert validate_candidate(adapter, path, Event(), migrate=True) == ()
+    else:
+        WorkspaceDB(path).close()
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute(
+            "SELECT count(*) FROM research_studio_file_ids"
+        ).fetchone() == (0,)
+        assert conn.execute(
+            "SELECT count(*) FROM research_studio_file_bytes"
+        ).fetchone() == (0,)
+    assert adapter.validate(path) == ()
+    with closing(WorkspaceDB(path)) as current:
+        store = ResearchStudioStore(LocalWorkspaceRegistryService(current))
+        assert store.list("local") == ((saved,), 1)
+        assert saved.file is None
+
+
+def test_v12_research_order_preserves_existing_rows_and_appends_new_sources(tmp_path):
+    path = tmp_path / "v11.sqlite"
+    old = _installed_workspace_predecessor(path, 11)
+    registry = LocalWorkspaceRegistryService(old, now_factory=lambda: "same-stamp")
+    try:
+        registry.create_workspace(workspace_id="research", name="Research")
+        for item in ("9", "2"):
+            registry.link_membership("research", item_type="media", item_id=item)
+    finally:
+        old.close()
+
+    upgraded = WorkspaceDB(path)
+    try:
+        registry = LocalWorkspaceRegistryService(upgraded)
+        assert registry.list_workspace_media_source_ids("research") == ("2", "9")
+        registry.link_membership("research", item_type="media", item_id="1")
+        assert registry.list_workspace_media_source_ids("research") == ("2", "9", "1")
+    finally:
+        upgraded.close()
+
+
 def test_v8_explicit_none_migration_rolls_back_when_version_write_fails(tmp_path):
     """A failed migration must leave the previous workspace schema and rows intact."""
     path = tmp_path / "v7.sqlite"
-    db = WorkspaceDB(path)
-    registry = LocalWorkspaceRegistryService(db)
-    registry.create_workspace(workspace_id="prior", name="Prior")
+    db = _installed_workspace_predecessor(path, 7)
     with db.transaction() as connection:
         connection.execute(
-            "ALTER TABLE workspace_records DROP COLUMN assistant_defaults_explicit_none"
+            """INSERT INTO workspace_records(workspace_id,name,authority,sync_status,created_at,updated_at)
+               VALUES('prior','Prior','local-only','not-configured','2026-01-01','2026-01-01')"""
         )
-        for (name,) in connection.execute(
-            "SELECT name FROM sqlite_schema WHERE type='trigger' AND name LIKE 'workspace_binding_authority_%'"
-        ).fetchall():
-            connection.execute(f'DROP TRIGGER "{name}"')
-        connection.execute("DROP TABLE workspace_binding_authority")
-        connection.execute("ALTER TABLE workspace_records DROP COLUMN archived_at")
-        connection.execute("ALTER TABLE workspace_records DROP COLUMN archive_revision")
-        connection.execute("DELETE FROM schema_version WHERE version >= 8")
         connection.execute("""CREATE TRIGGER refuse_v8 BEFORE INSERT ON schema_version
             WHEN NEW.version = 8 BEGIN SELECT RAISE(ABORT, 'version failure'); END""")
     db.close()
@@ -934,17 +1038,8 @@ def test_operation_table_rejects_invalid_raw_enum_status_and_guard_values(
 
 def test_v9_authority_witness_migration_rolls_back(tmp_path):
     path = tmp_path / "witness.sqlite"
-    db = WorkspaceDB(path)
-    assert db.get_schema_version() == WorkspaceDB._CURRENT_SCHEMA_VERSION
+    db = _installed_workspace_predecessor(path, 8)
     with db.transaction() as conn:
-        for (name,) in conn.execute(
-            "SELECT name FROM sqlite_schema WHERE type='trigger' AND name LIKE 'workspace_binding_authority_%'"
-        ).fetchall():
-            conn.execute(f'DROP TRIGGER "{name}"')
-        conn.execute("DROP TABLE workspace_binding_authority")
-        conn.execute("ALTER TABLE workspace_records DROP COLUMN archived_at")
-        conn.execute("ALTER TABLE workspace_records DROP COLUMN archive_revision")
-        conn.execute("DELETE FROM schema_version WHERE version>=9")
         conn.execute(
             "CREATE TRIGGER refuse_v9 BEFORE INSERT ON schema_version WHEN NEW.version=9 BEGIN SELECT RAISE(ABORT, 'version failure'); END"
         )
@@ -966,14 +1061,12 @@ def test_v9_authority_witness_migration_rolls_back(tmp_path):
 
 def test_v10_archive_chronology_migrates_unknown_history_and_rolls_back(tmp_path):
     path = tmp_path / "v9-archive.sqlite"
-    db = WorkspaceDB(path)
-    registry = LocalWorkspaceRegistryService(db)
-    registry.create_workspace(workspace_id="old", name="Old archive")
-    registry.archive_workspace("old")
+    db = _installed_workspace_predecessor(path, 9)
     with db.transaction() as conn:
-        conn.execute("ALTER TABLE workspace_records DROP COLUMN archived_at")
-        conn.execute("ALTER TABLE workspace_records DROP COLUMN archive_revision")
-        conn.execute("DELETE FROM schema_version WHERE version = 10")
+        conn.execute(
+            """INSERT INTO workspace_records(workspace_id,name,authority,sync_status,archived,created_at,updated_at)
+               VALUES('old','Old archive','local-only','not-configured',1,'2026-01-01','2026-01-01')"""
+        )
         conn.execute("""CREATE TRIGGER refuse_v10 BEFORE INSERT ON schema_version
             WHEN NEW.version = 10 BEGIN SELECT RAISE(ABORT, 'version failure'); END""")
     db.close()

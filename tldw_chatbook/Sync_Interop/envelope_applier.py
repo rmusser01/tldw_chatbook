@@ -33,6 +33,7 @@ from tldw_chatbook.Sync_Interop.sync_state import (
 )
 
 if TYPE_CHECKING:
+    from tldw_chatbook.Notes.notes_replica_repository import NotesReplicaRepository
     from tldw_chatbook.Notes.notes_organization_repository import (
         NotesOrganizationRepository,
     )
@@ -48,6 +49,7 @@ class SyncEnvelopeApplier:
         local_store: Any,
         dataset_key: bytes | None = None,
         notes_mirror: Any = None,
+        notes_replica_repository: NotesReplicaRepository | None = None,
         dataset_id: str | None = None,
         notes_organization_repository: NotesOrganizationRepository | None = None,
         notes_organization_server_profile_id: str | None = None,
@@ -57,6 +59,7 @@ class SyncEnvelopeApplier:
         self.dataset_key = dataset_key
         self.local_store = local_store
         self.notes_mirror = notes_mirror
+        self.notes_replica_repository = notes_replica_repository
         self.dataset_id = dataset_id
         if (
             notes_organization_repository is not None
@@ -110,6 +113,18 @@ class SyncEnvelopeApplier:
                 message=f"Unsupported Sync v2 domain: {envelope.domain}",
             )
         if isinstance(adapter, NotesM1SyncAdapter):
+            from tldw_chatbook.Notes.notes_replica_repository import NotesReplicaRepository
+
+            owner = self.notes_replica_repository
+            if owner is None and isinstance(self.local_store, NotesReplicaRepository):
+                owner = self.local_store
+            if owner is not None:
+                if self.dataset_id != owner.dataset_id:
+                    return self._record_conflict(envelope, conflict_type="note_scope_mismatch")
+                result = owner.apply_note_envelope(envelope)
+                if result["status"] == "conflict":
+                    return self._record_conflict(envelope, conflict_type=result["conflict_type"])
+                return result
             return adapter.apply(
                 envelope,
                 local_store=self.local_store,

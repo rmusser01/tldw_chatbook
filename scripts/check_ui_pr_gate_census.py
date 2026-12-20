@@ -1685,6 +1685,9 @@ MINIMUM_FILES = 3332
 # navigation file (focus moves before the detach; an outer reconcile inside the
 # removal window), listed beside the file's other nodes; 3332 + 2.
 MINIMUM_FILES = 3334
+# TASK-45782 registers the Notes cross-device deletion control.
+MINIMUM_FILES = 3335
+
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 

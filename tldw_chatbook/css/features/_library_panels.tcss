@@ -16,52 +16,6 @@
 .tldw-split-source-header-end { }
 
 
-#library-collections-reader-shell #library-canvas {
-    padding: $ds-space-0;
-    margin: $ds-space-0;
-    border: none;
-    overflow-x: hidden;
-}
-
-#library-collections-scopes {
-    width: $ds-width-full;
-    min-width: $ds-size-0;
-    height: auto;
-}
-
-.library-collections-scope-row {
-    width: $ds-width-full;
-    min-width: $ds-size-0;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    margin: $ds-space-0;
-    padding: $ds-space-0 $ds-space-1;
-    border: none;
-    content-align: left middle;
-}
-
-.library-collections-scope-row:focus,
-#library-collections-more-saved-searches:focus {
-    background: $ds-input-focus-bg;
-    color: $ds-action-focus;
-    text-style: bold;
-    border-left: thick $ds-active-fg;
-    padding: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
-    outline: none;
-}
-
-#library-collections-more-saved-searches {
-    width: $ds-width-full;
-    min-width: $ds-size-0;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    margin: $ds-space-0;
-    padding: $ds-space-0 $ds-space-1;
-    border: none;
-    color: $ds-text-muted;
-    content-align: left middle;
-}
-
 #library-collections-items,
 #library-collections-work {
     width: $ds-width-fill;
@@ -3032,4 +2986,30 @@ LibraryIngestCanvas .library-ingest-batch-header {
 LibraryIngestCanvas #library-ingest-latest-batch {
     height: auto;
     text-style: bold;
+}
+
+PersonalCollectionsEditor {
+    align: center middle;
+}
+PersonalCollectionsEditor #pc-dialog {
+    width: $ds-percent-95;
+    max-width: $ds-size-96;
+    height: $ds-percent-95;
+    max-height: $ds-size-40;
+    padding: $ds-space-inset;
+    background: $ds-surface-panel;
+    color: $ds-text-primary;
+    border: round $ds-control-edge;
+}
+PersonalCollectionsEditor #pc-body {
+    height: $ds-height-fill;
+}
+PersonalCollectionsEditor #pc-list {
+    height: $ds-size-10;
+}
+PersonalCollectionsEditor #pc-members {
+    height: $ds-size-5;
+}
+PersonalCollectionsEditor #pc-description {
+    height: $ds-textarea-min-height;
 }

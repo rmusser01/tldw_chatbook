@@ -578,6 +578,7 @@ def _owner_items(source, selected, root, config, context, owners, normal, cancel
     from .profile_paths import (
         DATABASE_PATHS,
         LOCAL_COMMAND_RUN_LOG_CONTAINER,
+        PRODUCT_SYNC_LOCK_SUFFIXES,
         database_path,
     )
     from .recovery_files import _RawDeclaration
@@ -1008,6 +1009,30 @@ def _owner_items(source, selected, root, config, context, owners, normal, cancel
             ):
                 raise ValueError("detached_optional_layout_unsupported")
             original.add(path)
+    from .inventory import media_download_cache
+
+    media = sqlite_paths["db.media.primary"]
+    downloads = media_download_cache(media, storage_logical_id(context, "db.media.primary"))
+    if downloads:
+        if media not in normalized or any(item.status != "intentionally_excluded" for item in downloads):
+            raise ValueError("detached_media_download_cache_invalid")
+        items.extend(downloads)
+        original.update(item.path for item in downloads)
+    for owner_id, suffix in PRODUCT_SYNC_LOCK_SUFFIXES.items():
+        database = sqlite_paths[owner_id]
+        sync_lock = database.with_name(f"{database.name}.{suffix}")
+        if sync_lock.exists():
+            if database not in normalized:
+                raise ValueError("detached_sqlite_orphan_sidecar")
+            with _regular(sync_lock) as stream:
+                info = os.fstat(stream.fileno())
+                if info.st_nlink != 1 or stream.read(1):
+                    raise ValueError("detached_selector_lock_invalid")
+            original.add(sync_lock)
+            items.append(StorageItem(
+                owner_id, storage_logical_id(context, owner_id, suffix),
+                sync_lock, "intentionally_excluded", (storage_logical_id(context, owner_id),),
+            ))
     for lock in (
         Path(str(sqlite_paths["tts.profile_store"]) + ".lock"),
         # TASK-45610: the empty portalocker file audio history edits hold.
@@ -1065,7 +1090,9 @@ def _declared_layout(source, selected, root, config, observation=None):
     """Reject unknown durable members before any owner opens application data."""
     from .config_adapter import _CONFIG_HISTORY, _Definition
     from .owner_registry import install_adapters
-    from .profile_paths import DATABASE_PATHS, LOCAL_COMMAND_RUN_LOG_CONTAINER
+    from .profile_paths import (
+        DATABASE_PATHS, LOCAL_COMMAND_RUN_LOG_CONTAINER, PRODUCT_SYNC_LOCK_SUFFIXES, database_path,
+    )
 
     owners = {owner.owner_id: owner for owner in install_adapters()}
     from .profile_paths import DATA_ROOT_LOCK_NAME
@@ -1077,6 +1104,10 @@ def _declared_layout(source, selected, root, config, observation=None):
         source / "home" / DATA_ROOT_LOCK_NAME,
         root / ".generated_videos.capacity.lock",
     }
+    for owner_id, key, *_ in DATABASE_PATHS:
+        if suffix := PRODUCT_SYNC_LOCK_SUFFIXES.get(owner_id):
+            database = database_path(config, key)
+            known.add(database.with_name(f"{database.name}.{suffix}"))
     known.update(_restored_cache_paths(config, root))
     known.update(path for paths in _pet_members(source, selected) for path in paths)
     known.update(
@@ -1106,7 +1137,9 @@ def _declared_layout(source, selected, root, config, observation=None):
             known.update(
                 Path(str(value) + suffix) for suffix in ("", "-wal", "-shm", "-journal")
             )
+    media = database_path(config, "media_db_path")
     trees = {
+        media.with_name(media.name + ".original-downloads"),
         source / "cache",
         source / "tmp",
         source / "wezterm",

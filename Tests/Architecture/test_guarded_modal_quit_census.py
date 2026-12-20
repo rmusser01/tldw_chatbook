@@ -121,6 +121,10 @@ GUARDED_CLOSE_DECISIONS: dict[str, str] = {
     "ConsoleVideoCapacityModal._perform_safe_cancel": CONFIRM_QUIT,
     "tldw_chatbook/UI/Screens/profile_interview_screen.py:"
     "ProfileInterviewScreen._perform_safe_cancel": CONFIRM_QUIT,
+    "tldw_chatbook/UI/Research_Workspace_Modules/studio_editor.py:"
+    "StudioEditor._perform_safe_cancel": CONFIRM_QUIT,
+    "tldw_chatbook/UI/Library_Modules/personal_collections_editor.py:"
+    "PersonalCollectionsEditor._perform_safe_cancel": CONFIRM_QUIT,
     # TASK-38747: unsaved rule text asks; a rule test, save or pin change
     # also refuses.
     "tldw_chatbook/Widgets/Console/response_rules_modal.py:"

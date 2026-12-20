@@ -8,6 +8,14 @@ ADRs explain why significant architectural decisions were made. Backlog tasks, S
 
 | ADR | Status | Decision |
 | --- | --- | --- |
+| [ADR-401](401-converge-native-sync-schema-histories.md) | Accepted | Recognize both installed Notes and Chat histories before native upgrade or detached restore. |
+| [ADR-377](377-production-sync-owner-transactions.md) | Accepted | Product-store ownership for two-way Sync v2. |
+| [ADR-378](378-native-chat-attachments-and-managed-media-originals.md) | Proposed | Native Chat attachments and managed Library Media originals. |
+| [ADR-380](380-editable-personal-collections-and-reviewed-import.md) | Accepted | Editable personal collections and reviewed import from the original legacy library. |
+| [ADR-379](379-reading-list-content-sync.md) | Accepted | Separately enroll Reading List content, resolve scoped links and verify explicitly kept copies. |
+| [ADR-381](381-prompt-library-artifact-sync.md) | Accepted | Native Prompt Library records and recipe formats. |
+| [ADR-400](400-owned-workspace-sync.md) | Accepted | Exchange named workspace identity, metadata and archive state with the personal home. |
+| [ADR-413](413-research-studio-snapshot-sync.md) | Accepted | Exchange saved Research Studio outputs without publishing new specialist records. |
 | [ADR-367](367-watchlist-article-listening-and-controlled-playback.md) | Accepted; Windows-first gate passed | Keep saved article listening and bookmarks in SubscriptionsDB, with source-owned WAVs, serialized output ownership and native playback qualification before dependent implementation. |
 | [ADR-001](001-adopt-backlog-decisions-as-canonical-adrs.md) | Accepted | Use `backlog/decisions/` as the canonical ADR location and require ADR checks for significant architectural choices. |
 | [ADR-002](002-openai-compatible-model-discovery.md) | Accepted | Keep OpenAI-compatible model discovery local, manual, and scoped to configured providers with explicit user persistence. |
@@ -103,7 +111,7 @@ ADRs explain why significant architectural decisions were made. Backlog tasks, S
 | [ADR-107](107-portable-tool-use-packs.md) | Proposed | Export one flattened Tool policy profile as deterministic policy-only content; import it unbound with exact mapping, first-bind confirmation, and deny tombstones. |
 | [ADR-113](113-collections-capture-authority-and-legacy-boundary.md) | Accepted | Separate Local and Server Collections capture authority from Media and preserve obsolete generic containers as explicit read-only legacy data. |
 | [ADR-114](114-llamacpp-lab-console-connection-authority.md) | Accepted | Keep llama.cpp process ownership, HTTP/model readiness, Console session adoption, and durable provider defaults separate behind one sanitized connection target. |
-| [ADR-378](378-llamacpp-runtime-ownership.md) | Accepted for implementation planning | Identify exact llama.cpp runtime generations, install pinned bundles side by side, and select a retained qualified generation for rollback. |
+| [ADR-411](411-llamacpp-runtime-ownership.md) | Accepted for implementation planning | Identify exact llama.cpp runtime generations, install pinned bundles side by side, and select a retained qualified generation for rollback. |
 | [ADR-408](408-llamacpp-model-associations-and-projector-authority.md) | Accepted for implementation planning | Remember exact managed-model tuning/runtime references and hold explicit projector companions with the owning launch through exit. |
 | [ADR-390](390-llamacpp-launch-fit-and-profile-comparison.md) | Accepted for implementation planning | Use explicit runtime-assisted fitting, generation-bound launch evidence, and device-private local profile comparisons. |
 | [ADR-117](117-vllm-lab-console-readiness-and-profiles.md) | Accepted | Treat vLLM setup as a generation-fenced launch-or-connect workflow with verified Console adoption and device-local non-secret launch profiles. |

@@ -487,9 +487,9 @@ def test_legacy_native76_upgrade_preserves_exact_receipts(
 ):
     path = tmp_path / "legacy.sqlite"
     before = _legacy_native76(path, dictionary=dictionary, subscriptions=subscriptions)
-    from tldw_chatbook.DB.recovery_core_schema import CHACHANOTES_V92_SCHEMAS
+    from tldw_chatbook.DB.recovery_core_schema import CHACHANOTES_V100_SCHEMAS
     from tldw_chatbook.DB.recovery_operations import (
-        _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS,
+        _SUBSCRIPTIONS_MERGED_V100_SCHEMAS,
     )
 
     # The current lineage lists the two repaired-77 catalogs, then the two
@@ -499,9 +499,9 @@ def test_legacy_native76_upgrade_preserves_exact_receipts(
     catalog = tuple(
         (sql,)
         for sql in (
-            _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS[2 * native]
+            _SUBSCRIPTIONS_MERGED_V100_SCHEMAS[2 * native]
             if subscriptions
-            else CHACHANOTES_V92_SCHEMAS[native]
+            else CHACHANOTES_V100_SCHEMAS[native]
         )
     )
     for _ in range(2):
@@ -525,7 +525,7 @@ def test_legacy_native76_upgrade_preserves_exact_receipts(
                     tuple(row)
                     for row in connection.execute("SELECT * FROM messages ORDER BY id")
                 )
-                == before[1]
+                == tuple(row + (None,) for row in before[1])  # v97 attachment_display_name
             )
             assert (
                 tuple(
@@ -579,13 +579,13 @@ def test_v77_constructor_catalog_matches_exact_native76_capture(
 ):
     import hashlib
     from tldw_chatbook.DB.recovery_core_schema import (
-        CHACHANOTES_V92_SCHEMAS,
+        CHACHANOTES_V100_SCHEMAS,
         _CHAT_DICTIONARIES_INITIAL_TRIGGER,
         _CHAT_DICTIONARIES_UPDATED_TRIGGER,
     )
     from tldw_chatbook.DB.recovery_operations import (
         _SUBSCRIPTIONS_CLOCK_PREDECESSORS,
-        _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS,
+        _SUBSCRIPTIONS_MERGED_V100_SCHEMAS,
     )
 
     path = tmp_path / "capture.sqlite"
@@ -612,15 +612,12 @@ def test_v77_constructor_catalog_matches_exact_native76_capture(
         # from recovery's registry so this also proves recovery admits it.
         expected = (
             next(
-                (
-                    clocked
-                    for clocked, predecessor in _SUBSCRIPTIONS_CLOCK_PREDECESSORS.items()
-                    if predecessor == _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS[1]
-                ),
-                None,
+                clocked
+                for clocked, predecessor in _SUBSCRIPTIONS_CLOCK_PREDECESSORS.items()
+                if predecessor == _SUBSCRIPTIONS_MERGED_V100_SCHEMAS[1]
             )
             if subscriptions
-            else CHACHANOTES_V92_SCHEMAS[0]
+            else CHACHANOTES_V100_SCHEMAS[0]
         )
         if dictionary:
             expected = tuple(
@@ -816,7 +813,7 @@ def test_populated_legacy_queue_paths_are_lossless(tmp_path, dictionary, route):
         _shipped76,
     )
     from tldw_chatbook.DB.recovery_core_schema import (
-        CHACHANOTES_V92_SCHEMAS,
+        CHACHANOTES_V100_SCHEMAS,
         CHACHANOTES_DICTIONARY_UPDATE_SCHEMA,
     )
 
@@ -864,6 +861,7 @@ def test_populated_legacy_queue_paths_are_lossless(tmp_path, dictionary, route):
                 assert row.pop("mixin_snapshot_schema_version") is None
                 assert len(row) == 17
             assert after == before
+            assert all(row.pop("attachment_display_name") is None for row in restored_messages)
             assert restored_messages == messages
             assert all(index in restored_indexes for index in indexes)
             actual_indexes = tuple(
@@ -895,7 +893,7 @@ def test_populated_legacy_queue_paths_are_lossless(tmp_path, dictionary, route):
             with closing(sqlite3.connect(path)) as notes_connection:
                 assert (
                     tuple(notes_connection.execute("SELECT * FROM notes ORDER BY id"))
-                    == notes
+                    == tuple(row + (None, None) for row in notes)
                 )
             catalog = tuple(
                 row[0]
@@ -906,7 +904,7 @@ def test_populated_legacy_queue_paths_are_lossless(tmp_path, dictionary, route):
             assert catalog == (
                 CHACHANOTES_DICTIONARY_UPDATE_SCHEMA
                 if dictionary
-                else CHACHANOTES_V92_SCHEMAS[0]
+                else CHACHANOTES_V100_SCHEMAS[0]
             )
             assert db._get_db_version(connection) == CURRENT
             assert not connection.execute("PRAGMA foreign_key_check").fetchall()

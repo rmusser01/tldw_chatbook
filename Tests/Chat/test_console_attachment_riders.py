@@ -21,13 +21,12 @@ from Tests.Chat.test_console_chat_controller import (
     _pending_image,
 )
 from tldw_chatbook.Chat import attachment_core
-from tldw_chatbook.Chat import console_chat_controller as controller_module
+from tldw_chatbook.Chat import console_configuration_capture as controller_module
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleMessageRole,
     MessageAttachment,
 )
-from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 from Tests.console_provider_doubles import persisted_console_store
 
 
@@ -165,7 +164,9 @@ class TestSaveImageToastEscaping:
     """TASK-225 — the save-path toasts render markup-like paths literally."""
 
     @staticmethod
-    def _screen_with_message(tmp_path, monkeypatch, attachment_count=1):
+    def _screen_with_message(
+        tmp_path, monkeypatch, attachment_count=1, attachments=None
+    ):
         from tldw_chatbook.UI.Console_Modules import message as message_module
         from tldw_chatbook.UI.Console_Modules.message import ConsoleMessageController
         from Tests.UI.console_controller_stubs import (
@@ -188,7 +189,7 @@ class TestSaveImageToastEscaping:
         )
         store = persisted_console_store()
         session = store.ensure_session()
-        attachments = tuple(
+        attachments = attachments or tuple(
             MessageAttachment(
                 data=f"img-{index}".encode(),
                 mime_type="image/png",
@@ -281,3 +282,20 @@ class TestSaveImageToastEscaping:
         assert notices, "no toast fired"
         assert notices[-1].startswith("Saved 2 images to ")
         assert "sav\\[e]dir" in notices[-1]
+
+
+def test_save_regular_attachment_keeps_name_and_empty_bytes_and_existing_files(
+    tmp_path, monkeypatch
+):
+    from tldw_chatbook.Chat.console_chat_models import MessageAttachment
+
+    screen, message, notices = TestSaveImageToastEscaping._screen_with_message(
+        tmp_path,
+        monkeypatch,
+        attachments=(MessageAttachment(b"", "text/plain", "empty.txt", 0),),
+    )
+    directory = tmp_path / "sav[e]dir"
+    (directory / "empty.txt").write_bytes(b"existing")
+    asyncio.run(screen._save_console_message_image(message.id))
+    assert (directory / "empty.txt").read_bytes() == b"existing"
+    assert (directory / "empty_1.txt").read_bytes() == b""

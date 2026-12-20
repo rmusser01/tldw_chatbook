@@ -16,7 +16,7 @@ dependencies:
 documentation:
   - Docs/superpowers/plans/2026-09-17-llamacpp-management-roadmap.md
   - Docs/superpowers/reviews/2026-09-17-catapult-llamacpp-management-review.md
-  - backlog/decisions/378-llamacpp-runtime-ownership.md
+  - backlog/decisions/411-llamacpp-runtime-ownership.md
   - Docs/superpowers/specs/2026-12-10-llamacpp-runtime-management-design.md
   - Docs/superpowers/plans/2026-12-10-llamacpp-runtime-management.md
   - backlog/decisions/408-llamacpp-model-associations-and-projector-authority.md
@@ -40,7 +40,7 @@ No persisted external model/projector paths, automatic filename-based compatibil
 
 ### Architecture gate
 
-ADR required: yes. ADR path: [ADR-408](../decisions/408-llamacpp-model-associations-and-projector-authority.md). Reason: durable associations and companion-artifact ownership extend ADR-025, ADR-119, ADR-165 and ADR-378.
+ADR required: yes. ADR path: [ADR-408](../decisions/408-llamacpp-model-associations-and-projector-authority.md). Reason: durable associations and companion-artifact ownership extend ADR-025, ADR-119, ADR-165 and ADR-411.
 
 ### Affected areas
 
@@ -88,5 +88,5 @@ Reason: exact cross-owner references, device-local persistence, projector leases
 - Defines a bounded device-local association document, compare-and-swap writes, validated previous-version recovery and backup exclusion. Projector choices stay in the Lab session and use explicit source authority. Trusted bundle or pinned-revision evidence suggests a companion.
 - Extends exact launch ownership to the managed model/projector lease union and a durable process pin, including manual executables. Pins settle after proven child and group exit. The plan preserves the snapshot sidecar formats and requires actual image inference and measured same-image and different-image restart controls.
 - Published [ADR-408](../decisions/408-llamacpp-model-associations-and-projector-authority.md), the [design](../../Docs/superpowers/specs/2026-12-11-llamacpp-model-associations-design.md) and the [focused implementation plan](../../Docs/superpowers/plans/2026-12-11-llamacpp-model-associations.md). Linked the documents from the two implementation tickets.
-- Reviewed all five criteria against ADR-025, ADR-114, ADR-119, ADR-165 and ADR-378. Verified ADR numbering against the available refs and worktrees, 32 local Markdown links and anchors, 19 task document references, seven ordered dependencies, 17 targeted test paths and scoped whitespace. Design validation only. Implementation and native qualification are tracked by the delivery tickets.
+- Reviewed all five criteria against ADR-025, ADR-114, ADR-119, ADR-165 and ADR-411. Verified ADR numbering against the available refs and worktrees, 32 local Markdown links and anchors, 19 task document references, seven ordered dependencies, 17 targeted test paths and scoped whitespace. Design validation only. Implementation and native qualification are tracked by the delivery tickets.
 <!-- SECTION:NOTES:END -->

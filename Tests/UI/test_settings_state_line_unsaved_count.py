@@ -1545,6 +1545,7 @@ _READ_ONLY_WORKER_GROUPS = {
     "settings-imagegen-key-source",
     "settings-imagegen-load",
     "settings-local-model-preview",
+    "settings-manual-sync-confirm",  # previews and asks before the run worker starts
     "settings-manual-sync-preview",
     "settings-manual-sync-run",  # sends saved Notes and Chat rows
     "settings-model-discovery",
@@ -1555,6 +1556,7 @@ _READ_ONLY_WORKER_GROUPS = {
     "settings-rag-backfill",  # rebuilds an index from saved rows
     "settings-rag-index-status",
     "settings-rag-recovery-review",
+    "settings-reading-bookmark-dialog",  # delegates every confirmed write to the run worker
     "settings-skill-trust-status",
     "settings-speech-category-leave",
     "settings-speech-open-lab",

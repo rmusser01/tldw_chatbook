@@ -1,8 +1,7 @@
 """Local notes store interface for Sync v2 apply, plus an in-memory implementation.
 
-The protocol is the seam the apply adapter writes through. P2 ships an in-memory
-implementation for round-trip verification; a ChaChaNotes-backed implementation is a
-later integration step.
+The M1 verification flow uses these individual operations and a separate mirror.
+Production Notes applies the whole envelope atomically in NotesReplicaRepository.
 """
 
 from __future__ import annotations
@@ -30,12 +29,7 @@ class InMemoryNotesStore:
         self, object_id: str, payload: dict[str, Any], *, object_revision: int
     ) -> None:
         self.upsert_calls += 1
-        record = {
-            "title": payload.get("title", ""),
-            "content": payload.get("content", payload.get("body", "")),
-            "deleted": False,
-        }
-        self._notes[object_id] = record
+        self._notes[object_id] = {**payload, "deleted": False}
 
     def soft_delete_note(self, object_id: str, *, object_revision: int) -> None:
         self.delete_calls += 1

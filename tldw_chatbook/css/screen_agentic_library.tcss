@@ -1630,7 +1630,6 @@ with stray left-edge border fragments), and padding 0 1 so the full
     max-width: $ds-size-96;
 }
 
-
 #library-collections-reader-shell #library-canvas {
     padding: $ds-space-0;
     margin: $ds-space-0;
@@ -1644,6 +1643,12 @@ with stray left-edge border fragments), and padding 0 1 so the full
     height: auto;
 }
 
+#library-personal-collections {
+    text-wrap: nowrap;
+    text-align: left;
+}
+
+#library-personal-collections,
 .library-collections-scope-row {
     width: $ds-width-full;
     min-width: $ds-size-0;
@@ -1655,6 +1660,7 @@ with stray left-edge border fragments), and padding 0 1 so the full
     content-align: left middle;
 }
 
+#library-personal-collections:focus,
 .library-collections-scope-row:focus,
 #library-collections-more-saved-searches:focus {
     background: $ds-input-focus-bg;
@@ -1676,6 +1682,7 @@ with stray left-edge border fragments), and padding 0 1 so the full
     color: $ds-text-muted;
     content-align: left middle;
 }
+
 
 #library-collections-items,
 #library-collections-work {

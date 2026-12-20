@@ -42,6 +42,17 @@ def _release_console_tool_cost_loads(app: Any) -> None:
         submit()
 
 
+def schedule_enrolled_notes_polls(app: Any, initial_delay: float) -> None:
+    """Schedule deletion receipts and the approved library and Research exchanges."""
+    try:
+        poll_notes = app._poll_enrolled_notes_deletions
+    except AttributeError:
+        return
+    if callable(poll_notes):
+        app.set_timer(initial_delay, app._poll_enrolled_notes_deletions)
+        app.set_interval(60, app._poll_enrolled_notes_deletions)
+
+
 def _schedule_deferred_startup_work(
     self: Any,
     *,
@@ -79,6 +90,7 @@ def _schedule_deferred_startup_work(
         self._schedule_screen_preimport,
     )
     self.schedule_media_cleanup()
+    schedule_enrolled_notes_polls(self, notes_delay)
     self._create_deferred_startup_task(
         self._reconcile_interrupted_subscription_work(),
         name="deferred_subscription_interrupt_reconcile",

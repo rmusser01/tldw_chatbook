@@ -23,6 +23,13 @@ class Participant(Protocol):
     def resume(self) -> None: ...
 
 
+def install_notes_restore_gate(repository, connection: sqlite3.Connection) -> None:
+    """Apply the Notes owner's deletion witness to this native connection."""
+    from tldw_chatbook.Notes.notes_purge_restore import install_restore_gate
+
+    install_restore_gate(repository, connection)
+
+
 def require_participant_coverage(
     inventory: Inventory, participants: tuple[Participant, ...]
 ) -> None:

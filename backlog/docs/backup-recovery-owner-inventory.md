@@ -301,6 +301,7 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Character_Chat/expression_set_io.py | resolve_local_expression_set | ZipFile | 1 | unsupported | files |
 | tldw_chatbook/Character_Chat/local_character_persona_service.py | LocalCharacterPersonaService._write_persona_store_bytes | write | 1 | unsupported | concrete chat source lifetime; runtime/capture validation pending |
 | tldw_chatbook/Character_Chat/local_chat_dictionary_service.py | LocalChatDictionaryService._persist_history | write_text | 1 | unsupported | concrete chat source lifetime; runtime/capture validation pending |
+| tldw_chatbook/Chat/attachment_core.py | _read_original_attachment | open | 2 | external_input | user-selected attachment and in-memory image verification |
 | tldw_chatbook/Chat/attachment_core.py | process_attachment_bytes | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Chat/chat_conversation_service.py | ChatConversationService._save_rag_context_store | write_text | 1 | unsupported | concrete chat source lifetime; runtime/capture validation pending |
 
@@ -523,6 +524,12 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/MCP/execution_log.py | MCPExecutionLog.append | atomic_private_write_bytes | 2 | qualified | mcp.history |
 | tldw_chatbook/MCP/execution_log.py | MCPExecutionLog.append | open_private_text_append | 1 | qualified | mcp.history |
 | tldw_chatbook/MCP/execution_log.py | MCPExecutionLog.append | write | 1 | qualified | mcp.history |
+| tldw_chatbook/DB/media_originals.py | _copy_stored | write | 1 | generic_boundary | db.media.primary verified bytes copied to a caller-owned stream |
+| tldw_chatbook/DB/media_originals.py | _digest_copy | write | 1 | generic_boundary | db.media.primary original acquisition and verification streams |
+| tldw_chatbook/DB/media_originals.py | open_original | TemporaryFile | 1 | disposable | reconstructed multipart Media original |
+| tldw_chatbook/DB/media_originals.py | persist_selected_file | TemporaryFile | 1 | disposable | verified import buffer for db.media.primary |
+| tldw_chatbook/DB/media_originals.py | persist_selected_file | open | 1 | external_input | explicitly selected native Media original |
+| tldw_chatbook/Media/managed_originals.py | quick_import_text | open | 1 | external_input | selected local Media import |
 | tldw_chatbook/Media/local_media_reading_service.py | LocalMediaReadingService._build_reading_export_response | ZipFile | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Media/local_media_reading_service.py | LocalMediaReadingService._extract_ebook_text | ZipFile | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Media/local_media_reading_service.py | LocalMediaReadingService._extract_pdf_text | open | 1 | unsupported | miscellaneous |
@@ -677,6 +684,15 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Subscriptions/briefing_export.py | _write_feed_xml_atomically | open | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Subscriptions/briefing_export.py | _write_feed_xml_atomically | write | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Subscriptions/site_config_manager.py | SiteConfigManager.export_configs | write_text | 1 | external_input | external-notes-workspace-or-export |
+| tldw_chatbook/Sync_Interop/chat_capture.py | _root_fork | to_json | 1 | memory | default Console metadata comparison |
+| tldw_chatbook/Sync_Interop/chat_replica.py | ChatReplicaOwner._project | to_json | 1 | memory | serialization into db.chachanotes.primary |
+| tldw_chatbook/Sync_Interop/media_originals.py | _send | TemporaryFile | 1 | disposable | verified Media upload buffer |
+| tldw_chatbook/Sync_Interop/media_originals.py | _stage | TemporaryFile | 1 | disposable | memory-store Media download buffer |
+| tldw_chatbook/Sync_Interop/media_originals.py | _stage | open | 1 | disposable | db.media.primary resumable download prefix |
+| tldw_chatbook/Sync_Interop/media_originals.py | _stage | secure_private_directory | 1 | disposable | db.media.primary original-downloads directory |
+| tldw_chatbook/Sync_Interop/notes_first_link_remote.py | NotesFirstLinkRemote.review_collision | open | 1 | qualified | db.chachanotes.primary collision review |
+| tldw_chatbook/Sync_Interop/notes_purge_sync.py | replica_proof | set_password | 1 | unsupported | device-only Notes deletion proof in the OS keyring |
+| tldw_chatbook/Sync_Interop/product_blobs.py | download_blob | write | 1 | generic_boundary | verified chunks in caller-owned receive buffer |
 | tldw_chatbook/Sync_Interop/notes_mirror.py | NotesMirror.__init__ | connect_private_sqlite | 1 | memory | dormant-default-memory-no-installed-callers |
 | tldw_chatbook/Sync_Interop/sync_state_repository.py | SyncStateRepository | inherits:BaseDB | 1 | qualified | runtime.sync_state |
 | tldw_chatbook/Sync_Interop/sync_state_repository.py | SyncStateRepository._open_connection | connect_private_sqlite | 1 | qualified | runtime.sync_state |
@@ -806,7 +822,8 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/UI/Chatbooks_Window_Improved.py | ChatbooksWindowImproved._scan_chatbooks | ZipFile | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Console_Modules/image.py | ConsoleImageController._h3_reference_from_snapshot | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Console_Modules/message.py | ConsoleMessageController._save_console_message_image._write_images_to_disk | mkdir | 1 | unsupported | miscellaneous |
-| tldw_chatbook/UI/Console_Modules/message.py | ConsoleMessageController._save_console_message_image._write_images_to_disk | write_bytes | 1 | unsupported | miscellaneous |
+| tldw_chatbook/UI/Console_Modules/message.py | ConsoleMessageController._save_console_message_image._write_images_to_disk | open | 1 | unsupported | user-selected attachment export |
+| tldw_chatbook/UI/Console_Modules/message.py | ConsoleMessageController._save_console_message_image._write_images_to_disk | write | 1 | unsupported | user-selected attachment export |
 | tldw_chatbook/UI/Console_Modules/message.py | ConsoleMessageController._serialize_console_message | to_json | 3 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Console_Modules/video.py | ConsoleVideoController._copy_pending_video_external | mkdir | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Console_Modules/video.py | ConsoleVideoController._copy_pending_video_external | open | 2 | unsupported | miscellaneous |
@@ -1376,7 +1393,7 @@ may infer production drain from fixture GC.
 
 ## Configuration and durable-file recovery census (TASK-31992)
 
-| tldw_chatbook/DB/recovery_core.py | _CoreAdapter.discover | connect_private_sqlite | 3 | generic_boundary | qualified-core-reference-discovery |
+| tldw_chatbook/DB/recovery_core.py | _CoreAdapter.discover | connect_private_sqlite | 2 | generic_boundary | qualified-core-reference-discovery |
 | tldw_chatbook/Persona_Visual/recovery.py | _Assets._references | connect_private_sqlite | 1 | generic_boundary | qualified-persona-reference-discovery |
 | tldw_chatbook/TTS/recovery.py | _Profiles.validate | connect_private_sqlite | 1 | generic_boundary | qualified-tts-schema-validation |
 | tldw_chatbook/TTS/recovery.py | _Profiles.capture | copy_private_sqlite | 1 | generic_boundary | qualified-tts-capture |
@@ -3713,8 +3730,7 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/Library/collections_offline_store.py | CollectionsOfflineStore._read_private_file | open_private_binary | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Library/collections_offline_store.py | CollectionsOfflineStore._remove_empty_file_root | secure_private_directory | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Library/collections_offline_store.py | CollectionsOfflineStore._remove_temporaries | secure_private_directory | 1 | unsupported | miscellaneous |
-| tldw_chatbook/Library/collections_offline_store.py | CollectionsOfflineStore._save_copy_locked | atomic_private_write_bytes | 1 | unsupported | miscellaneous |
-| tldw_chatbook/Library/collections_offline_store.py | CollectionsOfflineStore._save_copy_locked | secure_private_directory | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Library/collections_offline_store.py | CollectionsOfflineStore._write_reserved | atomic_private_write_bytes | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Library/ingest_preflight.py | _open_probe | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Library/server_collections_capture_service.py | _mapping | dump | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/Book_Ingestion_Lib.py | _validate_epub_archive | ZipFile | 1 | unsupported | miscellaneous |
@@ -4226,4 +4242,10 @@ Manual (inert) extraction never offers or writes credential material.
 | tldw_chatbook/Personal_Context/repository_keys.py | stored_restore_marker | connect_private_sqlite | 1 | qualified | personal_context.restore_marker; module-owned read-only marker access that avoids importing Backup_Recovery catalogs (TASK-40136) |
 | tldw_chatbook/Personal_Context/recovery.py | _names_account | connect_private_sqlite | 1 | qualified | personal_context.repository; read-only check whether a live database still names a kept account (TASK-41120) |
 | tldw_chatbook/Personal_Context/recovery.py | forget_kept_keys | os.unlink | 1 | generic_boundary | backup_control |
+| tldw_chatbook/Research_Workspace/studio_files.py | read_import | open | 1 | external_input | user-directed Research Studio file import read |
+| tldw_chatbook/Research_Workspace/studio_files.py | save_copy | open | 1 | external_input | user-directed Research Studio file export |
+| tldw_chatbook/Research_Workspace/studio_files.py | save_copy | write | 1 | external_input | user-directed Research Studio file export |
+| tldw_chatbook/Sync_Interop/native_review.py | review_notes | open | 1 | memory | NotesFirstLinkStore.open review workflow call; no-independent-file |
+| tldw_chatbook/Sync_Interop/research_studio_files.py | _presentation | ZipFile | 1 | memory | in-memory BytesIO ZIP directory inspection; no-independent-file |
+| tldw_chatbook/Workspaces/research_studio.py | _file_bytes | write | 1 | memory | in-memory BytesIO buffer assembly; no-independent-file |
 

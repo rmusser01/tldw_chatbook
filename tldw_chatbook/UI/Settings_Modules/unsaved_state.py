@@ -96,6 +96,7 @@ SAVE_WORKER_GROUPS = frozenset(
         "settings-permission-summary",
         "settings-rag-profile-crud",
         "settings-rag-set-active",
+        "settings-reading-bookmark-run",  # applies enrollment and review decisions
         "settings-runtime-source-switch",
         "settings-save-appearance",
         "settings-save-console-behavior",
@@ -109,6 +110,7 @@ SAVE_WORKER_GROUPS = frozenset(
         "settings-snapshot-save",
         "settings-splash-save",
         "settings-ssh-add",
+        "settings-sync-recovery",  # applies the chosen conflict resolution
         "settings-theme-file-action",
         "settings-theme-use",
         "settings-tool-pack-export",

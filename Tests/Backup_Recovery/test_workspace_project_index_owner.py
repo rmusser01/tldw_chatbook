@@ -67,7 +67,7 @@ def test_finite_worker_retires_exact_index_handle(tmp_path):
 
 def test_workspace_successor_catalog_matches_fresh_schema(tmp_path):
     from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
-    from tldw_chatbook.DB.recovery_operations import _WORKSPACES_SCHEMA
+    from tldw_chatbook.DB.recovery_operations import recovery_adapters
 
     db = WorkspaceDB(tmp_path / "workspaces.sqlite")
     with db.connection() as conn:
@@ -77,8 +77,13 @@ def test_workspace_successor_catalog_matches_fresh_schema(tmp_path):
                 "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name"
             )
         )
-    assert (WorkspaceDB._CURRENT_SCHEMA_VERSION, actual) in _WORKSPACES_SCHEMA
-    assert any(version == 8 for version, _ in _WORKSPACES_SCHEMA)
+    schemas = next(
+        owner.schemas
+        for owner in recovery_adapters()
+        if owner.owner_id == "db.workspaces"
+    )
+    assert (WorkspaceDB._CURRENT_SCHEMA_VERSION, actual) in schemas
+    assert any(version == 8 for version, _ in schemas)
     db.close()
 
 

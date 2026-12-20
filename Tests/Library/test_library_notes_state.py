@@ -710,3 +710,24 @@ def test_a_presentation_state_with_a_link_origin_carries_the_back_controls_data(
     assert label(("n-1", long_title)) == "‹ Advisor meeting 2026-09-24 wi…"
     assert cell_len(label(("n-1", long_title), width=60, compact=True)) == 2 + 15
     assert label(None) == ""
+
+
+def test_editor_field_limits_preserve_markup_and_prompt_csv():
+    from tldw_chatbook.Library.library_notes_state import (
+        cap_editor_content,
+        parse_editor_keywords,
+    )
+
+    def sanitize(value, *, max_length):
+        assert max_length == DATABASE_NOTE_KEYWORD_MAX_CHARS
+        return value.strip("!")[:max_length]
+
+    assert cap_editor_content("<p>code</p>!", max_length=11) == "<p>code</p>"
+    assert cap_editor_content(None, max_length=10) == ""
+    assert parse_editor_keywords('a, "b, c", !', sanitize, quoted_csv=True) == [
+        "a", "b, c"
+    ]
+    assert parse_editor_keywords('a, "b, c"', sanitize, quoted_csv=False) == [
+        "a", '"b', 'c"'
+    ]
+    assert parse_editor_keywords(" , !", sanitize, quoted_csv=False) is None

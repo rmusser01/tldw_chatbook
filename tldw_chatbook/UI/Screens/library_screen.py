@@ -207,6 +207,8 @@ from ...Library.library_notes_state import (
     LibraryNotesListState,
     LibraryNotesOperationState,
     build_library_notes_list_state,
+    cap_editor_content,
+    parse_editor_keywords,
     patch_note_records_after_save,
     resolve_note_template_placeholders,
     sort_notes_records,
@@ -492,12 +494,6 @@ from ..Library_Modules.library_media_browse_controller import (
     LibraryMediaBrowseController,
     _retry_failure_reason,
 )
-from ..Library_Modules.library_media_trash_browse_controller import (
-    LibraryMediaTrashBrowseController,
-)
-from ..Library_Modules.library_collections_capture_controller import (
-    LibraryCollectionsCaptureController,
-)
 from ..Library_Modules.library_collections_state import LibraryCollectionsState
 from ..Library_Modules.library_conversations_controller import (
     LibraryConversationsController,
@@ -507,7 +503,7 @@ from ..Library_Modules.library_export_controller import LibraryExportController
 from ..Library_Modules.library_export_state import LibraryExportState
 from ..Library_Modules.library_ingest_state import LibraryIngestState
 from ..Library_Modules.library_media_state import LibraryMediaState
-from ..Library_Modules.library_notes_state import LibraryNotesState
+from ..Library_Modules.library_notes_state import LibraryNotesState, uses_server_notes_source
 from ..Library_Modules import library_notes_sync_attention as notes_sync_attention
 from ..Library_Modules.library_notes_work_session import (
     NotesWorkSessionEvent,
@@ -2402,6 +2398,12 @@ class LibraryScreen(BaseAppScreen):
         super().__init__(app_instance, "library", **kwargs)
         # The registry pre-imports this class without constructing the screen.
         # Keep runtime controllers and their service closures on first use.
+        from ..Library_Modules.library_collections_capture_controller import (
+            LibraryCollectionsCaptureController,
+        )
+        from ..Library_Modules.library_media_trash_browse_controller import (
+            LibraryMediaTrashBrowseController,
+        )
         from ..Library_Modules.library_collections_controller import (
             LibraryCollectionsController,
         )
@@ -3088,7 +3090,7 @@ class LibraryScreen(BaseAppScreen):
                 lambda *a, **k: self._library_list_canvas_showing_list(*a, **k)
             ),
             library_note_keywords_from_input=(
-                lambda *a, **k: self._library_note_keywords_from_input(*a, **k)
+                lambda raw: self._library_note_keywords_from_input(raw, quoted_csv=True)
             ),
             open_library_export_canvas=(
                 lambda *a, **k: self._open_library_export_canvas(*a, **k)
@@ -5206,9 +5208,9 @@ class LibraryScreen(BaseAppScreen):
         }
         if widget_id in direct_roles:
             return direct_roles[widget_id]
-        trash_restore = "library-notes-trash-restore-"
-        if widget_id.startswith(trash_restore):
-            return f"trash-restore:{widget_id.removeprefix(trash_restore)}"
+        for prefix in ("library-notes-trash-restore-", "library-notes-trash-delete-"):
+            if widget_id.startswith(prefix):
+                return f"trash-restore:{widget_id.removeprefix(prefix)}"
         sort_choice = "library-notes-sort-"
         if widget_id.startswith(sort_choice):
             return f"sort-choice:{widget_id.removeprefix(sort_choice)}"
@@ -12956,9 +12958,9 @@ class LibraryScreen(BaseAppScreen):
             # placeholder for the life of the visit. ``_build_library_entry_
             # active_child`` and ``_LIBRARY_RESIDENT_CANVAS_OWNER_ROWS``
             # already pair the two kinds; this site was the odd one out.
-            local_list_surface = True
+            local_list_surface = not uses_server_notes_source(self)
             expected_selector = "#library-notes-canvas"
-            if self._library_lookup_error is None:
+            if not local_list_surface or self._library_lookup_error is None:
                 sync_kind = "notes"
                 replacement = LibraryNotesCanvas(
                     **self._library_notes_list_canvas_kwargs(),
@@ -13426,47 +13428,14 @@ class LibraryScreen(BaseAppScreen):
 
     @staticmethod
     def _sanitize_note_content(value: Any, *, max_length: int) -> str:
-        """Length-cap Library note body content without HTML neutering.
+        return cap_editor_content(value, max_length=max_length)
 
-        ``_sanitize_media_field`` is right for short metadata fields (a
-        title, a highlight quote), but note bodies routinely contain code
-        blocks, HTML/JS snippets in prose, or long-form markdown -- running
-        them through the same control-character stripping and
-        angle-bracket/``onclick=``-pattern neutering would silently mangle
-        legitimate content. The only boundary a note body needs is a hard
-        length cap before it reaches the persistence seam.
-
-        Args:
-            value: The raw ``TextArea`` text to sanitize.
-            max_length: Maximum length to allow before truncation.
-
-        Returns:
-            ``value`` unchanged, truncated to ``max_length`` if needed.
-        """
-        text = str(value or "")
-        if len(text) > max_length:
-            text = text[:max_length]
-        return text
-
-    def _library_note_keywords_from_input(self, raw_value: str) -> list[str] | None:
-        """Parse and sanitize the Library note editor's keywords Input.
-
-        Args:
-            raw_value: The raw ``#library-note-keywords`` Input value.
-
-        Returns:
-            A list of sanitized, non-empty keyword tokens (each capped at
-            100 characters), or ``None`` when no keywords were entered --
-            matching the ``save_note`` seam's "omit keywords" contract.
-        """
-        parsed = [item.strip() for item in (raw_value or "").split(",") if item.strip()]
-        if not parsed:
-            return None
-        sanitized = [
-            self._sanitize_media_field(item, max_length=100) for item in parsed
-        ]
-        sanitized = [item for item in sanitized if item]
-        return sanitized or None
+    def _library_note_keywords_from_input(
+        self, raw_value: str, *, quoted_csv: bool = False
+    ) -> list[str] | None:
+        return parse_editor_keywords(
+            raw_value, self._sanitize_media_field, quoted_csv=quoted_csv
+        )
 
     def _library_notes_user_id(self) -> str:
         return self._notes_controller._library_notes_user_id()
@@ -15162,8 +15131,7 @@ class LibraryScreen(BaseAppScreen):
                 # rail lines and pushed that button out of reach of an
                 # 18-row rail, measured by
                 # ``test_folder_files_low_height_rail_scrolls_to_last_action``.
-                "Everything here is stored on this machine · syncing to a "
-                "server isn't available yet.",
+                "Workspaces are stored on this machine. Workspace sync is unavailable.",
                 id="library-workspace-create-local-copy",
                 classes="library-rail-empty-copy",
             ),
@@ -15422,6 +15390,7 @@ class LibraryScreen(BaseAppScreen):
         shell_grid.set_class(self._notes_state.compact, "library-notes-compact")
         self.call_after_refresh(self._sync_library_ordinary_rail_width_contract)
         from ..Library_Modules.library_browse_route_swap import (  # noqa: PLC0415 -- lazy, same reason as the source-strip import above
+            _build_library_browse_list_child,
             build_library_ordinary_shell_trio,
             library_single_notes_stage,
         )
@@ -15444,20 +15413,7 @@ class LibraryScreen(BaseAppScreen):
                 id="library-rail",
                 classes="destination-workbench-pane",
             )
-            if not self._library_loaded and not self._library_lookup_error:
-                items_child: Widget = Static(
-                    "Loading local Library sources…",
-                    id="library-canvas-loading",
-                    classes="destination-purpose",
-                    markup=False,
-                )
-            elif self._library_lookup_error:
-                items_child = self._library_canvas_error_widget()
-            else:
-                items_child = LibraryNotesCanvas(
-                    **self._library_notes_list_canvas_kwargs(),
-                    id="library-notes-canvas",
-                )
+            items_child = _build_library_browse_list_child(self, LIBRARY_BROWSE_ROUTE_NOTES)
             items_host = Vertical(
                 items_child,
                 id="library-canvas",
@@ -15841,6 +15797,7 @@ class LibraryScreen(BaseAppScreen):
                     is_local_snapshot_canvas = shell.canvas_kind == "conversations" or (
                         shell.canvas_kind == LIBRARY_CANVAS_KIND_NOTES
                         and self._notes_state.source != LIBRARY_NOTES_SOURCE_FILES
+                        and not uses_server_notes_source(self)
                     )
                     if (
                         is_local_snapshot_canvas
@@ -25899,6 +25856,7 @@ class LibraryScreen(BaseAppScreen):
         self._prompts_state.view = "list"
         self._invalidate_library_prompt_detail_generation()
         self._prompts_state.detail = None
+        self._prompts_state.persisted_detail = None
         self._prompts_state.loaded_id = None
         self._prompts_state.detail_selected_name = ""
         self._prompts_state.original_name = ""
@@ -30082,6 +30040,11 @@ class LibraryScreen(BaseAppScreen):
         """
         return self._notes_controller.handle_library_notes_trash_open(event)
 
+    @on(Button.Pressed, ".library-notes-deletion-navigation")
+    def handle_library_notes_deletion_navigation(self, event: Button.Pressed) -> None:
+        """Switch the cross-device deletion receipt displayed in Trash."""
+        self._notes_controller.handle_library_notes_deletion_navigation(event)
+
     @on(Button.Pressed, "#library-notes-trash-back")
     def handle_library_notes_trash_back(self, event: Button.Pressed) -> None:
         """Leave the Trash view for the notes list (task-32144).
@@ -30175,6 +30138,12 @@ class LibraryScreen(BaseAppScreen):
         focused = getattr(self, "focused", None)
         prefix = "library-notes-trash-restore-"
         focused_id = str(getattr(focused, "id", "") or "")
+        if (
+            isinstance(focused, Button)
+            and focused_id.startswith("library-notes-trash-delete-")
+            and focused.can_focus
+        ):
+            return focused
         if focused is None or not focused_id.startswith(prefix):
             return None
         index = focused_id.removeprefix(prefix)
@@ -32032,6 +32001,18 @@ class LibraryScreen(BaseAppScreen):
     def _refresh_library_collections_capture_reader(self) -> None:
         return (
             self._collections_controller._refresh_library_collections_capture_reader()
+        )
+
+    @on(Button.Pressed, "#library-personal-collections")
+    def open_personal_collections(self, event: Button.Pressed) -> None:
+        """Open the local editor for named mixed-member collections."""
+        from ..Library_Modules.personal_collections_editor import (
+            PersonalCollectionsEditor,
+        )
+
+        event.stop()
+        self.app.push_screen(
+            PersonalCollectionsEditor(self.app_instance, self._run_library_service_call)
         )
 
     async def _load_library_collections_capture_entry(self) -> None:

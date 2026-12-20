@@ -233,6 +233,7 @@ MODAL_WIDE_TIER: tuple[tuple[str, int, str], ...] = (
     # cap 170 -- wave 2 (2026-09-19): skip-list follow-ups the triage report
     # named (base caps 100-120 the ladder relaxes at wide viewports)
     ("#notes-recovery-dialog", 170, "Widgets/Library/notes_recovery_dialog.py"),
+    ("#research-studio-editor", 170, "UI/Research_Workspace_Modules/studio_editor.py"),
     ("#skills-recovery-review", 170, "UI/Library_Modules/skills_trust_modals.py"),
     (
         "ChatbookExportManagementWindow > Container",
@@ -319,6 +320,7 @@ MODAL_WIDE_TIER: tuple[tuple[str, int, str], ...] = (
         150,
         "UI/Library_Modules/prompt_collection_manager_modal.py",
     ),
+    ("#pc-dialog", 150, "UI/Library_Modules/personal_collections_editor.py"),
     # cap 150 -- TASK-36522: goal status and File Notes history (base 90)
     (
         "ConsoleGoalStatus > .goal-dialog-panel",
