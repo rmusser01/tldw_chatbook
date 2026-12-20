@@ -2037,6 +2037,8 @@ async def test_timeout_cannot_reenable_host_commands(mobile_browser_case, first_
         await page.locator("#back-button").click()
     await expect(page.locator("#connection-state")).to_contain_text("State uncertain")
     await expect(page.locator("#new-chat-button")).to_be_disabled()
+    await page.locator('#chat-list button[data-session-id="saved-chat"]').click()
+    await expect(page.get_by_role("button", name="Open saved chat")).to_be_disabled()
     assert not any(name == "bootstrap" for name, _ in service.calls)
 
 

@@ -53,7 +53,9 @@ class MobileBrowser:
             self.holds[key].pop(0).set_result(route)
             return
         if key not in self.responses and url.path == API + "/console/snapshot":
-            await route.fulfill(json={"error": "console_unavailable"}, status=503)
+            # Saved-only browsing with no owner yet. A transient outage would
+            # correctly disable New/Open and change the keyboard tab order.
+            await route.fulfill(json={"error": "console_inactive"}, status=503)
             return
         await route.fulfill(
             json=self.responses.get(key, {}),
