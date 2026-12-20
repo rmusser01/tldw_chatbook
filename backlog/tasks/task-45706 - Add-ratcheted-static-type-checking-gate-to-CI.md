@@ -11,7 +11,7 @@ labels:
   - harness
 dependencies: []
 references:
-  - backlog/decisions/385-static-typecheck-gate.md
+  - backlog/decisions/414-static-typecheck-gate.md
   - Docs/superpowers/specs/2026-12-14-static-typecheck-gate-design.md
   - pyproject.toml
   - .github/workflows/lint.yml
@@ -41,7 +41,7 @@ Introduce a fast, pinned, ratcheted static type-checking gate in CI and local pr
 
 ```text
 ADR required: yes
-ADR path: backlog/decisions/385-static-typecheck-gate.md
+ADR path: backlog/decisions/414-static-typecheck-gate.md
 Reason: Introduces pinned mypy==2.3.0 static type-checking in CI and preflight, --no-site-packages + --platform linux determinism rules, layer-ordered scope progression, and per-file ratcheting.
 ```
 
@@ -53,14 +53,14 @@ See [Docs/superpowers/plans/2026-12-14-static-typecheck-gate.md](../../Docs/supe
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-### Approach & Key Decisions (ADR-385)
-- **ADR-385 (`backlog/decisions/385-static-typecheck-gate.md`)**: Selected `mypy==2.3.0` as the pinned static typechecker with `python_version = "3.12"`, `platform = "linux"`, `no_site_packages = true`, `follow_imports = "skip"`, and `ignore_missing_imports = true` in `pyproject.toml` `[tool.mypy]`, ensuring deterministic results across local virtualenvs and CI runners. See [spec](../../Docs/superpowers/specs/2026-12-14-static-typecheck-gate-design.md) and [plan](../../Docs/superpowers/plans/2026-12-14-static-typecheck-gate.md).
+### Approach & Key Decisions (ADR-414)
+- **ADR-414 (`backlog/decisions/414-static-typecheck-gate.md`)**: Selected `mypy==2.3.0` as the pinned static typechecker with `python_version = "3.12"`, `platform = "linux"`, `no_site_packages = true`, `follow_imports = "skip"`, and `ignore_missing_imports = true` in `pyproject.toml` `[tool.mypy]`, ensuring deterministic results across local virtualenvs and CI runners. See [spec](../../Docs/superpowers/specs/2026-12-14-static-typecheck-gate-design.md) and [plan](../../Docs/superpowers/plans/2026-12-14-static-typecheck-gate.md).
 - **Initial layer-ordered scope**: `[tool.mypy].files` is the single source of truth covering `kernel` root modules and packages (`Utils`, `Metrics`, `state`, `runtime_policy`), `DB/`, `app_services.py`, and `Agents/`.
 - **Per-`(file, code)` allow-shrink ratchet**: Stdlib-only `Tests/lint/mypy_gate.py` reads `[tool.mypy].files` via `tomllib`, invokes mypy with `--cache-dir <repo_root>/.mypy_cache/gate`, enforces hard-zero `syntax` and uncoded (`code is None`) errors (forbidden in `Tests/lint/mypy_baseline.tsv`), and compares per-`(posix_rel_path, code)` counts against `Tests/lint/mypy_baseline.tsv` (917 findings across 267 `(file, code)` pairs under `mypy 2.3.0`). Shrinking (`current <= allowed`) passes and prints improvements; `--update-baseline` checks the normalized mypy version header unless `--allow-version-change` is passed. Inline `# type: ignore` escape hatches remain ratcheted by `Tests/lint/suppression_gate.py` (ADR-355).
 - **Preflight & CI wiring**: Wired `Tests/lint/mypy_gate.py` into `scripts/preflight.sh` after `Tests/Architecture/test_layer_direction.py`, and added the `gate-typecheck` job (ADR-359 control runner routing, `pip install mypy==2.3.0`, `Tests/lint/mypy_gate.py`, and `python -m unittest Tests/lint/test_mypy_gate.py -v`) to `.github/workflows/lint.yml`, registered in `Tests/CI/test_self_hosted_runner_routing.py::ROUTES`.
 
 ### Files Modified / Created
-- `backlog/decisions/385-static-typecheck-gate.md`
+- `backlog/decisions/414-static-typecheck-gate.md`
 - `Docs/superpowers/specs/2026-12-14-static-typecheck-gate-design.md`
 - `Docs/superpowers/plans/2026-12-14-static-typecheck-gate.md`
 - `pyproject.toml`

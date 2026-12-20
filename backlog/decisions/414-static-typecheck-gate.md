@@ -1,4 +1,6 @@
-# ADR-385: Ratcheted static type-checking gate (`mypy` per-file baseline)
+# ADR-414: Ratcheted static type-checking gate (`mypy` per-file baseline)
+
+> Renumbered from ADR-385 on 2026-12-20 when unstacking PR #4209 onto `dev` (ADR-385 was taken by `385-ratatui-terminal-client-host-process-and-terminal-handoff.md`).
 
 Status: Accepted 2026-12-14  
 Date: 2026-12-14  

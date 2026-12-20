@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stdlib unit tests for Tests/lint/mypy_gate.py (TASK-45706, ADR-385)."""
+"""Stdlib unit tests for Tests/lint/mypy_gate.py (TASK-45706, ADR-414)."""
 
 from __future__ import annotations
 

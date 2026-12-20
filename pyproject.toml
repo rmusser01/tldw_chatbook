@@ -725,7 +725,7 @@ markers = [
     "emergency_stop_unavailable: the test expects an agent run's emergency-stop check to fail closed because the stop's state could not be read; without it the autouse _redirect_emergency_stop_path fixture fails such a test",
 ]
 
-# Typecheck gate (TASK-45706, ADR-385): syntax/uncoded errors must stay at zero;
+# Typecheck gate (TASK-45706, ADR-414): syntax/uncoded errors must stay at zero;
 # remaining errors in gated layers are ratcheted per file via
 # Tests/lint/mypy_baseline.tsv. CI pins mypy==2.3.0 (see .github/workflows/lint.yml).
 [tool.mypy]
