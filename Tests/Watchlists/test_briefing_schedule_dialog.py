@@ -13,6 +13,7 @@ from Tests.Watchlists.test_watchlists_artifacts_pane import (
     _open_artifacts,
     _open_schedule_draft as _edit,
     _painted_widget,
+    _press_generate,
     _seed_watchlist,
     _use_fake_chat,
     _wait_for_schedule_draft,
@@ -203,10 +204,12 @@ async def test_stop_after_feed_refresh_still_checks_schedule_revision(reschedule
             "UPDATE subscriptions SET last_checked = ?, last_successful_check = ? WHERE id = ?",
             ("2025-01-01 00:00:00", "2025-01-01 00:00:00", source),
         )
+    db.record_check_result(source, error="offline")
     db.set_watchlist_briefing_settings(wid, briefing_cadence_seconds=86400)
     _wire_schedule_command(app)
     async with _open_artifacts(app, wid) as (screen, pilot, host):
         dialog = await _edit(screen, pilot, host, stop=True)
+        assert dialog.row["input_snapshot"].failed_count == 1
         db.record_check_result(source)
         if rescheduled:
             db.set_watchlist_briefing_settings(wid, briefing_cadence_seconds=3600)
@@ -220,6 +223,68 @@ async def test_stop_after_feed_refresh_still_checks_schedule_revision(reschedule
         else:
             assert host.screen is screen
             assert not db.list_briefing_schedules()
+            assert "Last successful check" in screen._briefing_schedule_receipt
+            assert "1 failed" not in screen._briefing_schedule_receipt
+            from tldw_chatbook.UI.Watchlists_Modules.briefing_receipts import (
+                local_schedule_time,
+            )
+
+            previous = local_schedule_time(
+                dialog.row["input_snapshot"].last_successful_check
+            )
+            assert previous not in screen._briefing_schedule_receipt
+
+
+async def test_receipt_read_failure_does_not_undo_stop_or_show_old_health(monkeypatch):
+    from tldw_chatbook.UI.Watchlists_Modules import briefing_schedule_dialog
+
+    app = _build_test_app()
+    wid = _seed_watchlist(app)
+    db = app.subscriptions_db
+    db.set_watchlist_briefing_settings(wid, briefing_cadence_seconds=86400)
+    _wire_schedule_command(app)
+    async with _open_artifacts(app, wid) as (screen, pilot, host):
+        dialog = await _edit(screen, pilot, host, stop=True)
+
+        def unavailable(*args, **kwargs):
+            raise RuntimeError("feed status unavailable")
+
+        monkeypatch.setattr(briefing_schedule_dialog, "inspect_inputs", unavailable)
+        await _confirm_schedule(dialog, pilot, host)
+        assert host.screen is screen
+        assert not db.list_briefing_schedules()
+        assert "Pause feed checks" in screen._briefing_schedule_receipt
+        assert "Last successful check" not in screen._briefing_schedule_receipt
+
+
+@pytest.mark.parametrize("action", ["schedule", "generate"])
+async def test_polling_timestamp_alone_does_not_invalidate_review(monkeypatch, action):
+    app = _build_test_app()
+    wid = _seed_watchlist(app)
+    db = app.subscriptions_db
+    (source,) = app.watchlist_bundle_service.list_sources(wid)
+    earlier = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE subscriptions SET last_checked = ?, last_successful_check = ? WHERE id = ?",
+            (earlier, earlier, source),
+        )
+    chat = _FakeChat()
+    _use_fake_chat(monkeypatch, chat)
+    _wire_schedule_command(app)
+    async with _open_artifacts(app, wid) as (screen, pilot, host):
+        if action == "schedule":
+            dialog = await _edit(screen, pilot, host)
+            dialog.query_one("#briefing-schedule-kind", Select).value = "interval"
+            await pilot.pause()
+            db.record_check_result(source)
+            await _confirm_schedule(dialog, pilot, host)
+            assert host.screen is screen
+            assert db.get_briefing_schedule(wid)["briefing_cadence_seconds"] == 86400
+        else:
+            db.record_check_result(source)
+            await _press_generate(screen, pilot, app, wid)
+            assert len(chat.calls) == 1
 
 
 async def test_crossing_fixed_slot_and_revision_change_both_require_another_review(

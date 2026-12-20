@@ -18,6 +18,7 @@ from textual.widgets import Button, Input, Select, Static
 
 from ...Scheduling.services.briefing_clock import schedule_kind, validate_daily_time
 from ...Scheduling.services.briefing_projection import next_briefing_eligibility
+from ...Subscriptions.briefing_readiness import inspect_inputs
 from ...Subscriptions.db_offload import run_db_off_loop
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
 from ...config import get_cli_setting
@@ -92,6 +93,22 @@ def _read_review(
     )
     row["running"] = bool(getattr(screen._scheduler_loop(), "running", False))
     return row
+
+
+def _same_review(previous: dict[str, Any], current: dict[str, Any]) -> bool:
+    """Compare all settings and reviewed inputs separately from polling times."""
+
+    def settings(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            k: v
+            for k, v in row.items()
+            if k not in {"last_checked_at", "input_snapshot"}
+        }
+
+    inputs = previous["input_snapshot"]
+    return settings(previous) == settings(current) and inputs.matches_review(
+        current["input_snapshot"]
+    )
 
 
 def _current(screen: WatchlistsCollectionsScreen, db: Any, wid: int) -> bool:
@@ -543,7 +560,11 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
                         return reviewed == (draft, None, False)
                     current = _read_review(screen, store, wid)
                     _, due, overdue = _attempts(current, draft, instant)
-                    return row == current and reviewed == (draft, due, overdue)
+                    return _same_review(row, current) and reviewed == (
+                        draft,
+                        due,
+                        overdue,
+                    )
 
                 args = dict(
                     draft,
@@ -576,6 +597,14 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
                     )
                 ):
                     raise ValueError("Invalid schedule receipt")
+                # The command has committed. Freshness is best effort and cannot
+                # turn a successful save into a failure or a retry.
+                try:
+                    payload["input_snapshot"] = await run_db_off_loop(
+                        db, inspect_inputs, db, wid, now=datetime.now(UTC)
+                    )
+                except Exception:  # noqa: BLE001 - never present stale feed health
+                    payload["input_snapshot"] = None
             saved = True
         except Exception as exc:  # noqa: BLE001 - preserve the draft on command failure
             logger.warning(
@@ -595,12 +624,6 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
                 scroll.disabled = False
                 self._render_review(notice)
         if _current(screen, self.db, self.wid):
-            screen._show_saved_schedule(
-                dict(
-                    payload,
-                    input_snapshot=row["input_snapshot"],
-                    polling=row["polling"],
-                )
-            )
+            screen._show_saved_schedule(payload)
         # Ctrl+Q's question may cover the dialog now: close once it is on top.
         self.dismiss_safe_once_when_on_top(None)

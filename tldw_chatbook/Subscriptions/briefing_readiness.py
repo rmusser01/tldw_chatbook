@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal
 
@@ -50,6 +50,14 @@ class BriefingInputs:
     paused_count: int = 0
     overdue_count: int = 0
     last_successful_check: str | None = None
+
+    def matches_review(self, other: BriefingInputs | None) -> bool:
+        """Require the same selection and feed health, ignoring display timestamps."""
+        return isinstance(other, BriefingInputs) and self == replace(
+            other,
+            last_checked_at=self.last_checked_at,
+            last_successful_check=self.last_successful_check,
+        )
 
 
 def _label(value: str | None) -> str:

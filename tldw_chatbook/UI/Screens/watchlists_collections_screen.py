@@ -10336,8 +10336,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 settings = {}
             if (
                 reviewed is None
-                or reviewed != settings.get("input_snapshot")
-                or self._briefing_inputs != reviewed
+                or not reviewed.matches_review(settings.get("input_snapshot"))
+                or not reviewed.matches_review(self._briefing_inputs)
                 or reviewed.state not in {"ready", "partial"}
                 or not reviewed.eligible_count
                 or self._briefing_selection_mode != reviewed.mode
