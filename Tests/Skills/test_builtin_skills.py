@@ -341,7 +341,8 @@ def test_index_cannot_claim_builtin_disabled(tmp_path):
 
 def test_explicit_customize_copies_a_disabled_builtin(tmp_path):
     svc = _svc(tmp_path, frozenset({NAME}))
-    assert asyncio.run(svc.seed_builtin_skills())["seeded"] == []  # blanket seed skips it
+    assert NAME not in asyncio.run(svc.seed_builtin_skills())["seeded"]  # blanket seed skips it
+    assert not (tmp_path / "skills" / NAME).exists()
     assert asyncio.run(svc.seed_builtin_skills(names=[NAME]))["seeded"] == [NAME]
     assert (tmp_path / "skills" / NAME / "SKILL.md").exists()
 
@@ -397,6 +398,9 @@ def _package_copy(tmp_path, monkeypatch):
         (bs.builtin_skill_dir(NAME) / "SKILL.md").read_bytes()
     )
     monkeypatch.setattr(bs, "BUILTIN_SKILLS_DIR", pkg)
+    monkeypatch.setattr(
+        bs, "BUILTIN_SKILL_DIGESTS", {NAME: bs.BUILTIN_SKILL_DIGESTS[NAME]}
+    )
     return pkg / NAME
 
 
