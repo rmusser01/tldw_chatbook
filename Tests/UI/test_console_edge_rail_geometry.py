@@ -242,8 +242,11 @@ async def test_live_resize_reasserts_edge_ownership_and_preserves_rail_intent() 
         assert initial_state.preferred_right_open
 
         collapse = screen.query_one("#console-context-rail-collapse")
-        collapse.focus()
+        # Start the resize with focus established. Widget.focus() queues
+        # this on the app loop and can race the first band crossing.
+        screen.set_focus(collapse)
         await pilot.pause()
+        assert pilot.app.focused is collapse
         checks = [_assert_edge_owned_workbench(screen)]
 
         for width, height in ((120, 30), (100, 30), (100, 24)):
@@ -263,6 +266,11 @@ async def test_live_resize_reasserts_edge_ownership_and_preserves_rail_intent() 
 
         reveal = screen.query_one("#console-context-rail-open")
         assert reveal.display
+        # The real resize handler uses Widget.focus(). Let that queued
+        # handoff finish without assigning focus on the test's behalf.
+        deadline = time.monotonic() + 2.0
+        while pilot.app.focused is None and time.monotonic() < deadline:
+            await pilot.pause(0.01)
         assert pilot.app.focused is reveal
         assert checks == [(150, 30), (120, 30), (100, 30), (100, 24)]
 
