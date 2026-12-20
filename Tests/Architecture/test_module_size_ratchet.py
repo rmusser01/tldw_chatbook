@@ -1378,7 +1378,11 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits): TASK-34100.7 +5 -- the skip
     # confirm hook and the no-model commit (logic in first_run_model_skip.py).
     "tldw_chatbook/UI/Wizards/first_run_model_step.py": 979,
-    "tldw_chatbook/UI/Screens/llm_screen.py": 5143,
+    # 2026-12-20, TASK-47951, dev red at 25b29cdea8 (measured): 5143 -> 5146 (+3).
+    # Grew on #4151 (light tier; it runs this file only for a PR that edits it):
+    # the Lab window imported lazily, its message classes from lab_messages.
+    # Expand the limit, not the code.
+    "tldw_chatbook/UI/Screens/llm_screen.py": 5146,
     "tldw_chatbook/UI/Screens/change_review_screen.py": 4138,
     # TASK-36942.1 (architecture review 2026-10-25, F16): every module of
     # 4,000+ lines that had no row in any of the three size ratchets, each
@@ -2389,7 +2393,12 @@ _BUDGETS: dict[str, int] = {
     # allowlist entry; dev pinned this row while the branch was in flight.
     # owner decision 2026-10-04 (expand limits): 2026-11-29 TASK-33621.110.1
     # +2 -- ArtifactFormat gains MLX and NEMO for managed speech models.
-    "tldw_chatbook/Model_Artifacts/service.py": 4898,
+    # 2026-12-20, TASK-47951, dev red at 25b29cdea8 (measured): 4898 -> 5292 (+394).
+    # Grew on #4151 (light tier; it runs this file only for a PR that edits it):
+    # leased llama.cpp artifacts, local-server pins (delete/replace refused while
+    # a server holds the model), projector import and managed-path refusals.
+    # Expand the limit, not the code.
+    "tldw_chatbook/Model_Artifacts/service.py": 5292,
     # TASK-36947.6: the config-getter default DB is gone (-15).
     # 2026-11-05, TASK-38226: the Markdown card regexes moved to
     # Character_Chat/card_markdown_scan.py as linear scans; 4,760 -> 4,758
