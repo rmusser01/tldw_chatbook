@@ -1,4 +1,10 @@
-"""Unit tests and headless real-TldwCli Feature Map proof checks (TASK-45708)."""
+"""Unit tests and headless real-TldwCli Feature Map proof checks (TASK-45708).
+
+Fast unit tests in this module are enrolled in ``scripts/ui_pr_gate_census.txt``;
+the 8-subprocess ``test_feature_map_core_destination_proof`` nodes stay outside
+``ui-fast-lane`` for shard-budget reasons (~3 min total) and run on changed-PR
+``dev-light`` / nightly lanes.
+"""
 
 from __future__ import annotations
 
@@ -183,6 +189,82 @@ def test_run_journeys_cli_unlinks_stale_artifacts_before_spawn(
     assert entry["passed"] is False
     assert "without writing proof.json" in entry["failures"][0]
     assert "simulated crash" in entry["failures"][0]
+
+
+def test_run_journeys_cli_handles_corrupt_proof_json_without_aborting_batch(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    import subprocess
+    from scripts import feature_map
+
+    calls: list[str] = []
+
+    def fake_subprocess_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        jid = cmd[cmd.index("--_run-one") + 1]
+        calls.append(jid)
+        jdir = tmp_path / jid
+        jdir.mkdir(parents=True, exist_ok=True)
+        if jid == "home":
+            (jdir / "proof.json").write_text("{truncated", encoding="utf-8")
+            return subprocess.CompletedProcess(args=cmd, returncode=1, stdout="", stderr="oom")
+        (jdir / "proof.json").write_text(
+            '{"journey_id": "console", "passed": true, "failures": []}',
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(feature_map.subprocess, "run", fake_subprocess_run)  # type: ignore[attr-defined]
+    summary = feature_map.run_journeys_cli(["home", "console"], out_dir=tmp_path)
+
+    assert calls == ["home", "console"]
+    assert summary["total"] == 2
+    assert summary["failed"] == 1
+    assert summary["passed"] == 1
+    assert "corrupt proof.json" in summary["journeys"][0]["failures"][0]
+    assert summary["journeys"][1]["passed"] is True
+
+
+def test_run_single_journey_capture_error_never_masks_drive_exception(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    import json
+    from contextlib import asynccontextmanager
+    from scripts import feature_map
+
+    @asynccontextmanager
+    async def fake_boot(**_kwargs: object):
+        yield object(), object()
+
+    async def boom_drive(_app: object, _pilot: object) -> dict[str, object]:
+        raise RuntimeError("primary drive failure")
+
+    def boom_capture(*_args: object, **_kwargs: object):
+        raise AttributeError("partial teardown capture crash")
+
+    def ok_state(*_args: object, **_kwargs: object) -> dict[str, object]:
+        return {"screen_class": "HomeScreen", "landmarks": {}}
+
+    from dataclasses import replace
+
+    journey = replace(
+        feature_map.JOURNEYS["home"],
+        required_selectors=(),
+        required_text=(),
+        drive=boom_drive,
+    )
+    monkeypatch.setattr(feature_map, "JOURNEYS", {"home": journey})  # type: ignore[attr-defined]
+    monkeypatch.setattr(feature_map, "isolate_profile", lambda _p: None)  # type: ignore[attr-defined]
+    monkeypatch.setattr(feature_map, "boot_real_app", fake_boot)  # type: ignore[attr-defined]
+    monkeypatch.setattr(feature_map, "capture_frame", boom_capture)  # type: ignore[attr-defined]
+    monkeypatch.setattr(feature_map, "inspect_screen_state", ok_state)  # type: ignore[attr-defined]
+
+    rc = feature_map.run_single_journey("home", out_dir=tmp_path)
+    assert rc == 1
+    proof = json.loads((tmp_path / "home" / "proof.json").read_text(encoding="utf-8"))
+    joined = "\n".join(proof["failures"])
+    assert "primary drive failure" in joined
+    assert "frame capture failed" in joined
+    assert proof["state"] == {"screen_class": "HomeScreen", "landmarks": {}}
 
 
 @pytest.mark.ui

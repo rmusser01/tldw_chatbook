@@ -355,11 +355,15 @@ def run_single_journey(
                 metrics = await journey.drive(app, pilot)
             finally:
                 # Always capture whatever rendered so failures carry visual proof.
+                # Separate guards ensure capture errors never mask journey.drive()'s exception.
                 try:
                     svg, plain_text = capture_frame(app, title=f"FeatureMap: {journey_id}")
-                    state = inspect_screen_state(app, journey.required_selectors)
-                except (RuntimeError, LookupError, ValueError, OSError, AssertionError) as cap_exc:
+                except Exception as cap_exc:
                     failures.append(f"frame capture failed: {cap_exc!r}")
+                try:
+                    state = inspect_screen_state(app, journey.required_selectors)
+                except Exception as state_exc:
+                    failures.append(f"screen state inspection failed: {state_exc!r}")
 
     try:
         asyncio.run(_execute())
@@ -404,7 +408,9 @@ def run_single_journey(
         "state": state,
         "metrics": metrics,
     }
-    proof_path.write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")
+    proof_tmp = journey_dir / ".proof.json.tmp"
+    proof_tmp.write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")
+    os.replace(proof_tmp, proof_path)
     return 0 if passed else 1
 
 
@@ -451,12 +457,47 @@ def run_journeys_cli(
                 check=False,
             )
             if proof_path.is_file():
-                entry = json.loads(proof_path.read_text(encoding="utf-8"))
-                if proc.returncode != 0 and entry.get("passed"):
-                    entry["passed"] = False
-                    entry.setdefault("failures", []).append(
-                        f"child exited {proc.returncode}"
-                    )
+                try:
+                    parsed = json.loads(proof_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as parse_exc:
+                    entry = {
+                        "schema_version": SCHEMA_VERSION,
+                        "journey_id": jid,
+                        "destination": JOURNEYS[jid].destination,
+                        "passed": False,
+                        "duration_s": round(time.monotonic() - started, 3),
+                        "failures": [
+                            f"corrupt proof.json (exit {proc.returncode}, {parse_exc}): "
+                            f"{(proc.stderr or proc.stdout).strip()[-400:]}"
+                        ],
+                        "real_profile_violations": [],
+                        "artifacts": {},
+                        "state": {},
+                        "metrics": {},
+                    }
+                else:
+                    if not isinstance(parsed, dict):
+                        entry = {
+                            "schema_version": SCHEMA_VERSION,
+                            "journey_id": jid,
+                            "destination": JOURNEYS[jid].destination,
+                            "passed": False,
+                            "duration_s": round(time.monotonic() - started, 3),
+                            "failures": [
+                                f"invalid proof.json root type {type(parsed).__name__} (exit {proc.returncode})"
+                            ],
+                            "real_profile_violations": [],
+                            "artifacts": {},
+                            "state": {},
+                            "metrics": {},
+                        }
+                    else:
+                        entry = parsed
+                        if proc.returncode != 0 and entry.get("passed"):
+                            entry["passed"] = False
+                            entry.setdefault("failures", []).append(
+                                f"child exited {proc.returncode}"
+                            )
             else:
                 entry = {
                     "schema_version": SCHEMA_VERSION,
