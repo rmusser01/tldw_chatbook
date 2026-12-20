@@ -1949,6 +1949,7 @@ tool (Read file, List directory, …) has its own switch, both under **Settings
 | **Unarchive** | Returns an archived workspace to the list. It does *not* activate it. |
 | **Add folder** / **Remove** | Bind a folder for agent file tools (new bindings are read-only), or unbind it. |
 | **Allow write** / **Make read-only** | Flips a bound folder's access; the button names the action. The folder's row names its current state: "Read-only" or "Read/write". |
+| **Ask again about project instructions** | Forgets this workspace's remembered Proceed on the project-instructions notice. The next new chat here shows the notice again; other workspaces keep their answer. |
 
 The built-in **Default** workspace has no controls at all: "Chats in the
 built-in Default workspace use private scratch. Create a named Workspace only

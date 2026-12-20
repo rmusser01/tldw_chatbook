@@ -26,6 +26,38 @@ FOCUS_ADD_FOLDER = "add_folder"
 FOCUS_ALLOW_WRITE = "allow_write"
 
 
+class AskAgainAboutProjectInstructionsButton(Button):
+    """Forget one workspace's remembered project-instruction consent.
+
+    ADR-317 amendment (TASK-47859): a Proceed is remembered per workspace,
+    folder set and destination; this is the way to take it back. The button
+    handles its own press so the Settings screen does not grow.
+    """
+
+    LABEL = "Ask again about project instructions"
+    CLEARED = "New chats in this workspace will ask about project instructions again."
+    FAILED = "Couldn't forget the remembered answer. Try again."
+
+    def __init__(self, workspace_id: str) -> None:
+        super().__init__(
+            self.LABEL, id="settings-workspace-instructions-ask-again", compact=True
+        )
+        self.workspace_id = workspace_id
+        self.tooltip = "The next new chat shows the project-instructions notice again."
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        screen = self.screen
+        app = getattr(screen, "app_instance", None) or self.app
+        registry = getattr(app, "workspace_registry_service", None)
+        try:
+            registry.db.clear_project_instruction_acknowledgements(self.workspace_id)
+        except Exception:  # noqa: BLE001 - report it; nothing else changes
+            screen._set_workspace_folder_result(self.FAILED)
+            return
+        screen._set_workspace_folder_result(self.CLEARED)
+
+
 def open_workspace_settings(
     screen: Any, workspace_id: str | None, *, focus: str | None = None
 ) -> None:
@@ -208,3 +240,4 @@ def render_workspace_folder_bindings(
         )
         yield Button("Add folder", id="settings-workspace-folder-add", compact=True)
     yield self._workspace_folder_result_widget(workspace_id)
+    yield AskAgainAboutProjectInstructionsButton(workspace_id)

@@ -1505,3 +1505,32 @@ def test_frozen_v8_workspace_backup_keeps_existing_recovery_boundary(
     assert upgraded.get_schema_version() == WorkspaceDB._CURRENT_SCHEMA_VERSION
     upgraded.close()
     assert adapter.validate(path) == ()
+
+
+def test_genuine_v15_workspace_backup_migrates_project_instruction_acks(
+    tmp_path, monkeypatch
+):
+    """TASK-47859: a v15 backup restores into the v16 consent table, empty."""
+    import sqlite3
+    from threading import Event
+
+    from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate
+    from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
+
+    path = tmp_path / "workspaces-v15.sqlite"
+    with monkeypatch.context() as historical:
+        historical.setattr(WorkspaceDB, "_migrate_v15_to_v16", lambda self: None)
+        db = WorkspaceDB(path)
+        assert db.get_schema_version() == 15
+        db.close()
+    adapter = operational_adapter("workspaces")
+    assert adapter.validate(path) == ()
+    assert validate_candidate(adapter, path, Event(), migrate=True) == ()
+    with sqlite3.connect(path) as connection:
+        assert connection.execute(
+            "SELECT MAX(version) FROM schema_version"
+        ).fetchone() == (16,)
+        assert connection.execute(
+            "SELECT COUNT(*) FROM workspace_project_instruction_acks"
+        ).fetchone() == (0,)
+    assert adapter.validate(path) == ()

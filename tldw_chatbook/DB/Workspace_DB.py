@@ -28,7 +28,7 @@ class WorkspaceDB(SQLiteStoreKernel, BaseDB):
     paint, cProfile in task-2902's notes).
     """
 
-    _CURRENT_SCHEMA_VERSION = 15
+    _CURRENT_SCHEMA_VERSION = 16
     _MIGRATE_V8_TO_V9_STATEMENTS = (
         "CREATE TABLE workspace_binding_authority (binding_id TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision > 0))",
         'CREATE TRIGGER workspace_binding_authority_insert AFTER INSERT ON workspace_runtime_bindings BEGIN INSERT INTO workspace_binding_authority(binding_id,revision) VALUES(NEW.binding_id,1) ON CONFLICT(binding_id) DO UPDATE SET revision=revision+1; END',
@@ -519,17 +519,6 @@ COMMIT;
                         ON DELETE CASCADE
                 );
 
-                -- TASK-47859 (ADR-317 amendment): remembered project-instruction
-                -- consent. Each opaque key hashes one workspace, its bound
-                -- folder set and one provider destination; no raw locator.
-                CREATE TABLE IF NOT EXISTS workspace_project_instruction_acks (
-                    ack_key TEXT PRIMARY KEY,
-                    workspace_id TEXT NOT NULL,
-                    acknowledged_at TEXT NOT NULL,
-                    FOREIGN KEY(workspace_id)
-                        REFERENCES workspace_records(workspace_id)
-                        ON DELETE CASCADE
-                );
                 """
             )
             conn.commit()
@@ -650,6 +639,8 @@ COMMIT;
                 self._migrate_v13_to_v14()
             if version < 15 and self._CURRENT_SCHEMA_VERSION >= 15:
                 self._migrate_v14_to_v15()
+            if version < 16 and self._CURRENT_SCHEMA_VERSION >= 16:
+                self._migrate_v15_to_v16()
             return
 
         # Reserve every existing non-archived name up front (stripped, casefolded)
@@ -725,6 +716,8 @@ COMMIT;
             self._migrate_v13_to_v14()
         if version < 15 and self._CURRENT_SCHEMA_VERSION >= 15:
             self._migrate_v14_to_v15()
+        if version < 16 and self._CURRENT_SCHEMA_VERSION >= 16:
+            self._migrate_v15_to_v16()
 
     def _migrate_v2_to_v3(self) -> None:
         """Add durable Research source-operation intent and stage receipts."""
@@ -883,6 +876,29 @@ COMMIT;
                 for statement in research_studio_files_migration():
                     conn.execute(statement)
 
+    def _migrate_v15_to_v16(self) -> None:
+        """Add local-only remembered project-instruction consent (ADR-317)."""
+        from .workspace_sync_migration import project_instruction_acks_migration
+
+        create, *rest = project_instruction_acks_migration()
+        with self.transaction(immediate=True) as conn:
+            if (
+                conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+                != 15
+            ):
+                return
+            found = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' "
+                "AND name = 'workspace_project_instruction_acks'"
+            ).fetchone()
+            if found is not None and found[0] != create:
+                # An earlier build made it with other text, which recovery's
+                # exact catalog refuses; forgetting the answers only asks again.
+                conn.execute("DROP TABLE workspace_project_instruction_acks")
+                found = None
+            for statement in rest if found is not None else (create, *rest):
+                conn.execute(statement)
+
     def get_schema_version(self) -> int:
         """Return the initialized schema version."""
 
@@ -941,6 +957,15 @@ COMMIT;
                 """,
                 (ack_key, workspace_id, utc_now_iso()),
             )
+
+    def clear_project_instruction_acknowledgements(self, workspace_id: str) -> int:
+        """Forget one workspace's remembered consent; returns the rows removed."""
+
+        with self.transaction() as conn:
+            return conn.execute(
+                "DELETE FROM workspace_project_instruction_acks WHERE workspace_id = ?",
+                (workspace_id,),
+            ).rowcount
 
     def has_runtime_binding(self, binding_kinds: tuple[str, ...]) -> bool:
         """Whether any workspace has a runtime binding of one of these kinds.

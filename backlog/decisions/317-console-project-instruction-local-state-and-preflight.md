@@ -111,6 +111,14 @@ at the same destination still does not count.
   provider-destination fingerprint. It is stored only in the local workspace
   registry (`workspace_project_instruction_acks`), outside every sync path,
   and holds no raw locator or endpoint. Cancel and Disable record nothing.
+- The table arrives with workspace registry schema v16 (a v15 to v16
+  migration). Backup & Recovery accepts v16 and restores a v15 or older
+  backup into v16 with the table empty, so a restore asks again. A table
+  left by an earlier build in a different shape is recreated empty by the
+  migration, so those answers are asked again too.
+- The answer can be taken back: Settings ▸ Workspaces ▸ "Ask again about
+  project instructions" forgets that workspace's remembered answers, and the
+  next new chat there shows the notice again. Other workspaces keep theirs.
 - The per-session notice key and its four-field control envelope are
   unchanged; a session answered from the workspace acknowledgement adopts its
   own notice key as if the user had pressed Proceed in it.

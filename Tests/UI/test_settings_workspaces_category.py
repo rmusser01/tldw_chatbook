@@ -1037,3 +1037,51 @@ async def test_workspace_deep_links_focus_the_fixing_control(request, tmp_path) 
         assert screen._settings_selected_workspace_id == "ws-ro"
         assert isinstance(screen.focused, Button)
         assert "settings-workspace-folder-toggle" in screen.focused.classes
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_ask_again_forgets_only_this_workspaces_project_consent(
+    request, tmp_path
+) -> None:
+    """ADR-317 amendment review: a remembered Proceed can be taken back."""
+    from tldw_chatbook.UI.Settings_Modules.workspace_folder_bindings import (
+        AskAgainAboutProjectInstructionsButton,
+    )
+
+    app = _build_test_app()
+    registry = app.workspace_registry_service
+    for workspace_id in ("ws-one", "ws-two"):
+        registry.create_workspace(workspace_id=workspace_id, name=workspace_id)
+        (tmp_path / workspace_id).mkdir()
+        registry.add_folder_binding(workspace_id, tmp_path / workspace_id)
+        registry.db.record_project_instruction_acknowledgement(
+            workspace_id, f"ack-{workspace_id}"
+        )
+    host = DestinationHarness(app, "settings")
+
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = _active_destination_screen(host)
+        await _open_settings_category(pilot, "#settings-category-workspaces")
+        screen.apply_navigation_context(
+            {"category": "workspaces", "workspace_id": "ws-one"}
+        )
+        await _until(
+            pilot,
+            screen,
+            lambda: bool(screen.query(AskAgainAboutProjectInstructionsButton))
+            and screen._settings_selected_workspace_id == "ws-one",
+        )
+        button = screen.query_one(AskAgainAboutProjectInstructionsButton)
+        assert str(button.label) == "Ask again about project instructions"
+        button.press()
+        await _until(
+            pilot,
+            screen,
+            lambda: AskAgainAboutProjectInstructionsButton.CLEARED
+            in _visible_text(screen),
+        )
+        assert AskAgainAboutProjectInstructionsButton.CLEARED in _visible_text(screen)
+
+    assert not registry.db.has_project_instruction_acknowledgement("ack-ws-one")
+    assert registry.db.has_project_instruction_acknowledgement("ack-ws-two")

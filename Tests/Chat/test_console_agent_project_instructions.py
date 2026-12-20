@@ -1763,28 +1763,38 @@ def test_a_decline_is_claimed_only_by_the_reply_it_ended():
     assert dispatch.take_declined_notice("session", "reply-3") == "disable"
 
 
-@pytest.mark.asyncio
-async def test_new_chat_in_an_acknowledged_workspace_is_not_asked_again(tmp_path):
-    """ADR-317 amendment (TASK-47859): Proceed is remembered for the workspace,
-    its bound folder set and the provider destination. A second new chat there
-    is not asked; a changed folder set or destination asks again."""
+def _acknowledgement_rig(tmp_path, *, answer="proceed", restart=False):
+    """A persisted Console whose new chats in workspace ``w1`` reach consent.
+
+    ``restart`` reopens the same workspace registry file in a fresh registry,
+    store and controller, as an app restart would.
+    """
     game, assets = tmp_path / "game", tmp_path / "assets"
-    game.mkdir()
-    assets.mkdir()
-    (game / "AGENTS.md").write_text(SENTINEL)
+    if not restart:
+        game.mkdir()
+        assets.mkdir()
+        (game / "AGENTS.md").write_text(SENTINEL)
     registry = LocalWorkspaceRegistryService(
         WorkspaceDB(tmp_path / "workspaces.db", client_id="instruction-ack")
     )
-    registry.create_workspace(workspace_id="w1", name="Workspace 1")
-    registry.save_runtime_binding(_binding(game))
+    if not restart:
+        registry.create_workspace(workspace_id="w1", name="Workspace 1")
+        registry.save_runtime_binding(_binding(game))
     store = persisted_console_store(
-        db_path=tmp_path / "chat.db", workspace_registry=registry
+        db_path=tmp_path / ("chat-restarted.db" if restart else "chat.db"),
+        workspace_registry=registry,
     )
-    notices, decisions, endpoint = [], [], ["https://api.example/v1"]
+    rig = SimpleNamespace(
+        registry=registry,
+        assets=assets,
+        notices=[],
+        decisions=[],
+        endpoint=["https://api.example/v1"],
+    )
 
     def confirm(notice):
-        notices.append(notice)
-        return "proceed"
+        rig.notices.append(notice)
+        return answer
 
     class Bridge:
         def record_run_assistant_message(self, run_id, message_id):
@@ -1805,7 +1815,9 @@ async def test_new_chat_in_an_acknowledged_workspace_is_not_asked_again(tmp_path
                 ),
                 warning_codes=(),
             )
-            decisions.append(kwargs["confirm_project_instruction_dispatch"](snapshot))
+            rig.decisions.append(
+                kwargs["confirm_project_instruction_dispatch"](snapshot)
+            )
             return "run-1", RunOutcome(status=RUN_CANCELLED, steps=[], final_text="")
 
     class Gateway:
@@ -1813,7 +1825,7 @@ async def test_new_chat_in_an_acknowledged_workspace_is_not_asked_again(tmp_path
             return with_destination(
                 ConsoleProviderResolution(
                     provider="OpenAI",
-                    base_url=endpoint[0],
+                    base_url=rig.endpoint[0],
                     model="test-model",
                     ready=True,
                     readiness_key="openai",
@@ -1850,18 +1862,80 @@ async def test_new_chat_in_an_acknowledged_workspace_is_not_asked_again(tmp_path
         store.create_session(workspace_id="w1", project_instruction_state=game_selected)
         await controller.submit_draft("question")
 
-    await new_chat_send()
-    await new_chat_send()
-    assert decisions == ["proceed", "proceed"]
-    assert len(notices) == 1  # the second new chat was not asked
+    rig.new_chat_send = new_chat_send
+    return rig
 
-    registry.save_runtime_binding(_binding(assets, "b2"))
-    await new_chat_send()
-    assert len(notices) == 2  # the bound folder set changed
 
-    await new_chat_send()
-    assert len(notices) == 2
-    endpoint[0] = "https://other.example/v1"
-    await new_chat_send()
-    assert len(notices) == 3  # the provider destination changed
-    assert decisions == ["proceed"] * 5
+def _remembered_rows(registry) -> int:
+    with registry.db.connection() as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM workspace_project_instruction_acks"
+        ).fetchone()[0]
+
+
+@pytest.mark.asyncio
+async def test_new_chat_in_an_acknowledged_workspace_is_not_asked_again(tmp_path):
+    """ADR-317 amendment (TASK-47859): Proceed is remembered for the workspace,
+    its bound folder set and the provider destination. A second new chat there
+    is not asked; a changed folder set or destination asks again."""
+    rig = _acknowledgement_rig(tmp_path)
+
+    await rig.new_chat_send()
+    await rig.new_chat_send()
+    assert rig.decisions == ["proceed", "proceed"]
+    assert len(rig.notices) == 1  # the second new chat was not asked
+
+    rig.registry.save_runtime_binding(_binding(rig.assets, "b2"))
+    await rig.new_chat_send()
+    assert len(rig.notices) == 2  # the bound folder set changed
+
+    await rig.new_chat_send()
+    assert len(rig.notices) == 2
+    rig.endpoint[0] = "https://other.example/v1"
+    await rig.new_chat_send()
+    assert len(rig.notices) == 3  # the provider destination changed
+    assert rig.decisions == ["proceed"] * 5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", ["cancel", "disable"])
+async def test_cancel_and_disable_remember_nothing(tmp_path, answer):
+    """ADR-317 amendment: only Proceed is remembered for the workspace."""
+    rig = _acknowledgement_rig(tmp_path, answer=answer)
+
+    await rig.new_chat_send()
+    await rig.new_chat_send()
+
+    assert rig.decisions == [answer, answer]
+    assert len(rig.notices) == 2  # nothing was remembered, so asked again
+    assert _remembered_rows(rig.registry) == 0
+
+
+@pytest.mark.asyncio
+async def test_remembered_consent_survives_a_restart(tmp_path):
+    """The acknowledgement lives in the workspace registry file, not memory."""
+    first = _acknowledgement_rig(tmp_path)
+    await first.new_chat_send()
+    assert len(first.notices) == 1
+    first.registry.db.close()
+
+    restarted = _acknowledgement_rig(tmp_path, restart=True)
+    await restarted.new_chat_send()
+
+    assert restarted.notices == []
+    assert restarted.decisions == ["proceed"]
+
+
+@pytest.mark.asyncio
+async def test_ask_again_makes_the_next_new_chat_ask(tmp_path):
+    """Settings' "Ask again about project instructions" takes the answer back."""
+    rig = _acknowledgement_rig(tmp_path)
+    await rig.new_chat_send()
+    await rig.new_chat_send()
+    assert len(rig.notices) == 1
+
+    assert rig.registry.db.clear_project_instruction_acknowledgements("w1") == 1
+    await rig.new_chat_send()
+
+    assert len(rig.notices) == 2
+    assert rig.decisions == ["proceed"] * 3
