@@ -221,6 +221,16 @@ class ConsoleDispatchRecoveryRegion(Widget):
             self.refresh(recompose=True, layout=True)
         return True
 
+    def sync_from_store(self, store: Any, session_id: str) -> bool:
+        """``sync_recovery`` with ``store``'s owner for ``session_id``.
+
+        ChatScreen's composer sync calls this (TASK-33621.195 moved the read
+        here from ``ChatScreen._sync_console_composer_action_state``).
+        """
+        return self.sync_recovery(
+            session_id, store.dispatch_recovery_for_presentation(session_id)
+        )
+
     def _warning_line(self) -> str:
         """The warning line's idle text: the warning, else the reason.
 
