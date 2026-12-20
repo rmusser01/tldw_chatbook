@@ -47,7 +47,8 @@ QUIT_TABS_NOTE = (
 )
 #: How many affected tabs the quit dialog names before "and N more".
 QUIT_TAB_NAME_LIMIT = 5
-TAB_NUMBER_NOTE = "Tab numbers follow the Console tab strip from left to right."
+#: TASK-47884: a tab whose title is blank is named this in the dialogs.
+UNTITLED_TAB_LABEL = "Untitled chat"
 
 _ROUND_LINES = (
     (CONSOLE_PENDING_APPROVAL_KIND, "Tool approvals: denied; runs cancelled."),
@@ -119,6 +120,35 @@ class ConsoleQuitImpact:
 def tab_display_title(tab_number: int | None) -> str:
     """Identify a tab without copying a possibly prompt-derived title."""
     return "Tab" if tab_number is None else f"Tab {tab_number}"
+
+
+def tab_title_label(title: object) -> str:
+    """The title a tab's strip shows, for close and quit dialog text only.
+
+    TASK-47884 (ADR-098 amendment): one terminal-safe line cut to the strip's
+    width. Never log or persist it; the loss projections keep "Tab N".
+    """
+    from tldw_chatbook.Utils.character_display_text import (
+        sanitize_character_display_label,
+    )
+    from tldw_chatbook.Widgets.Console.console_session_surface import (
+        CONSOLE_SESSION_TITLE_MAX_CHARACTERS,
+        ConsoleSessionSurface,
+    )
+
+    if not sanitize_character_display_label(
+        title, max_characters=CONSOLE_SESSION_TITLE_MAX_CHARACTERS
+    ):
+        return UNTITLED_TAB_LABEL
+    return ConsoleSessionSurface._display_title(str(title))
+
+
+def visible_tab_titles(store: Any) -> dict[str, str]:
+    """Each open tab's strip title by session id, for dialog text only."""
+    try:
+        return {session.id: tab_title_label(session.title) for session in store.sessions()}
+    except Exception:  # noqa: BLE001 -- a label must never block close or quit
+        return {}
 
 
 def visible_composer_draft(owner: Any) -> tuple[str, str] | None:
@@ -242,16 +272,21 @@ def _loss_lines(totals: ConsoleLossTotals, *, one_tab: bool) -> list[str]:
 
 def close_dialog_message(impact: ConsoleSessionCloseImpact) -> str:
     """The close dialog's body: only what closing this one tab would lose."""
-    message = f"Saved history stays in Library.\n{TAB_NUMBER_NOTE}"
+    message = "Saved history stays in Library."
     lines = _loss_lines(ConsoleLossTotals.of((impact,)), one_tab=True)
     if lines:
         message += "\nClosing will discard or cancel:\n" + "\n".join(lines)
     return message
 
 
-def quit_dialog_message(impact: ConsoleQuitImpact) -> str:
-    """The quit dialog's body: summed losses, the tabs they are in, the note."""
-    names = [f'"{title}"' for title, _impact in impact.tabs]
+def quit_dialog_message(impact: ConsoleQuitImpact, store: Any = None) -> str:
+    """The quit dialog's body: summed losses, the tabs they are in, the note.
+
+    With the Console ``store``, each tab is named by its strip title at render
+    time (TASK-47884); without it, or for a tab it lacks, by "Tab N".
+    """
+    titles = visible_tab_titles(store) if store is not None else {}
+    names = [f'"{titles.get(loss.session_id, label)}"' for label, loss in impact.tabs]
     named = ", ".join(names[:QUIT_TAB_NAME_LIMIT])
     if len(names) > QUIT_TAB_NAME_LIMIT:
         named += f" and {len(names) - QUIT_TAB_NAME_LIMIT} more"
@@ -259,5 +294,5 @@ def quit_dialog_message(impact: ConsoleQuitImpact) -> str:
     return (
         "Quitting Chatbook will cancel or discard:\n\n"
         + "\n".join(lines)
-        + f"\n\nAffected tabs: {named}\n{TAB_NUMBER_NOTE}\n\n{QUIT_TABS_NOTE}"
+        + f"\n\nAffected tabs: {named}\n\n{QUIT_TABS_NOTE}"
     )

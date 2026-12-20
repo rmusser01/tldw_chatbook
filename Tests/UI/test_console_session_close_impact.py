@@ -169,9 +169,9 @@ def test_close_dialog_lists_only_non_zero_rows_including_unsent_turns() -> None:
         )
     )
 
+    # TASK-47884: tabs are named by title, so no numbering note.
     assert message.splitlines() == [
         "Saved history stays in Library.",
-        "Tab numbers follow the Console tab strip from left to right.",
         "Closing will discard or cancel:",
         "Unsent turns needing attention: 2",
     ]
@@ -220,31 +220,48 @@ def test_quit_dialog_names_five_tabs_then_counts_the_rest(
 
 
 @pytest.mark.parametrize(
-    "stored_title",
+    ("stored_title", "shown"),
     [
-        "",
-        "private case 827",
-        "renamed private case 827",
-        "[bold]Plan[/bold]",
-        "x" * 80,
+        ("", "Untitled chat"),
+        ("private case 827", "private case 827"),
+        ("[bold]Plan[/bold]", "[bold]Plan[/bold]"),
+        ("[b]x[/] two\nlines", "[b]x[/] two lines"),
+        ("\x1b[31mred\x07", "?[31mred?"),
+        ("x" * 80, "x" * 18 + "…"),
     ],
 )
-def test_close_and_quit_label_a_tab_the_same_way(
-    stored_title: str,
+def test_close_and_quit_name_a_tab_by_its_strip_title(
+    stored_title: str, shown: str
 ) -> None:
-    """The close dialog, its failure toasts and the quit list share one label."""
+    """TASK-47884 (ADR-098 amendment): the close dialog, its failure toasts and
+    the quit list name a tab by the title its strip shows: one safe line,
+    controls neutralised, cut to the strip's width with an ellipsis."""
+    from tldw_chatbook.UI.Console_Modules.loss_inventory import (
+        ConsoleQuitImpact,
+        quit_dialog_message,
+    )
+    from tldw_chatbook.Widgets.Console.console_session_surface import (
+        ConsoleSessionSurface,
+    )
+
     store = SimpleNamespace(
         sessions=lambda: (SimpleNamespace(id="session-1", title=stored_title),)
     )
     controller = ConsoleSessionController.__new__(ConsoleSessionController)
     controller._chat_store_accessor = lambda: store
 
-    close_label = controller._session_close_display_title("session-1")
+    assert controller._session_close_display_title("session-1") == shown
+    if stored_title:
+        assert shown == ConsoleSessionSurface._display_title(stored_title)
+    impact = ConsoleQuitImpact(
+        revision=1, tabs=(("Tab 1", _draft_only_impact("session-1")),)
+    )
+    lines = quit_dialog_message(impact, store).splitlines()
+    assert f'Affected tabs: "{shown}"' in lines
+    assert not any("Tab numbers" in line for line in lines)
 
-    assert close_label == "Tab 1"
 
-
-def test_loss_labels_count_loss_free_tabs_and_never_copy_any_title() -> None:
+def test_loss_projection_stays_content_free_and_titles_are_added_when_rendered() -> None:
     from tldw_chatbook.UI.Console_Modules.loss_inventory import (
         console_quit_impact,
         quit_dialog_message,
@@ -272,8 +289,11 @@ def test_loss_labels_count_loss_free_tabs_and_never_copy_any_title() -> None:
     controller = ConsoleSessionController.__new__(ConsoleSessionController)
     controller._chat_store_accessor = lambda: store
     impact = console_quit_impact(runtime)
+    # The projection stays content-free (TASK-33628.17); TASK-47884 adds the
+    # title only when the dialog text is rendered.
     assert [(title, loss.session_id) for title, loss in impact.tabs] == [("Tab 2", "1")]
-    assert controller._session_close_display_title("1") == "Tab 2"
-    assert controller._session_close_display_title("gone") == "Tab"
     assert "private" not in repr(impact)
     assert "private" not in quit_dialog_message(impact)
+    assert 'Affected tabs: "private title 1"' in quit_dialog_message(impact, store)
+    assert controller._session_close_display_title("1") == "private title 1"
+    assert controller._session_close_display_title("gone") == "Tab"

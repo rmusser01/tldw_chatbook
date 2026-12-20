@@ -1,7 +1,7 @@
 ---
 id: TASK-47884
 title: Name tabs by title in the quit dialog
-status: To Do
+status: Done
 created_date: 2026-12-19 21:24
 labels:
 - console
@@ -17,8 +17,8 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The quit dialog names affected tabs by their visible titles
-- [ ] #2 Regression test pins it
+- [x] #1 The quit dialog names affected tabs by their visible titles
+- [x] #2 Regression test pins it
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -26,23 +26,35 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 <!-- SECTION:PLAN:BEGIN -->
 1. Trace where the quit dialog gets its tab labels, and check for a governing decision.
 2. If the labels are positional by decision, send the finding back for an owner ruling rather than reversing a recorded privacy rule here (precedent: lessons-testing-evidence "A finding filed as 'the product contradicts the ADR'...", TASK-47519).
+3. (2026-12-20, owner chose option (a)) Amend ADR-098 for the rendered dialog text only. Keep the close and quit projections content-free, and look up the strip title when the text is rendered. Write tests first: the dialogs show the strip title, literal markup, newline and long titles are safe, and no log line carries the title. Update the tests that pin "Tab N", and the User Guide.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-NOT IMPLEMENTED: this finding contradicts an ADR and needs an owner ruling.
+Owner decision (2026-12-20, relayed by the coordinator): option (a). The close dialog, its failure notice and the quit dialog name tabs by their visible tab-strip title. ADR-098's loss-dialog section has a dated amendment. It reverses the 2026-10-31 "Tab N" rule for the rendered text only and keeps everything else.
 
-Cause (traced on base 64e6b4b137):
-- `loss_inventory.py:196-208` (`console_quit_impact`) labels every affected tab with `tab_display_title(tab_number)`.
-- `loss_inventory.py:119-121` returns "Tab N". Its docstring: "Identify a tab without copying a possibly prompt-derived title."
-- `quit_dialog_message` (`loss_inventory.py:252-263`) prints 'Affected tabs: "Tab 1"' and then `TAB_NUMBER_NOTE` (`loss_inventory.py:50`). The close dialog takes the same label through `session.py:3407-3422` `_session_close_display_title`.
+Cause (traced on base 64e6b4b137, kept for the record): `loss_inventory.py` `console_quit_impact` labelled each affected tab with `tab_display_title` ("Tab N"). `quit_dialog_message` printed that label plus `TAB_NUMBER_NOTE`. The close dialog and toasts took the same label through `session.py` `_session_close_display_title`. This was deliberate (ADR-098, TASK-33628.17).
 
-This is deliberate. ADR-098, section "Loss-dialog label clarification (2026-10-31, TASK-33628.17)" (`backlog/decisions/098-visible-bounded-console-prompt-queue.md:210-227`), says the close and quit projections "must not include session titles". The reason it gives: an auto-title can be the complete first prompt, and a renamed title can hold private text. It also rules that sanitizing or truncating does not make either content-free. TASK-33628.17 (label `privacy`) implemented it, and `Tests/UI/test_console_session_close_impact.py` and `Tests/UI/test_app_quit_guard.py` pin "Tab N" and the numbering note.
+Where titles flow. The projection (`ConsoleQuitImpact.tabs`, `ConsoleSessionCloseImpact`) is used for the dialog text and for the quit flow's revision re-check (`console_quit_impact(runtime) == impact`). It is not logged or exported. The close label reaches only the dialog title and the `notify(..., markup=False)` toasts. `_report_session_close_failure` logs stage, error type and origin, never the title. The projection therefore stays content-free ("Tab N" labels, session ids), and the title is looked up only when text is rendered.
 
-AC#1 cannot be met without amending ADR-098 and reversing TASK-33628.17. No code was changed. Owner choices: (a) amend ADR-098 so the dialogs may show the strip's visible (truncated) titles; (b) keep positional labels and make them findable instead, for example by showing tab numbers in the strip.
+Changes:
+- `loss_inventory.py`: new `tab_title_label(title)` returns the strip's own `ConsoleSessionSurface._display_title`: one sanitized line, controls shown as "?", newlines collapsed, cut to 19 cells with an ellipsis. A blank title reads "Untitled chat". New `visible_tab_titles(store)` maps session id to that label and never raises. `quit_dialog_message(impact, store=None)` names each tab from it, falling back to "Tab N". `TAB_NUMBER_NOTE` is removed from both dialogs.
+- `session.py` `_session_close_display_title`: the strip title, or "Tab" once the tab is gone.
+- `app_lifecycle.py`: passes the runtime's store to `quit_dialog_message`, a one-line change with no net growth (the file sits at its 2,174 budget).
+- Dialogs already render title and message with `markup=False` (`confirmation_dialog.py:142-143`), and toasts pass `markup=False`. No tooltip interpolates a title here.
 
-Re-checked 2026-12-20 when asked to finish the task: ADR-098 (lines 210-227) is unchanged and still rules out titles in the close and quit projections, "Sanitization and truncation do not make either content-free". An owner ruling is still needed before AC#1 can be met. Option (a) means amending ADR-098 and changing `tab_display_title` plus the pins in `test_console_session_close_impact.py` and `test_app_quit_guard.py`. Option (b) changes the tab strip, which ADR-098 says "keeps its normal titles", and touches the strip-fit tests.
+Tests (written first; the UI test failed on the old sources with 'Affected tabs: "Tab 1"'):
+- `Tests/UI/test_console_session_close_impact.py::test_close_and_quit_name_a_tab_by_its_strip_title[*]`: blank, plain, `[bold]` markup, `[b]x[/]` with a newline, an ESC/BEL control title, and an 80-char title. The close label and the quit line both show the strip's label.
+- `...::test_loss_projection_stays_content_free_and_titles_are_added_when_rendered`: `repr(impact)` and the store-less message carry no title, and the rendered message does.
+- `Tests/UI/test_console_quit_loss_guard.py::test_close_and_quit_show_the_strip_title_literally_and_never_log_it` (real app, 235x52, PR-gate census): renames the tab to `[b]Quarterly[/] plan\nsecond line xxx…`. Both dialogs paint the strip label `[b]Quarterly[/] pl…` literally. A loguru sink attached after start-up, with a probe line proving it stayed attached, sees neither the raw nor the shown title.
+- Updated deliberately: `test_app_quit_guard.py` ("Chat 1"); `test_console_quit_loss_guard.py` (Temporary-tab tests now expect the prompt-derived or renamed title; the Home test was renamed and its census row updated); `test_console_session_tab_close.py` (12 "Tab 2" pins now expect the strip title, via a `_strip_title` helper); `test_console_command_rows_not_loss.py` (two tabs can share one strip title, "Reply with exactly…", so the check that the saved tab is not listed now reads the content-free projection's session ids).
+
+Verification (2026-12-20, branch fix/console-ux-E-chrome on ee572770f1 plus this change): affected files (close-impact, quit guards, tab close, command rows, size ratchet, ordinary-tree widening) 300 passed, 6 failed. Of the 6, 3 were test-side fixes, now green in an 18-passed re-run of the two files they belong to. Two are size-ratchet rows for files the branch does not touch (llm_screen.py and Model_Artifacts/service.py), which are base reds. The last, the close dialog's Stay not yet mounted under load in the command-rows draft test, passed unchanged in the re-run. Strip-fit files: 25 passed, 5 failed, and the same 5 fail on the pre-change sources (4 RecoveryRequired, 1 empty tab render). Size ratchets serial: only those two untouched rows fail; chat_screen.py is 24669 against 24678 on base. ruff F, ruff_gate, markup check and preflight all OK.
+
+Docs: `Docs/User_Guide/console/sessions-tabs-workspaces.md` (close and quit paragraphs).
+
+Option (b) (ordinals in the strip) was started and then dropped when the owner chose (a); none of it was kept.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

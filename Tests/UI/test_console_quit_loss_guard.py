@@ -17,6 +17,7 @@ fails with "Ctrl+Q quit straight past ...": the quit ran without a dialog.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 
 import pytest
 from textual.widgets import Button, Input
@@ -28,6 +29,7 @@ from tldw_chatbook.Chat.attachment_core import PendingAttachment
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
+from tldw_chatbook.Widgets.Console.console_session_surface import ConsoleSessionSurface
 
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.asyncio]
 
@@ -290,9 +292,10 @@ async def test_ctrl_q_counts_a_temporary_chat_with_a_parked_unsent_turn(monkeypa
             row.startswith("Affected tabs:") and f'"{title}"' in row for row in rows
         ), rows
         assert not any(row.endswith(": 0") for row in rows), rows
-        # No title exception: a short prompt can be the entire automatic title.
-        assert _TEMPORARY_PROMPT not in dialog.message
-        assert '"Tab 2"' in dialog.message
+        # TASK-47884: the tab is named by the title its strip shows (here the
+        # whole short prompt); the dialog no longer numbers tabs.
+        assert f'"{_TEMPORARY_PROMPT}"' in dialog.message
+        assert '"Tab 2"' not in dialog.message
 
         await _stay(pilot, app, console)
         assert events == []
@@ -301,10 +304,11 @@ async def test_ctrl_q_counts_a_temporary_chat_with_a_parked_unsent_turn(monkeypa
 
 
 @pytest.mark.parametrize("renamed", [False, True])
-async def test_ctrl_q_from_home_keeps_short_and_renamed_titles_private(
+async def test_ctrl_q_from_home_names_the_tab_by_its_current_title(
     monkeypatch, renamed
 ):
-    """A real accepted Temporary input cannot leak through a tab label on Home."""
+    """TASK-47884: quit from Home names the Temporary tab by its strip title,
+    the automatic one or the one it was renamed to."""
     from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 
     events: list[str] = []
@@ -337,9 +341,10 @@ async def test_ctrl_q_from_home_keeps_short_and_renamed_titles_private(
         await _until(pilot, lambda: type(app.screen).__name__ == "HomeScreen", "Home")
         home = app.screen
         dialog = await _ctrl_q_asks(pilot, app, events, "the Temporary tab on Home")
-        assert _TEMPORARY_PROMPT not in dialog.message
-        assert private_title not in dialog.message
-        assert 'Affected tabs: "Tab 2"' in dialog.message
+        shown = ConsoleSessionSurface._display_title(private_title)  # strip's cut
+        assert f'Affected tabs: "{shown}"' in dialog.message
+        if renamed:
+            assert _TEMPORARY_PROMPT not in dialog.message
         await _stay(pilot, app, home)
         assert session.title == private_title
         assert len(app.console_runtime.recoveries_for_session(session_id)) == 1
@@ -403,8 +408,7 @@ async def test_tab_close_reports_a_parked_unsent_turn(monkeypatch):
         close_dialog = app.screen
         assert "Unsent turns needing attention: 1" in close_dialog.message.splitlines()
         assert _TEMPORARY_PROMPT not in close_dialog.message
-        assert _TEMPORARY_PROMPT not in str(close_dialog.title)
-        assert '"Tab 2"' in str(close_dialog.title)
+        assert str(close_dialog.title) == f'Close tab "{_TEMPORARY_PROMPT}"?'
         await pilot.click(close_dialog.query_one("#cancel-button", Button))
         await _until(pilot, lambda: app.screen is console, "Stay on the close dialog")
         assert temporary_id in {session.id for session in store.sessions()}
@@ -480,3 +484,67 @@ async def test_quit_totals_equal_the_sum_of_every_tabs_close_impact(monkeypatch)
         assert temporary_id in {session.id for session in store.sessions()}
         await _stay(pilot, app, console)
         assert events == []
+
+
+async def test_close_and_quit_show_the_strip_title_literally_and_never_log_it(
+    monkeypatch,
+):
+    """TASK-47884 (ADR-098 amendment): both dialogs name the tab by the title
+    its strip shows, rendered literally (markup, newline, long). The title is
+    on screen only: no log line carries it."""
+    from loguru import logger
+    from textual.widgets import Label, Static
+
+    title = "[b]Quarterly[/] plan\nsecond line " + "x" * 40
+    captured: list[str] = []
+    events: list[str] = []
+    app = _app_with_quit_recorder(monkeypatch, events)
+    sink = None
+    try:
+        async with app.run_test(size=(235, 52)) as pilot:
+            console = await _mounted_console(app, pilot)
+            # App start-up resets loguru's handlers, so attach once it is up.
+            sink = logger.add(lambda line: captured.append(str(line)), level="TRACE")
+            store = console._ensure_console_chat_store()
+            session_id = store.active_session_id
+            store.rename_session(session_id, title)
+            await console._sync_console_native_session_tabs()
+            await _type_into_composer(pilot, console, _DRAFT)
+            tab = console.query_one(f"#console-session-tab-{session_id}", Button)
+            shown = str(tab.label)
+            assert shown == "[b]Quarterly[/] pl…"  # the strip's 19-cell cut
+
+            dialog = await _ctrl_q_asks(pilot, app, events, "the renamed tab's draft")
+            assert f'Affected tabs: "{shown}"' in _message_rows(dialog)
+            painted = str(dialog.query_one(".dialog-message", Label).render())
+            assert f'"{shown}"' in painted  # literal: markup=False
+            await _stay(pilot, app, console)
+
+            await pilot.click(f"#console-close-session-tab-{session_id}")
+            await _until(
+                pilot,
+                lambda: isinstance(app.screen, ConfirmationDialog)
+                and str(app.screen.title).startswith("Close tab"),
+                "the close dialog",
+            )
+            close_dialog = app.screen
+            await _until(
+                pilot,
+                lambda: bool(close_dialog.query("#cancel-button"))
+                and close_dialog.query_one("#cancel-button").has_focus,
+                "the close dialog to focus Stay",
+            )
+            heading = str(close_dialog.query_one(".dialog-title", Static).render())
+            assert heading == f'Close tab "{shown}"?'
+            await pilot.press("escape")
+            await _until(pilot, lambda: app.screen is console, "Stay on close")
+            assert events == []
+            logger.debug("TASK-47884 log-capture probe")
+    finally:
+        if sink is not None:
+            with contextlib.suppress(ValueError):
+                logger.remove(sink)
+    log_text = "\n".join(captured)
+    assert "TASK-47884 log-capture probe" in log_text, "the sink was detached early"
+    for fragment in ("Quarterly", "second line", shown):
+        assert fragment not in log_text, fragment

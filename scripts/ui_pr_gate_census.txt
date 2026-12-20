@@ -1892,8 +1892,12 @@ Tests/UI/test_console_quit_loss_guard.py::test_ctrl_q_with_only_a_composer_draft
 Tests/UI/test_console_quit_loss_guard.py::test_ctrl_q_counts_a_temporary_chat_with_a_parked_unsent_turn
 Tests/UI/test_console_quit_loss_guard.py::test_tab_close_reports_a_parked_unsent_turn
 
-# PR3303: no prompt-derived or explicitly renamed title in app quit from Home.
-Tests/UI/test_console_quit_loss_guard.py::test_ctrl_q_from_home_keeps_short_and_renamed_titles_private
+# PR3303, reversed by TASK-47884 (2026-12-20, ADR-098 amendment): app quit from
+# Home names the tab by its current title, automatic or renamed.
+Tests/UI/test_console_quit_loss_guard.py::test_ctrl_q_from_home_names_the_tab_by_its_current_title
+# TASK-47884 (2026-12-20): close and quit show the strip title literally and no
+# log line carries it (one case, ~15 s locally).
+Tests/UI/test_console_quit_loss_guard.py::test_close_and_quit_show_the_strip_title_literally_and_never_log_it
 # TASK-37600: app-backed character prompt seeds use isolated private profiles;
 # individual nodes stay within the UI gate's per-entry time budget (~20 s each).
 Tests/UI/test_character_session_prompt_seed.py::test_personas_start_chat_seeds_template_provenance_with_global_name

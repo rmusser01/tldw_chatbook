@@ -226,6 +226,18 @@ Allowing explicitly renamed labels was considered, but the label alone cannot
 prove that it is free of private content. No persistence or restart behavior
 changes. See TASK-33628.1 AC2 and TASK-14806 AC7.
 
+**Amendment (2026-12-20, owner decision, TASK-47884).** The close dialog, its
+failure notice and the quit dialog name affected sessions by their visible
+tab-strip title: the same sanitized single line the strip shows, cut to its
+width with an ellipsis, "Untitled chat" when blank, and plain **Tab** when a
+close target is gone. The numbering note is removed. This reverses the
+2026-10-31 **Tab N** rule for the rendered dialog and notice text only. The
+owner chose recognisability over keeping titles out of the dialog. The close
+and quit projections stay content-free (their labels remain **Tab N** and
+session IDs): the title is looked up only when the text is rendered, with
+markup off, and must not reach logs, diagnostics, screen-snapshot or redaction
+artifacts, crash reports or anything persisted.
+
 ## Links
 
 - [Console Prompt Queue Design](../../Docs/superpowers/specs/2026-08-09-console-prompt-queue-design.md)
