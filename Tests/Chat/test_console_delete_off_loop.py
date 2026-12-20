@@ -102,6 +102,28 @@ async def test_a_failed_write_reaches_settle_and_then_the_awaiter(database):
     assert len(errors) == 1 and isinstance(errors[0], ValueError)
 
 
+async def test_pending_undo_lookup_retires_its_worker_connection(tmp_path):
+    """An empty startup lookup retains only the original Console handle."""
+    from tldw_chatbook.Chat.console_delete_receipts import pending_delete_receipt
+
+    db = CharactersRAGDB(tmp_path / "undo-lookup.sqlite", client_id="undo-lookup")
+    try:
+        original = db.get_connection()
+        assert db.registered_connection_count() == 1
+
+        def settled(receipt, error):
+            assert error is None
+            assert receipt is None
+            assert db.registered_connection_count() == 1
+
+        await run_durable_off_loop(
+            db, lambda: pending_delete_receipt(db), settled, read_only=True
+        )
+        assert db.get_connection() is original
+    finally:
+        db.close_connection()
+
+
 async def test_a_cancelled_awaiter_still_settles_once_on_the_loop():
     loop = asyncio.get_running_loop()
     loop_thread = threading.get_ident()

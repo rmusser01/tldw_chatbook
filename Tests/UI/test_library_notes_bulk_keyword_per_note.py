@@ -581,17 +581,25 @@ async def test_a_writer_started_mid_run_gets_in_within_a_second(
 # -- PR #3423 Qodo 3 and 4: no half-written note, no unused keyword ----------
 #
 # Without Sync v2 (the plain local path, ``_sync_local_note_keywords``), a
-# database failure injected by a trigger in the test's own database file, so
-# it fires on the worker thread's own connection too. Base (``bd01c0e46b``):
+# inject a SQLite failure on the worker's connection after catalog admission.
+# A persistent trigger changes the installed schema. Base (``bd01c0e46b``):
 # ONE ``note_transaction`` around every note, each call's exception caught --
 # a link whose ``note_keywords`` row was written before its ``sync_log`` row
 # failed was committed (Qodo 3), and the keyword was created before any link
 # was tried (Qodo 4).
 
 
-def _fault(tmp_path, ddl: str) -> None:
-    with sqlite3.connect(tmp_path / "notes.sqlite3") as connection:
-        connection.execute(ddl)
+def _fault(interop, ddl: str) -> None:
+    """Fail the real statement without changing the installed Notes catalog."""
+    real_transaction = interop.note_transaction
+
+    @contextmanager
+    def note_transaction(user_id):
+        with real_transaction(user_id) as connection:
+            connection.execute(ddl)
+            yield connection
+
+    interop.note_transaction = note_transaction
 
 
 def _sync_log_link_rows(tmp_path, note_id: str) -> int:
@@ -617,8 +625,8 @@ async def test_a_link_whose_sync_log_write_fails_commits_nothing_for_that_note(
     others = {seed.note_ids[title] for title in PICKED} - {faulted}
     # A uuid, safe to inline: trigger DDL takes no bound parameters.
     _fault(
-        tmp_path,
-        "CREATE TRIGGER qodo3_sync_log_fault BEFORE INSERT ON sync_log "
+        seed.profile.interop,
+        "CREATE TEMP TRIGGER IF NOT EXISTS qodo3_sync_log_fault BEFORE INSERT ON sync_log "
         "WHEN NEW.entity = 'note_keywords' "
         f"AND substr(NEW.entity_id, 1, {len(faulted)}) = '{faulted}' "
         "BEGIN SELECT RAISE(ABORT, 'injected sync-log failure'); END",
@@ -662,8 +670,8 @@ async def test_a_new_keyword_that_no_note_takes_leaves_no_keyword_row(
     """
     host, seed = mounted(tmp_path)
     _fault(
-        tmp_path,
-        "CREATE TRIGGER qodo4_link_refused BEFORE INSERT ON note_keywords "
+        seed.profile.interop,
+        "CREATE TEMP TRIGGER IF NOT EXISTS qodo4_link_refused BEFORE INSERT ON note_keywords "
         "BEGIN SELECT RAISE(ABORT, 'injected link refusal'); END",
     )
     before = seed.keyword_state()

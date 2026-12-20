@@ -528,7 +528,16 @@ async def test_a_bare_second_enter_during_a_refused_send_is_not_refused_again(dr
             await pilot.pause()
             session_id = console._console_chat_store.active_session_id
             if not draft:
-                image = object()
+                from tldw_chatbook.Chat.attachment_core import PendingAttachment
+
+                image = PendingAttachment(
+                    file_path="",
+                    display_name="staged.png",
+                    file_type="image",
+                    insert_mode="attachment",
+                    data=b"staged",
+                    mime_type="image/png",
+                )
                 console._console_pending_image_attachment = lambda: image
             # The send gate the prompt queue reads (TASK-33621.11: coded).
             console._console_send_gate = lambda: ConsoleBlockedReason(BLOCKED)

@@ -1630,7 +1630,6 @@ with stray left-edge border fragments), and padding 0 1 so the full
     max-width: $ds-size-96;
 }
 
-
 #library-collections-reader-shell #library-canvas {
     padding: $ds-space-0;
     margin: $ds-space-0;
@@ -1683,6 +1682,7 @@ with stray left-edge border fragments), and padding 0 1 so the full
     color: $ds-text-muted;
     content-align: left middle;
 }
+
 
 #library-collections-items,
 #library-collections-work {

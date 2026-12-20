@@ -495,6 +495,7 @@ async def run_durable_off_loop(
     settle: Callable[[_Result | None, BaseException | None], _Settled],
     *,
     store: Any = None,
+    read_only: bool = False,
 ) -> _Settled:
     """Run ``call`` off the event loop; ``settle`` its outcome on the loop.
 
@@ -516,6 +517,7 @@ async def run_durable_off_loop(
         settle: Receives ``call``'s result or the exception it raised.
         store: The Console store the work is for; app teardown waits for
             ``settle`` before it ends that store.
+        read_only: Retire a lookup handle without a WAL checkpoint.
 
     Returns:
         What ``settle`` returned.
@@ -548,8 +550,14 @@ async def run_durable_off_loop(
         if not done.cancelled():
             done.exception()
 
+    def owned_call() -> _Result:
+        from ..DB.base_db import operation_owned_connection
+
+        with operation_owned_connection(database, read_only=read_only):
+            return call()
+
     work = loop.run_in_executor(
-        None, functools.partial(contextvars.copy_context().run, call)
+        None, functools.partial(contextvars.copy_context().run, owned_call)
     )
     work.add_done_callback(finished)
     outcome.add_done_callback(retrieved)

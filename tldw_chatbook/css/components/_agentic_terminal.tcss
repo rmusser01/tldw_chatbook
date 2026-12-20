@@ -2149,6 +2149,10 @@ App.-wide-viewport #notes-recovery-dialog {
   width: $ds-percent-85;
   max-width: $ds-size-170;
 }
+App.-wide-viewport #research-studio-editor {
+  width: $ds-percent-85;
+  max-width: $ds-size-170;
+}
 App.-wide-viewport #skills-recovery-review {
   width: $ds-percent-85;
   max-width: $ds-size-170;
@@ -2244,6 +2248,10 @@ App.-wide-viewport #tool-profile-bind-review {
 }
 /* Wave 2 (2026-09-19): skip-list follow-up (base width 96) */
 App.-wide-viewport #prompt-collection-manager {
+  width: $ds-percent-85;
+  max-width: $ds-size-150;
+}
+App.-wide-viewport #pc-dialog {
   width: $ds-percent-85;
   max-width: $ds-size-150;
 }

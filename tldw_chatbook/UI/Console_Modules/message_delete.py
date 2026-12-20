@@ -302,6 +302,7 @@ async def recover_pending_delete(screen: Any) -> None:
             db,
             functools.partial(pending_delete_receipt, db),
             _settled_value,
+            read_only=True,
             store=store,
         )
         if receipt is None:

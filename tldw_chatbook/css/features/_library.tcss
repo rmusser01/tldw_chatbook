@@ -1416,3 +1416,56 @@ with stray left-edge border fragments), and padding 0 1 so the full
 #library-landing-canvas {
     max-width: $ds-size-96;
 }
+
+#library-collections-reader-shell #library-canvas {
+    padding: $ds-space-0;
+    margin: $ds-space-0;
+    border: none;
+    overflow-x: hidden;
+}
+
+#library-collections-scopes {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    height: auto;
+}
+
+#library-personal-collections {
+    text-wrap: nowrap;
+    text-align: left;
+}
+
+#library-personal-collections,
+.library-collections-scope-row {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    margin: $ds-space-0;
+    padding: $ds-space-0 $ds-space-1;
+    border: none;
+    content-align: left middle;
+}
+
+#library-personal-collections:focus,
+.library-collections-scope-row:focus,
+#library-collections-more-saved-searches:focus {
+    background: $ds-input-focus-bg;
+    color: $ds-action-focus;
+    text-style: bold;
+    border-left: thick $ds-active-fg;
+    padding: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+    outline: none;
+}
+
+#library-collections-more-saved-searches {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    margin: $ds-space-0;
+    padding: $ds-space-0 $ds-space-1;
+    border: none;
+    color: $ds-text-muted;
+    content-align: left middle;
+}
