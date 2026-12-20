@@ -32,6 +32,7 @@ from copy import deepcopy
 import math
 import time
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, Sequence
+from unicodedata import category
 
 from rich.cells import cell_len
 from rich.text import Text
@@ -255,6 +256,45 @@ def _captured_row_ids(row: ApprovalRowView | None) -> str | None:
     if owner is None or not owner.profile_id or owner.profile_id == owner.profile_label:
         return None
     return f"Profile id: {escape(owner.profile_id)}"
+
+
+#: TASK-47887: how much of a file write the card shows; Details has it all.
+_WRITE_PREVIEW_BYTES = 64 * 1024
+_WRITE_DISPOSITION_COPY = {
+    "create": "Creates a new file",
+    "overwrite": "Overwrites the existing file",
+}
+
+
+def _write_preview_children(entry: Mapping[str, Any]) -> list[Any]:
+    """Size, create-or-overwrite, and a scrollable preview of one fs_write."""
+    arguments = entry.get("arguments")
+    content = arguments.get("content") if isinstance(arguments, Mapping) else None
+    if entry.get("tool_name") != "fs_write" or not isinstance(content, str):
+        return []
+    action = _WRITE_DISPOSITION_COPY.get(
+        str(entry.get("write_disposition") or ""), "Writes the file"
+    )
+    preview = _bounded_text(content, _WRITE_PREVIEW_BYTES)
+    cut = "" if preview == content else " · preview cut at 64 KB; Details has it all"
+    facts = (
+        f"{action} · {len(content.splitlines()):,} lines · "
+        f"{len(content.encode('utf-8')):,} bytes{cut}"
+    )
+    # Same literal treatment as Details: no bidi or line-separator controls.
+    shown = "".join(
+        f"\\u{ord(char):04x}" if category(char) in {"Cf", "Zl", "Zp", "Cs"} else char
+        for char in preview
+    )
+    return [
+        Static(facts, markup=False, classes="approval-row-write-facts"),
+        TextArea(
+            shown,
+            read_only=True,
+            show_line_numbers=False,
+            classes="approval-row-write-preview",
+        ),
+    ]
 
 
 def _raw_shell_metadata(entry: Mapping[str, Any]) -> str:
@@ -1558,7 +1598,7 @@ class ChatApprovalCard(Container):
                 # Captured headers already show safe request facts. Originals are
                 # serialized only by the Details worker; keep the reuse slot empty.
                 args_preview.display = names[-1] not in captured
-                detail_children = [args_preview]
+                detail_children = [args_preview, *_write_preview_children(entry)]
             effect_copy = format_approval_effects(entry)
             if effect_copy:
                 detail_children.append(
@@ -1771,6 +1811,8 @@ class ChatApprovalCard(Container):
         row = rows[0]
         if not row.is_mounted or row.query(".approval-row-full-command"):
             return False
+        if entry.get("tool_name") == "fs_write" or row.query(".approval-row-write-preview"):
+            return False  # TASK-47887: a write preview is rebuilt, never patched.
 
         try:
             header = row.query_one(".approval-row-header", Static)

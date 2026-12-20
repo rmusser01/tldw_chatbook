@@ -2118,6 +2118,11 @@ class LocalToolProvider:
                     gate.presentation_authority, location_label=root_display_name(authority.root)
                 ),
             )
+        if gate is not None and name == "fs_write":
+            from .local_approval_state import write_disposition
+
+            root = authority.root if authority is not None else self._root
+            gate = replace(gate, write_disposition=write_disposition(_clean_args.get("path"), root))
         return gate
 
     def _pending_promotion_gate(

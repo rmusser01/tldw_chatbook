@@ -4809,3 +4809,7 @@ Tests/UI/test_approval_interaction.py::test_more_options_shows_each_decision_onc
 # TASK-47889 (2026-12-19): a disabled composer-menu row clears 3:1 painted, in the
 # lowest-contrast shipped light theme (one case, ~3 s locally).
 Tests/UI/test_console_modal_theme_frames.py::test_disabled_composer_menu_rows_read_in_every_theme[paper_light]
+# TASK-47887 (2026-12-19): a Write file card shows create or overwrite, the size, and a
+# read-only preview of the content, painted with the shipping CSS (two cases, ~10 s locally).
+Tests/UI/test_approval_interaction.py::test_write_card_shows_size_disposition_and_content[create]
+Tests/UI/test_approval_interaction.py::test_write_card_shows_size_disposition_and_content[overwrite]

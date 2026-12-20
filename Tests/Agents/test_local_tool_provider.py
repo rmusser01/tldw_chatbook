@@ -5432,3 +5432,20 @@ def test_workflow_write_preserves_typed_worker_failure(
             == local_tool_provider.LocalToolInvocationReason.HANDLER_RAISED
         )
         assert receipt.result.outcome != "blocked"
+
+
+@pytest.mark.parametrize("exists,expected", [(False, "create"), (True, "overwrite")])
+def test_fs_write_gate_says_whether_it_creates_or_overwrites(tmp_path, exists, expected):
+    """TASK-47887: the write card names create or overwrite, read on the gate's
+    worker so the card itself never touches the disk."""
+    if exists:
+        (tmp_path / "game.js").write_text("old", encoding="utf-8")
+    provider = make_provider(state=ASK, root=tmp_path)
+    gate = provider.pending_gate_for(
+        "fs_write", {"path": "game.js", "content": "new"}, "call-a"
+    )
+    assert gate is not None
+    assert gate.write_disposition == expected
+    assert (tmp_path / "game.js").exists() is exists
+    read = provider.pending_gate_for("fs_read", {"path": "game.js"}, "call-b")
+    assert read is None or read.write_disposition == ""

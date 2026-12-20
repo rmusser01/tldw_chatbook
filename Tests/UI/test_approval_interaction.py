@@ -834,3 +834,62 @@ async def test_more_options_shows_each_decision_once():
         await pilot.press("escape")
         await pilot.pause()
         assert _shown_decision_labels(card) == closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "disposition,facts",
+    [
+        ("create", "Creates a new file · 3 lines · 22 bytes"),
+        ("overwrite", "Overwrites the existing file · 3 lines · 22 bytes"),
+    ],
+    ids=["create", "overwrite"],
+)
+async def test_write_card_shows_size_disposition_and_content(disposition, facts):
+    """TASK-47887: a Write file card showed only the path; its Details was a
+    3-line pager of raw JSON."""
+    from tldw_chatbook.Chat.approval_presentation import (
+        capture_approval_view,
+        profile_authority,
+    )
+    from tldw_chatbook.Agents.mcp_tool_provider import MCPPendingCall
+    from textual.widgets import Static, TextArea
+
+    content = "line one\nline two\nend\n"
+    pending = MCPPendingCall(
+        llm_name="fs_write",
+        server_key="local:__local__",
+        tool_name="fs_write",
+        server_label="Local tools",
+        arguments={"path": "game.js", "content": content},
+        reason="ask",
+        options=("approve_once", "deny"),
+        call_id="write-1",
+        presentation_authority=profile_authority("local", "default", "pac", "call"),
+        write_disposition=disposition,
+    )
+    view = capture_approval_view(
+        [pending], round_id="w", session_id="chat", run_id="run", revision=1
+    )
+    call = {
+        "llm_name": "fs_write",
+        "call_id": "write-1",
+        "tool_name": "fs_write",
+        "arguments": {"path": "game.js", "content": content},
+        "reason": "ask",
+        "options": ["approve_once", "deny"],
+        "write_disposition": disposition,
+    }
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        card.set_batch([call], timeout_seconds=0, round_id="w", view=view)
+        await pilot.pause()
+        header = card.query_one(".approval-row-header", Static)
+        assert "Write file · game.js" in str(header.render())
+        assert str(card.query_one(".approval-row-write-facts", Static).render()) == facts
+        preview = card.query_one(".approval-row-write-preview", TextArea)
+        assert preview.text == content and preview.read_only
+        assert preview.region.height >= 3
+        # The raw arguments stay one press away.
+        assert list(card.query(".approval-details-open"))

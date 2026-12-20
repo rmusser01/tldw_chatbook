@@ -413,6 +413,7 @@ def _build_approval_payload(
                 "full_command": call.full_command,
                 "warning": call.warning,
                 "scope_notice": call.scope_notice,
+                "write_disposition": getattr(call, "write_disposition", ""),
                 "rationale": str(getattr(call, "rationale", "") or ""),
                 "description": str(getattr(call, "description", "") or ""),
             }

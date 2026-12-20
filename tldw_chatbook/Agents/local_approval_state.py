@@ -80,3 +80,38 @@ def persist_local_approval(provider: Any, hub: Any, decision: str, *, log: Any) 
             log.warning(
                 f"LocalToolProvider: persist_approval ({decision}) failed for {hub.name}: {exc}"
             )
+
+
+def write_disposition(path: object, root: object) -> str:
+    """Say whether a pending fs_write creates or overwrites its file.
+
+    TASK-47887: runs where the approval gate is built (the run's worker), so
+    the approval card can state it without reading the disk itself.
+
+    Args:
+        path: The call's ``path`` argument.
+        root: The local root it resolves under; a remote root is not read.
+
+    Returns:
+        ``"overwrite"`` for an existing file, ``"create"`` for an absent one,
+        ``""`` when unknown (remote root, refused path, or not a file).
+    """
+    from pathlib import Path
+
+    from tldw_chatbook.Tools.local_tool_impls import (
+        LocalToolError,
+        resolve_workspace_path,
+    )
+    from tldw_chatbook.Tools.remote_root_types import LocalRoot
+
+    if isinstance(root, LocalRoot):
+        root = root.path
+    if not isinstance(path, str) or not isinstance(root, (str, Path)):
+        return ""
+    try:
+        target = resolve_workspace_path(path, Path(root).resolve(), intent="write")
+    except (LocalToolError, OSError, ValueError):
+        return ""
+    if target.is_file():
+        return "overwrite"
+    return "" if target.exists() else "create"

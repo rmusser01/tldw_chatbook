@@ -1,7 +1,7 @@
 ---
 id: TASK-47887
 title: Show what a file write will contain before approving it
-status: To Do
+status: Done
 created_date: 2026-12-19 21:25
 labels:
 - console
@@ -18,15 +18,42 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A write approval shows the target path, size, whether it creates or overwrites, and a scrollable preview of the content
-- [ ] #2 Raw arguments remain available in details
-- [ ] #3 Regression tests cover create and overwrite
+- [x] #1 A write approval shows the target path, size, whether it creates or overwrites, and a scrollable preview of the content
+- [x] #2 Raw arguments remain available in details
+- [x] #3 Regression tests cover create and overwrite
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Trace what a Write file approval shows today: the header (action and path), plus Details (paged JSON of the captured arguments).
+2. Provider: when the local fs_write gate is built (on the run's worker), record whether the target exists, as "create", "overwrite", or "" when unknown. Carry it on MCPPendingCall and in the card payload. The card does not read the disk.
+3. Card: for an fs_write row, add a facts line (create/overwrite, line count, byte count) and a read-only, scrollable TextArea preview of the content, bounded at 64 KB. Details stays unchanged and keeps the raw arguments.
+4. Tests: provider create/overwrite, and a painted card for create and overwrite. Raise the local_tool_provider size-ratchet row by the change's own lines, with a dated comment. Update the User Guide.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+What was there: a Write file row printed only "Write file · <path>" and the profile line (Widgets/Chat_Widgets/chat_approval_card.py:226-249 `_captured_row_header`). The ordinary row's args line is hidden for captured rows (chat_approval_card.py ~1546-1552), so the content was reachable only through Details, the paged raw JSON (UI/Console_Modules/approval_details.py `iter_redacted_details`). Nothing said whether the file already existed.
 
+Changes:
+- Agents/local_approval_state.py: new `write_disposition(path, root)`. It resolves the path through the existing `resolve_workspace_path` choke point (intent="write") and returns "overwrite" for an existing file, "create" for an absent one, and "" for a remote root, a refused path or a non-file. It is not in Tools/local_tool_impls.py because that module is concatenated into the remote worker bundle: putting it there turned test_remote_worker_bundle's rebuild check red.
+- Agents/local_tool_provider.py `pending_gate_for`: stamps `write_disposition` on an fs_write gate, using the admitted root, or the provider root when there is no admission. This runs where the gate is built (the run's worker), so the card never stats. +5 lines. The size-ratchet row was raised 5,673 -> 5,678 with a dated comment (owner rule: raise by the change's own lines).
+- Agents/mcp_tool_provider.py: `MCPPendingCall.write_disposition: str = ""`. Chat/approval_presentation.py `_build_approval_payload` adds it to each call entry.
+- chat_approval_card.py `_write_preview_children`: for a tool_name == "fs_write" row with string content, it adds a facts line ("Creates a new file" / "Overwrites the existing file" / "Writes the file" · N lines · N bytes, plus a note when the preview is cut at 64 KB) and a read-only TextArea of the content. The preview applies Details' literal treatment, which escapes bidi and line-separator controls. A single fs_write row, or a row that holds a preview, is always rebuilt and never patched in place by `_update_mounted_single_row`, so a preview can never go stale. That guard is two plain checks, not one comma selector. The first draft used `row.query(".approval-row-full-command, .approval-row-write-preview")`, and with it Tests/UI/test_console_approval_compact_layout.py::test_approval_focus_enter_keeps_real_composer_draft failed 3 of 3 runs: eight Tabs no longer reached Allow once / Deny. It passed in each of three runs that lacked the selector: the card at HEAD, this card minus the guard, and the two-check form. The cause inside Textual's selector-list query was not traced.
+- css/features/_console_approvals.tcss: `.approval-row-write-facts` (auto height) and `.approval-row-write-preview` (10 rows, min 3). The bundle was regenerated.
+- Raw arguments: Details is untouched and still opens from the row.
+
+Tests (red on the base: MCPPendingCall had no write_disposition):
+- Tests/Agents/test_local_tool_provider.py::test_fs_write_gate_says_whether_it_creates_or_overwrites[False-create|True-overwrite]: the gate says create/overwrite, the file is untouched, and a read gate carries "".
+- Tests/UI/test_approval_interaction.py::test_write_card_shows_size_disposition_and_content[create|overwrite] (in the PR-gate census): painted card with the shipping CSS. Facts line, preview text, read-only, at least 3 rows tall, Details opener present.
+
+- Tests/Tools/test_admitted_root_consumer_census.py: pinned the display-only `.root` reads that TASK-47886 and this task add in local and virtual pending_gate_for (2 and 1). Both handle RemoteRoot. The census test is still red, as it is on the base, because of other stale sites (local_tool_dispatch, ordinary_tree, workflow_task_scope and others) that this task does not touch.
+
+Tools/Agents suites (external_file_scan, remote_executor_loopback, remote_executor_ssh, wrong_file_hazard, workspace_file_roots, admitted_root_consumer_census, remote_worker_bundle, local_tool_provider), -n 3: 18 failed on the branch and 20 on the base sources. The same 18 node ids fail on both; the base's extra two are this task's new tests.
+
+Docs: Docs/User_Guide/console/agent-runs-and-tools.md (approval card section).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

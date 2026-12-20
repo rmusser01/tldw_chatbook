@@ -81,6 +81,9 @@ ChatApprovalCard.ds-approval-card {
 .approval-row, .approval-row-controls {height:auto;min-height:$ds-size-1;width:$ds-width-fill;}
 .approval-row-header,.approval-row-args{width:$ds-width-fill;}
 .approval-row-full-command{width:$ds-width-fill;height:$ds-size-6;min-height:$ds-size-3;}
+/* TASK-47887: what a file write will contain, before it is allowed. */
+.approval-row-write-facts{width:$ds-width-fill;height:auto;}
+.approval-row-write-preview{width:$ds-width-fill;height:$ds-size-10;min-height:$ds-size-3;}
 /* task-32278: the row's reason line (why this is asking -- the visible
    replacement for the old header tooltip) and its scope line (what the
    selected decision commits to, and where to undo it). Both carry full

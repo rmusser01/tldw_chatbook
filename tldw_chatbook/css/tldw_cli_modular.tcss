@@ -3552,6 +3552,9 @@ ChatApprovalCard.ds-approval-card {
 .approval-row-header,.approval-row-args{width:$ds-width-fill;}
 .approval-row-full-command{width:$ds-width-fill;height:$ds-size-6;min-height:$ds-size-3;}
 
+.approval-row-write-facts{width:$ds-width-fill;height:auto;}
+.approval-row-write-preview{width:$ds-width-fill;height:$ds-size-10;min-height:$ds-size-3;}
+
 .approval-row-reason,.approval-row-scope,.approval-row-raw-label,.approval-row-raw-metadata,.approval-row-raw-warning,.approval-row-raw-scope{width:$ds-width-fill;height:auto;}
 
 .approval-row-decision{width:$ds-approval-decision-width;}

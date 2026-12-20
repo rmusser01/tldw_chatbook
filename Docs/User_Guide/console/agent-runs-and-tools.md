@@ -640,6 +640,12 @@ with an explicit continuation label. It uses the captured data without new file
 reads or network calls. Raw shell retains its separate complete-command viewport
 and danger warnings.
 
+A **Write file** card also says whether the write creates a new file or
+overwrites an existing one, gives its size in lines and bytes, and shows the
+content in a scrollable read-only preview (the first 64 KB; **Details** keeps
+the complete raw arguments). Create or overwrite is checked when the request
+is captured. For a folder on a remote host the card just says "Writes the file".
+
 Identifying fields show line breaks and terminal formatting as visible escapes,
 such as `\n`. **Agent stated reason** labels the agent's advisory explanation.
 While a round remains pending, revisiting Console preserves your staged choices,
