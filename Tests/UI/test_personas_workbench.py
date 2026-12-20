@@ -800,34 +800,49 @@ class TestWorkbenchShell:
             assert screen.query_one("#personas-inspector-pane").display is True
             assert screen.query_one("#personas-inspector-rail-handle").display is False
 
+    @pytest.mark.parametrize("size", [(80, 40), (52, 40)], ids=["compact", "narrow"])
     async def test_resize_sync_skips_work_when_compact_state_is_unchanged(
-        self, mock_app_instance, stub_characters, monkeypatch
+        self, mock_app_instance, stub_characters, size
     ):
         app = StyledPersonasTestApp(mock_app_instance)
-        async with app.run_test(size=(80, 40)) as pilot:
+        async with app.run_test(size=size) as pilot:
             screen = await _mounted(pilot)
-            assert screen.query_one("#personas-workbench").has_class(
-                "personas-workbench-compact"
-            )
+            workbench = screen.query_one("#personas-workbench")
+            assert workbench.has_class("personas-workbench-compact")
+            assert workbench.has_class("personas-workbench-narrow") is (size[0] <= 60)
 
-            # Guard only the pane/workbench selectors `_sync_responsive_workbench()`
-            # itself would touch if it (incorrectly) did work on an unchanged
-            # compact state. A blanket fail-on-any-call patch is too broad now
-            # that the screen's own `on_unmount` teardown legitimately calls
-            # `self.query_one("AppFooterStatus")` (task-264, per-screen footer)
-            # -- that unrelated call happens when this `async with` block exits
-            # and would otherwise trip this guard as a false positive.
+            # Guard the reflow `_sync_responsive_workbench()` skips on an
+            # unchanged compact/narrow state: the workbench, its panes and rail
+            # handles, and the rail sync. The conversation action rows are laid
+            # out on every call (since 07f5138ee5): their narrow heights follow
+            # the visible navigation buttons, which change without a resize
+            # (the "Back to Console" button), so those queries are expected
+            # (TASK-47962).
+            reflow = {
+                "#personas-workbench",
+                "#personas-library-pane",
+                "#personas-work-area",
+                "#personas-inspector-pane",
+                "#personas-library-rail-handle",
+                "#personas-inspector-rail-handle",
+            }
             original_query_one = screen.query_one
 
             def fail_query(selector, *args, **kwargs):
-                if isinstance(selector, str) and selector.startswith("#personas-"):
+                if selector in reflow:
                     raise AssertionError(
-                        "unchanged compact state should not query panes"
+                        f"unchanged compact state should not reflow {selector}"
                     )
                 return original_query_one(selector, *args, **kwargs)
 
-            monkeypatch.setattr(screen, "query_one", fail_query)
-            screen._sync_responsive_workbench()
+            def fail_rails():
+                raise AssertionError("unchanged compact state should not sync the rails")
+
+            # Patched for this one call only, so unmount teardown runs unpatched.
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(screen, "query_one", fail_query)
+                patch.setattr(screen, "_sync_personas_rails", fail_rails)
+                screen._sync_responsive_workbench()
 
     async def test_resize_hook_has_google_style_docstring(self):
         docstring = inspect.getdoc(PersonasScreen.on_resize)
