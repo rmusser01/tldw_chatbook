@@ -89,7 +89,13 @@ def normalize_mypy_version(raw: str) -> str:
 
 
 def get_mypy_version(mypy_bin: str) -> str:
-    proc = subprocess.run([mypy_bin, "--version"], capture_output=True, text=True)
+    proc = subprocess.run(
+        [mypy_bin, "--version"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     if proc.returncode != 0:
         print(f"ERROR: failed to query mypy --version: {proc.stderr.strip()}", file=sys.stderr)
         sys.exit(1)
@@ -103,7 +109,7 @@ def get_mypy_version(mypy_bin: str) -> str:
 def normalize_rel_path(filename: str, repo_root: Path) -> str:
     """Normalize a mypy JSON filename to a POSIX repo-relative path."""
     resolved_root = repo_root.resolve()
-    raw = Path(filename)
+    raw = Path(filename.replace("\\", "/"))
     resolved = raw.resolve() if raw.is_absolute() else (resolved_root / raw).resolve()
     try:
         return resolved.relative_to(resolved_root).as_posix()
@@ -179,7 +185,14 @@ def run_mypy(
         cmd.extend(["--cache-dir", str(effective_cache)])
     cmd.extend(targets)
 
-    proc = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True)
+    proc = subprocess.run(
+        cmd,
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
 
     if proc.returncode not in (0, 1, 2):
         print(f"ERROR: mypy exited {proc.returncode}", file=sys.stderr)
@@ -194,6 +207,17 @@ def run_mypy(
     except (json.JSONDecodeError, ValueError) as exc:
         print(
             f"ERROR: mypy exited {proc.returncode} with non-JSON output ({exc})",
+            file=sys.stderr,
+        )
+        if proc.stderr:
+            print(proc.stderr, file=sys.stderr)
+        if proc.stdout:
+            print(proc.stdout, file=sys.stderr)
+        sys.exit(1)
+
+    if proc.returncode == 1 and not counts:
+        print(
+            "ERROR: mypy exited 1 with no parsed error diagnostics",
             file=sys.stderr,
         )
         if proc.stderr:
@@ -233,9 +257,13 @@ def load_baseline(baseline_path: Path) -> tuple[str | None, dict[tuple[str, str]
                 f"{baseline_path}:{lineno}: expected '<path>\\t<code>\\t<count>', got {line!r}"
             )
         rel_path, code, raw_count = parts
-        if not rel_path or "\\" in rel_path:
+        if not rel_path or "\\" in rel_path or rel_path.startswith("/"):
             raise ValueError(
                 f"{baseline_path}:{lineno}: path must be non-empty POSIX relative path, got {rel_path!r}"
+            )
+        if not code or code != code.strip():
+            raise ValueError(
+                f"{baseline_path}:{lineno}: code must be non-empty without surrounding whitespace, got {code!r}"
             )
         if is_hard_zero_code(code):
             raise ValueError(
@@ -400,7 +428,7 @@ def main(argv: list[str] | None = None) -> int:
             print("\n".join(exceeded))
             print(
                 f"Fix the new type errors (baseline: {args.baseline}; "
-                "do not add # type: ignore, which is ratcheted by suppression_gate.py)."
+                "fix the underlying type error rather than silencing it with # type: ignore)."
             )
         return 1
 

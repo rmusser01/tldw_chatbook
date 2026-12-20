@@ -104,6 +104,79 @@ class TestMypyGate(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mypy_gate.load_baseline(dup)
 
+            abs_path = Path(tmp) / "abs_path.tsv"
+            abs_path.write_text("/tldw_chatbook/a.py\tattr-defined\t1\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                mypy_gate.load_baseline(abs_path)
+
+            for bad_code in ("", "   ", " attr-defined "):
+                empty_code = Path(tmp) / "bad_code.tsv"
+                empty_code.write_text(
+                    f"tldw_chatbook/a.py\t{bad_code}\t1\n", encoding="utf-8"
+                )
+                with self.assertRaises(ValueError):
+                    mypy_gate.load_baseline(empty_code)
+
+    def test_normalize_rel_path_handles_windows_separators(self) -> None:
+        from Tests.lint import mypy_gate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            self.assertEqual(
+                mypy_gate.normalize_rel_path(r"tldw_chatbook\Utils\a.py", root),
+                "tldw_chatbook/Utils/a.py",
+            )
+
+    def test_parse_ndjson_handles_notes_uncoded_and_malformed_lines(self) -> None:
+        from Tests.lint import mypy_gate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            stdout = "\n".join(
+                [
+                    '{"file": "pkg/a.py", "line": 3, "severity": "note", "code": "note"}',
+                    '{"file": "pkg/a.py", "line": 10, "severity": "error", "code": null}',
+                    '{"file": "pkg/a.py", "line": 5, "severity": "error", "code": "assignment"}',
+                ]
+            )
+            counts, locations = mypy_gate._parse_ndjson(stdout, root)
+            self.assertEqual(
+                counts,
+                {("pkg/a.py", "uncoded"): 1, ("pkg/a.py", "assignment"): 1},
+            )
+            self.assertEqual(
+                locations,
+                {("pkg/a.py", "uncoded"): [10], ("pkg/a.py", "assignment"): [5]},
+            )
+            with self.assertRaises(ValueError):
+                mypy_gate._parse_ndjson('["not-an-object"]\n', root)
+
+    def test_run_mypy_fails_closed_on_empty_rc1_and_non_hard_zero_rc2(self) -> None:
+        from Tests.lint import mypy_gate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            pyproject = root / "pyproject.toml"
+            pyproject.write_text("[tool.mypy]\nfiles = ['pkg']\n", encoding="utf-8")
+
+            for rc, stdout in (
+                (1, ""),
+                (2, '{"file": "pkg/a.py", "line": 1, "severity": "error", "code": "misc"}\n'),
+            ):
+                fake = mock.Mock(returncode=rc, stdout=stdout, stderr="boom")
+                with (
+                    mock.patch.object(mypy_gate.subprocess, "run", return_value=fake),
+                    self.assertRaises(SystemExit) as ctx,
+                ):
+                    mypy_gate.run_mypy(
+                        mypy_bin="/usr/bin/mypy",
+                        repo_root=root,
+                        targets=["pkg"],
+                        config_path=pyproject,
+                        no_incremental=True,
+                    )
+                self.assertEqual(ctx.exception.code, 1)
+
     def test_shrink_passes_and_reports_improvement(self) -> None:
         from Tests.lint import mypy_gate
 

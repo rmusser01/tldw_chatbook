@@ -922,6 +922,7 @@ def test_required_preflight_runs_the_same_pinned_lint_rules():
     lint = workflow("lint.yml")["jobs"]
     install = next(s for s in steps if s.get("name") == "Install preflight test tools")
     assert "ruff==0.16.6" in install["run"]
+    assert "mypy==2.3.0" in install["run"]
     for job in lint.values():
         commands = [
             s["run"]

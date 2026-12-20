@@ -425,7 +425,7 @@ def test_preflight_must_pass_before_every_application_lane():
 def test_preflight_checks_selectors_without_installing_or_loading_the_application():
     steps = _steps()
     install = next(step for step in steps if step.get("name") == "Install preflight test tools")
-    assert install["run"] == "python -m pip install pytest PyYAML ruff==0.16.6"
+    assert install["run"] == "python -m pip install pytest PyYAML ruff==0.16.6 mypy==2.3.0"
     selector = next(step for step in steps if step.get("name") == "PR lane test targets resolve without overlaps")
     assert selector["if"] == "${{ !cancelled() }}"
     assert "--noconftest" in selector["run"]

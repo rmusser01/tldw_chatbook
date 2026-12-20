@@ -65,6 +65,7 @@ jobs:
         run: pip install ruff==0.16.6
       - name: Compare per-rule counts against baseline
         run: python Tests/lint/ruff_gate.py
+
   gate-typecheck:
     name: Typecheck ratchet (pinned mypy)
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_CONTROL_RUNNER || 'ubuntu-latest' }}

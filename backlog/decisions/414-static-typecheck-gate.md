@@ -26,7 +26,7 @@ Empirical benchmarking on the lower architectural layers (`kernel` + `DB/` + `ap
    - `follow_imports = "skip"` and `ignore_missing_imports = true`, checking all cross-module contracts among the explicitly listed gated targets without crawling into un-gated higher layers.
    - `files = [...]` is the single source of truth for the gated scope, read directly by `Tests/lint/mypy_gate.py` via stdlib `tomllib`.
 
-2. **Initial layer-ordered scope (265 files):**
+2. **Initial layer-ordered scope (300 files on `dev` at rebase):**
    - Kernel root modules (`tldw_chatbook/__init__.py`, `config.py`, `Constants.py`, `Logging_Config.py`) and kernel packages (`Utils`, `Metrics`, `state`, `runtime_policy`, excluding `Third_Party`).
    - DB layer (`tldw_chatbook/DB`, `tldw_chatbook/app_services.py`).
    - Core agent runtime (`tldw_chatbook/Agents`).
@@ -38,14 +38,14 @@ Empirical benchmarking on the lower architectural layers (`kernel` + `DB/` + `ap
    - **Version-header pinning:** `mypy_baseline.tsv` records `# generated with: mypy 2.3.0` (normalized semantic version, ignoring `(compiled: yes|no)`). Local version mismatches warn during checks and fail `--update-baseline` unless `--allow-version-change` is passed.
    - **Isolated gate cache:** Uses `--cache-dir <repo_root>/.mypy_cache/gate` so local `preflight.sh` warm runs stay fast (~1–2 s) without thrashing IDE caches.
 
-4. **Escape-hatch closure via ADR-355:** Because `Tests/lint/suppression_gate.py` (ADR-355 / TASK-45705) already ratchets `# type: ignore`, `# pyright: ignore`, `# ty: ignore`, and `# mypy: ignore-errors` per file, new type errors cannot be silenced by adding inline ignores.
+4. **Escape-hatch discipline:** Planned companion work in `TASK-45705` (ADR-355) ratchets inline `# type: ignore` suppressions per file; until that gate lands, reviewers and `mypy_gate.py` guidance direct authors to fix underlying type errors rather than silencing them.
 
-5. **CI & local preflight wiring:** `.github/workflows/lint.yml` adds `gate-typecheck` (ADR-359 control runner routing, `pip install mypy==2.3.0`, runs `Tests/lint/mypy_gate.py` and `python -m unittest Tests/lint/test_mypy_gate.py -v`), registered in `Tests/CI/test_self_hosted_runner_routing.py`. `scripts/preflight.sh` runs `Tests/lint/mypy_gate.py` after the existing derived-artifact and lint checks.
+5. **CI & local preflight wiring:** `.github/workflows/lint.yml` adds `gate-typecheck` (ADR-359 control runner routing, `pip install mypy==2.3.0`, runs `Tests/lint/mypy_gate.py` and `python -m unittest Tests/lint/test_mypy_gate.py -v`), mirrored into `.github/workflows/derived-artifacts.yml`'s `preflight` job (per `test_required_preflight_runs_the_same_pinned_lint_rules`) and registered in `Tests/CI/test_self_hosted_runner_routing.py`. `scripts/preflight.sh` runs `Tests/lint/mypy_gate.py` when `mypy` is installed locally (skipping with an install hint otherwise unless `PREFLIGHT_REQUIRE_MYPY=1`).
 
 ## Consequences
 
 - New type errors in `kernel`, `DB/`, `app_services.py`, and `Agents/` fail both local preflight and PR CI deterministically in seconds.
-- Existing 917 baselined errors across 110 files do not block unrelated PRs and can be paid down incrementally with `--update-baseline`.
+- Existing 1,037 baselined errors across 301 `(file, code)` pairs in 129 files (300 gated files total) do not block unrelated PRs and can be paid down incrementally with `--update-baseline`.
 - Expanding the gate to a new package is a single-line addition to `[tool.mypy].files` plus a baseline regeneration.
 - Third-party library typing (e.g. `pydantic` or `httpx` stubs) is intentionally deferred by `no_site_packages = true` so CI stays install-light and deterministic; internal `Protocol` and data-model contracts are fully checked.
 
