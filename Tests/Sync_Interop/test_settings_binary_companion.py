@@ -64,7 +64,8 @@ def binary_home(tmp_path, monkeypatch):
             stderr=log,
         )
         try:
-            deadline = time.monotonic() + 100
+            # Match the live Reading home budget for cold application startup.
+            deadline = time.monotonic() + 300
             port = c.storage / "port"
             while time.monotonic() < deadline and server.poll() is None:
                 if port.exists() and (number := port.read_text()):

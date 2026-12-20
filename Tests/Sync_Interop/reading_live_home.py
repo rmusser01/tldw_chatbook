@@ -30,6 +30,7 @@ def snapshot_runtime(checkout: Path, destination: Path) -> None:
             "pyproject.toml",
             "tldw_Server_API/__init__.py",
             "tldw_Server_API/Config_Files",
+            "tldw_Server_API/Databases/SQLite/Schema/sqlite_users.sql",
             "tldw_Server_API/app",
             "tldw_Server_API/cli",
             "packages/tldw_profile_core",

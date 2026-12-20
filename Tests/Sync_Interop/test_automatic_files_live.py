@@ -89,6 +89,7 @@ def server_original(home, title, body):
         .json()["results"][0]
     )
     assert result.get("db_id"), result
+    assert result.get("original_file_stored") is True, result.get("warnings")
     return result["db_id"]
 
 

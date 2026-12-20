@@ -169,6 +169,9 @@ def dispatch(command: dict) -> dict:
         from tldw_Server_API.app.core.Sync.v2 import factory
         factory.sync_v2_storage_exists_for_user = lambda user: user == "101"
         factory.sync_v2_service_for_user = lambda user: service if user == "101" else None
+        # Native writes look up an existing service without creating a store.
+        # Bind that lookup to the same product database as the Sync routes.
+        factory.existing_sync_v2_service_for_user = factory.sync_v2_service_for_user
         if history_request:
             from contextlib import ExitStack
             from unittest.mock import AsyncMock, patch
