@@ -410,7 +410,47 @@ class ConsoleWorkflowsController:
                 open_fleet=self.open_fleet,
                 pending_approvals=self.pending_approvals,
                 open_approval=self.open_approval,
+                open_fresh_verifier=self.open_fresh_verifier,
             )
+        )
+
+    def open_fresh_verifier(self, modal, snapshot, handoff):
+        session = self._session()
+        if (
+            session is None
+            or (session.persisted_conversation_id or session.id)
+            != snapshot.request.conversation_id
+        ):
+            self.screen.notify(
+                "Switch to the workflow’s chat to stage a fresh verifier pass.",
+                severity="warning",
+                markup=False,
+            )
+            return
+        if getattr(handoff, "access", None) != "ro":
+            self.screen.notify(
+                "Fresh verifier pass requires read-only access (access=ro).",
+                severity="warning",
+                markup=False,
+            )
+            return
+        if not modal.dismiss_safe_once(None):
+            return
+        staged = self.screen._insert_prompt_text_into_composer(
+            handoff.staged_prompt, replace=False
+        )
+        if staged is False:
+            self.screen.notify(
+                "Console composer is unavailable; could not stage fresh verifier pass.",
+                severity="warning",
+                markup=False,
+            )
+            return
+        self.screen._focus_console_composer_if_needed(force=True)
+        self.screen.notify(
+            handoff.read_only_notice,
+            severity="information",
+            markup=False,
         )
 
     def open_changes(self, snapshot, run_id, window):
