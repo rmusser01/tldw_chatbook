@@ -311,7 +311,7 @@ _BUDGETS: dict[str, int] = {
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # 2026-12-13, ADR-383 (Kanban lazy wiring -> app_kanban_wiring.py): -72 -> 3,651.
     # 2026-12-16, rebased onto dev: 3,648 lines, exact measurement.
-    # 2026-12-13, ADR-386 (Kanban lazy wiring -> app_kanban_wiring.py): -72 -> 3,651.
+    # 2026-12-13, ADR-414 (Kanban lazy wiring -> app_kanban_wiring.py): -72 -> 3,651.
     # 2026-12-16, rebased onto dev: 3,648 lines, exact measurement.
     "tldw_chatbook/app_service_wiring.py": 3648,
     # TASK-33011: TldwCli's lifecycle, shutdown and quit flow moved verbatim

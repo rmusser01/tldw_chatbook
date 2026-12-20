@@ -1,4 +1,4 @@
-"""Kanban board screen (TASK-18934, ADR-237, ADR-386).
+"""Kanban board screen (TASK-18934, ADR-237, ADR-414).
 
 A keyboard-first destination screen hosting the unified Local SQLite and
 Backlog.md Kanban board UI:
