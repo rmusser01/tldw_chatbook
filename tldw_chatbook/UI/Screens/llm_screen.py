@@ -308,13 +308,9 @@ class LLMScreen(LabScreen):
         """
         super().__init__(app_instance, "llm", **kwargs)
         self.llm_window: LLMManagementWindow | None = None
-        #: Guards the ``set_interval`` poll below against a screen-level
-        #: recompose: ``on_lab_body_ready()`` fires again on every recompose
-        #: (see ``LabScreen.recompose()``) so it can rebind the
-        #: ``active_view`` watch to the fresh ``LLMManagementWindow``, but
-        #: the poll timer is owned by this screen -- not the recomposed
-        #: body -- so it already survives the teardown; starting a second
-        #: one alongside it would be a real leak.
+        #: The screen owns the timer, so it survives a body recompose.
+        #: Each on_lab_body_ready() must rebind the active_view watch
+        #: to the new window but must start the status poll only once.
         self._status_poll_started = False
         owner = getattr(app_instance, "_vllm_connection_owner", None)
         if type(owner) is not VllmConnectionOwner:
