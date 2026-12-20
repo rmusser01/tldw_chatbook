@@ -184,14 +184,14 @@ def _rows_loaded(card: ConsoleTurnFileCard) -> bool:
 
     The loader updates the Undo All button only after the last mount it awaits:
     it enables ``Undo All`` for revertible cards or marks it ``Undone``
-    (disabled) when every entry is already reverted, so either terminal button
-    state is the card's own end-of-load signal.
+    (disabled) when every entry is already reverted or kept, so either
+    terminal button state is the card's own end-of-load signal.
     """
     undo = card.query(".console-turn-file-undo-all-btn")
     if not undo:
         return False
     button = undo.first()
-    return not button.disabled or str(button.label) == "Undone"
+    return not button.disabled or str(button.label) != "Undo All"
 
 
 async def _settled_card(pilot):
@@ -284,10 +284,85 @@ async def test_undo_that_kept_files_ends_undone_with_the_count():
         card = await _undo_ready_card(pilot)
         undo = card.query_one(".console-turn-file-undo-all-btn", Button)
         await card.begin_undo_all()
-        card.finish_undo_all(success=True, kept=2)
+        card.finish_undo_all(success=True, kept=2, reverted=1)
         await pilot.pause()
 
         assert str(undo.label) == "Undone, 2 kept"
+        assert undo.disabled is True
+
+
+@pytest.mark.asyncio
+async def test_undo_that_kept_every_file_says_kept_not_undone():
+    """Nothing was reverted, so "Undone" would claim a change that never
+    happened."""
+
+    app = _UndoCaptureHost(_FakeProvider())
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = await _undo_ready_card(pilot)
+        undo = card.query_one(".console-turn-file-undo-all-btn", Button)
+        await card.begin_undo_all()
+        card.finish_undo_all(success=True, kept=2, reverted=0)
+        await pilot.pause()
+
+        assert str(undo.label) == "Kept 2"
+        assert undo.disabled is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kept", "label"),
+    [(("b.md",), "Undone, 1 kept"), (("a.py", "b.md"), "Kept 2")],
+)
+async def test_a_reloaded_card_ends_where_undo_left_it(kept, label):
+    """The row records the files Undo kept, so a card read again later is
+    settled, not back at Undo All."""
+    import json
+
+    from tldw_chatbook.Workspaces.change_revert import KEPT_PREFIX
+
+    provider = _FakeProvider()
+    provider._row["reverted"] = json.dumps(
+        [KEPT_PREFIX + p if p in kept else p for p in ("a.py", "b.md")]
+    )
+    app = _UndoCaptureHost(provider)
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = await _settled_card(pilot)
+        undo = card.query_one(".console-turn-file-undo-all-btn", Button)
+
+        assert str(undo.label) == label
+        assert undo.disabled is True
+
+
+@pytest.mark.asyncio
+async def test_reverts_made_on_another_screen_update_the_card_on_return(
+    monkeypatch,
+):
+    """Single-file undos on the Review screen can settle the whole turn; back
+    on the Console the card reads its rows again instead of offering Undo
+    All for files already restored."""
+    import json
+
+    from textual.screen import Screen
+
+    from tldw_chatbook.Workspaces import change_revert
+
+    provider = _FakeProvider()
+    app = _UndoCaptureHost(provider)
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = await _undo_ready_card(pilot)
+        undo = card.query_one(".console-turn-file-undo-all-btn", Button)
+        await app.push_screen(Screen())
+        provider._row["reverted"] = json.dumps(["a.py", "b.md"])
+        monkeypatch.setattr(
+            change_revert, "_settled_revision", change_revert._settled_revision + 1
+        )
+        await app.pop_screen()
+        for _ in range(60):
+            if str(undo.label) == "Undone":
+                break
+            await pilot.pause(0.02)
+
+        assert str(undo.label) == "Undone"
         assert undo.disabled is True
 
 

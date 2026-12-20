@@ -159,6 +159,8 @@ class RootScan:
             records these as gitlinks, so changes inside are invisible to
             snapshots; the hole must be disclosed). The root's own
             ``.git`` is not nested.
+        unreadable: Root-relative folders the walk could not open; their
+            files are in no snapshot (TASK-47905).
     """
 
     files: int
@@ -166,6 +168,7 @@ class RootScan:
     over_budget: bool
     oversized: tuple[str, ...] = ()
     nested_repos: tuple[str, ...] = ()
+    unreadable: tuple[str, ...] = ()
 
 
 def scan_root(
@@ -201,7 +204,17 @@ def scan_root(
     total = 0
     oversized: list[str] = []
     nested: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+    unreadable: list[str] = []
+
+    def skipped_folder(error: OSError) -> None:
+        try:
+            unreadable.append(Path(error.filename).relative_to(root).as_posix())
+        except (TypeError, ValueError):  # pragma: no cover -- walk stays inside
+            pass
+
+    for dirpath, dirnames, filenames in os.walk(
+        root, onerror=skipped_folder, followlinks=False
+    ):
         # Nested-repo detection (TASK-1976) BEFORE pruning: a child dir
         # carrying `.git` (dir or worktree FILE) is a disclosed hole. The
         # root's own `.git` is the root being a repo, not a nested one.
@@ -239,6 +252,7 @@ def scan_root(
                     over_budget=True,
                     oversized=tuple(oversized),
                     nested_repos=tuple(nested),
+                    unreadable=tuple(unreadable),
                 )
     return RootScan(
         files=files,
@@ -246,6 +260,7 @@ def scan_root(
         over_budget=False,
         oversized=tuple(oversized),
         nested_repos=tuple(nested),
+        unreadable=tuple(unreadable),
     )
 
 

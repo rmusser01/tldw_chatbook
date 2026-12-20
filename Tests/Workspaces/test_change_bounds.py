@@ -339,20 +339,30 @@ class TestRetention:
             prune_change_history,
         )
 
+        from hashlib import sha256
+
         tracker, service, root = tracked
         db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
         self._turn_row(tracked, db)
         records = service.repo_for_root(root).git_dir / "tldw-baseline-skips"
-        fresh = sorted(records.iterdir())
+        fresh = sorted(records.rglob("*"))
+        live_hash = next((records / "by-hash").iterdir()).name
+        body = b"stale.log\0\0"
+        stale_hash = sha256(body).hexdigest()
+        (records / "by-hash" / stale_hash).write_bytes(body)
         stale = records / ("0" * 40)
-        stale.write_bytes(b"\0")
+        stale.write_text(stale_hash)
+        sharing = records / ("1" * 40)
+        sharing.write_text(live_hash)
         old = _time.time() - 90 * 86400
-        _os.utime(stale, (old, old))
+        for pointer in (stale, sharing):
+            _os.utime(pointer, (old, old))
 
         prune_change_history(db, service)
 
-        assert not stale.exists()
-        assert fresh and sorted(records.iterdir()) == fresh
+        # Old pointers go; a record goes once no pointer is left on it.
+        assert not stale.exists() and not sharing.exists()
+        assert fresh and sorted(records.rglob("*")) == fresh
 
     def test_orphaned_repo_dir_removed_by_age(self, tracked, tmp_path):
         import os as _os

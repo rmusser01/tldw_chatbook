@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import unicodedata
 
@@ -318,12 +319,19 @@ def test_undo_all_keeps_a_pre_existing_ignored_file_an_agent_wrote(
     )
 
 
-def _tracked_turn(tmp_path, before, during, touched=()):
-    """Run one real tracked turn and record its row; return the pieces."""
+def _tracked_turn(tmp_path, before, during, touched=(), setup=None):
+    """Run one real tracked turn and record its row; return the pieces.
+
+    ``setup`` gets the initialized shadow repo before the baseline.
+    """
     root = tmp_path / "root"
     root.mkdir()
     before(root)
     service = ShadowRepoService(data_dir=tmp_path / "appdata")
+    if setup is not None:
+        repo = service.repo_for_root(root)
+        repo.ensure_initialized()
+        setup(repo)
     tracker = ChangeTurnTracker(service=service)
     db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
     run = db.create_run(conversation_id="c", agent_kind="primary")
@@ -727,7 +735,7 @@ def test_undo_keeps_a_file_whose_folder_is_now_a_link(tmp_path):
     assert "link" in by_path["link/x.txt"].error
 
 
-@pytest.mark.parametrize("damage", ["empty", "truncated"])
+@pytest.mark.parametrize("damage", ["empty", "truncated", "pointer"])
 def test_a_damaged_skip_record_reads_as_missing(tmp_path, damage):
     """A record cut short (a crash mid-write) must not read as "nothing was
     skipped": Undo then keeps every file it cannot prove new."""
@@ -741,10 +749,14 @@ def test_a_damaged_skip_record_reads_as_missing(tmp_path, damage):
 
     service, db, root, row, changed = _tracked_turn(tmp_path, before, during)
     assert changed == {"new.txt": "A"}, changed
-    repo = service.repo_for_root(root)
-    record = repo.git_dir / "tldw-baseline-skips" / row["baseline_sha"]
-    raw = record.read_bytes()
-    record.write_bytes(b"" if damage == "empty" else raw[:-1])
+    records = service.repo_for_root(root).git_dir / "tldw-baseline-skips"
+    pointer = records / row["baseline_sha"]
+    if damage == "pointer":
+        pointer.write_text("0" * 63)
+    else:
+        record = records / "by-hash" / pointer.read_text()
+        raw = record.read_bytes()
+        record.write_bytes(b"" if damage == "empty" else raw[:-1])
 
     (outcome,) = revert_paths(service, db, row, ["new.txt"], run_active=lambda: False)
 
@@ -807,3 +819,211 @@ def test_revert_notice_groups_kept_files_by_reason():
 
     assert severity == "error"
     assert "1 file(s) not reverted: b.txt (disk full)" in message, message
+
+
+def test_identical_skip_records_are_stored_once(tmp_path):
+    """Most snapshots skip the same paths; each distinct record is written
+    once and every snapshot points at it by content hash."""
+
+    def before(root):
+        (root / ".gitignore").write_text(".env\n")
+        (root / ".env").write_text(_USER_TEXT)
+
+    def during(root):
+        (root / "new.txt").write_text("created\n")
+
+    service, db, root, row, changed = _tracked_turn(tmp_path, before, during)
+    repo = service.repo_for_root(root)
+    records = repo.git_dir / "tldw-baseline-skips"
+
+    assert row["baseline_sha"] != row["end_sha"]
+    assert len(list((records / "by-hash").iterdir())) == 1
+    pointers = {p.name for p in records.iterdir() if p.is_file()}
+    assert {row["baseline_sha"], row["end_sha"]} <= pointers
+    assert repo.skipped_at(row["end_sha"]) == {".env"}
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or getattr(os, "geteuid", lambda: 0)() == 0,
+    reason="needs POSIX folder permissions that bind this user",
+)
+@pytest.mark.parametrize("source", ["walk", "git-warning"])
+def test_undo_keeps_files_of_a_folder_unreadable_when_the_turn_started(
+    tmp_path, monkeypatch, source
+):
+    """Git and the size scan skip a folder they cannot open, so its files were
+    in no snapshot. Once the turn opened it they read as Added and Undo
+    deleted them. Either source alone must record the folder as skipped."""
+    from dataclasses import replace
+
+    from tldw_chatbook.Workspaces import change_bounds, change_tracking
+    from tldw_chatbook.Workspaces.change_revert import KEPT_SKIPPED
+
+    if source == "walk":
+        monkeypatch.setattr(change_tracking, "_unreadable_folders", lambda err: [])
+    else:
+        scan = change_bounds.scan_root
+        monkeypatch.setattr(
+            change_bounds,
+            "scan_root",
+            lambda *a, **k: replace(scan(*a, **k), unreadable=()),
+        )
+    priv = tmp_path / "root" / "priv"
+
+    def before(root):
+        priv.mkdir()
+        (priv / "data.txt").write_text(_USER_TEXT)
+        priv.chmod(0)
+
+    def during(root):
+        priv.chmod(0o755)
+
+    try:
+        service, db, root, row, changed = _tracked_turn(tmp_path, before, during)
+        assert changed == {"priv/data.txt": "A"}, changed
+        (outcome,) = revert_paths(
+            service, db, row, ["priv/data.txt"], run_active=lambda: False
+        )
+    finally:
+        if priv.exists():
+            priv.chmod(0o755)
+
+    assert (priv / "data.txt").read_text() == _USER_TEXT
+    assert outcome.kept_reason == KEPT_SKIPPED, outcome
+
+
+@pytest.mark.parametrize("layout", ["file", "folder"])
+def test_undo_removes_a_decomposed_name_the_turn_created(tmp_path, layout):
+    """Git on macOS reports a decomposed (NFD) name composed, so the row never
+    matched the folder listing and Undo kept the file "for its spelling"
+    forever. A name that differs only in Unicode form and opens the same
+    entry is the file the row names."""
+    nfd = unicodedata.normalize("NFD", "café")
+    rel = f"{nfd}.txt" if layout == "file" else f"{nfd}/new.txt"
+
+    def during(root):
+        (root / rel).parent.mkdir(exist_ok=True)
+        (root / rel).write_text("created\n")
+
+    service, db, root, row, changed = _tracked_turn(tmp_path, lambda root: None, during)
+    (path,) = changed
+
+    (outcome,) = revert_paths(service, db, row, [path], run_active=lambda: False)
+
+    assert outcome.ok, outcome
+    assert not (root / rel).exists()
+
+
+def test_undo_removes_a_new_file_beside_a_name_differing_only_in_case(tmp_path):
+    """On a case-sensitive volume a new ``A.txt`` beside the user's ``a.txt``
+    is a second file; Undo kept it as a possible twin of ``a.txt``."""
+    if _filesystem_folds(tmp_path, "a.txt", "A.txt"):
+        pytest.skip("this filesystem folds case: the two names are one file")
+
+    def before(root):
+        (root / "a.txt").write_text(_USER_TEXT)
+
+    def during(root):
+        (root / "A.txt").write_text("created\n")
+
+    service, db, root, row, changed = _tracked_turn(
+        tmp_path, before, during, touched=("A.txt",)
+    )
+    assert changed == {"A.txt": "A"}, changed
+
+    (outcome,) = revert_paths(service, db, row, ["A.txt"], run_active=lambda: False)
+
+    assert outcome.ok, outcome
+    assert sorted(os.listdir(root)) == ["a.txt"]
+    assert (root / "a.txt").read_text() == _USER_TEXT
+
+
+def test_a_case_only_rename_never_costs_the_users_file(tmp_path, monkeypatch):
+    """Undo must not trust ``core.ignorecase``: Git sets it by probing the
+    shadow repo's volume, not the folder's. Forced false here (and the
+    snapshot's spelling map off, as in the test above), a case-only rename
+    on a case-insensitive volume reads as a new ``A.txt`` while ``a.txt``
+    still opens -- the same file. Undo keeps it there, and reverts the
+    rename cleanly where the two names are two files."""
+    from tldw_chatbook.Workspaces import change_tracking
+    from tldw_chatbook.Workspaces.change_revert import KEPT_SPELLING
+
+    monkeypatch.setattr(change_tracking, "fold_name", str)
+
+    def before(root):
+        (root / "a.txt").write_text(_USER_TEXT)
+
+    def during(root):
+        (root / "a.txt").rename(root / "A.txt")
+
+    service, db, root, row, changed = _tracked_turn(
+        tmp_path,
+        before,
+        during,
+        setup=lambda repo: repo._run("config", "core.ignorecase", "false"),
+    )
+    assert "A.txt" in changed, changed
+
+    outcomes = revert_paths(service, db, row, sorted(changed), run_active=lambda: False)
+
+    assert (root / "a.txt").read_text() == _USER_TEXT
+    if _filesystem_folds(tmp_path, "a.txt", "A.txt"):
+        kept = [o.kept_reason for o in outcomes if o.path == "A.txt"]
+        assert kept == [KEPT_SPELLING], outcomes
+    else:
+        assert all(o.ok for o in outcomes), outcomes
+        assert sorted(os.listdir(root)) == ["a.txt"]
+
+
+def test_undo_keeps_a_file_whose_folder_is_now_a_junction(tmp_path, monkeypatch):
+    """A Windows junction redirects like a link, but ``is_symlink`` says no;
+    the folder check must ask about junctions too."""
+    from pathlib import Path
+
+    from tldw_chatbook.Workspaces.change_revert import KEPT_LINK
+
+    def during(root):
+        (root / "sub").mkdir()
+        (root / "sub" / "new.txt").write_text("created\n")
+
+    service, db, root, row, changed = _tracked_turn(tmp_path, lambda root: None, during)
+    assert changed == {"sub/new.txt": "A"}, changed
+    real = os.path.isjunction
+    monkeypatch.setattr(
+        os.path, "isjunction", lambda p: Path(p) == root / "sub" or real(p)
+    )
+
+    (outcome,) = revert_paths(
+        service, db, row, ["sub/new.txt"], run_active=lambda: False
+    )
+
+    assert (root / "sub" / "new.txt").exists()
+    assert outcome.kept_reason == KEPT_LINK, outcome
+
+
+def test_undo_records_the_files_it_kept_on_the_row(tmp_path):
+    """Kept files are settled: the row records them, so a reloaded card and
+    a second Undo All see the turn as done instead of starting over, and a
+    card on another screen learns that a revert happened."""
+    from tldw_chatbook.Workspaces.change_revert import settled_paths, settled_revision
+
+    def before(root):
+        (root / ".gitignore").write_text(".env\n")
+        (root / ".env").write_text(_USER_TEXT)
+        (root / "a.txt").write_text("before\n")
+
+    def during(root):
+        (root / "a.txt").write_text("after\n")
+        (root / ".env").write_text(_USER_TEXT + "AGENT=1\n")
+
+    service, db, root, row, changed = _tracked_turn(
+        tmp_path, before, during, touched=(".env",)
+    )
+    assert changed == {".env": "A", "a.txt": "M"}, changed
+
+    before = settled_revision()
+    revert_paths(service, db, row, sorted(changed), run_active=lambda: False)
+
+    (fresh,) = db.change_snapshots_for_run(row["run_id"])
+    assert settled_paths(fresh["reverted"]) == ({"a.txt"}, {".env"})
+    assert settled_revision() == before + 1

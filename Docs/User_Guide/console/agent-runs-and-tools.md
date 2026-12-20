@@ -1329,25 +1329,35 @@ refused or is cancelled, the button reads **Undoing…**. Cancel leaves your
 files as they are and makes Undo All available again; a complete undo
 relabels the button **Undone** and keeps the rows and **Review**. If some
 files could not be reverted, a notice counts them and names the first five,
-and the button returns to **Undo All** so you can try again.
+and the button returns to **Undo All** so you can try again. A second try
+reverts only the files still left; it doesn't restore the reverted files
+again. If you revert files one at a time on the Review screen, the card
+picks that up when you return to the Console, and reads **Undone** once
+every file is done.
 
 Undo removes a file the turn added only when it can prove the file didn't
 exist before the turn. When it can't, it keeps the file as the agent left it.
 The notice is a warning that lists the kept files, with one sentence per
-reason, and the button reads **Undone, N kept** when everything else was
-undone. Delete a kept file yourself if the agent created it. Undo keeps a file
-when:
+reason. The button reads **Undone, N kept** when everything else was undone,
+or **Kept N** when Undo kept every file, and it still reads that after you
+reopen the conversation. Delete a kept file yourself if the agent created
+it. Undo keeps a file when:
 
 - The file was there at the start of the turn but Change review didn't save a
   copy: Git ignored it (your `.gitignore` or your global Git excludes list it,
   such as `.env`, or it is in a folder Change review always skips, such as
-  `node_modules/`), it was over the size limit (10 MB), or it was inside
-  another Git repository. Undo goes by the rules as they were when the turn
+  `node_modules/`), it was over the size limit (10 MB), it was inside
+  another Git repository, or it was in a folder that couldn't be read then
+  (for example a folder with no read permission that the turn opened up).
+  Undo goes by the rules as they were when the turn
   started, so a file the turn un-ignores is still kept, and an ignored file the
   turn created, such as a new log file, is still removed.
 - Its name matches a file from before the turn in different letter case or
-  accents (on macOS, `config.json` and `Config.json` are the same file).
-- The folder that holds it is now a link to another folder.
+  accents, and the disk treats the two names as one file (on macOS,
+  `config.json` and `Config.json` are the same file). On a case-sensitive
+  disk they are two files, and Undo removes the new one.
+- The folder that holds it is now a link (or, on Windows, a junction) to
+  another folder.
 - Change review has no record of what it skipped at the start of the turn,
   for example because an older version of Chatbook recorded the turn.
 

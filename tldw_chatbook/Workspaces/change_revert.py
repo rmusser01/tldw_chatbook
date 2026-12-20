@@ -24,7 +24,9 @@ spec demands:
 
 from __future__ import annotations
 
+import json
 import os
+import unicodedata
 from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
@@ -43,9 +45,9 @@ from tldw_chatbook.Workspaces.change_tracking import (
 #: Why Undo kept a file it can't prove the turn created (TASK-47905). Each
 #: reads after "Kept <paths>:"; ``{it}`` becomes "it" or "them".
 KEPT_SKIPPED = (
-    "the turn's starting snapshot skipped {it} (ignored by Git, too large, or "
-    "inside another Git repository), so there is no earlier copy and {it} may "
-    "have existed before"
+    "the turn's starting snapshot skipped {it} (ignored by Git, too large, "
+    "inside another Git repository, or in a folder that couldn't be read), so "
+    "there is no earlier copy and {it} may have existed before"
 )
 KEPT_NO_RECORD = (
     "Change review has no record of what the turn's starting snapshot "
@@ -59,6 +61,40 @@ KEPT_LINK = (
     "the folder holding {it} is now a link to another place, so deleting "
     "could remove a different file"
 )
+
+
+#: A kept path is recorded in the row's ``reverted`` list behind this
+#: prefix. Paths never hold NUL, so a reader that predates it matches none.
+KEPT_PREFIX = "\0kept\0"
+
+#: Moves whenever an Undo records reverted or kept paths, so a turn card can
+#: tell when its rows are worth reading again.
+_settled_revision = 0
+
+
+def settled_revision() -> int:
+    """The current :data:`_settled_revision`."""
+    return _settled_revision
+
+
+def settled_paths(record: object) -> tuple[frozenset[str], frozenset[str]]:
+    """Split a row's ``reverted`` record into reverted and kept paths.
+
+    Args:
+        record: The row's ``reverted`` value (a JSON list, or empty).
+
+    Returns:
+        ``(reverted, kept)``; an unreadable record settles nothing.
+    """
+    try:
+        items = json.loads(record) if record else []
+    except (TypeError, ValueError):
+        items = []
+    names = [str(item) for item in items] if isinstance(items, list) else []
+    return (
+        frozenset(n for n in names if not n.startswith(KEPT_PREFIX)),
+        frozenset(n[len(KEPT_PREFIX) :] for n in names if n.startswith(KEPT_PREFIX)),
+    )
 
 
 class KeptFileError(ChangeTrackingError):
@@ -210,6 +246,7 @@ def revert_paths(
         RevertRefusedError: A run is active, or the original native call does not
             authorize this exact unconsumed selection.
     """
+    global _settled_revision
     from .change_revert_ownership import native_undo_call
 
     native = native_undo_call()
@@ -268,7 +305,10 @@ def revert_paths(
                 )
             )
 
-    if reverted or native is not None and attempted:
+    # Kept files are settled too: a reloaded card and a later Undo All must
+    # not start over on them (TASK-47905).
+    recorded = [*reverted, *(KEPT_PREFIX + o.path for o in outcomes if o.kept_reason)]
+    if recorded or native is not None and attempted:
         snapshot_proven = False
         try:
             snapshot_proven = bool(repo.snapshot("revert"))
@@ -279,15 +319,16 @@ def revert_paths(
                 "change_review: post-revert snapshot failed"
             )
         try:
-            if reverted:
-                db.update_change_snapshot_reverted(int(row["id"]), reverted)
+            if recorded:
+                db.update_change_snapshot_reverted(int(row["id"]), recorded)
+                _settled_revision += 1
         except Exception:  # noqa: BLE001 -- bookkeeping must not undo the revert
             logger.opt(exception=True).warning(
                 "change_review: could not record reverted paths"
             )
         if native is not None:
             native.required_proven = snapshot_proven and (
-                not reverted or native.observe_reverted(row, reverted)
+                not recorded or native.observe_reverted(row, recorded)
             )
             if not native.required_proven:
                 from dataclasses import replace
@@ -334,10 +375,11 @@ def _uncreate_refusal(
 
     Absent at B proves a file new only when B would have captured it:
     B's own record of what it left out (ignored then, too large, nested
-    repo) must not name it or a folder above it -- judged by the rules at
-    B, not today's. And the delete must hit the file the row names: every
-    component spelled byte-for-byte as on disk, no B entry that differs
-    only in case or accents, no folder on the way that is a link.
+    repo, unreadable folder) must not name it or a folder above it --
+    judged by the rules at B, not today's. And the delete must hit the file
+    the row names: every component listed on disk as spelled (or composed,
+    opening the same entry), no B name differing only in case or accents
+    that opens the same entry, no folder on the way a link or junction.
 
     Args:
         repo: The root's shadow repo.
@@ -352,28 +394,56 @@ def _uncreate_refusal(
     parts = Path(path).parts
     folder = root
     for index, part in enumerate(parts):
-        if part not in os.listdir(folder):
+        # Git on macOS reports a decomposed name composed; that spelling is
+        # the row's own file when it opens the very entry listed.
+        listed = os.listdir(folder)
+        if part not in listed and not any(
+            _nfc(name) == _nfc(part) and _same_entry(folder / name, folder / part)
+            for name in listed
+        ):
             return KEPT_SPELLING
         folder = folder / part
-        if index < len(parts) - 1 and folder.is_symlink():
+        if index < len(parts) - 1 and (
+            folder.is_symlink() or os.path.isjunction(folder)
+        ):
             return KEPT_LINK
     if not Path(os.path.realpath(folder.parent)).is_relative_to(os.path.realpath(root)):
         return KEPT_LINK
     if "skipped" not in memo:
-        memo["skipped"] = repo.skipped_at(baseline)
+        skipped = repo.skipped_at(baseline)
+        memo["skipped"] = None if skipped is None else {_nfc(p) for p in skipped}
         names: dict[str, set[str]] = {}
         for name in repo.tree_paths(baseline):
             names.setdefault(fold_name(name), set()).add(name)
         memo["names"] = names
     prefixes = ["/".join(parts[: i + 1]) for i in range(len(parts))]
-    if any(memo["names"].get(fold_name(p), {p}) - {p} for p in prefixes):
+    # A B name differing only in case or accents is a twin only where the
+    # volume opens both names as one entry. Not ``core.ignorecase``: Git
+    # sets that for the shadow repo's volume, not this folder's.
+    if any(
+        _same_entry(root / twin, root / p)
+        for p in prefixes
+        for twin in memo["names"].get(fold_name(p), set()) - {p}
+    ):
         return KEPT_SPELLING
     skipped = memo["skipped"]
     if skipped is None:
         return KEPT_NO_RECORD
-    if any(p in skipped or f"{p}/" in skipped for p in prefixes):
+    if any(_nfc(p) in skipped or f"{_nfc(p)}/" in skipped for p in prefixes):
         return KEPT_SKIPPED
     return None
+
+
+def _nfc(name: str) -> str:
+    return unicodedata.normalize("NFC", name)
+
+
+def _same_entry(first: Path, second: Path) -> bool:
+    """Whether two names open one directory entry; absent is not the same."""
+    try:
+        return os.path.samestat(os.lstat(first), os.lstat(second))
+    except (FileNotFoundError, NotADirectoryError):
+        return False
 
 
 def _guarded_uncreate(repo, root: Path, baseline: str, path: str, memo: dict) -> None:

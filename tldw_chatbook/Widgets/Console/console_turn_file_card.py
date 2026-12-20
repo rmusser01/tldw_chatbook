@@ -12,7 +12,6 @@ the marker header alone -- the card must never break the transcript.
 from __future__ import annotations
 
 import asyncio
-import json
 from typing import Any, Callable
 
 from loguru import logger
@@ -268,8 +267,11 @@ class ConsoleTurnFileCard(Vertical):
         self._undo_in_flight = False
         self._undo_complete = False
         #: Files the finished Undo All kept because it couldn't prove the
-        #: turn created them (TASK-47905).
+        #: turn created them, and files it reverted (TASK-47905).
         self._undo_kept = 0
+        self._undo_reverted = 0
+        #: ``change_revert.settled_revision()`` when the rows were read.
+        self._settled_seen = -1
 
     @property
     def marker_text(self) -> str:
@@ -371,6 +373,59 @@ class ConsoleTurnFileCard(Vertical):
             group="console-turn-file-card-load",
             exit_on_error=False,
         )
+        self.app.screen_change_signal.subscribe(self, self._screen_changed)
+
+    def _screen_changed(self, screen: Any) -> None:
+        """Back on this card's screen, re-read rows another screen's Undo
+        (the Review screen's single-file revert) may have settled."""
+        from tldw_chatbook.Workspaces.change_revert import settled_revision
+
+        if (
+            self.is_attached
+            and screen is self.screen
+            and self._undo_available
+            and not (self._undo_complete or self._undo_in_flight)
+            and settled_revision() != self._settled_seen
+        ):
+            self.run_worker(
+                self._reload_settled_rows(),
+                group="console-turn-file-card-settled",
+                exclusive=True,
+                exit_on_error=False,
+            )
+
+    async def _reload_settled_rows(self) -> None:
+        from tldw_chatbook.Workspaces.change_revert import settled_revision
+
+        try:
+            provider = self._provider_factory()
+            seen = settled_revision()
+            turn = await asyncio.to_thread(self._turn_of, provider)
+        except Exception:
+            logger.opt(exception=True).warning("Turn file card row re-read failed.")
+            return
+        if turn is None or self._undo_complete or self._undo_in_flight:
+            return
+        fresh = {row.get("id"): row for row in turn.rows}
+        self._row_for_entry = {
+            idx: fresh.get(row.get("id"), row)
+            for idx, row in self._row_for_entry.items()
+        }
+        self._settled_seen = seen
+        self._apply_settled_rows()
+
+    def _turn_of(self, provider: Any) -> Any:
+        """This run's turn from ``provider`` (blocking; call off-thread)."""
+        if provider is None:
+            return None
+        # Run-scoped read when the provider offers it (Qodo, PR #1728): a
+        # transcript can hold many cards, and each `turns()` call scans and
+        # groups the WHOLE conversation's snapshot history just to keep one
+        # run. Fall back to the scan for duck-typed providers.
+        turn_for_run = getattr(provider, "turn_for_run", None)
+        if callable(turn_for_run):
+            return turn_for_run(self._run_id)
+        return next((t for t in provider.turns() if t.run_id == self._run_id), None)
 
     async def _load_rows(self) -> None:
         # The whole prepare-then-mount body lives in one try/except (mirrors
@@ -378,6 +433,8 @@ class ConsoleTurnFileCard(Vertical):
         # that a failure anywhere -- provider construction, the off-thread
         # read, or the mount calls -- degrades to the marker-only header
         # instead of raising out of this worker.
+        from tldw_chatbook.Workspaces.change_revert import settled_revision
+
         try:
             provider = self._provider_factory()
             if provider is None:
@@ -386,19 +443,7 @@ class ConsoleTurnFileCard(Vertical):
             def _read() -> tuple[
                 list[TurnFileEntry], dict[int, dict], list[dict], bool
             ]:
-                # Run-scoped read when the provider offers it (Qodo,
-                # PR #1728): a transcript can hold many cards, and each
-                # `turns()` call scans and groups the WHOLE conversation's
-                # snapshot history just to keep one run. Fall back to the
-                # scan for duck-typed providers without the method.
-                turn_for_run = getattr(provider, "turn_for_run", None)
-                if callable(turn_for_run):
-                    turn = turn_for_run(self._run_id)
-                else:
-                    turn = next(
-                        (t for t in provider.turns() if t.run_id == self._run_id),
-                        None,
-                    )
+                turn = self._turn_of(provider)
                 if turn is None:
                     return [], {}, [], False
                 # Per-row pairing, never root-keyed: `turn.rows` can hold
@@ -435,6 +480,7 @@ class ConsoleTurnFileCard(Vertical):
                 notes = provider.notes_for_run(self._run_id) if notes_capable else []
                 return entries, mapping, notes, notes_capable
 
+            self._settled_seen = settled_revision()
             entries, mapping, notes, notes_capable = await asyncio.to_thread(_read)
             if not self.is_mounted or not entries:
                 return
@@ -468,8 +514,7 @@ class ConsoleTurnFileCard(Vertical):
                 await rows_box.mount(row)
                 await rows_box.mount(diff_body)
             self._undo_available = True
-            self._undo_complete = self._all_entries_reverted()
-            self._sync_undo_button()
+            self._apply_settled_rows()
         except Exception:
             logger.opt(exception=True).warning(
                 "Turn file card row load failed; keeping marker-only header."
@@ -563,17 +608,20 @@ class ConsoleTurnFileCard(Vertical):
         self._sync_undo_button()
         return True
 
-    def finish_undo_all(self, *, success: bool, kept: int = 0) -> None:
+    def finish_undo_all(
+        self, *, success: bool, kept: int = 0, reverted: int = 0
+    ) -> None:
         """Leave the busy state after cancellation, refusal, or completion.
 
         Args:
             success: Every file was reverted or deliberately kept.
             kept: How many of those Undo kept.
+            reverted: How many it reverted.
         """
         self._undo_in_flight = False
         if success:
             self._undo_complete = True
-            self._undo_kept = kept
+            self._undo_kept, self._undo_reverted = kept, reverted
         self._sync_undo_button()
 
     def _sync_undo_button(self) -> None:
@@ -582,7 +630,13 @@ class ConsoleTurnFileCard(Vertical):
         if not buttons:
             return
         button = buttons[0]
-        if self._undo_complete and self._undo_kept:
+        if self._undo_complete and self._undo_kept and not self._undo_reverted:
+            button.label = f"Kept {escape_markup(str(self._undo_kept))}"
+            button.tooltip = (
+                "Undo kept every file: it couldn't prove the turn created them"
+            )
+            button.disabled = True
+        elif self._undo_complete and self._undo_kept:
             button.label = f"Undone, {escape_markup(str(self._undo_kept))} kept"
             button.tooltip = (
                 "This turn's file changes were undone, except files Undo "
@@ -602,22 +656,24 @@ class ConsoleTurnFileCard(Vertical):
             button.tooltip = "Restore every file changed by this turn"
             button.disabled = not self._undo_available
 
-    def _all_entries_reverted(self) -> bool:
-        """Whether every loaded entry is already recorded as reverted."""
-        if not self._entries:
-            return False
-        reverted_by_row: dict[int, set[str]] = {}
-        for idx, row in self._row_for_entry.items():
-            raw = row.get("reverted") or ""
-            try:
-                reverted = {str(path) for path in json.loads(raw)} if raw else set()
-            except (TypeError, ValueError):
-                reverted = set()
-            reverted_by_row[idx] = reverted
-        return all(
-            entry.path in reverted_by_row.get(idx, set())
-            for idx, entry in enumerate(self._entries)
-        )
+    def _apply_settled_rows(self) -> None:
+        """End Undo All when every entry's row records it reverted or kept."""
+        from tldw_chatbook.Workspaces.change_revert import settled_paths
+
+        reverted = kept = 0
+        for idx, entry in enumerate(self._entries):
+            done, held = settled_paths(self._row_for_entry.get(idx, {}).get("reverted"))
+            if entry.path in done:
+                reverted += 1
+            elif entry.path in held:
+                kept += 1
+            else:
+                break
+        else:
+            if self._entries:
+                self._undo_complete = True
+                self._undo_kept, self._undo_reverted = kept, reverted
+        self._sync_undo_button()
 
     @staticmethod
     async def _read_hunks(

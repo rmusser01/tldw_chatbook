@@ -781,7 +781,80 @@ def test_undo_notifications_render_external_text_literally(kind):
     )
     outcomes = [RevertOutcome(path=sentinel, ok=False, error=sentinel)]
     chat_screen_module.ChatScreen._publish_console_turn_undo(
-        screen, "token", None, SimpleNamespace(total_files=1), outcomes, error
+        screen,
+        "token",
+        None,
+        SimpleNamespace(total_files=1, reverted_before=0, kept_before=0),
+        outcomes,
+        error,
     )
     assert sentinel in rendered[0]
     assert [call["success"] for call in finished] == [False]
+
+
+def test_prepare_skips_files_an_earlier_undo_settled(tmp_path):
+    """A retry after a partial Undo All restores only what is left: files
+    already reverted or kept are neither restored again nor listed as edited
+    since the turn, and still count toward the card's final label."""
+    import json
+
+    from tldw_chatbook.Workspaces.change_revert import KEPT_PREFIX
+
+    record = json.dumps(["a.txt", KEPT_PREFIX + ".env"])
+    provider = _Provider(
+        [_row(1, tmp_path / "r", reverted=record)],
+        {
+            1: [
+                ChangedFile(path="a.txt", status="M", adds=1, dels=1),
+                ChangedFile(path=".env", status="A", adds=1, dels=0),
+                ChangedFile(path="b.txt", status="M", adds=1, dels=1),
+            ]
+        },
+    )
+
+    plan = _prepare(provider)
+
+    assert [paths for _row_, paths in plan.rows_paths] == [("b.txt",)]
+    assert provider.preflight_calls == [(1, ("b.txt",))]
+    assert (plan.total_files, plan.reverted_before, plan.kept_before) == (1, 1, 1)
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "before", "expected"),
+    [
+        pytest.param(
+            [RevertOutcome(path=".env", ok=False, error="kept", kept_reason="r")],
+            (0, 0),
+            {"success": True, "kept": 1, "reverted": 0},
+            id="all-kept",
+        ),
+        pytest.param(
+            [RevertOutcome(path="b.txt", ok=True)],
+            (1, 1),
+            {"success": True, "kept": 1, "reverted": 2},
+            id="retry-counts-earlier-runs",
+        ),
+    ],
+)
+def test_a_finished_undo_tells_the_card_what_it_kept_and_reverted(
+    outcomes, before, expected
+):
+    """The card says "Kept N" when nothing was reverted, so it needs both
+    counts, including files an earlier run already settled."""
+    finished, notices = [], []
+    screen = SimpleNamespace(
+        app_instance=SimpleNamespace(
+            notify=lambda message, **kwargs: notices.append(message)
+        ),
+        _finish_console_turn_undo=lambda *args, **kwargs: finished.append(kwargs),
+    )
+    plan = SimpleNamespace(
+        total_files=len(outcomes), reverted_before=before[0], kept_before=before[1]
+    )
+
+    chat_screen_module.ChatScreen._publish_console_turn_undo(
+        screen, "token", None, plan, outcomes, None
+    )
+
+    assert finished == [expected]
+    assert len(notices) == 1
