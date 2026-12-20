@@ -548,11 +548,13 @@ def test_concurrent_repositories_serialize_and_reject_second_active_owner(
     tmp_path: Path,
 ) -> None:
     database_path = tmp_path / "trajectory-concurrent.sqlite"
+    # Open the second repository before _service adds its test-only probe
+    # tables: since #4140 a repeated open refuses a catalog that is not an
+    # exact installed history (ADR-401).
+    second_db = CharactersRAGDB(database_path, client_id="contribution-test-2")
     first_service, conversation_id = _service(database_path)
     _seed_trajectory_sequence(first_service, conversation_id, 30)
-    second_service = ChatPersistenceService(
-        CharactersRAGDB(database_path, client_id="contribution-test-2")
-    )
+    second_service = ChatPersistenceService(second_db)
     barrier = threading.Barrier(2)
     errors: list[BaseException] = []
 
