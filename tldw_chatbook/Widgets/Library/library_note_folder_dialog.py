@@ -64,6 +64,7 @@ class LibraryNoteFolderNameDialog(SafeModalDismissMixin, ModalScreen[str | None]
                 self._title,
                 id="library-note-folder-dialog-title",
                 classes="destination-section",
+                markup=False,
             )
             yield Input(
                 value=self._initial_name,

@@ -512,7 +512,7 @@ def test_receipt_copy_is_singular_for_one_item():
         format_last_export_line(
             "/tmp/one.zip", 0.0, now=0.0, item_count=1, size_bytes=2048
         )
-        == "✓ exported · 1 item · 2 KB · /tmp/one.zip"
+        == "Last export: ✓ exported · 1 item · 2 KB · /tmp/one.zip · just now"
     )
     assert (
         format_empty_export_error(1)

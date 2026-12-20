@@ -2592,7 +2592,7 @@ Input.library-media-speaker-input:focus {
 }
 
 .library-rag-scope-toggle:hover {
-    background: $ds-action-focus 20%;
+    background: $ds-hover-bg;
 }
 
 .library-rag-scope-toggle:disabled {
@@ -2878,7 +2878,7 @@ Button.library-rag-recovery-action:disabled:hover {
 }
 
 #library-rag-mode-toggle:hover {
-    background: $ds-action-focus 20%;
+    background: $ds-hover-bg;
 }
 
 #library-rag-searching-line {
@@ -2909,7 +2909,7 @@ Button.library-rag-recovery-action:disabled:hover {
 }
 
 .library-rag-history-row:hover {
-    background: $ds-action-focus 20%;
+    background: $ds-hover-bg;
 }
 
 .library-rag-history-empty {
@@ -2939,7 +2939,7 @@ Button.library-rag-recovery-action:disabled:hover {
 }
 
 .library-rag-history-clear:hover {
-    background: $ds-action-focus 20%;
+    background: $ds-hover-bg;
 }
 
 /* task-14824 (3): the canvas-level path field's persistent label -- same
