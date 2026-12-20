@@ -3915,6 +3915,13 @@ Tests/UI/test_console_inspector_navigation.py::test_run_sync_preserves_in_place_
 Tests/UI/test_console_inspector_navigation.py::test_footer_and_f1_help_read_live_inspector_focus
 Tests/UI/test_console_inspector_navigation.py::test_boundary_anchor_does_not_survive_focus_leaving_the_scroller
 Tests/UI/test_console_inspector_navigation.py::test_rail_focus_prepends_escape_hint
+# TASK-47105 (2026-12-17): Inspector focus recovery treats a control that is
+# being removed (pruning, still attached) as removed. Two orders lost the
+# next control's slot and left focus on the previous one: the rail seeing the
+# replacement focus before the detach, and an outer reconcile finishing inside
+# that window. The navigation file is node-split, so these enter as node ids.
+Tests/UI/test_console_inspector_navigation.py::test_removed_target_recovers_next_when_focus_moves_before_detach
+Tests/UI/test_console_inspector_navigation.py::test_outer_reconcile_inside_a_pending_removal_keeps_the_removed_index
 Tests/UI/test_console_activity_sync_race.py
 Tests/UI/test_console_trace_retry_refusal.py
 Tests/UI/test_console_moonshot_reasoning_reply.py::test_unstored_reasoning_checkpoint_keeps_the_reply
