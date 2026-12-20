@@ -7,6 +7,7 @@ import os
 import sys
 import threading
 import time
+from functools import partial
 from pathlib import Path
 from types import ModuleType
 
@@ -97,6 +98,17 @@ def coordinate_fixture_editor(source, selected, deadline):
     }
 
 
+# Frames from these trees name the step in a missed probe's stack lead; the
+# gate's own monitoring callbacks (this directory) do not.
+_REPO_ROOT = Path(os.path.abspath(__file__)).parents[2]
+_OWNED_SOURCE_DIRS = tuple(
+    str(root / name) + os.sep
+    for root in {_REPO_ROOT, _REPO_ROOT.resolve()}
+    for name in ("tldw_chatbook", "Tests")
+)
+_GATE_DIR = os.path.dirname(os.path.abspath(__file__)) + os.sep
+
+
 async def finish_deferred_startup_jobs(app):
     """Run the App's 5 s deferred startup jobs to the end before a gate is armed.
 
@@ -112,17 +124,39 @@ async def finish_deferred_startup_jobs(app):
 
     Returns:
         How many of the two timers had not fired yet.
+
+    Raises:
+        AssertionError: Textual no longer wraps a ``set_timer`` callback as
+            ``partial(call_next, callback)``, so the jobs' timers could not be
+            recognised; or a timer did not fire within 15 s.
     """
+
+    def canary():
+        pass
+
+    # The match below reads Textual's private set_timer wrapper. If its shape
+    # changes, fail here rather than silently matching no timer.
+    probe = app.set_timer(3600, canary, pause=True)
+    try:
+        shape = probe._callback
+        assert (
+            type(shape) is partial and shape.func == app.call_next and shape.args == (canary,)
+        ), ("textual_set_timer_wrapper_changed", repr(shape))
+    finally:
+        probe.stop()
     deferred = (app._deferred_wire_notes_sync_services, app.perform_media_cleanup)
     timers = [
         timer
         for timer in list(app._timers)
-        if getattr(timer._callback, "args", (None,))[0] in deferred
+        if type(timer._callback) is partial and timer._callback.args[:1] in [(job,) for job in deferred]
     ]
     unfired = [t._task for t in timers if t._task is not None and not t._task.done()]
     if unfired:
         _, late = await asyncio.wait(unfired, timeout=15)
-        assert not late, ("deferred_startup_timers_unfired", sorted(t.name for t in timers))
+        assert not late, (
+            "deferred_startup_timers_unfired",
+            sorted(t._callback.args[0].__name__ for t in timers if t._task in late),
+        )
     drained = asyncio.Event()
     app.call_next(drained.set)  # Queued behind the fired timers' callbacks.
     await asyncio.wait_for(drained.wait(), timeout=30)
@@ -181,6 +215,7 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
         self.loop_probe_called_after_release = None
         self.probe_answered_in_bound = None
         self.local_timeout_stack_lead = []
+        self.local_timeout_owned_lead = []
 
     def _ancestry(self, frame, wanted):
         found = set()
@@ -554,6 +589,20 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
     def _after_probe(self):
         """Run between the probe bound and the release; subclasses hold here."""
 
+    def stack_lead(self):
+        """A missed probe's stack lead for assertion messages (TASK-47818).
+
+        Returns:
+            The first frames inside tldw_chatbook or Tests, which name the step
+            that held the loop, then the innermost distinct frames (recursion
+            collapsed), each bounded.
+        """
+        distinct = []
+        for row in self.local_timeout_stack_lead:
+            if not distinct or distinct[-1][:2] != row[:2]:
+                distinct.append(row)
+        return tuple(self.local_timeout_owned_lead[:4]), tuple(distinct[:10])
+
     def _control(self):
         try:
             self.controller_stage = "waiting_original_target_start"
@@ -578,16 +627,14 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
                 # Keep code names/lines only, never locals or frame references.
                 frame = sys._current_frames().get(self.main_thread.ident)
                 try:
-                    for _ in range(32):
+                    for _ in range(64):
                         if frame is None:
                             break
-                        self.local_timeout_stack_lead.append(
-                            (
-                                Path(frame.f_code.co_filename).name,
-                                frame.f_code.co_qualname,
-                                frame.f_lineno,
-                            )
-                        )
+                        filename = frame.f_code.co_filename
+                        row = (os.path.basename(filename), frame.f_code.co_qualname, frame.f_lineno)
+                        self.local_timeout_stack_lead.append(row)
+                        if filename.startswith(_OWNED_SOURCE_DIRS) and not filename.startswith(_GATE_DIR):
+                            self.local_timeout_owned_lead.append(row)
                         frame = frame.f_back
                 finally:
                     del frame
@@ -1179,7 +1226,8 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
                 and self.operation not in self.raw._states
                 and all(lease not in self.storage._live_leases for lease in self.leases)
             ),
-            actual_loop_progress_while_original_checked_read_held=self.progress.is_set(),
+            actual_loop_progress_while_original_checked_read_held=self.progress.is_set()
+            and self.probe_answered_in_bound is True,
             controller_retired=self.controller is None
             or not self.controller.is_alive(),
             target=self.target,

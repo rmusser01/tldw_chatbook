@@ -111,7 +111,7 @@ async def run():
     assert receipt['controller_retired'] and receipt['original_body_normal_RETURN']
     assert receipt['original_raw_scope_and_leases_retired'] and receipt['normal_original_runtime_disposal']
     assert receipt['network_refusals'] == receipt['profile_refusals'] == 0
-    assert receipt['actual_loop_progress_while_original_checked_read_held'], ('Original compact model settings read blocked its actual shared loop', tuple(gate.local_timeout_stack_lead[:12]))
+    assert receipt['actual_loop_progress_while_original_checked_read_held'], ('Original compact model settings read blocked its actual shared loop', gate.stack_lead())
     print('retired and reopened')
 
 

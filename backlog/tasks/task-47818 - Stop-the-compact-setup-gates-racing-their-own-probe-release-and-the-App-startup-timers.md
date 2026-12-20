@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-19 23:58'
-updated_date: '2026-12-20 01:24'
+updated_date: '2026-12-20 05:15'
 labels:
   - flaky-test
   - perf-guard
@@ -85,13 +85,22 @@ after physical retirement. Every failure was the gate or the loop timing, never 
   awaits those two Timer tasks, then a `call_next` sentinel on the App. Textual runs a fired timer's callback from the
   App's callback queue, so the sentinel runs only after both jobs have finished. This follows the tests' existing
   settling of skill trust and the AgentRuns readers. Nothing sleeps or polls, and every wait is bounded (15 s, 30 s).
+  The match reads Textual's private `set_timer` wrapper, `partial(call_next, callback)`, so the helper first sets a
+  paused canary timer. If the wrapper's shape differs, it fails with `textual_set_timer_wrapper_changed` instead of
+  silently matching nothing (review r1). A timer that does not fire is named by its job.
 - The bound is unchanged: `progress.wait(0.1)` still has to see the probe answer. The subclass now sets `progress`
-  when the probe runs. A `_after_probe` hook in the base controller holds the read until that action has finished
-  (bounded at 10 s; on timeout it records `compact_control_action_unfinished_while_held` in `invalid`). A lock makes
-  the probe's decision to act and the controller's decision to stop waiting atomic.
-- Line 224 (child line 230 after this change) now also requires `gate.probe_answered_in_bound`, and its message gives the lag in ms and the main-thread
-  stack lead. The lead is now captured on every miss, not only under `TLDW_LOCAL_COMPACT_STACKS=1`. The checked-read
-  test's "blocked its actual shared loop" message carries the same lead.
+  when the probe runs. A `_after_probe` hook in the base controller holds the read until that action has finished.
+  The hold is bounded at 8 s, inside the worker's own 10 s `release.wait`, so its timeout is the one reported:
+  `compact_control_action_unfinished_while_held` in `invalid`. A lock makes the probe's decision to act and the
+  controller's decision to stop waiting atomic. `actual_loop_probe_called_after_release` keeps its meaning (after the
+  release); a probe after the controller's decision is refused but not counted there.
+- Line 224 (child line 230 after this change) now also requires `gate.probe_answered_in_bound`. Its message gives the
+  lag in ms and `gate.stack_lead()`: the first frames in `tldw_chatbook/` or `Tests/` (not the gate's own monitoring
+  callbacks), then the innermost distinct frames with recursion collapsed, both bounded. The lead is now captured on
+  every miss (up to 64 frames), not only under `TLDW_LOCAL_COMPACT_STACKS=1`.
+- The checked-read receipt's `actual_loop_progress_while_original_checked_read_held` now also requires
+  `probe_answered_in_bound`. A probe landing after the bound but before the release, during the stack walk, can no
+  longer pass (review r1). Its message carries the same lead.
 
 **Why this does not loosen anything.** The probe still has to answer within 100 ms, and an injected 150 ms loop stall
 at the probe still fails all 12 gated outcomes (below). The test still proves the original callback's producer
@@ -135,13 +144,41 @@ None was a deferred startup job or a released action. A loop idle in `select` 10
 was running no UI step. The likely wait is the OS scheduler or the GIL, on a machine 5-7 times oversubscribed (18
 cores). The light tier, Architecture and lint commands are in the PR body.
 
-**Not fixed (owner).** The other loop holders seen at misses (compositor reflow, `_sync_native_console_chat_ui`,
-the workspace context tray recompose) are real attach-time UI-loop work. That is TASK-36511's open AC#1, against the
-owner-ruled 100 ms bound. So is scheduling delay on an oversubscribed machine. Either can still fail a CI run, and the
-failure now names the step or shows `select`. TASK-45832 (To Do) covers the same flake. Its 40-run soak ACs are not
-run here, so it stays open.
+**Review r1 follow-ups** (six Minors, on the final code, `-n 4 --timeout=180` unless noted). Each injection was a
+scratch edit, reverted and checked byte-identical afterwards:
+- wrapper shape (Minor 1): with `set_timer`'s callback replaced by a plain lambda, 17 of 17 nodes fail with
+  `('textual_set_timer_wrapper_changed', '<function ... <lambda> ...>')`;
+- late probe (Minor 2): a 150 ms stall queued before the probe fails 14 nodes (12 gated outcomes and both checked-read
+  nodes, which now fail through `probe_answered_in_bound`); the 3 direct-route outcomes have no gate and pass;
+- hold timeout ordering (Minor 4): with the action sleeping 12 s, `[normal]` (serial) fails first at child line 227
+  with `(True, ('compact_control_action_unfinished_while_held',))`, not at the worker's own 10 s wait;
+- stack lead (Minor 5): a 150 ms stall in a function compiled as `tldw_chatbook/app.py` puts
+  `(('app.py', 'owned_stall', 3),)` first in all 12 gated messages. An unforced miss named
+  `install_owner_local_box_models.<locals>.get_box_model` (`tldw_chatbook/__init__.py`) the same way;
+- still green and red where they were: the 150 ms action delay passes 15 of 15, with the hold removed it fails
+  (`queued_body`, `queued_reader`), and the recancel product mutation still fails `[recancel]` with
+  `compact_control:AssertionError`.
+
+Soak after these changes (load 15-60): both compact files three times at `-n 4` and once serial
+(`-p no:xdist -v --timeout=300`), 68 of 68 node runs passed. A plain run before that, at load 59-90, had three named
+misses (`queued_reader` 145 ms in `Compositor.reflow`, `body` 131 ms idle in `select`, `normal` 131 ms in
+`Signal.publish` from `Screen._refresh_layout`), all of the owner class below. The light shard passed in full (load
+40-60).
+
+**Not fixed (owner).**
+- The other loop holders seen at misses (compositor reflow, `_sync_native_console_chat_ui`, the workspace context
+  tray recompose) are real attach-time UI-loop work. That is TASK-36511's open AC#1, against the owner-ruled 100 ms
+  bound. So is scheduling delay on an oversubscribed machine. Either can still fail a CI run, and the failure now names
+  the step or shows `select`.
+- The two startup jobs this change steps around still stall the product, and no test times them now. Both are filed
+  as TASK-47819 (To Do):
+  - the deferred Notes wiring opens an IMMEDIATE SQLite transaction on the UI thread (`Notes/agent_lessons.py:281`;
+    901 ms with 24 ms of CPU seen here);
+  - `perform_media_cleanup` is a timer pointed straight at an async method, so the App's message pump awaits its
+    thread work (1,678 ms seen). This is the pattern TASK-47318 fixed for the DB-size update.
+- TASK-45832 (To Do) covers the same flake. Its 40-run soak ACs are not run here, so it stays open.
 
 Files: `Tests/Performance/_compact_original_config_gate.py`, `Tests/Performance/_compact_setup_ownership_controls.py`,
 `Tests/Performance/test_compact_setup_ownership.py`, `Tests/Performance/test_compact_model_original_checked_read.py`,
-`backlog/docs/lessons-testing-evidence.md`.
+`backlog/docs/lessons-testing-evidence.md`, and the follow-up `backlog/tasks/task-47819 - …md`.
 <!-- SECTION:NOTES:END -->

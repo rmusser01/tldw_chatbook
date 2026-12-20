@@ -238,7 +238,7 @@ async def run():
                     assert gate.probe_answered_in_bound and gate.action_task is not None and gate.action_task.done(), (
                         'loop_probe_missed_100ms_bound_while_read_held',
                         gate.loop_probe_called_at and round((gate.loop_probe_called_at - gate.loop_probe_queued_at) * 1000),
-                        tuple(gate.local_timeout_stack_lead[:12]),
+                        gate.stack_lead(),
                     )
                     assert facts.get('actual_callback_held_at_intervention') is True
                     request = gate.entry_request if gate.queued else gate.worker_request

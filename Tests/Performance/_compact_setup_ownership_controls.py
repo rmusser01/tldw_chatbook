@@ -35,9 +35,8 @@ class CompactSetupControlGate(OriginalCompactModelReadGate):
     def _probe(self):
         self.loop_probe_called_at = time.monotonic()
         with self.decision:
-            late = self.decided or self.release.is_set()
-            self.loop_probe_called_after_release = late
-            if not late:
+            self.loop_probe_called_after_release = self.release.is_set()
+            if not (self.decided or self.loop_probe_called_after_release):
                 self.action_task = asyncio.create_task(self._act())
                 self.progress.set()
 
@@ -48,7 +47,9 @@ class CompactSetupControlGate(OriginalCompactModelReadGate):
         with self.decision:
             self.decided = True
             started = self.action_task is not None
-        if started and not self.acted.wait(10):
+        # 8 s stays inside the worker's own 10 s release.wait (started at
+        # entered, before this), so this named failure is the one reported.
+        if started and not self.acted.wait(8):
             self.invalid.append("compact_control_action_unfinished_while_held")
 
     def _start(self, code, offset):
