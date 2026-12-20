@@ -1643,6 +1643,7 @@ class MCPToolProvider:
             )
         tool, _cached_state = entry
         if tool.tool_id in getattr(self, "_disabled_tool_ids", frozenset()):
+            self._discard_owd_stamp()
             return ToolResult.blocked(
                 f"Tool disabled for this chat session: {tool.tool_id}"[:_MAX_ERROR_CHARS]
             )
