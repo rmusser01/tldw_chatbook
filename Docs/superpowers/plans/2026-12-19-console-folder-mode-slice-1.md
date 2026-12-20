@@ -115,6 +115,8 @@ Trust reuses the TASK-47859 workspace acknowledgement, so one record answers bot
 
   New logic goes in new modules. Run both ratchet tests before every push (the light CI tier skips them).
 - **Branching.** Branch each PR from a fresh `origin/dev`, not this worktree. This worktree's base has `chat_screen.py` 20 lines over budget; dev fixed that in #4293.
+> **Renumber before executing (2026-12-20).** Dev's WorkspaceDB reached v15 on 2026-12-20, and TASK-47859 (stream B) takes v15→v16 for `workspace_project_instruction_acks`. This step is therefore **v16→v17**: read every v10/v11 below as v16/v17, follow dev's newest step (not v9→v10) as the model, add the v17 entry to the recovery catalog in `DB/recovery_operations.py` plus a `(16, 17, …)` restore step, and re-read every line number in this section against current dev.
+
 - **Schema.** WorkspaceDB v10→v11 follows `tldw_chatbook/DB/migrations/README.md`:
   - log `db_sha256`, never a path;
   - no VALID_TABLES or EXPECTED_CHACHANOTES_INDEXES rows (those apply to chachanotes only);
