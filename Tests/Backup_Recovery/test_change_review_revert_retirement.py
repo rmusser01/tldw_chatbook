@@ -14,13 +14,13 @@ import asyncio, sys
 from pathlib import Path
 from tldw_chatbook.app import TldwCli
 from Tests.Backup_Recovery.test_finite_db_retirement import worker_leases
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+from Tests.agent_runs_owner import owned_agent_runs_db
 from tldw_chatbook.Workspaces.change_review_provider import AgentRunsChangeReviewProvider
 from tldw_chatbook.Workspaces.change_tracking import ChangedFile
 
 route, outcome = sys.argv[1:]
 root = Path.home()
-db = AgentRunsDB(root / "runs.db")
+db = owned_agent_runs_db(root / "runs.db")
 
 class Repo:
     def changed_files(self, baseline, end):

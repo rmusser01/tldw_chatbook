@@ -94,7 +94,7 @@ from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 from tldw_chatbook.Chat.console_library_policy import ConsoleAssistantLibraryAccess
 from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
 from tldw_chatbook.Chat.console_turn_context import ConsoleTurnConfigurationSnapshot
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+from Tests.agent_runs_owner import owned_agent_runs_db
 
 
 class Gateway(ConsoleProviderGateway):
@@ -156,7 +156,7 @@ async def main_send(tmp):
         store=store,
         provider_gateway=gateway,
         agent_bridge=ConsoleAgentBridge(
-            agent_runs_db=AgentRunsDB(Path(tmp) / "runs.db", client_id="t"),
+            agent_runs_db=owned_agent_runs_db(Path(tmp) / "runs.db", client_id="t"),
             store=store,
             provider_gateway=gateway,
         ),

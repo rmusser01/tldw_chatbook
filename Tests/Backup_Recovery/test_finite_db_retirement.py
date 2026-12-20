@@ -285,6 +285,43 @@ async def test_app_retention_retires_its_constructed_database(tmp_path, local_ro
     assert _local_pause_drains(), "retention left a storage lease open"
 
 
+@pytest.mark.asyncio
+async def test_scheduled_retention_reuses_console_owner_only_for_existing_store(
+    tmp_path, local_root, monkeypatch
+):
+    from loguru import logger
+
+    from tldw_chatbook.app_lifecycle import LifecycleMixin
+    from tldw_chatbook.Chat.console_runtime import ensure_console_runtime
+    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+
+    app = SimpleNamespace(
+        chachanotes_db=SimpleNamespace(db_path=tmp_path / "chachanotes.db"),
+        loguru_logger=logger,
+    )
+    runtime = ensure_console_runtime(app)
+    path = tmp_path / "agent_runs.db"
+    pruned = []
+    monkeypatch.setattr(
+        change_retention, "ShadowRepoService", lambda: SimpleNamespace(available=True)
+    )
+    monkeypatch.setattr(
+        change_retention, "prune_change_history", lambda db, service: pruned.append(db)
+    )
+    try:
+        await LifecycleMixin._perform_change_review_retention(app)
+        assert not list(tmp_path.glob("agent_runs.db*"))
+        assert runtime._execution_owner is None
+        owner = runtime.ensure_execution_owner(path)
+        AgentRunsDB(path, execution_owner=owner).close()
+        await LifecycleMixin._perform_change_review_retention(app)
+        assert len(pruned) == 1
+        assert pruned[0]._execution_owner is owner
+        assert not worker_leases(pruned[0])
+    finally:
+        await runtime.dispose()
+
+
 def test_app_retention_never_creates_an_absent_runs_db(tmp_path, local_root):
     """No runs DB means nothing to prune; the pass must not create one.
 

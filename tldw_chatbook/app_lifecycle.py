@@ -1524,19 +1524,10 @@ class LifecycleMixin:
             if not db_path or str(db_path) == ":memory:":
                 return
             from tldw_chatbook.Workspaces.change_retention import (
-                run_retention_for_app,
+                run_retention_with_app_owner,
             )
 
-            def retained_cleanup():
-                from tldw_chatbook.Backup_Recovery.activation import execution_scope
-
-                with execution_scope(
-                    ("db.agent_runs",), Path(db_path).parent / "agent_runs.db"
-                ) as allowed:
-                    if allowed:
-                        run_retention_for_app(db_path)
-
-            await asyncio.to_thread(retained_cleanup)
+            await asyncio.to_thread(run_retention_with_app_owner, self, db_path)
         except Exception:  # noqa: BLE001 -- retention must never surface to the UI
             self.loguru_logger.opt(exception=True).warning(
                 "Change-review retention pass failed"

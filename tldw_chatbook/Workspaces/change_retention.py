@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import shutil
 import subprocess
-from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -243,27 +242,21 @@ def run_retention_for_app(
         return None
 
 
-def run_retention_with_app_owner(
-    self: object,
-    db_path: str | Path,
-    run_retention_for_app: Callable[..., object],
-    *,
-    source_globals: Mapping[str, object],
-) -> None:
+def run_retention_with_app_owner(app: object, db_path: str | Path) -> None:
+    """Prune an existing runs store with its Console owner on the worker thread.
+
+    Args:
+        app: Application that owns the Console runtime.
+        db_path: Path to the profile's conversation database.
+    """
     from tldw_chatbook.Backup_Recovery.activation import execution_scope
 
-    with execution_scope(
-        ("db.agent_runs",), source_globals["Path"](db_path).parent / "agent_runs.db"
-    ) as allowed:
-        if allowed:
-            from tldw_chatbook.Chat.console_runtime import (
-                ensure_console_runtime,
-            )
+    runs_path = Path(db_path).parent / "agent_runs.db"
+    with execution_scope(("db.agent_runs",), runs_path) as allowed:
+        if not allowed or not runs_path.exists():
+            return
 
-            runtime = ensure_console_runtime(self)
-            run_retention_for_app(
-                db_path,
-                execution_owner=runtime.ensure_execution_owner(
-                    source_globals["Path"](db_path).parent / "agent_runs.db"
-                ),
-            )
+        from tldw_chatbook.Chat.console_runtime import ensure_console_runtime
+
+        owner = ensure_console_runtime(app).ensure_execution_owner(runs_path)
+        run_retention_for_app(db_path, execution_owner=owner)
