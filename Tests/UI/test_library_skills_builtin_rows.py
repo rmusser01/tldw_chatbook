@@ -594,10 +594,9 @@ class _StyledEditorApp(ConsolidatedCSSApp):
             return
         yield LibrarySkillWorkPane(
             mode="editor",
-            reader_mode="overview",
             is_create=False,
             id="library-skill-work-pane",
-            **self._pane,
+            **{"reader_mode": "overview", **self._pane},
         )
 
 
@@ -1026,6 +1025,27 @@ def test_a_saved_copy_still_says_it_replaces_the_builtin(tmp_path):
     assert saved["version"] == 2 and saved["overrides_builtin"] is True
     assert build_skill_editor_state(saved).overrides_builtin is True
     assert not mine.get("overrides_builtin")
+
+
+@pytest.mark.parametrize("confirming", [True, False])
+def test_a_copy_composed_with_reset_armed_offers_no_save(confirming):
+    """Review r1 M3: a copy with unsaved edits that recomposes while Reset is
+    armed comes back with Save hidden, as the in-place arm hides it; with
+    Reset not armed, Save shows. RED with the compose-time hold removed:
+    Save shows beside the armed confirm."""
+
+    async def run() -> bool:
+        app = _StyledEditorApp(
+            editor_state=_overriding_copy(),
+            builtin_reset_confirming=confirming,
+            dirty=True,
+            reader_mode="edit",
+        )
+        async with app.run_test(size=(120, 36)) as pilot:
+            await pilot.pause()
+            return app.query_one("#library-skill-save", Button).display
+
+    assert asyncio.run(run()) is not confirming
 
 
 def test_escape_is_claimed_only_while_the_reset_confirm_is_on_screen():
