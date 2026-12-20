@@ -1,8 +1,10 @@
 """App-level guards for Textual defects, composed into ``TextualAppGuards``.
 
-Four App mixins live here, and ``TldwCli`` carries them through the one
-``TextualAppGuards`` base: ``TextSelectionCrashGuard`` (task-14903, this
-docstring), ``ThreadWorkerContextGuard`` (TASK-33264, see its class),
+Five App mixins live here, and ``TldwCli`` carries them through the one
+``TextualAppGuards`` base: ``EagerTaskFactoryRunTestGuard`` (TASK-45709:
+aligns ``run_test()`` with ``App.run_async``'s ``asyncio.eager_task_factory``),
+``TextSelectionCrashGuard`` (task-14903, this docstring),
+``ThreadWorkerContextGuard`` (TASK-33264, see its class),
 ``UserInputTap`` (TASK-33620.15.3: keeps the idle heap re-freeze off typing)
 and ``DetachedFocusGuard`` (TASK-34000.26: a removed widget under focus must
 not swallow the next key).
@@ -72,9 +74,11 @@ import queue
 import sys
 import threading
 import time
+from collections.abc import AsyncIterator
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from types import FrameType
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, cast
 
 from loguru import logger
 from textual import constants, events
@@ -87,6 +91,7 @@ from tldw_chatbook.Utils.ui_responsiveness import note_user_input
 
 __all__ = [
     "DetachedFocusGuard",
+    "EagerTaskFactoryRunTestGuard",
     "FreshContextExecutor",
     "TextSelectionCrashGuard",
     "TextualAppGuards",
@@ -95,7 +100,42 @@ __all__ = [
     "install_windows_timer_sleep",
     "match_selection_begin_container_crash",
     "opt_out_of_windows_power_throttling",
+    "reset_task_factory_override_mode",
+    "set_task_factory_override_mode",
+    "task_factory_override_mode",
 ]
+
+#: Per-context override set by ``Tests.textual_test_harness.eager_task_factory_loop``
+#: so explicit ``"lazy"`` test runs stay lazy even under ``TextualAppGuards.run_test()``.
+_TASK_FACTORY_OVERRIDE_MODE: contextvars.ContextVar[str | None] = (
+    contextvars.ContextVar("tldw_task_factory_override_mode", default=None)
+)
+
+
+def task_factory_override_mode() -> str | None:
+    """Return the active task-factory override mode (``"eager"``, ``"lazy"``, or ``None``)."""
+    return _TASK_FACTORY_OVERRIDE_MODE.get()
+
+
+def set_task_factory_override_mode(
+    mode: str | None,
+) -> contextvars.Token[str | None]:
+    """Set the active task-factory override mode for the current context.
+
+    Args:
+        mode: ``"eager"``, ``"lazy"``, or ``None``.
+
+    Returns:
+        The contextvars token for :func:`reset_task_factory_override_mode`.
+    """
+    return _TASK_FACTORY_OVERRIDE_MODE.set(mode)
+
+
+def reset_task_factory_override_mode(
+    token: contextvars.Token[str | None],
+) -> None:
+    """Restore the task-factory override mode captured in ``token``."""
+    _TASK_FACTORY_OVERRIDE_MODE.reset(token)
 
 
 def _raising_frame(error: BaseException) -> Optional[FrameType]:
@@ -546,8 +586,65 @@ class DetachedFocusGuard:
         await super().on_event(event)  # type: ignore[misc]
 
 
+class EagerTaskFactoryRunTestGuard:
+    """App mixin: align ``App.run_test()`` with ``App.run_async()``'s eager task factory.
+
+    Textual 8.x installs ``asyncio.eager_task_factory`` inside ``App.run_async``
+    but leaves the stock lazy factory in ``App.run_test`` (TASK-38948 /
+    TASK-45709). Composing this mixin into ``TextualAppGuards`` closes that
+    divergence by default while preserving explicit ``eager_task_factory=False``,
+    caller-installed custom factories, and ``eager_task_factory_loop("lazy")``.
+    """
+
+    @asynccontextmanager
+    async def run_test(
+        self,
+        *,
+        eager_task_factory: bool | None = None,
+        **kwargs: Any,
+    ) -> AsyncIterator[Any]:
+        """Run ``App.run_test`` with ``asyncio.eager_task_factory`` by default.
+
+        Args:
+            eager_task_factory: ``True`` forces eager task creation, ``False``
+                forces stock lazy creation (``None`` factory), and ``None``
+                (default) installs eager creation unless a custom factory is
+                already set or ``_TASK_FACTORY_OVERRIDE_MODE`` is ``"lazy"``.
+            **kwargs: Forwarded unchanged to ``super().run_test(**kwargs)``.
+        """
+        loop = asyncio.get_running_loop()
+        previous = loop.get_task_factory()
+        changed = False
+        eager_factory = getattr(asyncio, "eager_task_factory", None)
+        if eager_task_factory is True:
+            if eager_factory is not None:
+                loop.set_task_factory(eager_factory)
+                changed = True
+        elif eager_task_factory is False:
+            loop.set_task_factory(None)
+            changed = True
+        elif (
+            previous is None
+            and _TASK_FACTORY_OVERRIDE_MODE.get() != "lazy"
+            and eager_factory is not None
+        ):
+            loop.set_task_factory(eager_factory)
+            changed = True
+
+        try:
+            async with cast(Any, super()).run_test(**kwargs) as pilot:
+                yield pilot
+        finally:
+            if changed:
+                loop.set_task_factory(previous)
+
+
 class TextualAppGuards(
-    DetachedFocusGuard, TextSelectionCrashGuard, UserInputTap, ThreadWorkerContextGuard
+    EagerTaskFactoryRunTestGuard,
+    DetachedFocusGuard,
+    TextSelectionCrashGuard,
+    UserInputTap,
+    ThreadWorkerContextGuard,
 ):
     """Every guard in this module; add BEFORE ``App`` in the base list."""
 

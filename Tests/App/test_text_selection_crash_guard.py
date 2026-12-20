@@ -30,7 +30,9 @@ exact mid-recompose window) and drive a ``MouseDown`` through
 
 from __future__ import annotations
 
+import asyncio
 import io
+from typing import Any
 
 import pytest
 from textual import events
@@ -39,9 +41,13 @@ from textual.widgets import Static
 
 from loguru import logger
 
+from Tests.textual_test_harness import eager_task_factory_loop
 from tldw_chatbook.Utils.text_selection_crash_guard import (
+    EagerTaskFactoryRunTestGuard,
     TextSelectionCrashGuard,
+    TextualAppGuards,
     match_selection_begin_container_crash,
+    task_factory_override_mode,
 )
 
 CRASH_SIGNATURE = "'NoneType' object has no attribute 'region'"
@@ -56,6 +62,13 @@ class _VanillaApp(App[None]):
 
 class _GuardedApp(TextSelectionCrashGuard, App[None]):
     """Same app with the shipped guard mixin, mirroring TldwCli's base list."""
+
+    def compose(self) -> ComposeResult:
+        yield Static("The quick brown fox jumps over the lazy dog", id="quiet-line")
+
+
+class _FullGuardsApp(TextualAppGuards, App[None]):
+    """App carrying the full ``TextualAppGuards`` aggregate, matching ``TldwCli``."""
 
     def compose(self) -> ComposeResult:
         yield Static("The quick brown fox jumps over the lazy dog", id="quiet-line")
@@ -255,6 +268,8 @@ def test_tldwcli_carries_the_guard_before_app():
     mro = TldwCli.__mro__
     assert TextSelectionCrashGuard in mro
     assert mro.index(TextSelectionCrashGuard) < mro.index(TextualApp)
+    assert EagerTaskFactoryRunTestGuard in mro
+    assert mro.index(EagerTaskFactoryRunTestGuard) < mro.index(TextualApp)
 
 
 def test_matcher_rejects_non_attribute_errors():
@@ -271,3 +286,117 @@ def test_matcher_rejects_errors_without_traceback():
         )
         is None
     )
+
+
+# --------------------------------------------------------------------------
+# EagerTaskFactoryRunTestGuard & eager_task_factory_loop (TASK-45709)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_guarded_run_test_installs_eager_task_factory_and_restores_on_exit():
+    """TextualAppGuards.run_test() defaults to asyncio.eager_task_factory and restores."""
+    loop = asyncio.get_running_loop()
+    assert loop.get_task_factory() is None
+    app = _FullGuardsApp()
+    async with app.run_test(size=(60, 10)) as pilot:
+        await pilot.pause()
+        if hasattr(asyncio, "eager_task_factory"):
+            assert loop.get_task_factory() is asyncio.eager_task_factory
+    assert loop.get_task_factory() is None
+
+
+@pytest.mark.asyncio
+async def test_guarded_run_test_restores_task_factory_after_exception():
+    """An exception inside run_test() propagates intact and still restores previous."""
+    loop = asyncio.get_running_loop()
+    assert loop.get_task_factory() is None
+    app = _FullGuardsApp()
+    with pytest.raises(RuntimeError, match="boom-inside-run-test"):
+        async with app.run_test(size=(60, 10)) as pilot:
+            await pilot.pause()
+            if hasattr(asyncio, "eager_task_factory"):
+                assert loop.get_task_factory() is asyncio.eager_task_factory
+            raise RuntimeError("boom-inside-run-test")
+    assert loop.get_task_factory() is None
+
+
+@pytest.mark.asyncio
+async def test_guarded_run_test_explicit_false_runs_lazy_and_restores_previous():
+    """run_test(eager_task_factory=False) forces lazy and restores any prior factory."""
+    loop = asyncio.get_running_loop()
+
+    def custom_factory(active_loop, coro, **kwargs):
+        return asyncio.Task(coro, loop=active_loop, **kwargs)
+
+    previous = loop.get_task_factory()
+    loop.set_task_factory(custom_factory)
+    try:
+        app = _FullGuardsApp()
+        async with app.run_test(size=(60, 10), eager_task_factory=False) as pilot:
+            await pilot.pause()
+            assert loop.get_task_factory() is None
+        assert loop.get_task_factory() is custom_factory
+    finally:
+        loop.set_task_factory(previous)
+
+
+@pytest.mark.asyncio
+async def test_guarded_run_test_preserves_custom_factory_by_default():
+    """A pre-installed custom task factory stays intact when eager_task_factory=None."""
+    loop = asyncio.get_running_loop()
+    created_via_custom = 0
+
+    def custom_factory(active_loop, coro, **kwargs):
+        nonlocal created_via_custom
+        created_via_custom += 1
+        return asyncio.Task(coro, loop=active_loop, **kwargs)
+
+    previous = loop.get_task_factory()
+    loop.set_task_factory(custom_factory)
+    try:
+        app = _FullGuardsApp()
+        async with app.run_test(size=(60, 10)) as pilot:
+            await pilot.pause()
+            assert loop.get_task_factory() is custom_factory
+        assert created_via_custom > 0
+        assert loop.get_task_factory() is custom_factory
+    finally:
+        loop.set_task_factory(previous)
+
+
+@pytest.mark.asyncio
+async def test_eager_task_factory_loop_coordinates_lazy_and_eager_modes():
+    """eager_task_factory_loop('lazy') keeps run_test() lazy; 'eager' enforces eager."""
+    loop = asyncio.get_running_loop()
+    assert loop.get_task_factory() is None
+    assert task_factory_override_mode() is None
+
+    with eager_task_factory_loop("lazy"):
+        assert task_factory_override_mode() == "lazy"
+        assert loop.get_task_factory() is None
+        async with _FullGuardsApp().run_test(size=(60, 10)) as pilot:
+            await pilot.pause()
+            assert loop.get_task_factory() is None
+        assert loop.get_task_factory() is None
+    assert task_factory_override_mode() is None
+    assert loop.get_task_factory() is None
+
+    with eager_task_factory_loop("eager"):
+        assert task_factory_override_mode() == "eager"
+        if hasattr(asyncio, "eager_task_factory"):
+            assert loop.get_task_factory() is asyncio.eager_task_factory
+        async with _FullGuardsApp().run_test(size=(60, 10)) as pilot:
+            await pilot.pause()
+            if hasattr(asyncio, "eager_task_factory"):
+                assert loop.get_task_factory() is asyncio.eager_task_factory
+    assert task_factory_override_mode() is None
+    assert loop.get_task_factory() is None
+
+
+@pytest.mark.asyncio
+async def test_eager_task_factory_loop_rejects_invalid_mode():
+    invalid_mode: Any = "invalid"
+    with pytest.raises(ValueError, match="eager.*lazy"):
+        with eager_task_factory_loop(invalid_mode):
+            pass
