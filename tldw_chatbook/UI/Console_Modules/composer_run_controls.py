@@ -89,6 +89,7 @@ _MENU_ACTION_ABSENT_COPY = {
 }
 
 
+
 def sync_dictation_presentation(screen: Any, composer: ConsoleComposerBar) -> None:
     """Keep a cold stock idle projection off first paint; actions remain live."""
     state = screen._console_dictation_state
@@ -1045,17 +1046,13 @@ def _project_console_received_finished(self, session_id: str, reason: str = "") 
     project_console_run_feedback(self, self._console_active_run_copy())
 
 
-def _project_console_received_input(
-    self, session_id: str, *, _captured_stash=None, _captured_inputs=None
-) -> None:
+def _project_console_received_input(self, session_id: str, *, _captured_stash=None, _captured_inputs=None) -> None:
     """Render the domain's accepted CAS without authoring another edit."""
     if _captured_stash is not None:
         from ..Console_Modules.wiring import _commit_sent_console_draft
 
         _commit_sent_console_draft(
-            self,
-            session_id,
-            _captured_stash,
+            self, session_id, _captured_stash,
             _captured_inputs=_captured_inputs,
         )
         return
@@ -1109,20 +1106,12 @@ async def _dispatch_console_draft_send(
             # the save's source fence in the synchronous intake below.
             async with self._console_runtime()._first_send_source_scope_async():
                 received = receive_console_visible_intent(
-                    self,
-                    draft,
-                    session_id,
-                    stash,
+                    self, draft, session_id, stash,
                     _captured_inputs=_captured_inputs,
                 )
         except (RuntimeError, ValueError) as error:  # TASK-42657: a mix-in says why
-            from tldw_chatbook.Agents.full_agent_tools_upgrade import (
-                FullAgentToolsCheckPending,
-            )
-            from tldw_chatbook.Chat.console_prompt_mixin_models import (
-                mixin_refusal_copy,
-            )
-
+            from tldw_chatbook.Agents.full_agent_tools_upgrade import FullAgentToolsCheckPending
+            from tldw_chatbook.Chat.console_prompt_mixin_models import mixin_refusal_copy
             copy = mixin_refusal_copy(error) or "Draft or chat changed; Send again."
             if isinstance(error, FullAgentToolsCheckPending):  # TASK-43755
                 copy = str(error)
@@ -1386,9 +1375,7 @@ def poll_source_is_current(self, captured: dict | None) -> bool:
         and len(captured["membership"]) == len(current["membership"])
         and all(
             before is after
-            for before, after in zip(
-                captured["membership"], current["membership"], strict=False
-            )
+            for before, after in zip(captured["membership"], current["membership"])
         )
     )
 
