@@ -282,6 +282,35 @@ async def test_search_never_returns_a_run_log_tree_at_the_root(
         await rig.close()
 
 
+@private_profile_test
+async def test_a_run_log_name_changed_mid_build_does_not_stop_the_job(
+    tmp_path, request, monkeypatch
+):
+    """Review of TASK-47900: the index takes the run-log names once per job.
+    A config change while a build runs must not make the job's exclusion
+    check fail and stop it; the new name applies from the next job."""
+    from tldw_chatbook.Agents import run_log
+    from tldw_chatbook.Workspaces.project_index.scanner import ProjectScanner
+
+    class ConfigChangesMidBuild(ProjectScanner):
+        def scan(self, *args, **kwargs):
+            monkeypatch.setattr(
+                run_log, "run_log_dir_names", lambda: ("agent-runs", "renamed")
+            )
+            return super().scan(*args, **kwargs)
+
+    rig = Rig(tmp_path, scanner=ConfigChangesMidBuild())
+    try:
+        for index in range(3):
+            (rig.root / f"file{index}.txt").write_text("marker", encoding="utf-8")
+        rig.enable()
+        job_id = rig.refresh()
+        rig.settle()
+        assert rig.service._runs[job_id].state == "Ready"
+    finally:
+        await rig.close()
+
+
 @pytest.mark.parametrize("dir_name", ["agent-runs", ".agent-runs"])
 @private_profile_test
 async def test_local_files_search_drops_a_run_log_indexed_before_the_change(

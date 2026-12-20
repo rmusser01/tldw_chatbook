@@ -137,21 +137,19 @@ def binding_bytes(directory: Path) -> int:
 _NO_STOP_RESULT = object()
 
 
-def _with_run_logs(authority):
+def _with_run_logs(authority, run_logs):
     """Add the root-relative run-log exclusions to one live authority."""
     if authority is None:
         return None
-    from tldw_chatbook.Tools.workspace_file_roots import run_log_exclusions
-
-    logs = tuple(e for e in run_log_exclusions() if e not in authority.exclusions)
+    logs = tuple(e for e in run_logs() if e not in authority.exclusions)
     return replace(authority, exclusions=authority.exclusions + logs)
 
 
-def _run_log_fence(fence):
+def _run_log_fence(fence, run_logs):
     @contextmanager
     def fenced(key):
         with fence(key) as authority:
-            yield _with_run_logs(authority)
+            yield _with_run_logs(authority, run_logs)
 
     return fenced
 
@@ -177,8 +175,11 @@ class ProjectIndexService:
         self._scanner = scanner
         # ADR-417: every live authority excludes the run-log trees, so a
         # build, a search and a revalidation never return an old log.
-        self._reader = lambda key: _with_run_logs(authority_reader(key))
-        self._fence = _run_log_fence(authority_fence)
+        self._run_log_snapshot: tuple | None = None
+        self._reader = lambda key: _with_run_logs(
+            authority_reader(key), self._run_logs
+        )
+        self._fence = _run_log_fence(authority_fence, self._run_logs)
         self._registry_connections = registry_connections
         self._detached_fence = detached_fence
         self._cleanup_thread: threading.Thread | None = None
@@ -417,6 +418,21 @@ class ProjectIndexService:
             "native-v1:" + key.binding_namespace + ":"
         ):
             raise ValueError("legacy_retirement_unproven")
+
+    def _run_logs(self):
+        """The run-log exclusions, read once per write job (ADR-417).
+
+        Frozen while any write job runs, so a config change mid-build cannot
+        fail the job's ``exclusions`` check and stop it; read afresh, and so
+        applied by the next job, once none runs.
+        """
+        if self._run_log_snapshot is None or all(
+            run.native_retired for run in tuple(self._runs.values())
+        ):
+            from tldw_chatbook.Tools.workspace_file_roots import run_log_exclusions
+
+            self._run_log_snapshot = run_log_exclusions()
+        return self._run_log_snapshot
 
     @contextmanager
     def _admitted(self, store, key):

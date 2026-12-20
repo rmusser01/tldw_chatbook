@@ -388,17 +388,48 @@ def test_preflights_refuse_a_run_log_target_before_any_approval_card(
         )
 
 
-def test_run_log_names_include_the_configured_name_as_written(monkeypatch):
-    """Review of TASK-47900: ``bind()`` keeps a name that already starts
-    with a dot, so ``..logs`` is written as ``..logs``; stripping dots alone
-    would exclude only ``logs`` and ``.logs``."""
-    _configure_log_dir_name(monkeypatch, "..logs")
-    names = run_log_module.run_log_dir_names()
-    assert {"agent-runs", ".agent-runs", "..logs", "logs", ".logs"} == set(names)
-    _configure_log_dir_name(monkeypatch, "...")
-    assert {"agent-runs", ".agent-runs", "..."} == set(
-        run_log_module.run_log_dir_names()
-    )
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [
+        ("logs", {"logs", ".logs"}),
+        (".logs", {".logs"}),
+        ("..logs", {"..logs"}),
+        ("...", {"..."}),
+    ],
+)
+def test_run_log_names_are_the_default_pair_and_the_configured_name(
+    monkeypatch, configured, expected
+):
+    """Review of TASK-47900: the default pair always, the configured name
+    exactly as written, and its dotted form only when it is undotted, the
+    one case an older version wrote it undotted. ``bind()`` keeps a name
+    that already starts with a dot, so ``..logs`` is written as ``..logs``."""
+    _configure_log_dir_name(monkeypatch, configured)
+    names = set(run_log_module.run_log_dir_names())
+    assert names == {"agent-runs", ".agent-runs", *expected}
+
+
+def test_a_dotted_configured_name_leaves_the_undotted_folder_visible(
+    tmp_path, monkeypatch
+):
+    """Review of TASK-47900: with ``run_log_dir_name = ".logs"`` no version
+    ever wrote ``logs/``, so a user's own ``logs/`` stays readable while
+    ``.logs/`` is refused."""
+    from Tests.Agents.test_local_tool_provider import make_provider
+    from tldw_chatbook.Agents import local_tool_provider
+
+    _configure_log_dir_name(monkeypatch, ".logs")
+    monkeypatch.setattr(local_tool_provider, "get_cli_setting", lambda *a, **k: False)
+    secret, _log_file = _plant_run_log_tree(tmp_path, ".logs")
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "app.log").write_text("USER_LOG_LINE\n", encoding="utf-8")
+    provider = make_provider(root=tmp_path, use_default_executor=True)
+
+    own = provider.invoke("local:fs_read", {"path": "logs/app.log"})
+    old = provider.invoke("local:fs_read", {"path": ".logs/old-run/logs.0001.txt"})
+
+    assert own.ok and "USER_LOG_LINE" in own.content
+    assert not old.ok and secret not in (old.content or "") + (old.error or "")
 
 
 @pytest.mark.parametrize("link", ["loop", "root", "sibling"])

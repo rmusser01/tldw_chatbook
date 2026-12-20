@@ -46,8 +46,10 @@ process-local locator, and `search_run_log` resolves it by run id.
 4. TASK-1270's guarantee holds without renaming anything in a user's folder.
    Every file-tool family excludes the exact run-log trees at the top of each
    root it works in: `agent-runs/` and `.agent-runs/`, plus the configured
-   `run_log_dir_name` undotted, dotted and exactly as written
-   (`run_log_dir_names`). The built-in tools (`read_file`, `list_directory`,
+   `run_log_dir_name` exactly as written, plus its dotted form when it is
+   undotted (`run_log_dir_names`). A dotted configured name gets no
+   undotted form: no version wrote there, and hiding it would hide a user's
+   own `logs/`. The built-in tools (`read_file`, `list_directory`,
    `write_file`, `grep_files`, `glob_files`) get them in
    `_exclusion_aware_context`, for the sandbox root and each admitted
    folder; the `fs_*` tools and the virtual CLI through
@@ -90,4 +92,7 @@ run ids are UUIDs, and every reader resolves a log by run id.
 - An index built before this change may still hold an old log. The live
   authority now excludes the run-log trees, so searches and revalidation
   drop it, and the next build leaves it out. Exclusions are not part of the
-  index scope, so existing indexes are not rebuilt.
+  index scope, so existing indexes are not rebuilt. The index service reads
+  the names once per write job and keeps them while any job runs, so a
+  config change mid-build applies from the next job instead of stopping the
+  current one.

@@ -368,18 +368,22 @@ def resolve_log_root(
 def run_log_dir_names() -> tuple[str, ...]:
     """Every name a run-log tree may have at the top of a root (ADR-417).
 
-    The default and the configured name, each undotted (older versions) and
-    dotted (TASK-1270), plus the configured name exactly as written:
-    ``bind()`` keeps one that already starts with a dot (``..logs``). The
-    file tools exclude ``<root>/<name>`` for each, as exact paths; the
-    run-log readers never go through that exclusion.
+    The default pair (``agent-runs`` from older versions, ``.agent-runs``
+    since TASK-1270) and the configured name exactly as written, which
+    ``bind()`` keeps when it already starts with a dot (``..logs``). An
+    undotted configured name also gets its dotted form, the one ``bind()``
+    writes; a dotted one never gets an undotted form, since no version wrote
+    there and hiding it would hide a user's own ``logs/``. The file tools
+    exclude ``<root>/<name>`` for each, as exact paths; the run-log readers
+    never go through that exclusion.
     """
     configured = _coerce_dir_name(
         _setting("run_log_dir_name", DEFAULT_DIR_NAME), DEFAULT_DIR_NAME
     )
-    bases = dict.fromkeys(n.lstrip(".") for n in (DEFAULT_DIR_NAME, configured))
-    forms = (form for base in bases if base for form in (base, f".{base}"))
-    return tuple(dict.fromkeys((*forms, configured)))
+    names = [DEFAULT_DIR_NAME, f".{DEFAULT_DIR_NAME}", configured]
+    if not configured.startswith("."):
+        names.append(f".{configured}")
+    return tuple(dict.fromkeys(names))
 
 
 def legacy_log_roots(writer: object = None) -> tuple[Path, ...]:
