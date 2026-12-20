@@ -851,3 +851,185 @@ def test_upsert_preserves_user_data_etags_and_tombstone_rules(tmp_path):
         assert resurrected.title == "Back Again"
     finally:
         db.close()
+
+
+def test_secret_ref_validation_rejects_plaintext_without_echoing(tmp_path):
+    db = LocalCalendarDB(tmp_path / "secret_ref.db")
+    try:
+        for bad_ref in ("super-secret-password", "caldav:not-hex", "", "   ", 12345):
+            with pytest.raises(CalendarValidationError) as exc_info:
+                db.create_external_account(
+                    provider="caldav",
+                    display_name="Bad",
+                    server_url="https://cal.example.com/dav/",
+                    secret_ref=bad_ref,  # type: ignore[arg-type]
+                )
+            assert "super-secret-password" not in str(exc_info.value)
+
+        allowed_refs = [
+            None,
+            "caldav:" + "a" * 32,
+            "caldav:recovery_" + "b" * 32,
+            "recovery:setup_required",
+        ]
+        created = []
+        for idx, ref in enumerate(allowed_refs):
+            acct = db.create_external_account(
+                provider="caldav",
+                display_name=f"Valid {idx}",
+                server_url="https://cal.example.com/dav/",
+                secret_ref=ref,
+            )
+            assert acct.secret_ref == ref
+            created.append(acct)
+
+        for bad_ref in ("leaked-token-value", "caldav:xyz", "", 99):
+            with pytest.raises(CalendarValidationError) as exc_info:
+                db.update_external_account(created[0].id, {"secret_ref": bad_ref})
+            assert "leaked-token-value" not in str(exc_info.value)
+
+        updated = db.update_external_account(
+            created[0].id, {"secret_ref": "caldav:recovery_" + "c" * 32}
+        )
+        assert updated.secret_ref == "caldav:recovery_" + "c" * 32
+    finally:
+        db.close()
+
+
+def test_non_utc_all_day_tombstone_bounds(tmp_path):
+    db = LocalCalendarDB(tmp_path / "tz_allday.db")
+    try:
+        acct = db.create_external_account(
+            provider="caldav",
+            display_name="TZ Test",
+            server_url="https://cal.example.com/dav/",
+        )
+
+        tokyo_cal = db.create_calendar(name="Tokyo", timezone="Asia/Tokyo")
+        tokyo_binding = db.create_external_binding(
+            account_id=acct.id,
+            calendar_id=tokyo_cal.id,
+            remote_calendar_id="https://cal.example.com/dav/tokyo/",
+        )
+        # 2026-12-31 in Asia/Tokyo is [2026-12-30T15:00Z, 2026-12-31T15:00Z) -> overlaps [Dec 1, Dec 31)
+        tk_end_in = db.upsert_provider_item(
+            binding_id=tokyo_binding.id,
+            source_uid="tk-end-in",
+            title="Tokyo NYE",
+            start_at="2026-12-31",
+            all_day=True,
+            metadata={"source_href": "  /dav/tokyo/nye.ics  "},
+        )
+        tk_end_preserved = db.upsert_provider_item(
+            binding_id=tokyo_binding.id,
+            source_uid="tk-end-preserved",
+            title="Tokyo Preserved",
+            start_at="2026-12-31",
+            all_day=True,
+            metadata={"source_href": "  /dav/tokyo/keep.ics  "},
+        )
+        # 2026-11-30 in Asia/Tokyo is [2026-11-29T15:00Z, 2026-11-30T15:00Z) -> outside [Dec 1, Dec 31)
+        tk_before = db.upsert_provider_item(
+            binding_id=tokyo_binding.id,
+            source_uid="tk-before",
+            title="Tokyo Nov 30",
+            start_at="2026-11-30",
+            all_day=True,
+        )
+        # Recurring all-day starting 2026-12-31 in Asia/Tokyo must NOT be short-circuited
+        tk_rec_end = db.upsert_provider_item(
+            binding_id=tokyo_binding.id,
+            source_uid="tk-rec-end",
+            title="Tokyo Daily From Dec 31",
+            start_at="2026-12-31",
+            all_day=True,
+            rrule="FREQ=DAILY",
+        )
+
+        tk_tombstoned = db.tombstone_missing_provider_items(
+            tokyo_binding.id,
+            seen_source_uids=set(),
+            window_start="2026-12-01T00:00:00+00:00",
+            window_end="2026-12-31T00:00:00+00:00",
+            now_iso="2026-12-20T12:00:00+00:00",
+            preserve_source_hrefs={"/dav/tokyo/keep.ics"},
+        )
+        assert tk_tombstoned == 2
+        assert db.get_item(tk_end_in.id).remote_deleted_at == "2026-12-20T12:00:00+00:00"
+        assert db.get_item(tk_rec_end.id).remote_deleted_at == "2026-12-20T12:00:00+00:00"
+        assert db.get_item(tk_end_preserved.id).remote_deleted_at is None
+        assert db.get_item(tk_before.id).remote_deleted_at is None
+
+        la_cal = db.create_calendar(name="LA", timezone="America/Los_Angeles")
+        la_binding = db.create_external_binding(
+            account_id=acct.id,
+            calendar_id=la_cal.id,
+            remote_calendar_id="https://cal.example.com/dav/la/",
+        )
+        # 2026-12-31 in America/Los_Angeles starts at 2026-12-31T08:00Z -> outside window ending 04:00Z
+        la_after = db.upsert_provider_item(
+            binding_id=la_binding.id,
+            source_uid="la-after",
+            title="LA Dec 31",
+            start_at="2026-12-31",
+            all_day=True,
+        )
+        # 2026-11-30 in America/Los_Angeles is [2026-11-30T08:00Z, 2026-12-01T08:00Z) -> overlaps Dec 1 00:00Z
+        la_start_in = db.upsert_provider_item(
+            binding_id=la_binding.id,
+            source_uid="la-start-in",
+            title="LA Nov 30",
+            start_at="2026-11-30",
+            all_day=True,
+        )
+
+        la_tombstoned = db.tombstone_missing_provider_items(
+            la_binding.id,
+            seen_source_uids=set(),
+            window_start="2026-12-01T00:00:00+00:00",
+            window_end="2026-12-31T04:00:00+00:00",
+            now_iso="2026-12-20T12:00:00+00:00",
+        )
+        assert la_tombstoned == 1
+        assert db.get_item(la_start_in.id).remote_deleted_at == "2026-12-20T12:00:00+00:00"
+        assert db.get_item(la_after.id).remote_deleted_at is None
+    finally:
+        db.close()
+
+
+def test_due_bindings_skips_malformed_timestamp_and_whitespace_rrule_ignored(tmp_path):
+    db = LocalCalendarDB(tmp_path / "polish.db")
+    try:
+        cal = db.create_calendar(name="Polish", timezone="UTC")
+        acct = db.create_external_account(
+            provider="caldav",
+            display_name="Polish",
+            server_url="https://cal.example.com/dav/",
+        )
+        b_bad = db.create_external_binding(
+            account_id=acct.id,
+            calendar_id=cal.id,
+            remote_calendar_id="https://cal.example.com/dav/bad/",
+            next_scan_at="not-a-timestamp",
+        )
+        b_good = db.create_external_binding(
+            account_id=acct.id,
+            calendar_id=cal.id,
+            remote_calendar_id="https://cal.example.com/dav/good/",
+            next_scan_at="2026-12-20T10:00:00+00:00",
+        )
+        due = db.list_due_external_bindings("2026-12-20T12:00:00+00:00")
+        assert [b.id for b in due] == [b_good.id]
+        assert b_bad.id not in [b.id for b in due]
+
+        item = db.upsert_provider_item(
+            binding_id=b_good.id,
+            source_uid="uid-blank-rrule",
+            title="Plain Event",
+            start_at="2026-12-20T15:00:00+00:00",
+            end_at="2026-12-20T16:00:00+00:00",
+            rrule="   ",
+        )
+        assert db.list_recurrences_for_items([item.id]) == {}
+    finally:
+        db.close()

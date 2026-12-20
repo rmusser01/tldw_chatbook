@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from tldw_chatbook.Calendar_Interop.caldav_credentials import CALDAV_SECRET_REF_PATTERN
 from tldw_chatbook.Calendar_Interop.constants import (
     CALENDAR_ROLE_COMMENTER,
     CALENDAR_ROLE_EDITOR,
@@ -518,6 +519,18 @@ def _validate_non_empty_str(value: Any, label: str) -> str:
     return value.strip()
 
 
+def _validate_secret_ref(secret_ref: Any) -> str | None:
+    if secret_ref is None:
+        return None
+    if not isinstance(secret_ref, str):
+        raise CalendarValidationError("Invalid external account secret_ref")
+    if secret_ref == RECOVERY_SETUP_REQUIRED or CALDAV_SECRET_REF_PATTERN.fullmatch(
+        secret_ref
+    ):
+        return secret_ref
+    raise CalendarValidationError("Invalid external account secret_ref")
+
+
 def _validate_timezone_name(tz_name: str) -> str:
     try:
         ZoneInfo(tz_name)
@@ -782,8 +795,12 @@ class LocalCalendarDB(SQLiteStoreKernel):
         self.db_path_str = ":memory:" if self.is_memory_db else str(self.db_path)
         self._init_store_kernel()
         self._join_connection_registry(self.db_path_str)
-        with self.transaction() as conn:
-            self._initialize_schema(conn)
+        try:
+            with self.transaction() as conn:
+                self._initialize_schema(conn)
+        except BaseException:
+            self.close()
+            raise
 
     def _configure_connection(
         self, conn: sqlite3.Connection, *, operation_deadline: float | None = None
@@ -1806,6 +1823,7 @@ class LocalCalendarDB(SQLiteStoreKernel):
         clean_provider = _validate_non_empty_str(provider, "External account provider")
         clean_name = _validate_non_empty_str(display_name, "External account display_name")
         clean_url = _validate_non_empty_str(server_url, "External account server_url")
+        validated_secret_ref = _validate_secret_ref(secret_ref)
         if status not in _VALID_EXTERNAL_ACCOUNT_STATUSES:
             raise CalendarValidationError(f"Unsupported external account status: {status}")
         meta_json = _dumps_json(dict(account_metadata) if account_metadata else {})
@@ -1827,7 +1845,7 @@ class LocalCalendarDB(SQLiteStoreKernel):
                     clean_name,
                     clean_url,
                     username,
-                    secret_ref,
+                    validated_secret_ref,
                     meta_json,
                     status,
                     now,
@@ -1901,6 +1919,8 @@ class LocalCalendarDB(SQLiteStoreKernel):
                     continue
                 if key in {"provider", "display_name", "server_url"}:
                     value = _validate_non_empty_str(value, f"External account {key}")
+                elif key == "secret_ref":
+                    value = _validate_secret_ref(value)
                 elif key == "status":
                     if value not in _VALID_EXTERNAL_ACCOUNT_STATUSES:
                         raise CalendarValidationError(
@@ -2108,7 +2128,10 @@ class LocalCalendarDB(SQLiteStoreKernel):
             if binding.next_scan_at is None:
                 due.append(binding)
                 continue
-            next_utc, _ = _parse_temporal_bound(binding.next_scan_at)
+            try:
+                next_utc, _ = _parse_temporal_bound(binding.next_scan_at)
+            except CalendarValidationError:
+                continue
             if next_utc <= now_utc:
                 due.append(binding)
         return due
@@ -2332,7 +2355,10 @@ class LocalCalendarDB(SQLiteStoreKernel):
         if recurrence_timezone:
             _validate_timezone_name(recurrence_timezone)
         meta_json = _dumps_json(dict(metadata) if metadata else {})
-        has_recurrence = bool(rrule) or bool(rdate) or bool(exdate)
+        clean_rrule = rrule.strip() if isinstance(rrule, str) else None
+        if clean_rrule == "":
+            clean_rrule = None
+        has_recurrence = bool(clean_rrule) or bool(rdate) or bool(exdate)
         now = timestamp or utc_now_iso()
 
         with self.transaction() as conn:
@@ -2439,7 +2465,7 @@ class LocalCalendarDB(SQLiteStoreKernel):
                 self._upsert_recurrence_in_tx(
                     conn,
                     item_id,
-                    rrule=rrule,
+                    rrule=clean_rrule,
                     rdate=rdate,
                     exdate=exdate,
                     timezone=recurrence_timezone or timezone,
@@ -2512,7 +2538,11 @@ class LocalCalendarDB(SQLiteStoreKernel):
         if win_end_utc == win_start_utc:
             return 0
 
-        preserved = preserve_source_hrefs or set()
+        preserved = (
+            {h.strip() for h in preserve_source_hrefs if isinstance(h, str) and h.strip()}
+            if preserve_source_hrefs
+            else set()
+        )
         with self.transaction() as conn:
             self._require_external_binding(conn, binding_id)
             rows = conn.execute(
@@ -2541,8 +2571,9 @@ class LocalCalendarDB(SQLiteStoreKernel):
                 if source_uid in seen_source_uids:
                     continue
                 item = _row_to_item(row)
-                source_href = item.metadata.get("source_href")
-                if preserved and isinstance(source_href, str) and source_href in preserved:
+                raw_href = item.metadata.get("source_href")
+                source_href = raw_href.strip() if isinstance(raw_href, str) else ""
+                if preserved and source_href and source_href in preserved:
                     continue
                 overlaps = self._provider_item_overlaps_sync_window(
                     item,
@@ -2596,9 +2627,21 @@ class LocalCalendarDB(SQLiteStoreKernel):
             return False
 
         if has_recurrence:
-            if start_dt >= win_end_utc and not rdate:
+            # Floating/all-day anchors can shift up to ±14h across civil timezones;
+            # apply a 1-day guard so east-of-UTC series on window boundaries are never skipped.
+            cutoff_end = (
+                win_end_utc + timedelta(days=1)
+                if (item.all_day or not start_aware)
+                else win_end_utc
+            )
+            if start_dt >= cutoff_end and not rdate:
                 return False
-            from tldw_chatbook.Calendar_Interop.recurrence import expand_recurrence_set
+            from tldw_chatbook.Calendar_Interop.recurrence import (
+                all_day_overlaps_window,
+                expand_recurrence_set,
+                parse_temporal_value,
+                resolve_all_day_civil_tz,
+            )
 
             tz_name = item.timezone or rec_timezone or calendar_timezone
             slice_start = win_start_utc
@@ -2618,7 +2661,7 @@ class LocalCalendarDB(SQLiteStoreKernel):
                         slice_start.isoformat(),
                         slice_end.isoformat(),
                         max_occurrences=1,
-                        window_timezone=calendar_timezone,
+                        window_timezone=tz_name if item.all_day else calendar_timezone,
                     )
                 except CalendarValidationError:
                     saw_uncertain = True
@@ -2629,19 +2672,68 @@ class LocalCalendarDB(SQLiteStoreKernel):
                     saw_uncertain = True
                 slice_start = slice_end
             if saw_uncertain:
+                if item.all_day and not start_aware:
+                    try:
+                        civil_tz = resolve_all_day_civil_tz(tz_name, win_start_utc, None)
+                        start_parsed, _ = parse_temporal_value(anchor)
+                        occ_start = (
+                            start_parsed.date()
+                            if isinstance(start_parsed, datetime)
+                            else start_parsed
+                        )
+                        occ_end: date | None = None
+                        if item.end_at is not None:
+                            end_parsed, _ = parse_temporal_value(item.end_at)
+                            occ_end = (
+                                end_parsed.date()
+                                if isinstance(end_parsed, datetime)
+                                else end_parsed
+                            )
+                        return all_day_overlaps_window(
+                            occ_start,
+                            occ_end,
+                            win_start_utc,
+                            win_end_utc,
+                            civil_tz=civil_tz,
+                        )
+                    except CalendarValidationError:
+                        return False
                 return win_start_utc <= start_dt < win_end_utc
             return False
 
         if item.all_day and not start_aware:
-            end_dt = start_dt + timedelta(days=1)
-            if item.end_at is not None:
-                try:
-                    parsed_end, _ = _parse_temporal_bound(item.end_at)
-                except CalendarValidationError:
-                    return False
-                if parsed_end > start_dt:
-                    end_dt = parsed_end
-            return start_dt < win_end_utc and end_dt > win_start_utc
+            from tldw_chatbook.Calendar_Interop.recurrence import (
+                all_day_overlaps_window,
+                parse_temporal_value,
+                resolve_all_day_civil_tz,
+            )
+
+            tz_name = item.timezone or rec_timezone or calendar_timezone
+            try:
+                civil_tz = resolve_all_day_civil_tz(tz_name, win_start_utc, None)
+                start_parsed, _ = parse_temporal_value(anchor)
+                occ_start = (
+                    start_parsed.date()
+                    if isinstance(start_parsed, datetime)
+                    else start_parsed
+                )
+                occ_end = None
+                if item.end_at is not None:
+                    end_parsed, _ = parse_temporal_value(item.end_at)
+                    occ_end = (
+                        end_parsed.date()
+                        if isinstance(end_parsed, datetime)
+                        else end_parsed
+                    )
+            except CalendarValidationError:
+                return False
+            return all_day_overlaps_window(
+                occ_start,
+                occ_end,
+                win_start_utc,
+                win_end_utc,
+                civil_tz=civil_tz,
+            )
 
         end_raw = item.end_at or item.due_at or anchor
         try:
