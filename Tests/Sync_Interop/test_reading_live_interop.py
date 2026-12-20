@@ -92,6 +92,7 @@ def reading_home(tmp_path, request):
     }
     env.update(
         HOME=str(storage),
+        PYTHON_KEYRING_BACKEND="keyring.backends.null.Keyring",
         USERPROFILE=str(storage),
         APPDATA=str(storage),
         LOCALAPPDATA=str(storage),

@@ -275,6 +275,13 @@ _UNJUDGED_SPAWNS = {
         "_run_windows_console",
     ): 1,
     ("Tests/ProductionApp/test_native_credential_recovery.py", "_transfer"): 1,
+    # reading_home supplies the live server and Studio writer. CompanionClient
+    # builds the isolated environment for the other three callers.
+    ("Tests/Sync_Interop/studio_native_writers.py", "write_studio_files"): 1,
+    ("Tests/Sync_Interop/test_notes_companion_conformance.py", "companion_client"): 1,
+    ("Tests/Sync_Interop/test_notes_companion_conformance.py", "request_wire"): 1,
+    ("Tests/Sync_Interop/test_reading_live_interop.py", "running"): 1,
+    ("Tests/Sync_Interop/test_settings_binary_companion.py", "binary_home"): 1,
     ("Tests/test_config_library_defaults.py", "read_profile"): 1,
     ("Tests/test_tiktoken_vendored_cache.py", "_run_source_child"): 1,
 }

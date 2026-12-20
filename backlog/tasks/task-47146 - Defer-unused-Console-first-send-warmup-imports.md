@@ -32,6 +32,7 @@ Avoid paying for profile interviews, recovery catalogs and SSH execution in ordi
 - [x] #14 Lab legacy path and timer guards reflect #4151 and pass.
 - [x] #15 Lab imports follow the layer map and use explicit application attributes while retaining launch and projector behavior.
 - [x] #16 Managed model and projector ownership tests tolerate ordinary filesystem scheduling delays without weakening ownership assertions.
+- [x] #17 Sync test subprocesses introduced by #4140 have isolated homes and a null keyring.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -57,6 +58,7 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 14. Reuse the architecture tests from #4301.
 15. Place comparison and qualification orchestration beside server lifecycle and projector sources in the domain. Use explicit optional attributes. ADR required: no. ADR path: backlog/decisions/378-llamacpp-runtime-ownership.md. Reason: apply existing layer map and lifecycle ownership without changing contracts.
 16. Reproduce a delayed first lock, allow time for both test leases and rerun the ownership cases.
+17. Pin both companion test environments and account for their five subprocess consumers per TASK-42520.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -81,4 +83,5 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 - Verified unchanged Lab files against dev 25b29cdea8 and pinned their exact lengths. The targeted and module-size tests passed together (344 tests).
 - Integrated #4301 guards. Moved projector sources into the domain and comparison and qualification orchestration beside the lifecycle owner per ADR-378. Replaced three private name lookups with direct reads. All 335 targeted architecture tests passed, with no inventory drift.
 - A 15 ms delay after the first lock reproduced an ArtifactLeaseTimeoutError on the second for both registration modes. Raised only the projector fixture deadline from 10 to 500 ms. Both delayed cases and 247 targeted Lab tests passed. One opt-in live comparison skipped.
+- On d926f130a7, retained upstream Lab sizes and timer guards. Pinned the null keyring in two Sync test builders and verified all five consumers. Combined run passed 713 tests with one opt-in live comparison skipped.
 <!-- SECTION:NOTES:END -->
