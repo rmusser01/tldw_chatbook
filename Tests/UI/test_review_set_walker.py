@@ -983,6 +983,10 @@ async def test_picker_worker_read_later_builds_a_set_in_saved_order(tmp_path):
     Ids come from ``list_read_it_later_media_ids`` (saved_at DESC); titles
     come from the bounded allowlist query, whose browse-sort order is then
     discarded in favor of the saved order.
+
+    TASK-34000.36 review r1 M5: with no Read later set yet there is nothing
+    to resume, so the titles are looked up once, for the build. RED before
+    that fix: the resume looked the same titles up first -- two searches.
     """
     service = _service(tmp_path)
     fake = _picker_fake(service, decision=("read_later", ""))
@@ -990,8 +994,11 @@ async def test_picker_worker_read_later_builds_a_set_in_saved_order(tmp_path):
         list_read_it_later_media_ids=lambda **_kwargs: [30, 10, 20]
     )
 
+    searches: list[list[int]] = []
+
     async def search_media(**kwargs):
         assert kwargs["id_allowlist"] == [30, 10, 20]
+        searches.append(list(kwargs["id_allowlist"]))
         return {
             "items": [  # browse order differs from saved order on purpose
                 {"backing_media_id": 10, "title": "A"},
@@ -1020,6 +1027,7 @@ async def test_picker_worker_read_later_builds_a_set_in_saved_order(tmp_path):
     assert [item.backing_media_id for item in review_set.items] == [30, 10, 20]
     assert fake._opened == ["local:media:30"]
     assert fake._landings == [("media", "local:media:30")]
+    assert searches == [[30, 10, 20]]
 
 
 @pytest.mark.asyncio

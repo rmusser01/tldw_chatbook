@@ -152,6 +152,8 @@ async def resume_read_later_review_set(
         candidates = await screen._run_library_service_call(
             service.rolling_candidates, "read_later", isolate_in_worker=True
         )
+        if not candidates:
+            return None  # nothing to resume: the caller builds one (review r1 M5)
     # Every saved id (uncapped): an older saved item is kept, never dropped.
     saved_ids = [
         int(bid)
@@ -166,11 +168,7 @@ async def resume_read_later_review_set(
     # Fix round 5 (X1): titles for every saved id SOME candidate lacks --
     # the one resumed is decided only after its catch-up, so an id pinned
     # by the other candidate alone must still be appendable.
-    pinned = (
-        set.intersection(*({i.backing_media_id for i in c.items} for c in candidates))
-        if candidates
-        else set()
-    )
+    pinned = set.intersection(*({i.backing_media_id for i in c.items} for c in candidates))
     new_ids = [bid for bid in saved_ids if bid not in pinned][: REVIEW_SET_CAP + 1]
     titles = dict(await screen._order_selected_review_pairs(tuple(new_ids))) if new_ids else {}
     if still_wanted is not None and not still_wanted():
