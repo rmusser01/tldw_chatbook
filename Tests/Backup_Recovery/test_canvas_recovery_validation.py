@@ -165,7 +165,7 @@ def test_all_four_frozen_lineages_remain_accepted_and_migrate(tmp_path, predeces
     _run(tmp_path, "core", "lineages", script=script)
 
 
-@pytest.mark.parametrize("chat_version", (83, 84, 86, 87, 91, 92, 93))
+@pytest.mark.parametrize("chat_version", (83, 84, 86, 87, 91, 92, 93, 100, 101))
 @pytest.mark.parametrize("lineage", range(4))
 @pytest.mark.parametrize("source_index", (False, True))
 def test_current_hybrid_catalog_requires_its_exact_embedded_stamp(
@@ -188,6 +188,8 @@ def test_current_hybrid_catalog_requires_its_exact_embedded_stamp(
         CHACHANOTES_V91_SCHEMAS,
         CHACHANOTES_V92_SCHEMAS,
         CHACHANOTES_V93_SCHEMAS,
+        CHACHANOTES_V100_SCHEMAS,
+        CHACHANOTES_V101_SCHEMAS,
     )
     from tldw_chatbook.DB.recovery_operations import (
         _SUBSCRIPTIONS_SCHEMA,
@@ -204,6 +206,8 @@ def test_current_hybrid_catalog_requires_its_exact_embedded_stamp(
         91: CHACHANOTES_V91_SCHEMAS,
         92: CHACHANOTES_V92_SCHEMAS,
         93: CHACHANOTES_V93_SCHEMAS,
+        100: CHACHANOTES_V100_SCHEMAS,
+        101: CHACHANOTES_V101_SCHEMAS,
     }[chat_version][lineage]
     subscriptions = tuple(_SUBSCRIPTIONS_V2_SOURCE_INDEX_SCHEMA)
     # The historical base is the bare Subscription catalog, never a composed
@@ -268,9 +272,12 @@ def test_current_hybrid_catalog_requires_its_exact_embedded_stamp(
             connection.execute(
                 "UPDATE db_schema_version SET version=?", (chat_version,)
             )
-    # v91 and v92 also take the shared Chat history bridge to v100.
-    # Older embedded catalogs only receive the v4 Watchlist clock migration.
-    expected_chat_version = 100 if chat_version in (91, 92) else chat_version
+    # The v4 clock migration preserves pre-fork primary schemas. ADR-401
+    # also converges recognized histories from v90 onward in this transaction.
+    expected_version = 101 if chat_version >= 90 else chat_version
+    expected_primary = (
+        CHACHANOTES_V101_SCHEMAS[lineage] if chat_version >= 90 else primary
+    )
     assert validate_candidate(owner, path, Event(), migrate=True) == ()
     with closing(sqlite3.connect(path)) as connection:
         assert connection.execute("SELECT version FROM schema_version").fetchall() == [
@@ -278,5 +285,12 @@ def test_current_hybrid_catalog_requires_its_exact_embedded_stamp(
         ]
         assert connection.execute(
             "SELECT version FROM db_schema_version WHERE schema_name='rag_char_chat_schema'"
-        ).fetchone() == (expected_chat_version,)
+        ).fetchone() == (expected_version,)
+        installed = {
+            row[0]
+            for row in connection.execute(
+                "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL"
+            )
+        }
+        assert set(expected_primary) <= installed
     assert owner.validate(path) == ()
