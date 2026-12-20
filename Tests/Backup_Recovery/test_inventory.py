@@ -39,6 +39,7 @@ PURE_LOW_LEVEL_MODULES = (
     "tldw_chatbook.DB.private_sqlite",
     "tldw_chatbook.DB.private_sqlite_process",
     "tldw_chatbook.DB.private_sqlite_protocol",
+    "tldw_chatbook.DB.private_sqlite_values",
     "tldw_chatbook.DB.recovery_sqlite",
 )
 
