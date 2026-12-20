@@ -179,6 +179,7 @@ _BUDGETS: dict[str, int] = {
     # field carries the forecast note ("May pause to compact" / "won't fit").
     # 2026-11-24 rebase onto dev 9fa2bf1b1d: exact measurement.
     # 2026-12-08, PR #3839 (TASK-33621.195 rebased onto dev): 2926 -> 2933 (+7), exact.
+    # 2026-12-20, rebased onto dev d926f130a7 (2,926 measured): the same +7, 2,933, exact.
     "tldw_chatbook/Chat/console_display_state.py": 2933,
     "tldw_chatbook/Widgets/Console/console_selection.py": 379,
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
@@ -567,7 +568,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-14, rebased onto dev a687dcc72b (29,243 measured): TASK-34100.28's
     # +13 on top, 29,256, exact.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29248,
+    # 2026-12-20, PR #3839 (TASK-33621.195) rebased onto dev d926f130a7 (owner rule:
+    # raise by the change's own lines): dev measures 29,248; the device-local
+    # checkpoint's held-elsewhere copy, branch refusals and settlement add 47: 29,295, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29295,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -674,6 +678,9 @@ _BUDGETS: dict[str, int] = {
     # +4 on top, 22,432, exact.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # TASK-48053 shares receipt validation with the promotion owner.
+    # 2026-12-20, PR #3839 (TASK-33621.195) rebased onto dev d926f130a7 (owner rule:
+    # raise by the change's own lines): dev measures 22,428; the held-elsewhere
+    # read, the liveness refresh and the lock release at each settlement add 54: 22,482, exact.
     "tldw_chatbook/Chat/console_chat_store.py": 22411,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
@@ -1184,7 +1191,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29: re-measured after rebasing onto dev ad5ed69a57 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8556 -> 8537.
     # 2026-11-29: re-measured after rebasing onto dev 3b7af8cd64 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8537 -> 8541.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/Widgets/Console/console_transcript.py": 8536,
+    # 2026-12-20, PR #3839 (TASK-33621.195) rebased onto dev d926f130a7 (owner rule:
+    # raise by the change's own lines): dev measures 8,536; the
+    # checkpoint-free row reads its card's first sentence (+4): 8,540, exact.
+    "tldw_chatbook/Widgets/Console/console_transcript.py": 8540,
     # TASK-33003 (Phase 3) ends at 7,764 measured, down from 7,802: .2 moved
     # the control-height rules to app CSS, .4/.5/.8 spent part of that.
     # TASK-33006.1 lowers it to 7,516: the Model view's field rows, Source
@@ -1982,7 +1992,10 @@ _BUDGETS: dict[str, int] = {
     # two paste entry points), and the paste reports whether it collapsed (the
     # receipt says where the placeholders are): 7253 -> 7269 (+16), exact
     # measurement.
-    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7269,
+    # 2026-12-20, PR #3839 (TASK-33621.195) rebased onto dev d926f130a7 (owner rule:
+    # raise by the change's own lines): dev measures 7,269; the other-window
+    # send-blocked copy adds 13: 7,282, exact.
+    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7282,
     # TASK-33628.1 moves tab-close loss projection/copy into shared loss_inventory.
     # PR3303, 2026-10-31: explicit user size waiver; exact integrated measurement.
     # PR3312 integration: explicit user size waiver; measured 2026-11-01.
@@ -2509,6 +2522,9 @@ _BUDGETS: dict[str, int] = {
     # revision classified as a forbidden voice-promotion revision locator.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # TASK-48053 shares the exact pair checks for citation-aware recovery.
+    # 2026-12-20, PR #3839 (TASK-33621.195) rebased onto dev d926f130a7 (owner rule:
+    # raise by the change's own lines): dev measures 4,229; the pending
+    # reply row's checkpoint save adds 19: 4,248, exact.
     "tldw_chatbook/Chat/chat_persistence_service.py": 4227,
     "tldw_chatbook/UI/Screens/evals_screen.py": 4211,
     # 2026-11-02, TASK-37655 review (owner rule: a fix over a size ratchet
