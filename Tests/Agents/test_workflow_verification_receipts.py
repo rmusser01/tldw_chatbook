@@ -1230,6 +1230,190 @@ def test_fresh_verifier_handoff_rejects_write_access_and_mutating_tools() -> Non
             allowed_tools=("fs_write",),
         )
 
+    with pytest.raises(ValueError, match="non-empty read-only"):
+        FreshVerifierHandoff(
+            workflow_id="wf-1",
+            phase_id="phase-1",
+            attempt_id="att-1",
+            binding_locator="/tmp/repo",
+            verification_units=empty_units,
+            target_digest=SHA_A,
+            staged_prompt="prompt",
+            read_only_notice="notice",
+            allowed_tools=(),
+        )
+
+
+def test_required_plan_check_marked_skipped_fails_closed_as_missing(
+    tmp_path: Path,
+) -> None:
+    locator = str(tmp_path.resolve())
+    unit_spec = VerificationSpec(
+        id="unit_tests",
+        executor_tool_id="shell_exec",
+        verifier_path=f"{locator}/scripts/verify.sh",
+        verifier_sha256=SHA_A,
+        arguments=("--strict",),
+        input_paths=("src/app.py",),
+        expected_exit_code=0,
+    )
+    sec_spec = VerificationSpec(
+        id="security_scan",
+        executor_tool_id="shell_exec",
+        verifier_path=f"{locator}/scripts/sec.sh",
+        verifier_sha256=SHA_B,
+        arguments=(),
+        input_paths=("src/app.py",),
+        expected_exit_code=0,
+    )
+    snapshot = _make_snapshot(
+        tmp_path,
+        expected_checks=("unit_tests", "security_scan"),
+        verifiers=(unit_spec, sec_spec),
+        footprint=(
+            WorkflowFootprint(path="src/app.py", access="write"),
+            WorkflowFootprint(path="scripts/verify.sh", access="read"),
+            WorkflowFootprint(path="scripts/sec.sh", access="read"),
+        ),
+    )
+    result = _make_result(
+        checks=(
+            WorkflowCheck(
+                id="unit_tests",
+                status="passed",
+                verifier="unit_tests",
+                arguments=("--strict",),
+                input_manifest=SHA_A,
+                output_manifest=SHA_B,
+                exit_code=0,
+                reason="native_evidence",
+            ),
+            WorkflowCheck(
+                id="security_scan",
+                status="skipped",
+                verifier="security_scan",
+                arguments=(),
+                input_manifest=None,
+                output_manifest=None,
+                exit_code=None,
+                reason="model_skipped",
+            ),
+        )
+    )
+    checkpoint = _make_checkpoint(verifiers=(_make_evidence(),))
+    summary = summarize_workflow_verification(
+        snapshot, result=result, checkpoint=checkpoint
+    )
+    assert summary.verdict == "missing"
+    assert summary.css_variant == "warning"
+    by_id = {row.check_id: row for row in summary.rows}
+    assert by_id["unit_tests"].status == "verified"
+    assert by_id["security_scan"].status == "missing"
+
+
+def test_build_fresh_verifier_handoff_rejects_identity_mismatches(
+    tmp_path: Path,
+) -> None:
+    snapshot = _make_snapshot(tmp_path)
+    good_res = _make_result()
+    good_cp = _make_checkpoint()
+
+    with pytest.raises(ValueError, match="result workflow_id mismatch"):
+        build_fresh_verifier_handoff(
+            snapshot,
+            result=good_res.model_copy(update={"workflow_id": "wf-other"}),
+            checkpoint=good_cp,
+        )
+    with pytest.raises(ValueError, match="checkpoint workflow_id mismatch"):
+        build_fresh_verifier_handoff(
+            snapshot,
+            result=good_res,
+            checkpoint=good_cp.model_copy(update={"workflow_id": "wf-other"}),
+        )
+    with pytest.raises(ValueError, match="checkpoint attempt_id mismatch"):
+        build_fresh_verifier_handoff(
+            snapshot,
+            result=good_res,
+            checkpoint=good_cp.model_copy(update={"attempt_id": "att-other"}),
+        )
+    with pytest.raises(ValueError, match="checkpoint run_id mismatch"):
+        build_fresh_verifier_handoff(
+            snapshot,
+            result=good_res,
+            checkpoint=good_cp.model_copy(update={"run_id": "run-other"}),
+        )
+
+    handoff = build_fresh_verifier_handoff(
+        snapshot, result=good_res, checkpoint=good_cp
+    )
+    assert "Active chat workspace permissions" in handoff.read_only_notice
+
+
+def test_ambiguous_multi_task_shared_check_id_does_not_merge_unrelated_tasks(
+    tmp_path: Path,
+) -> None:
+    locator = str(tmp_path.resolve())
+    unit_spec = VerificationSpec(
+        id="unit_tests",
+        executor_tool_id="shell_exec",
+        verifier_path=f"{locator}/scripts/verify.sh",
+        verifier_sha256=SHA_A,
+        arguments=("--strict",),
+        input_paths=("src/app.py",),
+        expected_exit_code=0,
+    )
+    extra_task = WorkflowTaskSpec(
+        id="task-b",
+        instructions="Check b",
+        role="implementer",
+        outputs=("src/b.py",),
+        footprint=(
+            WorkflowFootprint(path="src/b.py", access="write"),
+            WorkflowFootprint(path="src/app.py", access="read"),
+            WorkflowFootprint(path="scripts/verify.sh", access="read"),
+        ),
+        allowed_tools=("fs_read", "fs_write", "shell_exec"),
+        execution_mode="exclusive",
+        target=_provider(),
+        expected_checks=("unit_tests", "lint_b"),
+        verifiers=(unit_spec,),
+    )
+    snapshot = _make_snapshot(
+        tmp_path,
+        expected_checks=("unit_tests", "lint_a"),
+        verifiers=(unit_spec,),
+        extra_tasks=(extra_task,),
+    )
+    result = _make_result(
+        attempt_id="att-historic",
+        run_id="run-historic",
+        checks=(
+            WorkflowCheck(
+                id="unit_tests",
+                status="passed",
+                verifier="unit_tests",
+                arguments=("--strict",),
+                input_manifest=SHA_A,
+                output_manifest=SHA_B,
+                exit_code=0,
+                reason="native_evidence",
+            ),
+        ),
+    )
+    checkpoint = _make_checkpoint(
+        attempt_id="att-historic",
+        run_id="run-historic",
+        verifiers=(_make_evidence(),),
+    )
+    summary = summarize_workflow_verification(
+        snapshot, result=result, checkpoint=checkpoint
+    )
+    row_ids = {row.check_id for row in summary.rows}
+    # Ambiguous tie on shared "unit_tests" must NOT merge lint_a & lint_b from unrelated tasks.
+    assert "lint_a" not in row_ids
+    assert "lint_b" not in row_ids
+    assert row_ids == {"unit_tests"}
+
 
 def test_module_has_zero_ui_imports() -> None:
     module_path = (

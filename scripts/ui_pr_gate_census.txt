@@ -2507,6 +2507,13 @@ Tests/UI/test_library_file_notes_workspace.py::test_file_notes_narrow_views_lay_
 # (the hook review's too). Static text checks, well under 1 s. Appended at
 # the tail.
 Tests/UI/test_modal_wide_tier.py::test_split_modal_tier_rules_stay_off_the_boot_bundle
+# TASK-45711: fast mounted ConsoleWorkflowStatus verification receipt & handoff UI pins.
+Tests/UI/test_console_workflow_verification_receipts.py::test_harness_uses_real_compiled_stylesheet
+Tests/UI/test_console_workflow_verification_receipts.py::test_controller_open_fresh_verifier_matching_mismatched_and_non_ro
+Tests/UI/test_console_workflow_verification_receipts.py::test_controller_refuses_duck_typed_mutating_or_empty_allowed_tools
+Tests/UI/test_console_workflow_verification_receipts.py::test_backwards_compatibility_without_open_fresh_verifier
+Tests/UI/test_console_workflow_verification_receipts.py::test_mounted_multi_task_plan_uses_runtime_tasks_for_receipts_and_handoff
+Tests/UI/test_console_workflow_verification_receipts.py::test_mounted_async_loading_state_transitions_to_verified
 # TASK-38741 (2026-11-05): the 40x20 case of the Notes source choices keyboard
 # test. TASK-38757 took the hidden work-pane sliver's controls out of the 40x20
 # focus chain, so its Tab walks went from 32.6-33.7 s to 4.9-5.3 s (call,

@@ -142,9 +142,11 @@ class FreshVerifierHandoff:
     def __post_init__(self) -> None:
         if self.access != "ro":
             raise ValueError("FreshVerifierHandoff requires access='ro'")
-        if not set(self.allowed_tools) <= set(READ_ONLY_VERIFIER_TOOLS):
+        if not self.allowed_tools or not set(self.allowed_tools) <= set(
+            READ_ONLY_VERIFIER_TOOLS
+        ):
             raise ValueError(
-                "FreshVerifierHandoff may only allow read-only verifier tools"
+                "FreshVerifierHandoff may only allow non-empty read-only verifier tools"
             )
 
 
@@ -315,14 +317,24 @@ def _resolve_matching_tasks(
             observed_ids.add(evidence.verifier_id)
 
     if observed_ids:
-        by_checks = tuple(
-            pair
-            for pair in all_pairs
-            if observed_ids
-            & (set(pair[1].expected_checks) | {v.id for v in pair[1].verifiers})
-        )
-        if by_checks:
-            return by_checks
+        scored: list[tuple[bool, int, tuple[str, WorkflowTaskSpec]]] = []
+        for pair in all_pairs:
+            task_checks = set(pair[1].expected_checks) | {
+                v.id for v in pair[1].verifiers
+            }
+            overlap = len(observed_ids & task_checks)
+            if overlap > 0:
+                scored.append((observed_ids <= task_checks, overlap, pair))
+        if scored:
+            superset_matches = [item for item in scored if item[0]]
+            pool = superset_matches if superset_matches else scored
+            best_overlap = max(item[1] for item in pool)
+            best_pairs = tuple(item[2] for item in pool if item[1] == best_overlap)
+            if len(best_pairs) == 1:
+                return best_pairs
+            # Ambiguous multi-task tie on shared check IDs: fail closed instead
+            # of merging unrelated tasks into one receipt/handoff scope.
+            return ()
 
     if len(all_pairs) == 1:
         return all_pairs
@@ -388,6 +400,8 @@ def _classify_row(
     check: WorkflowCheck | None,
     evidence: WorkflowVerifierEvidence | None,
     spec: VerificationSpec | None,
+    *,
+    is_required: bool = False,
 ) -> VerificationReceiptRow:
     expected_exit_code = spec.expected_exit_code if spec is not None else 0
     command_display = _command_display(check_id, spec, evidence, check)
@@ -471,8 +485,15 @@ def _classify_row(
             status = "missing"
             detail = f"Check reported missing ({check.reason})."
         elif check is not None and check.status == "skipped":
-            status = "skipped"
-            detail = f"Check skipped ({check.reason})."
+            if is_required:
+                status = "missing"
+                detail = (
+                    "Plan-declared required check was skipped without passing "
+                    f"native verification ({check.reason})."
+                )
+            else:
+                status = "skipped"
+                detail = f"Check skipped ({check.reason})."
         elif check is not None and check.status != "passed":
             status = "failed"
             detail = f"Unrecognized check status '{check.status}' ({check.reason})."
@@ -526,8 +547,15 @@ def _classify_row(
         status = "missing"
         detail = f"Check reported missing ({check.reason})."
     elif check.status == "skipped":
-        status = "skipped"
-        detail = f"Check skipped ({check.reason})."
+        if is_required:
+            status = "missing"
+            detail = (
+                "Plan-declared required check was skipped without passing "
+                f"native verification ({check.reason})."
+            )
+        else:
+            status = "skipped"
+            detail = f"Check skipped ({check.reason})."
     else:
         status = "unverified_claim"
         detail = (
@@ -705,11 +733,14 @@ def summarize_workflow_verification(
             seen_ids.add(item_id)
             ordered_ids.append(item_id)
 
+    required_ids: set[str] = set()
     if result is not None or checkpoint is not None:
         for _, task in matched_pairs:
             for check_id in task.expected_checks:
+                required_ids.add(check_id)
                 _add_id(check_id)
             for spec in task.verifiers:
+                required_ids.add(spec.id)
                 _add_id(spec.id)
 
     for check_id in check_order:
@@ -723,7 +754,15 @@ def summarize_workflow_verification(
         if evidence is not None:
             consumed_evidence.add(evidence.verifier_id)
         spec = specs_by_id.get(check_id)
-        rows.append(_classify_row(check_id, check, evidence, spec))
+        rows.append(
+            _classify_row(
+                check_id,
+                check,
+                evidence,
+                spec,
+                is_required=(check_id in required_ids),
+            )
+        )
 
     # Retain extra native verifier records not referenced by expected_checks or result.checks.
     for verifier_id in evidence_order:
@@ -731,7 +770,15 @@ def summarize_workflow_verification(
             continue
         evidence = evidence_by_id[verifier_id]
         spec = specs_by_id.get(verifier_id)
-        rows.append(_classify_row(verifier_id, None, evidence, spec))
+        rows.append(
+            _classify_row(
+                verifier_id,
+                None,
+                evidence,
+                spec,
+                is_required=(verifier_id in required_ids),
+            )
+        )
 
     # Fail-closed guard for multi-task plans: if a result/checkpoint could not be
     # matched to a specific task and produced zero rows while every candidate task
@@ -930,6 +977,24 @@ def build_fresh_verifier_handoff(
     """
     from .code_review_source import SourceDocument, SourceManifest
     from .code_review_verification import build_verification_units
+
+    if result is not None and result.workflow_id != snapshot.id:
+        raise ValueError(
+            f"result workflow_id mismatch ({result.workflow_id} != {snapshot.id})"
+        )
+    if checkpoint is not None:
+        if checkpoint.workflow_id != snapshot.id:
+            raise ValueError(
+                f"checkpoint workflow_id mismatch ({checkpoint.workflow_id} != {snapshot.id})"
+            )
+        if result is not None and checkpoint.attempt_id != result.attempt_id:
+            raise ValueError(
+                f"checkpoint attempt_id mismatch ({checkpoint.attempt_id} != {result.attempt_id})"
+            )
+        if result is not None and checkpoint.run_id != result.run_id:
+            raise ValueError(
+                f"checkpoint run_id mismatch ({checkpoint.run_id} != {result.run_id})"
+            )
 
     plan = _latest_plan(snapshot)
     matched_pairs = _resolve_matching_tasks(
@@ -1235,7 +1300,8 @@ def build_fresh_verifier_handoff(
     )
 
     read_only_notice = (
-        f"Fresh verifier prompt staged (read-only: access=ro; tools: {tools_text}). "
+        f"Fresh verifier prompt staged (read-only requested: access=ro; tools: {tools_text}). "
+        "Active chat workspace permissions and approval prompts still govern execution. "
         "Review and send when ready."
     )
 
