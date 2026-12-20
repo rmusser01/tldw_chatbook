@@ -428,4 +428,6 @@ class LibrarySkillWorkPane(LibrarySkillsListCanvas):
             return
         candidates = self.query(selector)
         if candidates:
-            candidates.first().focus()
+            # Synchronous, not ``focus()``: a deferred focus left the next
+            # recompose's restore seeing no focus and writing it again.
+            self.screen.set_focus(candidates.first())

@@ -497,7 +497,11 @@ def test_skill_work_pane_restore_workflow_focus_covers_overview_mode() -> None:
         def first(self):
             return self[0]
 
-    screen_stub = SimpleNamespace(set_focus=lambda _w: None)
+    # TASK-34000.36: the restore focuses through ``screen.set_focus`` (at
+    # once, so a second recompose's restore sees it), or ``focus()``.
+    screen_stub = SimpleNamespace(
+        set_focus=lambda widget: focused_targets.append(widget._selector)
+    )
     pane = SimpleNamespace(
         is_attached=True,
         is_on_screen=True,
