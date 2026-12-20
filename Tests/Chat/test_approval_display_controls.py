@@ -275,3 +275,169 @@ def test_card_names_the_workspace_and_folder_not_their_ids(tmp_path):
     assert row.authority.profile_id == "ws-workspace-local-1"
     # A named (non-workspace) profile and an unknown workspace keep their label.
     assert name_workspace_profiles(view, lambda _id: None) == view
+
+
+def _write_calls(*writes):
+    """Payload rows for local fs_write calls, built where the run's worker builds them."""
+    from tldw_chatbook.Agents.mcp_tool_provider import MCPPendingCall
+    from tldw_chatbook.Chat.approval_presentation import profile_authority
+    from tldw_chatbook.Chat.console_chat_controller import _build_approval_payload
+
+    pending = [
+        MCPPendingCall(
+            llm_name="fs_write",
+            server_key="local:__local__",
+            tool_name="fs_write",
+            server_label="Local tools",
+            arguments={"path": path, "content": content},
+            reason="ask",
+            options=("approve_once", "deny"),
+            call_id=f"write-{index}",
+            presentation_authority=profile_authority("local", "default", "pac", "call"),
+            write_disposition=disposition,
+        )
+        for index, (path, content, disposition) in enumerate(writes)
+    ]
+    return _build_approval_payload("w", "chat", "run", pending, 0, None)["calls"]
+
+
+def test_write_preview_shows_terminal_controls_as_escapes_but_keeps_lines():
+    """TASK-47887 review: ESC, CSI, OSC 52, NUL, DEL and C1 reached the
+    terminal raw; only bidi and line-separator characters were escaped."""
+    content = (
+        "keep\tthis\n\x1b[3Aup\x1b]52;c;SGVsbG8=\x07\x00\x7f\x9bX"
+        "\u202eevil\u200bzw\ufeff\n"
+    )
+    (call,) = _write_calls(("game.js", content, "create"))
+    text = call["write_preview"]["text"]
+    assert text.startswith("keep\tthis\n") and text.endswith("\n")
+    assert [c for c in text if category(c) == "Cc" and c not in "\n\t"] == []
+    assert [c for c in text if category(c) in {"Cf", "Cs", "Zl", "Zp"}] == []
+    for escaped in (
+        "\\x1b[3A", "\\x1b]52;c;SGVsbG8=", "\\x07", "\\x00", "\\x7f", "\\x9b",
+        "\\u202e", "\\u200b", "\\ufeff",
+    ):
+        assert escaped in text, escaped
+
+
+def test_write_preview_survives_a_lone_surrogate():
+    """TASK-47887 review: a lone surrogate raised UnicodeEncodeError inside
+    set_batch, which left the card with a title, no rows, and a timeout."""
+    (call,) = _write_calls(("game.js", "ok\ud800end", "create"))
+    assert call["write_preview"] == {
+        "facts": "Creates a new file · 1 lines · 8 bytes",
+        "text": "ok\\ud800end",
+    }
+
+
+@pytest.mark.parametrize("char", ["é", "😀"], ids=["two-byte", "four-byte"])
+def test_write_preview_cuts_at_64_kb_on_a_character_boundary(char):
+    """TASK-47887: the card shows the first 64 KB; Details has the rest."""
+    size = len(char.encode("utf-8"))
+    content = char * (80_000 // size)
+    (call,) = _write_calls(("big.txt", content, "overwrite"))
+    assert call["write_preview"]["text"] == char * (64 * 1024 // size)
+    assert call["write_preview"]["facts"] == (
+        "Overwrites the existing file · 1 lines · 80,000 bytes"
+        " · preview cut at 64 KB; Details has it all"
+    )
+
+
+def test_write_preview_redacts_secret_looking_content_like_details():
+    """TASK-47887 review: Details redacts the arguments; the preview did not."""
+    secret = "sk-ant-api03-" + "A" * 32
+    (call,) = _write_calls((".env", f"KEY={secret}\n", "create"))
+    assert secret not in call["write_preview"]["text"]
+    assert call["write_preview"]["text"] == "***"
+
+
+@pytest.mark.parametrize(
+    "disposition,action",
+    [
+        ("", "Writes the file"),
+        ("create", "Creates a new file"),
+        ("overwrite", "Overwrites the existing file"),
+        ("dry_run", "Dry run: nothing is written"),
+        ("refused", "Will be refused: the file already exists"),
+    ],
+)
+def test_write_preview_says_what_the_write_does(disposition, action):
+    """TASK-47887: unknown dispositions fall back to "Writes the file"."""
+    (call,) = _write_calls(("game.js", "x\n", disposition))
+    assert call["write_preview"]["facts"] == f"{action} · 1 lines · 2 bytes"
+
+
+def test_a_second_write_to_the_same_new_path_does_not_claim_to_create_it():
+    """TASK-47887 review: both writes to one new path said "Creates a new file"."""
+    first, second, other = _write_calls(
+        ("game.js", "a\n", "create"),
+        ("./game.js", "b\n", "create"),
+        ("other.js", "c\n", "create"),
+    )
+    assert first["write_preview"]["facts"].startswith("Creates a new file ·")
+    assert second["write_preview"]["facts"].startswith(
+        "Creates the file, or overwrites it if an earlier call here writes it first ·"
+    )
+    assert other["write_preview"]["facts"].startswith("Creates a new file ·")
+
+
+def test_remote_and_same_named_roots_read_distinctly():
+    """TASK-47886 review: a remote root read like a local folder, and two
+    roots named src could not be told apart."""
+    from pathlib import Path, PurePosixPath
+
+    from tldw_chatbook.Tools.remote_root_types import (
+        LocalRoot,
+        RemoteRoot,
+        root_display_name,
+    )
+
+    remote = RemoteRoot("r1", "ssh://devbox:2222/srv/src", PurePosixPath("/srv/src"), "b1")
+    a, b = LocalRoot(Path("/work/a/src")), LocalRoot(Path("/work/b/src"))
+    assert root_display_name(remote) == "src on devbox:2222"
+    assert root_display_name(a) == "src"
+    assert root_display_name(a, (a, b, remote)) == "a/src"
+    assert root_display_name(b, (a, b, remote)) == "b/src"
+    assert root_display_name(remote, (a, b, remote)) == "src on devbox:2222"
+
+
+def test_remote_root_gate_names_its_host_effects_and_full_locator():
+    """TASK-47886 review: a remote root's card said "may modify local data"."""
+    from dataclasses import replace
+    from pathlib import PurePosixPath
+
+    from tldw_chatbook.Agents.local_approval_state import locate_gate
+    from tldw_chatbook.Agents.mcp_tool_provider import MCPPendingCall
+    from tldw_chatbook.Chat.approval_presentation import profile_authority
+    from tldw_chatbook.Tools.remote_root_types import RemoteRoot
+    from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import (
+        _captured_row_ids,
+        format_approval_effects,
+    )
+
+    remote = RemoteRoot("r1", "ssh://dev[b]box/srv/src", PurePosixPath("/srv/src"), "b1")
+    gate = MCPPendingCall(
+        llm_name="fs_write",
+        server_key="local:__local__",
+        tool_name="fs_write",
+        server_label="Local tools",
+        arguments={"path": "a"},
+        reason="ask",
+        call_id="w",
+        presentation_authority=profile_authority("local", "default", "x", "call"),
+        effects=("private_read", "mutates_local"),
+    )
+    located = locate_gate(gate, remote, (remote,))
+    assert located.presentation_authority.location_label == "src on dev[b]box"
+    assert format_approval_effects({"effects": list(located.effects)}) == (
+        "Effects: may read private data on the remote host; "
+        "may modify data on the remote host"
+    )
+    view = capture_approval_view(
+        [replace(located, presentation_authority=replace(
+            located.presentation_authority, profile_id="ws-1"))],
+        round_id="r", session_id="s", run_id="run", revision=1,
+    )
+    assert _captured_row_ids(view.rows[0]) == (
+        "Profile id: ws-1\nFolder: ssh://dev\\[b]box/srv/src"
+    )

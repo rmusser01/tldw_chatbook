@@ -32,7 +32,6 @@ from copy import deepcopy
 import math
 import time
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, Sequence
-from unicodedata import category
 
 from rich.cells import cell_len
 from rich.text import Text
@@ -155,6 +154,9 @@ def _is_raw_shell_row(call: Mapping[str, Any]) -> bool:
 _EFFECT_LABELS: dict[str, str] = {
     "private_read": "may read private local data",
     "mutates_local": "may modify local data",
+    # TASK-47886 review: the same effects on a folder an SSH host holds.
+    "private_read_remote": "may read private data on the remote host",
+    "mutates_remote": "may modify data on the remote host",
     "network": "may access the network",
     "llm_spend": "may incur LLM usage costs",
 }
@@ -207,9 +209,8 @@ def _default_decision_for_row(
 def _bounded_text(value: Any, byte_limit: int) -> str:
     """Return a UTF-8-safe bounded string for one optional approval field."""
     text = value if isinstance(value, str) else str(value or "")
-    encoded = text.encode("utf-8")
-    if len(encoded) <= byte_limit:
-        return text
+    # A lone surrogate becomes a visible escape instead of raising (TASK-47887 review).
+    encoded = text.encode("utf-8", "backslashreplace")
     return encoded[:byte_limit].decode("utf-8", errors="ignore")
 
 
@@ -251,45 +252,32 @@ def _captured_row_header(row: ApprovalRowView, entry: Mapping[str, Any]) -> str:
 
 
 def _captured_row_ids(row: ApprovalRowView | None) -> str | None:
-    """Hover detail for a profile shown by name (TASK-47886)."""
+    """Hover detail: the id of a profile shown by name, and the folder's
+    full path or SSH locator (TASK-47886)."""
     owner = row.authority if row is not None else None
-    if owner is None or not owner.profile_id or owner.profile_id == owner.profile_label:
+    if owner is None:
         return None
-    return f"Profile id: {escape(owner.profile_id)}"
-
-
-#: TASK-47887: how much of a file write the card shows; Details has it all.
-_WRITE_PREVIEW_BYTES = 64 * 1024
-_WRITE_DISPOSITION_COPY = {
-    "create": "Creates a new file",
-    "overwrite": "Overwrites the existing file",
-}
+    lines = []
+    if owner.profile_id and owner.profile_id != owner.profile_label:
+        lines.append(f"Profile id: {escape(owner.profile_id)}")
+    if owner.location_detail:
+        lines.append(f"Folder: {escape(owner.location_detail)}")
+    return "\n".join(lines) or None
 
 
 def _write_preview_children(entry: Mapping[str, Any]) -> list[Any]:
-    """Size, create-or-overwrite, and a scrollable preview of one fs_write."""
-    arguments = entry.get("arguments")
-    content = arguments.get("content") if isinstance(arguments, Mapping) else None
-    if entry.get("tool_name") != "fs_write" or not isinstance(content, str):
+    """Size, create-or-overwrite, and a scrollable preview of one fs_write.
+
+    TASK-47887: the run's worker built both texts (``_write_preview``), so
+    the card only places them.
+    """
+    preview = entry.get("write_preview")
+    if not isinstance(preview, Mapping):
         return []
-    action = _WRITE_DISPOSITION_COPY.get(
-        str(entry.get("write_disposition") or ""), "Writes the file"
-    )
-    preview = _bounded_text(content, _WRITE_PREVIEW_BYTES)
-    cut = "" if preview == content else " · preview cut at 64 KB; Details has it all"
-    facts = (
-        f"{action} · {len(content.splitlines()):,} lines · "
-        f"{len(content.encode('utf-8')):,} bytes{cut}"
-    )
-    # Same literal treatment as Details: no bidi or line-separator controls.
-    shown = "".join(
-        f"\\u{ord(char):04x}" if category(char) in {"Cf", "Zl", "Zp", "Cs"} else char
-        for char in preview
-    )
     return [
-        Static(facts, markup=False, classes="approval-row-write-facts"),
+        Static(str(preview.get("facts", "")), markup=False, classes="approval-row-write-facts"),
         TextArea(
-            shown,
+            str(preview.get("text", "")),
             read_only=True,
             show_line_numbers=False,
             classes="approval-row-write-preview",
@@ -996,14 +984,6 @@ class ChatApprovalCard(Container):
             else None
         )
 
-    def _workspace_name(self, workspace_id: str) -> str | None:
-        registry = getattr(self.app, "workspace_registry_service", None)
-        try:
-            record = registry.get_workspace(workspace_id) if registry else None
-        except Exception:  # noqa: BLE001 - the profile id stays the label
-            return None
-        return getattr(record, "name", None)
-
     def _save_presentation(self) -> None:
         state = self._presentation_state
         if (
@@ -1246,7 +1226,20 @@ class ChatApprovalCard(Container):
 
     # -- batch-approval API (task-5) -----------------------------------------
 
-    def set_batch(
+    def set_batch(self, calls: list[dict[str, Any]], **options: Any) -> None:
+        """Render a round's rows; see ``_render_batch``.
+
+        TASK-47887 review: ``_render_batch`` records the round id before it
+        builds rows. If a row fails, forget it, or every later sync for the
+        round returns early and the card stays empty until it auto-denies.
+        """
+        try:
+            self._render_batch(calls, **options)
+        except Exception:
+            self._batch_round_id = None
+            raise
+
+    def _render_batch(
         self,
         calls: list[dict[str, Any]],
         *,
@@ -1320,11 +1313,6 @@ class ChatApprovalCard(Container):
         self._information_ready = False
         self._close_details()
         self._details_buttons = {}
-        if view is not None:
-            # TASK-47886: a workspace's own profile reads by its name.
-            from tldw_chatbook.Chat.approval_presentation import name_workspace_profiles
-
-            view = name_workspace_profiles(view, self._workspace_name)
         self._batch_view = view if normalized_phase != "finishing" else None
         self._draft = None
         if self._batch_view is not None:

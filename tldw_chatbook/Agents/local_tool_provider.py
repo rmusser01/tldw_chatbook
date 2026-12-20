@@ -55,7 +55,7 @@ from tldw_chatbook.Tools.remote_root_types import (
     LocalRoot,
     RemoteRoot,
     is_remote,
-    local_root_path, root_display_name,
+    local_root_path,
 )
 from tldw_chatbook.Tools.workspace_tool_executor import (
     WorkspaceToolExecutionError,
@@ -2107,22 +2107,6 @@ class LocalToolProvider:
         gate, _resolve_failed = self._resolve_pending_gate(
             name, args, self.hub_tool_for(name), call_id=call_id, rationale=rationale
         )
-        if (
-            gate is not None
-            and gate.presentation_authority is not None
-            and authority is not None
-        ):
-            gate = replace(
-                gate,
-                presentation_authority=replace(
-                    gate.presentation_authority, location_label=root_display_name(authority.root)
-                ),
-            )
-        if gate is not None and name == "fs_write":
-            from .local_approval_state import write_disposition
-
-            root = authority.root if authority is not None else self._root
-            gate = replace(gate, write_disposition=write_disposition(_clean_args.get("path"), root))
         return gate
 
     def _pending_promotion_gate(
@@ -2391,7 +2375,9 @@ class LocalToolProvider:
                 else ("approve_once", "approve_session", "always_allow", "deny")
             ),
         )
-        return gate, False
+        from .local_approval_state import place_local_gate  # TASK-47886/47887
+
+        return place_local_gate(self, gate, name, args), False
 
     # -- invocation -----------------------------------------------------
 

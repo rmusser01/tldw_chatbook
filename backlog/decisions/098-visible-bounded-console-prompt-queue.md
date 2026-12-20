@@ -236,7 +236,10 @@ owner chose recognisability over keeping titles out of the dialog. The close
 and quit projections stay content-free (their labels remain **Tab N** and
 session IDs): the title is looked up only when the text is rendered, with
 markup off, and must not reach logs, diagnostics, screen-snapshot or redaction
-artifacts, crash reports or anything persisted.
+artifacts, crash reports or anything persisted. Tabs that share a title (every
+Temporary chat) add their position in the quit list, as in `"Temporary" (tab 2)`.
+The same rule covers the toast for a turn that ended in another tab (TASK-47883):
+it uses the same label, in rendered text only, and never logs it.
 
 ## Links
 

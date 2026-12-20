@@ -1,7 +1,7 @@
 """Approval choices never confuse a displayed default with deliberate review."""
 
 from html import unescape
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import pytest
 from textual.widgets import Button, Select
@@ -18,7 +18,10 @@ from tldw_chatbook.Chat.approval_presentation import (
     ApprovalRowView,
 )
 from tldw_chatbook.UI.Console_Modules.approval_controls import ApprovalDraft
-from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import ChatApprovalCard
+from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import (
+    _FAST_APPROVE_CLASS,
+    ChatApprovalCard,
+)
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -779,17 +782,21 @@ async def test_card_shows_the_workspace_name_and_keeps_the_profile_id_on_hover()
 
     from tldw_chatbook.Chat.approval_presentation import profile_authority
 
+    from tldw_chatbook.Chat.approval_presentation import name_workspace_profiles
+
     app = _CardHarnessApp()
-    app.workspace_registry_service = SimpleNamespace(
-        get_workspace=lambda workspace_id: SimpleNamespace(name="Pac-Man")
-        if workspace_id == "workspace-local-1"
-        else None
-    )
+    lookups: list[str] = []
+    # The run's worker names the profile (TASK-47886 review); the card never
+    # opens the workspace registry on the UI thread.
+    app.workspace_registry_service = SimpleNamespace(get_workspace=lookups.append)
     async with app.run_test(size=(120, 40)) as pilot:
         card = app.query_one(ChatApprovalCard)
         base = view()
         owner = profile_authority("local", "ws-workspace-local-1", "pacman", "call")
-        captured = replace(base, rows=(replace(base.rows[0], authority=owner),))
+        captured = name_workspace_profiles(
+            replace(base, rows=(replace(base.rows[0], authority=owner),)),
+            {"workspace-local-1": "Pac-Man"}.get,
+        )
         card.set_batch(
             [{"llm_name": "one", "call_id": "one", "tool_name": "fs_read"}] * 2,
             timeout_seconds=0,
@@ -801,6 +808,7 @@ async def test_card_shows_the_workspace_name_and_keeps_the_profile_id_on_hover()
         assert "Profile: Pac-Man workspace · pacman" in str(header.render())
         assert "ws-" not in str(header.render())
         assert header.tooltip == "Profile id: ws-workspace-local-1"
+        assert lookups == []
 
 
 def _shown_decision_labels(card) -> list[str]:
@@ -848,10 +856,8 @@ async def test_more_options_shows_each_decision_once():
 async def test_write_card_shows_size_disposition_and_content(disposition, facts):
     """TASK-47887: a Write file card showed only the path; its Details was a
     3-line pager of raw JSON."""
-    from tldw_chatbook.Chat.approval_presentation import (
-        capture_approval_view,
-        profile_authority,
-    )
+    from tldw_chatbook.Chat.approval_presentation import profile_authority
+    from tldw_chatbook.Chat.console_chat_controller import _build_approval_payload
     from tldw_chatbook.Agents.mcp_tool_provider import MCPPendingCall
     from textual.widgets import Static, TextArea
 
@@ -868,18 +874,8 @@ async def test_write_card_shows_size_disposition_and_content(disposition, facts)
         presentation_authority=profile_authority("local", "default", "pac", "call"),
         write_disposition=disposition,
     )
-    view = capture_approval_view(
-        [pending], round_id="w", session_id="chat", run_id="run", revision=1
-    )
-    call = {
-        "llm_name": "fs_write",
-        "call_id": "write-1",
-        "tool_name": "fs_write",
-        "arguments": {"path": "game.js", "content": content},
-        "reason": "ask",
-        "options": ["approve_once", "deny"],
-        "write_disposition": disposition,
-    }
+    payload = _build_approval_payload("w", "chat", "run", [pending], 0, None)
+    view, (call,) = payload["view"], payload["calls"]
     app = _PaintedCardHarness()
     async with app.run_test(size=(120, 40)) as pilot:
         card = app.query_one(ChatApprovalCard)
@@ -893,3 +889,71 @@ async def test_write_card_shows_size_disposition_and_content(disposition, facts)
         assert preview.region.height >= 3
         # The raw arguments stay one press away.
         assert list(card.query(".approval-details-open"))
+
+
+def _write_round(content: str) -> tuple[Any, dict]:
+    """One local fs_write round, captured as the run's worker captures it."""
+    from tldw_chatbook.Agents.mcp_tool_provider import MCPPendingCall
+    from tldw_chatbook.Chat.approval_presentation import profile_authority
+    from tldw_chatbook.Chat.console_chat_controller import _build_approval_payload
+
+    pending = MCPPendingCall(
+        llm_name="fs_write",
+        server_key="local:__local__",
+        tool_name="fs_write",
+        server_label="Local tools",
+        arguments={"path": "game.js", "content": content},
+        reason="ask",
+        options=("approve_once", "deny"),
+        call_id="write-1",
+        presentation_authority=profile_authority("local", "default", "pac", "call"),
+        write_disposition="create",
+    )
+    payload = _build_approval_payload("w", "chat", "run", [pending], 0, None)
+    return payload["view"], payload["calls"][0]
+
+
+@pytest.mark.asyncio
+async def test_write_card_with_a_lone_surrogate_still_offers_its_decision():
+    """TASK-47887 review: a lone surrogate in the content raised inside
+    set_batch; the card kept its title, showed no rows and timed out."""
+    from textual.widgets import TextArea
+
+    view, call = _write_round("ok\ud800end")
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        card.set_batch([call], timeout_seconds=0, round_id="w", view=view)
+        await pilot.pause()
+        assert card.query_one(".approval-row-write-preview", TextArea).text == (
+            "ok\\ud800end"
+        )
+        assert list(card.query(f".{_FAST_APPROVE_CLASS}"))
+
+
+@pytest.mark.asyncio
+async def test_a_row_that_fails_to_build_does_not_wedge_the_card(monkeypatch):
+    """TASK-47887 review: set_batch stored the round id before building rows,
+    so after one failure every later sync returned early at the same-round
+    guard and the card stayed empty until it auto-denied."""
+    from tldw_chatbook.Widgets.Chat_Widgets import chat_approval_card as module
+
+    view, call = _write_round("x\n")
+    real = module._write_preview_children
+    failures = [RuntimeError("row build failed")]
+
+    def flaky(entry):
+        if failures:
+            raise failures.pop()
+        return real(entry)
+
+    monkeypatch.setattr(module, "_write_preview_children", flaky)
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        with pytest.raises(RuntimeError):
+            card.set_batch([call], timeout_seconds=0, round_id="w", view=view)
+        card.set_batch([call], timeout_seconds=0, round_id="w", view=view)
+        await pilot.pause()
+        assert list(card.query(".approval-row-write-preview"))
+        assert list(card.query(f".{_FAST_APPROVE_CLASS}"))

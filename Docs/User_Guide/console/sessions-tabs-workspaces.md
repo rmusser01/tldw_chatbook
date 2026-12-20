@@ -686,7 +686,9 @@ Quitting the app (**Ctrl+Q**, from any screen) closes every open tab, so it asks
 the same question for all of them at once. **Quit Chatbook?** appears whenever
 closing any open tab would lose something: it adds up the same counts the close
 dialog shows for each tab, lists only the ones that are not zero, and names the
-affected tabs by those same strip titles. Draft and message text never appear
+affected tabs by those same strip titles, adding the position when two
+tabs share one (every Temporary chat is titled "Temporary"):
+`"Temporary" (tab 2)`. Draft and message text never appear
 in the loss dialogs, and tab titles appear only on screen, never in the logs. It also reminds you that open tabs are not reopened the next time Chatbook starts;
 saved chats stay in the Chats rail. **Stay** keeps every draft, Temporary chat,
 staged attachment and unsent turn as it was. With nothing to lose, Ctrl+Q quits

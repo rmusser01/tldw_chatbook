@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import shlex
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -32,6 +33,8 @@ class ApprovalAuthority:
     stamp_domain: Literal["call", "tool_name", "shared_group"]
     revocation_label: str
     inherits_default: bool = False
+    #: TASK-47886 review: the folder's full path or SSH locator, for hover only.
+    location_detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -83,14 +86,73 @@ _ACTIONS = {
 }
 
 
-def display_literal(value: str) -> str:
-    """Expose line, terminal and Unicode formatting controls in display facts."""
+def display_literal(value: str, keep: str = "") -> str:
+    """Expose line, terminal and Unicode formatting controls in display facts.
+
+    ``keep`` names controls to leave as they are (a file preview keeps its
+    newlines and tabs); every other control, bidi, zero-width and surrogate
+    character becomes a visible escape.
+    """
     return "".join(
         char.encode("unicode_escape").decode("ascii")
-        if category(char) in {"Cc", "Cf", "Cs", "Zl", "Zp"}
+        if char not in keep and category(char) in {"Cc", "Cf", "Cs", "Zl", "Zp"}
         else char
         for char in value
     )
+
+
+#: TASK-47887: how much of a file write the card shows; Details has it all.
+WRITE_PREVIEW_BYTES = 64 * 1024
+_WRITE_ACTIONS = {
+    "create": "Creates a new file",
+    "overwrite": "Overwrites the existing file",
+    "dry_run": "Dry run: nothing is written",
+    "refused": "Will be refused: the file already exists",
+    "repeat": "Creates the file, or overwrites it if an earlier call here writes it first",
+}
+
+
+def _write_preview(call: MCPPendingCall, disposition: str) -> dict[str, str] | None:
+    """The fs_write card's facts line and preview, built on the run's worker.
+
+    TASK-47887 review: counts survive a lone surrogate, the preview shows
+    terminal controls as escapes (newlines and tabs stay), is redacted as
+    Details is, and is cut at 64 KB on a character boundary.
+    """
+    content = (call.arguments or {}).get("content")
+    if call.tool_name != "fs_write" or not isinstance(content, str):
+        return None
+    lines = content.count("\n") + (not content.endswith("\n") and bool(content))
+    size = len(content.encode("utf-8", "surrogatepass"))
+    shown = str(redact_mapping({"content": content})["content"])
+    head = display_literal(shown[:WRITE_PREVIEW_BYTES], keep="\n\t")
+    text = head.encode("utf-8")[:WRITE_PREVIEW_BYTES].decode("utf-8", "ignore")
+    cut = len(shown) > WRITE_PREVIEW_BYTES or len(text) < len(head)
+    action = _WRITE_ACTIONS.get(disposition, "Writes the file")
+    facts = f"{action} · {lines:,} lines · {size:,} bytes"
+    return {
+        "facts": facts + (" · preview cut at 64 KB; Details has it all" if cut else ""),
+        "text": text,
+    }
+
+
+def _write_previews(pending: Sequence[MCPPendingCall]) -> list[dict[str, str] | None]:
+    """Each call's write preview; a later write to a path this batch already
+    writes cannot promise to create it (TASK-47887 review)."""
+    seen: set[tuple[str, object, str]] = set()
+    previews = []
+    for call in pending:
+        disposition = str(getattr(call, "write_disposition", "") or "")
+        args = call.arguments or {}
+        if call.tool_name == "fs_write":
+            # ponytail: same spelling after normpath only; "a" vs "/root/a" is
+            # not matched. Carry the resolved target if that case matters.
+            key = (call.server_key, args.get("root_alias"), os.path.normpath(str(args.get("path", ""))))
+            if key in seen and disposition == "create":
+                disposition = "repeat"
+            seen.add(key)
+        previews.append(_write_preview(call, disposition))
+    return previews
 
 
 def profile_authority(
@@ -251,6 +313,7 @@ def capture_approval_view(
             owner,
             profile_label=display_literal(owner.profile_label),
             location_label=display_literal(owner.location_label),
+            location_detail=display_literal(owner.location_detail),
             revocation_label=display_literal(owner.revocation_label),
         )
         action = first.tool_name
@@ -308,7 +371,10 @@ def name_workspace_profiles(
     for row in view.rows:
         owner = row.authority
         profile_id = owner.profile_id or ""
-        name = workspace_name(profile_id[3:]) if profile_id.startswith("ws-") else None
+        try:
+            name = workspace_name(profile_id[3:]) if profile_id.startswith("ws-") else None
+        except Exception:  # noqa: BLE001 - the profile id stays the label
+            name = None
         if name:
             label = name if name.lower().endswith("workspace") else f"{name} workspace"
             row = replace(row, authority=replace(owner, profile_label=display_literal(label)))
@@ -413,11 +479,11 @@ def _build_approval_payload(
                 "full_command": call.full_command,
                 "warning": call.warning,
                 "scope_notice": call.scope_notice,
-                "write_disposition": getattr(call, "write_disposition", ""),
+                "write_preview": write_preview,
                 "rationale": str(getattr(call, "rationale", "") or ""),
                 "description": str(getattr(call, "description", "") or ""),
             }
-            for call in pending
+            for call, write_preview in zip(pending, _write_previews(pending))
         ],
         "timeout_seconds": timeout_seconds,
         "deadline_monotonic": deadline,

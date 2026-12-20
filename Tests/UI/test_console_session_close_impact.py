@@ -261,6 +261,32 @@ def test_close_and_quit_name_a_tab_by_its_strip_title(
     assert not any("Tab numbers" in line for line in lines)
 
 
+def test_quit_list_tells_tabs_with_the_same_title_apart_by_position() -> None:
+    """TASK-47884 review: every Temporary tab is titled "Temporary", so the
+    quit list read '"Temporary", "Temporary"'."""
+    from tldw_chatbook.UI.Console_Modules.loss_inventory import (
+        ConsoleQuitImpact,
+        quit_dialog_message,
+    )
+
+    store = SimpleNamespace(
+        sessions=lambda: tuple(
+            SimpleNamespace(id=f"s{index}", title=title)
+            for index, title in enumerate(("Temporary", "Plan", "Temporary"), start=1)
+        )
+    )
+    impact = ConsoleQuitImpact(
+        revision=1,
+        tabs=tuple(
+            (f"Tab {index}", _draft_only_impact(f"s{index}")) for index in (1, 2, 3)
+        ),
+    )
+    assert (
+        'Affected tabs: "Temporary" (tab 1), "Plan", "Temporary" (tab 3)'
+        in quit_dialog_message(impact, store).splitlines()
+    )
+
+
 def test_loss_projection_stays_content_free_and_titles_are_added_when_rendered() -> None:
     from tldw_chatbook.UI.Console_Modules.loss_inventory import (
         console_quit_impact,

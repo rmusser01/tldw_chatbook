@@ -373,7 +373,8 @@ appears only when the turn finished while Console was not on screen. If
 Console was on screen but the turn finished in a tab you were not viewing,
 the notice names that tab instead: "A Console turn completed in the
 "Pac-Man build" tab. Switch to it to review." (**failed** in place of
-**completed** for a failed turn). A dialog open over Console (Switch model,
+**completed** for a failed turn). The tab's title is the one its tab strip
+shows, cut to the same width; a blank title reads "Untitled chat". A dialog open over Console (Switch model,
 Rename, the command palette) does not count as hidden.
 
 If you skipped setup because a provider key is exported in your shell (for

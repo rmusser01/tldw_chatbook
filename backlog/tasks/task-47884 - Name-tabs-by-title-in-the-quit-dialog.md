@@ -55,6 +55,8 @@ Verification (2026-12-20, branch fix/console-ux-E-chrome on ee572770f1 plus this
 Docs: `Docs/User_Guide/console/sessions-tabs-workspaces.md` (close and quit paragraphs).
 
 Option (b) (ordinals in the strip) was started and then dropped when the owner chose (a); none of it was kept.
+Review fix (2026-12-20, Minor 7): every Temporary tab is titled "Temporary", so the quit list could read `"Temporary", "Temporary"`. When listed titles collide, each one adds its position from the content-free projection label: `"Temporary" (tab 1), "Plan", "Temporary" (tab 3)` (`loss_inventory.quit_dialog_message`). Test: `Tests/UI/test_console_session_close_impact.py::test_quit_list_tells_tabs_with_the_same_title_apart_by_position`. The ADR amendment and the User Guide close/quit paragraph say so.
+Review-fix verification (2026-12-20, fix/console-ux-E-chrome on 3999c0b001 plus these fixes): 80 affected test files at `-n 3` gave 3,567 passed, 31 failed and 1 skipped. Of the 31: 22 are `test_console_parallel_runs` RecoveryRequired (no bootstrap marker, also red on base); 1 is the admitted-root census, whose remaining rows are in files the branch does not touch; 6 also fail on the pre-change sources (wrong_file_hazard x3, workspace_file_roots x2, probe_17500); 2 were load flakes that pass alone (workflow_task_scope, buddy). Size ratchets, serial: only the base rows for llm_screen.py and Model_Artifacts/service.py fail. ruff F, ruff_gate, the markup check and preflight pass.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

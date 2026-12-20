@@ -4817,3 +4817,9 @@ Tests/UI/test_console_modal_theme_frames.py::test_disabled_composer_menu_rows_re
 # read-only preview of the content, painted with the shipping CSS (two cases, ~10 s locally).
 Tests/UI/test_approval_interaction.py::test_write_card_shows_size_disposition_and_content[create]
 Tests/UI/test_approval_interaction.py::test_write_card_shows_size_disposition_and_content[overwrite]
+# TASK-47886/47887 review (2026-12-20): a lone surrogate still offers the decision, a row
+# that fails to build does not wedge the card, and the round names workspace profiles on
+# its worker thread, not the card's UI thread.
+Tests/UI/test_approval_interaction.py::test_write_card_with_a_lone_surrogate_still_offers_its_decision
+Tests/UI/test_approval_interaction.py::test_a_row_that_fails_to_build_does_not_wedge_the_card
+Tests/UI/test_console_headless_approval.py::test_a_round_names_workspace_profiles_on_its_worker_thread

@@ -283,10 +283,15 @@ def quit_dialog_message(impact: ConsoleQuitImpact, store: Any = None) -> str:
     """The quit dialog's body: summed losses, the tabs they are in, the note.
 
     With the Console ``store``, each tab is named by its strip title at render
-    time (TASK-47884); without it, or for a tab it lacks, by "Tab N".
+    time (TASK-47884); without it, or for a tab it lacks, by "Tab N". Tabs
+    that share a title (every Temporary chat) add their position.
     """
     titles = visible_tab_titles(store) if store is not None else {}
-    names = [f'"{titles.get(loss.session_id, label)}"' for label, loss in impact.tabs]
+    shown = [titles.get(loss.session_id, label) for label, loss in impact.tabs]
+    names = [
+        f'"{title}" ({label.lower()})' if shown.count(title) > 1 else f'"{title}"'
+        for title, (label, _loss) in zip(shown, impact.tabs)
+    ]
     named = ", ".join(names[:QUIT_TAB_NAME_LIMIT])
     if len(names) > QUIT_TAB_NAME_LIMIT:
         named += f" and {len(names) - QUIT_TAB_NAME_LIMIT} more"

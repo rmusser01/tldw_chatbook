@@ -630,9 +630,13 @@ navigation remain available.
 
 The card shows the captured action and targets, permission profile and location.
 A workspace's own profile is named after the workspace ("Pac-Man workspace"),
-and a workspace folder by its folder name; hover the line for the profile id
-that Settings ▸ Tools & MCP ▸ Permissions lists, and open **Details** for the
-folder id when the call named one.
+and a workspace folder by its folder name. When two of the run's folders share a
+name, the card adds parent folders until they differ ("a/src", "b/src"). A folder
+on a remote host names the host ("src on devbox"), and its effects line says
+**on the remote host** instead of **local data**. Hover the line for the
+folder's full path or SSH address and the profile id that Settings ▸ Tools &
+MCP ▸ Permissions lists; open **Details** for the folder id when the call named
+one.
 A grouped row covers every captured call sharing that verdict; its count is not
 limited to the calls currently visible. **Details** opens complete redacted
 captured inputs in read-only pages. **Previous** and **Next** expose the rest,
@@ -640,11 +644,19 @@ with an explicit continuation label. It uses the captured data without new file
 reads or network calls. Raw shell retains its separate complete-command viewport
 and danger warnings.
 
-A **Write file** card also says whether the write creates a new file or
-overwrites an existing one, gives its size in lines and bytes, and shows the
-content in a scrollable read-only preview (the first 64 KB; **Details** keeps
-the complete raw arguments). Create or overwrite is checked when the request
-is captured. For a folder on a remote host the card just says "Writes the file".
+A **Write file** card also says what the write does: it creates a new file,
+overwrites an existing one, is a dry run that writes nothing, or will be refused
+because it requires the file to be absent. It also gives the size in lines and
+bytes, and shows the content in a scrollable read-only preview (the first 64 KB;
+**Details** keeps the complete arguments). This is checked when the request is
+captured, including a request made while a tool runs. When an earlier call in
+the same card writes the same path, the later one says it creates the file or
+overwrites what that call wrote. For a folder on a remote host the card just
+says "Writes the file". The preview keeps line breaks and tabs, and shows every
+other control, bidi and zero-width character as a visible escape (`\x1b`,
+`\u202e`), so file content cannot move the cursor or set the clipboard.
+Content that looks like a credential is hidden in the preview, as it is in
+**Details**.
 
 Identifying fields show line breaks and terminal formatting as visible escapes,
 such as `\n`. **Agent stated reason** labels the agent's advisory explanation.

@@ -466,6 +466,25 @@ def test_terminal_notice_names_the_other_tab_while_console_shows() -> None:
     assert app.notify_markup == [False]
 
 
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [("", "Untitled chat"), ("A rather long chat title here", "A rather long chat…")],
+)
+def test_terminal_notice_names_a_tab_as_its_strip_does(stored: str, shown: str) -> None:
+    """TASK-47883 review: the toast cut titles at 40 characters and called a
+    blank one "Untitled"; the strip and the loss dialogs say otherwise."""
+    from tldw_chatbook.Chat.console_terminal_notice import terminal_notice_copy
+
+    store = SimpleNamespace(
+        sessions=lambda: [
+            SimpleNamespace(id="other", persisted_conversation_id="conv-a", title=stored)
+        ]
+    )
+    assert terminal_notice_copy(
+        failed=False, console_on_screen=True, store=store, conversation_id="conv-a"
+    ) == f'A Console turn completed in the "{shown}" tab. Switch to it to review.'
+
+
 def test_mark_query_failure_preserves_last_known_attention_and_notice_dedupe() -> None:
     marks = _Marks((("conv-a", RECEIPT_A),))
     app = _App(marks)

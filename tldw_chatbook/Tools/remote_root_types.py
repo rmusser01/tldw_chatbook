@@ -22,6 +22,7 @@ Migration shape (Phases 3b/3c tighten it):
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -166,9 +167,26 @@ def local_root_path(root: Path | AdmittedRoot, *, site: str) -> Path:
     return Path(root)
 
 
-def root_display_name(root: Path | AdmittedRoot) -> str:
-    """The folder's own name for display; a root alias is an id (TASK-47886)."""
+def _host_and_parts(root: Path | AdmittedRoot) -> tuple[str, tuple[str, ...]]:
     if isinstance(root, RemoteRoot):
-        return root.root.name or str(root.root)
-    path = root.path if isinstance(root, LocalRoot) else Path(root)
-    return path.name or str(path)
+        host = _ssh_display_uri(root.canonical_locator)[len("ssh://") :].partition("/")[0]
+        return host, root.root.parts
+    return "", (root.path if isinstance(root, LocalRoot) else Path(root)).parts
+
+
+def root_display_name(
+    root: Path | AdmittedRoot, siblings: Iterable[Path | AdmittedRoot] = ()
+) -> str:
+    """The folder's own name for display; a root alias is an id (TASK-47886).
+
+    A remote root adds its host ("src on devbox"). When another admitted root
+    on the same host has the same name, parent folders are added until the
+    two differ ("a/src", "b/src").
+    """
+    host, parts = _host_and_parts(root)
+    others = [p for h, p in map(_host_and_parts, siblings) if h == host and p != parts]
+    depth = 1
+    while depth < len(parts) and any(p[-depth:] == parts[-depth:] for p in others):
+        depth += 1
+    name = "/".join(parts[-depth:]).replace("//", "/") or str(root)
+    return f"{name} on {host}" if host else name

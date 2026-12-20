@@ -2323,10 +2323,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-18, dev red at e171617dd6 (measured): +15 -> 5,673. #4271's
     # external-search tool copy (description text only), merged on the light
     # tier, which skips this file.
-    # 2026-12-19, TASK-47887 (owner rule: raise by the change's own lines):
-    # 5,673 -> 5,678 (+5). The fs_write gate records whether the write
-    # creates or overwrites, so the approval card can say which.
-    "tldw_chatbook/Agents/local_tool_provider.py": 5678,
+    # 2026-12-20, TASK-47886/47887 review: the gate's folder label and write
+    # disposition moved to local_approval_state.place_local_gate, shared by
+    # batch and invoke-time gates: 5,673 -> 5,664, exact measurement.
+    "tldw_chatbook/Agents/local_tool_provider.py": 5664,
     # 2026-11-02, TASK-37655 (owner rule: a fix over a size ratchet raises the
     # row with a dated comment): dev 88af9f9379's bundle measures 5,705 (its row says
     # 5,706); this branch's fold changes -- the bundled fold_path_part, git

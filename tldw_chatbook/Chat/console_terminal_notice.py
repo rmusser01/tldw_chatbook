@@ -10,13 +10,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from tldw_chatbook.Utils.character_display_text import (
-    sanitize_character_display_label,
-)
-
-#: Room for a recognizable title in a toast; longer ones end in "…".
-_TITLE_CHARACTERS = 40
-
 
 def terminal_notice_copy(
     *, failed: bool, console_on_screen: bool, store: Any, conversation_id: str
@@ -46,7 +39,10 @@ def terminal_notice_copy(
         title = None
     if title is None:
         return f"A Console turn {outcome} in another chat. Open it from the rail."
-    title = sanitize_character_display_label(title, max_characters=500) or "Untitled"
-    if len(title) > _TITLE_CHARACTERS:
-        title = f"{title[: _TITLE_CHARACTERS - 1].rstrip()}…"
-    return f'A Console turn {outcome} in the "{title}" tab. Switch to it to review.'
+    # The strip's own label, as the loss dialogs show it (TASK-47884 review).
+    from tldw_chatbook.UI.Console_Modules.loss_inventory import tab_title_label
+
+    return (
+        f'A Console turn {outcome} in the "{tab_title_label(title)}" tab. '
+        "Switch to it to review."
+    )
