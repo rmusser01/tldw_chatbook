@@ -25,16 +25,16 @@ from tldw_chatbook.Model_Artifacts.gguf_admission import (
     open_local_gguf,
 )
 
-from .llamacpp_connection import (
+from tldw_chatbook.LLM_Management.llamacpp_connection import (
     LlamaCppConnectionOwner,
     LlamaCppConnectionTarget,
     RuntimeInferenceError,
     check_runtime_inference,
 )
-from .llamacpp_observations import owns_llamacpp_listener
-from .llamacpp_profiles import LlamaCppTuning, _MANAGED_FLAGS
-from .llamacpp_runtimes import RuntimeCatalog, RuntimeRegistryError, RuntimeRepository
-from .snapshot_admission import model_part_paths
+from tldw_chatbook.LLM_Management.llamacpp_observations import owns_llamacpp_listener
+from tldw_chatbook.LLM_Management.llamacpp_profiles import LlamaCppTuning, _MANAGED_FLAGS
+from tldw_chatbook.LLM_Management.llamacpp_runtimes import RuntimeCatalog, RuntimeRegistryError, RuntimeRepository
+from tldw_chatbook.LLM_Management.snapshot_admission import model_part_paths
 
 _EVIDENCE_UNAVAILABLE = (
     "Qualification needs a registered CPU launch with GPU layers 0, Flash attention "
@@ -267,7 +267,7 @@ async def qualify_running_runtime(
     submission: QualificationSubmission | None = None,
 ) -> RuntimeCatalog:
     """Persist a receipt only for the exact verified live, registered launch."""
-    from .llamacpp_runtimes import QualificationContext, RuntimeQualificationReceipt
+    from tldw_chatbook.LLM_Management.llamacpp_runtimes import QualificationContext, RuntimeQualificationReceipt
 
     launch = claim._qualification_launch
     resources = claim._runtime_resources

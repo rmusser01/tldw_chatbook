@@ -29,8 +29,9 @@ Avoid paying for profile interviews, recovery catalogs and SSH execution in ordi
 - [x] #11 The deferred-import check catches interview or recovery modules loaded during app and chat startup as well as warmup.
 - [x] #12 The cold census exercises the SSH binding probe and catches new imports during the probe.
 - [x] #13 The size checks for the two unchanged Lab modules match the exact dev measurements following #4151.
-- [ ] #14 Lab legacy path and timer guards reflect #4151 and pass.
-- [ ] #15 Lab imports follow the layer map and use explicit application attributes while retaining launch and projector behavior.
+- [x] #14 Lab legacy path and timer guards reflect #4151 and pass.
+- [x] #15 Lab imports follow the layer map and use explicit application attributes while retaining launch and projector behavior.
+- [ ] #16 Managed model and projector ownership tests tolerate ordinary filesystem scheduling delays without weakening ownership assertions.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -55,6 +56,7 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 13. Confirm both files match dev and record the existing sizes without slack per the owner decision documented in TASK-47840.
 14. Reuse the architecture tests from #4301.
 15. Place comparison and qualification orchestration beside server lifecycle and projector sources in the domain. Use explicit optional attributes. ADR required: no. ADR path: backlog/decisions/378-llamacpp-runtime-ownership.md. Reason: apply existing layer map and lifecycle ownership without changing contracts.
+16. Reproduce a delayed first lock, allow time for both test leases and rerun the ownership cases.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -77,4 +79,5 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 - Final review extended deferred-import coverage to the app and chat startup baseline. The shared DB.recovery_sqlite validation helper was already resident and is allowed only there. The ordinary and SSH checks still measure 187 and 193 modules against 203.
 - Rebased onto b2b8d24ce4, retaining the documented Parakeet census entry and both home assertions. The diagnostic inventory matched the rebuild and 127 targeted tests passed. The revised cold census runs the real SSH probe with a saved binding stub and rejects any uncounted probe imports. Verified 187 ordinary and 193 SSH modules.
 - Verified unchanged Lab files against dev 25b29cdea8 and pinned their exact lengths. The targeted and module-size tests passed together (344 tests).
+- Integrated #4301 guards. Moved projector sources into the domain and comparison and qualification orchestration beside the lifecycle owner per ADR-378. Replaced three private name lookups with direct reads. All 335 targeted architecture tests passed, with no inventory drift.
 <!-- SECTION:NOTES:END -->

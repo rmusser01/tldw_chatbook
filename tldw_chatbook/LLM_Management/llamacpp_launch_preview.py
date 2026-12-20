@@ -30,7 +30,7 @@ from tldw_chatbook.LLM_Management.llamacpp_runtime_probe import (
 from tldw_chatbook.LLM_Management.llamacpp_runtimes import RuntimeRef, RuntimeView
 
 if TYPE_CHECKING:
-    from tldw_chatbook.Event_Handlers.LLM_Management_Events.llamacpp_projector_sources import (
+    from tldw_chatbook.LLM_Management.llamacpp_projector_sources import (
         ProjectorSelection,
     )
 
@@ -314,7 +314,7 @@ def _projector_flag(
 ) -> str | None:
     if projector is None:
         return None
-    from tldw_chatbook.Event_Handlers.LLM_Management_Events.llamacpp_projector_sources import (
+    from tldw_chatbook.LLM_Management.llamacpp_projector_sources import (
         ProjectorMode,
         ProjectorSelection,
     )

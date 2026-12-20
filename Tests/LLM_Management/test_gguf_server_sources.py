@@ -34,7 +34,7 @@ from tldw_chatbook.Event_Handlers.LLM_Management_Events.gguf_source_modes import
     GGUFSourceSelection,
     selected_gguf_identity,
 )
-from tldw_chatbook.Event_Handlers.LLM_Management_Events.llamacpp_projector_sources import (
+from tldw_chatbook.LLM_Management.llamacpp_projector_sources import (
     ProjectorMode,
     ProjectorSelection,
     observe_external_projector,

@@ -77,7 +77,7 @@ if TYPE_CHECKING:
         ProjectorDraft,
     )
     from .LLM_Management.llamacpp_runtime_controls import LlamaCppRuntimeControls
-    from ..Event_Handlers.LLM_Management_Events.llamacpp_projector_sources import (
+    from tldw_chatbook.LLM_Management.llamacpp_projector_sources import (
         ProjectorSelection,
     )
     from ..Model_Artifacts.gguf_admission import GGUFSourceIdentity
@@ -558,7 +558,7 @@ class LLMManagementWindow(Container):
             provider: initial_gguf_selection(provider, "")
             for provider in self.GGUF_PROVIDERS
         }
-        projector_draft = getattr(app_instance, "_llamacpp_projector_draft", None)
+        projector_draft = self._projector_draft()
         if projector_draft is not None:
             self._gguf_sources["llamacpp"] = projector_draft.model
         self._managed_gguf_choices: tuple[ManagedGGUFChoice, ...] = ()
@@ -1166,7 +1166,7 @@ class LLMManagementWindow(Container):
                 yield LlamaCppProjectorControls(
                     source=self._llamacpp_projector_model,
                     service=lambda: managed_service(),
-                    draft=getattr(self.app_instance, "_llamacpp_projector_draft", None),
+                    draft=self._projector_draft(),
                     on_draft_changed=self._projector_draft_changed,
                     can_import=self._can_start_import,
                     on_import_lane_changed=self._on_import_lane_changed,
@@ -1649,6 +1649,12 @@ class LLMManagementWindow(Container):
     def _llamacpp_projector_controls(self) -> "LlamaCppProjectorControls | None":
         panels = self.query("#llamacpp-projector")
         return panels.first() if panels else None
+
+    def _projector_draft(self) -> "ProjectorDraft | None":
+        try:
+            return self.app_instance._llamacpp_projector_draft
+        except AttributeError:
+            return None
 
     def _projector_draft_changed(self, draft: "ProjectorDraft | None") -> None:
         self.app_instance._llamacpp_projector_draft = draft
@@ -2216,7 +2222,7 @@ class LLMManagementWindow(Container):
     def _llamacpp_comparison_selection(self) -> "ComparisonSource":
         """Read the exact visible managed sources for both comparison arms."""
         from .LLM_Management.llamacpp_comparison_panel import ComparisonSource
-        from ..Event_Handlers.LLM_Management_Events.llamacpp_projector_sources import (
+        from tldw_chatbook.LLM_Management.llamacpp_projector_sources import (
             ProjectorMode,
         )
         from ..LLM_Management.llamacpp_launch_preview import (
@@ -2256,7 +2262,7 @@ class LLMManagementWindow(Container):
 
     def _llamacpp_fit_selection(self) -> "FitSelection":
         from .LLM_Management.llamacpp_fit_controls import FitSelection
-        from ..Event_Handlers.LLM_Management_Events.llamacpp_projector_sources import (
+        from tldw_chatbook.LLM_Management.llamacpp_projector_sources import (
             ProjectorMode,
         )
         from ..LLM_Management.llamacpp_launch_preview import (

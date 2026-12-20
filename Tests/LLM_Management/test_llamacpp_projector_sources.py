@@ -13,7 +13,7 @@ from Tests.Model_Artifacts.test_service import artifact_file, descriptor
 from tldw_chatbook.Event_Handlers.LLM_Management_Events.gguf_source_modes import (
     managed_gguf_choices,
 )
-from tldw_chatbook.Event_Handlers.LLM_Management_Events.llamacpp_projector_sources import (
+from tldw_chatbook.LLM_Management.llamacpp_projector_sources import (
     ProjectorMode,
     ProjectorSelection,
     ProjectorSourceError,
@@ -235,7 +235,7 @@ def test_projector_requires_clip_with_a_declared_encoder(tmp_path, payload):
 
 
 def test_size_and_cancellation_bound_inspection_and_import(tmp_path, monkeypatch):
-    from tldw_chatbook.Event_Handlers.LLM_Management_Events import (
+    from tldw_chatbook.LLM_Management import (
         llamacpp_projector_sources as sources,
     )
 

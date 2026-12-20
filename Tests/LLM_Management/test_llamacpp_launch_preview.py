@@ -564,7 +564,7 @@ async def test_start_rechecks_selected_device_before_handing_off_to_server(
 
 
 def _typed_external_projector(path: Path):
-    from tldw_chatbook.Event_Handlers.LLM_Management_Events.llamacpp_projector_sources import (
+    from tldw_chatbook.LLM_Management.llamacpp_projector_sources import (
         ProjectorMode,
         ProjectorSelection,
     )

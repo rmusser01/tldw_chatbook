@@ -16,7 +16,7 @@ from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.config import get_cli_setting
 from tldw_chatbook.Constants import TAB_CHAT, TAB_LLM
 from tldw_chatbook.Event_Handlers.LLM_Management_Events import llm_management_events
-from tldw_chatbook.Event_Handlers.LLM_Management_Events.llamacpp_projector_sources import (
+from tldw_chatbook.LLM_Management.llamacpp_projector_sources import (
     ProjectorMode,
     projector_choices,
 )
