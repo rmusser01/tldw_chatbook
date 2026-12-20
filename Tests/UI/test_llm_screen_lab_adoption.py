@@ -29,6 +29,9 @@ from tldw_chatbook.UI.LLM_Management_Window import LLMManagementWindow
 from tldw_chatbook.UI.Screens.llm_screen import LLMScreen
 from Tests.UI.app_factory import _build_test_app
 
+# The app factory reads source-bound settings from the collection-time test profile.
+pytestmark = pytest.mark.bootstrap_profile
+
 _MODELS_MOUNT_POLL_ATTEMPTS = 200
 _MODELS_MOUNT_POLL_SECONDS = 0.01
 
@@ -1575,7 +1578,12 @@ async def test_remote_memory_scenarios_survive_recompose_at_80_columns():
                 pilot,
                 attempts=500,
             )
-            screen.query_one(LLMManagementWindow).active_view = "remote"
+            fresh_window = screen.query_one(LLMManagementWindow)
+            assert await _wait_for(
+                lambda: fresh_window.is_mounted and bool(fresh_window.active_view),
+                pilot,
+            )
+            fresh_window.active_view = "remote"
             assert await _wait_for(
                 lambda: (
                     bool(screen.query(RemoteView))
@@ -1604,6 +1612,13 @@ async def test_remote_memory_scenarios_survive_recompose_at_80_columns():
                     and fresh_remote.has_class("-single-pane")
                 ),
                 pilot,
+            ), (
+                fresh_window.active_view,
+                fresh_remote.content_region,
+                verified_rail_state_widths,
+                fresh_remote.classes,
+                screen.query_one("#lab-rail").display,
+                screen.rail_layout,
             )
             fresh_remote.query_one("#remote-model-query", Input).value = repository
             fresh_remote.query_one("#remote-model-search", Button).press()
@@ -6396,6 +6411,7 @@ async def test_missing_vad_shows_vad_only_consent_and_commits_only_after_provisi
         allow_provision.set()
         assert await _wait_for(lambda: len(service.committed) == 1, pilot)
         second_owner = service.prepare_calls[1][2]
+        assert await _wait_for(lambda: second_owner[1] in service.released_scopes, pilot)
         assert service.released_scopes == [
             bad_scope,
             first_owner[1],

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from textual.widgets import Button, Collapsible, Input, Static
 
+from Tests.private_profile import private_profile_test
 from Tests.UI.test_llm_gguf_source_modes import (
     _close_context,
     _deterministic_models_mount,  # noqa: F401 - registers the shared pytest fixture
@@ -36,8 +37,9 @@ async def preview_with_keyboard(view, pilot):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(80, 28), (160, 48)])
+@private_profile_test
 async def test_preview_copy_and_stale_draft_on_production_models_pane(
-    monkeypatch, size
+    monkeypatch, size, request
 ):
     app, pilot, context, _screen, window, _ = await _mount_models(
         monkeypatch, size=size, mount_llamafile=False
@@ -89,8 +91,10 @@ async def test_preview_copy_and_stale_draft_on_production_models_pane(
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_next_launch_edits_preserve_current_claim_and_verified_target(
     monkeypatch,
+    request,
 ):
     app, pilot, context, _screen, window, _ = await _mount_models(
         monkeypatch, mount_llamafile=False
@@ -140,8 +144,10 @@ async def test_next_launch_edits_preserve_current_claim_and_verified_target(
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_invalid_preview_cannot_copy_previous_command_or_error_payload(
     monkeypatch,
+    request,
 ):
     app, pilot, context, _screen, window, _ = await _mount_models(
         monkeypatch, mount_llamafile=False

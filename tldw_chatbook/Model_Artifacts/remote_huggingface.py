@@ -9,10 +9,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal, Mapping
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx
 
+from .gguf_admission import MAX_GGUF_SHARDS
 from .service import (
     ArtifactDescriptor,
     ArtifactFile,
@@ -29,7 +30,6 @@ _MAX_QUERY_CHARACTERS = 256
 _MAX_REPOSITORY_CHARACTERS = 96
 _MAX_FILE_ENTRIES = 2_048
 _MAX_GGUF_CANDIDATES = 100
-_MAX_SHARDS = 64
 _MAX_PATH_BYTES = 1_024
 _MAX_LICENSE_CHARACTERS = 128
 _MAX_LABEL_CHARACTERS = 160
@@ -265,6 +265,26 @@ def is_exact_repository(value: str) -> bool:
     )
 
 
+def pinned_repository_identity(
+    descriptor: ArtifactDescriptor,
+) -> tuple[str, str] | None:
+    """Return a canonical Hugging Face repository and commit from its pinned source."""
+    repository = descriptor.upstream_repository
+    commit = descriptor.upstream_revision
+    if not is_exact_repository(repository) or _COMMIT_RE.fullmatch(commit) is None:
+        return None
+    prefix = f"https://huggingface.co/{repository}/resolve/{commit}/"
+    if not descriptor.source_url.startswith(prefix):
+        return None
+    try:
+        path = unquote(descriptor.source_url[len(prefix) :], errors="strict")
+    except UnicodeDecodeError:
+        return None
+    if not path.endswith(".gguf") or not _is_valid_upstream_path(path):
+        return None
+    return repository, commit
+
+
 def _validated_query(query: str) -> str:
     if not isinstance(query, str):
         raise RemoteDiscoveryError("invalid_query")
@@ -448,14 +468,14 @@ def _gguf_candidates(
         directory, stem, index, count = shard
         group_key = (directory, stem, count)
         shard_groups.setdefault(group_key, []).append(remote_file)
-        if not (1 <= index <= count <= _MAX_SHARDS):
+        if not (1 <= index <= count <= MAX_GGUF_SHARDS):
             invalid_groups.add(group_key)
 
     grouped: list[RemoteGGUFCandidate] = []
     warnings: list[str] = []
     for group_key in sorted(shard_groups):
         directory, stem, count = group_key
-        if group_key in invalid_groups or not 1 <= count <= _MAX_SHARDS:
+        if group_key in invalid_groups or not 1 <= count <= MAX_GGUF_SHARDS:
             continue
         members = shard_groups[group_key]
         valid_members = [member for member in members if member is not None]
@@ -610,7 +630,7 @@ def build_remote_catalog(
     files = tuple(sorted(candidate.files, key=lambda item: item.upstream_path))
     if (
         not files
-        or len(files) > _MAX_SHARDS
+        or len(files) > MAX_GGUF_SHARDS
         or any(type(item) is not RemoteGGUFFile for item in files)
     ):
         raise ValueError("candidate files are invalid")

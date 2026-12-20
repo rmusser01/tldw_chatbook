@@ -10,6 +10,7 @@ from typing import Any, Literal
 import httpx
 from pydantic import ValidationError
 
+from .llamacpp_observations import serving_properties
 from .snapshot_models import (
     LaunchDescriptor,
     ReadinessObservation,
@@ -191,20 +192,25 @@ class SnapshotClient:
         raise _error("invalid_response")
 
     def _readiness(self, props: Any, slots: Any) -> ReadinessObservation:
-        if not isinstance(props, dict):
+        if not isinstance(props, dict) or props.get("role") == "router":
             raise _error("invalid_response")
         build_info = props.get("build_info")
         model_path = props.get("model_path")
         if not isinstance(build_info, str) or not isinstance(model_path, str):
+            raise _error("invalid_response")
+        properties = serving_properties(props)
+        alias = props.get("model_alias")
+        if alias is not None and (type(alias) is not str or len(alias) > 256):
             raise _error("invalid_response")
         try:
             return ReadinessObservation(
                 slots=self._slots(slots),
                 build_info=build_info,
                 model_path=model_path,
-                # The pinned /props schema does not report effective auto-resolved
-                # flash-attention or device settings. Do not manufacture evidence.
                 runtime_values=(),
+                model_alias=alias,
+                context_per_slot=properties.per_slot if properties else None,
+                total_slots=properties.slots if properties else None,
             )
         except ValidationError:
             pass

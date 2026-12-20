@@ -1616,6 +1616,13 @@ def replace(
         )
     ):
         raise ValueError("replacement_scope_uncovered")
+    from tldw_chatbook.Model_Artifacts.local_server_pins import (
+        require_idle_for_replacement,
+    )
+
+    # Refuse known orphaned children before registering a durable restore fence.
+    mutations = tuple(path for _, path in (*plan.restore, *plan.retire, *plan.containers))
+    require_idle_for_replacement(mutations)
     protected = [Path(bound) for name in names for bound in registry[name]["roots"]]
     if any(
         bootstrap._overlap(control_root, path)
@@ -1662,6 +1669,9 @@ def replace(
         reader._check(cancel)
         reader.verify_sealed(archive, cancel)
         recheck_targets(plan)
+        # A crashed launcher has released its native application leases, but
+        # its local server may still be using the exact model generation.
+        require_idle_for_replacement(mutations)
         identities = tuple(
             {"config": str(selector), "installation_id": uuid4().hex}
             for selector in selectors
@@ -2528,6 +2538,11 @@ def _rollback_replacement(journal, prepared, session, check_credentials, cancel)
             raise ValueError("later_rollback_required")
         config_scopes = _recorded_config_scopes(journal, records)
         _finalization_session(session, context, prepared, config_scopes=config_scopes)
+        from tldw_chatbook.Model_Artifacts.local_server_pins import (
+            require_idle_for_replacement,
+        )
+
+        require_idle_for_replacement(Path(item.target) for item in prepared.artifacts)
         _pending(
             journal,
             context,

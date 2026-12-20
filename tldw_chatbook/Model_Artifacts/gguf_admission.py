@@ -1,9 +1,10 @@
-"""Bounded direct-local GGUF admission for the pinned transcribe.cpp runtime."""
+"""Bounded local GGUF structure inspection and transcribe.cpp admission."""
 
 from __future__ import annotations
 
 import os
 import platform
+import re
 import stat
 import struct
 import unicodedata
@@ -16,6 +17,14 @@ from ..Utils.path_validation import validate_path_simple
 
 
 GGUF_VERSION = 3
+
+MAX_GGUF_SHARDS = 64
+MAX_PROJECTOR_BYTES = 8 * 1024**3
+
+_SPLIT_MODEL = re.compile(
+    r"^(?P<prefix>.+)-(?P<part>\d+)-of-(?P<total>\d+)\.gguf$",
+    re.IGNORECASE,
+)
 
 TRANSCRIBE_CPP_ARCHITECTURES = frozenset(
     {
@@ -103,6 +112,21 @@ _RETAINED_TYPES = {
     "general.file_type": _TYPE_UINT32,
     "general.alignment": _TYPE_UINT32,
 }
+_TRAINING_CONTEXT_SUFFIX = ".context_length"
+_OPTIONAL_TYPES = {
+    "general.size_label": (_TYPE_STRING,),
+    "clip.has_vision_encoder": (_TYPE_BOOL,),
+    "clip.has_audio_encoder": (_TYPE_BOOL,),
+}
+_SIZE_LABEL = re.compile(
+    r"(?:[1-9][0-9]{0,3}x)?"
+    r"(?P<size>[0-9]{1,6}(?:\.[0-9]{1,3})?)[KMBTQ]"
+    r"(?:-[A-Za-z]{0,8}[0-9]{1,6}(?:\.[0-9]{1,3})?[KMBTQ]){0,2}",
+    re.ASCII | re.IGNORECASE,
+)
+_MAX_SIZE_LABEL_BYTES = 48
+_MAX_TRAINING_CONTEXT = 2**31 - 1
+_MAX_TENSOR_ELEMENTS = 2**63 - 1
 
 
 class GGUFError(ValueError):
@@ -162,6 +186,11 @@ class GGUFMetadata:
     model_name: str | None
     file_type: int | None
     data_offset: int
+    size_label: str | None = None
+    training_context: int | None = None
+    tensor_elements: int | None = None
+    vision_encoder: bool | None = None
+    audio_encoder: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -352,6 +381,7 @@ def _read_array(
     metadata_budget: _MetadataBudget,
     *,
     depth: int,
+    read_text: bool = True,
 ) -> None:
     if depth > MAX_ARRAY_DEPTH:
         raise GGUFBoundsError("GGUF array depth exceeds limit")
@@ -384,9 +414,12 @@ def _read_array(
     cursor.require_available(element_count * minimum_element_size)
     for _ in range(element_count):
         if element_type == _TYPE_STRING:
-            _read_string(cursor, metadata_budget=metadata_budget)
+            if read_text:
+                _read_string(cursor, metadata_budget=metadata_budget)
+            else:
+                cursor.skip_exact(_optional_string_size(cursor, metadata_budget))
         else:
-            _read_array(cursor, metadata_budget, depth=depth + 1)
+            _read_array(cursor, metadata_budget, depth=depth + 1, read_text=read_text)
 
 
 def _read_metadata_value(
@@ -402,6 +435,46 @@ def _read_metadata_value(
         return _read_string(cursor, metadata_budget=metadata_budget)
     _read_array(cursor, metadata_budget, depth=1)
     return None
+
+
+def _optional_string_size(cursor: _GGUFCursor, metadata_budget: _MetadataBudget) -> int:
+    (size,) = cursor.unpack("<Q")
+    if size > MAX_STRING_BYTES:
+        raise GGUFBoundsError("GGUF string exceeds limit")
+    metadata_budget.consume(size)
+    return size
+
+
+def _read_optional_model_value(
+    cursor: _GGUFCursor,
+    value_type: int,
+    expected_types: tuple[int, ...],
+    metadata_budget: _MetadataBudget,
+) -> str | int | bool | None:
+    """Consume one optional value without granting malformed data authority."""
+    if value_type == _TYPE_ARRAY:
+        _read_array(cursor, metadata_budget, depth=1, read_text=False)
+        return None
+    if value_type == _TYPE_STRING:
+        size = _optional_string_size(cursor, metadata_budget)
+        if _TYPE_STRING not in expected_types or size > _MAX_SIZE_LABEL_BYTES:
+            cursor.skip_exact(size)
+            return None
+        encoded = cursor.read_exact(size)
+        if not encoded.isascii():
+            return None
+        label = encoded.decode("ascii")
+        match = _SIZE_LABEL.fullmatch(label)
+        return label if match and float(match["size"]) > 0 else None
+    if value_type not in _SCALAR_FORMATS:
+        raise GGUFParseError(f"unsupported GGUF metadata value type: {value_type}")
+    if value_type == _TYPE_BOOL:
+        encoded = cursor.read_exact(1)
+        if value_type in expected_types and encoded in {b"\x00", b"\x01"}:
+            return encoded == b"\x01"
+        return None
+    value = _read_scalar(cursor, value_type)
+    return value if value_type in expected_types and type(value) is int else None
 
 
 def _validate_retained_type(key: str, value_type: int) -> None:
@@ -524,11 +597,23 @@ def inspect_gguf_structure(handle: BinaryIO, *, file_size: int) -> GGUFMetadata:
 
     retained: dict[str, object] = {}
     seen_retained: set[str] = set()
+    optional: dict[str, str | int | bool | None] = {}
     alignment = _DEFAULT_ALIGNMENT
 
     for _ in range(metadata_count):
         key = _read_metadata_key(cursor, metadata_budget)
         (value_type,) = cursor.unpack("<I")
+        optional_types = _OPTIONAL_TYPES.get(key)
+        if key.endswith(_TRAINING_CONTEXT_SUFFIX) and "." not in key.removesuffix(
+            _TRAINING_CONTEXT_SUFFIX
+        ):
+            optional_types = (_TYPE_UINT32, _TYPE_UINT64)
+        if optional_types is not None:
+            value = _read_optional_model_value(
+                cursor, value_type, optional_types, metadata_budget
+            )
+            optional[key] = None if key in optional else value
+            continue
         if key in _RETAINED_TYPES:
             if key in seen_retained:
                 raise GGUFParseError(f"duplicate GGUF metadata field: {key}")
@@ -547,12 +632,21 @@ def inspect_gguf_structure(handle: BinaryIO, *, file_size: int) -> GGUFMetadata:
         raise GGUFParseError("GGUF alignment must be a positive multiple of 8")
 
     max_tensor_offset: int | None = None
+    tensor_elements: int | None = 0 if tensor_count else None
     for _ in range(tensor_count):
         _read_tensor_name(cursor)
         (dimension_count,) = cursor.unpack("<I")
         if dimension_count > MAX_TENSOR_DIMENSIONS:
             raise GGUFBoundsError("GGUF tensor dimensions exceed limit")
-        cursor.skip_exact(dimension_count * struct.calcsize("<Q"))
+        dimensions = cursor.unpack(f"<{dimension_count}Q")
+        if tensor_elements is not None:
+            elements = 1 if dimensions else 0
+            for length in dimensions:
+                elements *= length
+            total = tensor_elements + elements
+            tensor_elements = (
+                total if 0 < elements and total <= _MAX_TENSOR_ELEMENTS else None
+            )
         cursor.unpack("<I")
         (tensor_offset,) = cursor.unpack("<Q")
         if tensor_offset % alignment:
@@ -581,12 +675,25 @@ def inspect_gguf_structure(handle: BinaryIO, *, file_size: int) -> GGUFMetadata:
     ):
         raise GGUFParseError("GGUF general.file_type has the wrong type")
 
+    context = optional.get(architecture + _TRAINING_CONTEXT_SUFFIX)
+    size_label = optional.get("general.size_label")
+    vision = optional.get("clip.has_vision_encoder")
+    audio = optional.get("clip.has_audio_encoder")
     return GGUFMetadata(
         architecture=architecture,
         variant=_optional_display(retained, "stt.variant"),
         model_name=_optional_display(retained, "general.name"),
         file_type=file_type,
         data_offset=data_offset,
+        size_label=size_label if isinstance(size_label, str) else None,
+        training_context=(
+            context
+            if type(context) is int and 0 < context <= _MAX_TRAINING_CONTEXT
+            else None
+        ),
+        tensor_elements=tensor_elements,
+        vision_encoder=vision if type(vision) is bool else None,
+        audio_encoder=audio if type(audio) is bool else None,
     )
 
 
@@ -607,6 +714,40 @@ def inspect_gguf(handle: BinaryIO, *, file_size: int) -> GGUFMetadata:
     metadata = inspect_gguf_structure(handle, file_size=file_size)
     require_transcribe_cpp_architecture(metadata.architecture)
     return metadata
+
+
+def inspect_projector_structure(handle: BinaryIO, *, file_size: int) -> GGUFMetadata:
+    """Check the bounded structural prerequisites for a llama.cpp projector."""
+    if not 0 < file_size <= MAX_PROJECTOR_BYTES:
+        raise GGUFBoundsError("A projector GGUF must fit within 8 GiB.")
+    metadata = inspect_gguf_structure(handle, file_size=file_size)
+    if metadata.architecture != "clip" or not (
+        metadata.vision_encoder is True or metadata.audio_encoder is True
+    ):
+        raise GGUFArchitectureError(
+            "Select a clip projector GGUF with a declared encoder."
+        )
+    return metadata
+
+
+def model_part_paths(path: Path, *, max_parts: int | None = None) -> Iterator[Path]:
+    """Return the single GGUF or ordered shard paths advertised by its name."""
+    if path.suffix.casefold() != ".gguf":
+        raise ValueError("model gguf")
+    match = _SPLIT_MODEL.fullmatch(path.name)
+    if match is None:
+        yield path
+        return
+    part_width = len(match.group("part"))
+    total_width = len(match.group("total"))
+    total = int(match.group("total"))
+    selected_part = int(match.group("part"))
+    if not 1 <= selected_part <= total or (max_parts is not None and total > max_parts):
+        raise ValueError("split shard")
+    for part in range(1, total + 1):
+        yield path.with_name(
+            f"{match.group('prefix')}-{part:0{part_width}d}-of-{total:0{total_width}d}.gguf"
+        )
 
 
 def _source_identity(info: os.stat_result) -> GGUFSourceIdentity:

@@ -777,3 +777,117 @@ def test_raw_cli_run_logs_are_owned_by_agent_history(tmp_path):
         item.owner == "agents.history" and item.status == "missing_required"
         for item in result.items
     )
+
+
+@pytest.mark.parametrize(
+    ("leaf", "owner", "filename"),
+    [
+        ("llamacpp_runtimes", "llamacpp.runtimes", "registry.json"),
+        ("llamacpp_associations", "llamacpp.associations", "associations.json"),
+        ("llamacpp_comparisons", "llamacpp.comparisons", "results.json"),
+    ],
+)
+def test_llamacpp_store_is_device_local_in_backup_preview(
+    tmp_path, leaf, owner, filename
+):
+    config = config_file(tmp_path)
+    local_store = tmp_path / "data" / "Ada" / leaf
+    local_store.mkdir(parents=True, mode=0o700)
+    (local_store / filename).write_text('{"private_locator": "/local"}')
+    result = discover((config,))
+    entries = [item for item in result.items if item.path == local_store]
+    assert len(entries) == 1
+    assert entries[0].owner == owner
+    assert entries[0].status == "intentionally_excluded"
+    assert not any(
+        item.path and local_store in item.path.parents for item in result.items
+    )
+
+
+@pytest.mark.parametrize("kind", ["associations", "comparisons"])
+def test_llamacpp_store_symlink_is_unavailable_in_backup(tmp_path, kind):
+    config = config_file(tmp_path)
+    target = tmp_path / "other"
+    target.mkdir(mode=0o700)
+    directory = tmp_path / "data" / "Ada" / f"llamacpp_{kind}"
+    directory.parent.mkdir(parents=True)
+    directory.symlink_to(target, target_is_directory=True)
+    result = discover((config,))
+    item = next(row for row in result.items if row.owner == f"llamacpp.{kind}")
+    assert item.path == directory
+    assert item.status == "unavailable"
+
+
+@pytest.mark.parametrize("selection", ["store", "parent", "nested", "file"])
+@pytest.mark.parametrize(
+    ("leaf", "filename"),
+    [
+        ("llamacpp_runtimes", "registry.json"),
+        ("llamacpp_associations", "associations.json"),
+        ("llamacpp_comparisons", "results.json"),
+    ],
+)
+def test_llamacpp_device_local_stores_are_excluded_from_external_capture(
+    tmp_path, selection, leaf, filename
+):
+    from tldw_chatbook.Backup_Recovery.models import DiscoverySelections
+
+    config = config_file(tmp_path)
+    local_store = tmp_path / "data" / "Ada" / leaf
+    nested = local_store / "claims"
+    nested.mkdir(parents=True, mode=0o700)
+    local_store.chmod(0o700)
+    (local_store / filename).touch()
+    (nested / "claim.json").touch()
+    selected = {
+        "store": local_store,
+        "parent": local_store.parent,
+        "nested": nested,
+        "file": local_store / filename,
+    }
+    result = discover(
+        (config,), selections=DiscoverySelections(external_roots=(selected[selection],))
+    )
+    assert not any(
+        item.owner == "external.files"
+        and item.path is not None
+        and item.path.is_relative_to(local_store)
+        for item in result.items
+    )
+
+
+@pytest.mark.parametrize(
+    ("leaf", "filename"),
+    [
+        ("llamacpp_runtimes", "registry.json"),
+        ("llamacpp_associations", "associations.json"),
+        ("llamacpp_comparisons", "results.json"),
+    ],
+)
+def test_external_restore_cannot_create_llamacpp_device_local_state(
+    tmp_path, leaf, filename
+):
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Backup_Recovery.staging import _config_targets
+
+    config_path = tmp_path / "config.toml"
+    profile_root = tmp_path / "data" / "Ada"
+    config = {
+        "general": {"users_name": "Ada"},
+        "paths": {"data_dir": str(profile_root.parent)},
+    }
+    external = SimpleNamespace(
+        logical_id="profile:ada:external", owner_id="external.files"
+    )
+    doc = SimpleNamespace(files=(external,), directories=())
+    destination = profile_root / leaf / filename
+    plan = SimpleNamespace(
+        destinations=(), restore=((external.logical_id, destination),), issues=()
+    )
+
+    with pytest.raises(ValueError, match="device_local_runtime_destination"):
+        _config_targets(
+            config, "ada", config_path, doc, plan, {"external.files": object()}
+        )
+    assert not profile_root.exists()

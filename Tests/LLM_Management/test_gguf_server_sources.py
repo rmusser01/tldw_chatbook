@@ -18,7 +18,7 @@ from typing import Any, Callable
 import pytest
 from textual.widgets import Button
 
-from Tests.Model_Artifacts.gguf_test_helpers import make_gguf
+from Tests.Model_Artifacts.gguf_test_helpers import BOOL, MetadataFixture, make_gguf
 from tldw_chatbook.Event_Handlers.LLM_Management_Events import (
     llm_management_events as events,
 )
@@ -32,6 +32,12 @@ from tldw_chatbook.Event_Handlers.LLM_Management_Events import server_lifecycle
 from tldw_chatbook.Event_Handlers.LLM_Management_Events.gguf_source_modes import (
     GGUFSourceMode,
     GGUFSourceSelection,
+    selected_gguf_identity,
+)
+from tldw_chatbook.Event_Handlers.LLM_Management_Events.llamacpp_projector_sources import (
+    ProjectorMode,
+    ProjectorSelection,
+    observe_external_projector,
 )
 from tldw_chatbook.Model_Artifacts import (
     ArtifactInUseError,
@@ -1126,7 +1132,7 @@ async def test_mlx_command_snapshot_is_unchanged() -> None:
 
     assert len(app.workers) == 1
     work, _options = app.workers[0]
-    assert getattr(work, "args")[1] == [
+    assert work.args[1] == [
         "python",
         "-m",
         "mlx_lm.server",
@@ -1541,6 +1547,11 @@ def test_external_source_validation_is_worker_thread_store_free_and_read_only(
         fail_store_operation,
         raising=False,
     )
+    from tldw_chatbook.LLM_Management import llamacpp_comparison_lock
+
+    monkeypatch.setattr(
+        llamacpp_comparison_lock, "comparison_host_supported", lambda: False
+    )
     monkeypatch.setattr(events, "open_local_gguf", metered_open)
     monkeypatch.setattr(events, "inspect_gguf_structure", inspect)
     monkeypatch.setattr(OpenedLocalGGUF, "recheck", recheck)
@@ -1752,7 +1763,13 @@ def test_external_identity_change_after_inspection_fails_final_recheck_before_po
 
 def test_source_failure_marshalling_fallback_releases_without_worker_ui_mutation(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from tldw_chatbook.LLM_Management import llamacpp_comparison_lock
+
+    monkeypatch.setattr(
+        llamacpp_comparison_lock, "comparison_host_supported", lambda: False
+    )
     source = tmp_path / "malformed.gguf"
     source.write_bytes(b"not a gguf")
     selection = _selection(GGUFSourceMode.EXTERNAL, external_path=source)
@@ -1867,14 +1884,16 @@ def test_rejected_managed_transfer_closes_worker_lease_and_preserves_new_claim(
     app = _App()
     selection = _selection(GGUFSourceMode.MANAGED, managed_ref=REF)
     stale = _reserve(app, "llamacpp", selection)
-    assert server_lifecycle.release_server_claim(app, "llamacpp", stale)
-    current = _reserve(app, "llamacpp", selection)
+    current = None
+
+    def acquire_after_reservation(_service, _reference):
+        nonlocal current
+        assert server_lifecycle.release_server_claim(app, "llamacpp", stale)
+        current = _reserve(app, "llamacpp", selection)
+        return tmp_path / "model.gguf", lease
+
     monkeypatch.setattr(events, "managed_service", lambda: object())
-    monkeypatch.setattr(
-        events,
-        "acquire_managed_gguf",
-        lambda _service, reference: (tmp_path / "model.gguf", lease),
-    )
+    monkeypatch.setattr(events, "acquire_managed_gguf", acquire_after_reservation)
     monkeypatch.setattr(
         events,
         "run_server_subprocess",
@@ -2034,9 +2053,11 @@ def test_real_managed_lease_blocks_delete_until_exact_claim_and_process_death(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["manual", "registered", "with-device"])
 async def test_real_helper_process_retains_managed_lease_until_exact_reaping(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    mode: str,
 ) -> None:
     source = tmp_path / "source.gguf"
     source.write_bytes(make_gguf(architecture="llama", name="Managed", file_type=7))
@@ -2049,6 +2070,24 @@ async def test_real_helper_process_retains_managed_lease_until_exact_reaping(
     selection = _selection(GGUFSourceMode.MANAGED, managed_ref=reference)
     app = _App()
     claim = _reserve(app, "llamacpp", selection)
+    runtime_repo = None
+    if mode != "manual":
+        if os.name != "posix":
+            pytest.skip("Requires POSIX runtime registration")
+        from tldw_chatbook.LLM_Management.llamacpp_runtimes import RuntimeRepository
+
+        runtime_repo = RuntimeRepository(tmp_path / "runtimes")
+        native = tmp_path / "local-server"
+        native.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "assert sys.argv[1:] == ['--list-devices']\n"
+            "print('Available devices:\\n  CUDA0: Device')\n"
+        )
+        native.chmod(0o700)
+        ref = runtime_repo.register_custom(native, expected_revision=0)
+        runtime_repo.select_next(ref, expected_revision=1)
+        claim._runtime_ref = ref
     stop_file = tmp_path / "stop-helper"
     helper = (
         "import pathlib,sys,time; "
@@ -2072,6 +2111,8 @@ async def test_real_helper_process_retains_managed_lease_until_exact_reaping(
                 (),
                 selection,
                 claim,
+                runtime_repository=runtime_repo,
+                device="CUDA0" if mode == "with-device" else None,
             )
         )
     )
@@ -2090,6 +2131,11 @@ async def test_real_helper_process_retains_managed_lease_until_exact_reaping(
         assert isinstance(process, subprocess.Popen)
         assert process.poll() is None
         assert claim._resource is not None
+        if runtime_repo is not None:
+            runtime_markers = tuple((runtime_repo.root / "claims").glob("*.json"))
+            model_markers = tuple((service.locks_path / "local-server-claims").glob("*.json"))
+            assert len(runtime_markers) == len(model_markers) == 1
+            assert runtime_markers[0].name == model_markers[0].name
         with pytest.raises(ArtifactInUseError):
             service.delete(reference)
 
@@ -2100,6 +2146,9 @@ async def test_real_helper_process_retains_managed_lease_until_exact_reaping(
         assert results == ["llamacpp server exited (code=0)"]
         assert process.poll() == 0
         assert server_lifecycle.current_server_claim(app, "llamacpp") is None
+        if runtime_repo is not None:
+            assert not runtime_markers[0].exists()
+            assert not model_markers[0].exists()
         service.delete(reference)
         assert service.artifact_path(reference).exists() is False
     finally:
@@ -2144,7 +2193,8 @@ async def test_real_stop_terminates_reaps_and_releases_managed_lease_for_delete(
         claim,
         leased,
     )
-    process = subprocess.Popen(
+    process = await asyncio.to_thread(
+        subprocess.Popen,
         [sys.executable, "-c", "import time; time.sleep(30)"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -2197,7 +2247,8 @@ async def test_real_stop_kills_and_reaps_helper_that_ignores_termination(
     if sys.platform == "win32":
         pytest.skip("Python cannot portably ignore TerminateProcess on Windows")
     marker = tmp_path / "ready"
-    process = subprocess.Popen(
+    process = await asyncio.to_thread(
+        subprocess.Popen,
         [
             sys.executable,
             "-c",
@@ -2373,16 +2424,16 @@ def test_managed_source_failure_is_path_private_and_does_not_overwrite_newer_cla
     app = _App()
     selection = _selection(GGUFSourceMode.MANAGED, managed_ref=REF)
     stale = _reserve(app, "llamacpp", selection)
-    assert server_lifecycle.release_server_claim(app, "llamacpp", stale)
-    current = _reserve(app, "llamacpp", selection)
+    current = None
+
+    def fail_after_reservation(_service, _reference):
+        nonlocal current
+        assert server_lifecycle.release_server_claim(app, "llamacpp", stale)
+        current = _reserve(app, "llamacpp", selection)
+        raise RuntimeError(private_marker)
+
     monkeypatch.setattr(events, "managed_service", lambda: object())
-    monkeypatch.setattr(
-        events,
-        "acquire_managed_gguf",
-        lambda _service, _reference: (_ for _ in ()).throw(
-            RuntimeError(private_marker)
-        ),
-    )
+    monkeypatch.setattr(events, "acquire_managed_gguf", fail_after_reservation)
 
     result = events.run_llamacpp_server_worker(
         app,
@@ -2403,10 +2454,28 @@ def test_managed_source_failure_is_path_private_and_does_not_overwrite_newer_cla
 
 
 @pytest.fixture(autouse=True)
-def isolate_local_listener_admission(monkeypatch):
+def isolate_local_listener_admission(monkeypatch, tmp_path):
     # Source/lease fixtures do not own network listeners. Actual admission has
     # separate loopback tests in test_llamacpp_launch_contract.py.
     monkeypatch.setattr(events, "_preflight_llamacpp_listener", lambda *_args: None)
+    # Source fixtures use a per-case config selector that the real profile
+    # resolver cannot rebind after collection. Give the active lock its own
+    # private root. Its full profile integration is verified by the native gate.
+    from tldw_chatbook.LLM_Management import llamacpp_comparison_lock
+    from tldw_chatbook.LLM_Management.llamacpp_runtimes import RuntimeRepository
+
+    monkeypatch.setattr(
+        llamacpp_comparison_lock, "comparison_root", lambda: tmp_path / "launch-lock"
+    )
+    original_root = RuntimeRepository.root.fget
+    assert original_root is not None
+
+    def runtime_root(repository):
+        if repository._root is None:
+            return tmp_path / "default-runtime-registry"
+        return original_root(repository)
+
+    monkeypatch.setattr(RuntimeRepository, "root", property(runtime_root))
     # The real preference loader rides dev's Backup_Recovery-tracked config
     # seam, which is process-state dependent under pytest; the sibling dev
     # tests patch the same source module (enabled=True by default here --
@@ -2453,3 +2522,428 @@ async def test_llamacpp_handler_merges_tuning_and_defaults_port_before_worker(mo
     claim = server_lifecycle.current_server_claim(app, 'llamacpp')
     assert claim._connection_url == 'http://127.0.0.1:8080'
     assert server_lifecycle.release_server_claim(app, 'llamacpp', claim)
+
+
+@pytest.fixture
+def projector_launch_assets(tmp_path, monkeypatch):
+    model = tmp_path / "model.gguf"
+    model.write_bytes(make_gguf(architecture="llama"))
+    projector = tmp_path / "exact vision projector.gguf"
+    projector.write_bytes(
+        make_gguf(
+            architecture="clip",
+            extra_metadata=(MetadataFixture("clip.has_vision_encoder", BOOL, True),),
+        )
+    )
+    service = ModelArtifactService(tmp_path / "store", lease_timeout_seconds=0.01)
+    monkeypatch.setattr(events, "managed_service", lambda: service)
+    return service, model, projector
+
+
+@pytest.fixture
+def test_process_pin_identity(monkeypatch):
+    from tldw_chatbook.Utils import local_process_pins
+
+    if os.name != "posix":
+        pytest.skip("Exact managed launch pins require POSIX process groups")
+    # Keep real process IDs, birth stamps, and file locks. The sandbox blocks
+    # macOS's machine identifier query, which the opt-in native gate verifies.
+    monkeypatch.setattr(
+        local_process_pins, "_machine_boot", lambda: ("a" * 64, "b" * 64)
+    )
+
+
+@pytest.mark.parametrize(
+    "model_mode", (GGUFSourceMode.MANAGED, GGUFSourceMode.EXTERNAL)
+)
+@pytest.mark.parametrize(
+    "projector_mode", (ProjectorMode.MANAGED, ProjectorMode.EXTERNAL)
+)
+def test_typed_projector_launch_uses_one_exact_path_and_complete_claim(
+    tmp_path,
+    monkeypatch,
+    projector_launch_assets,
+    test_process_pin_identity,
+    model_mode,
+    projector_mode,
+):
+    import json
+    from hashlib import sha256
+
+    service, model, external = projector_launch_assets
+    model_ref = None
+    if model_mode is GGUFSourceMode.MANAGED:
+        model_ref = service.import_local_gguf(model).reference
+        service.activate(model_ref)
+    source = _selection(
+        model_mode,
+        managed_ref=model_ref,
+        external_path=model if model_ref is None else None,
+    )
+    model_stamp = (
+        selected_gguf_identity(source, lambda: service) if model_ref is None else None
+    )
+    projector_ref = None
+    if projector_mode is ProjectorMode.MANAGED:
+        projector_ref = service.import_local_projector(external).reference
+        projector = ProjectorSelection(projector_mode, managed_ref=projector_ref)
+        with service.acquire_llamacpp_artifacts(None, projector_ref) as leased:
+            expected = leased.handle.projector_path
+    else:
+        projector = observe_external_projector(external, service)
+        expected = projector.external_path
+    assert expected is not None
+    expected_refs = sorted(ref for ref in (model_ref, projector_ref) if ref is not None)
+    markers = service.locks_path / "local-server-claims"
+
+    def before_popen(command):
+        assert command.count("--mmproj") == 1
+        assert command[command.index("--mmproj") + 1] == str(expected.resolve())
+        assert command[command.index("--model") + 1] == str(
+            (service.artifact_path(model_ref) / "model.gguf").resolve()
+            if model_ref is not None
+            else model
+        )
+        assert (
+            claim._projector_identity.sha256
+            == sha256(external.read_bytes()).hexdigest()
+        )
+        pins = tuple(markers.glob("*.json"))
+        assert bool(pins) == bool(expected_refs)
+        if pins:
+            assert len(pins) == 1
+            raw = pins[0].read_text()
+            assert str(tmp_path) not in raw
+            assert json.loads(raw)["references"] == [
+                ref.to_dict() for ref in expected_refs
+            ]
+            assert json.loads(raw)["process"]["child_pid"] is None
+        for ref in expected_refs:
+            with pytest.raises(ArtifactInUseError):
+                service.delete(ref)
+
+    # A spawn refusal exercises real pin/lease cleanup without inventing a PID.
+    spawn = _Subprocess(error=OSError("private"), before_popen=before_popen)
+    monkeypatch.setattr(events, "subprocess", spawn)
+    app = _App()
+    claim = _reserve(app, "llamacpp", source)
+    result = events.run_llamacpp_server_worker(
+        app,
+        "/runtime",
+        "127.0.0.1",
+        "8001",
+        (),
+        source,
+        claim,
+        environment={},
+        projector=projector,
+        projector_model_stamp=model_stamp,
+    )
+    assert result == "llamacpp server failed (category=OSError)"
+    assert len(spawn.commands) == 1
+    assert server_lifecycle.current_server_claim(app, "llamacpp") is None
+    assert not tuple(markers.glob("*.json"))
+    for ref in expected_refs:
+        service.delete(ref)
+
+
+@pytest.mark.parametrize(
+    "changed", ("model", "projector", "projector-during-preflight", "managed-path")
+)
+def test_typed_projector_refuses_replaced_files_and_managed_path_before_spawn(
+    tmp_path, monkeypatch, projector_launch_assets, changed
+):
+    service, model, external = projector_launch_assets
+    source = _selection(GGUFSourceMode.EXTERNAL, external_path=model)
+    model_stamp = selected_gguf_identity(source, lambda: service)
+    projector = observe_external_projector(external, service)
+
+    def replace_same_bytes(path):
+        replacement = tmp_path / "replacement.gguf"
+        replacement.write_bytes(path.read_bytes())
+        replacement.replace(path)
+
+    if changed == "model":
+        replace_same_bytes(model)
+    elif changed == "projector":
+        replace_same_bytes(external)
+    elif changed == "projector-during-preflight":
+        monkeypatch.setattr(
+            events,
+            "_preflight_llamacpp_listener",
+            lambda *_: replace_same_bytes(external),
+        )
+    else:
+        ref = service.import_local_projector(external).reference
+        with service.acquire_llamacpp_artifacts(None, ref) as handle:
+            selected_path = handle.handle.projector_path
+            with events.open_local_gguf(selected_path) as opened:
+                projector = ProjectorSelection(
+                    ProjectorMode.EXTERNAL,
+                    external_path=opened.path,
+                    external_stamp=opened.identity,
+                )
+
+    app = _App()
+    unavailable = []
+    app.destination.llamacpp_projector_unavailable = lambda *args: unavailable.append(
+        args
+    )
+    claim = _reserve(app, "llamacpp", source)
+    spawn = _Subprocess()
+    monkeypatch.setattr(events, "subprocess", spawn)
+    result = events.run_llamacpp_server_worker(
+        app,
+        "/runtime",
+        "127.0.0.1",
+        "8001",
+        (),
+        source,
+        claim,
+        environment={},
+        projector=projector,
+        projector_model_stamp=model_stamp,
+    )
+    assert "failed" in result
+    assert not spawn.commands
+    assert unavailable == [(source, projector, model_stamp)]
+    assert server_lifecycle.current_server_claim(app, "llamacpp") is None
+    assert str(tmp_path) not in repr(app.destination.state_changes)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("registered", [False, True])
+async def test_real_process_owns_both_managed_artifacts_until_reaped(
+    tmp_path,
+    monkeypatch,
+    projector_launch_assets,
+    test_process_pin_identity,
+    registered,
+):
+    import json
+
+    from tldw_chatbook.LLM_Management.llamacpp_runtimes import RuntimeRepository
+
+    service, model, external = projector_launch_assets
+    model_ref = service.import_local_gguf(model).reference
+    projector_ref = service.import_local_projector(external).reference
+    service.activate(model_ref)
+    source = _selection(GGUFSourceMode.MANAGED, managed_ref=model_ref)
+    projector = ProjectorSelection(ProjectorMode.MANAGED, managed_ref=projector_ref)
+    helper = tmp_path / "fixture-server"
+    helper.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(20)\n")
+    helper.chmod(0o700)
+    runtimes = RuntimeRepository(tmp_path / "runtimes")
+    app = _App()
+    claim = _reserve(app, "llamacpp", source)
+    if registered:
+        runtime = runtimes.register_custom(helper, expected_revision=0)
+        runtimes.select_next(runtime, expected_revision=1)
+        claim._runtime_ref = runtime
+
+    worker = asyncio.create_task(
+        asyncio.to_thread(
+            events.run_llamacpp_server_worker,
+            app,
+            str(helper),
+            "127.0.0.1",
+            "8001",
+            (),
+            source,
+            claim,
+            environment={},
+            runtime_repository=runtimes,
+            projector=projector,
+        )
+    )
+    process = None
+    try:
+        async with asyncio.timeout(8):
+            while process is None and not worker.done():
+                process = server_lifecycle.server_process(app, "llamacpp")
+                await asyncio.sleep(0.02)
+        assert process is not None, worker.result() if worker.done() else None
+        assert process.poll() is None
+        (marker,) = (service.locks_path / "local-server-claims").glob("*.json")
+        data = json.loads(marker.read_bytes())
+        assert data["process"]["child_pid"] == process.pid
+        assert data["process"]["child_birth"] is not None
+        assert data["references"] == [
+            ref.to_dict() for ref in sorted((model_ref, projector_ref))
+        ]
+        if registered:
+            runtime_marker = runtimes.root / "claims" / marker.name
+            assert runtime_marker.is_file()
+            assert json.loads(runtime_marker.read_bytes())["artifacts"] == [
+                list(ref.values()) for ref in data["references"]
+            ]
+        for ref in (model_ref, projector_ref):
+            with pytest.raises(ArtifactInUseError):
+                service.delete(ref)
+        stale = server_lifecycle.ServerLaunchClaim("llamacpp")
+        assert not server_lifecycle.clear_server_process(
+            app, "llamacpp", stale, process
+        )
+        assert process.poll() is None and marker.is_file()
+        assert await server_lifecycle.stop_server_process(app, "llamacpp", "Llama.cpp")
+        await asyncio.wait_for(worker, timeout=8)
+        assert process.poll() is not None
+        assert not marker.exists()
+        assert server_lifecycle.current_server_claim(app, "llamacpp") is None
+        for ref in (model_ref, projector_ref):
+            service.delete(ref)
+    finally:
+        if process is not None and process.poll() is None:
+            process.kill()
+        claim.cancel_event.set()
+        await asyncio.wait_for(worker, timeout=8)
+
+
+@pytest.mark.parametrize("outcome", ("cancelled", "stale", "managed-stamp"))
+def test_typed_projector_preparation_fences_cancel_stale_and_replaced_managed_file(
+    projector_launch_assets, test_process_pin_identity, monkeypatch, outcome
+):
+    from tldw_chatbook.Model_Artifacts.local_server_pins import LocalServerArtifactPin
+
+    service, model, external = projector_launch_assets
+    model_ref = service.import_local_gguf(model).reference
+    service.activate(model_ref)
+    projector_ref = service.import_local_projector(external).reference
+    with service.acquire_llamacpp_artifacts(None, projector_ref) as files:
+        path = files.handle.projector_path
+        assert path is not None
+        with events.open_local_gguf(path) as opened:
+            managed_stamp = opened.identity
+    projector = ProjectorSelection(
+        ProjectorMode.MANAGED,
+        managed_ref=projector_ref,
+        managed_stamp=managed_stamp,
+    )
+    source = _selection(GGUFSourceMode.MANAGED, managed_ref=model_ref)
+    app = _App()
+    claim = _reserve(app, "llamacpp", source)
+    successor = None
+    if outcome == "managed-stamp":
+        replacement = path.with_name("replacement.gguf")
+        replacement.write_bytes(path.read_bytes())
+        replacement.replace(path)
+    else:
+        pin = service.pin_local_server_artifacts
+
+        def interrupt(leased, marker):
+            nonlocal successor
+            result = pin(leased, marker)
+            assert isinstance(result, LocalServerArtifactPin)
+            if outcome == "stale":
+                assert server_lifecycle.release_server_claim(app, "llamacpp", claim)
+                successor = _reserve(app, "llamacpp", source)
+            else:
+                claim.cancel_event.set()
+            return result
+
+        monkeypatch.setattr(service, "pin_local_server_artifacts", interrupt)
+
+    spawn = _Subprocess()
+    monkeypatch.setattr(events, "subprocess", spawn)
+    result = events.run_llamacpp_server_worker(
+        app,
+        "/runtime",
+        "127.0.0.1",
+        "8001",
+        (),
+        source,
+        claim,
+        environment={},
+        projector=projector,
+    )
+    assert not spawn.commands
+    assert result.endswith(
+        "source preparation failed"
+        if outcome == "managed-stamp"
+        else "launch cancelled"
+    )
+    assert server_lifecycle.current_server_claim(app, "llamacpp") is successor
+    assert not tuple((service.locks_path / "local-server-claims").glob("*.json"))
+    for ref in (model_ref, projector_ref):
+        service.delete(ref)
+
+
+def test_registered_typed_projector_refuses_an_oversized_process_closure(
+    tmp_path, projector_launch_assets, test_process_pin_identity, monkeypatch
+):
+    from Tests.Model_Artifacts.test_service import artifact_file, descriptor
+    from tldw_chatbook.LLM_Management.llamacpp_runtimes import RuntimeRepository
+    from tldw_chatbook.Model_Artifacts import ArtifactFormat, ArtifactRole
+
+    service, model, external = projector_launch_assets
+    # This case needs 33 independently admitted leases before the runtime
+    # checks its pin size. The fixture's short contention budget is for one
+    # or two files and can expire before this assertion reaches the pin.
+    service = ModelArtifactService(
+        service.artifacts_path.parent, lease_timeout_seconds=5
+    )
+    monkeypatch.setattr(events, "managed_service", lambda: service)
+    projector_ref = service.import_local_projector(external).reference
+    bundle = tmp_path / "declared"
+    bundle.mkdir()
+    (bundle / "model.gguf").write_bytes(model.read_bytes())
+    references = tuple(
+        ArtifactRef(f"dependency-{i}", "verified", "file") for i in range(31)
+    )
+    for ref in references:
+        service.install(
+            descriptor(
+                reference=ref,
+                role=ArtifactRole.DEPENDENCY,
+                format=ArtifactFormat.GGUF,
+                precision=ref.variant,
+                files=(artifact_file(model.read_bytes(), "model.gguf"),),
+            ),
+            bundle,
+        )
+    model_ref = ArtifactRef("model-with-dependencies", "verified", "file")
+    service.install(
+        descriptor(
+            reference=model_ref,
+            format=ArtifactFormat.GGUF,
+            precision=model_ref.variant,
+            files=(artifact_file(model.read_bytes(), "model.gguf"),),
+            dependencies=references,
+        ),
+        bundle,
+    )
+    service.activate(model_ref)
+    helper = tmp_path / "runtime"
+    helper.write_text("#!/bin/sh\nexit 0\n")
+    helper.chmod(0o700)
+    runtimes = RuntimeRepository(tmp_path / "runtimes")
+    runtime = runtimes.register_custom(helper, expected_revision=0)
+    runtimes.select_next(runtime, expected_revision=1)
+    app = _App()
+    source = _selection(GGUFSourceMode.MANAGED, managed_ref=model_ref)
+    claim = _reserve(app, "llamacpp", source)
+    claim._runtime_ref = runtime
+    spawn = _Subprocess()
+    monkeypatch.setattr(events, "subprocess", spawn)
+
+    result = events.run_llamacpp_server_worker(
+        app,
+        str(helper),
+        "127.0.0.1",
+        "8001",
+        (),
+        source,
+        claim,
+        environment={},
+        runtime_repository=runtimes,
+        projector=ProjectorSelection(ProjectorMode.MANAGED, managed_ref=projector_ref),
+    )
+
+    assert result == "llamacpp server failed (category=RuntimeRegistryError)"
+    assert not spawn.commands
+    assert server_lifecycle.current_server_claim(app, "llamacpp") is None
+    assert "claim information exceeds" in app.destination.state_changes[-1][1]
+    assert not tuple((service.locks_path / "local-server-claims").glob("*.json"))
+    assert not tuple((runtimes.root / "claims").glob("*.json"))
+    for ref in (projector_ref, model_ref, *references):
+        service.delete(ref)

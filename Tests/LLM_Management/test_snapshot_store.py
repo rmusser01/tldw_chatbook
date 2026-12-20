@@ -2,16 +2,20 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import multiprocessing
 import os
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
 from Tests.LLM_Management.snapshot_fixtures import commit_test_snapshot
 from Tests.LLM_Management.snapshot_fixtures import test_evidence as evidence
+from tldw_chatbook.LLM_Management.llamacpp_runtimes import RuntimeRef
 from tldw_chatbook.LLM_Management.snapshot_models import (
     COMPATIBILITY_STATE_KEYS,
+    RegisteredCompatibilityEvidence,
     SlotReceipt,
     SnapshotError,
 )
@@ -34,6 +38,32 @@ def _save(store, *, keep=10, payload=b"original", slot=0, model="Test model"):
         slot_id=slot, filename=working.path.name, tokens=7, bytes=len(payload)
     )
     return store.commit_save(working, receipt, evidence(), model, keep)
+
+
+def test_projector_digest_keeps_both_snapshot_schema_versions_inspectable(store):
+    projector_sha256 = hashlib.sha256(b"verified projector").hexdigest()
+    manual = evidence().model_copy(update={"projector_sha256": projector_sha256})
+    registered = RegisteredCompatibilityEvidence(
+        **manual.model_dump(),
+        runtime_generation=RuntimeRef(
+            runtime_id=str(uuid4()), fingerprint=manual.runtime_sha256
+        ),
+    )
+    records = []
+    for schema, compatibility in enumerate((manual, registered), start=1):
+        working = store.reserve_save(f"launch-media-{schema}", 0)
+        working.path.write_bytes(b"image cache")
+        receipt = SlotReceipt(slot_id=0, filename=working.path.name, tokens=2, bytes=11)
+        record = store.commit_save(
+            working, receipt, compatibility, "Vision model", 10
+        ).record
+        records.append(record)
+        sidecar = store.catalog / f"{record.snapshot_id}.json"
+        raw = json.loads(sidecar.read_bytes())
+        assert raw["schema_version"] == schema
+        assert raw["compatibility"]["projector_sha256"] == projector_sha256
+        assert "projector_path" not in raw["compatibility"]
+    assert store.list_records().records == tuple(reversed(records))
 
 
 def test_fixture_uses_complete_effective_evidence():

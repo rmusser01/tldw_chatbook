@@ -15,9 +15,11 @@ from uuid import uuid4
 from tldw_chatbook.Event_Handlers.LLM_Management_Events.server_lifecycle import (
     ServerLaunchClaim,
 )
+from tldw_chatbook.LLM_Management.llamacpp_observations import owns_llamacpp_listener
 from tldw_chatbook.LLM_Management.snapshot_admission import (
     compatibility_matches,
     finalize_launch,
+    owned_runtime_values,
     revalidate_files,
 )
 from tldw_chatbook.LLM_Management.snapshot_client import SnapshotClient
@@ -25,6 +27,7 @@ from tldw_chatbook.LLM_Management.snapshot_models import (
     CatalogPage,
     LaunchDescriptor,
     ManagerView,
+    ReadinessObservation,
     SlotObservation,
     SnapshotError,
     WorkingFile,
@@ -32,6 +35,7 @@ from tldw_chatbook.LLM_Management.snapshot_models import (
 )
 from tldw_chatbook.LLM_Management.snapshot_settings import load_snapshot_preferences
 from tldw_chatbook.LLM_Management.snapshot_store import SnapshotStore
+from tldw_chatbook.Utils.local_process_pins import ProcessPin
 
 
 def _error(code: str) -> SnapshotError:
@@ -42,6 +46,9 @@ def _error(code: str) -> SnapshotError:
 class _Generation:
     descriptor: LaunchDescriptor
     client: SnapshotClient | None
+    marker: ProcessPin | None = None
+    readiness: ReadinessObservation | None = None
+    pending_reason: str | None = None
     invalid: threading.Event = field(default_factory=threading.Event)
     slots: tuple[SlotObservation, ...] = ()
     status: str = "preparing"
@@ -63,9 +70,14 @@ class LlamaCppSnapshotService:
         self,
         store: SnapshotStore | None,
         is_current: Callable[[ServerLaunchClaim], bool],
+        *,
+        owns_listener: Callable[
+            [ProcessPin | None, str], bool
+        ] = owns_llamacpp_listener,
     ) -> None:
         self.store = store
         self._is_current = is_current
+        self._owns_listener = owns_listener
         self._current: _Generation | None = None
         self._generations: dict[ServerLaunchClaim, _Generation] = {}
         self._closing = threading.Event()
@@ -133,6 +145,7 @@ class LlamaCppSnapshotService:
             SnapshotClient(descriptor)
             if descriptor.base_url and descriptor.disabled_reason is None
             else None,
+            marker=descriptor.claim._process_pin,
         )
         if descriptor.disabled_reason:
             generation.status = "unavailable"
@@ -149,10 +162,46 @@ class LlamaCppSnapshotService:
             and self._is_current(generation.descriptor.claim)
         )
 
+    def _listener_current(self, generation: _Generation) -> bool:
+        descriptor = generation.descriptor
+        return (
+            descriptor.claim._process_pin is generation.marker
+            and self._owns_listener(generation.marker, descriptor.base_url)
+        )
+
+    def _startup_current(
+        self, generation: _Generation, descriptor: LaunchDescriptor
+    ) -> bool:
+        if not descriptor._startup_proof:
+            return True
+        observation = generation.readiness
+        return (
+            observation is not None
+            and owned_runtime_values(descriptor, observation)
+            == descriptor._startup_proof
+        )
+
     def _publication_valid(
         self, generation: _Generation, descriptor: LaunchDescriptor
     ) -> bool:
-        return self._valid(generation) and revalidate_files(descriptor)
+        return (
+            self._valid(generation)
+            and self._listener_current(generation)
+            and revalidate_files(descriptor)
+            and self._startup_current(generation, descriptor)
+            and self._valid(generation)
+        )
+
+    @staticmethod
+    def _invalidate_compatibility(generation: _Generation, reason: str) -> None:
+        generation.descriptor = replace_descriptor(
+            generation.descriptor, compatibility=None, disabled_reason=reason
+        )
+        generation.pending_reason = None
+        generation.ready = False
+        generation.invalid.set()
+        if generation.operation_id is None:
+            generation.status = "unavailable"
 
     async def refresh(self) -> None:
         """Refresh catalog and same-generation readiness without relabelling evidence."""
@@ -204,14 +253,29 @@ class LlamaCppSnapshotService:
         if not self._valid(generation) or generation.client is None:
             return
         async with generation.refresh_lock:
+            if not self._valid(generation):
+                return
             # Keep the last completed observation while a reentry probe awaits
             # I/O. An admitted operation already performs its own fresh probe;
             # a concurrent pending probe is not evidence that its launch failed.
             descriptor = generation.descriptor
             try:
+                if not await self._file(self._listener_current, generation):
+                    raise _error("listener_unverified")
+                if not self._valid(generation):
+                    return
                 observation = await generation.client.readiness()
                 if not self._valid(generation):
                     return
+                if not await self._file(self._listener_current, generation):
+                    raise _error("listener_unverified")
+                if not self._valid(generation):
+                    return
+                if descriptor._required_runtime_keys:
+                    values = owned_runtime_values(descriptor, observation)
+                    observation = observation.model_copy(
+                        update={"runtime_values": values}
+                    )
                 updated = await self._file(finalize_launch, descriptor, observation)
                 if not self._valid(generation):
                     return
@@ -219,31 +283,45 @@ class LlamaCppSnapshotService:
                     descriptor.compatibility is not None
                     and updated.compatibility != descriptor.compatibility
                 ):
-                    updated = replace_descriptor(
-                        descriptor,
-                        compatibility=None,
-                        disabled_reason="Launch compatibility changed.",
+                    self._invalidate_compatibility(
+                        generation, "Launch compatibility changed."
                     )
-                generation.descriptor = updated
+                    return
+                generation.readiness = observation
                 generation.slots = observation.slots
                 generation.ready = updated.compatibility is not None
+                generation.pending_reason = None
                 if updated.disabled_reason is not None:
-                    generation.invalid.set()
+                    if updated._runtime_values_pending:
+                        # The direct child can answer /health while its log pipe
+                        # still has evidence queued. Retry bounded startup reads.
+                        generation.pending_reason = updated.disabled_reason
+                    else:
+                        self._invalidate_compatibility(
+                            generation, updated.disabled_reason
+                        )
+                else:
+                    generation.descriptor = updated
                 if generation.operation_id is None:
-                    generation.status = (
-                        "idle" if updated.compatibility else "unavailable"
-                    )
+                    generation.status = "idle" if generation.ready else "unavailable"
                     generation.message = None
             except SnapshotError as exc:
-                generation.ready = False
-                generation.message = exc.code
-                if generation.operation_id is None:
-                    generation.status = "unavailable"
+                self._readiness_failed(generation, exc.code)
             except Exception:  # noqa: BLE001 - no raw HTTP failure enters retained state
-                generation.ready = False
-                generation.message = "readiness_failed"
-                if generation.operation_id is None:
-                    generation.status = "unavailable"
+                self._readiness_failed(generation, "readiness_failed")
+
+    def _readiness_failed(self, generation: _Generation, code: str) -> None:
+        generation.ready = False
+        generation.message = code
+        if (
+            generation.descriptor.compatibility is not None
+            and code == "listener_unverified"
+        ):
+            self._invalidate_compatibility(
+                generation, "The running llama.cpp listener could not be verified."
+            )
+        elif generation.operation_id is None:
+            generation.status = "unavailable"
 
     def start_readiness(self) -> None:
         """Own the bounded startup readiness retry task independently of screens."""
@@ -267,17 +345,24 @@ class LlamaCppSnapshotService:
         except asyncio.CancelledError:
             return
 
-    def _eligible(self, generation: _Generation, slot_id: int) -> None:
+    def _eligible(
+        self, generation: _Generation, slot_id: int, *, require_idle: bool = True
+    ) -> None:
         if (
             not self._valid(generation)
             or not generation.ready
             or generation.descriptor.compatibility is None
+            or not self._startup_current(generation, generation.descriptor)
         ):
             raise _error("launch_unavailable")
         slot = next(
             (value for value in generation.slots if value.slot_id == slot_id), None
         )
-        if type(slot_id) is not int or slot is None or slot.busy is not False:
+        if (
+            type(slot_id) is not int
+            or slot is None
+            or (require_idle and slot.busy is not False)
+        ):
             raise _error("slot_unavailable")
 
     def _start(self, slot_id: int, snapshot_id: str | None) -> str:
@@ -343,8 +428,6 @@ class LlamaCppSnapshotService:
                 )
             generation.working[working.operation_id] = working
             self._eligible(generation, slot_id)
-            if not await self._file(revalidate_files, descriptor):
-                raise _error("compatibility_changed")
             if snapshot_id is not None and not compatibility_matches(
                 working.source_record.compatibility, descriptor.compatibility
             ):
@@ -359,6 +442,14 @@ class LlamaCppSnapshotService:
                 ):
                     raise _error("destination_context_too_small")
             await self._file(store.set_operation_state, working, "unknown")
+            if descriptor._startup_proof:
+                await self._refresh_generation(generation)
+                self._eligible(generation, slot_id)
+            if not await self._file(self._publication_valid, generation, descriptor):
+                self._invalidate_compatibility(
+                    generation, "Launch compatibility could not be reverified."
+                )
+                raise _error("compatibility_changed")
             self._eligible(generation, slot_id)
             self._phase(generation, "awaiting_ack")
             submitted = True
@@ -373,7 +464,9 @@ class LlamaCppSnapshotService:
             acknowledged = True
             await self._file(store.set_operation_state, working, "acknowledged")
             self._phase(generation, "validating")
-            self._eligible(generation, slot_id)
+            if descriptor._startup_proof:
+                await self._refresh_generation(generation)
+            self._eligible(generation, slot_id, require_idle=False)
             if snapshot_id is None:
                 self._phase(generation, "publishing")
                 result = await self._file(
@@ -396,6 +489,10 @@ class LlamaCppSnapshotService:
         except SnapshotError as exc:
             unknown = exc.submission_possible and not acknowledged
             generation.message = exc.code
+            if exc.code == "publication_invalidated" and self._valid(generation):
+                self._invalidate_compatibility(
+                    generation, "Launch compatibility could not be reverified."
+                )
         except Exception:  # noqa: BLE001 - unexpected post-dispatch failures remain uncertain
             unknown = submitted and not acknowledged
             generation.message = "outcome_unknown" if unknown else "operation_failed"
@@ -473,6 +570,14 @@ class LlamaCppSnapshotService:
     def view(self) -> ManagerView:
         """Return only bounded status, slot and catalog fields."""
         generation = self._current
+        stale_fit = (
+            generation is not None
+            and generation.status == "idle"
+            and generation.ready
+            and not self._startup_current(generation, generation.descriptor)
+        )
+        if stale_fit:
+            self._invalidate_compatibility(generation, "Launch compatibility changed.")
         evidence = (
             generation.descriptor.compatibility
             if generation is not None and self._valid(generation) and generation.ready
@@ -519,6 +624,12 @@ class LlamaCppSnapshotService:
             generation.slots,
             self._catalog,
             generation.descriptor.disabled_reason
+            or generation.pending_reason
+            or (
+                "The running llama.cpp listener could not be verified."
+                if generation.message == "listener_unverified"
+                else None
+            )
             or (None if self._valid(generation) else "Launch unavailable."),
             generation.message or self._cleanup_warning or self._unavailable,
             compatibility,

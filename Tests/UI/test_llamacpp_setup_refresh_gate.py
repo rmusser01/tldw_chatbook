@@ -32,12 +32,17 @@ def _make_view():
     view._last_diagnostics = None
     view._last_refresh_gate = None
     view._current_preview_text = None
+    view._associations = None
+    view._runtime_controls = None
+    view._fit = None
+    view._comparison = None
     view._active = lambda: True
     view.owner = SimpleNamespace(snapshot=lambda: snapshot)
     renders = []
     view._render_launch_state = lambda: renders.append(None)
     diags = []
     view._render_diagnostics = lambda: diags.append(None)
+    view._render_observations = lambda *_: None
     widgets = {}
 
     def query_one(selector, cls=None):

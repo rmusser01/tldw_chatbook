@@ -130,6 +130,7 @@ _OUTPUT_FLAGS = {
 _RAW_TO_FIELD = {
     alias: field for field, aliases in _MANAGED_FLAGS.items() for alias in aliases
 }
+TUNING_OPTION_NAMES = frozenset(_RAW_TO_FIELD)
 _RESERVED_FLAGS = frozenset(
     {
         "-m",
@@ -147,8 +148,33 @@ _RESERVED_FLAGS = frozenset(
 )
 
 
+class LlamaCppTuningCapabilityError(LlamaCppProfileValidationError):
+    """The registered executable did not establish support for a tuning flag."""
+
+
+def _resolve_tuning_flag(field: str, flags: tuple[str, ...], complete: bool) -> str:
+    canonical = _OUTPUT_FLAGS[field]
+    for option in (canonical, *_MANAGED_FLAGS[field]):
+        if option in flags:
+            return option
+    if complete:
+        raise LlamaCppTuningCapabilityError(
+            f"The selected runtime does not advertise {canonical}. "
+            "Clear this tuning field for the launch or select a runtime that supports it."
+        )
+    raise LlamaCppTuningCapabilityError(
+        f"Support is unknown for {canonical}. Check the selected executable, "
+        "or clear this tuning field and enter the option in Additional Arguments."
+    )
+
+
 def build_tuning_arguments(
-    tuning: LlamaCppTuning, raw_args: tuple[str, ...]
+    tuning: LlamaCppTuning,
+    raw_args: tuple[str, ...],
+    *,
+    observed_flags: tuple[str, ...] | None = None,
+    flags_complete: bool = False,
+    flash_attention_values: bool | None = None,
 ) -> tuple[str, ...]:
     """Add configured tuning to tokenized expert argv without overlapping owners."""
 
@@ -171,11 +197,28 @@ def build_tuning_arguments(
     for field in fields(LlamaCppTuning):
         value = getattr(tuning, field.name)
         if value is not None:
-            generated.extend((_OUTPUT_FLAGS[field.name], str(value)))
+            flag = _OUTPUT_FLAGS[field.name]
+            if observed_flags is not None:
+                flag = _resolve_tuning_flag(field.name, observed_flags, flags_complete)
+                if (
+                    field.name == "flash_attention"
+                    and flash_attention_values is not True
+                ):
+                    support = (
+                        "The runtime does not support the on/off/auto form of --flash-attn."
+                        if flash_attention_values is False
+                        else "Support is unknown for the on/off/auto form of --flash-attn."
+                    )
+                    raise LlamaCppTuningCapabilityError(
+                        support
+                        + " Clear Flash attention for this launch or use its native syntax in Additional Arguments."
+                    )
+            generated.extend((flag, str(value)))
     return (*generated, *raw_args)
 
 
-def _profile_id(value: object) -> str:
+def validate_llamacpp_profile_id(value: object) -> str:
+    """Return the canonical UUID already used by tuning profile records."""
     if type(value) is not str:
         raise LlamaCppProfileValidationError("profile_id must be a canonical UUID")
     try:
@@ -212,7 +255,9 @@ class LlamaCppLaunchProfileV1:
     tuning: LlamaCppTuning
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "profile_id", _profile_id(self.profile_id))
+        object.__setattr__(
+            self, "profile_id", validate_llamacpp_profile_id(self.profile_id)
+        )
         object.__setattr__(self, "name", _name(self.name))
         if type(self.tuning) is not LlamaCppTuning:
             raise LlamaCppProfileValidationError(
@@ -443,12 +488,8 @@ class LlamaCppProfileRepository:
         # this check: resolve() there also normalizes spelling, and the
         # shared private-path primitives already report Windows ACLs as
         # unverified rather than fail.)
-        if os.name == "posix" and (
-            self.path.parent.resolve() != self.path.parent
-        ):
-            raise LlamaCppProfileCorrupt(
-                "llama.cpp profile storage is unavailable"
-            )
+        if os.name == "posix" and (self.path.parent.resolve() != self.path.parent):
+            raise LlamaCppProfileCorrupt("llama.cpp profile storage is unavailable")
         lock_path = self.path.with_name(f"{self.path.name}.lock")
         try:
             try:
@@ -530,7 +571,7 @@ class LlamaCppProfileRepository:
     ) -> LlamaCppProfileDocumentV1:
         """Delete one existing profile when the stored revision still matches."""
 
-        target = _profile_id(profile_id)
+        target = validate_llamacpp_profile_id(profile_id)
         expected = self._expected_revision(expected_revision)
         with _LOCK, self._transaction() as (uid, stream):
             current = self._load(uid)

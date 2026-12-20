@@ -7,6 +7,7 @@ by acquisition, NOT this module.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 from dataclasses import dataclass
@@ -121,6 +122,8 @@ async def stream_fetch(
     on_chunk: Callable[[int], None] | None = None,
     checkpoint_every: int | None = None,
     on_checkpoint: Callable[[int, FetchValidators], None] | None = None,
+    hop_policy: Callable[[httpx.URL, int, str | None], None] | None = None,
+    require_exact_size: bool = False,
 ) -> FetchResult:
     """Stream a URL to disk with egress guards, byte bounds, and resume.
 
@@ -145,6 +148,12 @@ async def stream_fetch(
         on_checkpoint: Called with ``(durable_bytes, validators)`` after
             each fsync; ``durable_bytes`` counts from the start of the file
             (``resume_from`` included).
+        hop_policy: Optional restriction called before the DNS check for each
+            hop, with the resolved URL, hop number (zero for the initial
+            request), and raw Location header. With a policy, the egress check
+            uses the client's connect timeout.
+        require_exact_size: Require a fresh identity-encoded HTTP 200 body of
+            exactly ``max_bytes`` bytes.
 
     Returns:
         FetchResult with bytes written THIS call, captured validators, and
@@ -156,6 +165,8 @@ async def stream_fetch(
         FetchTransportError: Connection/protocol failures.
         EgressBlockedError: Policy rejection (from egress helpers).
     """
+    if resume_from and require_exact_size:
+        raise FetchRestartRequired("exact-size fetches require a fresh response")
     if resume_from and not (validators and validators.strong):
         raise FetchRestartRequired("resume requires strong validators")
     if resume_from >= max_bytes:
@@ -180,8 +191,17 @@ async def stream_fetch(
             request_headers["If-Range"] = validators.last_modified
 
     written = 0
-    for _hop in range(MAX_REDIRECT_HOPS + 1):
-        await check_url_or_raise_async(str(current), trusted_origins=trusted_origins)
+    location = None
+    for hop in range(MAX_REDIRECT_HOPS + 1):
+        egress_url = current
+        if hop_policy is not None:
+            hop_policy(current, hop, location)
+            egress_url = current.copy_with(query=None)
+        timeout = client.timeout.connect if hop_policy is not None else None
+        async with asyncio.timeout(timeout):
+            await check_url_or_raise_async(
+                str(egress_url), trusted_origins=trusted_origins
+            )
         is_same_origin = _same_origin(origin, current)
         # Cross-origin hops carry only egress's CROSS_ORIGIN_SAFE_HEADERS.
         # Range/If-Range are on that allowlist precisely because THIS module
@@ -218,6 +238,11 @@ async def stream_fetch(
                 location = response.headers.get("location")
                 if not location:
                     raise FetchTransportError("redirect without location")
+                if (
+                    hop_policy is not None
+                    and len(response.headers.get_list("location")) != 1
+                ):
+                    raise FetchTransportError("redirect has ambiguous location")
                 current = current.join(location)
                 if origin.scheme == "https" and current.scheme != "https":
                     raise FetchTransportError("HTTPS redirect downgrade")
@@ -229,6 +254,17 @@ async def stream_fetch(
                 raise FetchTransportError(f"HTTP {response.status_code}")
             if response.status_code >= 400:
                 raise FetchTransportError(f"HTTP {response.status_code}")
+            if require_exact_size and (
+                response.status_code != 200
+                or "content-range" in response.headers
+                or response.headers.get("content-encoding", "identity").strip().lower()
+                != "identity"
+                or response.headers.get("content-length", str(max_bytes))
+                != str(max_bytes)
+            ):
+                raise FetchTransportError(
+                    "expected a complete identity-encoded response"
+                )
             got = FetchValidators(
                 etag=response.headers.get("etag"),
                 last_modified=response.headers.get("last-modified"),
@@ -296,6 +332,8 @@ async def stream_fetch(
                         os.fsync(fh.fileno())
                         checkpointed = written
                         on_checkpoint(resume_from + written, got)
+                if require_exact_size and written != max_bytes:
+                    raise FetchTransportError("response size differs from bound")
                 fh.flush()
                 os.fsync(fh.fileno())
             return FetchResult(written, got, resumed=bool(resume_from))

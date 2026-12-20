@@ -337,7 +337,7 @@ Enter and the POST than dev: the profiles' history, not their code.
 
 ## A start measured without a bytecode cache has second-long interpreter holds an ordinary start does not (TASK-47318, 2026-12-13)
 
-**Incident.** The ADR-385 spike's start profile showed the screen pre-import thread holding the interpreter for 0.86-0.93 s at a stretch, in 4 of 4 runs, and TASK-47318 was filed to shorten it. The spike's worktree had no `__pycache__`, and the agent shells on this machine set `PYTHONDONTWRITEBYTECODE=1`, so every launch compiled every module from source. Compiling `UI/Screens/settings_screen.py` (35,040 lines) is one 994 ms `compile` call, and no yield between imports can split it. Ordinary starts with a bytecode cache, measured in a private profile (15 runs, three conditions), had no hold longer than 58-185 ms after `_ui_ready`. The one start measured without a cache held it 1147.8 ms during the Settings route, and keys typed then waited 1135 and 634 ms.
+**Incident.** The ADR-408 spike's start profile showed the screen pre-import thread holding the interpreter for 0.86-0.93 s at a stretch, in 4 of 4 runs, and TASK-47318 was filed to shorten it. The spike's worktree had no `__pycache__`, and the agent shells on this machine set `PYTHONDONTWRITEBYTECODE=1`, so every launch compiled every module from source. Compiling `UI/Screens/settings_screen.py` (35,040 lines) is one 994 ms `compile` call, and no yield between imports can split it. Ordinary starts with a bytecode cache, measured in a private profile (15 runs, three conditions), had no hold longer than 58-185 ms after `_ui_ready`. The one start measured without a cache held it 1147.8 ms during the Settings route, and keys typed then waited 1135 and 634 ms.
 
 **What to do.** Before timing a start, check the bytecode cache: remove `PYTHONDONTWRITEBYTECODE` from the launched app's environment, launch once to warm up, and say in the report whether the measured run had a cache. A long hold on a thread that is importing is a compile until shown otherwise: compare it with `compile(source, path, "exec")` timed on the module named in the hold's stack.
 
@@ -1676,6 +1676,21 @@ A controlled child-mount barrier reproduced it. Gate selector writes on complete
 mounting and replay retained results from the existing mount-ready callback,
 including when the user has already left that pane; queryability alone is not
 readiness. Exact-reference handoffs need the same boundary.
+
+**TASK-32732, 2026-12-11.** The native llama.cpp gate returned to the Lab
+after Console adopted the rollback endpoint. Start was queryable before the
+registered-runtime picker had mounted, and the harness raised `NoMatches`.
+Earlier, a read during the runtime selection worker also raised while the
+registry was busy. Wait for the controls the next action uses and for the
+registry's available revision before opening the picker or asserting the
+persisted selection. The full two-build gate passed after those waits.
+
+**TASK-32733, 2026-12-11.** llama.cpp b13144 started with `--ctx-size 1024`
+and two slots. The default launch reported 512 tokens per slot, while
+`--kv-unified` reported 1,024 per slot. The startup diagnostic reported
+1,024 total in both cases. Use the per-slot value for conversation capacity and
+the separately observed total for runtime capacity. Multiplying by slot count
+would have reported 2,048 for the shared pool. [Native observations](../../Docs/superpowers/reviews/2026-12-11-llamacpp-runtime-observations.md)
 
 **TASK-34406.7 / PR #3141, 2026-10-16.** Required Console CI crashed a
 workbench Send worker with `NoMatches('#console-trace-save-send')`: the recovery
