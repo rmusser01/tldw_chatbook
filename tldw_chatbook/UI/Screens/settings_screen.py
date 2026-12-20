@@ -5794,13 +5794,13 @@ class SettingsScreen(BaseAppScreen):
             SettingsCategorySummary(
                 SettingsCategoryId.APPEARANCE,
                 "Appearance",
-                "Theme, density, and visual defaults shared with the app shell.",
+                "Density, motion, and layout defaults; the theme is picked in Theme.",
                 "Guided",
             ),
             SettingsCategorySummary(
                 SettingsCategoryId.THEME,
                 "Theme",
-                "Pick, try, or clone a theme with live preview; Clone/New open the editor.",
+                "Pick, try, clone, or edit a theme with live preview; layout is in Appearance.",
                 "Custom",
             ),
             SettingsCategorySummary(
