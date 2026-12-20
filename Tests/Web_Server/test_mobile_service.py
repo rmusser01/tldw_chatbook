@@ -531,14 +531,28 @@ async def test_snapshot_same_pair_retry_and_two_readers_preserve_boundary():
     assert first["next_cursor"] and not broker.acknowledgements
     broker.fail_once = True
     with pytest.raises(TimeoutError):
-        await service.snapshot(cursor="native-next", receipt_cursor="receipt-next")
+        await service.snapshot(cursor=first["next_cursor"], receipt_cursor="receipt-next")
     for _reader in ("phone-a", "phone-b"):
         final = await service.snapshot(
-            cursor="native-next", receipt_cursor="receipt-next"
+            cursor=first["next_cursor"], receipt_cursor="receipt-next"
         )
         assert not final["reset_required"] and final["transport_sequence"] == 1
     assert len(broker.acknowledgements) == 2
     assert len(service._snapshot_boundaries) == 1
+
+    # Native rows stay unchanged while another session publishes an event.
+    buffer.publish("console.changed", {})
+    fresh = await service.snapshot()
+    stale = await service.snapshot(
+        cursor=first["next_cursor"], receipt_cursor="receipt-next"
+    )
+    assert stale["reset_required"] and len(broker.acknowledgements) == 2
+    current = await service.snapshot(
+        cursor=fresh["next_cursor"], receipt_cursor="receipt-next"
+    )
+    assert current["transport_sequence"] == 2 and not current["reset_required"]
+    assert len(broker.acknowledgements) == 3
+
 
 async def test_shutdown_retires_chachanotes_handles_once_without_close_errors(
     tmp_path: Path,

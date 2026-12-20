@@ -148,9 +148,9 @@ class RecordingService:
         if target and cursor is not None and self.continuation_gate is not None:
             await self.continuation_gate.wait()
         if self.unavailable:
-            from tldw_chatbook.Web_Server.mobile_service import MobileOwnerUnavailable
+            from tldw_chatbook.Web_Server.mobile_service import MobileOwnerMissing
 
-            raise MobileOwnerUnavailable("console_unavailable")
+            raise MobileOwnerMissing("console_unavailable")
         if target and self.paired_pages:
             message_pages, receipt_pages = self.paired_pages
             self.paired_calls.append((cursor, receipt_cursor))
@@ -1943,6 +1943,112 @@ def _whole_review_approval(service, sid="chat-a", round_id="current-round"):
     )
 
 
+async def test_each_tool_needs_an_explicit_decision(mobile_browser_case):
+    case = mobile_browser_case
+    service, page = case.service, case.page
+    approval = _whole_review_approval(service)
+    approval["calls"].append(
+        dict(approval["calls"][0], call_id="second", llm_name="notes_search")
+    )
+    service.decisions = [approval]
+    await case.open_chat("chat-a")
+    await page.get_by_label("Decision for character_search").select_option("deny")
+    other = page.get_by_label("Decision for notes_search")
+    assert await other.input_value() == ""
+    submit = page.get_by_role("button", name="Submit decision")
+    await submit.click()
+    await expect(other).to_be_focused()
+    assert not service.tickets and not case.commands
+    await other.select_option("approve_once")
+    await submit.click()
+    await case.release_receipt("accepted")
+    assert len(case.commands) == 1
+    assert case.commands[0]["payload"]["answer"]["decisions"] == {
+        "read": "deny",
+        "second": "approve_once",
+    }
+
+
+async def test_hidden_phone_withdraws_until_reconfirmed(mobile_browser_case):
+    case = mobile_browser_case
+    service, page = case.service, case.page
+    service.decisions = [_whole_review_approval(service)]
+    await case.open_chat("chat-a")
+
+    async def wait_for_claim(expected):
+        async with asyncio.timeout(5):
+            while True:
+                claims = [
+                    args[-1] for name, args in service.calls if name == "answerable"
+                ]
+                if claims and claims[-1] is expected:
+                    return
+                await asyncio.sleep(0.01)
+
+    async def visibility(value):
+        await page.evaluate("""value => {
+            Object.defineProperty(document, 'visibilityState', {configurable: true, value});
+            document.dispatchEvent(new Event('visibilitychange'));
+        }""", value)
+
+    await wait_for_claim(True)
+    await visibility("hidden")
+    await wait_for_claim(False)
+    service.metadata_gate = asyncio.Event()
+    await visibility("visible")
+    submit = page.get_by_role("button", name="Submit decision")
+    await expect(submit).to_be_disabled()
+    service.metadata_gate.set()
+    await wait_for_claim(True)
+    await expect(submit).to_be_enabled()
+
+
+async def test_selected_chat_decision_appears_in_overview(mobile_browser_case):
+    case = mobile_browser_case
+    service, page = case.service, case.page
+    await case.open_chat("chat-a")
+    await page.locator("#approvals-button").click()
+    service.decisions = [_whole_review_approval(service)]
+    await service.events_queue.put(MobileEvent("console.changed", "", {}, 2))
+    await expect(page.locator("#approvals-badge")).to_have_text("1")
+    await expect(page.locator("#approvals-button")).to_have_accessible_name(
+        "Pending decisions (1)"
+    )
+    await page.get_by_role("button", name="Research · 1 pending decisions").click()
+    await expect(page.get_by_label("Decision for character_search")).to_be_enabled()
+
+
+async def test_timeout_cannot_reenable_host_commands(mobile_browser_case):
+    case = mobile_browser_case
+    service, page = case.service, case.page
+    await case.open_chat("chat-a")
+
+    async def timeout(**_):
+        raise TimeoutError
+
+    service.snapshot = timeout
+    await page.locator("#back-button").click()
+    await expect(page.locator("#connection-state")).to_contain_text("State uncertain")
+    await expect(page.locator("#new-chat-button")).to_be_disabled()
+    assert not any(name == "bootstrap" for name, _ in service.calls)
+
+
+async def test_explicit_restart_after_console_exit(mobile_browser_case):
+    case = mobile_browser_case
+    service, page = case.service, case.page
+    await case.open_chat("chat-a")
+    service.unavailable = True
+    await page.locator("#back-button").click()
+    await expect(page.locator("#connection-state")).to_contain_text("State uncertain")
+    assert not any(name == "bootstrap" for name, _ in service.calls)
+    service.receipt_state = "applied"
+    service.release.set()
+    await expect(page.locator("#new-chat-button")).to_be_enabled()
+    await page.locator("#new-chat-button").click()
+    await asyncio.wait_for(service.submitted.wait(), 5)
+    assert [row["action"] for row in case.commands] == ["create"]
+
+
 @pytest.mark.parametrize("prior_kind", ["owner", "round"])
 async def test_historical_unknown_does_not_block_current_stop_or_decision(
     mobile_browser_case,
@@ -2007,6 +2113,7 @@ async def test_historical_unknown_does_not_block_current_stop_or_decision(
     service.release.set()
     await page.locator("#stop-command").click()
     await expect(page.locator("#command-status")).to_contain_text("Stop requested")
+    await page.get_by_label("Decision for character_search").select_option("deny")
     await page.get_by_role("button", name="Submit decision", exact=True).click()
     async with asyncio.timeout(5):
         while len(case.commands) < 2:
@@ -2152,6 +2259,8 @@ async def test_receiptless_unknown_keeps_original_target_across_navigation(
     service.release.set()
     await case.open_chat("chat-a")
     await page.locator("#chat-draft").fill("keep original draft")
+    if action == "decision":
+        await page.get_by_label("Decision for character_search").select_option("deny")
     await (
         page.locator("#stop-command")
         if action == "stop"

@@ -42,6 +42,10 @@ class MobileOwnerUnavailable(RuntimeError):
     """Canonical execution is unavailable; no alternative engine is started."""
 
 
+class MobileOwnerMissing(MobileOwnerUnavailable):
+    """Discovery found no live Console. An explicit New/Open may start one."""
+
+
 @dataclass(frozen=True)
 class MobileEvent:
     type: str
@@ -409,7 +413,7 @@ class MobileChatService:
             host = current
         self._host = host
         if host is None or host._closed:
-            raise MobileOwnerUnavailable("console_unavailable")
+            raise MobileOwnerMissing("console_unavailable")
         child_id = host.service.app_service_id
         identity = self.broker.console_identity(child_id) if start else None
         # Process creation precedes native App mount and control authentication.
@@ -469,12 +473,14 @@ class MobileChatService:
             if cursor or receipt_cursor
             else None
         )
-        boundary = before if prior is None else prior
+        # Only the broker knows which transport boundary a native cursor belongs
+        # to. An expired or mismatched pair must restart without acknowledging.
+        boundary, native_cursor = (before, None) if prior is None else prior
         data = {
             "target": target.model_dump() if target else None,
-            "cursor": cursor,
+            "cursor": native_cursor,
             "limit": limit,
-            "receipt_cursor": receipt_cursor,
+            "receipt_cursor": receipt_cursor if prior is not None else None,
         }
         response = await self.broker.request(
             child_id, "console.snapshot.request", {"request": data}, timeout=5
@@ -494,15 +500,12 @@ class MobileChatService:
         if continuation:
             if len(self._snapshot_boundaries) >= 64:
                 self._snapshot_boundaries.pop(next(iter(self._snapshot_boundaries)))
-            key = (
-                child_id,
-                scope,
-                snapshot.get("next_cursor"),
-                snapshot.get("next_receipt_cursor"),
-            )
-            self._snapshot_boundaries[key] = min(
-                boundary, self._snapshot_boundaries.get(key, boundary)
-            )
+            # Identical native pages can recur after unrelated transport events.
+            # Give each walk its own opaque handle, reusable on lost responses.
+            handle = uuid4().hex
+            key = (child_id, scope, handle, snapshot.get("next_receipt_cursor"))
+            self._snapshot_boundaries[key] = (boundary, snapshot.get("next_cursor"))
+            snapshot["next_cursor"] = handle
         elif not raced:
             await self.broker.request(
                 child_id,

@@ -26,7 +26,7 @@
     selectedTarget: null, drafts: new Map(), outstandingCommands: new Map(), hostSelectionCommand: null, hostActionGeneration: 0, hostIdentity: null, connectionState: "connecting",
     lastConfirmedUpdate: null, chats: [], chat: null, snapshot: null, ws: null, wsAttempt: 0,
     activeTab: "chats", view: "chats", available: false, hostAvailable: false, ownerAvailable: false, refreshing: false, refreshAgain: false,
-    selectionRevision: 0, confirmationRevision: 0, targetConfirmed: false, targetMissing: false, historyLoading: false, renderedDecisions: [], answerabilitySent: null, hostBusy: false, history: null, readWorker: null, workerHistory: [], workerCursor: null, workerConversation: null, workerReading: false, workerResultOffset: null, workerResultRevision: null,
+    selectionRevision: 0, confirmationRevision: 0, targetConfirmed: false, targetMissing: false, historyLoading: false, renderedDecisions: [], answerabilitySent: null, hostBusy: false, hostInactive: false, history: null, readWorker: null, workerHistory: [], workerCursor: null, workerConversation: null, workerReading: false, workerResultOffset: null, workerResultRevision: null,
     savedPage: 0, savedHasMore: false, savedLoading: false,
     returnButton: null,
     librarySection: "notes",
@@ -190,7 +190,7 @@
     renderChat();
   }
   function confirmTarget(data, page, selection, confirmation, socket) {
-    if (selection !== state.selectionRevision || confirmation !== state.confirmationRevision || socket !== state.ws || socket?.readyState !== WebSocket.OPEN || page.execution_admitted !== true || !state.selectedTarget) return;
+    if (document.visibilityState !== "visible" || selection !== state.selectionRevision || confirmation !== state.confirmationRevision || socket !== state.ws || socket?.readyState !== WebSocket.OPEN || page.execution_admitted !== true || !state.selectedTarget) return;
     const selected = state.selectedTarget;
     if (data.server_epoch !== selected.server_epoch || data.console_id !== selected.console_id) return;
     const row = data.chats.find(row => row.live && draftKey(targetOf(row)) === draftKey({...selected, handle_id: null}));
@@ -217,6 +217,7 @@
       const hostActionGeneration = state.hostActionGeneration;
       const list = await snapshot(null);
       if (selection !== state.selectionRevision) return;
+      state.hostInactive = false;
       state.hostIdentity = Object.freeze({server_epoch: list.server_epoch, console_id: list.console_id});
       state.ownerAvailable = true; state.hostAvailable = list.execution_admitted === true; state.available = true;
       state.chats = list.chats;
@@ -241,10 +242,11 @@
         if (state.targetConfirmed) { state.historyLoading = true; setConnection("connected"); }
         state.refreshAgain = false; setTimeout(refresh, 1000); return;
       }
+      state.hostInactive = error === "console_inactive";
       state.ownerAvailable = false; state.hostAvailable = false; state.available = false;
       setConnection("uncertain");
       if (!state.savedPage) await loadSavedChats();
-      if (error !== "console_unavailable") showError(error);
+      if (!state.hostInactive && error !== "console_unavailable") showError(error);
     } finally {
       state.refreshing = false;
       renderChats(); renderDecisions(); updateControls();
@@ -351,13 +353,20 @@
     state.chat = row; chooseTarget(targetOf(row, true));
     return true;
   }
+  function hostCommandBlocked() {
+    // Only an explicit New/Open can start a missing owner. Keep ordinary
+    // disconnects and unresolved commands paused until they reconcile.
+    return blockedFor(state.hostIdentity) || state.hostBusy || !navigator.onLine ||
+      (state.lastConfirmedUpdate && !state.hostInactive && state.connectionState !== "connected");
+  }
   async function hostCommand(action, payload) {
-    if (blockedFor(state.hostIdentity) || state.hostBusy || !navigator.onLine || (state.lastConfirmedUpdate && state.connectionState !== "connected")) return;
+    if (hostCommandBlocked()) return;
     const revision = state.selectionRevision;
     state.hostSelectionCommand = null;
     state.hostBusy = true; updateControls();
     try {
       const {host} = await api("POST", API_BASE + "/console/host", {protocol_version: 1});
+      state.hostInactive = false;
       state.hostIdentity = Object.freeze({...host});
       if (blockedFor(host)) throw "unresolved_host_command";
       await submit(action, host, payload, null, {revision, action, server_epoch: host.server_epoch, console_id: host.console_id});
@@ -519,12 +528,13 @@
     setDisabled(els.steer, !ready || blocked || !target?.run_id || !draft.text.trim() || pending);
     setDisabled(els.redirect, els.steer.disabled);
     setDisabled(els.stop, !ready || !(target?.run_id || target?.turn_id));
-    setDisabled($("new-chat-button"), blockedFor(state.hostIdentity) || state.hostBusy || !navigator.onLine || (state.lastConfirmedUpdate && state.connectionState !== "connected"));
+    setDisabled($("new-chat-button"), hostCommandBlocked());
     setDisabled(els.draft, !target);
     $("composer").classList.toggle("readonly", Boolean(state.readWorker || state.history));
     els.targetLabel.textContent = state.readWorker ? (state.chat?.title || "Chat") + " · Worker " + state.readWorker.id + " · History (read only)" : state.history ? "Saved history · " + (state.chat?.title || "Chat") : target ?
       (state.chat?.title || "Chat") + " · " + (worker ? "Worker " + target.handle_id + " · run " + target.run_id : "Main agent") : "Choose a chat";
-    els.targetState.textContent = state.readWorker ? "Recorded status: " + state.readWorker.status + ". Historical records do not grant live controls." : state.history ? "Read-only history. Open this saved chat to control its native agent." :
+    const savedHistory = state.history && !state.readWorker;
+    if (!savedHistory) els.targetState.textContent = state.readWorker ? "Recorded status: " + state.readWorker.status + ". Historical records do not grant live controls." :
       state.targetMissing && target ? "Original target unavailable · draft retained here. Choose a current chat explicitly." : !state.targetConfirmed && target ? "Target not confirmed · controls paused." : state.chat ? statusLabel(state.chat) : "";
     if (liveWorker) {
       $("worker-detail").hidden = false; $("worker-detail").classList.add("live-activity");
@@ -532,10 +542,14 @@
       $("worker-result").textContent = liveWorker.activity || "No result published yet.";
       $("worker-result-more").hidden = true;
     }
-    if (state.history && !state.readWorker) {
-      const open = button("Open saved chat", () => hostCommand("open", {conversation_id: state.history.conversation_id}));
-      open.disabled = blockedFor(state.hostIdentity) || state.hostBusy || !navigator.onLine || (state.lastConfirmedUpdate && state.connectionState !== "connected");
-      els.targetState.append(open);
+    if (savedHistory) {
+      let open = els.targetState.querySelector("button");
+      if (!open) {
+        els.targetState.textContent = "Read-only history. Open this saved chat to control its native agent.";
+        open = button("Open saved chat", () => hostCommand("open", {conversation_id: state.history.conversation_id}));
+        els.targetState.append(open);
+      }
+      setDisabled(open, hostCommandBlocked());
     }
     els.commandStatus.textContent = [...state.outstandingCommands].map(([id, row]) => commandReviewLabel(id, row, target)).join(" · ");
     for (const card of els.decisions.children) {
@@ -625,7 +639,7 @@
   }
   function publishAnswerability() {
     if (state.ws?.readyState !== WebSocket.OPEN) return;
-    const ready = !state.readWorker && state.view === "chat" && state.targetConfirmed && state.available && state.connectionState === "connected";
+    const ready = document.visibilityState === "visible" && !state.readWorker && state.view === "chat" && state.targetConfirmed && state.available && state.connectionState === "connected";
     const claims = state.renderedDecisions.map(target => ({target, answerable: ready && !blockedFor(target)}));
     const signature = JSON.stringify(claims);
     // A stale-round reset must not provoke another identical rejected withdrawal.
@@ -635,17 +649,16 @@
   }
   function renderDecisions() {
     const rows = state.snapshot?.decisions || [];
-    const overviewSignature = JSON.stringify([state.chat && targetOf(state.chat), state.chat?.title, rows.map(round => round.kind), state.chats]);
+    const overviewSignature = JSON.stringify(state.chats);
     if (state.decisionOverviewSignature !== overviewSignature) {
       state.decisionOverviewSignature = overviewSignature;
       els.approvalsList.replaceChildren();
       const count = state.chats.reduce((total, row) => total + (row.pending_decision_count || 0), 0);
       els.approvalsBadge.hidden = !count; els.approvalsBadge.textContent = String(count);
-      for (const row of state.chats.filter(row => row.pending_decision_count && row.session_id !== state.chat?.session_id)) {
+      $("approvals-button").setAttribute("aria-label", "Pending decisions (" + count + ")");
+      // Only the list is refreshed outside the chat view, including for the selected chat.
+      for (const row of state.chats.filter(row => row.pending_decision_count)) {
         const overview = node("li"); overview.append(button((row.title || "Chat") + " · " + row.pending_decision_count + " pending decisions", () => openChat(row))); els.approvalsList.append(overview);
-      }
-      for (const round of rows) {
-        const overview = node("li"); overview.append(button((state.chat?.title || "Chat") + " · " + round.kind, () => showView("chat"))); els.approvalsList.append(overview);
       }
       els.approvalsEmpty.hidden = els.approvalsList.children.length > 0;
     }
@@ -675,6 +688,10 @@
           const call = calls[0];
           const label = node("label", call.llm_name || call.tool_name || "Tool");
           const select = node("select"); select.setAttribute("aria-label", "Decision for " + label.textContent);
+          select.required = true;
+          const placeholder = node("option", "Choose a decision");
+          placeholder.value = ""; placeholder.disabled = true; placeholder.selected = true;
+          select.append(placeholder);
           for (const option of call.options || []) { const el = node("option", APPROVAL_LABELS[option] || option); el.value = option; select.append(el); }
           label.append(select); card.append(label);
           if (calls.length > 1) card.append(node("p", "One choice applies to all " + calls.length + " calls."));
@@ -693,6 +710,8 @@
         }
         const decide = button("Submit decision", async () => {
           if (decide.disabled) return;
+          const missing = answers.find(({select}) => select && !select.value);
+          if (missing) { missing.select.focus(); missing.select.reportValidity(); return; }
           const answer = round.kind === "approval" ? {decisions: Object.fromEntries(answers.map(({key, select}) => [key, select.value]))} :
             {answers: answers.map(({question, options, text}) => ({question: question.question, selected: options.filter(input => input.checked).map(input => input.value), other_text: text.value || null, unanswered: false}))};
           decide.disabled = true;
@@ -1068,7 +1087,16 @@
     state.drafts.set(draftKey(state.selectedTarget), {text: els.draft.value, revision: draft.revision + 1}); updateControls();
   });
   window.addEventListener("offline", () => setConnection("disconnected"));
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refresh(); });
+  function pauseDecisions() {
+    state.confirmationRevision++; state.targetConfirmed = false;
+    publishAnswerability(); updateControls();
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") refresh();
+    else pauseDecisions();
+  });
+  window.addEventListener("pagehide", pauseDecisions);
+  window.addEventListener("pageshow", event => { if (event.persisted) refresh(); });
   // visualViewport tracks the keyboard's visible area without scrolling the whole page.
   function fitViewport() { document.body.style.height = (window.visualViewport?.height || window.innerHeight) + "px"; }
   window.visualViewport?.addEventListener("resize", fitViewport);

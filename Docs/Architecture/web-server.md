@@ -151,10 +151,16 @@ separate from native projection revision: a later snapshot adapter must register
 its parent cursor **before** native capture, replay events received during capture,
 and never acknowledge past that capture merely because transport advanced.
 
+Snapshot discovery returns `console_inactive` when no live owner exists. This
+allows an explicit New or Open action to start an owner after an exit. A timeout
+still returns `console_unavailable` and keeps previously connected controls paused.
+
 `MobileChatService.snapshot` registers the parent transport boundary before
 native capture and exposes it separately as `transport_sequence`. Incomplete
-pages retain that boundary; loss or an event received during capture keeps reset
-sticky. A completed coherent snapshot acknowledges only its captured native and
+pages use an opaque parent handle bound to the native cursor, receipt cursor,
+child, target and captured boundary. Readers can retry a page without pinning
+a later walk to an older boundary when native rows are unchanged. Loss or an
+event received during capture keeps reset sticky. A completed coherent snapshot acknowledges only its captured native and
 parent boundaries. Streams expose body-free native change hints or reset, never
 legacy decision bodies. Subscription IDs belong to the server; disconnect removes
 only that client's answerability claims, leaving native work and other clients.

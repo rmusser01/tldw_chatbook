@@ -372,14 +372,14 @@ async def test_native_create_lost_ack_queries_original_without_replay(
 @pytest.mark.loopback_network
 @pytest.mark.asyncio
 async def test_reads_and_reconnect_do_not_start_host(shared_mobile_case):
-    from tldw_chatbook.Web_Server.mobile_service import MobileOwnerUnavailable
+    from tldw_chatbook.Web_Server.mobile_service import MobileOwnerMissing, MobileOwnerUnavailable
 
     case = shared_mobile_case
     page = case.service.sessions_page()
     assert [row["id"] for row in page["items"]] == [case.conversation_id]
     saved = await case.service.session_messages(case.conversation_id)
     assert saved["messages"][0]["text"] == "Canonical saved body"
-    with pytest.raises(MobileOwnerUnavailable):
+    with pytest.raises(MobileOwnerMissing):
         await case.service.snapshot()
     events = case.service.events()
     with pytest.raises(MobileOwnerUnavailable):

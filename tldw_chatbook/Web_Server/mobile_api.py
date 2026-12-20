@@ -348,6 +348,8 @@ async def handle_console_snapshot(server, request):
 
     from aiohttp import web
 
+    from .mobile_service import MobileOwnerMissing
+
     try:
         data = dict(request.query)
         if data.pop("protocol_version", None) != "1":
@@ -370,6 +372,8 @@ async def handle_console_snapshot(server, request):
             target=body.target,
         )
         return web.json_response(result, headers=_NO_STORE)
+    except MobileOwnerMissing:
+        return _error(503, "console_inactive")
     except (ValueError, TypeError):
         return _error(400, "invalid_snapshot")
     except Exception as error:  # noqa: BLE001 - bounded public failure or independent stream cleanup.
