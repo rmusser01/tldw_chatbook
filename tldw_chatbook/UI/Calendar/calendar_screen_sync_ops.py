@@ -305,17 +305,28 @@ def on_auto_sync_on_open_toggled(
     saved = set_auto_sync_caldav_on_open(enabled)
     if saved:
         screen._auto_sync_on_open = enabled
-    else:
-        screen.notify(
-            "Failed to save auto-sync preference.",
-            severity="warning",
-            markup=False,
-        )
+        return
+    screen.notify(
+        "Failed to save auto-sync preference.",
+        severity="warning",
+        markup=False,
+    )
+    from textual.css.query import NoMatches, QueryError
+
+    from tldw_chatbook.UI.Calendar.calendar_sync_view import CalendarSyncView
+
+    try:
+        sync_view = screen.query_one("#calendar-sync-view", CalendarSyncView)
+    except (NoMatches, QueryError):
+        return
+    sync_view.set_auto_sync_on_open(screen._auto_sync_on_open)
 
 
 def maybe_trigger_auto_sync_on_open(screen: CalendarScreen) -> None:
     """Dispatch one non-blocking overdue auto-sync worker when opted in (no timers)."""
     if not screen.is_mounted or screen._effective_source_mode() != "local":
+        return
+    if getattr(screen, "_auto_sync_in_flight", False):
         return
     from tldw_chatbook.Calendar_Interop.calendar_config import (
         get_auto_sync_caldav_on_open,
@@ -325,21 +336,31 @@ def maybe_trigger_auto_sync_on_open(screen: CalendarScreen) -> None:
     screen._auto_sync_on_open = enabled
     if not enabled:
         return
-    screen._run_auto_sync_due_bindings()
+    screen._auto_sync_in_flight = True
+    try:
+        screen._run_auto_sync_due_bindings()
+    except Exception:
+        screen._auto_sync_in_flight = False
+        raise
 
 
 async def run_auto_sync_due_bindings(screen: CalendarScreen) -> None:
     """Execute due local CalDAV binding syncs in a worker thread once."""
+    from tldw_chatbook.Calendar_Interop.errors import CalendarError
+
     if not screen.is_mounted or screen._effective_source_mode() != "local":
+        screen._auto_sync_in_flight = False
         return
     scope = screen._get_scope_service()
     local_service = getattr(scope, "local_service", None) if scope is not None else None
     sync_fn = getattr(local_service, "sync_due_external_bindings", None)
     if not callable(sync_fn):
+        screen._auto_sync_in_flight = False
         return
+    screen._auto_sync_in_flight = True
     try:
         outcomes = await asyncio.to_thread(sync_fn, reason="auto_sync_on_open")
-    except Exception as exc:  # noqa: BLE001 - background auto-sync must never crash screen
+    except CalendarError as exc:
         logger.warning(
             "Auto-sync of overdue CalDAV bindings failed ({})", type(exc).__name__
         )
@@ -350,6 +371,19 @@ async def run_auto_sync_due_bindings(screen: CalendarScreen) -> None:
                 markup=False,
             )
         return
+    except Exception as exc:  # noqa: BLE001 - background auto-sync must never crash screen
+        logger.warning(
+            "Auto-sync of overdue CalDAV bindings failed ({})", type(exc).__name__
+        )
+        if screen.is_mounted:
+            screen.notify(
+                f"Auto-sync failed ({type(exc).__name__}).",
+                severity="warning",
+                markup=False,
+            )
+        return
+    finally:
+        screen._auto_sync_in_flight = False
     if not screen.is_mounted or screen._effective_source_mode() != "local":
         return
     if outcomes:

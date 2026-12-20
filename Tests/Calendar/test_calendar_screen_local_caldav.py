@@ -887,3 +887,168 @@ async def test_auto_sync_on_open_runs_once_when_enabled_and_zero_timers(
                 raise AssertionError(
                     f"Forbidden timer call '{node.func.attr}' in {py_file.name}:{node.lineno}"
                 )
+
+
+@pytest.mark.asyncio
+async def test_auto_sync_toggle_reverts_checkbox_when_persist_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    saved_calls: list[bool] = []
+    persisted = False
+    monkeypatch.setattr(
+        calendar_config,
+        "get_auto_sync_caldav_on_open",
+        lambda default=False: persisted,
+    )
+    monkeypatch.setattr(
+        calendar_config,
+        "set_auto_sync_caldav_on_open",
+        lambda enabled: saved_calls.append(bool(enabled)) or False,
+    )
+    local = LocalCalendarService(db_path=tmp_path / "autosync_revert.db")
+    try:
+        scope = CalendarScopeService(
+            local_service=local,
+            server_service=None,
+            active_source_provider=lambda: "local",
+        )
+        app = _CalendarTestApp(scope)
+        async with app.run_test(size=(140, 42)) as pilot:
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, CalendarScreen)
+            await pilot.press("3")
+            await _wait_for_condition(
+                pilot,
+                lambda: len(screen.query("#calendar-sync-auto-open-checkbox")) == 1,
+                "auto-sync checkbox rendered",
+            )
+            sync_view = screen.query_one("#calendar-sync-view", CalendarSyncView)
+            checkbox = sync_view.query_one("#calendar-sync-auto-open-checkbox", Checkbox)
+            assert checkbox.value is False
+
+            # Toggle False -> True with failing persistence reverts cleanly without looping
+            checkbox.value = True
+            await pilot.pause()
+            assert saved_calls == [True]
+            assert checkbox.value is False
+            assert sync_view._auto_sync_on_open is False
+            assert screen._auto_sync_on_open is False
+
+            # Reverse direction: persisted True, toggle True -> False fails -> reverts to True
+            persisted = True
+            screen._auto_sync_on_open = True
+            sync_view.set_auto_sync_on_open(True)
+            await pilot.pause()
+            saved_calls.clear()
+            checkbox.value = False
+            await pilot.pause()
+            assert saved_calls == [False]
+            assert checkbox.value is True
+            assert sync_view._auto_sync_on_open is True
+            assert screen._auto_sync_on_open is True
+    finally:
+        local.close()
+
+
+@pytest.mark.asyncio
+async def test_auto_sync_on_open_overlapping_resume_refresh_error_and_server_noop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import threading
+    from types import SimpleNamespace
+
+    from tldw_chatbook.tldw_api.calendar_schemas import CalendarSyncTriggerResponse
+
+    started = threading.Event()
+    release = threading.Event()
+    calls: list[str] = []
+    mode_ref = {"mode": "local"}
+    should_fail = {"flag": False}
+
+    def _fake_sync(reason: str = "auto_sync_on_open"):
+        calls.append(reason)
+        if should_fail["flag"]:
+            raise RuntimeError("secret-token-leak")
+        if len(calls) == 1:
+            started.set()
+            assert release.wait(timeout=5.0)
+        return [CalendarSyncTriggerResponse(binding_id=1, queued=False, status="succeeded")]
+
+    local = LocalCalendarService(db_path=tmp_path / "autosync_guard.db")
+    try:
+        monkeypatch.setattr(local, "sync_due_external_bindings", _fake_sync)
+        monkeypatch.setattr(
+            calendar_config,
+            "get_auto_sync_caldav_on_open",
+            lambda default=False: True,
+        )
+        fake_server = SimpleNamespace(client=object())
+        scope = CalendarScopeService(
+            local_service=local,
+            server_service=fake_server,  # type: ignore[arg-type]
+            active_source_provider=lambda: mode_ref["mode"],
+        )
+        app = _CalendarTestApp(scope)
+        async with app.run_test(size=(120, 36)) as pilot:
+            screen = app.screen
+            assert isinstance(screen, CalendarScreen)
+            await _wait_for_condition(
+                pilot,
+                started.is_set,
+                "first auto-sync worker started",
+            )
+            refresh_count = 0
+            orig_refresh = screen.refresh_calendar
+
+            def _counting_refresh() -> None:
+                nonlocal refresh_count
+                refresh_count += 1
+                orig_refresh()
+
+            monkeypatch.setattr(screen, "refresh_calendar", _counting_refresh)
+
+            # Overlapping resume calls while worker thread is blocked must be ignored
+            screen.on_screen_resume()
+            screen.on_screen_resume()
+            await pilot.pause(0.05)
+            assert len(calls) == 1
+            assert getattr(screen, "_auto_sync_in_flight", False) is True
+
+            # Release first sync -> triggers exactly one refresh for non-empty outcome
+            refresh_before_release = refresh_count
+            release.set()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert len(calls) == 1
+            assert getattr(screen, "_auto_sync_in_flight", False) is False
+            assert refresh_count - refresh_before_release == 1
+
+            # Unexpected error does not crash screen and redacts raw exception text
+            toasts: list[str] = []
+            orig_notify = screen.notify
+            monkeypatch.setattr(
+                screen,
+                "notify",
+                lambda message, *args, **kwargs: (
+                    toasts.append(str(message)) or orig_notify(message, *args, **kwargs)
+                ),
+            )
+            should_fail["flag"] = True
+            screen.on_screen_resume()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert len(calls) == 2
+            assert getattr(screen, "_auto_sync_in_flight", False) is False
+            assert any("RuntimeError" in t for t in toasts)
+            assert all("secret-token-leak" not in t for t in toasts)
+
+            # Server mode never invokes local sync_due_external_bindings
+            mode_ref["mode"] = "server"
+            screen.on_screen_resume()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert len(calls) == 2
+    finally:
+        release.set()
+        local.close()

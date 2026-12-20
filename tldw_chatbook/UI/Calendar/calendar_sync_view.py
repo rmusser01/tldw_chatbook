@@ -10,6 +10,7 @@ from textual import on
 from textual.app import ComposeResult
 from textual.containers import HorizontalGroup, VerticalGroup, VerticalScroll
 from textual.content import Content
+from textual.css.query import NoMatches, QueryError
 from textual.message import Message
 from textual.widgets import Button, Checkbox, Static
 
@@ -353,6 +354,19 @@ class CalendarSyncView(VerticalScroll):
             self._auto_sync_on_open = bool(auto_sync_on_open)
         if self.is_mounted:
             self.refresh(recompose=True)
+
+    def set_auto_sync_on_open(self, enabled: bool) -> None:
+        """Synchronize the local auto-sync checkbox without emitting a toggle event."""
+        value = bool(enabled)
+        self._auto_sync_on_open = value
+        if not self.is_mounted:
+            return
+        try:
+            checkbox = self.query_one("#calendar-sync-auto-open-checkbox", Checkbox)
+        except (NoMatches, QueryError):
+            return
+        with checkbox.prevent(Checkbox.Changed):
+            checkbox.value = value
 
     @on(Checkbox.Changed, "#calendar-sync-auto-open-checkbox")
     def _on_auto_sync_changed(self, event: Checkbox.Changed) -> None:
