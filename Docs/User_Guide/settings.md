@@ -1464,7 +1464,8 @@ and scrolling** holds **Character expressions**, an **Animations** checkbox,
 and **Reduce motion**, **ASCII glyphs**, and **Smooth scrolling** toggles. **ASCII glyphs**
 swaps the app's own markers (status glyphs, expand chevrons, the staged-attachment 📎) for
 plain-text stand-ins such as `[x]`, `>` and `[+]`; file, branch, task and agent names keep
-their own characters. **Shared Library rail**
+their own characters. Throughout the app an unchecked checkbox is an empty box and a checked
+one shows its mark in the theme's success colour. **Shared Library rail**
 remembers whether the rail and destination Items panes are open. **Automatic
 width** follows the 3:13 Library-to-canvas proportion plus five cells, bounded to 29–39 cells
 when space allows.
