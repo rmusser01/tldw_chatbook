@@ -55,11 +55,6 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleViewHookSlot as ConsoleViewHookSlot,
 )
 from tldw_chatbook.Chat.console_display_state import console_sent_source_count
-from tldw_chatbook.Chat.console_hook_review import (
-    HookReviewResult,
-    await_hook_review_work,
-    is_hook_review_presentation_current,
-)
 from tldw_chatbook.Chat.console_library_policy import (
     ConsoleAssistantLibraryAccess,
     ConsoleAutoRetrieve,
@@ -5133,6 +5128,8 @@ class ConsoleRuntime:
 
 
     async def _execute_hook_review_operation(self, host, operation, expected, keys):
+        from .console_hook_review import await_hook_review_work
+
         snapshot = None
         error = None
         producer = None
@@ -5223,6 +5220,8 @@ class ConsoleRuntime:
         presentation_token: object,
     ) -> HookReviewSnapshot:
         """Issue one checked consent action under the resident operation owner."""
+        from .console_hook_review import await_hook_review_work, is_hook_review_presentation_current
+
         if action not in {"approve", "revoke", "disable", "recover", "reset"}:
             raise ValueError("Unknown hook review action.")
         if (action in {"revoke", "disable"} and len(keys) != 1) or (
@@ -5251,6 +5250,8 @@ class ConsoleRuntime:
         presentation_token: object,
     ) -> bool:
         """Treat Ready as a fresh verification intent; other answers settle exactly."""
+        from .console_hook_review import is_hook_review_presentation_current
+
         if not is_hook_review_presentation_current(
             self.view, self._disposed, review_id, generation, presentation_token, self._attached_generation
         ):
@@ -5269,6 +5270,8 @@ class ConsoleRuntime:
         )
 
     async def _drain_hook_review_operations(self, session_id=None) -> bool:
+        from .console_hook_review import await_hook_review_work
+
         controller = self._chat_controller
         host = getattr(controller, "_interrupt_host", None)
         retirements = getattr(host, "hook_review_retirements", None)
