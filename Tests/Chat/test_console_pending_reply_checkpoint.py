@@ -406,6 +406,64 @@ async def test_a_continue_reply_reopens_as_cannot_be_rebuilt_with_discard(
     assert checkpoints(db) == [] and lock_files(db) == []
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["regenerate", "edit"])
+async def test_a_reply_sent_with_a_native_reasoning_prefill_is_started_and_never_retried(
+    tmp_path, databases, route
+) -> None:
+    """A pinned native reasoning prefill composes with the reply's checkpoint.
+
+    Dev's native prefill gives the stream its own provider-entry step. Red
+    before: that step replaced the checkpoint's, so the provider was called
+    with the checkpoint still ``accepted`` (a crash then read "not sent"), and
+    the checkpoint said a Retry could rebuild a request whose seed it never
+    re-sends. A normal send with a native prefill is not rebuildable either
+    (``send_reconstructability``'s ``prefilled``).
+    """
+    from Tests.Chat.test_reasoning_prefill_lifecycle import supported
+    from tldw_chatbook.Chat.reasoning_prefill import PrefillValue
+
+    console = window(tmp_path, databases)
+    console.gateway.resolve_reasoning_prefill = supported
+    seeds: list[object] = []
+    stream = console.gateway.stream_chat
+
+    async def seeded(resolution, messages, **kwargs):
+        seeds.append(kwargs.get("reasoning_prefill"))
+        async for item in stream(resolution, messages, **kwargs):
+            yield item
+
+    console.gateway.stream_chat = seeded
+    user_id, reply_id = await first_turn(console)
+    pinned = await console.store.save_reasoning_prefill_pin(
+        console.session_id, PrefillValue(text="Pin")
+    )
+    assert pinned.save_status == "saved", pinned
+    action = (
+        (lambda: console.controller.regenerate_message(reply_id))
+        if route == "regenerate"
+        else (lambda: console.controller.edit_and_resend_message(user_id, "edited"))
+    )
+    task, stale = await start_hanging(console, action)
+
+    assert seeds[-1] is not None and seeds[-1].value.text == "Pin"
+    [(assistant, state, _user, _origin, _rev, rebuild)] = checkpoints(console.db)
+    assert (assistant, state) == (stale, "dispatch_started")
+    assert console.gateway.checkpoints_seen[-1] == (stale, "dispatch_started")
+    assert json.loads(rebuild)["prefill_reconstructable"] is False
+    db = crash_copy(console, tmp_path, "crashed", databases)
+    result = await finish(console, task)
+    assert result.accepted, result.visible_copy
+    assert checkpoints(console.db) == [] and lock_files(console.db) == []
+
+    restored = await relaunch(db, conversation_of(console))
+    recovery = restored.store.dispatch_recovery_for_presentation(restored.session_id)
+
+    assert recovery is not None and recovery.kind is KIND.DISPATCH_STARTED
+    assert actions(recovery)[0][:2] == ("Retry anyway", False)
+    assert actions(recovery)[1] == ("Discard", True, "")
+
+
 # -- what stays as it was ------------------------------------------------------
 
 

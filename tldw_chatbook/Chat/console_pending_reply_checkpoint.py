@@ -114,6 +114,8 @@ def pending_reply_checkpoint(
     prefill_reconstructable = (
         prefill is None
         and not prefill_from_one_shot
+        # A native reasoning seed: a normal send's ``prefilled`` rule too.
+        and getattr(turn_context, "reasoning_prefill", None) is None
         and route is not ConsoleRequestRoute.CONTINUE
     )
     rebuilds_exactly = False
@@ -267,14 +269,22 @@ class PendingReply:
         if not isinstance(saved, ConsoleDispatchCheckpoint):
             return entry
         self.checkpoint = saved
-        if entry is not None:
-            return entry
-        return pending_reply_dispatch_entry(
+        # A native reasoning prefill brings its own entry step, which owns the
+        # preparation's transition; the checkpoint's swap still runs first.
+        swap = pending_reply_dispatch_entry(
             self.controller,
             owner_id=self.owner_id,
             assistant_message_id=self.assistant_message_id,
-            preparation_id=self.preparation_id,
+            preparation_id=self.preparation_id if entry is None else None,
         )
+        if entry is None:
+            return swap
+
+        async def enter() -> None:
+            await swap()
+            await entry()
+
+        return enter
 
     def settlement_failed(self) -> Any:
         """As a normal send's settlement failure: the reply keeps its owner."""
