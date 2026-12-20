@@ -6306,9 +6306,10 @@ def test_pending_attachment_is_per_session():
     assert store.pending_attachment(first.id) is None
 
 
-def test_append_message_persists_image_fields():
-    persistence = RecordingPersistence()
-    store = ConsoleChatStore(persistence=persistence)
+def test_append_message_persists_image_fields(real_db_store):
+    # A named image is written through the attachments slot list (#4140), so
+    # check the stored bytes and name through the resume read, not the kwargs.
+    store, db = real_db_store
     session = store.ensure_session()
 
     message = store.append_message(
@@ -6323,8 +6324,14 @@ def test_append_message_persists_image_fields():
 
     assert message.image_data == b"\x89PNG-bytes"
     assert message.attachment_label == "photo.png · 11 B"
-    assert persistence.created[-1]["image_data"] == b"\x89PNG-bytes"
-    assert persistence.created[-1]["image_mime_type"] == "image/png"
+    tree = ChatConversationService(db).get_conversation_tree(
+        session.persisted_conversation_id
+    )
+    [restored] = console_messages_from_conversation_tree(tree, db=db)
+    assert restored.persisted_message_id == message.persisted_message_id
+    assert restored.image_data == b"\x89PNG-bytes"
+    assert restored.image_mime_type == "image/png"
+    assert restored.attachment_label == "photo.png · 11 B"
 
 
 def test_image_only_user_message_persists_immediately():
