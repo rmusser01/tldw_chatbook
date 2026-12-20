@@ -91,9 +91,12 @@ from .mobile_api import (
 from .session_store import WebSessionStore
 
 _TEXTUAL_SERVE_RESIZE_HOOK = "window.onresize=()=>{this.fit()}"
+_TEXTUAL_SERVE_CANVAS_ADDON = (
+    "this.canvasAddon=new m.CanvasAddon,this.terminal.loadAddon(this.canvasAddon),"
+)
 _TEXTUAL_SERVE_CANVAS_RENDERERS = (
     "this.webglAddon=new p.WebglAddon,this.terminal.loadAddon(this.webglAddon),"
-    "this.canvasAddon=new m.CanvasAddon,this.terminal.loadAddon(this.canvasAddon),"
+    + _TEXTUAL_SERVE_CANVAS_ADDON
 )
 _TEXTUAL_SERVE_LOADED_HOOK = 'document.querySelector("body").classList.add("-loaded")'
 _TEXTUAL_SERVE_FIRST_BYTE_HOOK = (
@@ -573,11 +576,10 @@ def patch_textual_serve_viewport_js(source: str) -> str:
     - the first-byte trigger repaints once per connection, not per message;
     - the after-write repaint is a 250ms trailing debounce -- a self-healing
       repaint after traffic pauses, never a per-frame full refresh;
-    - upstream's WebGL/Canvas renderers are left in place (nulling them
-      forced the slow DOM renderer, making every forced refresh a full DOM
-      rebuild); the resize repaint still calls ``clearTextureAtlas`` plus a
-      full ``refresh``, which is the remedy for the GPU-renderer staleness
-      this patch family was built for.
+    - upstream's final Canvas renderer stays active, avoiding full DOM
+      rebuilds. Initializing WebGL immediately before Canvas replaces it
+      blocked a second desktop for 45 seconds during handoff. Skip that
+      transient renderer only for the known pair with no other references.
 
     Args:
         source: The full minified textual-serve browser bundle, as served by
@@ -592,6 +594,11 @@ def patch_textual_serve_viewport_js(source: str) -> str:
     if _CHATBOOK_VIEWPORT_PATCH_MARKER in source:
         return source
     if any(hook not in source for hook in _TEXTUAL_SERVE_REQUIRED_VIEWPORT_HOOKS):
+        return source
+    if (
+        source.count(_TEXTUAL_SERVE_CANVAS_RENDERERS) != 1
+        or source.count("this.webglAddon") != 2
+    ):
         return source
 
     resize_replacement = (
@@ -626,7 +633,10 @@ def patch_textual_serve_viewport_js(source: str) -> str:
         'window.addEventListener("resize",this._chatbookViewportResize);'
         "try{new ResizeObserver(this._chatbookViewportResize).observe(this.element)}catch(e){}"
     )
-    patched = source.replace(_TEXTUAL_SERVE_RESIZE_HOOK, resize_replacement, 1)
+    patched = source.replace(
+        _TEXTUAL_SERVE_CANVAS_RENDERERS, _TEXTUAL_SERVE_CANVAS_ADDON, 1
+    )
+    patched = patched.replace(_TEXTUAL_SERVE_RESIZE_HOOK, resize_replacement, 1)
     patched = patched.replace(
         _TEXTUAL_SERVE_WRITE_CALLBACK_HOOK,
         (

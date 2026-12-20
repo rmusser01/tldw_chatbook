@@ -6375,3 +6375,17 @@ The server imported a 4,370,000-byte document and Chatbook imported an 8 MiB WAV
 ## Check original retention before diagnosing file sync (TASK-1602.31)
 
 The disposable server returned a Media ID for a 22-byte upload, but Chatbook could not find the document. The runtime snapshot had omitted `sqlite_users.sql`. On the first migration-only startup, the server ran the retained-byte upgrade before the users table existed. Quota accounting then failed and ingest removed the file. Check `original_file_stored` and the ingest warnings at the source, then compare downloaded bytes. Keep the packaged schema in the paired fixture and cover the migration-only path in the server pool tests.
+
+## Time the renderer separately from sign-in on desktop handoff (PR #3345)
+
+The second desktop sometimes timed out waiting for `#terminal-region`. Its
+login POST succeeded and the redirected shell returned 200 in milliseconds.
+Timing Canvas context creation on the successor page showed an 18-second
+WebGL2 request inside a 44.7-second browser task. The terminal then replaced
+that renderer with Canvas. Loading the same Canvas addon directly brought
+the load handler down to 11 ms in the local repeat. The real handoff check
+passed with its original five-second visibility assertion.
+
+When diagnosing this path, check the response status, browser main-thread
+timing and actual terminal glyphs separately. A visible shell alone does
+not establish that the new attachment can accept input.
