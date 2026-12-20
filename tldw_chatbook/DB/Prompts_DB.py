@@ -348,37 +348,7 @@ class PromptsDatabase:
             fts_attribution=self._library_prompt_fts_fields,
             log_label="library prompts search",
         )
-        # TASK-34903: shared keyword write path. The spec's callables close
-        # over ``self`` because normalization/canonicalization are instance
-        # methods here; conflict construction preserves the original
-        # 3-arg (message, table, identifier) shape.
-        self._keywords = KeywordStore(
-            self,
-            KeywordStoreSpec(
-                keywords_table="PromptKeywordsTable",
-                fts_table="prompt_keywords_fts",
-                link_table="PromptKeywordLinks",
-                entity_table="Prompts",
-                entity_fk="prompt_id",
-                entity_label="Prompt",
-                sync_entity="PromptKeywordsTable",
-                link_sync_entity="PromptKeywordLinks",
-                entity_uuid_key="prompt_uuid",
-                normalize_keyword=self._normalize_keyword,
-                canonicalize_keywords=self._canonicalize_prompt_keywords,
-                make_input_error=lambda message: InputError(message),
-                make_database_error=lambda message: DatabaseError(message),
-                make_conflict=lambda site, kw_id: ConflictError(
-                    "Failed to undelete keyword due to version mismatch or it was not found."
-                    if site == "undelete"
-                    else "Failed to soft-delete keyword due to a version mismatch.",
-                    "PromptKeywordsTable",
-                    kw_id,
-                ),
-                unlink_all_links=True,
-            ),
-        )
-
+        self._keywords = self._make_keyword_store(exact=False)
         logging.info(
             f"Initializing PromptsDatabase object for path: {self.db_path_str} [Client ID: {self.client_id}]"
         )
@@ -1200,6 +1170,36 @@ class PromptsDatabase:
 
     def _generate_uuid(self) -> str:
         return str(uuid.uuid4())
+
+    def _make_keyword_store(self, *, exact: bool) -> "KeywordStore":
+        """Preserve stored spellings for sync and restore, normalize new input."""
+        canonicalize = list if exact else self._canonicalize_prompt_keywords
+        return KeywordStore(
+            self,
+            KeywordStoreSpec(
+                keywords_table="PromptKeywordsTable",
+                fts_table="prompt_keywords_fts",
+                link_table="PromptKeywordLinks",
+                entity_table="Prompts",
+                entity_fk="prompt_id",
+                entity_label="Prompt",
+                sync_entity="PromptKeywordsTable",
+                link_sync_entity="PromptKeywordLinks",
+                entity_uuid_key="prompt_uuid",
+                normalize_keyword=str if exact else self._normalize_keyword,
+                canonicalize_keywords=canonicalize,
+                make_input_error=lambda message: InputError(message),
+                make_database_error=lambda message: DatabaseError(message),
+                make_conflict=lambda site, kw_id: ConflictError(
+                    "Failed to undelete keyword due to version mismatch or it was not found."
+                    if site == "undelete"
+                    else "Failed to soft-delete keyword due to a version mismatch.",
+                    "PromptKeywordsTable",
+                    kw_id,
+                ),
+                unlink_all_links=True,
+            ),
+        )
 
     def _normalize_keyword(self, keyword: str) -> str:
         return re.sub(r"\s+", " ", keyword.strip().lower())
