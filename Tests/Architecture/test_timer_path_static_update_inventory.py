@@ -549,6 +549,86 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
         "empty) copy every sync; a CHANGED default-save sentence keeps "
         "the default layout pass because the row is height:auto."
     ),
+    # -- UI/LLM_Management: Lab state and catalog polling
+    (
+        "tldw_chatbook/UI/LLM_Management/llamacpp_association_controls.py",
+        "LlamaCppAssociationControls._render_setups",
+        "self._status",
+    ): (
+        "NOT-PER-TICK: Matching setup presentation keys return before the summary "
+        "is built."
+    ),
+    (
+        "tldw_chatbook/UI/LLM_Management/llamacpp_fit_controls.py",
+        "LlamaCppFitControls._update",
+        "widget",
+    ): "NOT-PER-TICK: The helper compares the rendered text before every write.",
+    (
+        "tldw_chatbook/UI/LLM_Management/llamacpp_model_details.py",
+        "LlamaCppModelDetails._render_details",
+        "self._status",
+    ): "NOT-PER-TICK: Header checks skip an unchanged details message.",
+    (
+        "tldw_chatbook/UI/LLM_Management/llamacpp_projector_controls.py",
+        "LlamaCppProjectorControls._render_controls",
+        "self._status",
+    ): "NOT-PER-TICK: The availability check compares the current status text first.",
+    (
+        "tldw_chatbook/UI/LLM_Management/llamacpp_runtime_controls.py",
+        "LlamaCppRuntimeControls._render_history",
+        "status",
+    ): (
+        "NOT-PER-TICK: The rollback message is compared with the displayed history "
+        "first."
+    ),
+    (
+        "tldw_chatbook/UI/LLM_Management/llamacpp_runtime_controls.py",
+        "LlamaCppRuntimeControls._render_choices",
+        "status",
+    ): (
+        "NOT-PER-TICK: The runtime summary is written only if the rendered text "
+        "differs."
+    ),
+    (
+        "tldw_chatbook/UI/LLM_Management/llamacpp_runtime_controls.py",
+        "LlamaCppRuntimeControls._render_capabilities",
+        "self.query_one('#llamacpp-device-status', Static)",
+    ): (
+        "NOT-PER-TICK: Device refresh requires a catalog or live claim change, or "
+        "loss of registry access."
+    ),
+    (
+        "tldw_chatbook/UI/LLM_Management/llamacpp_runtime_controls.py",
+        "LlamaCppRuntimeControls._render_help",
+        "status",
+    ): (
+        "NOT-PER-TICK: An unchanged catalog and live claim skip the help rebuild. "
+        "Registry failure clears readiness."
+    ),
+    (
+        "tldw_chatbook/UI/LLM_Management/llamacpp_runtime_controls.py",
+        "LlamaCppRuntimeControls._render_help",
+        "results",
+    ): (
+        "NOT-PER-TICK: The catalog and live claim guards also cover the results. "
+        "Registry failure stops polling."
+    ),
+    (
+        "tldw_chatbook/UI/LLM_Management/llamacpp_setup_view.py",
+        "LlamaCppSetupView._render_observations",
+        "status",
+    ): (
+        "NOT-PER-TICK: The observed context text must differ from the current "
+        "renderable."
+    ),
+    (
+        "tldw_chatbook/UI/LLM_Management/llamacpp_setup_view.py",
+        "LlamaCppSetupView._render_qualification",
+        "status",
+    ): (
+        "NOT-PER-TICK: The qualification message must differ from the current "
+        "renderable."
+    ),
     # -- UI/LLM_Management/llamacpp_setup_view.py
     (
         "tldw_chatbook/UI/LLM_Management/llamacpp_setup_view.py",
@@ -1314,9 +1394,33 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
         "observed` -- an unchanged poll writes nothing."
     ),
     # -- Widgets/llamacpp_snapshot_manager.py
+    # _paint_elapsed calls _paint only when a disabled reason appears
+    # while Save or Restore is still enabled. _paint disables both controls,
+    # so subsequent ticks go straight to the elapsed status writer.
     (
         "tldw_chatbook/Widgets/llamacpp_snapshot_manager.py",
-        "LlamaCppSnapshotManager._paint_elapsed",
+        "LlamaCppSnapshotManager._paint",
+        "self.query_one('#snapshot-details', Static)",
+    ): "NOT-PER-TICK: The elapsed timer refreshes details only when disabling actions.",
+    (
+        "tldw_chatbook/Widgets/llamacpp_snapshot_manager.py",
+        "LlamaCppSnapshotManager._paint",
+        "self.query_one('#snapshot-disabled-reason', Static)",
+    ): (
+        "NOT-PER-TICK: The elapsed timer refreshes disabled reason only when "
+        "disabling actions."
+    ),
+    (
+        "tldw_chatbook/Widgets/llamacpp_snapshot_manager.py",
+        "LlamaCppSnapshotManager._paint",
+        "self.query_one('#snapshot-retention', Static)",
+    ): (
+        "NOT-PER-TICK: The elapsed timer refreshes retention only when disabling "
+        "actions."
+    ),
+    (
+        "tldw_chatbook/Widgets/llamacpp_snapshot_manager.py",
+        "LlamaCppSnapshotManager._paint_operation_status",
         "self.query_one('#snapshot-operation-status', Static)",
     ): (
         "NOT-PER-TICK: equality-gated on `_last_operation_status` "
@@ -1611,8 +1715,26 @@ EXPECTED_CLOCK_ROOTS: frozenset[tuple[str, str, str | None, str]] = frozenset(
             "ConsoleLeftRail",
             "_sync_progress_count",
         ),
+        (
+            "set_interval",
+            "tldw_chatbook/UI/LLM_Management/llamacpp_model_details.py",
+            "LlamaCppModelDetails",
+            "_check_current",
+        ),
+        (
+            "set_interval",
+            "tldw_chatbook/UI/LLM_Management/llamacpp_projector_controls.py",
+            "LlamaCppProjectorControls",
+            "_check_current",
+        ),
+        (
+            "set_interval",
+            "tldw_chatbook/UI/LLM_Management/llamacpp_runtime_controls.py",
+            "LlamaCppRuntimeControls",
+            "_refresh_selected_runtime",
+        ),
         # 2 Hz server-state refresh; gated on the _last_refresh_gate equality
-        # tuple (task-34916) -- its four writes carry NOT-PER-TICK rows.
+        # tuple (task-34916) -- its writes carry NOT-PER-TICK rows.
         (
             "set_interval",
             "tldw_chatbook/UI/LLM_Management/llamacpp_setup_view.py",
