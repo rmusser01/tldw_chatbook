@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import importlib
-import inspect
 from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -116,12 +116,28 @@ def test_installed_external_and_remote_rail_destinations_remain() -> None:
     assert "remote" in keys
 
 
-def test_configured_legacy_download_root_still_reaches_installed_view() -> None:
-    """Preserve the configured legacy root as an Installed read-only scan path."""
-    source = inspect.getsource(LLMManagementWindow._mount_deferred_views)
-    assert '"model_download_dir"' in source
-    assert "legacy_dir = Path(str(configured)).expanduser()" in source
-    assert "legacy_dir=legacy_dir" in source
+@pytest.mark.asyncio
+async def test_configured_legacy_download_root_still_reaches_installed_view(
+    monkeypatch,
+) -> None:
+    """Mount the real Installed view with a non-default, home-relative scan path."""
+    from tldw_chatbook.UI.Screens.model_installed_view import InstalledView
+
+    app = Mock(
+        app_config={"llm_management": {"model_download_dir": "~/legacy-gguf"}},
+        _llamacpp_projector_draft=None,
+    )
+    window = LLMManagementWindow(app)
+    pane = AsyncMock()
+    monkeypatch.setattr(window, "query_one", Mock(return_value=pane))
+    monkeypatch.setattr(window, "call_after_refresh", Mock())
+
+    await window._mount_deferred_views("installed")
+
+    pane.mount.assert_awaited_once()
+    (view,) = pane.mount.await_args.args
+    assert isinstance(view, InstalledView)
+    assert view._legacy_dir == Path.home() / "legacy-gguf"
 
 
 def test_transformers_local_directory_controls_remain() -> None:
