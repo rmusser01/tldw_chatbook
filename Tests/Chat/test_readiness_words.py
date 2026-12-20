@@ -45,6 +45,7 @@ from tldw_chatbook.Chat.provider_test_evidence import (
 WORD = re.compile(
     r"Ready · not tested"
     r"|Ready · (reachable|verified) \d\d:\d\d"
+    r"|Ready · reachable \d\d:\d\d · model not listed"  # TASK-47879
     r"|Key verified \d\d:\d\d"
     r"|Not ready · [a-z][a-zA-Z :0-9]*"
 )
@@ -155,6 +156,40 @@ def test_a_local_endpoint_that_listed_models_reads_reachable_at_the_observed_tim
     assert readiness_words(readiness) == "Ready · reachable 09:07"
 
 
+@pytest.mark.parametrize(
+    ("listed", "word"),
+    [
+        (("model-a", "model-b"), "Ready · reachable 09:07"),
+        (("other-model",), "Ready · reachable 09:07 · model not listed"),
+        # A listing that names nothing, or one cut at its cap, proves nothing.
+        ((), "Ready · reachable 09:07"),
+        (tuple(f"m-{index}" for index in range(100)), "Ready · reachable 09:07"),
+    ],
+    ids=["listed", "unlisted", "names-nothing", "capped"],
+)
+def test_a_local_server_listing_other_models_says_so_without_blocking(listed, word):
+    """TASK-47879: a server whose listing named other models read 'Ready ·
+    reachable', as if the chat's model were there. The word now says the
+    model is not listed, and never blocks: llama.cpp answers whatever name
+    it is sent, so its chat still sends."""
+    readiness = _console(
+        "llama_cpp",
+        LLAMA_CONFIG,
+        ProviderTestEvidence(LLAMA, "reachable", listed, observed_at=SEEN),
+    )
+
+    assert readiness_words(readiness) == word
+    assert WORD.fullmatch(word)
+    assert readiness.operability == "ready_to_send"
+    assert readiness.native_send_supported
+    # Switch model words each row for its own model.
+    assert model_readiness_words(readiness, "model-a") == word
+    if listed:
+        assert model_readiness_words(readiness, listed[0]) == (
+            "Ready · reachable 09:07"
+        )
+
+
 def test_a_cloud_key_accepted_by_its_listing_reads_verified():
     """AC#2/#6: an authenticated listing verifies the key, not generation."""
     readiness = _console(
@@ -210,7 +245,9 @@ def test_a_key_check_verifies_only_the_models_its_listing_returned():
     listed = _openai_readiness("gpt-4o", owner)
     unlisted = _openai_readiness("gpt-5.6-terra", owner)
 
-    assert (listed.model, unlisted.model) == ("confirmed", "unconfirmed")
+    # TASK-47879 (rewritten on purpose): a whole listing that names other
+    # models now reads "unlisted"; a cloud key check's word is unchanged.
+    assert (listed.model, unlisted.model) == ("confirmed", "unlisted")
     # TASK-34100.2 AC#2 (rewritten on purpose): a listing proves the key, not
     # a reply, so the listed model reads 'Key verified', never 'Ready ·
     # verified'.
@@ -220,6 +257,7 @@ def test_a_key_check_verifies_only_the_models_its_listing_returned():
     for facet, word in (
         ("confirmed", "Key verified"),
         ("unconfirmed", "Ready · reachable"),
+        ("unlisted", "Ready · reachable"),
     ):
         assert verdict_readiness_words(
             _snapshot(endpoint="reachable", model=facet),
