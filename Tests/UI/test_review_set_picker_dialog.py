@@ -314,7 +314,7 @@ async def test_many_saved_sets_never_push_the_actions_out_of_the_picker(size) ->
     that is left, so the actions row paints inside the dialog at both sizes
     and the list scrolls instead.
 
-    RED on 552c8f14c2 at 80x24: the actions row lies below the dialog's
+    RED on 0468299d2a at 80x24: the actions row lies below the dialog's
     content; 120x36 had room already (a guard).
     """
     rows = [(f"s{n}", f"Set {n}", "1 of 1 · 0 reviewed", False) for n in range(40)]

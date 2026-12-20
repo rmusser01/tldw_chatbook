@@ -500,7 +500,7 @@ async def test_a_second_home_visit_resumes_the_read_later_set_where_you_left_it(
     the active, unfinished Read later set at the item reached -- not stack a
     second "Read later" set in Sets and restart at item 1.
 
-    RED on c9052a643c: the second visit builds a new set, pauses the first
+    RED on ecfec0774d: the second visit builds a new set, pauses the first
     ("Paused 'Read later' …") and reopens item 1.
     """
     host, app, screen, db, ids, notices = _real_library(tmp_path, saved=(1, 3))
@@ -549,8 +549,8 @@ async def test_sets_read_later_resumes_the_active_read_later_set(tmp_path, monke
     Fix round 2, ruling 4: the Sets door lands focus in the Reader through
     the same landing as Home's link. Every Library focus write is recorded.
 
-    RED on c9052a643c: the second press builds a second "Read later" set and
-    reopens item 1. RED on 832e230d7f: focus stays on Sets after the press.
+    RED on ecfec0774d: the second press builds a second "Read later" set and
+    reopens item 1. RED on 5570e27059: focus stays on Sets after the press.
     """
     from tldw_chatbook.Widgets.Library.library_adaptive_reader_shell import (
         LibraryAdaptiveReaderShell,
@@ -665,7 +665,7 @@ async def test_home_link_builds_a_fresh_set_when_no_read_later_set_is_unfinished
     none -- only another origin's set, or a Read later set already finished
     -- a fresh Read later set is built.
 
-    Guard on c9052a643c (which always builds); live once resuming exists.
+    Guard on ecfec0774d (which always builds); live once resuming exists.
     """
     host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
     try:
@@ -713,7 +713,7 @@ async def test_home_link_puts_focus_in_the_reader(tmp_path, monkeypatch, origin)
     focus test that checks only where focus ends passes a moment on a hidden
     control", TASK-41601).
 
-    RED on c9052a643c: focus stays on ``nav-home`` (nav-home origin) or lands
+    RED on ecfec0774d: focus stays on ``nav-home`` (nav-home origin) or lands
     on ``#library-media-type-filter`` in the list (Notes origin).
     """
     from tldw_chatbook.Library.library_shell_state import (
@@ -835,7 +835,7 @@ async def test_resumed_read_later_set_counts_what_home_and_sets_count(tmp_path):
     3. A trashed item leaves it too; with nothing after it and nothing new,
        the cursor rests on the last item.
 
-    RED on 832e230d7f: the resumed set keeps its first snapshot.
+    RED on 5570e27059: the resumed set keeps its first snapshot.
     """
     host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
     reading = LocalMediaReadingService(db)
@@ -906,7 +906,7 @@ async def test_a_paused_read_later_set_is_reactivated_not_rebuilt(tmp_path):
     exists. Here two unfinished ones exist (as stacked before fix round 1)
     and another set is active.
 
-    RED on 832e230d7f: only an ACTIVE Read later set resumes, so a third
+    RED on 5570e27059: only an ACTIVE Read later set resumes, so a third
     "Read later" set is built.
     """
     host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
@@ -1013,8 +1013,8 @@ async def test_home_resume_leaves_media_select_mode_so_the_walk_works(tmp_path):
     Fix round 4 (R1): the selection was not consumed, so its discard is
     announced, as leaving Select without acting always is (task-2853 AC4).
 
-    RED on ff2e40f47d: the resume opens over armed Select mode and "]" does
-    nothing. RED on 06c33f9376: the 2-item selection vanishes unannounced.
+    RED on 766f6d438c: the resume opens over armed Select mode and "]" does
+    nothing. RED on 2bb52d38b5: the 2-item selection vanishes unannounced.
     """
     host, app, screen, db, ids, notices = _real_library(tmp_path, saved=(1, 3))
     try:
@@ -1074,7 +1074,7 @@ async def test_the_picker_row_resumes_read_later_caught_up_with_the_store(tmp_pa
     the same way -- here the picker's own row for the set, not its "Review
     read-later" action. M equals the store, Home's and Sets' counts.
 
-    RED on ff2e40f47d: the row's Open activates the set as pinned.
+    RED on 766f6d438c: the row's Open activates the set as pinned.
     """
     host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(0, 2))
     try:
@@ -1113,8 +1113,8 @@ async def test_resume_past_the_cap_keeps_saved_items_and_says_so(tmp_path, monke
     items.", R4), at information level, once per session; and with every
     kept item reviewed, the set resumes at its first new item (R2).
 
-    RED on ff2e40f47d: the old item and its mark are dropped, and the set
-    fills with the window instead. RED on 06c33f9376: "Showing the first 2
+    RED on 766f6d438c: the old item and its mark are dropped, and the set
+    fills with the window instead. RED on 2bb52d38b5: "Showing the first 2
     saved items." as a warning, on every resume.
     """
     from tldw_chatbook.Library import review_set_state
@@ -1160,7 +1160,7 @@ async def test_the_rail_auto_resume_catches_read_later_up_with_the_store(tmp_pat
     Read later set active resumes it at its cursor (task-31234) -- caught up
     with the store like every other door.
 
-    RED (the auto-resume without the shared resume, as on ff2e40f47d): the
+    RED (the auto-resume without the shared resume, as on 766f6d438c): the
     set keeps the item un-saved since, and M is 2 against a store of 1.
     """
     host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
@@ -1226,7 +1226,7 @@ async def test_a_finished_read_later_set_rolls_on_with_new_saves(tmp_path, door)
     gains new saves becomes unfinished and resumes at its first new item --
     the same from Home's link and from the rail's auto-resume.
 
-    RED on 06c33f9376: Home builds a fresh set beside the finished one; the
+    RED on 2bb52d38b5: Home builds a fresh set beside the finished one; the
     rail revives it at its old cursor instead of the new item.
     """
     host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
@@ -1274,7 +1274,7 @@ async def test_an_unchanged_read_later_set_is_not_rewritten_on_media_entry(
     on-loop set caches stay warm) and looks up no titles (titles are read
     only for saved ids not yet in the set).
 
-    RED on 06c33f9376: every entry rewrites the set and fetches the newest
+    RED on 2bb52d38b5: every entry rewrites the set and fetches the newest
     titles window.
     """
     host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
@@ -1324,7 +1324,7 @@ async def test_the_rail_auto_resume_leaves_select_mode_so_the_walk_works(tmp_pat
     Select mode too (task-31233), as every Read later door now does -- or
     "]" is dead in the Reader it opened.
 
-    RED on 06c33f9376: the Reader opens over armed Select mode.
+    RED on 2bb52d38b5: the Reader opens over armed Select mode.
     """
     host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
     try:
@@ -1383,7 +1383,7 @@ async def test_home_resume_appends_an_id_only_the_other_candidate_pins(tmp_path)
     newest set is the newest unfinished one -- so the gap needs a finished
     newest set.)
 
-    RED on c9602d267d: Home resumes B with M == 1 against a store of 2.
+    RED on 60c7a66a7b: Home resumes B with M == 1 against a store of 2.
     """
     host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
     reading = LocalMediaReadingService(db)
@@ -1445,7 +1445,7 @@ async def test_a_capped_build_announces_once_and_the_resume_does_not_repeat_it(
     set capped at the first N items."; the next resume of the same set in the
     same session must not say it again as "Showing N of M saved items."
 
-    RED on c9602d267d: both notices appear.
+    RED on 60c7a66a7b: both notices appear.
     """
     from tldw_chatbook.Library import review_set_state
 
@@ -1496,7 +1496,7 @@ async def test_a_failed_capped_build_leaves_the_next_resume_its_cap_notice(
       one of its items is then un-saved, so the second visit rolls the set on
       with a new item.
 
-    RED on 463a79483a: the latch was set before the build ran, so the resume
+    RED on 1afd3b5e08: the latch was set before the build ran, so the resume
     said nothing.
     """
     from tldw_chatbook.Library import review_set_state
@@ -1575,7 +1575,7 @@ async def test_home_count_and_the_read_later_set_agree_when_a_saved_item_is_tras
       read "No page loaded" (AC#7, controller ruling 2026-12-14).
 
     RED on 5f89b829c1: the link opens no set (TASK-32910). RED on
-    6a85637281 (reused): the Media page is never requested. Counting the
+    ed36ae637b (reused): the Media page is never requested. Counting the
     trashed item in the Sets entry (``_library_read_later_count`` with
     ``include_trash=True``) fails both.
     """
@@ -1714,7 +1714,7 @@ async def test_a_media_context_loads_a_never_requested_media_page_once(
     - current-after-notes: a Notes context lands first and must request no
       Media page (Media is not the list on screen), so none is left pending.
 
-    RED on 6a85637281 (current, suspended, current-after-notes): no page is ever requested ("No
+    RED on ed36ae637b (current, suspended, current-after-notes): no page is ever requested ("No
     page loaded"). worker-first is a guard there (the resume's kick already
     loads it); it pins that the context adds no second fetch.
     """
@@ -1785,7 +1785,7 @@ async def test_a_media_context_loads_a_never_requested_media_page_once(
 async def test_a_media_context_leaves_a_loaded_or_loading_media_page_alone(
     tmp_path, monkeypatch, page
 ):
-    """The fix's two guards (guards: both pass on 6a85637281):
+    """The fix's two guards (guards: both pass on ed36ae637b):
     - loaded: a Media page already applied is not fetched again when a Media
       context arrives (the screen's cached page is reused);
     - loading: a context arriving while the rail's first fetch is still in
@@ -1843,7 +1843,7 @@ async def test_only_a_capped_read_later_build_latches_the_cap_notice(
 ):
     """Re-review minor 3: the session's Read later cap notice is latched only
     by a capped build OF Read later (cap 2). Guards: both pass on
-    6a85637281, and each bites a plausible mutation of the latch.
+    ed36ae637b, and each bites a plausible mutation of the latch.
 
     - browse-capped: a capped "Review these" build says its own cap notice;
       the next Read later resume past the cap must still say "Showing N of
@@ -1952,7 +1952,7 @@ async def test_home_door_stands_down_when_the_user_moves_to_notes(
     The held door runs in the resume group (row presses cancel it) and never
     in the builds' group (it cannot cancel a "Review these" build).
 
-    RED on 18ebc830ad: the door pulls Library back to Media's Reader and moves
+    RED on cb27a6ab6c: the door pulls Library back to Media's Reader and moves
     focus into it.
     """
     from tldw_chatbook.Library.library_shell_state import LIBRARY_ROW_BROWSE_NOTES
@@ -2005,7 +2005,7 @@ async def test_home_door_keeps_the_item_the_user_opened_meanwhile(tmp_path, monk
     user opens "Meeting notes" (not saved for later) by key. The door then
     stands down: the Reader keeps the user's item and no set is opened.
 
-    RED on 18ebc830ad: the door replaces the user's item with the newest
+    RED on cb27a6ab6c: the door replaces the user's item with the newest
     saved one.
     """
     host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
@@ -2048,7 +2048,7 @@ async def test_home_door_leaves_an_unsaved_notes_draft_alone(tmp_path, monkeypat
     a note and types. The door then stands down: the note stays open with
     the typed text, and Library stays on Notes.
 
-    RED on 18ebc830ad: the door switches Library to Media's Reader, tearing
+    RED on cb27a6ab6c: the door switches Library to Media's Reader, tearing
     the note editor down.
     """
     from textual.widgets import TextArea
@@ -2094,7 +2094,7 @@ async def test_emptied_read_later_does_not_reopen_from_the_rail(tmp_path):
     rail opens no removed item: the stale Read later set stops being active
     and Media shows its list.
 
-    RED on 18ebc830ad: the auto-resume opens the removed cursor item under
+    RED on cb27a6ab6c: the auto-resume opens the removed cursor item under
     "Reviewing: Read later".
     """
     host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
@@ -2132,7 +2132,7 @@ async def test_a_refused_read_later_open_keeps_the_selection(tmp_path, monkeypat
     ahead. With review-set storage gone, Home's link says so, and the 2-item
     selection is kept, unannounced.
 
-    RED on 18ebc830ad: Select mode is left (and the discard announced) before
+    RED on cb27a6ab6c: Select mode is left (and the discard announced) before
     the build refuses.
     """
     host, app, screen, db, ids, notices = _real_library(tmp_path, saved=(1, 3))
@@ -2169,7 +2169,7 @@ async def test_a_non_read_later_set_costs_no_extra_read_on_media_entry(tmp_path,
     active resumes it without reading the set a second time to learn its
     origin (the landing resolver now says it).
 
-    RED on 18ebc830ad: one extra ``get_review_set`` per entry.
+    RED on cb27a6ab6c: one extra ``get_review_set`` per entry.
     """
     host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=())
     try:
@@ -2209,7 +2209,7 @@ async def test_the_empty_store_retire_leaves_a_set_activated_meanwhile_active(
     later set. A "Review these" set that became active inside the retire
     window stays active: its banner shows and "]" walks it.
 
-    RED on 2f358af8af: the retire deactivates whatever is active.
+    RED on f8fa58340d: the retire deactivates whatever is active.
     """
     host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
     reading = LocalMediaReadingService(db)
@@ -2284,7 +2284,7 @@ async def test_a_pre_write_stand_down_builds_nothing_even_if_the_form_cleans_up(
     second Read later set beside the rolling one. (Review r1 M3: no latch is
     needed for that; the door returns before anything can change.)
 
-    RED on 2f358af8af: the door reads the build pairs, finds the form clean
+    RED on f8fa58340d: the door reads the build pairs, finds the form clean
     and builds a sibling set.
     """
     host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
@@ -2331,7 +2331,7 @@ async def test_the_cap_notice_waits_for_an_open(tmp_path, monkeypatch):
     that stands down while its catch-up writes says nothing; the next door
     that opens says it once.
 
-    RED on 2f358af8af: the stood-down door toasts it (to a user who has moved
+    RED on f8fa58340d: the stood-down door toasts it (to a user who has moved
     on) and spends the latch, so the opening door says nothing.
     """
     import threading
