@@ -13134,6 +13134,13 @@ def test_settings_diagnostics_strictly_reports_corrupt_toml(
     assert "Config reload: failed" in screen._reload_current_config()
 
 
+#: A TLDW_CONFIG_PATH folder validate_path_simple refuses: a "~/" left inside
+#: the path, refused before any filesystem access (TASK-47794). Shell
+#: characters such as "$(" are not refused since TASK-38227, because they are
+#: legal in a file name.
+_REFUSED_CONFIG_DIR = "unsafe~"
+
+
 def test_settings_storage_check_reports_path_readiness(monkeypatch, tmp_path):
     config_path = tmp_path / "config" / "config.toml"
     data_dir = tmp_path / "data"
@@ -13159,7 +13166,7 @@ def test_settings_storage_check_reports_path_readiness(monkeypatch, tmp_path):
 
 
 def test_settings_storage_check_reports_invalid_config_path(monkeypatch):
-    monkeypatch.setenv("TLDW_CONFIG_PATH", "unsafe$(touch bad).toml")
+    monkeypatch.setenv("TLDW_CONFIG_PATH", f"{_REFUSED_CONFIG_DIR}/config.toml")
     screen = SettingsScreen(SimpleNamespace(app_config={}))
 
     result = screen._storage_check_results()
@@ -13470,7 +13477,7 @@ async def test_settings_privacy_shortcut_passes_stable_config_snapshot_to_worker
 def test_settings_config_path_validates_env_override(request, monkeypatch):
     app = _build_test_app()
     screen = SettingsScreen(app)
-    monkeypatch.setenv("TLDW_CONFIG_PATH", "unsafe$(touch bad).toml")
+    monkeypatch.setenv("TLDW_CONFIG_PATH", f"{_REFUSED_CONFIG_DIR}/config.toml")
 
     with pytest.raises(ValueError):
         screen._config_path()
@@ -13520,14 +13527,20 @@ async def test_settings_overview_config_path_label_hides_local_directory(
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_settings_advanced_config_save_reports_invalid_env_override(
-    monkeypatch, tmp_path
+    request, monkeypatch, tmp_path
 ):
+    # Outside a private profile no config file can be read, so this test
+    # passed for any override. Inside one, a valid override loads and saves
+    # ("Saved; backup created."), so only the refusal blocks it (TASK-47794).
     from tldw_chatbook.UI.Settings_Modules.settings_advanced_config import (
         AdvancedConfigSettings,
     )
 
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(tmp_path / "unsafe$(touch bad).toml"))
+    monkeypatch.setenv(
+        "TLDW_CONFIG_PATH", str(tmp_path / _REFUSED_CONFIG_DIR / "config.toml")
+    )
     model = AdvancedConfigSettings(lambda: None, lambda loaded: None)
     await model.inspect_current()
     model.edit('[chat_defaults]\nprovider = "Ollama"\n')
@@ -13535,7 +13548,8 @@ async def test_settings_advanced_config_save_reports_invalid_env_override(
     await model.save()
     assert not model.can_save
     assert model.state.snapshot is None
-    assert "unsafe$(touch bad)" not in model.status
+    # The exact copy, so no path can leak into it.
+    assert model.status == "Save blocked. Revert to reload the config file first."
 
 
 @pytest.mark.bootstrap_profile

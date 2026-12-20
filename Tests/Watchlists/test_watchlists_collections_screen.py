@@ -371,6 +371,7 @@ async def test_pre_mount_server_read_is_query_free_and_enters_recovery(
     local_sync_spies = {}
     for name in (
         "list_watchlists",
+        "list_rail_watchlists",
         "list_source_rows",
         "list_all_source_rows",
         "list_unassigned_source_rows",
@@ -823,6 +824,7 @@ async def test_same_tab_switch_to_server_replaces_local_reader_without_queries(
     local_spies = {}
     for name in (
         "list_watchlists",
+        "list_rail_watchlists",
         "list_source_rows",
         "list_all_source_rows",
         "list_unassigned_source_rows",
@@ -930,6 +932,7 @@ async def test_entering_server_read_hides_local_reader_navigation_without_querie
     local_spies = {}
     for name in (
         "list_watchlists",
+        "list_rail_watchlists",
         "list_source_rows",
         "list_all_source_rows",
         "list_unassigned_source_rows",
@@ -3514,7 +3517,8 @@ async def test_load_tree_data_failure_notifies_the_user():
     behaviour (`_load_sources`/`_load_runs`/`_load_notifications`, etc.).
     """
     app = _build_test_app()
-    app.watchlist_bundle_service.list_watchlists = Mock(
+    # The rail reads list_rail_watchlists when the service has it (TASK-47560).
+    app.watchlist_bundle_service.list_rail_watchlists = Mock(
         side_effect=RuntimeError("boom")
     )
     app.notify = Mock()
@@ -3548,7 +3552,7 @@ async def test_tree_snapshot_owns_complete_aggregate_rows_not_management_cache(
     service.add_source(watchlist["id"], assigned_id)
     spies = {}
     for name in (
-        "list_watchlists",
+        "list_rail_watchlists",
         "list_all_source_rows",
         "list_unassigned_source_rows",
         "get_watchlist_item_counts",
