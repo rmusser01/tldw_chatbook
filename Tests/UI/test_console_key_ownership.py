@@ -398,6 +398,12 @@ async def test_a_clicked_more_returns_to_the_composer_after_its_row_is_rebuilt()
         token = message_dom_token(await _click_select_answer(console, pilot, transcript))
         selector = f"#console-message-action-more-{token}"
         before = transcript.query_one(selector, Button)
+        await _wait_for(  # a fresh action row may not be laid out yet
+            pilot,
+            lambda: before.region.height > 0
+            and console.get_widget_at(*before.region.offset)[0] is before,
+            "More never laid out under the pointer",
+        )
         await pilot.click(selector)
         await _wait_for(
             pilot,

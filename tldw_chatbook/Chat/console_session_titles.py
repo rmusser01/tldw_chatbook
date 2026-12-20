@@ -103,7 +103,16 @@ async def look_up_title(store: Any, draft: str) -> TitleLookup | None:
         return None
     reserved = len(_open_and_reserved_titles(store))
     db = getattr(getattr(store, "persistence", None), "db", None)
-    return await asyncio.to_thread(_saved_titles, db, draft, reserved)
+
+    def read_and_close() -> TitleLookup:
+        try:
+            return _saved_titles(db, draft, reserved)
+        finally:  # the worker thread's connection would outlive the app
+            retire = getattr(db, "retire_finite_worker_connection", None)
+            if callable(retire):
+                retire()
+
+    return await asyncio.to_thread(read_and_close)
 
 
 def pick_title(store: Any, lookup: TitleLookup) -> str:

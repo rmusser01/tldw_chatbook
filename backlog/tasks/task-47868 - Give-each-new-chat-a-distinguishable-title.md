@@ -54,6 +54,7 @@ Review fixes (2026-12-20):
 Round 3 review fixes (2026-12-20):
 - The exact-title query is a full scan (28-167 ms per batch at 50k rows) and ran on the UI loop at acceptance. Decision: no index, since that needs a schema bump and a plan pin. `look_up_title` runs the saved-title read in `asyncio.to_thread` at submit (controller), for both durable and non-durable first sends. `pick_title` then picks synchronously against the open and in-flight titles. For a durable send that pick happens in `_controller_accept_durable_turn`, in the same step as `stage_durable_turn_identity`, so no await separates choosing and staging. The lookup fetches enough candidates to cover every open and in-flight title. A blocking redo remains only if more than that many were staged meanwhile (marked `ponytail:`). The query is `SELECT DISTINCT`.
 - Tests: Tests/Chat/test_console_chat_controller.py::test_first_send_titles_read_saved_chats_off_the_loop_and_stay_distinct (red first: the query ran on the loop thread; two concurrent first sends get "hello (2)" and "hello (3)"). The durable acceptance test now uses a SQLite file, because each worker thread opens its own connection and a `:memory:` DB is per-connection.
+- The worker thread's DB connection is released through `retire_finite_worker_connection` once the lookup finishes. Before this, 16 controller tests failed their `registered_connection_count() == 2` check after `end_app_runtime`: the leftover connection outlived the app runtime.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
