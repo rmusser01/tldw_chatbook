@@ -539,3 +539,40 @@ def test_httpx_transport_error_redacts_url_credentials_and_query() -> None:
     assert "xyz" not in message
     assert "https://caldav.example.com" in message
     assert "ConnectError" in message
+
+
+def test_reserved_ipv4_unconditionally_blocked_even_if_allowlisted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_allowed_hosts(monkeypatch, ["240.0.0.1"])
+    assert is_http_allowed_for_caldav_url("http://240.0.0.1/dav/") is False
+    with pytest.raises(CalendarValidationError, match="reserved"):
+        validate_caldav_url("https://240.0.0.1/dav/")
+
+
+def test_caldav_request_propagates_initial_ip_class_and_blocks_follow_up_private_hop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_allowed_hosts(monkeypatch, ["127.0.0.1"])
+    seen_urls: list[str] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        return httpx.Response(200, content=b"ok")
+
+    with httpx.Client(transport=httpx.MockTransport(_handler)) as client:
+        resp = caldav_request("GET", "https://public.example.com/dav/", client=client)
+        assert resp.initial_ip_class == "public"
+        assert seen_urls == ["https://public.example.com/dav/"]
+
+        for target in ("https://192.168.1.10/dav/", "https://127.0.0.1/dav/"):
+            with pytest.raises(CalendarValidationError):
+                caldav_request(
+                    "GET",
+                    target,
+                    client=client,
+                    is_redirect=True,
+                    initial_ip_class=resp.initial_ip_class,
+                )
+        assert seen_urls == ["https://public.example.com/dav/"]
+

@@ -1855,6 +1855,16 @@ class LocalCalendarDB(SQLiteStoreKernel):
             row = self._require_external_account(conn, int(cursor.lastrowid))
         return _row_to_external_account(row)
 
+    def is_secret_ref_in_use(self, secret_ref: str) -> bool:
+        """Return True if any non-deleted external account references ``secret_ref``."""
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM external_calendar_accounts "
+                "WHERE secret_ref = ? AND deleted_at IS NULL LIMIT 1",
+                (secret_ref,),
+            ).fetchone()
+        return row is not None
+
     def get_external_account(
         self, account_id: int, *, include_deleted: bool = False
     ) -> ExternalCalendarAccountRow:
@@ -2339,6 +2349,7 @@ class LocalCalendarDB(SQLiteStoreKernel):
         exdate: Sequence[str] | None = None,
         recurrence_timezone: str | None = None,
         timestamp: str | None = None,
+        clear_recurrence_when_absent: bool = False,
     ) -> CalendarItemRow:
         """Insert or update a provider-owned item while preserving user-owned state.
 
@@ -2470,6 +2481,11 @@ class LocalCalendarDB(SQLiteStoreKernel):
                     exdate=exdate,
                     timezone=recurrence_timezone or timezone,
                     timestamp=now,
+                )
+            elif clear_recurrence_when_absent:
+                conn.execute(
+                    "DELETE FROM calendar_recurrences WHERE calendar_item_id = ?",
+                    (item_id,),
                 )
             row = self._require_item(conn, item_id, include_deleted=True)
         return _row_to_item(row)

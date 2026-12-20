@@ -145,7 +145,7 @@ async def execute_account_action(
     try:
         if action == "verify":
             res = await scope.verify_external_calendar_account(account_id, mode=mode)
-            if not screen.is_mounted:
+            if not screen.is_mounted or screen._effective_source_mode() != mode:
                 return
             if getattr(res, "verified", False):
                 screen.notify(
@@ -176,13 +176,13 @@ async def execute_account_action(
             )
         elif action == "revoke":
             await scope.revoke_external_calendar_account(account_id, mode=mode)
-            if not screen.is_mounted:
+            if not screen.is_mounted or screen._effective_source_mode() != mode:
                 return
             screen.notify(f"Revoked account #{account_id}", markup=False)
             screen.refresh_calendar()
         elif action == "delete":
             await scope.delete_external_calendar_account(account_id, mode=mode)
-            if not screen.is_mounted:
+            if not screen.is_mounted or screen._effective_source_mode() != mode:
                 return
             screen._sync_accounts = [
                 a for a in screen._sync_accounts if a.id != account_id
@@ -191,7 +191,7 @@ async def execute_account_action(
             screen.notify(f"Deleted account #{account_id}", markup=False)
             screen.refresh_calendar()
     except Exception as exc:  # noqa: BLE001
-        if screen.is_mounted:
+        if screen.is_mounted and screen._effective_source_mode() == mode:
             screen._handle_operation_error(exc)
 
 
@@ -263,7 +263,7 @@ async def execute_binding_action(
     try:
         if action == "sync":
             res = await scope.trigger_external_calendar_sync(binding_id, mode=mode)
-            if not screen.is_mounted:
+            if not screen.is_mounted or screen._effective_source_mode() != mode:
                 return
             screen.notify(
                 f"Sync {getattr(res, 'status', 'queued')} for binding #{binding_id}",
@@ -271,24 +271,24 @@ async def execute_binding_action(
             )
         elif action == "enable":
             await scope.enable_external_calendar_binding(binding_id, mode=mode)
-            if not screen.is_mounted:
+            if not screen.is_mounted or screen._effective_source_mode() != mode:
                 return
             screen.notify(f"Enabled binding #{binding_id}", markup=False)
         elif action == "disable":
             await scope.disable_external_calendar_binding(binding_id, mode=mode)
-            if not screen.is_mounted:
+            if not screen.is_mounted or screen._effective_source_mode() != mode:
                 return
             screen.notify(f"Disabled binding #{binding_id}", markup=False)
         elif action == "delete":
             await scope.delete_external_calendar_binding(binding_id, mode=mode)
-            if not screen.is_mounted:
+            if not screen.is_mounted or screen._effective_source_mode() != mode:
                 return
             screen.notify(f"Deleted binding #{binding_id}", markup=False)
         else:
             return
         screen.refresh_calendar()
     except Exception as exc:  # noqa: BLE001
-        if screen.is_mounted:
+        if screen.is_mounted and screen._effective_source_mode() == mode:
             screen._handle_operation_error(exc)
 
 
@@ -364,7 +364,7 @@ async def run_auto_sync_due_bindings(screen: CalendarScreen) -> None:
         logger.warning(
             "Auto-sync of overdue CalDAV bindings failed ({})", type(exc).__name__
         )
-        if screen.is_mounted:
+        if screen.is_mounted and screen._effective_source_mode() == "local":
             screen.notify(
                 f"Auto-sync failed: {exc}",
                 severity="warning",
@@ -375,7 +375,7 @@ async def run_auto_sync_due_bindings(screen: CalendarScreen) -> None:
         logger.warning(
             "Auto-sync of overdue CalDAV bindings failed ({})", type(exc).__name__
         )
-        if screen.is_mounted:
+        if screen.is_mounted and screen._effective_source_mode() == "local":
             screen.notify(
                 f"Auto-sync failed ({type(exc).__name__}).",
                 severity="warning",

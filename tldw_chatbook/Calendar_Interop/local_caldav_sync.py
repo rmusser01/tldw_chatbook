@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
+import sqlite3
 import threading
 from typing import Any, TypeVar
 from urllib.parse import urlsplit, urlunsplit
@@ -89,7 +90,14 @@ def _coerce_model(payload: Any, model_cls: type[_TModel]) -> _TModel:
         try:
             return model_cls.model_validate(dict(payload))
         except ValidationError as exc:
-            raise CalendarValidationError(str(exc)) from exc
+            details = "; ".join(
+                f"{'.'.join(str(part) for part in err.get('loc', ())) or '<root>'}: "
+                f"{err.get('msg', 'invalid value')}"
+                for err in exc.errors(include_input=False, include_url=False)
+            )
+            raise CalendarValidationError(
+                f"Invalid {model_cls.__name__}: {details}"
+            ) from None
     raise CalendarValidationError(
         f"Expected {model_cls.__name__} or mapping, got {type(payload).__name__}"
     )
@@ -393,6 +401,10 @@ class LocalCalDavSyncService:
         if transient_secret is None and req.secret_ref is not None:
             if not CalDavCredentialStore.is_valid_ref(req.secret_ref):
                 raise CalendarValidationError("Invalid CalDAV credential reference")
+            if self.db.is_secret_ref_in_use(req.secret_ref):
+                raise CalendarValidationError(
+                    "External account secret_ref is already assigned to another account."
+                )
             provided_ref = req.secret_ref
 
         initial_status = "active"
@@ -1065,93 +1077,124 @@ class LocalCalDavSyncService:
                 )
 
             items_upserted = 0
-            for ev in outcome.events:
-                item = self.db.upsert_provider_item(
-                    binding_id=binding.id,
-                    source_uid=ev.source_uid,
-                    title=ev.title,
-                    calendar_id=binding.calendar_id,
-                    kind="event",
-                    description=ev.description,
-                    location=ev.location,
-                    start_at=ev.start_at,
-                    end_at=ev.end_at,
-                    due_at=None,
-                    timezone=ev.timezone,
-                    all_day=ev.all_day,
-                    status=ev.status,
-                    metadata=ev.metadata,
-                    source_etag=ev.source_etag,
-                    source_ctag=outcome.ctag,
-                    source_updated_at=ev.source_updated_at,
-                    rrule=ev.rrule,
-                    rdate=ev.rdate or None,
-                    exdate=ev.exdate or None,
-                    recurrence_timezone=ev.timezone,
-                    timestamp=finished_at,
-                )
-                if not ev.rrule and not ev.rdate and not ev.exdate:
-                    with self.db.connection() as conn:
-                        has_rec = self.db.get_recurrence_in_tx(conn, item.id) is not None
-                    if has_rec:
-                        self.db.delete_recurrence(item.id)
-                items_upserted += 1
-
             items_tombstoned = 0
-            if not outcome.partial:
-                items_tombstoned = self.db.tombstone_missing_provider_items(
-                    binding.id,
-                    outcome.seen_source_uids,
-                    window_start=window_start_dt.isoformat(),
-                    window_end=window_end_dt.isoformat(),
-                    now_iso=finished_at,
-                    preserve_source_hrefs=outcome.unchanged_hrefs or None,
+            try:
+                for ev in outcome.events:
+                    self.db.upsert_provider_item(
+                        binding_id=binding.id,
+                        source_uid=ev.source_uid,
+                        title=ev.title,
+                        calendar_id=binding.calendar_id,
+                        kind="event",
+                        description=ev.description,
+                        location=ev.location,
+                        start_at=ev.start_at,
+                        end_at=ev.end_at,
+                        due_at=None,
+                        timezone=ev.timezone,
+                        all_day=ev.all_day,
+                        status=ev.status,
+                        metadata=ev.metadata,
+                        source_etag=ev.source_etag,
+                        source_ctag=outcome.ctag,
+                        source_updated_at=ev.source_updated_at,
+                        rrule=ev.rrule,
+                        rdate=ev.rdate or None,
+                        exdate=ev.exdate or None,
+                        recurrence_timezone=ev.timezone,
+                        timestamp=finished_at,
+                        clear_recurrence_when_absent=True,
+                    )
+                    items_upserted += 1
+
+                if not outcome.partial:
+                    items_tombstoned = self.db.tombstone_missing_provider_items(
+                        binding.id,
+                        outcome.seen_source_uids,
+                        window_start=window_start_dt.isoformat(),
+                        window_end=window_end_dt.isoformat(),
+                        now_iso=finished_at,
+                        preserve_source_hrefs=outcome.unchanged_hrefs or None,
+                    )
+
+                next_cursor = (
+                    outcome.ctag
+                    if not outcome.partial and not custom_window
+                    else binding.sync_cursor
                 )
+                self.db.update_external_binding(
+                    binding.id,
+                    {
+                        "sync_cursor": next_cursor,
+                        "last_sync_at": finished_at,
+                        "next_scan_at": next_scan_at,
+                        "last_error": None,
+                    },
+                )
+                event_meta: dict[str, Any] = {
+                    "reason": req.reason,
+                    "window_start": window_start_dt.isoformat(),
+                    "window_end": window_end_dt.isoformat(),
+                }
+                if outcome.partial:
+                    event_meta["partial"] = True
+                if outcome.skipped_count:
+                    event_meta["skipped_count"] = outcome.skipped_count
+                if outcome.warnings:
+                    event_meta["warnings"] = list(outcome.warnings)
+                if outcome.unchanged_hrefs:
+                    event_meta["unchanged_hrefs_count"] = len(outcome.unchanged_hrefs)
 
-            next_cursor = (
-                outcome.ctag
-                if not outcome.partial and not custom_window
-                else binding.sync_cursor
-            )
-            self.db.update_external_binding(
-                binding.id,
-                {
-                    "sync_cursor": next_cursor,
-                    "last_sync_at": finished_at,
-                    "next_scan_at": next_scan_at,
-                    "last_error": None,
-                },
-            )
-            event_meta: dict[str, Any] = {
-                "reason": req.reason,
-                "window_start": window_start_dt.isoformat(),
-                "window_end": window_end_dt.isoformat(),
-            }
-            if outcome.partial:
-                event_meta["partial"] = True
-            if outcome.skipped_count:
-                event_meta["skipped_count"] = outcome.skipped_count
-            if outcome.warnings:
-                event_meta["warnings"] = list(outcome.warnings)
-            if outcome.unchanged_hrefs:
-                event_meta["unchanged_hrefs_count"] = len(outcome.unchanged_hrefs)
-
-            self.db.record_sync_event(
-                binding_id=binding.id,
-                account_id=account.id,
-                event_type=event_type,
-                status="succeeded",
-                started_at=started_at,
-                finished_at=finished_at,
-                items_seen=(
-                    len(outcome.events)
-                    + outcome.skipped_count
-                    + len(outcome.unchanged_hrefs)
-                ),
-                items_upserted=items_upserted,
-                items_tombstoned=items_tombstoned,
-                metadata=event_meta,
-            )
+                self.db.record_sync_event(
+                    binding_id=binding.id,
+                    account_id=account.id,
+                    event_type=event_type,
+                    status="succeeded",
+                    started_at=started_at,
+                    finished_at=finished_at,
+                    items_seen=(
+                        len(outcome.events)
+                        + outcome.skipped_count
+                        + len(outcome.unchanged_hrefs)
+                    ),
+                    items_upserted=items_upserted,
+                    items_tombstoned=items_tombstoned,
+                    metadata=event_meta,
+                )
+            except (CalendarError, sqlite3.Error) as exc:
+                err_msg = str(exc)
+                try:
+                    self.db.update_external_binding(
+                        binding.id,
+                        {"last_error": err_msg, "next_scan_at": next_scan_at},
+                    )
+                except (CalendarError, sqlite3.Error):
+                    pass
+                try:
+                    self.db.record_sync_event(
+                        binding_id=binding.id,
+                        account_id=account.id,
+                        event_type=event_type,
+                        status="failed",
+                        started_at=started_at,
+                        finished_at=finished_at,
+                        items_seen=(
+                            len(outcome.events)
+                            + outcome.skipped_count
+                            + len(outcome.unchanged_hrefs)
+                        ),
+                        items_upserted=items_upserted,
+                        items_tombstoned=items_tombstoned,
+                        error_message=err_msg,
+                        metadata={"reason": req.reason, "phase": "apply"},
+                    )
+                except (CalendarError, sqlite3.Error):
+                    pass
+                return CalendarSyncTriggerResponse(
+                    binding_id=binding.id,
+                    queued=False,
+                    status="failed",
+                )
             return CalendarSyncTriggerResponse(
                 binding_id=binding.id,
                 queued=False,

@@ -464,10 +464,17 @@ def _resource_to_discovery_item(
     resource: _DavResource,
     base_url: str,
     *,
+    is_redirect: bool = False,
+    initial_ip_class: str | None = None,
     resolver: Any = None,
 ) -> ExternalCalendarDiscoveryItem:
     candidate_url = urljoin(base_url, resource.href)
-    validated_url, _ = validate_caldav_url(candidate_url, resolver=resolver)
+    validated_url, _ = validate_caldav_url(
+        candidate_url,
+        is_redirect=is_redirect,
+        initial_ip_class=initial_ip_class,
+        resolver=resolver,
+    )
     capabilities: dict[str, Any] = {"supports_vevent": True}
     if resource.supported_components is not None:
         capabilities["supported_components"] = list(resource.supported_components)
@@ -576,6 +583,7 @@ def discover_caldav_calendars(
 ) -> list[ExternalCalendarDiscoveryItem]:
     """Discover ``VEVENT``-capable calendars from a CalDAV server or collection URL."""
     with _client_scope(client) as http_client:
+        origins = egress._StickyOriginPolicy(server_url)
         root_resp = caldav_request(
             "PROPFIND",
             server_url,
@@ -584,12 +592,20 @@ def discover_caldav_calendars(
             content=_PROPFIND_DISCOVER_ROOT_XML,
             resolver=resolver,
         )
+        origins.hop_carries_credentials(root_resp.final_url)
+        root_ip_class = root_resp.initial_ip_class
         _raise_for_dav_status(root_resp.status_code, server_url, "discovery")
         root_resources = _parse_multistatus(root_resp.content)
 
         # Fast path: server_url itself is a calendar collection.
         direct_calendars = [
-            _resource_to_discovery_item(res, root_resp.final_url, resolver=resolver)
+            _resource_to_discovery_item(
+                res,
+                root_resp.final_url,
+                is_redirect=True,
+                initial_ip_class=root_ip_class,
+                resolver=resolver,
+            )
             for res in root_resources
             if res.is_calendar and _supports_vevent(res)
         ]
@@ -606,7 +622,7 @@ def discover_caldav_calendars(
 
         if home_set_url is None and principal_url is not None:
             principal_secret = (
-                secret if egress.same_origin(server_url, principal_url) else None
+                secret if origins.hop_carries_credentials(principal_url) else None
             )
             principal_resp = caldav_request(
                 "PROPFIND",
@@ -615,7 +631,10 @@ def discover_caldav_calendars(
                 headers=_auth_headers(principal_secret, {**_XML_HEADERS, "Depth": "0"}),
                 content=_PROPFIND_HOME_SET_XML,
                 resolver=resolver,
+                is_redirect=True,
+                initial_ip_class=root_ip_class,
             )
+            origins.hop_carries_credentials(principal_resp.final_url)
             _raise_for_dav_status(
                 principal_resp.status_code, principal_url, "principal discovery"
             )
@@ -630,7 +649,7 @@ def discover_caldav_calendars(
             home_set_url = root_resp.final_url
 
         collections_secret = (
-            secret if egress.same_origin(server_url, home_set_url) else None
+            secret if origins.hop_carries_credentials(home_set_url) else None
         )
         collections_resp = caldav_request(
             "PROPFIND",
@@ -639,13 +658,19 @@ def discover_caldav_calendars(
             headers=_auth_headers(collections_secret, {**_XML_HEADERS, "Depth": "1"}),
             content=_PROPFIND_COLLECTIONS_XML,
             resolver=resolver,
+            is_redirect=True,
+            initial_ip_class=root_ip_class,
         )
         _raise_for_dav_status(
             collections_resp.status_code, home_set_url, "calendar discovery"
         )
         discovered = [
             _resource_to_discovery_item(
-                res, collections_resp.final_url, resolver=resolver
+                res,
+                collections_resp.final_url,
+                is_redirect=True,
+                initial_ip_class=root_ip_class,
+                resolver=resolver,
             )
             for res in _parse_multistatus(collections_resp.content)
             if res.is_calendar and _supports_vevent(res)

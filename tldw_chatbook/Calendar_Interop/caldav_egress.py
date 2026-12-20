@@ -42,7 +42,7 @@ DEFAULT_CALDAV_TIMEOUT = httpx.Timeout(connect=5.0, read=15.0, write=10.0, pool=
 
 _REDIRECT_STATUS_CODES: frozenset[int] = frozenset({301, 302, 303, 307, 308})
 _UNCONDITIONAL_BLOCK_CLASSES: frozenset[str] = frozenset(
-    {"metadata", "link_local", "multicast", "unspecified"}
+    {"metadata", "link_local", "multicast", "unspecified", "reserved"}
 )
 
 
@@ -54,6 +54,7 @@ class CalDavResponse:
     headers: Mapping[str, str]
     content: bytes
     final_url: str
+    initial_ip_class: str | None = None
 
 
 def _has_control_chars(value: str) -> bool:
@@ -140,6 +141,8 @@ def _classify_caldav_ip(ip_str: str, origin: str) -> str:
         return "unspecified"
     if ip.is_loopback:
         return "loopback"
+    if ip.is_reserved:
+        return "reserved"
     if egress_class == "public":
         return "public"
     return "private"
@@ -236,7 +239,13 @@ def validate_caldav_url(
 
     classes = {_classify_caldav_ip(ip_str, origin) for ip_str in ips}
 
-    for blocked_class in ("metadata", "link_local", "multicast", "unspecified"):
+    for blocked_class in (
+        "metadata",
+        "link_local",
+        "multicast",
+        "unspecified",
+        "reserved",
+    ):
         if blocked_class in classes:
             raise CalendarValidationError(
                 f"CalDAV URL blocked ({blocked_class}) for {origin}"
@@ -292,6 +301,8 @@ def caldav_request(
     max_bytes: int = MAX_CALDAV_RESPONSE_BYTES,
     max_redirects: int = MAX_CALDAV_REDIRECTS,
     resolver: Callable[[str], list[str]] | None = None,
+    is_redirect: bool = False,
+    initial_ip_class: str | None = None,
 ) -> CalDavResponse:
     """Execute a read-only CalDAV HTTP request with per-hop SSRF guards.
 
@@ -307,6 +318,9 @@ def caldav_request(
         max_bytes: Maximum response body size in bytes.
         max_redirects: Maximum number of redirect hops to follow.
         resolver: Optional hostname resolver override for testing.
+        is_redirect: Whether this call is a follow-up hop (e.g. from XML
+            discovery) rather than the initial user-entered endpoint.
+        initial_ip_class: Resolved IP class of hop 0 when ``is_redirect=True``.
 
     Returns:
         A bounded :class:`CalDavResponse`.
@@ -330,18 +344,19 @@ def caldav_request(
 
     body_bytes = content.encode("utf-8") if isinstance(content, str) else content
     current_url = url
-    initial_ip_class: str | None = None
+    eff_initial_ip_class: str | None = initial_ip_class
     origins: egress._StickyOriginPolicy | None = None
 
     for hop in range(max_redirects + 1):
         current_url, hop_ip_class = validate_caldav_url(
             current_url,
-            is_redirect=(hop > 0),
-            initial_ip_class=initial_ip_class,
+            is_redirect=(is_redirect or hop > 0),
+            initial_ip_class=eff_initial_ip_class,
             resolver=resolver,
         )
         if hop == 0 or origins is None:
-            initial_ip_class = hop_ip_class
+            if eff_initial_ip_class is None:
+                eff_initial_ip_class = hop_ip_class
             origins = egress._StickyOriginPolicy(current_url)
 
         is_same_origin = origins.hop_carries_credentials(current_url)
@@ -423,6 +438,7 @@ def caldav_request(
                 headers=httpx.Headers(response.headers),
                 content=bytes(collected),
                 final_url=str(response.url),
+                initial_ip_class=eff_initial_ip_class,
             )
         finally:
             response.close()

@@ -1052,3 +1052,92 @@ async def test_auto_sync_on_open_overlapping_resume_refresh_error_and_server_noo
     finally:
         release.set()
         local.close()
+
+
+@pytest.mark.asyncio
+async def test_execute_account_action_delete_ignores_result_after_mode_switch() -> None:
+    from types import SimpleNamespace
+
+    from tldw_chatbook.UI.Calendar.calendar_screen_sync_ops import (
+        execute_account_action,
+        execute_binding_action,
+        run_auto_sync_due_bindings,
+    )
+
+    server_acct = ExternalCalendarAccountResponse(
+        id=42,
+        tenant_id="tenant-s",
+        user_id=1,
+        provider="caldav",
+        display_name="Server Account 42",
+        account_metadata={},
+        status="active",
+        created_at="2026-12-01T00:00:00+00:00",
+        updated_at="2026-12-01T00:00:00+00:00",
+    )
+    server_discovered = [object()]
+    mode_ref = {"mode": "local"}
+    notifications: list[str] = []
+    errors: list[Exception] = []
+    refreshes = 0
+
+    class _FakeScreen:
+        is_mounted = True
+        _sync_accounts = [server_acct]
+        _discovered_by_account = {42: server_discovered}
+        _auto_sync_in_flight = False
+
+        def _effective_source_mode(self) -> str:
+            return mode_ref["mode"]
+
+        def _get_scope_service(self):
+            return scope
+
+        def notify(self, msg: str, *args, **kwargs) -> None:
+            notifications.append(str(msg))
+
+        def refresh_calendar(self) -> None:
+            nonlocal refreshes
+            refreshes += 1
+
+        def _handle_operation_error(self, exc: Exception) -> None:
+            errors.append(exc)
+
+    class _FlipScope:
+        async def delete_external_calendar_account(self, account_id: int, *, mode: str):
+            assert mode == "local"
+            mode_ref["mode"] = "server"
+            return SimpleNamespace(deleted=True)
+
+        async def enable_external_calendar_binding(self, binding_id: int, *, mode: str):
+            assert mode == "local"
+            mode_ref["mode"] = "server"
+            return SimpleNamespace(id=binding_id)
+
+        def sync_due_external_bindings(self, reason: str = "auto_sync_on_open"):
+            mode_ref["mode"] = "server"
+            raise RuntimeError("boom-after-switch")
+
+        @property
+        def local_service(self):
+            return self
+
+    scope = _FlipScope()
+    screen = _FakeScreen()
+
+    await execute_account_action(screen, "delete", 42)  # type: ignore[arg-type]
+    assert screen._sync_accounts == [server_acct]
+    assert screen._discovered_by_account == {42: server_discovered}
+    assert notifications == []
+    assert refreshes == 0
+
+    mode_ref["mode"] = "local"
+    await execute_binding_action(screen, "enable", 7)  # type: ignore[arg-type]
+    assert notifications == []
+    assert refreshes == 0
+
+    mode_ref["mode"] = "local"
+    await run_auto_sync_due_bindings(screen)  # type: ignore[arg-type]
+    assert notifications == []
+    assert errors == []
+    assert screen._auto_sync_in_flight is False

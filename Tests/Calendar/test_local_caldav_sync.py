@@ -1202,3 +1202,167 @@ async def test_credential_rotation_is_atomic_on_db_failure_and_deletes_old_ref_o
         assert new_secret.secret == "new-password-222"
     finally:
         local.close()
+
+
+@pytest.mark.asyncio
+async def test_coerce_model_validation_error_redacts_secrets(tmp_path: Path) -> None:
+    server = _FakeCalDavServer()
+    _db_path, _keyring, _store, local, scope = _build_env(tmp_path, server)
+    try:
+        sentinels = {
+            "password": "s3cr3t-overlong-pw-" + ("x" * 2050),
+            "token": "tok-secret-99999",
+            "extra_secret": "extra-secret-sentinel-777",
+        }
+        payloads = [
+            {
+                "provider": "caldav",
+                "display_name": "Bad PW",
+                "server_url": "https://cal.example.test/dav/",
+                "password": sentinels["password"],
+            },
+            {
+                "provider": "caldav",
+                "display_name": "Bad Token",
+                "server_url": "https://cal.example.test/dav/",
+                "token": [sentinels["token"]],
+            },
+            {
+                "provider": "caldav",
+                "display_name": "Extra Secret",
+                "server_url": "https://cal.example.test/dav/",
+                "extra_secret_field": sentinels["extra_secret"],
+            },
+        ]
+        for payload in payloads:
+            with pytest.raises(CalendarValidationError) as exc_info:
+                await scope.create_external_calendar_account(payload)
+            msg = str(exc_info.value)
+            for secret_val in sentinels.values():
+                assert secret_val not in msg
+            assert exc_info.value.__cause__ is None
+            assert exc_info.value.__suppress_context__ is True
+    finally:
+        local.close()
+
+
+@pytest.mark.asyncio
+async def test_create_account_rejects_aliased_secret_ref(tmp_path: Path) -> None:
+    server = _FakeCalDavServer()
+    _db_path, _keyring, _store, local, scope = _build_env(tmp_path, server)
+    try:
+        first = await scope.create_external_calendar_account(
+            ExternalCalendarAccountCreateRequest(
+                provider="caldav",
+                display_name="Primary Account",
+                server_url="https://cal.example.test/dav/",
+                username="alice",
+                password="primary-password-111",
+            )
+        )
+        first_ref = local.db.get_external_account(first.id).secret_ref
+        assert first_ref is not None
+
+        with pytest.raises(CalendarValidationError, match="already assigned"):
+            await scope.create_external_calendar_account(
+                ExternalCalendarAccountCreateRequest(
+                    provider="caldav",
+                    display_name="Alias Account",
+                    server_url="https://cal.example.test/dav/",
+                    secret_ref=first_ref,
+                )
+            )
+    finally:
+        local.close()
+
+
+@pytest.mark.asyncio
+async def test_sync_apply_failure_records_error_and_inline_recurrence_drop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    server = _FakeCalDavServer()
+    server.expected_password = "pw"
+    server.resources = {
+        "/dav/calendars/alice/work/rec.ics": (
+            '"etag-1"',
+            _make_ics(
+                "rec-uid",
+                "Weekly Sync",
+                "20261215T100000Z",
+                "20261215T110000Z",
+                rrule="FREQ=WEEKLY",
+            ),
+        )
+    }
+    _db_path, _keyring, _store, local, scope = _build_env(tmp_path, server)
+    try:
+        cal = await local.ensure_default_calendar(timezone="UTC")
+        acct = await scope.create_external_calendar_account(
+            ExternalCalendarAccountCreateRequest(
+                provider="caldav",
+                display_name="Apply Error Test",
+                server_url="https://cal.example.test/dav/",
+                username="alice",
+                password="pw",
+            )
+        )
+        binding = await scope.create_external_calendar_binding(
+            ExternalCalendarBindingCreateRequest(
+                account_id=acct.id,
+                calendar_id=cal.id,
+                remote_calendar_id=server.calendar_url,
+            )
+        )
+        # First sync imports recurring item.
+        res1 = await scope.trigger_external_calendar_sync(
+            binding.id, CalendarSyncTriggerRequest(reason="manual_sync")
+        )
+        assert res1.status == "succeeded"
+        items = local.db.list_items_in_window(
+            [cal.id], "2026-12-01T00:00:00+00:00", "2026-12-31T00:00:00+00:00"
+        )
+        assert len(items) == 1
+        assert items[0].id in local.db.list_recurrences_for_items([items[0].id])
+
+        # Second sync drops RRULE; inline clear_recurrence_when_absent removes row.
+        server.ctag = "ctag-v2"
+        server.resources["/dav/calendars/alice/work/rec.ics"] = (
+            '"etag-2"',
+            _make_ics(
+                "rec-uid",
+                "One-Off Sync",
+                "20261215T100000Z",
+                "20261215T110000Z",
+            ),
+        )
+        # Spy that get_recurrence_in_tx / delete_recurrence are NOT called separately.
+        def _forbid_separate_delete(*args, **kwargs):
+            raise AssertionError("delete_recurrence should not be called separately")
+
+        monkeypatch.setattr(local.db, "delete_recurrence", _forbid_separate_delete)
+        res2 = await scope.trigger_external_calendar_sync(
+            binding.id, CalendarSyncTriggerRequest(reason="manual_sync")
+        )
+        assert res2.status == "succeeded"
+        assert local.db.list_recurrences_for_items([items[0].id]) == {}
+
+        # Third sync hits sqlite3.OperationalError during upsert; error is recorded cleanly.
+        server.ctag = "ctag-v3"
+
+        def _failing_upsert(*args, **kwargs):
+            raise sqlite3.OperationalError("simulated database locked")
+
+        monkeypatch.setattr(local.db, "upsert_provider_item", _failing_upsert)
+        res3 = await scope.trigger_external_calendar_sync(
+            binding.id, CalendarSyncTriggerRequest(reason="manual_sync")
+        )
+        assert res3.status == "failed"
+        status = await scope.get_external_calendar_binding_sync_status(binding.id)
+        assert status.last_error is not None and "simulated database locked" in status.last_error
+        events = await scope.list_external_calendar_binding_sync_events(binding.id)
+        assert events.items[0].status == "failed"
+        assert "simulated database locked" in (events.items[0].error_message or "")
+    finally:
+        local.close()

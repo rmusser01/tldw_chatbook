@@ -576,6 +576,189 @@ def test_discover_caldav_calendars_strips_auth_on_cross_origin_hops() -> None:
     assert auth_seen["https://other.example.com/home/"] is None
 
 
+@pytest.mark.parametrize(
+    ("pivot_stage", "pivot_url"),
+    [
+        ("principal", "https://192.168.1.50/principal/"),
+        ("principal", "https://127.0.0.1/principal/"),
+        ("home_set", "https://192.168.1.50/calendars/"),
+        ("home_set", "https://127.0.0.1/calendars/"),
+        ("calendar", "https://192.168.1.50/calendars/work/"),
+        ("calendar", "https://127.0.0.1/calendars/work/"),
+    ],
+)
+def test_discover_caldav_calendars_blocks_public_to_private_xml_pivot(
+    monkeypatch: pytest.MonkeyPatch, pivot_stage: str, pivot_url: str
+) -> None:
+    def _fake_setting(section: str, key: str | None = None, default=None):
+        if section == "web_security" and key == "allowed_hosts":
+            return ["127.0.0.1"]
+        return default
+
+    monkeypatch.setattr(egress, "get_cli_setting", _fake_setting)
+    seen_hosts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_hosts.append(request.url.host)
+        if request.url.path == "/dav/":
+            if pivot_stage == "principal":
+                return _xml_response(
+                    207,
+                    f"""<?xml version="1.0" encoding="utf-8"?>
+                    <d:multistatus xmlns:d="DAV:">
+                      <d:response>
+                        <d:href>/dav/</d:href>
+                        <d:propstat>
+                          <d:prop>
+                            <d:resourcetype><d:collection/></d:resourcetype>
+                            <d:current-user-principal><d:href>{pivot_url}</d:href></d:current-user-principal>
+                          </d:prop>
+                          <d:status>HTTP/1.1 200 OK</d:status>
+                        </d:propstat>
+                      </d:response>
+                    </d:multistatus>""",
+                )
+            home_href = pivot_url if pivot_stage == "home_set" else "/dav/calendars/"
+            return _xml_response(
+                207,
+                f"""<?xml version="1.0" encoding="utf-8"?>
+                <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+                  <d:response>
+                    <d:href>/dav/</d:href>
+                    <d:propstat>
+                      <d:prop>
+                        <d:resourcetype><d:collection/></d:resourcetype>
+                        <c:calendar-home-set><d:href>{home_href}</d:href></c:calendar-home-set>
+                      </d:prop>
+                      <d:status>HTTP/1.1 200 OK</d:status>
+                    </d:propstat>
+                  </d:response>
+                </d:multistatus>""",
+            )
+        return _xml_response(
+            207,
+            f"""<?xml version="1.0" encoding="utf-8"?>
+            <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+              <d:response>
+                <d:href>{pivot_url}</d:href>
+                <d:propstat>
+                  <d:prop>
+                    <d:resourcetype><d:collection/><c:calendar/></d:resourcetype>
+                    <d:displayname>Pivot</d:displayname>
+                  </d:prop>
+                  <d:status>HTTP/1.1 200 OK</d:status>
+                </d:propstat>
+              </d:response>
+            </d:multistatus>""",
+        )
+
+    with _make_client(handler) as client:
+        with pytest.raises(CalendarValidationError):
+            discover_caldav_calendars(
+                "https://caldav.example.com/dav/",
+                _basic_secret(),
+                client=client,
+            )
+
+    assert "192.168.1.50" not in seen_hosts
+    assert "127.0.0.1" not in seen_hosts
+
+
+def test_discover_caldav_calendars_sticky_origin_after_step1_redirect() -> None:
+    auth_seen: list[tuple[str, str | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        auth_seen.append((str(request.url), request.headers.get("Authorization")))
+        if request.url.host == "a.example.com" and request.url.path == "/dav/":
+            return httpx.Response(
+                302,
+                headers={"Location": "https://b.example.com/dav/"},
+            )
+        if request.url.host == "b.example.com" and request.url.path == "/dav/":
+            return _xml_response(
+                207,
+                """<?xml version="1.0" encoding="utf-8"?>
+                <d:multistatus xmlns:d="DAV:">
+                  <d:response>
+                    <d:href>/dav/</d:href>
+                    <d:propstat>
+                      <d:prop>
+                        <d:resourcetype><d:collection/></d:resourcetype>
+                        <d:current-user-principal>
+                          <d:href>https://a.example.com/principal/</d:href>
+                        </d:current-user-principal>
+                      </d:prop>
+                      <d:status>HTTP/1.1 200 OK</d:status>
+                    </d:propstat>
+                  </d:response>
+                </d:multistatus>""",
+            )
+        if request.url.host == "a.example.com" and request.url.path == "/principal/":
+            return _xml_response(
+                207,
+                """<?xml version="1.0" encoding="utf-8"?>
+                <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+                  <d:response>
+                    <d:href>/principal/</d:href>
+                    <d:propstat>
+                      <d:prop>
+                        <c:calendar-home-set>
+                          <d:href>https://a.example.com/home/</d:href>
+                        </c:calendar-home-set>
+                      </d:prop>
+                      <d:status>HTTP/1.1 200 OK</d:status>
+                    </d:propstat>
+                  </d:response>
+                </d:multistatus>""",
+            )
+        return _xml_response(207, '<d:multistatus xmlns:d="DAV:"/>')
+
+    # Cross-origin 302 refuses forwarding a non-empty PROPFIND body, so simulate
+    # Step 1 returning a redirected final_url on b.example.com and verify the
+    # sticky origin policy withholds Authorization on follow-up requests back to a.
+    with _make_client(handler) as client:
+        real_req = caldav_protocol.caldav_request
+
+        def _step1_redirect_stub(method, url, **kwargs):
+            if url == "https://a.example.com/dav/":
+                from tldw_chatbook.Calendar_Interop.caldav_egress import CalDavResponse
+
+                auth_seen.append((url, kwargs.get("headers", {}).get("Authorization")))
+                return CalDavResponse(
+                    status_code=207,
+                    headers=httpx.Headers({"Content-Type": "application/xml"}),
+                    content=(
+                        b'<?xml version="1.0" encoding="utf-8"?>'
+                        b'<d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/</d:href>'
+                        b'<d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype>'
+                        b'<d:current-user-principal><d:href>https://a.example.com/principal/</d:href>'
+                        b'</d:current-user-principal></d:prop>'
+                        b'<d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>'
+                    ),
+                    final_url="https://b.example.com/dav/",
+                    initial_ip_class="public",
+                )
+            return real_req(method, url, **kwargs)
+
+        original = caldav_protocol.caldav_request
+        caldav_protocol.caldav_request = _step1_redirect_stub  # type: ignore[assignment]
+        try:
+            items = discover_caldav_calendars(
+                "https://a.example.com/dav/",
+                _basic_secret(),
+                client=client,
+            )
+        finally:
+            caldav_protocol.caldav_request = original  # type: ignore[assignment]
+
+    assert items == []
+    assert auth_seen[0][0] == "https://a.example.com/dav/"
+    assert auth_seen[0][1] is not None
+    follow_ups = [(u, a) for u, a in auth_seen if u != "https://a.example.com/dav/"]
+    assert len(follow_ups) == 2
+    assert all(auth is None for _url, auth in follow_ups)
+
+
 # ---------------------------------------------------------------------------
 # fetch_caldav_calendar_events
 # ---------------------------------------------------------------------------
