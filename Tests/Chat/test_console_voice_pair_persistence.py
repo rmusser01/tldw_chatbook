@@ -600,8 +600,8 @@ def _insert_raw_voice_promotion_identity_set(
           deleted, client_id, version, feedback, role, variant_of,
           variant_number, is_selected_variant, total_variants, usage_json,
           metadata_json, provider_continuation_json, assistant_generation_state,
-          thinking_blocks_json
-        ) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, NULL, ?, 0, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL)"""
+          thinking_blocks_json, attachment_display_name
+        ) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, NULL, ?, 0, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?)"""
     user_feedback = "1;voice-user" if mutation == "user_feedback" else None
     assistant_feedback = (
         "1;voice-assistant" if mutation == "assistant_feedback" else None
@@ -639,6 +639,7 @@ def _insert_raw_voice_promotion_identity_set(
                 None,
                 None,
                 None,
+                "foreign.txt" if mutation == "user_attachment_name" else None,
             ),
         )
         cursor.execute(
@@ -663,6 +664,7 @@ def _insert_raw_voice_promotion_identity_set(
                     terminal_receipt_id=identities.terminal_receipt_id
                 ).to_json(),
                 "complete",
+                "foreign.txt" if mutation == "assistant_attachment_name" else None,
             ),
         )
         if mutation == "missing_semantic_revisions":
@@ -733,6 +735,8 @@ def _seed_existing_voice_promotion_identity_set(
         "mismatched_semantic_revision",
         "user_feedback",
         "assistant_feedback",
+        "user_attachment_name",
+        "assistant_attachment_name",
         "variant_state",
         "client_id",
         "timestamps",
@@ -922,6 +926,8 @@ def _seed_existing_voice_promotion_identity_set(
         "mismatched_semantic_revision",
         "user_feedback",
         "assistant_feedback",
+        "user_attachment_name",
+        "assistant_attachment_name",
         "variant_state",
         "client_id",
         "timestamps",

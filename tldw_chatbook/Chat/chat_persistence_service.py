@@ -705,10 +705,9 @@ class ChatPersistenceService:
             CompletedVoicePairCommit,
         )
         message_ids = (identities.user_message_id, identities.assistant_message_id)
-
         messages = cursor.execute(
             """SELECT id, conversation_id, parent_message_id, sender, content,
-                      image_data, image_mime_type, timestamp, ranking,
+                      image_data, image_mime_type, attachment_display_name, timestamp, ranking,
                       last_modified, deleted, client_id, version, feedback,
                       role, variant_of, variant_number, is_selected_variant,
                       total_variants, usage_json, metadata_json,
@@ -737,8 +736,7 @@ class ChatPersistenceService:
             identities.terminal_receipt_id
         )
         complete_mark = self.local_marks.console_terminal_outcome_mark_type(
-            identities.terminal_receipt_id,
-            "complete",
+            identities.terminal_receipt_id, "complete"
         )
         outcome_prefix = (
             f"{self.local_marks.CONSOLE_TERMINAL_OUTCOME_PREFIX}"
@@ -767,6 +765,7 @@ class ChatPersistenceService:
             and user["content"] == context.user_text
             and user["image_data"] is None
             and user["image_mime_type"] is None
+            and user["attachment_display_name"] is None
             and isinstance(user["timestamp"], datetime)
             and user["last_modified"] == user["timestamp"]
             and user["ranking"] is None
@@ -793,6 +792,7 @@ class ChatPersistenceService:
             and assistant["content"] == context.assistant_text
             and assistant["image_data"] is None
             and assistant["image_mime_type"] is None
+            and assistant["attachment_display_name"] is None
             and isinstance(assistant["timestamp"], datetime)
             and assistant["last_modified"] == assistant["timestamp"]
             and assistant["ranking"] is None
