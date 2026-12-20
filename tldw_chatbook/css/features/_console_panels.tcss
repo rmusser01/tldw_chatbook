@@ -2596,29 +2596,8 @@ ConsoleConversationActionMenu { width: $ds-conversation-menu-width; }
 .console-popover-value { width: $ds-size-8; height: $ds-control-height-compact; }
 .console-popover-source { width: $ds-size-18; }
 
-/* TASK-659.1: stay visible while the other status segments scroll. */
-#console-access {
-    width: auto;
-    min-width: $ds-size-7;
-    max-width: $ds-percent-90;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    max-height: $ds-size-1;
-    border: none;
-    padding: $ds-space-0;
-    margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
-    background: $ds-surface-raised;
-    color: $ds-text-primary;
-}
-
-#console-access:focus, #console-access:hover {
-    outline: none;
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
-    text-style: bold;
-}
-
-ConsoleAccessModal {
+/* TASK-659.1: Access details load on first open. */
+.console-access-screen {
     align: center middle;
 }
 
@@ -2629,6 +2608,11 @@ ConsoleAccessModal {
     border: round $ds-grid-line;
     background: $ds-surface-panel;
     padding: $ds-space-1;
+}
+
+App.-wide-viewport #console-access-dialog {
+  width: $ds-percent-85;
+  max-width: $ds-size-150;
 }
 
 #access-body {

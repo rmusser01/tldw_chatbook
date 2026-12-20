@@ -522,7 +522,7 @@ command APIs. Full qualification receipts retain their source and platform scope
 
 ## Inspecting access (TASK-659.1)
 
-The **Access** button stays pinned while the rest of the status bar scrolls. Long profiles switch to the compact label to leave up to one page for run status. An emergency hold takes priority so **Clear** stays visible. Tab to it and press Enter to inspect the selected chat. The folder counts omit private scratch. Narrow displays abbreviate read-only and writable as RO and RW. Open **Changes next run** to compare pending settings. Escape returns focus to Access.
+The **Access** button stays pinned while the rest of the status bar scrolls. Its styles load at startup. The details dialog loads `screen_modal_console_access.tcss` on first open (ADR-097). Long profiles switch to the compact label to leave up to one page for run status. An emergency hold takes priority so **Clear** stays visible. Tab to it and press Enter to inspect the selected chat. The folder counts omit private scratch. Narrow displays abbreviate read-only and writable as RO and RW. Open **Changes next run** to compare pending settings. Escape returns focus to Access.
 
 - **Tools & MCP** opens Permissions for the grant’s profile when its revision and policy digest are available. Select a tool and use **Revoke** on the session approval. **Profiles** opens Tool Profiles. **Privacy & Security** contains **Disarm raw CLI**.
 - A read-only folder limits structured access. An armed host shell can act with the OS user’s permissions outside those folders. Tool-specific rules and confirmation still apply.

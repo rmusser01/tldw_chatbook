@@ -69,7 +69,7 @@ See Docs/superpowers/plans/2026-12-13-console-effective-access.md.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Pinned Access beside the Console status text and added a keyboard-accessible details dialog. The dialog compares current and next-run settings, identifies temporary grant owners and links to Permissions, Profiles and Privacy & Security. Narrow terminals use RO and RW and retain the shell and kill-switch warnings.
+Pinned Access beside the Console status text and added a keyboard-accessible details dialog. The dialog loads its own stylesheet on first open to preserve the [ADR-097](../decisions/097-boot-budget-ratchets.md) startup budget. The dialog compares current and next-run settings, identifies temporary grant owners and links to Permissions, Profiles and Privacy & Security. Narrow terminals use RO and RW and retain the shell and kill-switch warnings.
 
 Chat/console_effective_access.py projects the selected chat’s live state. The controller and agent reply capture the actual admission and release it with the owning stream. Selected folders now retain exclusions frozen before their first tool call. The display reads the strict permission snapshot, never repairs a damaged store and never probes SSH. See backlog/decisions/414-console-effective-access.md and Docs/Architecture/console.md.
 
