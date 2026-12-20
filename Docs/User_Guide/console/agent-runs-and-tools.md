@@ -1332,21 +1332,24 @@ files could not be reverted, a notice counts them and names the first five,
 and the button returns to **Undo All** so you can try again.
 
 Undo removes a file the turn added only when it can prove the file didn't
-exist before the turn. When it can't, it keeps the file as the agent left it
-and names it in the notice as kept, with the reason. Delete the file yourself
-if the agent created it. That happens when:
+exist before the turn. When it can't, it keeps the file as the agent left it.
+The notice is a warning that lists the kept files, with one sentence per
+reason, and the button reads **Undone, N kept** when everything else was
+undone. Delete a kept file yourself if the agent created it. Undo keeps a file
+when:
 
-- Git ignores the file: your `.gitignore` lists it (such as `.env`), or it is
-  in a folder Change review always skips (such as `node_modules/`).
-- Change review skipped the file at the start of the turn because it was over
-  the size limit (10 MB), or because it was inside another Git repository.
-- The turn changed a `.gitignore`. **Undo All** restores an edited
-  `.gitignore` first, so the rest of the turn can still be undone. If you undo
-  files one at a time while the edit is still in place, Undo keeps every file
-  the turn added. If the turn created the `.gitignore`, Undo keeps it too, and
-  every other file the turn added.
-- An older version of Chatbook recorded the turn. Those versions didn't note
-  which files they skipped.
+- The file was there at the start of the turn but Change review didn't save a
+  copy: Git ignored it (your `.gitignore` or your global Git excludes list it,
+  such as `.env`, or it is in a folder Change review always skips, such as
+  `node_modules/`), it was over the size limit (10 MB), or it was inside
+  another Git repository. Undo goes by the rules as they were when the turn
+  started, so a file the turn un-ignores is still kept, and an ignored file the
+  turn created, such as a new log file, is still removed.
+- Its name matches a file from before the turn in different letter case or
+  accents (on macOS, `config.json` and `Config.json` are the same file).
+- The folder that holds it is now a link to another folder.
+- Change review has no record of what it skipped at the start of the turn,
+  for example because an older version of Chatbook recorded the turn.
 
 This applies to the Review screen's revert too.
 

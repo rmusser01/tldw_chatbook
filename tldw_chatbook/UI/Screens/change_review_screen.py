@@ -3351,11 +3351,10 @@ class ChangeReviewScreen(Screen):
                 severity="error",
             )
         elif failed:
-            names = ", ".join(f"{o.path} ({o.error})" for o in failed[:5])
-            self.notify(
-                f"{len(failed)} file(s) could not be reverted: {names}",
-                severity="error",
-            )
+            from tldw_chatbook.Workspaces.change_revert import revert_notice
+
+            message, severity = revert_notice(outcomes)
+            self.notify(message, severity=severity, markup=False)
         elif outcomes:
             self.notify(f"Reverted {len(outcomes)} file(s).")
         if self._active_turn is not None:

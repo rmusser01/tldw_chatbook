@@ -40,6 +40,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
@@ -95,6 +96,20 @@ def _exclude_pattern(rel_path: str) -> str:
     if escaped.endswith(" "):
         escaped = escaped[:-1] + "\\ "
     return "/" + escaped
+
+
+def fold_name(name: str) -> str:
+    """``name`` as a case- and accent-insensitive filesystem compares it.
+
+    macOS opens ``Config.json`` for ``config.json`` and an NFC name for its
+    NFD spelling, so two spellings with one fold can be one file.
+    """
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+#: A skip record ends in an empty token (no recorded path is empty), so a
+#: record cut short by a crash reads as missing, never as "nothing skipped".
+_SKIP_RECORD_END = b"\0"
 
 
 #: A lockdir older than this is treated as abandoned by a crashed process and
@@ -750,8 +765,15 @@ class ShadowRepo:
         return proc.returncode == 0
 
     def _exact_force_paths(self, paths: Sequence[str]) -> list[str]:
-        """Return safe existing file paths relative to the root."""
+        """Return safe existing file paths relative to the root.
+
+        Each path takes the spelling the file already has (TASK-47905): on
+        a case- or accent-insensitive filesystem the request's spelling
+        would stage a second index entry, which diffs as Added and which
+        Undo would then delete -- through the user's own file.
+        """
         exact_paths: list[str] = []
+        indexed: dict[str, str] | None = None
         for raw in paths:
             if not raw or raw == ".":
                 continue
@@ -771,8 +793,35 @@ class ShadowRepo:
                 continue
             if self._nested_owner(resolved) is not None:
                 continue
-            exact_paths.append(relative.as_posix())
+            try:
+                spelled = self._disk_spelling(relative)
+            except OSError:
+                spelled = relative.as_posix()
+            if indexed is None:
+                tokens = self._z_tokens("ls-files", "-z", "--cached")
+                indexed = {fold_name(token): token for token in tokens}
+            stored = indexed.get(fold_name(spelled), spelled)
+            try:
+                if stored != spelled and os.path.samefile(
+                    self.root / stored, self.root / spelled
+                ):
+                    spelled = stored
+            except OSError:
+                pass
+            exact_paths.append(spelled)
         return exact_paths
+
+    def _disk_spelling(self, relative: Path) -> str:
+        """``relative`` with each component spelled as its folder lists it."""
+        folder = self.root
+        parts: list[str] = []
+        for part in relative.parts:
+            names = os.listdir(folder)
+            if part not in names:
+                part = next((n for n in names if fold_name(n) == fold_name(part)), part)
+            parts.append(part)
+            folder = folder / part
+        return "/".join(parts)
 
     def _nested_owner(self, path: Path) -> str | None:
         """Return the nearest in-root ancestor carrying a Git marker."""
@@ -1047,14 +1096,18 @@ class ShadowRepo:
         return self.git_dir / "tldw-baseline-skips" / sha
 
     def _record_skips(self, sha: str) -> str:
-        """Union this snapshot's skipped existing paths into ``sha``'s record.
+        """Union the paths this snapshot left out into ``sha``'s record.
 
-        TASK-47905: a file a snapshot leaves out (over the size cap, or
-        inside a nested repo) reads as Added once a turn makes it trackable,
-        and Undo would delete it. One sha can be the baseline of several
+        TASK-47905: an existing file a snapshot leaves out -- ignored by the
+        rules in force then (the root's ``.gitignore`` files, the global
+        excludes, :data:`FORCED_EXCLUDES`), over the size cap, or inside a
+        nested repo -- reads as Added once a turn makes it trackable, and
+        Undo would delete it. Undo judges un-creates by this record, so a
+        later rule change cannot change the answer. Folders ignored whole
+        are recorded as ``dir/``. One sha can be the baseline of several
         windows, so the record is the union over every snapshot that
-        produced it: that only ever makes Undo refuse more. Paths only;
-        nested repos as their directory with a trailing ``/``.
+        produced it: that only ever makes Undo refuse more. Written with
+        fsync and an end marker; reuse refreshes its mtime for retention.
 
         Args:
             sha: The snapshot tip this call produced.
@@ -1065,31 +1118,68 @@ class ShadowRepo:
         record = self._skips_path(sha)
         if record is None:
             return sha
-        known = set(self.skipped_at(sha) or ())
+        listed = self._z_tokens(
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        )
+        # A folder holding only ignored files is listed too, beside its
+        # files; only a folder its rules ignore whole stands for its content.
+        folders = [rel for rel in listed if rel.endswith("/")]
+        if folders:
+            proc = self._run(
+                "check-ignore",
+                "-z",
+                "--stdin",
+                binary=True,
+                check=False,
+                # `./` keeps a leading ':' from being read as pathspec magic.
+                input_data=b"".join(os.fsencode(f"./{rel}") + b"\0" for rel in folders),
+            )
+            if proc.returncode in (0, 1):
+                ignored = {
+                    os.fsdecode(token)[2:]
+                    for token in proc.stdout.split(b"\0")
+                    if token
+                }
+                listed = [r for r in listed if not r.endswith("/") or r in ignored]
         skipped = {
+            *listed,
             *self.last_oversize_excluded,
             *(f"{rel}/" for rel in self.last_nested_repos),
         }
-        if record.exists() and skipped <= known:
+        known = self.skipped_at(sha)
+        if known is not None and skipped <= known:
+            os.utime(record)
             return sha
         record.parent.mkdir(parents=True, exist_ok=True)
         staging = record.with_name(f"{record.name}.tmp")
-        staging.write_bytes(
-            b"".join(os.fsencode(rel) + b"\0" for rel in sorted(known | skipped))
-        )
+        with open(staging, "wb") as fh:
+            fh.write(
+                b"".join(
+                    os.fsencode(rel) + b"\0"
+                    for rel in sorted(skipped | (known or set()))
+                )
+                + _SKIP_RECORD_END
+            )
+            fh.flush()
+            os.fsync(fh.fileno())
         staging.replace(record)
         return sha
 
-    def skipped_at(self, sha: str) -> tuple[str, ...] | None:
+    def skipped_at(self, sha: str) -> frozenset[str] | None:
         """Existing paths the snapshots that produced ``sha`` left out.
 
         Args:
             sha: A snapshot sha.
 
         Returns:
-            Root-relative paths (nested repos end in ``/``), or ``None``
-            when no snapshot recorded any (taken before TASK-47905, or the
-            record was lost) -- callers must then assume anything was.
+            Root-relative paths (folders end in ``/``), or ``None`` when no
+            complete record exists (taken before TASK-47905, lost, or cut
+            short) -- callers must then assume anything was.
         """
         record = self._skips_path(sha)
         if record is None:
@@ -1098,38 +1188,40 @@ class ShadowRepo:
             raw = record.read_bytes()
         except OSError:
             return None
-        return tuple(os.fsdecode(token) for token in raw.split(b"\0") if token)
+        body = raw[: -len(_SKIP_RECORD_END)]
+        if not raw.endswith(_SKIP_RECORD_END) or body and not body.endswith(b"\0"):
+            return None
+        return frozenset(os.fsdecode(token) for token in body.split(b"\0") if token)
 
-    def ignore_rules_changed(self, baseline: str) -> bool:
-        """Whether the root's ``.gitignore`` files differ from ``baseline``'s.
-
-        Compares the rule files in the baseline's tree with the ones on disk
-        now: one added, removed or edited since means today's ignore answers
-        are not the ones the baseline was taken under (TASK-47905).
+    def prune_skip_records(self, older_than: float) -> None:
+        """Delete skip records not written or reused since ``older_than``.
 
         Args:
-            baseline: The baseline snapshot sha.
+            older_than: POSIX timestamp; older records go.
+        """
+        folder = self.git_dir / "tldw-baseline-skips"
+        if not folder.is_dir():
+            return
+        for record in folder.iterdir():
+            try:
+                if record.stat().st_mtime < older_than:
+                    record.unlink()
+            except OSError:
+                continue
+
+    def tree_paths(self, commit: str) -> list[str]:
+        """Every file and folder path in ``commit``'s tree.
+
+        Args:
+            commit: Snapshot sha.
 
         Returns:
-            True when any rule file differs.
+            Root-relative paths.
+
+        Raises:
+            ChangeTrackingError: git could not list the tree.
         """
-
-        def rule_files(names: list[str]) -> set[str]:
-            return {name for name in names if Path(name).name == ".gitignore"}
-
-        at_baseline = rule_files(
-            self._z_tokens("ls-tree", "-r", "-z", "--name-only", baseline)
-        )
-        listed = self._z_tokens(
-            "ls-files", "-z", "--cached", "--others", "--exclude-standard"
-        )
-        now = {name for name in rule_files(listed) if (self.root / name).is_file()}
-        if at_baseline != now:
-            return True
-        return any(
-            self.file_bytes(baseline, name) != (self.root / name).read_bytes()
-            for name in now
-        )
+        return self._z_tokens("ls-tree", "-r", "-t", "-z", "--name-only", commit)
 
     # -- reading changes ---------------------------------------------------
 
@@ -1234,28 +1326,6 @@ class ShadowRepo:
         if proc.returncode != 0:
             return None
         return bytes(proc.stdout or b"")
-
-    def is_ignored(self, path: str) -> bool:
-        """Whether a snapshot's ``add -A`` would skip ``path`` by ignore rules.
-
-        Same rules the snapshot honors: the root's ``.gitignore`` files,
-        ``info/exclude`` (:data:`FORCED_EXCLUDES` plus the oversize/nested
-        entries) and the global excludes file. The index is not consulted,
-        so a force-added path still reports as ignored. Any answer other
-        than a clean "not ignored" counts as ignored: callers use this to
-        decide what they may delete.
-
-        Args:
-            path: Root-relative path.
-
-        Returns:
-            False only when git positively reports the path not ignored.
-        """
-        # `./` keeps a leading ':' from being read as pathspec magic.
-        proc = self._run(
-            "check-ignore", "--no-index", "-q", "--", f"./{path}", check=False
-        )
-        return proc.returncode != 1
 
     def force_add(self, paths: Sequence[str]) -> None:
         """Stage ``paths`` even when ignore rules would exclude them.

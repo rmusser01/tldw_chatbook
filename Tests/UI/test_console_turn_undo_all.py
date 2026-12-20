@@ -579,6 +579,90 @@ async def test_mounted_duplicate_root_undo_refuses_inline_and_routes_to_review(
 
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
+async def test_mounted_undo_that_kept_a_file_warns_once_and_ends_undone(
+    tmp_path,
+    monkeypatch,
+):
+    """TASK-47905: a file Undo kept is not a failure. The notice is a warning
+    naming the reason once, and the card ends "Undone, 1 kept", not a retry."""
+    from tldw_chatbook.Workspaces.change_revert import KEPT_SKIPPED
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    provider = _Provider(
+        [_row(1, root)],
+        {
+            1: [
+                ChangedFile(path="a.txt", status="M", adds=1, dels=1),
+                ChangedFile(path=".env", status="A", adds=1, dels=0),
+            ]
+        },
+    )
+    provider.outcomes_by_row = {
+        1: [
+            RevertOutcome(path="a.txt", ok=True),
+            RevertOutcome(
+                path=".env", ok=False, error="kept", kept_reason=KEPT_SKIPPED
+            ),
+        ]
+    }
+
+    app = _build_test_app()
+    notices: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(
+        app,
+        "notify",
+        lambda message, **kwargs: notices.append((message, kwargs.get("severity"))),
+    )
+    host = ConsoleHarness(app)
+    async with host.run_test(size=(160, 48)) as pilot:
+        screen = host.screen_stack[-1]
+        await _wait_for_selector(screen, pilot, "#console-native-composer")
+        store = screen._ensure_console_chat_store()
+        session = store.create_session(session_id="conv-kept-undo")
+        session.persisted_conversation_id = session.id
+        screen._ensure_console_chat_controller()
+        monkeypatch.setattr(
+            screen._review_selection,
+            "_console_change_review_provider",
+            lambda: provider,
+        )
+        store.append_message(
+            session.id,
+            role=ConsoleMessageRole.TOOL,
+            content="✎ Edited 2 files  +2 −1 — review with `v`",
+            change_review_run_id="run-1",
+        )
+        await screen._sync_native_console_chat_ui()
+
+        _, undo = await _wait_for_undo_all(screen, pilot)
+
+        undo.press()
+        await _wait_for(
+            pilot,
+            lambda: (
+                host.screen_stack[-1]
+                if isinstance(host.screen_stack[-1], ChangeRevertConfirmModal)
+                else None
+            ),
+            "kept-file confirmation",
+        )
+        await click_modal_button(pilot)
+        await _wait_for(
+            pilot,
+            lambda: undo if str(undo.label) == "Undone, 1 kept" else None,
+            "card marked Undone, 1 kept",
+        )
+        assert undo.disabled is True
+        (kept_notice,) = [n for n in notices if "Kept .env" in n[0]]
+        assert kept_notice == (
+            f"1 file(s) reverted. Kept .env: {KEPT_SKIPPED.format(it='it')}.",
+            "warning",
+        )
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
 async def test_mounted_partial_and_provider_failures_name_problem_and_allow_retry(
     tmp_path,
     monkeypatch,
@@ -700,4 +784,4 @@ def test_undo_notifications_render_external_text_literally(kind):
         screen, "token", None, SimpleNamespace(total_files=1), outcomes, error
     )
     assert sentinel in rendered[0]
-    assert finished == [{"success": False}]
+    assert [call["success"] for call in finished] == [False]

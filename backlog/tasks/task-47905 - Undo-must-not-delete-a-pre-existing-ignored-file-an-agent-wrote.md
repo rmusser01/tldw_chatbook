@@ -8,7 +8,7 @@ labels:
 - change-review
 - data-loss
 priority: high
-updated_date: 2026-12-20 18:56
+updated_date: 2026-12-20 20:41
 ---
 
 ## Description
@@ -28,7 +28,7 @@ Found in the 2026-12-19 independent review of the folder-mode design (Docs/super
 
 <!-- SECTION:PLAN:BEGIN -->
 1. Reproduce: real temp root with .gitignore'd .env holding user content; tracked turn where write_file rewrites it (touched paths derived via ChangeTurnTracker.tool_touched_paths, as production does); run the real Console Undo All (prepare/apply_console_turn_undo over AgentRunsChangeReviewProvider). Confirm red.
-2. Fix at the single delete site every Undo path shares: change_revert._guarded_uncreate. A B-absent path is deleted only when B would have captured it had it existed (shadow repo check-ignore --no-index says not ignored). Ignored/excluded paths are refused per path with a plain reason; the file is kept.
+2. Fix at the single delete site every Undo path shares: change_revert._guarded_uncreate. A B-absent path is deleted only when B would have captured it had it existed, judged by a record of what B's snapshot left out, written with B (round 3 replaced the first check-ignore approach; see notes). Otherwise the path is kept with a plain reason.
 3. Keep non-ignored un-create unchanged (positive control in the same turn).
 4. Negative control: revert the fix, confirm the regression test goes red.
 5. Update Docs/User_Guide Change review page for the refusal; run touched/importing tests, size ratchets, ruff F, ruff_gate, markup check, preflight.
@@ -37,33 +37,37 @@ Found in the 2026-12-19 independent review of the folder-mode design (Docs/super
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-The bug reproduced. Undo now never deletes a file it can't prove the turn created: it keeps the file and gives a plain reason.
+The bug reproduced. Undo now never deletes a file it can't prove the turn created: it keeps the file and says why.
 
-Reproduction (red on base 833ac8d952): a real temp root whose .gitignore lists .env, with user content in .env. A tracked turn rewrites the file. Its touched paths come from ChangeTurnTracker.tool_touched_paths over a write_file step, the same way production derives them. The test then runs the real Console Undo All: prepare/apply_console_turn_undo over AgentRunsChangeReviewProvider. The diff called .env "A", and Undo All deleted it: `AssertionError: Undo All deleted the user's .env`.
+Reproduction (red on base 833ac8d952): a real temp root whose .gitignore lists .env, with user content in .env. A tracked turn rewrites the file; its touched paths come from ChangeTurnTracker.tool_touched_paths over a write_file step, as in production. The real Console Undo All (prepare/apply_console_turn_undo over AgentRunsChangeReviewProvider) deleted it: `AssertionError: Undo All deleted the user's .env`.
 
-Root cause: a file absent from the turn's baseline (B) is not proof that the turn created it, because B only holds what its snapshot captured. change_revert._guarded_uncreate is the only delete in Change review, and every Undo route reaches it through revert_paths: the Console card's Undo All, the Review screen's u/U, and native confirmed Undo. It now deletes a B-absent path only when none of these refusals (_uncreate_refusal) applies:
-1. Ignored now. ShadowRepo.is_ignored runs `git check-ignore --no-index ./<path>` in the shadow repo, with the same .gitignore, info/exclude and global-excludes rules as `add -A`. --no-index makes a force-added path still count as ignored. The ./ prefix stops a leading ':' from being read as pathspec magic: probed, a bare ':env' answered "not ignored".
-2. Skipped by B. Every snapshot now unions the existing paths it left out (over the size cap, and nested repos as a "dir/" prefix) into git_dir/tldw-baseline-skips/<sha>, written atomically under the repo lock. A path found there is refused. If a baseline has no record (taken before this change, or the record was lost), every un-create is refused. Because one sha can be the baseline of several windows, the record is a union and can only cause more refusals. It is keyed by the B sha, not stored on the DB row: every window's baseline is a snapshot sha, while rows are written by four different callers, so the DB route would have needed a schema change and plumbing through each of them.
-3. Ignore rules changed. ShadowRepo.ignore_rules_changed compares the .gitignore files in B's tree (ls-tree) with those on disk (ls-files --cached --others --exclude-standard, then a byte comparison). If any were added, removed or edited, every un-create is refused with "kept: this turn changed the folder's ignore rules, so Chatbook can't tell whether this file existed before". revert_paths reverts .gitignore paths first (outcomes keep request order) and memoizes the comparison until a rule file is reverted. So Undo All of an edited .gitignore restores it, and the rest of the turn still undoes. The user's own .git/info/exclude is not checked: the shadow repo reads its own info/exclude, so the user's never affected what B captured.
+Root cause: a file absent from the turn's baseline (B) is not proof the turn created it; B holds only what its snapshot captured. change_revert._guarded_uncreate is the only delete in Change review, and every Undo route reaches it through revert_paths (Console Undo All, the Review screen's u/U, native confirmed Undo).
 
-Trade-offs: Undo keeps several kinds of genuinely new file that it used to delete: ignored files (a new .env, files under dist/ or node_modules/); every file added in a turn that created a .gitignore; and files added by turns recorded before this change. Each notice says why, and the safe direction was the coordinator's call. Un-create of non-ignored files in a turn that left the rules alone is unchanged.
+Fix (round 3 replaces round 2's check-ignore and ignore-rule byte compare, which an adversarial review broke):
+- B's own record. Every snapshot writes git_dir/tldw-baseline-skips/<sha>: the existing paths it left out, taken right after the commit with the same env and excludes as `add -A`: `ls-files -o -i --exclude-standard --directory` (.gitignore files, global excludes, FORCED_EXCLUDES, the oversize/nested info/exclude lines) plus the oversize and nested-repo lists (newline names never reach info/exclude). `--directory` also lists a folder that merely holds only ignored files beside those files, so folder entries are kept only when `check-ignore --stdin` says the folder itself is ignored. One sha can be several windows' baseline, so the record is a union. Written with fsync, then rename, and an empty-token end marker: an empty or cut-short record reads as missing. Reuse refreshes its mtime.
+- Un-create (_uncreate_refusal) deletes a B-absent path only when: every component is listed byte-for-byte by os.listdir of its folder, and no folder on the way is a symlink (realpath of the parent stays in the root); B's tree (ls-tree -r -t, read once per call) has no entry for the path or an ancestor that differs only by case or NFC (fold_name); a complete record exists; and neither the path nor an ancestor is in it. So each path is judged by B's rules, not today's: a self-ignored .gitignore or a global-excludes edit no longer changes the answer, autocrlf/symlinked .gitignore files no longer block every un-create, and an ignored file the turn created is removed again. A missing record refuses every un-create, which is why no check-ignore fallback remains: it could never allow a delete. Git failures fail closed (ls-tree is checked; a missing git raises).
+- Force paths take the stored spelling (_exact_force_paths): each component as its folder lists it, then the index's spelling when that names the same file (samefile), so `config.json` written over `Config.json` stages no second entry and diffs as one M row.
+- The .gitignore-first ordering in revert_paths is gone: with the record, order cannot change any answer.
+- Retention prunes a live root's records unused for retention_days plus one day (prune_skip_records); before, they went only with the container.
+- Notices: RevertOutcome.kept_reason marks a kept file. revert_notice (Console Undo All and the Review screen) gives one sentence per reason with up to five paths each, at warning severity when every other path reverted. A kept file is not a failure: the card ends "Undone, N kept" instead of offering a retry that would keep it again. That state lasts for the session; a reloaded card offers Undo All again.
+
+Trade-offs: Undo keeps genuinely new files when B's tree has a case/accent twin (also on case-sensitive Linux) and for turns recorded before this change. Every snapshot runs up to four more git commands: ls-files for the record, check-ignore when it lists folders, and ls-files --cached in each of the two force-path passes.
 
 AC#3 does not apply, because the bug reproduced.
 
-Evidence. Regression tests in Tests/Workspaces/test_change_revert.py, all red on the previous head e083db45c9:
-- a .gitignore'd .env, a forced-exclude path and a ':env' file, each written during Undo All;
-- a root .gitignore rule removed and then the file written; the same with a nested .gitignore;
-- a sparse file of 10 MB + 1 byte shrunk under the cap;
-- a nested repo whose .git the turn removed;
-- a missing skip record.
-Positive controls: Undo All of an edited .gitignore still removes a new .editorconfig, which sorts before .gitignore. A new tracked file in a turn that left the rules alone is still removed. Negative controls: disabling the rules check reds both rule tests; disabling the skip check reds the size, nested-repo and missing-record tests; removing the rule-files-first ordering reds the Undo All test; removing ./ reds the ':env' case.
+Evidence: Tests/Workspaces/test_change_revert.py.
+- Round 3 tests, red on 7e6afecad1 unless noted, each turned from a reviewer repro where one existed: force-path spelling (case, NFD, NFD on disk); un-create of a case or NFD twin, one row and Undo All; a self-ignored .gitignore and a global-excludes edit; an ignored file the turn created, also in a folder holding only ignored files (record read once per call); autocrlf and symlinked .gitignore; a folder turned symlink (green before only because check-ignore exited 128); an empty and a truncated record; git failing or missing (green before too); grouped notice. Tests/Workspaces/test_change_bounds.py: record pruning. Tests/UI: card "Undone, 2 kept" and the mounted Console flow (warning, "Undone, 1 kept"), both red on the old UI.
+- Negative controls, each red: spelling checks off (case one-row/Undo All); link checks off (symlink test); record check off (10 tests); no-record check off (3 tests); the index-spelling step off (NFD on disk).
 
-Checks (2026-12-20, rebased onto 1337708e6d):
-- Change-tracking, revert and Undo files (12 files, -n 3): 401 passed, 6 failed. Rerun serially, 5 of the 6 pass on both base and branch; they were native await_baseline timeouts under load. test_workspace_shadow_roundtrip fails on base too.
-- Both size ratchets: 246 passed.
-- ruff --select F: clean. ruff_gate: RATCHET OK. check_markup_interpolation: OK. preflight (PYTHON=.venv): all derived-artifact checks passed.
+The reviewer's repro scripts (case, nfd, nfdbig, selfign, globalign, crlf, symgi, symlink) all end safe on this head: the user's file is kept or restored, and new files are removed.
 
-Files: tldw_chatbook/Workspaces/change_revert.py, tldw_chatbook/Workspaces/change_tracking.py, Tests/Workspaces/test_change_revert.py, Docs/User_Guide/console/agent-runs-and-tools.md.
+Checks (2026-12-20, on 1337708e6d):
+- 20 change-tracking, revert and Undo files (-n 3): 503 passed, 15 failed. Rerun serially, 12 pass. The 2 test_console_turn_file_card_factory tests fail the same way on base (RecoveryRequired: raw_source_selection_changed). test_real_native_git_pins_helpers_preserves_ignore_and_historical_bytes is flaky on both: it failed 1 of 3 runs on base and 1 of 3 on the branch, against a 5 s wait.
+- Both size ratchets: 246 passed. chat_screen.py is 5 lines shorter, change_review_screen.py 1 line shorter.
+- ruff --select F: clean. Tests/lint/ruff_gate.py: RATCHET OK. check_markup_interpolation: OK. The kept count in the button label goes through escape_markup.
+- preflight (PYTHON=.venv, scratch HOME): all derived-artifact checks passed. The touched test files re-run at the end: 113 passed, plus 2 that failed under -n 3 with RecoveryRequired: bootstrap_creation_unsettled and pass serially.
+
+Files: tldw_chatbook/Workspaces/change_revert.py, change_tracking.py, change_retention.py; tldw_chatbook/UI/Screens/chat_screen.py, change_review_screen.py; tldw_chatbook/Widgets/Console/console_turn_file_card.py; Tests/Workspaces/test_change_revert.py, test_change_bounds.py; Tests/UI/test_console_turn_undo_all.py, test_console_turn_file_card.py; Docs/User_Guide/console/agent-runs-and-tools.md.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

@@ -276,6 +276,22 @@ async def test_undo_all_press_posts_once_and_enters_busy_state():
 
 
 @pytest.mark.asyncio
+async def test_undo_that_kept_files_ends_undone_with_the_count():
+    """TASK-47905: kept files end the card in a clear state, not a retry."""
+
+    app = _UndoCaptureHost(_FakeProvider())
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = await _undo_ready_card(pilot)
+        undo = card.query_one(".console-turn-file-undo-all-btn", Button)
+        await card.begin_undo_all()
+        card.finish_undo_all(success=True, kept=2)
+        await pilot.pause()
+
+        assert str(undo.label) == "Undone, 2 kept"
+        assert undo.disabled is True
+
+
+@pytest.mark.asyncio
 async def test_undo_completion_keeps_history_and_review_reachable():
     """Undo marks state; it never erases the historical changed-file card."""
 

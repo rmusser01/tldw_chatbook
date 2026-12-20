@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import sys
+import unicodedata
+
 import pytest
 
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
@@ -365,8 +368,8 @@ def test_undo_keeps_a_file_whose_ignore_rule_the_turn_removed(
 ):
     """TASK-47905: the turn deletes the ignore rule that hid a pre-existing
     file, then writes the file. B never had it, and at Undo it reads as not
-    ignored -- but the rules it is judged by are not B's. While the turn's
-    ignore rules still differ from B, no un-create may run.
+    ignored -- but today's rules are not B's. B's own record of what it left
+    out still names the file, so Undo keeps it.
     """
     name = target.rsplit("/", 1)[-1]
 
@@ -389,14 +392,13 @@ def test_undo_keeps_a_file_whose_ignore_rule_the_turn_removed(
     assert (root / target).read_text().startswith(_USER_TEXT), (
         f"Undo deleted the user's {target} after the turn un-ignored it"
     )
-    assert not outcome.ok and "ignore rules" in outcome.error, outcome
+    assert outcome.kept_reason, outcome
 
 
-def test_undo_all_restores_edited_ignore_rules_before_any_uncreate(tmp_path):
-    """Undo All reverts the turn's .gitignore edit first, so the rules are
-    B's again and a genuinely new file the same turn made is still removed,
-    while the un-ignored pre-existing file is kept. The new file sorts
-    BEFORE .gitignore, so this fails unless rule files are reverted first."""
+def test_undo_all_after_a_gitignore_edit_keeps_only_what_existed(tmp_path):
+    """Undo All after a .gitignore edit keeps the un-ignored pre-existing
+    file and still removes a genuinely new one, whatever order the paths
+    come in: each is judged by the rules when the turn started."""
 
     def before(root):
         (root / ".gitignore").write_text(".env\n")
@@ -493,3 +495,315 @@ def test_undo_refuses_an_uncreate_when_the_baseline_has_no_skip_record(turn):
 
     assert (root / "new.txt").exists()
     assert not outcome.ok and "no record" in outcome.error, outcome
+
+
+def _filesystem_folds(tmp_path, stored, variant):
+    """Whether this filesystem opens ``stored`` when asked for ``variant``."""
+    probe = tmp_path / "fold-probe"
+    probe.mkdir(exist_ok=True)
+    (probe / stored).write_text("x")
+    return (probe / variant).exists()
+
+
+_NFC_NAME = unicodedata.normalize("NFC", "café.txt")
+_SPELLINGS = [
+    pytest.param("Config.json", "config.json", id="case"),
+    pytest.param(_NFC_NAME, unicodedata.normalize("NFD", _NFC_NAME), id="nfd"),
+]
+
+
+@pytest.mark.parametrize(
+    ("stored", "variant", "row"),
+    [
+        *((*p.values, p.values[0]) for p in _SPELLINGS),
+        # A name stored decomposed on disk: Git on macOS indexes it composed.
+        pytest.param(
+            unicodedata.normalize("NFD", _NFC_NAME),
+            unicodedata.normalize("NFD", _NFC_NAME),
+            _NFC_NAME,
+            id="nfd-on-disk",
+            marks=pytest.mark.skipif(
+                sys.platform != "darwin", reason="Git precomposes names on macOS"
+            ),
+        ),
+    ],
+)
+def test_write_tool_paths_take_the_spelling_already_stored(
+    tmp_path, stored, variant, row
+):
+    """On a case- or accent-insensitive filesystem the agent's ``config.json``
+    opens the user's ``Config.json``. Staging the request's spelling added a
+    second index entry that diffed as Added; the turn must show one modified
+    file under the name already on disk, or already in the index."""
+    if not _filesystem_folds(tmp_path, stored, variant):
+        pytest.skip("this filesystem keeps the two spellings apart")
+
+    def before(root):
+        (root / stored).write_text(_USER_TEXT)
+
+    def during(root):
+        (root / variant).write_text("agent edit\n")
+
+    *_, changed = _tracked_turn(tmp_path, before, during, touched=(variant,))
+
+    assert changed == {row: "M"}, changed
+
+
+@pytest.mark.parametrize("undo_all", [False, True], ids=["one-row", "undo-all"])
+@pytest.mark.parametrize(("stored", "variant"), _SPELLINGS)
+def test_undo_keeps_a_file_whose_added_row_differs_only_in_spelling(
+    tmp_path, monkeypatch, stored, variant, undo_all
+):
+    """Whatever stages a second spelling of an existing file (a case-only
+    rename does too; here the snapshot's spelling map is switched off), its
+    Added row names the user's file: deleting ``config.json`` on such a
+    filesystem unlinks ``Config.json``."""
+    from tldw_chatbook.Workspaces import change_tracking
+
+    if not _filesystem_folds(tmp_path, stored, variant):
+        pytest.skip("this filesystem keeps the two spellings apart")
+    monkeypatch.setattr(change_tracking, "fold_name", str)
+
+    def before(root):
+        (root / stored).write_text(_USER_TEXT)
+
+    def during(root):
+        (root / variant).write_text(_USER_TEXT + "AGENT_ADDED=1\n")
+
+    service, db, root, row, changed = _tracked_turn(
+        tmp_path, before, during, touched=(variant,)
+    )
+    assert changed.get(variant) == "A", changed
+
+    paths = sorted(changed) if undo_all else [variant]
+    outcomes = revert_paths(service, db, row, paths, run_active=lambda: False)
+
+    by_path = {o.path: o for o in outcomes}
+    assert (root / stored).read_text().startswith(_USER_TEXT), (
+        "Undo deleted the user's file through another spelling of its name"
+    )
+    # Git itself may resolve the accented spelling and restore from B (it
+    # precomposes on macOS); otherwise the row must be kept, never deleted.
+    outcome = by_path[variant]
+    assert outcome.ok or "letter case" in outcome.error, outcome
+
+
+@pytest.mark.parametrize("rule_source", ["self-ignored", "global"])
+def test_undo_judges_a_file_by_the_rules_when_the_turn_started(
+    tmp_path, monkeypatch, rule_source
+):
+    """``.env`` was ignored when the turn started -- by a .gitignore that also
+    ignores itself (so no snapshot holds the rule), or by the global excludes
+    file. The rule is then dropped; Undo must still keep ``.env``."""
+    home = tmp_path / "home"
+    global_ignore = home / ".config" / "git" / "ignore"
+    global_ignore.parent.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+
+    def before(root):
+        if rule_source == "global":
+            global_ignore.write_text(".env\n")
+        else:
+            (root / ".gitignore").write_text(".gitignore\n.env\n")
+        (root / ".env").write_text(_USER_TEXT)
+
+    def during(root):
+        if rule_source == "self-ignored":
+            (root / ".gitignore").write_text(".gitignore\n")
+        (root / ".env").write_text(_USER_TEXT + "AGENT_ADDED=1\n")
+
+    service, db, root, row, changed = _tracked_turn(
+        tmp_path, before, during, touched=(".env",)
+    )
+    assert changed == {".env": "A"}, changed
+    global_ignore.write_text("")  # the user edits the global excludes first
+
+    (outcome,) = revert_paths(service, db, row, [".env"], run_active=lambda: False)
+
+    assert (root / ".env").read_text().startswith(_USER_TEXT), (
+        "Undo deleted .env once the rule that hid it was gone"
+    )
+    assert outcome.kept_reason, outcome
+
+
+def test_undo_removes_ignored_files_the_turn_created(tmp_path, monkeypatch):
+    """Judged by the turn's own starting record, an ignored file that did not
+    exist then is the turn's to remove -- also inside a folder that held only
+    ignored files. The record is read once per revert."""
+    from tldw_chatbook.Workspaces.change_tracking import ShadowRepo
+
+    def before(root):
+        (root / ".gitignore").write_text("*.log\n")
+        (root / "logs").mkdir()
+        (root / "logs" / "old.log").write_text("the user's log\n")
+
+    def during(root):
+        (root / "logs" / "debug.log").write_text("agent log\n")
+        (root / "logs" / "notes.md").write_text("agent notes\n")
+
+    service, db, root, row, changed = _tracked_turn(
+        tmp_path, before, during, touched=("logs/debug.log",)
+    )
+    assert changed == {"logs/debug.log": "A", "logs/notes.md": "A"}, changed
+    reads = []
+    real_read = ShadowRepo.skipped_at
+    monkeypatch.setattr(
+        ShadowRepo,
+        "skipped_at",
+        lambda self, sha: reads.append(sha) or real_read(self, sha),
+    )
+
+    outcomes = revert_paths(service, db, row, sorted(changed), run_active=lambda: False)
+
+    assert all(o.ok for o in outcomes), outcomes
+    assert not (root / "logs" / "debug.log").exists()
+    assert not (root / "logs" / "notes.md").exists()
+    assert (root / "logs" / "old.log").read_text() == "the user's log\n"
+    assert reads.count(row["baseline_sha"]) == 1, reads
+
+
+@pytest.mark.parametrize("rules_file", ["crlf", "symlink"])
+def test_rule_files_git_reads_unlike_their_bytes_do_not_block_undo(
+    tmp_path, monkeypatch, rules_file
+):
+    """A .gitignore saved with CRLF under core.autocrlf, or one that is a
+    symlink, never byte-matched its stored copy: every turn then claimed the
+    ignore rules changed and Undo kept every new file."""
+    import os
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    if rules_file == "crlf":
+        (home / ".gitconfig").write_text("[core]\n\tautocrlf = true\n")
+
+    def before(root):
+        if rules_file == "crlf":
+            (root / ".gitignore").write_bytes(b"*.log\r\n")
+        else:
+            (tmp_path / "dotfiles_gitignore").write_text("*.log\n")
+            os.symlink(tmp_path / "dotfiles_gitignore", root / ".gitignore")
+        (root / "a.txt").write_text("x\n")
+
+    def during(root):
+        (root / "new.py").write_text("print(1)\n")
+
+    service, db, root, row, changed = _tracked_turn(tmp_path, before, during)
+    assert changed == {"new.py": "A"}, changed
+
+    (outcome,) = revert_paths(service, db, row, ["new.py"], run_active=lambda: False)
+
+    assert outcome.ok, outcome
+    assert not (root / "new.py").exists()
+
+
+def test_undo_keeps_a_file_whose_folder_is_now_a_link(tmp_path):
+    """B had ``link -> real/``; the turn made ``link/`` a folder holding
+    ``x.txt``. Restoring ``link`` puts the symlink back, so deleting
+    ``link/x.txt`` would unlink the user's ``real/x.txt``."""
+    import os
+
+    def before(root):
+        (root / "real").mkdir()
+        (root / "real" / "x.txt").write_text(_USER_TEXT)
+        os.symlink("real", root / "link")
+
+    def during(root):
+        os.unlink(root / "link")
+        (root / "link").mkdir()
+        (root / "link" / "x.txt").write_text("agent\n")
+
+    service, db, root, row, changed = _tracked_turn(tmp_path, before, during)
+    assert changed == {"link": "D", "link/x.txt": "A"}, changed
+
+    outcomes = revert_paths(service, db, row, sorted(changed), run_active=lambda: False)
+
+    by_path = {o.path: o for o in outcomes}
+    assert (root / "link").is_symlink()
+    assert (root / "real" / "x.txt").read_text() == _USER_TEXT
+    assert by_path["link/x.txt"].kept_reason, by_path["link/x.txt"]
+    assert "link" in by_path["link/x.txt"].error
+
+
+@pytest.mark.parametrize("damage", ["empty", "truncated"])
+def test_a_damaged_skip_record_reads_as_missing(tmp_path, damage):
+    """A record cut short (a crash mid-write) must not read as "nothing was
+    skipped": Undo then keeps every file it cannot prove new."""
+
+    def before(root):
+        (root / ".gitignore").write_text(".env\n")
+        (root / ".env").write_text(_USER_TEXT)
+
+    def during(root):
+        (root / "new.txt").write_text("created\n")
+
+    service, db, root, row, changed = _tracked_turn(tmp_path, before, during)
+    assert changed == {"new.txt": "A"}, changed
+    repo = service.repo_for_root(root)
+    record = repo.git_dir / "tldw-baseline-skips" / row["baseline_sha"]
+    raw = record.read_bytes()
+    record.write_bytes(b"" if damage == "empty" else raw[:-1])
+
+    (outcome,) = revert_paths(service, db, row, ["new.txt"], run_active=lambda: False)
+
+    assert (root / "new.txt").exists()
+    assert not outcome.ok and "no record" in outcome.error, outcome
+
+
+@pytest.mark.parametrize("failure", ["git-fails", "git-missing"])
+def test_a_git_failure_during_undo_keeps_the_file(turn, monkeypatch, failure):
+    """Every read the guard makes must fail closed: no answer is no proof."""
+    import subprocess
+
+    from tldw_chatbook.Workspaces.change_tracking import ShadowRepo
+
+    service, db, root, row = turn
+    real = ShadowRepo._run_process
+
+    def broken(self, cmd, env, **kwargs):
+        if not {"show", "ls-tree", "check-ignore", "ls-files"} & set(cmd):
+            return real(self, cmd, env, **kwargs)
+        if failure == "git-missing":
+            raise FileNotFoundError(cmd[0])
+        empty = b"" if kwargs.get("binary") else ""
+        return subprocess.CompletedProcess(cmd, 128, empty, empty)
+
+    monkeypatch.setattr(ShadowRepo, "_run_process", broken)
+
+    (outcome,) = revert_paths(service, db, row, ["new.txt"], run_active=lambda: False)
+
+    assert (root / "new.txt").exists()
+    assert not outcome.ok, outcome
+
+
+def test_revert_notice_groups_kept_files_by_reason():
+    """One sentence per reason, not one per file; a warning, not an error,
+    when every file Undo did not keep was reverted."""
+    from tldw_chatbook.Workspaces.change_revert import (
+        KEPT_LINK,
+        KEPT_SKIPPED,
+        RevertOutcome,
+        revert_notice,
+    )
+
+    outcomes = [
+        RevertOutcome(path="a.txt", ok=True),
+        RevertOutcome(path=".env", ok=False, error="kept", kept_reason=KEPT_SKIPPED),
+        RevertOutcome(path=".npmrc", ok=False, error="kept", kept_reason=KEPT_SKIPPED),
+        RevertOutcome(path="link/x", ok=False, error="kept", kept_reason=KEPT_LINK),
+    ]
+
+    message, severity = revert_notice(outcomes)
+
+    assert severity == "warning"
+    assert message.startswith("1 file(s) reverted. Kept .env, .npmrc: "), message
+    assert message.count(KEPT_SKIPPED.format(it="them")) == 1, message
+    assert f"Kept link/x: {KEPT_LINK.format(it='it')}" in message, message
+
+    failed = [*outcomes, RevertOutcome(path="b.txt", ok=False, error="disk full")]
+    message, severity = revert_notice(failed)
+
+    assert severity == "error"
+    assert "1 file(s) not reverted: b.txt (disk full)" in message, message

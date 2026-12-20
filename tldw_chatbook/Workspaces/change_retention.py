@@ -163,6 +163,11 @@ def prune_change_history(
                     repos_reset += 1
                     continue
                 repo = service.repo_for_root(root)
+                # Snapshots stay reachable, but a baseline's skip record
+                # (TASK-47905) is refreshed whenever its sha is reused, so one
+                # untouched past retention backs no surviving row. The day of
+                # slack covers a turn that straddles the cutoff.
+                repo.prune_skip_records(cutoff.timestamp() - 86400)
                 # The sweep already holds this container's cross-process
                 # lockdir (above) -- taking repo._locked() here would deadlock
                 # on the very same lock.d.

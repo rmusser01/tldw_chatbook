@@ -20218,9 +20218,11 @@ class ChatScreen(BaseAppScreen):
                 )
             self._finish_console_turn_undo(token, card, success=False)
             return
+        from tldw_chatbook.Workspaces.change_revert import revert_notice
+
         unsettled = [outcome for outcome in outcomes if not outcome.settled]
-        failed = [outcome for outcome in outcomes if not outcome.ok]
-        succeeded = [outcome for outcome in outcomes if outcome.ok]
+        kept = [outcome for outcome in outcomes if outcome.kept_reason]
+        failed = [o for o in outcomes if not o.ok and not o.kept_reason]
         success = (
             bool(outcomes)
             and not failed
@@ -20233,16 +20235,9 @@ class ChatScreen(BaseAppScreen):
                 "Native work remains protected.",
                 severity="error",
             )
-        elif failed:
-            detail = ", ".join(
-                f"{outcome.path} ({outcome.error})" for outcome in failed[:5]
-            )
-            self.app_instance.notify(
-                f"{len(succeeded)} file(s) reverted; "
-                f"{len(failed)} file(s) not reverted: {detail}",
-                severity="error",
-                markup=False,
-            )
+        elif failed or kept:
+            message, severity = revert_notice(outcomes)
+            self.app_instance.notify(message, severity=severity, markup=False)
         elif success:
             self.app_instance.notify(f"Reverted {len(outcomes)} file(s).", markup=False)
         else:
@@ -20250,17 +20245,17 @@ class ChatScreen(BaseAppScreen):
                 "Undo All did not return a complete result. Open Review and try again.",
                 severity="warning",
             )
-        self._finish_console_turn_undo(token, card, success=success)
+        self._finish_console_turn_undo(token, card, success=success, kept=len(kept))
 
     def _finish_console_turn_undo(
-        self, token: object, card: ConsoleTurnFileCard, *, success: bool
+        self, token: object, card: ConsoleTurnFileCard, *, success: bool, kept: int = 0
     ) -> None:
         """Release one exact operation and update its card when still mounted."""
         if self._console_turn_undo_token is not token:
             return
         self._console_turn_undo_token = None
         if card.is_mounted:
-            card.finish_undo_all(success=success)
+            card.finish_undo_all(success=success, kept=kept)
 
     def _route_console_pending_approval_focus(
         self, *, notify_missing: bool = True

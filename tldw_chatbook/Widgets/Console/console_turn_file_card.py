@@ -31,7 +31,7 @@ from tldw_chatbook.Chat.console_display_state import (
     split_unified_diff,
     turn_file_entries,
 )
-from tldw_chatbook.Utils.input_validation import validate_text_input
+from tldw_chatbook.Utils.input_validation import escape_markup, validate_text_input
 from tldw_chatbook.Widgets.glyph_fallback import resolve_glyph
 
 _CHEVRON_CLOSED = "▸"
@@ -267,6 +267,9 @@ class ConsoleTurnFileCard(Vertical):
         self._undo_available = False
         self._undo_in_flight = False
         self._undo_complete = False
+        #: Files the finished Undo All kept because it couldn't prove the
+        #: turn created them (TASK-47905).
+        self._undo_kept = 0
 
     @property
     def marker_text(self) -> str:
@@ -560,11 +563,17 @@ class ConsoleTurnFileCard(Vertical):
         self._sync_undo_button()
         return True
 
-    def finish_undo_all(self, *, success: bool) -> None:
-        """Leave the busy state after cancellation, refusal, or completion."""
+    def finish_undo_all(self, *, success: bool, kept: int = 0) -> None:
+        """Leave the busy state after cancellation, refusal, or completion.
+
+        Args:
+            success: Every file was reverted or deliberately kept.
+            kept: How many of those Undo kept.
+        """
         self._undo_in_flight = False
         if success:
             self._undo_complete = True
+            self._undo_kept = kept
         self._sync_undo_button()
 
     def _sync_undo_button(self) -> None:
@@ -573,7 +582,14 @@ class ConsoleTurnFileCard(Vertical):
         if not buttons:
             return
         button = buttons[0]
-        if self._undo_complete:
+        if self._undo_complete and self._undo_kept:
+            button.label = f"Undone, {escape_markup(str(self._undo_kept))} kept"
+            button.tooltip = (
+                "This turn's file changes were undone, except files Undo "
+                "couldn't prove the turn created"
+            )
+            button.disabled = True
+        elif self._undo_complete:
             button.label = "Undone"
             button.tooltip = "This turn's file changes were undone"
             button.disabled = True

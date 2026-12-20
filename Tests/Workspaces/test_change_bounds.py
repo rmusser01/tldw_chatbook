@@ -326,6 +326,34 @@ class TestRetention:
         assert len(db.change_snapshots_for_run(run)) == 1
         assert service.repo_for_root(root).git_dir.exists()
 
+    def test_live_repo_drops_skip_records_unused_past_retention(
+        self, tracked, tmp_path
+    ):
+        """TASK-47905: a live root's skip records go with retention, not
+        only with the whole container."""
+        import os as _os
+        import time as _time
+
+        from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+        from tldw_chatbook.Workspaces.change_retention import (
+            prune_change_history,
+        )
+
+        tracker, service, root = tracked
+        db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
+        self._turn_row(tracked, db)
+        records = service.repo_for_root(root).git_dir / "tldw-baseline-skips"
+        fresh = sorted(records.iterdir())
+        stale = records / ("0" * 40)
+        stale.write_bytes(b"\0")
+        old = _time.time() - 90 * 86400
+        _os.utime(stale, (old, old))
+
+        prune_change_history(db, service)
+
+        assert not stale.exists()
+        assert fresh and sorted(records.iterdir()) == fresh
+
     def test_orphaned_repo_dir_removed_by_age(self, tracked, tmp_path):
         import os as _os
         import time as _time
