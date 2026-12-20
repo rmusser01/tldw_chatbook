@@ -1162,10 +1162,14 @@ def _classify_git(args: Sequence[str]) -> OneWayDoorMatch | None:
             )
 
     if subcmd == "restore":
-        if "W" in short_flags or "--worktree" in long_flags:
+        is_worktree_explicit = "W" in short_flags or "--worktree" in long_flags
+        is_staged_only = "S" in short_flags or "--staged" in long_flags
+        if is_worktree_explicit or (
+            not is_staged_only and ("." in pre_pos or "." in post_pos)
+        ):
             return OneWayDoorMatch(
                 category="git_irreversible",
-                reason="git restore --worktree overwrites working-tree files",
+                reason="git restore overwrites working-tree files",
                 scope="invocation",
                 label="Irreversible git action",
             )
@@ -1682,3 +1686,24 @@ def classify_invocation_one_way_door(
                 return sql_match
 
     return None
+
+
+def is_one_way_door_tool_call(
+    classify_one_way_door: Callable[[Any], Any] | None,
+    call: Any,
+) -> bool:
+    """Return True when runtime ``call`` matches ADR-416 Layer A or Layer B."""
+    if classify_one_way_door is not None:
+        return classify_one_way_door(call) is not None
+    if classify_invocation_one_way_door("", call.name, call.args) is not None:
+        return True
+    if call.name.startswith("mcp__"):
+        parts = call.name[5:].split("__", 1)
+        if len(parts) == 2 and parts[0] and parts[1]:
+            return (
+                classify_invocation_one_way_door(
+                    f"local:{parts[0]}", parts[1], call.args, source="local"
+                )
+                is not None
+            )
+    return False

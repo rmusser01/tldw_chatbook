@@ -1508,6 +1508,16 @@ def test_owd_stamps_discarded_on_every_refusal_path(tmp_path: Path) -> None:
                 state="ask", origin="global_default"
             )
             assert mcp_provider.invoke("delete_repo", {"repo": "x"}).ok is False
+
+        # ADR-373 per-session disabled tool refusal also discards any live stamp.
+        mcp_provider._disabled_tool_ids = frozenset({mcp_tool.tool_id})
+        mcp_provider.stamp_one_way_door_call(
+            RUN_ID, "m-disabled", "delete_repo", {"repo": "x"}, "approve_once"
+        )
+        with use_run_id(RUN_ID), use_tool_call_id("m-disabled"):
+            assert mcp_provider.invoke("delete_repo", {"repo": "x"}).ok is False
+            mcp_provider._disabled_tool_ids = frozenset()
+            assert mcp_provider.invoke("delete_repo", {"repo": "x"}).ok is False
     finally:
         loop.close()
 

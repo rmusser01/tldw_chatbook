@@ -447,6 +447,8 @@ def test_builtin_inventory_does_not_inherit_annotations_from_raw_payload():
         ("git branch -D feat", "git_irreversible"),
         ("git checkout -- .", "git_irreversible"),
         ("git restore --worktree src/app.py", "git_irreversible"),
+        ("git restore .", "git_irreversible"),
+        ("git restore -- .", "git_irreversible"),
         # Database destructive
         ('sqlite3 app.db "DROP TABLE users;"', "database_destructive"),
         ('psql -c "TRUNCATE TABLE logs;"', "database_destructive"),
@@ -535,6 +537,7 @@ def test_layer_b_shell_classifies_irreversible_commands(
         "git checkout main",
         "git checkout -b new-feat",
         "git restore --staged app.py",
+        "git restore --staged .",
         "git clean -n",
         "git push --dry-run origin main",
         "ls -la",
