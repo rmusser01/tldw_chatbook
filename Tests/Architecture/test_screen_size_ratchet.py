@@ -1945,6 +1945,10 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: guard, the Read later door call sites and Sets count): 33916 lines, 1321
     #: methods (measured). The dated TASK-34000.36 blocks above record the
     #: per-commit growth on their own bases.
+    #: 2026-12-19, TASK-37360 (PR #3569, rebased onto dev 829acecff0 after
+    #: #4236): the Media reset landing in ``_reset_focus`` and the withdrawal's
+    #: ``landing`` argument (+5 lines): 33804 -> 33809 lines, methods 1317
+    #: within the row's 1319 (measured).
     "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33916, 1321),
 }
 
