@@ -137,6 +137,25 @@ def binding_bytes(directory: Path) -> int:
 _NO_STOP_RESULT = object()
 
 
+def _with_run_logs(authority):
+    """Add the root-relative run-log exclusions to one live authority."""
+    if authority is None:
+        return None
+    from tldw_chatbook.Tools.workspace_file_roots import run_log_exclusions
+
+    logs = tuple(e for e in run_log_exclusions() if e not in authority.exclusions)
+    return replace(authority, exclusions=authority.exclusions + logs)
+
+
+def _run_log_fence(fence):
+    @contextmanager
+    def fenced(key):
+        with fence(key) as authority:
+            yield _with_run_logs(authority)
+
+    return fenced
+
+
 class ProjectIndexService:
     """Synchronous management runs off the UI thread; only aclose is asynchronous.
 
@@ -156,8 +175,10 @@ class ProjectIndexService:
     ):
         self._factory = store_factory
         self._scanner = scanner
-        self._reader = authority_reader
-        self._fence = authority_fence
+        # ADR-414: every live authority excludes the run-log trees, so a
+        # build, a search and a revalidation never return an old log.
+        self._reader = lambda key: _with_run_logs(authority_reader(key))
+        self._fence = _run_log_fence(authority_fence)
         self._registry_connections = registry_connections
         self._detached_fence = detached_fence
         self._cleanup_thread: threading.Thread | None = None

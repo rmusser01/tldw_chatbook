@@ -476,7 +476,7 @@ def _prepare_task(
                 entry.path,
                 root,
                 intent="write" if entry.access == "write" else "read",
-                context=_path_context(binding),
+                context=_path_context(binding, root),
             )
             (writes if entry.access == "write" else reads).append(
                 WorktreeScope(path, entry.subtree, chain)
@@ -504,7 +504,7 @@ def _prepare_task(
                 path.split(":", 1)[-1],
                 root,
                 intent="read",
-                context=_path_context(binding),
+                context=_path_context(binding, root),
             )
             if not _covered(target, False, footprint.reads + footprint.writes):
                 _refuse("input_outside_scope")
@@ -596,13 +596,16 @@ def _covered(path: Path, subtree: bool, scopes: tuple[WorktreeScope, ...]) -> bo
     )
 
 
-def _path_context(binding):
+def _path_context(binding, root: Path):
+    from tldw_chatbook.Tools.workspace_file_roots import run_log_exclusion_paths
     from tldw_chatbook.Utils.sensitive_paths import (
         merge_sensitive_context,
         resolve_sensitive_context,
     )
 
-    extra = (
+    # ADR-414: the run-log trees at the root's top too, as the executor
+    # refuses them.
+    extra = run_log_exclusion_paths(root) + (
         tuple(binding.exclusions_provider())
         if binding.exclusions_provider is not None
         else ()
@@ -662,7 +665,7 @@ def _check_paths(authorization, provider, name, args):
             raw,
             root,
             intent="write" if write else "read",
-            context=_path_context(authority),
+            context=_path_context(authority, root),
         )
         if not _covered(path, subtree, scopes):
             _refuse("path_outside_scope")

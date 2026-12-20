@@ -46,15 +46,24 @@ process-local locator, and `search_run_log` resolves it by run id.
 4. TASK-1270's guarantee holds without renaming anything in a user's folder.
    Every file-tool family excludes the exact run-log trees at the top of each
    root it works in: `agent-runs/` and `.agent-runs/`, plus the configured
-   `run_log_dir_name` and its dotted form (`run_log_exclusion_paths`). The
-   built-in tools (`read_file`, `list_directory`, `write_file`, `grep_files`,
-   `glob_files`) get them in `_exclusion_aware_context`, for the sandbox
-   root and each admitted folder; the `fs_*` tools and the virtual CLI through
+   `run_log_dir_name` undotted, dotted and exactly as written
+   (`run_log_dir_names`). The built-in tools (`read_file`, `list_directory`,
+   `write_file`, `grep_files`, `glob_files`) get them in
+   `_exclusion_aware_context`, for the sandbox root and each admitted
+   folder; the `fs_*` tools and the virtual CLI through
    `WorkspaceToolExecutor._call_context`, for every local root, the chat's
-   scratch included; `fs_search_index` through its live exclusion floor.
-   These are ordinary exact-path exclusions (ADR-174), refused with the
-   denylist's own message. The run-log readers (`resolve_existing_log_dir`,
-   the cross-run search) read the trees directly and never go through them.
+   scratch included; the local and workflow preflights the same way, so no
+   approval card is shown for a refused target. Those use resolved paths
+   (`run_log_exclusion_paths`), skipping a name whose entry is a link: the
+   writer never logs through one, and excluding its target could hide the
+   root or a sibling. Readers that match relative paths use root-relative
+   `subtree` entries (`run_log_exclusions`): the code-review source scope
+   (capture and reviewer queries over committed trees) and the project
+   index service's live authority, which every build, `fs_search_index`,
+   Local Files search and `answer_files` revalidation reads. These are
+   ordinary exact-path exclusions (ADR-174), refused with the denylist's
+   own message. The run-log readers (`resolve_existing_log_dir`, the
+   cross-run search) read the trees directly and never go through them.
 
 Per-folder keying under the app data directory was considered and skipped:
 run ids are UUIDs, and every reader resolves a log by run id.
@@ -70,13 +79,15 @@ run ids are UUIDs, and every reader resolves a log by run id.
   folder whose last agent run predates 2026-07-28 may still hold an undotted
   `agent-runs/`. The app leaves it on disk but hides it from the file tools,
   and the user guide says it is safe to delete. A user's own top-level
-  directory with a run-log name is hidden from those tools too.
+  directory with a run-log name is hidden from those tools too, from code
+  review and from the project index; the user guide says so.
 - Accepted limits, because the exclusions are exact paths at each root's top
   and nothing scans the tree (ADR-174): an old log stays visible to the file
   tools when a parent of its folder is bound later (the log is then two
   levels down), when two bound folders overlap and a tool works from the
   outer one, and when it sits under a name configured earlier. The user
   guide tells the user to delete those.
-- The project index keeps any old log it already indexed; the run-log trees
-  are excluded at search time, so `fs_search_index` never returns them, and
-  the index build is unchanged so existing indexes do not go stale.
+- An index built before this change may still hold an old log. The live
+  authority now excludes the run-log trees, so searches and revalidation
+  drop it, and the next build leaves it out. Exclusions are not part of the
+  index scope, so existing indexes are not rebuilt.

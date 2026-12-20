@@ -3193,8 +3193,8 @@
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
-      "call_count": 10,
-      "diagnostic_digest": "70d9f01197c10a35eb50",
+      "call_count": 11,
+      "diagnostic_digest": "3999bc0c60a48c0fbdbd",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Tools/workspace_file_roots.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"

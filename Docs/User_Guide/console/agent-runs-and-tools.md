@@ -459,7 +459,11 @@ Other activity rows include:
   delete them. Only the top of each bound folder is checked, so an old log
   stays visible if you later bind a folder that contains that folder, if
   two bound folders overlap, or if it sits under a log folder name you
-  configured earlier. Delete those by hand.
+  configured earlier. Delete those by hand. A folder of your own named
+  `agent-runs` (or the log folder name you configured) at the top of a
+  bound folder is hidden from the assistant's file tools too, as are its
+  committed files in a code review and its entries in Local Files search;
+  rename it if the assistant should see it.
 
 **In the Inspector** (right rail) — the "Status:" line tracks the run
 (`Status: Ready` / `Status: Generating…` / `Status: Needs approval` /

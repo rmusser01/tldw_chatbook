@@ -369,14 +369,17 @@ def run_log_dir_names() -> tuple[str, ...]:
     """Every name a run-log tree may have at the top of a root (ADR-414).
 
     The default and the configured name, each undotted (older versions) and
-    dotted (TASK-1270). The file tools exclude ``<root>/<name>`` for each,
-    as exact paths; the run-log readers never go through that exclusion.
+    dotted (TASK-1270), plus the configured name exactly as written:
+    ``bind()`` keeps one that already starts with a dot (``..logs``). The
+    file tools exclude ``<root>/<name>`` for each, as exact paths; the
+    run-log readers never go through that exclusion.
     """
     configured = _coerce_dir_name(
         _setting("run_log_dir_name", DEFAULT_DIR_NAME), DEFAULT_DIR_NAME
     )
     bases = dict.fromkeys(n.lstrip(".") for n in (DEFAULT_DIR_NAME, configured))
-    return tuple(form for base in bases if base for form in (base, f".{base}"))
+    forms = (form for base in bases if base for form in (base, f".{base}"))
+    return tuple(dict.fromkeys((*forms, configured)))
 
 
 def legacy_log_roots(writer: object = None) -> tuple[Path, ...]:

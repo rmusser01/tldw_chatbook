@@ -250,6 +250,11 @@ def _plant_run_log_tree(folder: Path, dir_name: str) -> tuple[str, Path]:
     secret = f"RUN_LOG_SECRET_{dir_name.strip('.').replace('-', '_')}"
     _plant_legacy_record(folder / dir_name / "old-run", "old-run", secret)
     (folder / "visible.txt").write_text("VISIBLE_CONTROL_3e1a\n", encoding="utf-8")
+    # Positive control: only the top-level tree is excluded, never a deeper
+    # folder that happens to share the name.
+    nested = folder / "src" / dir_name / "notes.txt"
+    nested.parent.mkdir(parents=True)
+    nested.write_text("VISIBLE_CONTROL_nested\n", encoding="utf-8")
     return secret, folder / dir_name / "old-run" / "logs.0001.txt"
 
 
@@ -298,9 +303,16 @@ def test_builtin_file_tools_cannot_read_a_run_log_tree_in_a_bound_folder(
 
     assert read.get("error") and secret not in json.dumps(read)
     names = [entry["path"] for entry in listing["entries"]]
-    assert "visible.txt" in names and not [n for n in names if dir_name in n]
-    assert [m["line"] for m in found] == ["VISIBLE_CONTROL_3e1a"]
+    assert "visible.txt" in names
+    assert not [n for n in names if n.split("/")[0] == dir_name]
+    assert f"src/{dir_name}/notes.txt" in names
+    # grep and glob skip every dotted component anyway (ADR-300 is fs_* only).
+    nested = [] if dir_name.startswith(".") else ["VISIBLE_CONTROL_nested"]
+    assert sorted(m["line"] for m in found) == ["VISIBLE_CONTROL_3e1a", *nested]
     assert any(m.endswith("visible.txt") for m in globbed)
+    assert bool(nested) == any(
+        m.endswith(f"src/{dir_name}/notes.txt") for m in globbed
+    )
     assert not [m for m in globbed if "old-run" in m]
     log_dir = run_log_module.resolve_existing_log_dir(
         "old-run", root=sandbox, extra_roots=(folder,)
@@ -338,10 +350,70 @@ def test_fs_tools_cannot_read_a_run_log_tree_in_their_root(
     assert not read.ok and secret not in (read.content or "") + (read.error or "")
     assert listing.ok and "visible.txt" in listing.content
     assert dir_name not in listing.content
-    assert found.ok and "VISIBLE_CONTROL" in found.content
+    assert found.ok and "VISIBLE_CONTROL_3e1a" in found.content
+    assert "VISIBLE_CONTROL_nested" in found.content
     assert secret not in found.content
     assert globbed.ok and "visible.txt" in globbed.content
+    assert f"src/{dir_name}/notes.txt" in globbed.content
     assert "old-run" not in globbed.content
+
+
+@pytest.mark.parametrize("dir_name", ["agent-runs", ".agent-runs"])
+def test_preflights_refuse_a_run_log_target_before_any_approval_card(
+    tmp_path, monkeypatch, dir_name
+):
+    """Review of TASK-47900: the local and workflow preflights refuse a
+    run-log target exactly as the executor does, so no approval card is
+    shown for a call that would then be refused."""
+    from Tests.Agents.test_local_tool_provider import make_provider
+    from tldw_chatbook.Agents import local_tool_provider
+    from tldw_chatbook.Agents.workflow_task_scope import _path_context
+    from tldw_chatbook.Tools.local_tool_impls import (
+        LocalToolError,
+        resolve_workspace_path,
+    )
+
+    monkeypatch.setattr(local_tool_provider, "get_cli_setting", lambda *a, **k: False)
+    _secret, log_file = _plant_run_log_tree(tmp_path, dir_name)
+    target = log_file.relative_to(tmp_path).as_posix()
+    provider = make_provider(root=tmp_path, use_default_executor=True)
+
+    with pytest.raises(LocalToolError):
+        provider.path_targets("local:fs_read", {"path": target})
+    assert provider.path_targets("local:fs_read", {"path": "visible.txt"})
+    binding = type("Binding", (), {"exclusions_provider": None})
+    with pytest.raises(LocalToolError):
+        resolve_workspace_path(
+            target, tmp_path, intent="read", context=_path_context(binding, tmp_path)
+        )
+
+
+def test_run_log_names_include_the_configured_name_as_written(monkeypatch):
+    """Review of TASK-47900: ``bind()`` keeps a name that already starts
+    with a dot, so ``..logs`` is written as ``..logs``; stripping dots alone
+    would exclude only ``logs`` and ``.logs``."""
+    _configure_log_dir_name(monkeypatch, "..logs")
+    names = run_log_module.run_log_dir_names()
+    assert {"agent-runs", ".agent-runs", "..logs", "logs", ".logs"} == set(names)
+    _configure_log_dir_name(monkeypatch, "...")
+    assert {"agent-runs", ".agent-runs", "..."} == set(
+        run_log_module.run_log_dir_names()
+    )
+
+
+@pytest.mark.parametrize("link", ["loop", "root", "sibling"])
+def test_a_run_log_name_that_is_a_link_is_never_excluded(tmp_path, link):
+    """Review of TASK-47900: the writer never logs through a link, so a
+    link at a run-log name is skipped. A loop must not drop the other names,
+    and a link to the root or a sibling must not hide that target."""
+    from tldw_chatbook.Tools.workspace_file_roots import run_log_exclusion_paths
+
+    root = tmp_path.resolve()
+    (root / "src").mkdir()
+    target = {"loop": root / "agent-runs", "root": root, "sibling": root / "src"}
+    (root / "agent-runs").symlink_to(target[link], target_is_directory=True)
+
+    assert run_log_exclusion_paths(root) == (root / ".agent-runs",)
 
 
 def test_spawned_subagent_cannot_read_parents_log_via_grep_files_in_bound_workspace(

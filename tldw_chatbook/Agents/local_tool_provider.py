@@ -1205,11 +1205,11 @@ class LocalToolProvider:
             def exclusions():
                 # Exact marked paths remain exclusions even when deleted or
                 # changed from files to directories. Subtree includes the leaf.
-                # ADR-414: so do the run-log trees at the top of the root.
-                from tldw_chatbook.Tools import workspace_file_roots as wfr
-
-                own = authority.exclusions_provider
-                paths = (*(own() if own else ()), *wfr.run_log_exclusion_paths(root))
+                paths = (
+                    authority.exclusions_provider()
+                    if authority.exclusions_provider
+                    else ()
+                )
                 return tuple(
                     SensitiveExclusion(
                         "subtree", Path(path).relative_to(root).as_posix()
@@ -1855,6 +1855,7 @@ class LocalToolProvider:
             LocalToolError,
             resolve_workspace_path,
         )
+        from tldw_chatbook.Tools import workspace_file_roots as wfr
         from tldw_chatbook.Utils.sensitive_paths import (
             SensitivePathContext,
             merge_sensitive_context,
@@ -1863,14 +1864,12 @@ class LocalToolProvider:
         )
 
         root = Path(root).resolve()
-        # Per-binding user exclusions fold into the deny context so preflight
-        # refuses an excluded target BEFORE any approval card renders it.
-        extra: tuple[Path, ...] = ()
-        if authority is not None and authority.exclusions_provider is not None:
-            try:
-                extra = tuple(authority.exclusions_provider())
-            except Exception:  # noqa: BLE001
-                extra = ()
+        # User exclusions and the run-log trees (ADR-414) fold into the deny
+        # context so preflight refuses them BEFORE any approval card renders.
+        own = authority.exclusions_provider if authority is not None else None
+        extra = wfr.run_log_exclusion_paths(root)
+        with contextlib.suppress(Exception):  # a failing provider adds nothing
+            extra += tuple(own()) if own is not None else ()
         context: SensitivePathContext | None = (
             merge_sensitive_context(
                 resolve_sensitive_context(),
