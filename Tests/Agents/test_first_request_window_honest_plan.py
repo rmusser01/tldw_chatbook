@@ -935,8 +935,9 @@ def test_a_light_tool_disabled_for_the_session_is_not_carried():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("chosen", ["model", "blank", "configured_default"])
 async def test_a_send_after_choosing_a_llama_cpp_model_plans_with_its_served_window(
-    monkeypatch,
+    monkeypatch, chosen
 ):
     """TASK-47843 AC#3, live 2026-12-19: a llama-server reporting n_ctx
     262,144 got sends planned as 4,096 tokens (an unverified self-hosted
@@ -944,17 +945,22 @@ async def test_a_send_after_choosing_a_llama_cpp_model_plans_with_its_served_win
     find/load. Choosing the model probes its window; a send made after that,
     even past the probe cache's freshness, plans with the served window and
     carries the direct tool surface. The window is stated, not left to the
-    fallback (TASK-45920)."""
+    fallback (TASK-45920).
+
+    Review (Major): a blank Model is normal for a one-model llama-server; the
+    send resolves the model the server lists, or the configured default, and
+    the warm resolves it the same way, so the first send still plans on the
+    probed window."""
     import asyncio
 
     import httpx
 
     from tldw_chatbook.Chat import console_context_window
-    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
-    from tldw_chatbook.Chat.console_provider_gateway import (
-        ConsoleProviderGateway,
-        ConsoleProviderSelection,
+    from tldw_chatbook.Chat.console_chat_controller import (
+        build_console_provider_selection_from_settings,
     )
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
     from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
     from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
 
@@ -969,30 +975,39 @@ async def test_a_send_after_choosing_a_llama_cpp_model_plans_with_its_served_win
             )
         return httpx.Response(200, json={"data": [{"id": _MODEL}]})
 
+    config = (
+        {"api_settings": {"llama_cpp": {"model": _MODEL}}}
+        if chosen == "configured_default"
+        else {}
+    )
+    settings = ConsoleSessionSettings(
+        provider="llama_cpp",
+        model=_MODEL if chosen == "model" else "",
+        base_url="http://localhost:9000",
+        max_tokens=4096,
+    )
     async with httpx.AsyncClient(transport=httpx.MockTransport(llama_server)) as client:
-        gateway = ConsoleProviderGateway(http_client=client)
+        gateway = ConsoleProviderGateway(
+            http_client=client, config_provider=lambda: config
+        )
         runtime = ConsoleRuntime(app=None)
         runtime.set_provider_gateway(gateway)
         store = ConsoleChatStore()
         runtime.set_chat_store(store)
         try:
-            store.create_session(
-                settings=ConsoleSessionSettings(
-                    provider="llama_cpp",
-                    model=_MODEL,
-                    base_url="http://localhost:9000",
-                    max_tokens=4096,
-                )
-            )
+            store.create_session(settings=settings)
             await asyncio.sleep(0.1)  # the warm runs on a later loop turn
-            await asyncio.gather(*set(gateway._context_window_refreshes))
+            while pending := {
+                *gateway._context_window_refreshes,
+                *gateway._reasoning_metadata_refreshes.values(),
+            }:
+                await asyncio.gather(*pending)
             clock[0] += console_context_window.METADATA_SUCCESS_TTL + 1
             resolution = await gateway.resolve_for_send(
-                ConsoleProviderSelection(
-                    provider="llama_cpp",
-                    base_url="http://localhost:9000",
-                    explicit_model=_MODEL,
-                    max_tokens=4096,
+                build_console_provider_selection_from_settings(
+                    settings,
+                    app_config=config,
+                    workspace_context=store.workspace_context,
                 )
             )
             assert gateway._context_window_refreshes, "a stale window re-probes"
@@ -1003,6 +1018,7 @@ async def test_a_send_after_choosing_a_llama_cpp_model_plans_with_its_served_win
         finally:
             await runtime.dispose()
 
+    assert resolution.model == _MODEL
     assert resolution.context_window == served
     assert resolution.max_tokens == 4096
     plan = _plan(resolution.context_window, max_tokens=resolution.max_tokens)
