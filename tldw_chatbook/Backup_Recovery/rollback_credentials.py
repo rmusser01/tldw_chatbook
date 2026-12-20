@@ -121,6 +121,33 @@ def _copy_original(source, destination, cancel):
     )
 
 
+def _verify_caldav_archive_identity(
+    archive_db: Path, leaf: Path, secret_ref: str
+) -> None:
+    """Confirm active account identity fields for secret_ref match the sealed archive."""
+    from tldw_chatbook.DB.private_sqlite import open_recovery_validation
+
+    query = (
+        "SELECT id, provider, server_url, username, secret_ref "
+        "FROM external_calendar_accounts "
+        "WHERE secret_ref = ? AND deleted_at IS NULL AND revoked_at IS NULL "
+        "ORDER BY id"
+    )
+    try:
+        with open_recovery_validation(
+            "calendar.local", archive_db, writable=False
+        ) as archive_conn:
+            archive_rows = archive_conn.execute(query, (secret_ref,)).fetchall()
+        with open_recovery_validation(
+            "calendar.local", leaf, writable=False
+        ) as leaf_conn:
+            leaf_rows = leaf_conn.execute(query, (secret_ref,)).fetchall()
+    except Exception:  # noqa: BLE001 - DB errors fail closed without leaking content
+        raise ValueError("rollback_credential_scope_changed") from None
+    if not archive_rows or leaf_rows != archive_rows:
+        raise ValueError("rollback_credential_scope_changed")
+
+
 def _reference_mapping(material, prepared, plan, records):
     from .archive_reader import verify_sealed
 
@@ -171,6 +198,14 @@ def _reference_mapping(material, prepared, plan, records):
 
             if _hash(leaf, Event()) != payload.sha256:
                 raise ValueError("rollback_credential_original_changed")
+        elif expected_owner == "calendar.local":
+            # Raw file SHA-256 comparison is skipped for SQLite calendar.local
+            # because live SQLite bytes can legitimately differ after a WAL
+            # checkpoint or backup copy. Verify that the active account row's
+            # identity fields match the sealed archive copy instead.
+            _verify_caldav_archive_identity(
+                Path(material.root) / payload.payload, leaf, record["username"]
+            )
         references.append(
             {
                 "record_id": record["id"],

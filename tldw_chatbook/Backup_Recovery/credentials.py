@@ -1024,11 +1024,19 @@ def _rewrite_caldav_db_refs(
                 if cursor.rowcount < 1:
                     raise ValueError("credential_reference_changed")
             output.commit()
+            checkpoint = output.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            if checkpoint is None or int(checkpoint[0]) != 0:
+                raise ValueError("credential_reconstruction_failed")
+            mode_row = output.execute("PRAGMA journal_mode=DELETE").fetchone()
+            if mode_row is None or str(mode_row[0]).lower() != "delete":
+                raise ValueError("credential_reconstruction_failed")
         if validate_candidate(installed, destination, Event(), migrate=False):
             raise ValueError("credential_reconstruction_failed")
         _staged_path(staging, db_path)
         if _has_sqlite_sidecars(db_path):
             raise ValueError("credential_sidecar_unprocessed")
+        if _has_sqlite_sidecars(destination):
+            raise ValueError("credential_reconstruction_failed")
         if before_replace is not None:
             before_replace()
         os.replace(destination, db_path)
@@ -1039,21 +1047,34 @@ def _rewrite_caldav_db_refs(
 def _apply_caldav_remap(staging, record, target_ref, *, store=None):
     """Update a staged calendar.local DB copy and write its new keyring slot."""
     active_store = _credential_store() if store is None else store
+    wrote_slot = False
 
     def _write_slot() -> None:
+        nonlocal wrote_slot
         if _read_scope({**record, "username": target_ref}, active_store) is not None:
             raise ValueError("credential_scope_changed")
         active_store._keyring.set_password(
             CALENDAR_CALDAV_SERVICE, target_ref, record["value"]
         )
+        wrote_slot = True
 
-    _rewrite_caldav_db_refs(
-        staging,
-        Path(staging) / record["file"],
-        record,
-        target_ref,
-        before_replace=_write_slot,
-    )
+    try:
+        _rewrite_caldav_db_refs(
+            staging,
+            Path(staging) / record["file"],
+            record,
+            target_ref,
+            before_replace=_write_slot,
+        )
+    except Exception:
+        if wrote_slot:
+            try:
+                active_store._keyring.delete_password(
+                    CALENDAR_CALDAV_SERVICE, target_ref
+                )
+            except Exception:  # noqa: BLE001 - best-effort cleanup; preserve original error
+                pass
+        raise
 
 
 def _rewrite_database(staging, path, owner_id, *, export=None):

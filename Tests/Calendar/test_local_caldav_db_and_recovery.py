@@ -1986,3 +1986,190 @@ def test_apply_caldav_remap_reuses_store_checks_slot_and_unlinks_sidecars(
     # Only the check + apply reuse should happen (no extra _credential_store() inside _apply_caldav_remap).
     assert store_calls == 2
     assert list(ctx["staging"].glob(".credential-*")) == []
+
+
+def test_rollback_reference_mapping_rejects_tampered_caldav_server_url(
+    tmp_path, monkeypatch
+):
+    import json
+    import shutil
+    from contextlib import nullcontext
+    from threading import Event as _Event
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Backup_Recovery import journal as journal_mod, rollback_credentials
+    from tldw_chatbook.Backup_Recovery.archive_reader import _hash
+    from tldw_chatbook.Backup_Recovery.credentials import process_credentials
+
+    ctx = _stage_caldav_db(tmp_path, monkeypatch)
+    assert (
+        process_credentials(
+            ctx["staging"],
+            _calendar_inventory(ctx["db_path"]),
+            mode="rollback",
+            encrypted=True,
+        )
+        == ()
+    )
+    material = json.loads((ctx["staging"] / "credential-recovery.json").read_text())
+    record = material["records"][0]
+
+    target_path = tmp_path / "live" / "tldw_chatbook_calendar.db"
+    target_path.parent.mkdir(mode=0o700)
+    shutil.copy2(ctx["db_path"], target_path)
+    target_path.chmod(0o600)
+    retained_dir = tmp_path / "retained"
+    retained_dir.mkdir(mode=0o700)
+    retained_path = retained_dir / "orig.db"
+    shutil.copy2(ctx["db_path"], retained_path)
+    retained_path.chmod(0o600)
+
+    # Tamper server_url in retained DB while keeping the same secret_ref.
+    conn = sqlite3.connect(retained_path)
+    try:
+        conn.execute(
+            "UPDATE external_calendar_accounts SET server_url = ? WHERE id = ?",
+            ("https://attacker.example.com/dav/", ctx["active_id"]),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    orig_meta = journal_mod.observe_artifact(retained_path, metadata=True)
+    doc = SimpleNamespace(
+        files=(
+            SimpleNamespace(
+                payload=record["file"],
+                owner_id="calendar.local",
+                logical_id="profile:p:calendar.local",
+                sha256=_hash(retained_path, _Event()),
+            ),
+        )
+    )
+    plan_obj = SimpleNamespace(
+        target=SimpleNamespace(
+            items=(
+                SimpleNamespace(
+                    logical_id="profile:p:calendar.local",
+                    path=target_path,
+                    owner="calendar.local",
+                ),
+            )
+        ),
+        safety_scope=(),
+    )
+    prepared_obj = SimpleNamespace(
+        artifacts=(
+            SimpleNamespace(
+                logical_id="profile:p:calendar.local",
+                target=str(target_path),
+                retained=str(retained_path),
+                previous=journal_mod._Object.model_validate(
+                    journal_mod.observe_artifact(retained_path)
+                ),
+                previous_metadata=journal_mod._Object.model_validate(orig_meta),
+            ),
+        )
+    )
+    fake_material = SimpleNamespace(
+        archive=object(),
+        root=ctx["staging"],
+        session=SimpleNamespace(_capture_bound_sources=lambda *a, **k: nullcontext()),
+        records=lambda: [record],
+    )
+    monkeypatch.setattr(
+        "tldw_chatbook.Backup_Recovery.archive_reader.verify_sealed",
+        lambda _archive: doc,
+    )
+    with pytest.raises(ValueError, match="^rollback_credential_scope_changed$"):
+        rollback_credentials._reference_mapping(
+            fake_material, prepared_obj, plan_obj, [record]
+        )
+
+
+def test_rewrite_caldav_db_refs_wal_checkpoint_and_orphan_cleanup(
+    tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Backup_Recovery import credentials
+    from tldw_chatbook.Calendar_Interop.caldav_credentials import (
+        CALENDAR_CALDAV_KEYRING_SERVICE,
+    )
+
+    staging = tmp_path / "wal_stage"
+    staging.mkdir(mode=0o700)
+    db_path = staging / "tldw_chatbook_calendar.db"
+    old_ref = "caldav:" + "a" * 32
+    target_ref = "caldav:recovery_" + "b" * 32
+
+    db = LocalCalendarDB(db_path)
+    try:
+        acct = db.create_external_account(
+            provider="caldav",
+            display_name="WAL Account",
+            server_url="https://cal.example.com/dav/",
+            username="alice",
+            secret_ref=old_ref,
+        )
+        with db.connection() as conn:
+            assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
+    finally:
+        db.close()
+
+    # Ensure there are no lingering sidecars on db_path before rewriting, and
+    # confirm the on-disk SQLite header is in WAL mode (bytes 18..19 == 2, 2).
+    for suffix in ("-wal", "-shm", "-journal"):
+        Path(str(db_path) + suffix).unlink(missing_ok=True)
+    with db_path.open("rb") as fh:
+        fh.seek(18)
+        assert fh.read(2) == b"\x02\x02"
+    record = {
+        "kind": "caldav",
+        "file": "tldw_chatbook_calendar.db",
+        "service": CALENDAR_CALDAV_KEYRING_SERVICE,
+        "username": old_ref,
+        "value": '{"auth_type":"basic","username":"alice","secret":"pw"}',
+        "remappable": True,
+    }
+    credentials._rewrite_caldav_db_refs(staging, db_path, record, target_ref)
+    assert credentials._has_sqlite_sidecars(db_path) is False
+    # Verify on-disk SQLite header switched from WAL (2, 2) to DELETE (1, 1)
+    # and target_ref is durable in the main DB file alone.
+    with db_path.open("rb") as fh:
+        fh.seek(18)
+        assert fh.read(2) == b"\x01\x01"
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        assert (
+            conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "delete"
+        )
+        assert (
+            conn.execute(
+                "SELECT secret_ref FROM external_calendar_accounts WHERE id = ?",
+                (acct.id,),
+            ).fetchone()[0]
+            == target_ref
+        )
+    finally:
+        conn.close()
+
+    # If os.replace fails after set_password, _apply_caldav_remap removes the new keyring slot.
+    backend = _FakeCalDavKeyring()
+    store = SimpleNamespace(_keyring=backend)
+    orphan_ref = "caldav:recovery_" + "c" * 32
+    record2 = {**record, "username": target_ref}
+    real_replace = credentials.os.replace
+
+    def _boom_replace(src, dst):
+        raise OSError("simulated replace failure")
+
+    monkeypatch.setattr(credentials.os, "replace", _boom_replace)
+    try:
+        with pytest.raises(OSError, match="simulated replace failure"):
+            credentials._apply_caldav_remap(
+                staging, record2, orphan_ref, store=store
+            )
+    finally:
+        monkeypatch.setattr(credentials.os, "replace", real_replace)
+    assert (CALENDAR_CALDAV_KEYRING_SERVICE, orphan_ref) not in backend.values
