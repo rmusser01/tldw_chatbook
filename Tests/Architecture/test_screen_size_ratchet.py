@@ -1927,6 +1927,11 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: #4059's +18 lines / +1 method back out (dev measures its own row,
     #: 33658 / 1318), so the row is dev's plus only this PR's growth:
     #: 33943 lines, 1324 methods (measured).
+    #: 2026-12-20, rebased onto dev 25b29cdea8 (owner rule: raise by the
+    #: change's own lines, exact): dev's file measures 33804 lines (its row,
+    #: exact) and 1317 methods (row 1319); this PR adds +285 lines and +6
+    #: methods, as on its old base (33658/1318 -> 33943/1324). Row = 33804 +
+    #: 285 lines, 1317 + 6 methods: 34089 / 1323 (measured).
     "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33812, 1319),
 }
 

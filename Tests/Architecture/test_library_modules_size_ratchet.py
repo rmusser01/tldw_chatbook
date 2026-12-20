@@ -809,7 +809,11 @@ _BUDGETS: dict[str, int] = {
     # contort code): Read later names where the item went; the one
     # read-later counter (``_library_read_later_count``) the confirmation
     # and the Sets picker both read: 11260 -> 11301 (+41, measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12529,
+    # 2026-12-20, rebased onto dev 25b29cdea8 (owner rule: raise by the
+    # change's own lines, exact): the file grows 11257 -> 11301 on its old
+    # base and 12488 -> 12532 on dev (+44 both times; the row above was 3
+    # over its old file): 12532 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12532,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only
