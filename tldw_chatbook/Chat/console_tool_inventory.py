@@ -358,6 +358,10 @@ def _make_item(
     is_plumbing: bool = False,
 ) -> ConsoleToolItem:
     lock_reason, lock_detail, settings_editable = lock
+    if lock_detail and lock_reason in (ToolLockReason.NO_ADMITTED_ROOTS, ToolLockReason.READ_ONLY_BINDING):
+        from tldw_chatbook.Chat.console_help_links import FOLDER_HELP  # TASK-47902
+
+        lock_detail = f"{lock_detail} {FOLDER_HELP}"
     return ConsoleToolItem(
         canonical_id=canonical_id,
         display_name=display_name,

@@ -13,7 +13,7 @@ Already set up? Choose a task below, look up a [screen by shortcut](#the-screens
 | I want to… | Guides |
 | --- | --- |
 | Connect a model or fix setup | [First-run wizard](First_Run_Setup.md) · [Providers & Models](settings.md#core--providers--models) |
-| Send a message and work with the reply | [Chat basics](console/chat-basics.md) · [Select text and give feedback](console/text-selection-and-feedback.md) · [Branch or rewind](console/branching-and-rewind.md) |
+| Send a message and work with the reply | [Chat basics](console/chat-basics.md) · [Select text and give feedback](console/text-selection-and-feedback.md) · [Branch or rewind](console/branching-and-rewind.md) · [When a send fails](console/when-a-send-fails.md) |
 | Organize chats and see what a model received | [Sessions, tabs and workspaces](console/sessions-tabs-workspaces.md) · [Context and sources](console/context-and-rag.md) · [Trace capture](console/semantic-trace-capture.md) |
 | Write, import or find material | [Library notes](library/notes.md) · [Folder-backed notes](library/file-notes.md) · [Import and export](library/import-and-export.md) · [Browse files and folders](file-picker.md) |
 | Read saved material or ask about a source | [Media and conversations](library/media-and-conversations.md) · [Web reading list](library/collections.md) · [Search and use results in Console](library/search-and-rag.md) · [Configure retrieval](settings/rag.md) |

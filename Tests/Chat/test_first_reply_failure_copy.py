@@ -400,7 +400,10 @@ def test_an_agent_failure_reason_that_ends_a_sentence_gets_no_second_period() ->
 
     copy = ConsoleChatController._agent_failure_visible_copy(outcome)
 
-    assert copy.endswith("try a smaller model."), copy
+    # TASK-47902: the stall copy now ends with its help link.
+    from tldw_chatbook.Chat.console_help_links import STALL_HELP
+
+    assert copy.endswith(f"try a smaller model. {STALL_HELP}."), copy
     assert not copy.endswith("..")
 
 

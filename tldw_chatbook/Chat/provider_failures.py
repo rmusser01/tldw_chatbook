@@ -67,6 +67,27 @@ FAILURE_SUMMARY_MAX_CHARS = 1200
 
 
 def describe_stream_failure(exc: BaseException) -> str:
+    """Return :func:`_describe_stream_failure`'s copy, plus help for a stall.
+
+    TASK-47902: a stall's copy ends with a link to the help section on the
+    two stream timeouts. It is added here, so the Console row, the agent
+    step and the trace all carry it, and the classifier is left unchanged.
+
+    Args:
+        exc: The exception raised by the provider stream.
+
+    Returns:
+        A short, user-readable failure description that is never empty.
+    """
+    copy = _describe_stream_failure(exc)
+    if type(exc).__name__ != "StreamStallError":
+        return copy
+    from tldw_chatbook.Chat.console_help_links import STALL_HELP
+
+    return f"{copy} {STALL_HELP}"
+
+
+def _describe_stream_failure(exc: BaseException) -> str:
     """Return user-facing copy classifying a provider stream failure.
 
     ``str(exc)`` alone can be empty (observed live as ``"Provider stream
