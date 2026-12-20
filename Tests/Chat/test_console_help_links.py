@@ -1,7 +1,7 @@
-"""TASK-47902: Console failure messages link a short help section.
+"""TASK-47902: Console failure messages point at a short help section.
 
-Every link must resolve against the guide's real headings, so a renamed
-heading fails here, and each linked section must stay short.
+Every pointer names a real heading of the help page, so a renamed heading
+fails here, and each section must stay short.
 """
 
 from __future__ import annotations
@@ -9,7 +9,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import urlsplit
 
 import pytest
 
@@ -54,18 +53,21 @@ def _sections(page: Path) -> dict[str, list[str]]:
     return found
 
 
-def _target(link: str) -> tuple[Path, str]:
-    url = link.removeprefix("Help: ")
-    parts = urlsplit(url)
-    prefix = "/rmusser01/tldw_chatbook/blob/main/"
-    assert parts.scheme == "https" and parts.path.startswith(prefix), url
-    return REPO / parts.path.removeprefix(prefix), parts.fragment
+def _target(label: str) -> tuple[Path, str]:
+    """Map "Help: User Guide ▸ When a send fails ▸ <heading>" to its anchor."""
+    prefix = "Help: User Guide ▸ When a send fails ▸ "
+    assert label.startswith(prefix), label
+    assert "http" not in label, "a raw URL does not render in plain rows"
+    return REPO / links.HELP_GUIDE, _slug(label.removeprefix(prefix))
 
 
 @pytest.mark.parametrize("topic", sorted(HELP_LINKS))
-def test_help_link_resolves_to_a_short_console_guide_section(topic):
+def test_help_label_names_a_short_console_guide_section(topic):
     page, anchor = _target(HELP_LINKS[topic])
     assert page.parent == CONSOLE_GUIDE and page.is_file(), page
+    assert page.read_text(encoding="utf-8").startswith(
+        "# Console: when a send fails"
+    ), "the label's page name no longer matches the page title"
     sections = _sections(page)
     assert anchor in sections, f"{topic}: no heading with anchor #{anchor}"
     body = [line for line in sections[anchor] if line.strip()]

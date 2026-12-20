@@ -1,14 +1,14 @@
 # Console: when a send fails — the short fix for each failure message
 
-Some Console failure messages end with **Help:** and a link to one of the
-sections below. Each section says what the message means and how to fix it,
-then points to the full explanation.
+Some Console failure messages end with "Help: User Guide ▸ When a send
+fails ▸" and the name of one of the sections below. Each section says what
+the message means and how to fix it, then points to the full explanation.
 
 ## The message is too big for the context window
 
 The message reads "Your message was not sent: … context window …". The
-system prompt, tools, attached sources, your message and the reply
-reservation (**Max tokens**) together need more room than the model has.
+system prompt, tools, attached sources, your message and the room kept for
+the reply (**Max tokens**) together need more than the model can take.
 
 - Lower **Max tokens** in Chat settings ▸ Model and generation (**Ctrl+O**).
 - If the message says the window is **assumed**, set the model's real window
@@ -39,13 +39,17 @@ More: [Agent run budget](agent-runs-and-tools.md#agent-run-budget--how-long-and-
 
 ## The agent cannot use your folder
 
-The Tools list shows a file tool as locked: "No admitted workspace folder is
-bound to this chat" or "Admitted workspace binding is read-only".
+The Tools list shows a file tool as locked, because no folder is attached
+to this chat or the folder is read-only.
 
-- Add the folder to this chat's Workspace under **Folders** in
-  **Settings ▸ Workspaces**. A new folder is read-only.
+- Switch the chat to a named Workspace (**Alt+W**); the built-in
+  **Default (everyday chats)** has no folders. Attach the folder under
+  **Folders** in **Settings ▸ Workspaces**. A new folder is read-only.
 - To let the agent write files there, press **Allow write** on that
   folder's row.
+- The `fs_*` and Git tools work only in the chat's project folder, and use
+  private scratch otherwise. Keep project instructions on, and pick the
+  folder when Console asks (it asks when the Workspace has more than one).
 
 More: [Session project folders](sessions-tabs-workspaces.md#session-project-folders).
 

@@ -179,8 +179,8 @@ sends it with the current settings.
 ### When a reply fails
 
 A failure about the context window, a stopped agent run, folder access or a
-provider stall ends with a **Help:** link to the matching section of
-[When a send fails](when-a-send-fails.md).
+provider stall ends with "Help: User Guide ▸ When a send fails ▸" and the
+name of the matching section of [When a send fails](when-a-send-fails.md).
 
 A failed reply quotes the provider's own reason, prefixed with its name, and
 says what to do: for example "Provider error from OpenRouter: authentication

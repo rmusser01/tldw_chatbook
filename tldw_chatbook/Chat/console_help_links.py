@@ -1,11 +1,11 @@
-"""Help links that Console failure messages end with (TASK-47902).
+"""Help pointers that Console failure messages end with (TASK-47902).
 
-Each one names the published copy of a short section in
-``Docs/User_Guide/console/when-a-send-fails.md``. The wheel ships no
-``Docs/``, so a link is the guide's URL anchored at the section, as
-``Utils/launch_options.SECOND_MACHINE_URL`` does. In a transcript row the
-URL renders as a link that opens in the browser.
-``Tests/Chat/test_console_help_links.py`` resolves every anchor against the
+Each one names a short section of
+``Docs/User_Guide/console/when-a-send-fails.md`` by its heading, as a plain
+label: "Help: User Guide ▸ When a send fails ▸ <section>". These messages
+reach plain-text system rows, tooltips and Markdown rows alike, and a raw URL
+is ~150 characters that only one of those makes clickable, so none is shown.
+``Tests/Chat/test_console_help_links.py`` resolves every section against the
 page's real headings, so a renamed heading fails a test.
 
 Constants only, no imports: callers import this lazily, so it stays off the
@@ -15,9 +15,14 @@ boot path.
 from __future__ import annotations
 
 HELP_GUIDE = "Docs/User_Guide/console/when-a-send-fails.md"
-_HELP_URL = f"https://github.com/rmusser01/tldw_chatbook/blob/main/{HELP_GUIDE}"
+_PREFIX = "Help: User Guide ▸ When a send fails ▸ "
 
-CONTEXT_HELP = f"Help: {_HELP_URL}#the-message-is-too-big-for-the-context-window"
-AGENT_STOPPED_HELP = f"Help: {_HELP_URL}#an-agent-run-stopped-or-got-stuck"
-FOLDER_HELP = f"Help: {_HELP_URL}#the-agent-cannot-use-your-folder"
-STALL_HELP = f"Help: {_HELP_URL}#the-provider-stopped-sending"
+CONTEXT_SECTION = "The message is too big for the context window"
+AGENT_STOPPED_SECTION = "An agent run stopped or got stuck"
+FOLDER_SECTION = "The agent cannot use your folder"
+STALL_SECTION = "The provider stopped sending"
+
+CONTEXT_HELP = _PREFIX + CONTEXT_SECTION
+AGENT_STOPPED_HELP = _PREFIX + AGENT_STOPPED_SECTION
+FOLDER_HELP = _PREFIX + FOLDER_SECTION
+STALL_HELP = _PREFIX + STALL_SECTION

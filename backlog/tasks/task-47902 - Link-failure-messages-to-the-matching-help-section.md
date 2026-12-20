@@ -36,24 +36,26 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-The four failure categories now end with `Help: <url>#<section>`, pointing at a new short page, `Docs/User_Guide/console/when-a-send-fails.md`. Each section is 7-14 non-blank lines: what the message means, the fix with real control names, and a link to the full section. The page is linked from the User Guide index and from chat-basics "When a reply fails".
+The four failure categories now end with a plain label, "Help: User Guide ▸ When a send fails ▸ <section>", naming a section of a new short page, `Docs/User_Guide/console/when-a-send-fails.md`. Each section is 7-14 non-blank lines: what the message means, the fix with real control names, and a link to the full section. The page is linked from the User Guide index and from chat-basics "When a reply fails".
 
-Existing mechanism: F1 opens the route's actions and shortcuts and has no doc anchors. The only in-app guide link is `Utils/launch_options.SECOND_MACHINE_URL`, the published guide URL anchored at a section, because the wheel ships no Docs/. The new `Chat/console_help_links.py` follows that convention. Transcript rows render Markdown with linkify on, so the bare URL is a link the transcript's LinkClicked handler opens. markdown-it drops a trailing period from the link.
+Why a label and not a URL: F1 opens the route's actions and shortcuts and has no doc anchors, and the wheel ships no Docs/. The first version appended a raw GitHub URL. Review found that only ASSISTANT transcript rows render Markdown links; the system rows these messages reach (context refusals, plain-chat stalls, stuck and denial stops) and the Tools tooltip show text, so users saw about 150 characters of raw URL, and the RUN_ERROR wrapper put a period straight after it. That URL also pointed at `blob/main`, where the page does not exist until it ships to main. The label is short in every surface, never picks up punctuation, and does not depend on the page being published. `Chat/console_help_links.py` keeps each section heading as a constant.
 
-Where each link is appended. Every hunk adds a link and leaves the other streams' wording alone:
+Where each label is appended. Every hunk adds the label and leaves the other streams' wording alone:
 - Context: `context_overflow_alert_copy` adds it to its trailing hint (one line), so all three refusal causes carry it.
-- Provider stall: `describe_stream_failure` is now a thin wrapper over the unchanged classifier (renamed `_describe_stream_failure`). It appends the link only for `StreamStallError`, so the Console row, the agent error step and the trace all get it.
-- Tools: `_agent_failure_visible_copy`'s RUN_STUCK branch puts the link before the wrap-up summary, so `_without_duplicated_summary` still strips the summary. This covers the loop guard, denials, empty responses and budget stops. Net controller size change is -1 line.
-- Folder access: `_make_item` appends the link to the NO_ADMITTED_ROOTS and READ_ONLY_BINDING lock details (Tools inspector tooltip and tool details). It does this away from the detail strings that Stream B is rewording.
+- Provider stall: `describe_stream_failure` is now a thin wrapper over the unchanged classifier (renamed `_describe_stream_failure`). It appends the label only for `StreamStallError`, so the Console row, the agent error step and the trace all get it.
+- Tools: `_agent_failure_visible_copy`'s RUN_STUCK branch puts the label before the wrap-up summary, so `_without_duplicated_summary` still strips the summary. This covers the loop guard, denials, empty responses and budget stops. Net controller size change is -1 line.
+- Folder access: `_make_item` appends the label to the NO_ADMITTED_ROOTS and READ_ONLY_BINDING lock details (Tools inspector tooltip and tool details). The lock strings themselves belong to Stream B and keep their wording; the help page does not quote them.
 
-All imports of the links module are lazy, so nothing is added to the UI-ready module census.
+The folder section was checked against the code: no admitted root means the chat is in the built-in Default workspace or its named Workspace has no folder (`capture_run_admitted_workspace_roots` admits every folder when no project folder is selected), and the `fs_*`/Git tools still work in scratch unless the folder is the session's project folder. The section says both, in plain words.
+
+All imports of the labels module are lazy, so nothing is added to the UI-ready module census.
 
 Tests: `Tests/Chat/test_console_help_links.py` (21 cases).
-- Every link resolves to a real heading in the console guide, using GitHub's slug rule (the em-dash case is pinned), and each section has at most 20 non-blank lines.
+- Every label names a real heading of the page, using GitHub's slug rule (the em-dash case is pinned), carries no URL, and each section has at most 20 non-blank lines.
 - The page's onward links also resolve.
-- Each failure path carries its link.
-- Negative control: renaming "The provider stopped sending" turned the anchor test red.
-- `Tests/Chat/test_first_reply_failure_copy.py::test_an_agent_failure_reason_that_ends_a_sentence_gets_no_second_period` now expects the stall link before the single closing period. Three exact-copy pins in `Tests/Chat/test_console_chat_controller.py` (stuck without summary, loop-guard lead-in, budget prefix) now include the link.
+- Each failure path carries its label.
+- Negative control: renaming "The provider stopped sending" turned the heading test red.
+- `Tests/Chat/test_first_reply_failure_copy.py::test_an_agent_failure_reason_that_ends_a_sentence_gets_no_second_period` is parametrized: the bare stall reason (ends with a period) fails with the `rstrip('.')` guard removed, which the earlier single case did not. Three exact-copy pins in `Tests/Chat/test_console_chat_controller.py` (stuck without summary, loop-guard lead-in, budget prefix) include the label.
 
 Files: `Chat/console_help_links.py` (new), `Chat/provider_failures.py`, `Chat/console_context_budget_copy.py`, `Chat/console_chat_controller.py`, `Chat/console_tool_inventory.py`, `Docs/User_Guide/console/when-a-send-fails.md` (new), `Docs/User_Guide/index.md`, `Docs/User_Guide/console/chat-basics.md`, and the three test files.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
