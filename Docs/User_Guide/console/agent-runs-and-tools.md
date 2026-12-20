@@ -425,12 +425,14 @@ name keep separate rows.
 
 A successful `fs_write` to a local folder reads **Wrote** and the file's full
 path; its sha256 and size stay under **Result** in the expanded details. Below
-the path, **Open in browser** (for `.html` files) or **Open** opens the file,
-and **Show in Finder** (macOS) or **Show in folder** (Windows, and Linux with
+the path, **Open in browser** (for `.html` files) or **Open** opens the file
+in your system's default app, and **Show in Finder** (macOS) or **Show in folder** (Windows, and Linux with
 `gdbus`) shows it in the file manager. **Open** is offered only for documents,
-images, media and plain-text data files: scripts, programs and other files
-your system could run get only the file-manager action. If the file has been
-moved or deleted since, a notice says so. A write to a remote root shows the
+images, media and plain-text data files: scripts, programs, files your
+system could run and older Office formats that can carry macros (`.doc`,
+`.xls`, `.ppt`) get only the file-manager action. If the file has been moved
+or deleted since, or a link now points it somewhere else, a notice says so
+and nothing opens. A write to a remote root shows the
 plain result.
 
 Arguments and timing are live-session details; reopened runs show the facts

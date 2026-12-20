@@ -825,7 +825,8 @@ to conversation history, prompt history, screen snapshots, or the database.
 ### Selecting a message and its actions
 
 Click a message to select it and show its actions. A click leaves the
-keyboard where it was, so what you type next still goes into your draft.
+keyboard where it was, so what you type next still goes into your draft;
+clicking one of a message's buttons (Copy, More…, Open) does the same.
 From the keyboard, press **F6** until the transcript has focus, then
 **j**/**k** (down/up also work) to move the selection through the
 transcript. **Enter** shows the selected message's

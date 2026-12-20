@@ -70,12 +70,18 @@ def restore_message_action_focus(
 ) -> None:
     if not owner.is_attached:  # a retired viewport has no screen to focus
         return
-    if opener_button_id:
-        for opener in owner.query(f"#{opener_button_id}"):
-            if opener.is_mounted:
-                transcript_focus(owner, opener, scroll_visible=False)
-                return
-    if owner.selected_message_id:
+    openers = [
+        opener
+        for opener in (owner.query(f"#{opener_button_id}") if opener_button_id else ())
+        if opener.is_mounted
+    ]
+    # TASK-47863: a More opened by a click never held focus; typing goes back
+    # to the draft, not to a button that puts the transcript's letter keys live.
+    clicked = any(getattr(opener, "console_pointer_opened", False) for opener in openers)
+    if openers and not clicked:
+        transcript_focus(owner, openers[0], scroll_visible=False)
+        return
+    if owner.selected_message_id and not clicked:
         for row in owner.query(
             f"#console-message-{message_dom_token(owner.selected_message_id)}"
         ):
@@ -113,6 +119,7 @@ async def open_message_more_menu(
     message = owner._message_by_id(message_id)
     if message is None or owner.selected_message_id != message_id:
         return
+    opener.console_pointer_opened = not opener.has_focus  # TASK-47863
 
     def mount() -> None:
         actions = owner._action_groups(message).overflow

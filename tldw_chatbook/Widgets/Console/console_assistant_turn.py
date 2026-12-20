@@ -31,6 +31,18 @@ _RAW_CLI_ELAPSED_STATES = frozenset({"running", "stopping"})
 _RAW_CLI_ELAPSED_TICK_SECONDS = 0.1
 
 
+class TranscriptButton(Button):
+    """A transcript row's button: a click acts without taking focus.
+
+    TASK-47863: a clicked button that kept focus put the transcript's
+    single-letter keys in charge, so typing "Projects" after Copy ran ``r``
+    Regenerate (a paid call). Typing stays in the composer; Tab still reaches
+    the button and Enter presses it.
+    """
+
+    FOCUS_ON_CLICK = False
+
+
 class TranscriptCompositionMixin:
     """Keep native transcript row mounts responsive and avoid repeat layout."""
 
@@ -392,7 +404,7 @@ class ConsoleActivityDisclosure(Vertical):
         )
         self.feedback_notice = Static("", classes="console-approval-feedback", markup=False)
         self.preview = ConsoleToolPreview(activity_message_id)
-        self.approval_button = Button(
+        self.approval_button = TranscriptButton(
             "Review approval",
             id=f"console-tool-approval-{message_dom_token(activity_message_id)}",
             classes="console-tool-approval",
@@ -400,7 +412,7 @@ class ConsoleActivityDisclosure(Vertical):
         # TASK-47866: a written file's Open / Reveal, labelled per file and host.
         self._file_labels: tuple[str, str, str] | None = None
         self.file_buttons = tuple(
-            Button(
+            TranscriptButton(
                 "",
                 id=f"console-written-file-{verb}-{message_dom_token(activity_message_id)}",
                 classes="console-tool-approval console-written-file-action",
@@ -502,12 +514,17 @@ class ConsoleActivityDisclosure(Vertical):
 
     def _launch_written_file(self, path: str, opening: bool) -> None:
         """Re-check, then open or reveal one written file (worker thread)."""
+        import os
         from pathlib import Path
 
         from tldw_chatbook.Utils import file_manager_reveal as launcher
 
         found = launcher.existing_regular_file([path])
         message = f"That file is no longer there: {path}"
+        if found and os.path.realpath(found) != path:
+            # Stored resolved at the write: a link swapped in since then
+            # (on the file or a folder above it) points somewhere else.
+            found, message = "", f"That file changed since it was written: {path}"
         if found:
             try:
                 launch = (

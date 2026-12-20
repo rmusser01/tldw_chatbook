@@ -1,5 +1,7 @@
 """Run ownership and interruption regressions for the ephemeral tool display."""
 
+import os
+
 import pytest
 
 from tldw_chatbook.Agents.agent_models import AgentStep
@@ -293,11 +295,16 @@ def test_a_successful_fs_write_carries_its_full_path_and_others_do_not(tmp_path)
         asked.append((tool_id, dict(args)))
         if args.get("path") == "boom":
             raise ValueError("refused")
-        if args.get("path") == "remote":  # a remote root maps to no local file
-            return (ToolPathTarget(path=tmp_path / "absent.html", kind="exact"),)
         return (ToolPathTarget(path=target, kind="exact"),)
 
-    activity = ConsoleToolActivity(store, session.id, path_targets=path_targets)
+    # A remote root is known by its authority's type, even when its lexical
+    # path happens to name a local file (review of TASK-47866).
+    activity = ConsoleToolActivity(
+        store,
+        session.id,
+        path_targets=path_targets,
+        root_is_remote=lambda _tool, args: args.get("path") == "remote",
+    )
     for call_id, status, path in (
         ("ok", "success", "game/index.html"),
         ("bad", "failed", "game/index.html"),
@@ -329,10 +336,10 @@ def test_a_successful_fs_write_carries_its_full_path_and_others_do_not(tmp_path)
         for row in store.messages_for_session(session.id)
     }
     assert written == {
-        "ok": str(target),
+        "ok": os.path.realpath(target),
         "bad": "",
         "boom": "",
         "remote": "",
         "read": "",
     }
-    assert [tool for tool, _args in asked] == ["fs_write"] * 4
+    assert [tool for tool, _args in asked] == ["fs_write"] * 3

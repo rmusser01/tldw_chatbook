@@ -53,6 +53,13 @@ async def _until(pilot, ready) -> None:
         await pilot.pause(0.05)
 
 
+async def _click(pilot, selector: str) -> None:
+    # A Button ignores clicks during its 0.2 s "-active" press flash.
+    button = pilot.app.query_one(selector, Button)
+    await _until(pilot, lambda: not button.has_class("-active"))
+    await pilot.click(selector)
+
+
 def _text(widget: Static) -> str:
     return str(getattr(widget.content, "plain", widget.content))
 
@@ -124,7 +131,7 @@ async def test_the_buttons_run_the_stubbed_launchers_with_the_exact_path(
         open_button = app.query_one("#console-written-file-open-write-1", Button)
         assert str(open_button.label) == "Open"
         for button, count in (("open", 1), ("reveal", 2)):
-            await pilot.click(f"#console-written-file-{button}-write-1")
+            await _click(pilot, f"#console-written-file-{button}-write-1")
             await _until(pilot, lambda count=count: len(calls) == count)
         assert calls == [("open", notes), ("reveal", notes)]
 
@@ -133,10 +140,44 @@ async def test_the_buttons_run_the_stubbed_launchers_with_the_exact_path(
         monkeypatch.setattr(
             app, "notify", lambda message, **_kw: notices.append(message)
         )
-        await pilot.click("#console-written-file-open-write-1")
+        await _click(pilot, "#console-written-file-open-write-1")
         await _until(pilot, lambda: notices)
         assert calls == [("open", notes), ("reveal", notes)]
         assert notices and "no longer there" in notices[0]
+
+
+@pytest.mark.asyncio
+async def test_a_click_leaves_focus_alone_and_a_link_swapped_in_opens_nothing(
+    tmp_path, monkeypatch
+):
+    """TASK-47863/47866 review: a clicked file button keeps no focus (the
+    transcript's letter keys stay off), and a symlink put where the written
+    file was is refused at click time instead of opened."""
+    notes = tmp_path / "notes.txt"
+    notes.write_text("hi", encoding="utf-8")
+    elsewhere = tmp_path / "elsewhere.txt"
+    elsewhere.write_text("not the written file", encoding="utf-8")
+    calls: list[object] = []
+    notices: list[str] = []
+    monkeypatch.setattr(launcher, "file_manager_reveal_label", lambda: "Show in folder")
+    monkeypatch.setattr(launcher, "open_file", lambda path: calls.append(path) or True)
+    app = ActivityHarness(_write_row(os.path.realpath(notes)))
+    async with app.run_test(size=(160, 20)) as pilot:
+        await pilot.pause()
+        monkeypatch.setattr(
+            app, "notify", lambda message, **_kw: notices.append(message)
+        )
+        before = app.focused
+        await _click(pilot, "#console-written-file-open-write-1")
+        await _until(pilot, lambda: calls)
+        assert calls and app.focused is before, f"the click focused {app.focused!r}"
+
+        notes.unlink()
+        notes.symlink_to(elsewhere)
+        await _click(pilot, "#console-written-file-open-write-1")
+        await _until(pilot, lambda: notices)
+        assert len(calls) == 1
+        assert notices and "changed since it was written" in notices[0]
 
 
 class _Launcher:
@@ -183,23 +224,34 @@ def test_open_hands_a_document_to_the_default_app_as_one_argv_operand(
     )
 
 
-def test_open_sends_html_to_the_browser_and_windows_documents_to_startfile(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    ("platform", "expected"),
+    (("darwin", ["/usr/bin/open"]), ("linux", ["/usr/bin/xdg-open"])),
+)
+def test_open_sends_html_to_the_detached_opener_never_webbrowser(
+    tmp_path, monkeypatch, platform, expected
 ):
-    opened: list[str] = []
-    started: list[str] = []
+    """TASK-47866 review: ``webbrowser`` inherits the TUI's stdio on Linux
+    and runs a text browser in the terminal over SSH; HTML takes the same
+    argv-only, DEVNULL launch as every other document."""
+    assert not hasattr(launcher, "webbrowser")
     fake = _Launcher()
     monkeypatch.setattr(launcher, "subprocess", fake)
+    monkeypatch.setattr(launcher, "sys", SimpleNamespace(platform=platform))
     monkeypatch.setattr(
-        launcher,
-        "webbrowser",
-        SimpleNamespace(open=lambda url: opened.append(url) or True),
+        launcher, "shutil", SimpleNamespace(which=lambda _name: "/usr/bin/xdg-open")
     )
     page = tmp_path / "index.HTML"
 
+    assert launcher.open_label(page) == "Open in browser"
     assert launcher.open_file(page) is True
-    assert opened == [page.as_uri()] and fake.calls == []
+    ((command, kwargs),) = fake.calls
+    assert command == [*expected, str(page)]
+    assert {key: kwargs.get(key) for key in _DETACHED} == _DETACHED
 
+
+def test_windows_documents_go_to_startfile(tmp_path, monkeypatch):
+    started: list[str] = []
     monkeypatch.setattr(launcher, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(
         launcher,
@@ -211,7 +263,14 @@ def test_open_sends_html_to_the_browser_and_windows_documents_to_startfile(
     assert started == [str(tmp_path / "notes.txt")]
 
 
-@pytest.mark.parametrize("name", ["run.command", "setup.exe", "go.sh", "x.BAT", "a.py"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "run.command", "setup.exe", "go.sh", "x.BAT", "a.py",
+        # Legacy and macro-enabled Office types (TASK-47866 review).
+        "a.doc", "b.XLS", "c.ppt", "d.docm", "e.xlsm", "f.pptm",
+    ],
+)  # fmt: skip
 def test_open_refuses_files_the_system_would_run(tmp_path, monkeypatch, name):
     fake = _Launcher()
     monkeypatch.setattr(launcher, "subprocess", fake)
@@ -221,6 +280,26 @@ def test_open_refuses_files_the_system_would_run(tmp_path, monkeypatch, name):
     with pytest.raises(ValueError):
         launcher.open_file(tmp_path / name)
     assert fake.calls == []
+
+
+def test_open_judges_and_opens_the_file_a_link_resolves_to(tmp_path, monkeypatch):
+    fake = _Launcher()
+    monkeypatch.setattr(launcher, "subprocess", fake)
+    monkeypatch.setattr(launcher, "sys", SimpleNamespace(platform="darwin"))
+    script = tmp_path / "run.sh"
+    script.write_text("echo hi", encoding="utf-8")
+    disguised = tmp_path / "notes.txt"
+    disguised.symlink_to(script)
+    with pytest.raises(ValueError):
+        launcher.open_file(disguised)
+    assert fake.calls == []
+
+    real = tmp_path / "real.pdf"
+    real.write_bytes(b"%PDF")
+    link = tmp_path / "link.pdf"
+    link.symlink_to(real)
+    assert launcher.open_file(link) is True
+    assert fake.calls[0][0] == ["/usr/bin/open", str(real.resolve())]
 
 
 def test_open_refuses_a_relative_or_nul_path(monkeypatch):
@@ -245,33 +324,40 @@ def test_a_tracked_write_reaches_the_card_and_the_transcript_details(tmp_path):
     page.write_text("<p>hi</p>", encoding="utf-8")
     store = ConsoleChatStore()
     session = store.ensure_session()
-    activity = ConsoleToolActivity(
-        store,
-        session.id,
-        path_targets=lambda _tool, _args: (ToolPathTarget(path=page, kind="exact"),),
-    )
-    activity.observe(
-        AgentStep(
-            index=1,
-            kind="tool_proposed",
-            tool_name="fs_write",
-            call_id="w",
-            args={"path": "index.html", "content": "<p>hi</p>"},
-        ),
-        1,
-    )
-    step = AgentStep(
-        index=2, kind="tool_result", tool_name="fs_write", call_id="w", result=_RESULT
-    )
-    assert activity.complete(
-        step,
-        ConsoleActivityPresentation("tool", "fs_write", "success"),
-        f"⚙ fs_write → {_RESULT}",
-        None,
-        record_trajectory=False,
-    )
-    (message,) = store.messages_for_session(session.id)
+    def tracked(remote: bool):
+        activity = ConsoleToolActivity(
+            store,
+            session.id,
+            path_targets=lambda _tool, _args: (ToolPathTarget(path=page, kind="exact"),),
+            root_is_remote=lambda _tool, _args: remote,
+        )
+        activity.observe(
+            AgentStep(
+                index=1,
+                kind="tool_proposed",
+                tool_name="fs_write",
+                call_id="w",
+                args={"path": "index.html", "content": "<p>hi</p>"},
+            ),
+            1,
+        )
+        step = AgentStep(
+            index=2, kind="tool_result", tool_name="fs_write", call_id="w", result=_RESULT
+        )
+        assert activity.complete(
+            step,
+            ConsoleActivityPresentation("tool", "fs_write", "success"),
+            f"⚙ fs_write → {_RESULT}",
+            None,
+            record_trajectory=False,
+        )
+        return store.messages_for_session(session.id)[-1]
+
+    # A remote root's lexical path can match a local file: still no actions.
+    assert tracked(remote=True).activity_presentation.written_path == ""
+    message = tracked(remote=False)
     presentation = message.activity_presentation
+    assert presentation.written_path == os.path.realpath(page)
     card = ConsoleActivityDisclosure(
         message.id, "fs_write", "success", tool_presentation=presentation
     )

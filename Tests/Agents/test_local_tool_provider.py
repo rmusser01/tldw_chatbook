@@ -4970,6 +4970,22 @@ def test_path_targets_maps_remote_targets_lexically_no_laptop_disk(
         provider.path_targets("local:fs_write", {"path": ".git/config", "content": "x"})
 
 
+def test_target_root_is_remote_follows_the_selected_authority_type(
+    tmp_path, _laptop_disk_tripwire, _default_specs_without_config_reads
+):
+    """TASK-47866: Console names a written file only for a local root, by
+    the root's type -- a remote target's lexical path is no local file."""
+    from tldw_chatbook.Agents.local_tool_authority import target_root_is_remote
+
+    write = {"path": "index.html", "content": "x"}
+    remote = make_provider(
+        root=tmp_path,
+        admitted_roots=(_remote_authority(executor=RecordingWorkspaceExecutor()),),
+    )
+    assert target_root_is_remote(remote, "local:fs_write", write) is True
+    assert target_root_is_remote(make_provider(root=tmp_path), "local:fs_write", write) is False
+
+
 @pytest.mark.parametrize(("rule_form", "path_form"), (("NFC", "NFD"), ("NFD", "NFC")))
 def test_remote_path_targets_refuse_other_normalization_of_an_exclusion(
     tmp_path,

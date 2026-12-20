@@ -44,6 +44,10 @@ Tests: Tests/UI/test_console_key_ownership.py::test_a_click_on_a_message_selects
 Docs: Docs/User_Guide/console/chat-basics.md (selecting a message; Copy a reply) now says a click leaves the keyboard in the draft and the letter shortcuts work once the transcript has focus (F6, j/k).
 
 Files: tldw_chatbook/Widgets/Console/console_transcript.py, Tests/UI/test_console_key_ownership.py, Docs/User_Guide/console/chat-basics.md.
+Review fixes (2026-12-20, independent review of fix/console-ux-C-transcript):
+- Major: only the message body was fixed. A clicked transcript button (Copy, More, the written-file Open/Reveal, Review approval, speech, citations, library activity) still took focus. `focus_in_transcript` (composer_run_controls.py:247) exempts that focus from type-to-compose, so the transcript's letter keys fired: typing "Projects" after Copy ran `r` Regenerate. New `TranscriptButton(Button)` with `FOCUS_ON_CLICK = False` (console_assistant_turn.py) is the base of `ConsoleTranscriptActionButton` and those buttons. Tab still lands on them and Enter presses them. A More menu opened by a click (`opener.console_pointer_opened`) returns focus to the composer when it closes (console_message_more_menu.py); a keyboard-opened one still returns to its opener.
+- Test (red at 1a73363bf1 on the Copy focus, and again on the More close with only TranscriptButton applied): Tests/UI/test_console_key_ownership.py::test_clicking_a_message_button_leaves_typing_in_the_composer.
+- Not changed: buttons in other card modules (canvas, generation, turn-file, video, cleanup-release cards) still take focus on click. That is a follow-up.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

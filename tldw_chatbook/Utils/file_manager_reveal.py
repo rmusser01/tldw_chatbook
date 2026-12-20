@@ -18,7 +18,9 @@ caller (both callers run this off the event loop); and Windows ``explorer
 one opens its folder instead (``reveal_opens_folder_instead``).
 
 TASK-47866 adds ``open_file`` (a written file's Open action) under the same
-rules, limited to document types so a written script is never run.
+rules, limited to document types so a written script is never run. HTML goes
+to the host opener like any document: ``webbrowser`` can inherit the TUI's
+terminal or run a text browser in it (the ban ``change_review_screen`` notes).
 """
 
 from __future__ import annotations
@@ -29,7 +31,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import webbrowser
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -186,10 +187,10 @@ def reveal_in_file_manager(path: Path) -> bool:
 #: An allowlist, because the default "app" for a script, an installer or a
 #: ``.command`` file runs it; a type missing here still gets Reveal.
 _OPENABLE_SUFFIXES = frozenset(
-    ".csv .doc .docx .epub .gif .jpeg .jpg .json .log .m4a .md .markdown .mov "
-    ".mp3 .mp4 .odp .ods .odt .pdf .png .ppt .pptx .rst .rtf .svg .toml .tsv "
-    ".txt .wav .webm .webp .xls .xlsx .xml .yaml .yml".split()
-)
+    ".csv .docx .epub .gif .htm .html .jpeg .jpg .json .log .m4a .md .markdown "
+    ".mov .mp3 .mp4 .odp .ods .odt .pdf .png .pptx .rst .rtf .svg .toml .tsv "
+    ".txt .wav .webm .webp .xlsx .xml .yaml .yml".split()
+)  # No .doc/.xls/.ppt or *m types: they can carry macros. Reveal still offers them.
 _HTML_SUFFIXES = frozenset({".html", ".htm"})
 
 
@@ -199,17 +200,18 @@ def open_label(path: str | Path) -> str:
     Pure (no ``stat``): safe while rendering.
     """
     suffix = Path(path).suffix.casefold()
-    if suffix in _HTML_SUFFIXES:
-        return "Open in browser"
-    return "Open" if suffix in _OPENABLE_SUFFIXES else ""
+    if suffix not in _OPENABLE_SUFFIXES:
+        return ""
+    return "Open in browser" if suffix in _HTML_SUFFIXES else "Open"
 
 
 def open_file(path: str | Path) -> bool:
-    """Open ``path``: HTML in the web browser, other documents in the default app.
+    """Open ``path`` in the host's default app (a browser, for HTML).
 
     Blocking for up to 5 s (the launcher is reaped): call it off the event
     loop. The same validation and argv-only, terminal-detached launch as
-    ``reveal_in_file_manager``.
+    ``reveal_in_file_manager``. The allowlist applies to the file a link
+    resolves to, and that resolved file is what opens.
 
     Returns:
         False when this host has no opener or it reported failure.
@@ -218,11 +220,9 @@ def open_file(path: str | Path) -> bool:
         ValueError: the path failed validation or names a type Open refuses.
         subprocess.TimeoutExpired: the launcher did not finish within 5 s.
     """
-    path = _validate_reveal_path(path)
+    path = _validate_reveal_path(_validate_reveal_path(path).resolve())
     if not open_label(path):
         raise ValueError("This kind of file is not opened from Chatbook.")
-    if path.suffix.casefold() in _HTML_SUFFIXES:
-        return bool(webbrowser.open(path.as_uri()))
     if sys.platform == "win32":
         os.startfile(str(path))  # type: ignore[attr-defined]  # Windows only
         return True
