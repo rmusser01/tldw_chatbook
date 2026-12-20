@@ -221,3 +221,95 @@ def test_one_failing_path_reports_itself_and_the_rest_complete(turn):
     assert not by_path["not-in-this-turn.txt"].ok
     assert by_path["edit.txt"].ok, "an earlier exception stranded later paths"
     assert (root / "edit.txt").read_text() == "before\n"
+
+
+@pytest.mark.parametrize(
+    ("gitignore", "target"),
+    [
+        (".env\n", ".env"),
+        # Change review's own forced excludes, no .gitignore involved.
+        ("", "node_modules/pkg/index.js"),
+        # A leading ':' must not be read as git pathspec magic.
+        (":env\n", ":env"),
+    ],
+)
+def test_undo_all_keeps_a_pre_existing_ignored_file_an_agent_wrote(
+    tmp_path, gitignore, target
+):
+    """TASK-47905: an ignored file that existed before the turn is absent
+    from B (ignore rules kept it out) and force-added only at E, so the turn
+    diff calls it Added. Undo All must not delete it: the user's original
+    content survives, the path is refused with a plain reason, and a
+    genuinely new tracked file in the same turn is still un-created.
+    """
+    from tldw_chatbook.UI.Console_Modules.review_selection import (
+        apply_console_turn_undo,
+        prepare_console_turn_undo,
+    )
+    from tldw_chatbook.Workspaces.change_review_provider import (
+        AgentRunsChangeReviewProvider,
+    )
+
+    root = tmp_path / "root"
+    root.mkdir()
+    if gitignore:
+        (root / ".gitignore").write_text(gitignore)
+    secret = root / target
+    secret.parent.mkdir(parents=True, exist_ok=True)
+    user_env = "API_KEY=users-own-secret\nDB_URL=postgres://localhost/app\n"
+    secret.write_text(user_env)
+
+    service = ShadowRepoService(data_dir=tmp_path / "appdata")
+    tracker = ChangeTurnTracker(service=service)
+    db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
+    run = db.create_run(conversation_id="c", agent_kind="primary")
+
+    handle = tracker.begin_turn([root])
+    handle.await_baseline()
+    # The agent's write_file: read the file, add one key, write it back --
+    # plus one ordinary new file the same turn created.
+    secret.write_text(user_env + "AGENT_ADDED=1\n")
+    (root / "new.txt").write_text("created\n")
+    steps = [
+        {"tool_name": "write_file", "args": {"file_path": str(secret)}},
+        {"tool_name": "write_file", "args": {"file_path": str(root / "new.txt")}},
+    ]
+    records = tracker.end_turn(
+        handle, touched_paths=ChangeTurnTracker.tool_touched_paths(steps)
+    )
+    assert len(records) == 1
+    rec = records[0]
+    db.record_change_snapshot(
+        run_id=run,
+        root=rec.root,
+        baseline_sha=rec.baseline_sha,
+        end_sha=rec.end_sha,
+        files_changed=rec.files_changed,
+        adds=rec.adds,
+        dels=rec.dels,
+    )
+    changed = {
+        c.path: c.status
+        for c in service.repo_for_root(root).changed_files(
+            rec.baseline_sha, rec.end_sha
+        )
+    }
+    assert changed == {target: "A", "new.txt": "A"}, changed
+
+    provider = AgentRunsChangeReviewProvider(
+        db=db, service=service, conversation_id="c"
+    )
+    outcomes = apply_console_turn_undo(
+        provider, prepare_console_turn_undo(provider, run)
+    )
+
+    by_path = {o.path: o for o in outcomes}
+    assert secret.is_file(), f"Undo All deleted the user's {target}"
+    assert secret.read_text().startswith(user_env), (
+        f"the user's original {target} content did not survive Undo All"
+    )
+    assert not by_path[target].ok
+    assert "ignored" in by_path[target].error, by_path[target].error
+    assert by_path["new.txt"].ok and not (root / "new.txt").exists(), (
+        "a genuinely new tracked file must still be un-created"
+    )

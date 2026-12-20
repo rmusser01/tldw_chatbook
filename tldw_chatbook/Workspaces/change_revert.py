@@ -270,12 +270,30 @@ def _guarded_uncreate(repo, root: Path, baseline: str, path: str) -> None:
         baseline: The B snapshot sha.
         path: Root-relative path to un-create.
 
+    Absent at B proves the file is new only when B would have captured it.
+    An ignored path (``.env``, anything under the forced excludes) never
+    reaches B, so a pre-existing one an agent wrote looks Added; deleting
+    it would destroy the user's file (TASK-47905). Such a path is refused
+    and left in place.
+
     Raises:
         OSError: A non-empty directory occupies the path.
+        ChangeTrackingError: The path is ignored, so B cannot prove it new.
     """
     if repo.file_bytes(baseline, path) is not None:
         repo.restore_paths(baseline, [path])
         return
+    # ponytail: exclusion is judged NOW, not as it was at B. Two contrived
+    # holes stay open: a turn that un-ignores a pre-existing file in a
+    # .gitignore and then writes it, and a pre-existing file over the size
+    # cap that a write shrinks under it. Closing them needs B-time
+    # exclusions recorded with the snapshot.
+    if repo.is_ignored(path):
+        raise ChangeTrackingError(
+            "kept: this file is ignored by Git, so Change review never saved "
+            "a copy from before the turn and can't tell whether it existed. "
+            "Delete it yourself if the agent created it"
+        )
     target = root / path
     if target.is_dir() and not target.is_symlink():
         target.rmdir()

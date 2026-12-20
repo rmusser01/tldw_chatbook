@@ -1331,6 +1331,14 @@ relabels the button **Undone** and keeps the rows and **Review**. If some
 files could not be reverted, a notice counts them and names the first five,
 and the button returns to **Undo All** so you can try again.
 
+Undo never deletes a file Git ignores. Change review saves no copy of an
+ignored file (one your `.gitignore` lists, such as `.env`, or one under
+folders it always skips, such as `node_modules/`), so when the agent writes
+one, Undo can't tell whether the file existed before the turn. It keeps the
+file as the agent left it and names it in the notice as kept. Delete it
+yourself if the agent created it. This applies to the Review screen's
+revert too.
+
 Undo All refuses while a run is active in any of the turn's folders, when
 change tracking failed for any of them, and when files change while the
 confirmation is open (open **Review** and try again). A turn can also hold

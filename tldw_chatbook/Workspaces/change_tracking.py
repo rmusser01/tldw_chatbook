@@ -1144,6 +1144,28 @@ class ShadowRepo:
             return None
         return bytes(proc.stdout or b"")
 
+    def is_ignored(self, path: str) -> bool:
+        """Whether a snapshot's ``add -A`` would skip ``path`` by ignore rules.
+
+        Same rules the snapshot honors: the root's ``.gitignore`` files,
+        ``info/exclude`` (:data:`FORCED_EXCLUDES` plus the oversize/nested
+        entries) and the global excludes file. The index is not consulted,
+        so a force-added path still reports as ignored. Any answer other
+        than a clean "not ignored" counts as ignored: callers use this to
+        decide what they may delete.
+
+        Args:
+            path: Root-relative path.
+
+        Returns:
+            False only when git positively reports the path not ignored.
+        """
+        # `./` keeps a leading ':' from being read as pathspec magic.
+        proc = self._run(
+            "check-ignore", "--no-index", "-q", "--", f"./{path}", check=False
+        )
+        return proc.returncode != 1
+
     def force_add(self, paths: Sequence[str]) -> None:
         """Stage ``paths`` even when ignore rules would exclude them.
 
