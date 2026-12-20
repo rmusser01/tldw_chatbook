@@ -35025,8 +35025,9 @@ class SettingsScreen(BaseAppScreen):
             event.prevent_default()
             return
         if event.key == "tab":
-            back = [w for w in self.focus_chain if w.id == self._esc_released_id]
-            if focused is None and back:  # TASK-47891: back into the form
+            back_id, self._esc_released_id = self._esc_released_id, ""  # TASK-47891
+            back = [w for w in self.focus_chain if w.id == back_id] if focused is None and back_id else []
+            if back:  # back into the field Esc released, once
                 self.set_focus(back[0])
             elif focused is None or focused.has_class("nav-button"):
                 self._focus_category(SettingsCategoryId.OVERVIEW.value)

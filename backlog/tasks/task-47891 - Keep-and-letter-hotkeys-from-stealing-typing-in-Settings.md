@@ -50,6 +50,8 @@ Decisions:
 Tests: Tests/UI/test_settings_typing_hotkeys.py (3 tests; the Tab test failed on base, landing on settings-category-overview). Pinned tests test_slash_refocus_selects_existing_filter_text and test_slash_in_one_pane_mode_opens_the_rail_with_its_filter pass unchanged. The related run (typing file, category sweep, scope inspector, rail labels, hub -k slash/tab/escape/search: 53 passed) had 5 reds. 3 in test_settings_scope_inspector_focus.py fail identically on base (RecoveryRequired: raw_source_selection_changed from the scratch profile; these tests are not private-profile tests). 2 in test_settings_console_rail_labels.py pass when re-run alone (load ~90).
 
 Docs: Docs/User_Guide/settings.md keyboard table (/ and Tab rows).
+Review r1 (2026-12-20): Tab walks `focus_chain` only when nothing is focused and Esc released a field with an id, and the released id is cleared on every Tab, so it is used once. New test `test_the_released_field_is_returned_to_once` (red before: the second Tab went back into the field).
+`test_slash_and_letter_keys_type_into_a_focused_field` is kept only as an end-to-end pin of AC1's behaviour, not as a regression test for this change. Base already typed "/" and letters into the field, because Input consumes printable keys before Settings' `on_key` and its s/r/t bindings see them; the walkthrough lost typing because Tab had landed on the rail. It passed with the fix reverted and under two mutations (2026-12-20): the screen's Input/TextArea exemption for "/" removed, and "t" made a priority binding. So it guards no code path in this screen.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

@@ -83,3 +83,24 @@ async def test_tab_with_nothing_released_still_starts_at_the_rail(request):
 
         focused_id = str(getattr(pilot.app.focused, "id", "") or "")
         assert focused_id == "settings-category-overview"
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_the_released_field_is_returned_to_once(request):
+    """Review r1: the released id outlived its Tab, so any later Tab with
+    nothing focused jumped back into that field instead of the rail."""
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen, field = await _providers_field(pilot, host)
+        await pilot.press("escape", "tab")
+        await pilot.pause()
+        assert pilot.app.focused is field, "precondition: Tab went back once"
+        screen.set_focus(None)
+        await pilot.pause()
+
+        await pilot.press("tab")
+        await pilot.pause()
+
+        focused_id = str(getattr(pilot.app.focused, "id", "") or "")
+        assert focused_id == "settings-category-overview"
