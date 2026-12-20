@@ -695,6 +695,13 @@ def _picker_fake(service, *, decision, live_ids=None):
     fake._library_selected_row_id = "browse-media"
     fake._media_state.reader_session.selected_id = None
     fake._library_media_editor_dirty = lambda: ""
+    # The Read later door (``library_read_later_door``) arms the landing
+    # focus on the opened item (TASK-38981); here it is recorded.
+    landings: list[tuple[str, str]] = []
+    fake._arm_stage_pick_landing = lambda destination, item_id: landings.append(
+        (destination, str(item_id))
+    )
+    fake._landings = landings
 
     async def run_call(call, *args, isolate_in_worker=False, **kwargs):
         result = call(*args, **kwargs)
@@ -1002,10 +1009,6 @@ async def test_picker_worker_read_later_builds_a_set_in_saved_order(tmp_path):
         "_order_selected_review_pairs",
         "_review_read_later_pairs",
         "_create_and_open_review_set",
-        "_open_read_later_review_set",
-        "_arm_stage_pick_landing",
-        "_resume_read_later_review_set",
-        "_leave_library_media_select_mode_for_reader",
     ):
         setattr(fake, name, MethodType(getattr(LibraryScreen, name), fake))
 
@@ -1016,6 +1019,7 @@ async def test_picker_worker_read_later_builds_a_set_in_saved_order(tmp_path):
     assert review_set.origin == "read_later"
     assert [item.backing_media_id for item in review_set.items] == [30, 10, 20]
     assert fake._opened == ["local:media:30"]
+    assert fake._landings == [("media", "local:media:30")]
 
 
 @pytest.mark.asyncio
@@ -1030,10 +1034,6 @@ async def test_picker_worker_read_later_empty_notifies_without_a_set(tmp_path):
         "_order_selected_review_pairs",
         "_review_read_later_pairs",
         "_create_and_open_review_set",
-        "_open_read_later_review_set",
-        "_arm_stage_pick_landing",
-        "_resume_read_later_review_set",
-        "_leave_library_media_select_mode_for_reader",
     ):
         setattr(fake, name, MethodType(getattr(LibraryScreen, name), fake))
 
@@ -1105,10 +1105,6 @@ async def test_read_later_pairs_run_against_the_real_media_db(tmp_path):
         "_order_selected_review_pairs",
         "_review_read_later_pairs",
         "_create_and_open_review_set",
-        "_open_read_later_review_set",
-        "_arm_stage_pick_landing",
-        "_resume_read_later_review_set",
-        "_leave_library_media_select_mode_for_reader",
     ):
         setattr(fake, name, MethodType(getattr(LibraryScreen, name), fake))
 
@@ -1230,8 +1226,6 @@ def _auto_resume_fake(service, *, live_ids=None):
     for name in (
         "_auto_resume_review_set_worker",
         "_resolve_active_review_set_landing",
-        "_resume_read_later_review_set",
-        "_leave_library_media_select_mode_for_reader",
     ):
         setattr(fake, name, MethodType(getattr(LibraryScreen, name), fake))
     return fake

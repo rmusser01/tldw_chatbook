@@ -1932,6 +1932,13 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: exact) and 1317 methods (row 1319); this PR adds +285 lines and +6
     #: methods, as on its old base (33658/1318 -> 33943/1324). Row = 33804 +
     #: 285 lines, 1317 + 6 methods: 34089 / 1323 (measured).
+    #: 2026-12-20, rebased onto dev d926f130a7, then review r1 M4 (owner rule:
+    #: raise by the change's own lines, exact): dev's file measures 33785
+    #: lines and 1319 methods (its row, exact). The Read later door (the
+    #: open, the resume, the Select-mode exit and the cap notice: 4 methods)
+    #: moved to the lazily imported ``Library_Modules/library_read_later_door
+    #: .py``, so this PR now adds +104 lines and +2 methods. Row = 33785 + 104
+    #: lines, 1319 + 2 methods: 33889 / 1321 (measured).
     "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33812, 1319),
 }
 
