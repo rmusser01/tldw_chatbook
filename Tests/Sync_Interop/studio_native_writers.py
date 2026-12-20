@@ -34,7 +34,12 @@ def write_studio_files(
         subprocess.run(  # nosec B603
             [str(python), "-B", str(Path(__file__).resolve())],
             cwd=storage,
-            env={**env, "PYTHONPATH": paths},
+            env={
+                **env,
+                "HOME": str(storage),
+                "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
+                "PYTHONPATH": paths,
+            },
             check=True,
             stdout=output,
             stderr=output,

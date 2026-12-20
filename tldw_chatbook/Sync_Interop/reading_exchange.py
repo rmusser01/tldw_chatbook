@@ -36,7 +36,7 @@ class ReadingTransport:
         from ..tldw_api.exceptions import APIResponseError
 
         try:
-            return await self.client._request(
+            return await self.client.exchange_sync_library(
                 method, path, params=params, json_data=json
             )
         except APIResponseError as exc:

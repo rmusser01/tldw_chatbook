@@ -41,39 +41,6 @@ class CompanionClient(TLDWAPIClient):
         self.python = python
         self.storage = storage
 
-    def server_environment(self) -> dict[str, str]:
-        # Keep real credentials, dotenv/config selectors, and live data out of the child.
-        env = {
-            key: os.environ[key]
-            for key in ("PATH", "SystemRoot", "WINDIR")
-            if key in os.environ
-        }
-        env.update(
-            HOME=str(self.storage),
-            USERPROFILE=str(self.storage),
-            XDG_CONFIG_HOME=str(self.storage),
-            XDG_CACHE_HOME=str(self.storage),
-            XDG_DATA_HOME=str(self.storage),
-            APPDATA=str(self.storage),
-            LOCALAPPDATA=str(self.storage),
-            PYTHONPATH=os.pathsep.join(
-                (str(self.root), str(self.root / "packages/tldw_profile_core/src"))
-            ),
-            TLDW_CONFIG_FILE=str(self.storage / "config.txt"),
-            TLDW_ENV_FILE=str(self.storage / "empty.env"),
-            TLDW_ENV_FILE_EXCLUSIVE="1",
-            USER_DB_BASE_DIR=str(self.storage / "users"),
-            SYNC_V2_SQLITE_PATH=str(self.storage / "sync.db"),
-            MONITORING_ALERTS_DB=str(self.storage / "monitoring-alerts.db"),
-            MONITORING_WATCHLISTS_FILE=str(self.storage / "monitoring-watchlists.json"),
-            DATABASE_URL="sqlite:///" + str(self.storage / "auth.db"),
-            AUTH_MODE="single_user",
-            TLDW_TEST_MODE="1",
-            OTEL_SDK_DISABLED="true",
-            SINGLE_USER_API_KEY="test-companion-synthetic-credential",
-        )
-        return env
-
     def request_wire(self, command: dict) -> dict:
         # Only the opted-in interpreter executes this fixed test module. Request data travels through stdin.
         result = subprocess.run(  # nosec B603
@@ -86,7 +53,7 @@ class CompanionClient(TLDWAPIClient):
             capture_output=True,
             text=True,
             cwd=self.storage,
-            env=self.server_environment(),
+            env=server_environment(self),
             timeout=60,
         )
         assert result.returncode == 0, result.stderr
@@ -128,6 +95,41 @@ class CompanionClient(TLDWAPIClient):
         except httpx.HTTPStatusError as error:
             _raise_api_error_from(error)
         return wire["body"]
+
+
+def server_environment(client: CompanionClient) -> dict[str, str]:
+    # Keep real credentials, dotenv/config selectors, and live data out of the child.
+    env = {
+        key: os.environ[key]
+        for key in ("PATH", "SystemRoot", "WINDIR")
+        if key in os.environ
+    }
+    env.update(
+        HOME=str(client.storage),
+        PYTHON_KEYRING_BACKEND="keyring.backends.null.Keyring",
+        USERPROFILE=str(client.storage),
+        XDG_CONFIG_HOME=str(client.storage),
+        XDG_CACHE_HOME=str(client.storage),
+        XDG_DATA_HOME=str(client.storage),
+        APPDATA=str(client.storage),
+        LOCALAPPDATA=str(client.storage),
+        PYTHONPATH=os.pathsep.join(
+            (str(client.root), str(client.root / "packages/tldw_profile_core/src"))
+        ),
+        TLDW_CONFIG_FILE=str(client.storage / "config.txt"),
+        TLDW_ENV_FILE=str(client.storage / "empty.env"),
+        TLDW_ENV_FILE_EXCLUSIVE="1",
+        USER_DB_BASE_DIR=str(client.storage / "users"),
+        SYNC_V2_SQLITE_PATH=str(client.storage / "sync.db"),
+        MONITORING_ALERTS_DB=str(client.storage / "monitoring-alerts.db"),
+        MONITORING_WATCHLISTS_FILE=str(client.storage / "monitoring-watchlists.json"),
+        DATABASE_URL="sqlite:///" + str(client.storage / "auth.db"),
+        AUTH_MODE="single_user",
+        TLDW_TEST_MODE="1",
+        OTEL_SDK_DISABLED="true",
+        SINGLE_USER_API_KEY="test-companion-synthetic-credential",
+    )
+    return env
 
 
 def _read_product(storage: Path, note: str) -> dict:
@@ -199,7 +201,7 @@ def companion_client(tmp_path, monkeypatch):
                 "--session",
             ],
             cwd=tmp_path,
-            env=client.server_environment(),
+            env=server_environment(client),
             text=True,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

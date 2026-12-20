@@ -44,8 +44,10 @@ async def test_native_copy_replaced_after_metadata_acceptance_publishes_new_vers
             accepted.append(item)
             return {**SCOPE, **item}
 
-        async def upload(method, path, *, params, raw_content, headers):
-            data = b"".join([chunk async for chunk in raw_content])
+        async def upload(item_id, *, params, content, size):
+            data = b"".join([chunk async for chunk in content])
+            assert item_id == accepted[-1]["id"]
+            assert size == len(data)
             uploaded.append(data)
             return {
                 **SCOPE,
@@ -57,7 +59,7 @@ async def test_native_copy_replaced_after_metadata_acceptance_publishes_new_vers
             }
 
         transport = SimpleNamespace(
-            request=metadata, client=SimpleNamespace(_request=upload)
+            request=metadata, client=SimpleNamespace(upload_sync_reading_copy=upload)
         )
         first = await exchange(
             owner, transport, **SCOPE, check=lambda: None, content=True

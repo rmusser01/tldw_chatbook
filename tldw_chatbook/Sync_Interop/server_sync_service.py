@@ -150,6 +150,42 @@ class ServerSyncClient(Protocol):
     ) -> Any: ...
 
 
+async def _enroll_default_home(
+    client: ServerSyncClient,
+    device: str,
+    name: str,
+    features: dict,
+    *,
+    reservation: str,
+) -> str:
+    """Reserve the authenticated home and device without enrolling a product domain."""
+    from ..tldw_api.sync_schemas import (
+        SyncV2DeviceRegisterRequest,
+        SyncV2ProfileBootstrapRequest,
+    )
+    from .manual_product_source import _Blocked, _default_dataset
+
+    registration = await client.register_sync_v2_device(
+        SyncV2DeviceRegisterRequest(
+            device_id=device,
+            display_name=name,
+            supported_domains=[],
+            capabilities=features,
+        )
+    )
+    if registration.device_id != device:
+        raise _Blocked("scope_ineligible")
+    profile = await client.bootstrap_sync_v2_profile(
+        SyncV2ProfileBootstrapRequest(
+            device_id=device,
+            device_name=name,
+            requested_domains=[],
+            client_instance={reservation: True},
+        )
+    )
+    return _default_dataset(profile, device, ()).dataset_id
+
+
 class ServerSyncService:
     """Policy-gated access to the server sync transport endpoints."""
 
@@ -760,23 +796,24 @@ class ServerSyncService:
             "chat.provider_continuation.v4": True,
         }
         if enrollment_only:
-            from .manual_database_notes import enroll_default_home
-
-            bound = (
-                self.client_provider.sync_client_for_principal(
-                    server_profile_id, authenticated_principal_id
-                )
-                if self.client_provider is not None
-                else nullcontext(client)
-            )
-            with bound as current:
-                if current is not client:
-                    raise SyncV2EnrollmentError(
-                        "The selected Manual Sync account changed."
+            with ExitStack() as binding:
+                if self.client_provider is not None:
+                    current = binding.enter_context(
+                        self.client_provider.sync_client_for_principal(
+                            server_profile_id, authenticated_principal_id
+                        )
                     )
+                    if current is not client:
+                        raise SyncV2EnrollmentError(
+                            "The selected Manual Sync account changed."
+                        )
                 device_id = existing_device_id
-                dataset_id = await enroll_default_home(
-                    current, device_id, display_name, features, reservation=reservation,
+                dataset_id = await _enroll_default_home(
+                    client,
+                    device_id,
+                    display_name,
+                    features,
+                    reservation=reservation,
                 )
         else:
             device = await client.register_sync_v2_device(
@@ -1671,7 +1708,9 @@ class ServerSyncService:
         from ..tldw_api import SyncV2Envelope
 
         self._enforce("sync.v2.restore.pull.server")
-        client = self._require_client() if bound_client is None else bound_client
+        client = bound_client
+        if client is None:
+            client = self._require_client()
         response = self._dump(
             await client.pull_sync_v2_envelopes(
                 dataset_id=dataset_id,

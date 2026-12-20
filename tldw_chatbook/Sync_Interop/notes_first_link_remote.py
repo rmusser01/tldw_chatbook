@@ -185,7 +185,7 @@ class NotesFirstLinkRemote:
         page_size = 20
         for page_number in range(max_pages):
             try:
-                with self._request(client, check) as current:
+                with self._bound_client(client, check) as current:
                     records = await current.list_sync_v2_conflicts(
                         dataset_id=self.owner.dataset_id,
                         device_id=self.writer.device_id,
@@ -234,7 +234,7 @@ class NotesFirstLinkRemote:
         raise NotesRemoteHistoryError("note_create_refusal_unconfirmed")
 
     @contextmanager
-    def _request(
+    def _bound_client(
         self, pinned: TLDWAPIClient, check: Callable[[], None]
     ) -> Iterator[TLDWAPIClient]:
         check()
@@ -253,7 +253,7 @@ class NotesFirstLinkRemote:
         self, client: TLDWAPIClient, check: Callable[[], None], cursor: int, limit: int
     ) -> SyncV2PullResponse:
         try:
-            with self._request(client, check) as current:
+            with self._bound_client(client, check) as current:
                 page = await current.pull_sync_v2_envelopes(
                     dataset_id=self.owner.dataset_id,
                     device_id=self.writer.device_id,
@@ -304,7 +304,7 @@ class NotesFirstLinkRemote:
 
     async def _frontier(self, client: TLDWAPIClient, check: Callable[[], None]) -> int:
         try:
-            with self._request(client, check) as current:
+            with self._bound_client(client, check) as current:
                 page = await current.get_sync_v2_notes_first_link_inventory(
                     dataset_id=self.owner.dataset_id,
                     device_id=self.writer.device_id,
@@ -333,7 +333,7 @@ class NotesFirstLinkRemote:
         # The ordinary API's note ID is one path segment.
         if object_id in {".", ".."} or "/" in object_id or "\\" in object_id:
             raise NotesRemoteHistoryError("remote_note_product_unavailable")
-        with self._request(client, check) as current:
+        with self._bound_client(client, check) as current:
             try:
                 row = await current.get_server_note(quote(object_id, safe=""))
             except APIResponseError as exc:

@@ -34,10 +34,7 @@ from .notes_first_link import (
 from .sync_state import SERVER_TRUSTED_SYNC_POLICY
 
 if TYPE_CHECKING:
-    from tldw_chatbook.Sync_Interop.server_sync_service import (
-        ServerSyncClient,
-        ServerSyncService,
-    )
+    from .server_sync_service import ServerSyncService
 
 DOMAIN = "notes.note"
 SELECTION = "manual_database_notes"
@@ -78,25 +75,6 @@ def uses_default_home(capabilities: dict, domains: list[str]) -> bool:
         or {"chat.conversation", "chat.message"} <= selected
         and flags.get("chat_first_link_capture_v1") is True
     )
-
-
-async def enroll_default_home(
-    client: ServerSyncClient, device: str, name: str, features: dict, *, reservation: str,
-) -> str:
-    """Reserve the authenticated home and device without enrolling a product domain."""
-    from ..tldw_api.sync_schemas import SyncV2DeviceRegisterRequest
-
-    registration = await client.register_sync_v2_device(
-        SyncV2DeviceRegisterRequest(device_id=device, display_name=name, supported_domains=[], capabilities=features)
-    )
-    if registration.device_id != device:
-        raise _Blocked("scope_ineligible")
-    profile = await client.bootstrap_sync_v2_profile(
-        SyncV2ProfileBootstrapRequest(
-            device_id=device, device_name=name, requested_domains=[], client_instance={reservation: True},
-        )
-    )
-    return _default_dataset(profile, device, ()).dataset_id
 
 
 def native_notes_profile(profile: dict | None) -> dict | None:

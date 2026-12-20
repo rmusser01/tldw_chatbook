@@ -8,7 +8,6 @@ from hashlib import sha256
 import json
 import re
 from typing import BinaryIO
-from urllib.parse import quote
 
 from tldw_chatbook.tldw_api import TLDWAPIClient
 
@@ -32,7 +31,7 @@ def _check_identity(size: int, digest: str, chunk_size: int) -> None:
         raise ValueError("Invalid product file chunk size")
 
 
-def _path_id(value: str) -> str:
+def _check_path_id(value: str) -> None:
     if (
         not isinstance(value, str)
         or not value
@@ -41,7 +40,6 @@ def _path_id(value: str) -> str:
         or "\\" in value
     ):
         raise ValueError("Invalid product file identity")
-    return quote(value, safe="")
 
 
 def _matches(body: dict, **expected) -> None:
@@ -83,7 +81,7 @@ async def upload_blob(
 ) -> str:
     """Send the missing chunks of a frozen owner file and return its verified upload ID."""
     _check_identity(size_bytes, payload_hash, chunk_size)
-    _path_id(attachment_id)
+    _check_path_id(attachment_id)
     count = max(1, (size_bytes + chunk_size - 1) // chunk_size)
     body = dict(
         dataset_id=dataset_id,
@@ -106,7 +104,7 @@ async def upload_blob(
         _verify_source, source, size_bytes, payload_hash, chunk_size
     )
     await asyncio.to_thread(check)
-    session = await client._request("POST", "/api/v1/sync/blob-uploads", json_data=body)
+    session = await client.start_sync_blob_upload(body)
     _matches(
         session,
         dataset_id=dataset_id,
@@ -116,8 +114,8 @@ async def upload_blob(
     )
     if session.get("status") not in {"created", "uploading", "complete"}:
         raise ValueError("The home cannot resume this file upload")
-    upload = _path_id(session.get("upload_id"))
-    endpoint = f"/api/v1/sync/blob-uploads/{upload}"
+    upload = session.get("upload_id")
+    _check_path_id(upload)
     missing = session.get("missing_chunks")
     present = session.get("uploaded_chunks")
     if (
@@ -145,16 +143,13 @@ async def upload_blob(
         hasher.update(block)
         if index in needed:
             checksum = _digest(block)
-            result = await client._request(
-                "PUT",
-                f"{endpoint}/chunks/{index}",
-                raw_content=block,
-                headers={"Content-Type": "application/octet-stream"},
-                params={
-                    "dataset_id": dataset_id,
-                    "offset_bytes": offset,
-                    "chunk_hash": checksum,
-                },
+            result = await client.put_sync_blob_chunk(
+                upload,
+                index,
+                block,
+                dataset_id=dataset_id,
+                offset_bytes=offset,
+                chunk_hash=checksum,
             )
             _matches(
                 result,
@@ -170,9 +165,7 @@ async def upload_blob(
     ):
         raise ValueError("The managed original changed during upload")
     await asyncio.to_thread(check)
-    result = await client._request(
-        "POST", f"{endpoint}/complete", params={"dataset_id": dataset_id}
-    )
+    result = await client.complete_sync_blob_upload(upload, dataset_id=dataset_id)
     _matches(
         result,
         upload_id=session["upload_id"],
@@ -202,10 +195,11 @@ async def download_blob(
     """Resume a private staging file and rewind it only after the complete owner digest verifies."""
     _check_identity(size_bytes, payload_hash, chunk_size)
     await asyncio.to_thread(check)
-    manifest = await client._request(
-        "GET",
-        f"/api/v1/sync/attachments/{_path_id(attachment_id)}/manifest",
-        params={"dataset_id": dataset_id, "chunk_size": chunk_size},
+    _check_path_id(attachment_id)
+    manifest = await client.get_sync_blob_manifest(
+        attachment_id,
+        dataset_id=dataset_id,
+        chunk_size=chunk_size,
     )
     _matches(
         manifest,

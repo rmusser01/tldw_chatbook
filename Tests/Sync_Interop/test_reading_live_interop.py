@@ -91,7 +91,6 @@ def reading_home(tmp_path, request):
         if name in os.environ
     }
     env.update(
-        HOME=str(storage),
         USERPROFILE=str(storage),
         APPDATA=str(storage),
         LOCALAPPDATA=str(storage),
@@ -180,7 +179,11 @@ def reading_home(tmp_path, request):
         process = subprocess.Popen(  # nosec B603
             [str(python), "-B", str(launcher), str(root), *routes],
             cwd=storage,
-            env=env,
+            env={
+                **env,
+                "HOME": str(storage),
+                "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
+            },
             stdout=output,
             stderr=output,
         )
