@@ -170,6 +170,10 @@ def test_get_calendar_tools_enabled_precedence(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setenv("TLDW_TOOLS_CALENDAR_TOOLS_ENABLED", "   ")
     assert get_calendar_tools_enabled() is False
 
+    # Invalid env typo falls back to explicit config value (False), not default (True)
+    monkeypatch.setenv("TLDW_TOOLS_CALENDAR_TOOLS_ENABLED", "not-a-bool")
+    assert get_calendar_tools_enabled() is False
+
 
 @pytest.mark.asyncio
 async def test_list_calendars_filters_limits_and_truncates() -> None:
@@ -731,6 +735,36 @@ async def test_missing_scope_extra_args_and_unexpected_errors_redact_inputs() ->
     assert res_bad_tz.ok is False and res_bad_tz.error_json is not None
     assert json.loads(res_bad_tz.error_json)["code"] == "validation_error"
     assert secret not in res_bad_tz.error_json
+
+    # Invalid rrule & cron do NOT echo raw secret input
+    res_bad_rrule = await svc.execute(
+        "calendar_create_item",
+        {
+            "title": "Meet",
+            "start_at": "2026-12-21T10:00:00Z",
+            "rrule": f"FREQ={secret}",
+        },
+        scope_service=SimpleNamespace(),
+    )
+    assert res_bad_rrule.ok is False and res_bad_rrule.error_json is not None
+    assert json.loads(res_bad_rrule.error_json)["code"] == "validation_error"
+    assert secret not in res_bad_rrule.error_json
+
+    for bad_cron in (f"bad-{secret}", f"99 99 * * {secret}"):
+        res_bad_cron = await svc.execute(
+            "calendar_create_reminder",
+            {
+                "item_id": 1,
+                "title": "Ping",
+                "schedule_kind": "recurring",
+                "cron": bad_cron,
+                "timezone": "UTC",
+            },
+            scope_service=SimpleNamespace(),
+        )
+        assert res_bad_cron.ok is False and res_bad_cron.error_json is not None
+        assert json.loads(res_bad_cron.error_json)["code"] == "validation_error"
+        assert secret not in res_bad_cron.error_json
 
     # Unknown tool & invalid mode & non-mapping args
     res_unknown = await svc.execute(

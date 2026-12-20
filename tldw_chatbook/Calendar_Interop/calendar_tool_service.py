@@ -31,6 +31,7 @@ from tldw_chatbook.Calendar_Interop.errors import (
     CalendarValidationError,
 )
 from tldw_chatbook.Calendar_Interop.recurrence import (
+    LocalRecurrenceRule,
     parse_temporal_value,
     resolve_timed_temporal,
     validate_query_window,
@@ -100,11 +101,12 @@ def get_calendar_tools_enabled(*, default: bool = True) -> bool:
     """
     from tldw_chatbook.config import coerce_bool_setting, get_cli_setting
 
+    raw_cfg = get_cli_setting("tools", "calendar_tools_enabled", default)
+    cfg_value = coerce_bool_setting(raw_cfg, default)
     raw_env = os.getenv(_CALENDAR_TOOLS_ENV_VAR)
     if raw_env is not None and raw_env.strip() != "":
-        return coerce_bool_setting(raw_env, default)
-    raw_cfg = get_cli_setting("tools", "calendar_tools_enabled", default)
-    return coerce_bool_setting(raw_cfg, default)
+        return coerce_bool_setting(raw_env, cfg_value)
+    return cfg_value
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +158,35 @@ def _validate_optional_date(value: str | None) -> str | None:
         date.fromisoformat(value)
     except ValueError as exc:
         raise ValueError("start_date must be a YYYY-MM-DD date string.") from exc
+    return value
+
+
+def _validate_optional_rrule(value: str | None) -> str | None:
+    if value is None:
+        return None
+    try:
+        LocalRecurrenceRule.from_rrule(value, strict=True)
+    except (CalendarValidationError, ValueError) as exc:
+        raise ValueError("Invalid recurrence rule (rrule).") from exc
+    return value
+
+
+def _validate_optional_cron(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("Invalid cron expression.")
+    expr = value.strip()
+    if len(expr.split()) != 5:
+        raise ValueError("Invalid cron expression.")
+    from croniter import croniter
+
+    try:
+        valid = bool(croniter.is_valid(expr))
+    except Exception:  # noqa: BLE001 - never echo raw cron input
+        valid = False
+    if not valid:
+        raise ValueError("Invalid cron expression.")
     return value
 
 
@@ -243,6 +274,11 @@ class CalendarCreateItemArgs(_CalendarToolArgs):
     def _check_temporal(cls, value: str | None) -> str | None:
         return _validate_optional_temporal(value)
 
+    @field_validator("rrule")
+    @classmethod
+    def _check_rrule(cls, value: str | None) -> str | None:
+        return _validate_optional_rrule(value)
+
 
 class CalendarUpdateItemArgs(_CalendarToolArgs):
     item_id: _PositiveItemId
@@ -306,6 +342,11 @@ class CalendarCreateReminderArgs(_CalendarToolArgs):
     @classmethod
     def _check_run_at(cls, value: str | None) -> str | None:
         return _validate_optional_temporal(value)
+
+    @field_validator("cron")
+    @classmethod
+    def _check_cron(cls, value: str | None) -> str | None:
+        return _validate_optional_cron(value)
 
 
 _TOOL_MODELS: dict[str, type[_CalendarToolArgs]] = {
