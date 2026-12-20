@@ -192,6 +192,7 @@ def _workspace_catalog():
         (12, 13, migrations.research_quick_note_migration()),
         (13, 14, migrations.research_studio_migration()),
         (14, 15, migrations.research_studio_files_migration()),
+        (15, 16, migrations.project_instruction_acks_migration()),
     )
     schemas = _WORKSPACES_BASE_SCHEMA
     for _, version, statements in steps[1:]:
@@ -1404,7 +1405,7 @@ def recovery_adapters() -> tuple[OwnerAdapter, ...]:
             "db.workspaces",
             "workspaces_db_path",
             "tldw_chatbook_workspaces.db",
-            (15, 14, 13, 12, 11, 10, 9, 8),
+            (16, 15, 14, 13, 12, 11, 10, 9, 8),
             _workspace_catalog()[0],
             (),
         ),

@@ -1101,7 +1101,16 @@ class _Restrictions:
                     and (first, second, database) == ("main", "workspace_records", None)
                     or database == "main"
                     and (
-                        action == sqlite3.SQLITE_INSERT
+                        # v15 -> v16 (ADR-317 amendment): the local-only consent table.
+                        action == sqlite3.SQLITE_CREATE_TABLE
+                        and first == "workspace_project_instruction_acks"
+                        or action == sqlite3.SQLITE_CREATE_INDEX
+                        and (first, second)
+                        == (
+                            "sqlite_autoindex_workspace_project_instruction_acks_1",
+                            "workspace_project_instruction_acks",
+                        )
+                        or action == sqlite3.SQLITE_INSERT
                         and first in {"schema_version", "sqlite_master"}
                         or action == sqlite3.SQLITE_CREATE_TABLE
                         and first in sync_tables

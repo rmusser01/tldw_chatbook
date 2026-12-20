@@ -44,6 +44,19 @@ def research_studio_files_migration() -> tuple[str, ...]:
     )
 
 
+def project_instruction_acks_migration() -> tuple[str, ...]:
+    """Read the remembered project-instruction consent table (ADR-317).
+
+    Each opaque key hashes one workspace, its bound folder set and one
+    provider destination; no raw locator is stored. Local only: no sync
+    trigger or exchange declaration names this table.
+    """
+    return _migration(
+        Path(__file__).with_name("migrations")
+        / "workspaces_v15_to_v16_project_instruction_acks.sql"
+    )
+
+
 def _migration(sql: Path) -> tuple[str, ...]:
     return tuple(
         part.strip().removesuffix(";")

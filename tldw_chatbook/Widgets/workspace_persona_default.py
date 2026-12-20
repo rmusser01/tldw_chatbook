@@ -71,7 +71,10 @@ class WorkspacePersonaPicker(Vertical):
         """
         options = [("None", WorkspacePersonaChoice.NONE)]
         if self._allow_auto:
-            options.insert(0, ("Create a workspace Agent", WorkspacePersonaChoice.AUTO))
+            options.insert(
+                0,
+                ("New Agent for this workspace (automatic)", WorkspacePersonaChoice.AUTO),
+            )
         unavailable = False
         try:
             records = (
@@ -139,7 +142,9 @@ class WorkspacePersonaPicker(Vertical):
             yield Static(
                 "Persona list unavailable. None is still available.", markup=False
             )
-        yield Static("Persona memory", markup=False)
+        yield Static(
+            "Persona memory", id="workspace-default-memory-label", markup=False
+        )
         yield Select(
             [("Read only", "read_only"), ("Read and write", "read_write")],
             value=self._selection.memory_mode,
@@ -193,13 +198,21 @@ class WorkspacePersonaPicker(Vertical):
 
     def _sync_memory_controls(self) -> None:
         selected = self.query_one("#workspace-default-persona", Select).value
-        self.query_one("#workspace-default-memory", Select).disabled = selected in {
+        saved = selected not in {
             WorkspacePersonaChoice.AUTO,
             WorkspacePersonaChoice.NONE,
         }
+        # TASK-47858: memory settings exist only for a saved Persona.
+        for selector in (
+            "#workspace-default-memory-label",
+            "#workspace-default-memory",
+            "#workspace-default-memory-confirm",
+        ):
+            self.query_one(selector).display = saved
+        memory = self.query_one("#workspace-default-memory", Select)
+        memory.disabled = not saved
         self.query_one("#workspace-default-memory-confirm", Checkbox).disabled = (
-            selected in {WorkspacePersonaChoice.AUTO, WorkspacePersonaChoice.NONE}
-            or self.query_one("#workspace-default-memory", Select).value != "read_write"
+            not saved or memory.value != "read_write"
         )
 
     def selection(self) -> WorkspacePersonaSelection:

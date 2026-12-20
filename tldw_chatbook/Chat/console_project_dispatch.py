@@ -135,10 +135,12 @@ def build_project_dispatch_callbacks(
 
     def confirm_project_dispatch(snapshot, target_resolution=None):
         active_resolution = target_resolution or resolution
-        active_notice_key = project_instruction_notice_key(
-            project_selection.locator_fingerprint,
+        destination = (
             active_resolution.execution_key or active_resolution.provider,
             getattr(active_resolution, "base_url", None),
+        )
+        active_notice_key = project_instruction_notice_key(
+            project_selection.locator_fingerprint, *destination
         )
 
         def commit_and_record(decision):
@@ -151,6 +153,7 @@ def build_project_dispatch_callbacks(
                 expected_selection=project_selection,
                 notice_key=active_notice_key,
                 decision=decision,
+                destination=destination,
             )
             if committed in {"proceed", "disable"}:
                 current = next(

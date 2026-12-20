@@ -435,12 +435,14 @@ async def test_folder_bindings_add_toggle_remove_and_inline_errors(
         await _wait_for_selector(
             screen, pilot, f"#settings-workspace-folder-{binding.binding_id}"
         )
-        assert "[ro]" in _visible_text(screen)
+        # TASK-47860: the row names the state; the toggle names the action.
+        row_id = f"#settings-workspace-folder-{binding.binding_id}"
+        toggle_id = f"#settings-workspace-folder-toggle-{binding.binding_id}"
+        assert "· Read-only ·" in str(screen.query_one(row_id).renderable)
+        assert str(screen.query_one(toggle_id, Button).label) == "Allow write"
 
         # Toggle to rw.
-        screen.query_one(
-            f"#settings-workspace-folder-toggle-{binding.binding_id}", Button
-        ).press()
+        screen.query_one(toggle_id, Button).press()
         await _until(
             pilot,
             screen,
@@ -450,6 +452,12 @@ async def test_folder_bindings_add_toggle_remove_and_inline_errors(
             ),
         )
         assert registry.list_folder_bindings("ws-folders")[0].metadata["access"] == "rw"
+        await _until(
+            pilot,
+            screen,
+            lambda: str(screen.query_one(toggle_id, Button).label) == "Make read-only",
+        )
+        assert "· Read/write ·" in str(screen.query_one(row_id).renderable)
 
         # Invalid add explains inline.
         screen.query_one("#settings-workspace-folder-path", Input).value = str(
@@ -952,3 +960,140 @@ async def test_settings_archive_receipt_undo_without_switching(request) -> None:
             pytest.fail("Workspace Undo did not restore the archived workspace")
         assert not registry.get_workspace("receipt").archived
         assert registry.get_active_workspace().workspace_id == "workspace-default"
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_workspace_rows_pluralize_folder_counts(request, tmp_path) -> None:
+    """TASK-47861: the list read 'Pacman Game (active) - 1 folders'."""
+    from textual.widgets import Button
+
+    app = _build_test_app()
+    registry = app.workspace_registry_service
+    registry.create_workspace(workspace_id="ws-one", name="One")
+    registry.create_workspace(workspace_id="ws-two", name="Two")
+    for workspace_id, names in (("ws-one", ("a",)), ("ws-two", ("b", "c"))):
+        for name in names:
+            (tmp_path / name).mkdir()
+            registry.add_folder_binding(workspace_id, tmp_path / name)
+    host = DestinationHarness(app, "settings")
+
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = _active_destination_screen(host)
+        await _open_settings_category(pilot, "#settings-category-workspaces")
+        await _until(pilot, screen, lambda: screen.query_one("#settings-workspace-row-ws-two"))
+
+        def label(workspace_id):
+            row = screen.query_one(f"#settings-workspace-row-{workspace_id}", Button)
+            return str(row.label)
+
+        assert label("ws-one").endswith(" - 1 folder")
+        assert label("ws-two").endswith(" - 2 folders")
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_workspace_deep_links_focus_the_fixing_control(request, tmp_path) -> None:
+    """TASK-47862: 'no folder' and 'read-only' messages land on the control."""
+    from textual.widgets import Button, Input
+
+    app = _build_test_app()
+    registry = app.workspace_registry_service
+    registry.create_workspace(workspace_id="ws-empty", name="Empty")
+    registry.create_workspace(workspace_id="ws-ro", name="Locked")
+    (tmp_path / "proj").mkdir()
+    registry.add_folder_binding("ws-ro", tmp_path / "proj")
+    host = DestinationHarness(app, "settings")
+
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = _active_destination_screen(host)
+        await _open_settings_category(pilot, "#settings-category-workspaces")
+        text = _visible_text(screen)
+        # The recovery line names this page's own controls.
+        assert "create a workspace in Library" not in text
+        assert "Create workspace…, Rename, Set active, Archive (with Undo) and Restore" in text
+
+        screen.apply_navigation_context(
+            {"category": "workspaces", "workspace_id": "ws-empty", "focus": "add_folder"}
+        )
+        await _until(
+            pilot,
+            screen,
+            lambda: isinstance(screen.focused, Input)
+            and screen.focused.id == "settings-workspace-folder-path",
+        )
+        assert screen._settings_selected_workspace_id == "ws-empty"
+        assert screen.focused.id == "settings-workspace-folder-path"
+
+        screen.apply_navigation_context(
+            {"category": "workspaces", "workspace_id": "ws-ro", "focus": "allow_write"}
+        )
+        await _until(
+            pilot,
+            screen,
+            lambda: isinstance(screen.focused, Button)
+            and str(screen.focused.label) == "Allow write",
+        )
+        assert screen._settings_selected_workspace_id == "ws-ro"
+        assert isinstance(screen.focused, Button)
+        assert "settings-workspace-folder-toggle" in screen.focused.classes
+
+        # Review of TASK-47862: Default-workspace links land on Create workspace.
+        screen.apply_navigation_context(
+            {"category": "workspaces", "focus": "create_workspace"}
+        )
+        await _until(
+            pilot,
+            screen,
+            lambda: isinstance(screen.focused, Button)
+            and screen.focused.id == "settings-workspace-create",
+        )
+        assert screen.focused.id == "settings-workspace-create"
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_ask_again_forgets_only_this_workspaces_project_consent(
+    request, tmp_path
+) -> None:
+    """ADR-317 amendment review: a remembered Proceed can be taken back."""
+    from tldw_chatbook.UI.Settings_Modules.workspace_folder_bindings import (
+        AskAgainAboutProjectInstructionsButton,
+    )
+
+    app = _build_test_app()
+    registry = app.workspace_registry_service
+    for workspace_id in ("ws-one", "ws-two"):
+        registry.create_workspace(workspace_id=workspace_id, name=workspace_id)
+        (tmp_path / workspace_id).mkdir()
+        registry.add_folder_binding(workspace_id, tmp_path / workspace_id)
+        registry.db.record_project_instruction_acknowledgement(
+            workspace_id, f"ack-{workspace_id}"
+        )
+    host = DestinationHarness(app, "settings")
+
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = _active_destination_screen(host)
+        await _open_settings_category(pilot, "#settings-category-workspaces")
+        screen.apply_navigation_context(
+            {"category": "workspaces", "workspace_id": "ws-one"}
+        )
+        await _until(
+            pilot,
+            screen,
+            lambda: bool(screen.query(AskAgainAboutProjectInstructionsButton))
+            and screen._settings_selected_workspace_id == "ws-one",
+        )
+        button = screen.query_one(AskAgainAboutProjectInstructionsButton)
+        assert str(button.label) == "Ask again about project instructions"
+        button.press()
+        await _until(
+            pilot,
+            screen,
+            lambda: AskAgainAboutProjectInstructionsButton.CLEARED
+            in _visible_text(screen),
+        )
+        assert AskAgainAboutProjectInstructionsButton.CLEARED in _visible_text(screen)
+
+    assert not registry.db.has_project_instruction_acknowledgement("ack-ws-one")
+    assert registry.db.has_project_instruction_acknowledgement("ack-ws-two")

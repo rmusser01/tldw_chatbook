@@ -1098,3 +1098,91 @@ def test_v10_archive_chronology_migrates_unknown_history_and_rolls_back(tmp_path
             )
     finally:
         upgraded.close()
+
+
+def test_v16_project_instruction_acks_migrate_and_roll_back(tmp_path):
+    """TASK-47859: the consent table arrives with version 16, atomically."""
+    path = tmp_path / "v15-acks.sqlite"
+    db = _installed_workspace_predecessor(path, 15)
+    with db.transaction() as conn:
+        conn.execute("""CREATE TRIGGER refuse_v16 BEFORE INSERT ON schema_version
+            WHEN NEW.version = 16 BEGIN SELECT RAISE(ABORT, 'version failure'); END""")
+    db.close()
+    with pytest.raises(sqlite3.IntegrityError, match="version failure"):
+        WorkspaceDB(path)
+    with closing(sqlite3.connect(path)) as conn, conn:
+        assert (
+            conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 15
+        )
+        assert not conn.execute(
+            "SELECT 1 FROM sqlite_schema "
+            "WHERE name = 'workspace_project_instruction_acks'"
+        ).fetchone()
+        conn.execute("DROP TRIGGER refuse_v16")
+    upgraded = WorkspaceDB(path)
+    try:
+        assert upgraded.get_schema_version() == 16
+        LocalWorkspaceRegistryService(upgraded).create_workspace(
+            workspace_id="w1", name="One"
+        )
+        upgraded.record_project_instruction_acknowledgement("w1", "ack-1")
+        assert upgraded.has_project_instruction_acknowledgement("ack-1")
+    finally:
+        upgraded.close()
+
+
+# The shape an earlier branch build put in the base script (20-space indents).
+_EARLIER_BUILD_ACKS_TABLE = """
+                CREATE TABLE IF NOT EXISTS workspace_project_instruction_acks (
+                    ack_key TEXT PRIMARY KEY,
+                    workspace_id TEXT NOT NULL,
+                    acknowledged_at TEXT NOT NULL,
+                    FOREIGN KEY(workspace_id)
+                        REFERENCES workspace_records(workspace_id)
+                        ON DELETE CASCADE
+                )"""
+
+
+@pytest.mark.parametrize("shape", ["earlier_build", "current"])
+def test_v16_replaces_an_earlier_builds_acks_table_and_keeps_the_current_one(
+    tmp_path, shape
+):
+    """A table left by an earlier build has other stored text, which recovery's
+    exact catalog refuses; the step recreates it (asking again is the safe
+    direction). A table already in the current shape keeps its answers."""
+    from tldw_chatbook.DB.recovery_operations import recovery_adapters
+    from tldw_chatbook.DB.workspace_sync_migration import (
+        project_instruction_acks_migration,
+    )
+
+    path = tmp_path / "v15-with-acks.sqlite"
+    db = _installed_workspace_predecessor(path, 15)
+    LocalWorkspaceRegistryService(db).create_workspace(workspace_id="w1", name="One")
+    with db.transaction() as conn:
+        conn.execute(
+            _EARLIER_BUILD_ACKS_TABLE
+            if shape == "earlier_build"
+            else project_instruction_acks_migration()[0]
+        )
+        conn.execute(
+            "INSERT INTO workspace_project_instruction_acks VALUES (?, ?, ?)",
+            ("ack-1", "w1", "2026-12-19T00:00:00Z"),
+        )
+    db.close()
+
+    upgraded = WorkspaceDB(path)
+    try:
+        assert upgraded.get_schema_version() == 16
+        assert upgraded.has_project_instruction_acknowledgement("ack-1") is (
+            shape == "current"
+        )
+    finally:
+        upgraded.close()
+    with closing(sqlite3.connect(path)) as conn:
+        stored = conn.execute(
+            "SELECT sql FROM sqlite_schema "
+            "WHERE name = 'workspace_project_instruction_acks'"
+        ).fetchone()[0]
+    assert stored == project_instruction_acks_migration()[0]
+    (adapter,) = [a for a in recovery_adapters() if a.owner_id == "db.workspaces"]
+    assert adapter.validate(path) == ()

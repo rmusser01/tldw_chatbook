@@ -1924,7 +1924,7 @@ picker), and a "Switch to this workspace" checkbox, checked by default —
 here, unlike the old inline row, checking it activates the workspace
 immediately on Create. Escape cancels the dialog with nothing created.
 **Show archived** widens the list; each row shows the workspace's name and
-its bound-folder count ("N folders"); click a row to open its card. A
+its bound-folder count ("1 folder", "N folders"); click a row to open its card. A
 folder you add that contains a `.SKILLS/` project skills folder is
 annotated "— contains N project skill(s)" in the list, and creation is
 followed by a chained import prompt for it — see
@@ -1948,7 +1948,8 @@ tool (Read file, List directory, …) has its own switch, both under **Settings
 | **Archive** | Confirms first: "Archive \<name\>? Its conversations stay saved and remain visible in Library; the workspace disappears from the active switcher list and the Console browser. Recover it using Show archived." Once archived, the result row below the list reads "Archived \<name\>. Saved conversations stay in Library.", with **Undo archive** and **View archived** under it, and focus moves to **Undo archive**, scrolled into view, so Enter takes the archive back. |
 | **Unarchive** | Returns an archived workspace to the list. It does *not* activate it. |
 | **Add folder** / **Remove** | Bind a folder for agent file tools (new bindings are read-only), or unbind it. |
-| **Allow write** / **Read-only** | Flips a bound folder's access; the button is labelled with the state you would move to. |
+| **Allow write** / **Make read-only** | Flips a bound folder's access; the button names the action. The folder's row names its current state: "Read-only" or "Read/write". A turn already running keeps the access it started with; the change applies from the next turn. |
+| **Ask again about project instructions** | Forgets this workspace's remembered Proceed on the project-instructions notice. The next new chat here shows the notice again; other workspaces keep their answer. |
 
 The built-in **Default** workspace has no controls at all: "Chats in the
 built-in Default workspace use private scratch. Create a named Workspace only
@@ -2319,11 +2320,20 @@ Each phase and any revision still needs its own approval.
 5. **Create a workspace and optionally give an agent a folder.** Open **Workspaces** and
    press **Create workspace…**. In the dialog, keep the prefilled name (or
    type your own). Press **Create** immediately for a scratch-only Workspace,
-   or enter a folder path and press **Add folder** first — it is validated and
-   bound read-only. Leave "Switch to this workspace" checked to activate the
+   or enter a folder path first — **Add folder**, Enter, or **Create** itself
+   validates it and binds it read-only (an invalid path shows its error and
+   nothing is created). Leave "Switch to this workspace" checked to activate the
    new Workspace in the same step. If you added a folder and the agent needs
    to write there, open the Workspace card and press **Allow write** on that
-   folder's row. Every step applies immediately; nothing to save.
+   folder's row. Every step applies immediately; nothing to save. A Console
+   tool locked because the folders are read-only (or none is bound) has a
+   **Settings → Workspaces** button that opens this card on **Allow write**
+   (or **Add folder**; from a Default-workspace chat, on **Create
+   workspace…**, since Default takes no folders). A chat with no session
+   yet uses the active workspace. If that workspace is archived, deleted or
+   can't be read, the button says so and opens nothing, since Settings has
+   no folder controls for it. A `write_file` refused in a read-only folder
+   names **Allow write** too.
 6. **Repair a configuration you broke.** Open **Diagnostics** and press
    **Validate Config** — the error names the problem, with secrets redacted. Fix
    it in the guided pages if you can. If not, open **Advanced Config**, press

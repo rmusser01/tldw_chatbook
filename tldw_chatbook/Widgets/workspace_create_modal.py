@@ -411,17 +411,38 @@ class WorkspaceCreateModal(
         error.scroll_visible(animate=False, immediate=True)
 
     @on(Button.Pressed, "#workspace-create-folder-add")
-    def _add_folder(self, event: Button.Pressed) -> None:
+    @on(Input.Submitted, "#workspace-create-folder-path")
+    def _add_folder(self, event: Button.Pressed | Input.Submitted) -> None:
         event.stop()
-        raw = self.query_one("#workspace-create-folder-path", Input).value.strip()
-        if not raw:
-            self._set_error("")
-            return
         try:
-            resolved = validate_folder_binding_path(raw, self._folders)
+            resolved = self._pending_folder()
         except WorkspaceRegistryServiceError as exc:
             self._set_error(str(exc))
             return
+        if resolved is None:
+            self._set_error("")
+            return
+        self._remember_folder(resolved)
+        self._error = ""
+        self._stash_form_state()
+        self.refresh(recompose=True)
+
+    def _pending_folder(self) -> Path | None:
+        """Validate the typed folder path that has not been added yet.
+
+        Returns:
+            The resolved folder, or ``None`` when the field is blank.
+
+        Raises:
+            WorkspaceRegistryServiceError: The path fails folder validation.
+        """
+        raw = self.query_one("#workspace-create-folder-path", Input).value.strip()
+        if not raw:
+            return None
+        return validate_folder_binding_path(raw, self._folders)
+
+    def _remember_folder(self, resolved: Path) -> None:
+        """Queue a validated folder for binding and clear the path field."""
         resolved_locator = str(resolved)
         self._folders.append(resolved_locator)
         # Pure filesystem scan (no side effects, no trust decisions) so the
@@ -461,10 +482,7 @@ class WorkspaceCreateModal(
                 # discovery from an earlier scan when the fresh one finds
                 # nothing usable -- assign-or-pop, not assign-only.
                 self._folder_discoveries.pop(resolved_locator, None)
-        self._error = ""
-        self._stash_form_state()
-        self._folder_path_value = ""  # the just-consumed path is cleared
-        self.refresh(recompose=True)
+        self.query_one("#workspace-create-folder-path", Input).value = ""
 
     @on(Button.Pressed, "#workspace-create-folder-list Button")
     def _remove_folder(self, event: Button.Pressed) -> None:
@@ -646,12 +664,21 @@ class WorkspaceCreateModal(
         # then crash with ScreenStackError trying to dismiss twice.
         if self._committed:
             return
+        # TASK-47857: a typed path binds without Add folder; a bad one stops
+        # Create with its inline error before anything is created.
+        try:
+            pending_folder = self._pending_folder()
+        except WorkspaceRegistryServiceError as exc:
+            self._set_error(str(exc))
+            return
         self._committed = True
 
         if self._created_workspace_id is not None:
             # Finding 7 retry path: the workspace already exists -- only
             # re-attempt the folders that are still outstanding. Name/
             # sanitize/create_workspace logic below is intentionally skipped.
+            if pending_folder is not None:
+                self._remember_folder(pending_folder)
             bound, failed = self._bind_folders(
                 self._created_workspace_id, list(self._folders)
             )
@@ -715,5 +742,7 @@ class WorkspaceCreateModal(
             "#workspace-create-profile-interview", Checkbox
         ).value
 
+        if pending_folder is not None:
+            self._remember_folder(pending_folder)
         bound, failed = self._bind_folders(workspace_id, list(self._folders))
         self._finish_or_retry_bindings(bound, failed)

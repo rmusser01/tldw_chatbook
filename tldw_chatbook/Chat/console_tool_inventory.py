@@ -46,6 +46,10 @@ _DISCONNECTED_MCP_NOTICE = "Not connected — connect in Settings → Tools & MC
 _DEGRADED_GROUP_NOTICE = "Unavailable — retry"
 _AGENT_TOOLS_OFF_DETAIL = "Agent tools are turned off for this mode."
 _KILL_SWITCH_DETAIL = "Global MCP tool kill switch is active."
+#: TASK-47862: each names the control that fixes it; the tool-details modal's
+#: Settings button opens that workspace there.
+NO_FOLDER_LOCK_DETAIL = "No folder is bound to this chat's workspace. Folders belong to a named workspace: add or create one in Settings ▸ Workspaces."
+READ_ONLY_LOCK_DETAIL = "This workspace's folders are read-only. Press Allow write on one in Settings ▸ Workspaces."
 _LIGHT_SURFACE_DETAIL = "Requires Full agent tools (Settings → Tools & MCP)."
 _PERMISSION_DENY_DETAIL = "Set to Off in Settings → Tools & MCP permissions."
 _PERSONA_DENY_DETAIL = "Disallowed by this workspace's persona policy."
@@ -80,6 +84,14 @@ class ToolLockReason(Enum):
     SHADOWED_BY_PROVIDER = "shadowed_by_provider"
     PERMISSION_DENY = "permission_deny"
     PERSONA_POLICY_DENY = "persona_policy_deny"
+
+
+#: TASK-47862: locks fixed in Settings ▸ Workspaces, mapped to the Settings
+#: deep-link ``focus`` key (``workspace_folder_bindings.FOCUS_*``).
+WORKSPACE_FOLDER_LOCK_FOCUS: dict[ToolLockReason, str] = {
+    ToolLockReason.NO_ADMITTED_ROOTS: "add_folder",
+    ToolLockReason.READ_ONLY_BINDING: "allow_write",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -1014,14 +1026,14 @@ def _build_local_group(
             (kill_switch, ToolLockReason.KILL_SWITCH, _KILL_SWITCH_DETAIL, True),
             (not local_tools_enabled, ToolLockReason.CONFIG_GATE_OFF, local_master_detail, True),
             (not specific_gate[0], ToolLockReason.CONFIG_GATE_OFF, specific_gate[1], True),
-            (is_path_tool and no_roots, ToolLockReason.NO_ADMITTED_ROOTS, "No admitted workspace folder is bound to this chat.", False),
+            (is_path_tool and no_roots, ToolLockReason.NO_ADMITTED_ROOTS, NO_FOLDER_LOCK_DETAIL, False),
             (
                 is_path_tool
                 and name in _MUTATING_LOCAL_PATH_TOOLS
                 and bool(root_aliases)
                 and not any_write_binding,
                 ToolLockReason.READ_ONLY_BINDING,
-                "Admitted workspace binding is read-only.",
+                READ_ONLY_LOCK_DETAIL,
                 False,
             ),
             (
@@ -1122,7 +1134,7 @@ def _build_local_group(
         (vcli_eph is not None, ToolLockReason.EPHEMERAL_SESSION, vcli_eph, False),
         (kill_switch, ToolLockReason.KILL_SWITCH, _KILL_SWITCH_DETAIL, True),
         (not local_tools_enabled, ToolLockReason.CONFIG_GATE_OFF, local_master_detail, True),
-        (no_roots, ToolLockReason.NO_ADMITTED_ROOTS, "No admitted workspace folder is bound to this chat.", False),
+        (no_roots, ToolLockReason.NO_ADMITTED_ROOTS, NO_FOLDER_LOCK_DETAIL, False),
         (not full_surface, ToolLockReason.LIGHT_SURFACE, _LIGHT_SURFACE_DETAIL, True),
         (vcli_eff.state == "deny", ToolLockReason.PERMISSION_DENY, "All Virtual CLI commands are set to Off in Settings.", True),
         (not vcli_persona_ok, ToolLockReason.PERSONA_POLICY_DENY, _PERSONA_DENY_DETAIL, False),

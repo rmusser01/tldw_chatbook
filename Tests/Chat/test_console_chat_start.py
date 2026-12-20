@@ -1726,6 +1726,80 @@ async def test_native_project_decision_refuses_before_both_fences(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("remembered", [False, True])
+async def test_native_start_honours_a_remembered_workspace_acknowledgement(
+    tmp_path, remembered
+):
+    """ADR-317 amendment (TASK-47859): a background start in a workspace that
+    already pressed Proceed for this folder set and destination is not refused
+    for consent; without that acknowledgement it still is."""
+    import asyncio
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from tldw_chatbook.Chat.console_project_consent import (
+        workspace_acknowledgement_key,
+    )
+    from tldw_chatbook.Chat.console_project_instructions import (
+        ProjectInstructionControlState,
+        fingerprint_canonical_locator,
+    )
+    from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
+    from tldw_chatbook.Workspaces.registry_service import LocalWorkspaceRegistryService
+
+    controller, store, runs, source, target, chain, request = await _native_start_rig(
+        tmp_path
+    )
+    workspaces = WorkspaceDB(tmp_path / "projects.sqlite", client_id="project-start")
+    registry = LocalWorkspaceRegistryService(workspaces)
+    registry.create_workspace(workspace_id="w1", name="Project")
+    store.persistence.workspace_registry = registry
+    for session in (source, target):
+        session.workspace_id = "w1"
+        with store.persistence.db.transaction() as cursor:
+            cursor.execute(
+                "UPDATE conversations SET scope_type = ?, workspace_id = ? WHERE id = ?",
+                ("workspace", "w1", session.persisted_conversation_id),
+            )
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "AGENTS.md").write_text("Private project instruction body")
+    binding = registry.add_folder_binding("w1", root, allow_write=True)
+    target.project_instruction_state = ProjectInstructionControlState(
+        True,
+        binding.binding_id,
+        fingerprint_canonical_locator(str(root.resolve())),
+    )
+    if remembered:
+        # The rig's gateway resolves llama_cpp with no base URL.
+        workspaces.record_project_instruction_acknowledgement(
+            "w1", workspace_acknowledgement_key(registry, "w1", "llama_cpp", "")
+        )
+    bind_app(controller, SimpleNamespace(workspace_registry_service=registry))
+    consent = Mock(return_value="cancel")
+    controller._confirm_project_instruction_dispatch = consent
+    request = replace(
+        request,
+        configuration=controller.resolve_turn_configuration_snapshot(target.id),
+        workspace_id=target.workspace_id,
+    )
+    try:
+        outcome = await controller._chat_start.start(request)
+        await asyncio.gather(*controller._chat_start.tasks())
+        if remembered:
+            assert outcome.reason != "project_consent_required"
+        else:
+            assert outcome.launch_status == "not_started"
+            assert outcome.reason == "project_consent_required"
+        consent.assert_not_called()
+    finally:
+        await controller.shutdown()
+        runs.close()
+        store.persistence.db.close_connection()
+        workspaces.close()
+
+
+@pytest.mark.asyncio
 async def test_refused_native_outcome_reopens_as_display_only_status(tmp_path):
     from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 

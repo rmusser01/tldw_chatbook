@@ -259,10 +259,13 @@ the headers follow the list you see, not the calendar.
 
 ### Workspaces
 
-**Default Persona.** The shared New Workspace dialog lets you create a workspace
-Agent, choose a saved Persona, or select **None**. The Console's **Details →
-Default Persona…** control and **Settings → Workspaces** edit the default for
-future new conversations. Read and write memory requires explicit confirmation.
+**Default Persona.** The shared New Workspace dialog lets you pick **New Agent
+for this workspace (automatic)** (the default: Chatbook creates a "*name*
+Agent" Persona for it), choose a saved Persona, or select **None**. The
+Console's **Details → Default Persona…** control and **Settings → Workspaces**
+edit the default for future new conversations. **Persona memory** controls
+appear only once a saved Persona is chosen; read and write memory requires
+explicit confirmation.
 Choosing None stays cleared after restart; automatic setup does not recreate it.
 
 New chats, temporary chats and the first chat opened in a workspace use its
@@ -314,12 +317,13 @@ cropped, or enlarged merely to fill the 35-row body.
 **The "New Workspace" dialog** is the same creation dialog Settings ▸
 Workspaces and Library use. It opens with a **name** prefilled "Workspace N"
 (edit or keep it), an optional **folder** field with a **Browse…** button
-(opens a directory picker) and an **Add folder** button — each folder is
-validated as you add it (must be a real, existing directory; not your home
+(opens a directory picker) and an **Add folder** button (Enter in the field
+does the same, and a path still in the field when you press **Create** is
+added then) — each folder is validated as you add it (must be a real, existing directory; not your home
 folder or filesystem root; not this app's own data, configuration, or
 credential directories — or a folder that contains or sits inside one; not
 nested inside/around a folder already in the list) and rejections render
-inline without closing the dialog. Folders bind
+inline without closing the dialog (on Create, nothing is created). Folders bind
 **read-only** (change that later in Settings ▸ Workspaces). A **"Switch to
 this workspace"** checkbox, checked by default, controls whether Create also
 activates the workspace; unchecking it creates the workspace without
@@ -500,7 +504,8 @@ conversation.
 1. In the **Workspaces** section, click "New" — the "New Workspace" dialog opens
    with a prefilled "Workspace N" name.
 2. Optional: edit the name, and add a project folder (type a path or click
-   "Browse…", then "Add folder") so agents have file access there.
+   "Browse…"; "Add folder" or Enter adds it, and Create binds a path still
+   in the field) so agents have file access there.
 3. Leave "Switch to this workspace" checked and click "Create" — the
    workspace is created and becomes active; new chats now land in it. A
    toast confirms the switch even if the Workspaces section is scrolled out of

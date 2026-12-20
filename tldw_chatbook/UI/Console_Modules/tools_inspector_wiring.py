@@ -32,6 +32,7 @@ from ...Chat.console_chat_models import (
 from ...Chat.console_library_policy import ConsoleAssistantLibraryAccess
 from ...Chat.console_rail_state import CONSOLE_TOOLS_DISCLOSURE_ID
 from ...Chat.console_tool_inventory import (
+    WORKSPACE_FOLDER_LOCK_FOCUS,
     CORRUPT_OVERRIDES_WARNING,
     ConsoleToolInventorySnapshot,
     ConsoleToolItem,
@@ -1691,6 +1692,11 @@ def handle_tool_details_requested(screen: Any, canonical_id: str) -> None:
         if result is None or result.action is None:
             return
         if result.action == "open_settings":
+            if (focus := WORKSPACE_FOLDER_LOCK_FOCUS.get(item.lock_reason)) is not None:
+                from ..Settings_Modules.workspace_folder_bindings import open_folder_lock_settings
+
+                open_folder_lock_settings(screen, _app_instance(screen), session, focus=focus)
+                return
             screen.post_message(
                 NavigateToScreen(TAB_SETTINGS, screen_context={"category": "tools"})
             )

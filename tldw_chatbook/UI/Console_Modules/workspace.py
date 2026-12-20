@@ -244,7 +244,6 @@ class PageAttemptState:
 
 
 WORKSPACE_FILES_AVAILABILITY_CACHE_TTL_SECONDS = 1.0
-WORKSPACE_FILES_NO_FOLDERS_COPY = "No local folders are attached. Add one in Settings."
 WORKSPACE_FILES_OTHER_VISIT_COPY = (
     "Close Workspace Files before inspecting another workspace."
 )
@@ -1261,11 +1260,9 @@ class ConsoleWorkspaceController:
                 status, requires_upgrade = service.inspection_snapshot(key)
                 return index_status_copy(status, requires_upgrade)
 
-        def index_settings():
-            from ...Constants import TAB_SETTINGS
-            from ..Navigation.main_navigation import NavigateToScreen
-            self._screen.post_message(NavigateToScreen(TAB_SETTINGS, screen_context={"category": "workspaces"}))
+        from ..Settings_Modules.workspace_folder_bindings import FOCUS_ADD_FOLDER, open_workspace_settings
 
+        settings_focus = None if safe_bindings else FOCUS_ADD_FOLDER  # TASK-47862
         modal = ConsoleWorkspaceFilesModal(
             inspector=inspector,
             inspected_workspace_id=inspected_workspace_id,
@@ -1274,7 +1271,7 @@ class ConsoleWorkspaceController:
             active_workspace_name=active_workspace_name,
             bindings=safe_bindings,
             index_status_reader=index_status,
-            on_index_settings=index_settings,
+            on_index_settings=lambda: open_workspace_settings(self._screen, inspected_workspace_id, focus=settings_focus),
             attention=attention,
             on_back_to_console=on_back_to_console,
             on_visit_closed=on_visit_closed,
@@ -1300,7 +1297,7 @@ class ConsoleWorkspaceController:
         Returns:
             None after refusal, focus recovery, or modal admission.
         """
-        requested_id = str(workspace_id or DEFAULT_WORKSPACE_ID).strip()
+        requested_id = _normalized_console_workspace_id(workspace_id)
         size = self._screen.size
         if size.width < 80 or size.height < 24:
             self.app_instance.notify(WORKSPACE_FILES_MINIMUM_COPY, severity="warning")
@@ -1328,13 +1325,10 @@ class ConsoleWorkspaceController:
             resolution = await asyncio.to_thread(
                 self._resolve_workspace_files_visit, requested_id
             )
-            if resolution is None or (
-                not resolution.had_bindings and not expected_available
-            ):
-                self.app_instance.notify(
-                    WORKSPACE_FILES_NO_FOLDERS_COPY, severity="warning"
-                )
-                return
+            from ..Settings_Modules.workspace_folder_bindings import refuse_workspace_files
+
+            if refuse_workspace_files(self._screen, self.app_instance.notify, requested_id, resolution, expected_available=expected_available):
+                return  # TASK-47862: deep-links only where Settings can fix it
 
             attention = self._workspace_files_attention_snapshot()
 
@@ -1423,8 +1417,8 @@ class ConsoleWorkspaceController:
 
     def _resolve_workspace_files_visit(
         self, workspace_id: str
-    ) -> _WorkspaceFilesResolution | None:
-        """Read current workspace/bindings and capture safe scopes off-loop."""
+    ) -> _WorkspaceFilesResolution | str | None:
+        """Read workspace/bindings off-loop; a reason string or ``None`` refuses."""
         from ...Widgets.Console.console_workspace_files_modal import (
             WorkspaceFilesBinding,
         )
@@ -1435,11 +1429,11 @@ class ConsoleWorkspaceController:
 
         registry = getattr(self.app_instance, "workspace_registry_service", None)
         if registry is None or workspace_id == DEFAULT_WORKSPACE_ID:
-            return None
+            return "default" if workspace_id == DEFAULT_WORKSPACE_ID else None
         try:
             workspace = registry.get_workspace(workspace_id)
             if workspace is None or workspace.archived:
-                return None
+                return "archived" if workspace is not None else "missing"
             raw_bindings = tuple(registry.list_folder_bindings(workspace_id))
             active = registry.get_active_workspace()
         except Exception:

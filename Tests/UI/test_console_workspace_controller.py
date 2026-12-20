@@ -32,6 +32,7 @@ import pytest
 from textual.widgets import Input
 
 from tldw_chatbook.Chat.console_chat_models import (
+    CONSOLE_GLOBAL_WORKSPACE_ID,
     CONSOLE_RUN_MARKER_GLYPHS,
     ConsoleMessageRole,
     ConsoleRunMarker,
@@ -596,7 +597,10 @@ async def test_workspace_files_no_folder_blocks_but_stale_available_request_open
         workspace_registry_service=object(),
         notify=lambda text, **_kw: notices.append(text),
     )
-    controller = _workspace_controller(app_instance=app)
+    screen = _NoMountScreen()
+    posted: list[object] = []
+    screen.post_message = posted.append
+    controller = _workspace_controller(screen=screen, app_instance=app)
     controller._resolve_workspace_files_visit = lambda workspace_id: SimpleNamespace(  # type: ignore[method-assign]
         workspace_id=workspace_id,
         workspace_name="A",
@@ -608,8 +612,12 @@ async def test_workspace_files_no_folder_blocks_but_stale_available_request_open
     controller.open_workspace_files_modal = lambda **kwargs: (  # type: ignore[method-assign]
         opened.append(kwargs) or SimpleNamespace(is_mounted=True)
     )
-    await controller.request_workspace_files("")
-    assert notices == ["No local folders are attached. Add one in Settings."]
+    await controller.request_workspace_files("ws-a")
+    # TASK-47862: the message goes with a deep link to the Add folder field.
+    assert notices == ["No folders yet. Opening Settings ▸ Workspaces to add one."]
+    assert [(m.screen_name, m.screen_context) for m in posted] == [
+        ("settings", {"category": "workspaces", "workspace_id": "ws-a", "focus": "add_folder"})
+    ]
     assert opened == []
     await controller.request_workspace_files("ws-a", expected_available=True)
     assert len(opened) == 1
@@ -621,6 +629,69 @@ async def test_workspace_files_no_folder_blocks_but_stale_available_request_open
     assert controller._workspace_files_visit_workspace_id is None
     await controller.request_workspace_files("ws-a", expected_available=True)
     assert len(opened) == 2
+
+
+_UNREADABLE_COPY = "Couldn't read this workspace's folders. Try again."
+# A deleted workspace can never come back, so no "try again" (re-review).
+_MISSING_COPY = "This workspace no longer exists, so it has no folders."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("workspace_id", "registry", "copy", "context"),
+    [
+        (
+            DEFAULT_WORKSPACE_ID,
+            object(),
+            "Folders belong to a named workspace. Create one in Settings ▸ "
+            "Workspaces to add a folder.",
+            {"category": "workspaces", "focus": "create_workspace"},
+        ),
+        (
+            # The Console session's own Default spelling.
+            CONSOLE_GLOBAL_WORKSPACE_ID,
+            SimpleNamespace(get_workspace=lambda _id: None),
+            "Folders belong to a named workspace. Create one in Settings ▸ "
+            "Workspaces to add a folder.",
+            {"category": "workspaces", "focus": "create_workspace"},
+        ),
+        (
+            "ws-a",
+            SimpleNamespace(get_workspace=lambda _id: SimpleNamespace(archived=True)),
+            "This workspace is archived. Restore it in Settings ▸ Workspaces to "
+            "use its folders.",
+            None,
+        ),
+        ("ws-a", SimpleNamespace(get_workspace=lambda _id: 1 / 0), _UNREADABLE_COPY, None),
+        ("ws-a", SimpleNamespace(get_workspace=lambda _id: None), _MISSING_COPY, None),
+        ("ws-a", None, _UNREADABLE_COPY, None),
+    ],
+    ids=["default", "global", "archived", "storage-error", "missing", "no-registry"],
+)
+async def test_show_files_deep_links_only_where_settings_can_fix_it(
+    workspace_id, registry, copy, context
+):
+    """Review of TASK-47862: Show Files opens Settings only on a real fix.
+
+    The Default workspace takes no folders, so it lands on Create workspace;
+    an archived or unreadable workspace gets honest copy and stays put.
+    """
+    notices: list[str] = []
+    screen = _NoMountScreen()
+    posted: list[object] = []
+    screen.post_message = posted.append
+    controller = _workspace_controller(
+        screen=screen,
+        app_instance=SimpleNamespace(
+            workspace_registry_service=registry,
+            notify=lambda text, **_kw: notices.append(text),
+        ),
+    )
+    await controller.request_workspace_files(workspace_id)
+    assert notices == [copy]
+    assert [m.screen_context for m in posted] == ([context] if context else [])
+    assert controller._workspace_files_modal is None
+    assert controller._workspace_files_admission_claim is None
 
 
 def test_workspace_files_resolution_preserves_ro_and_rw_binding_access_labels(

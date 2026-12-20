@@ -1906,6 +1906,33 @@ async def test_notice_modal_is_usable_at_supported_sizes(size):
 
 
 @pytest.mark.asyncio
+async def test_notice_modal_without_a_root_file_is_short_and_hides_the_session_id():
+    """TASK-47859: no AGENTS.md means short copy and no raw session id."""
+    ui = _ui_module()
+    notice = ProjectInstructionDispatchNotice(
+        session_id="ef5cd0bd-b498-4966-b9ff-1314fc038c23",
+        destination_label="Llama.cpp",
+        relative_source=None,
+        scope=".",
+        byte_count=0,
+        outcomes=(),
+        warning_codes=(),
+    )
+    app = _ModalHarness()
+    async with app.run_test(size=(80, 24)) as pilot:
+        app.push_screen(ui.ProjectInstructionNoticeModal(notice), lambda _d: None)
+        await pilot.pause()
+        copy = [str(widget.renderable) for widget in app.screen.query(Static)]
+    visible = " ".join(copy)
+    assert notice.session_id not in visible
+    assert "Session" not in visible
+    assert "0 bytes" not in visible
+    assert "Destination: Llama.cpp" in visible
+    assert "No AGENTS.md" in visible
+    assert len(copy) <= 4
+
+
+@pytest.mark.asyncio
 async def test_notice_modal_cancel_and_disable_bindings_match_actions():
     ui = _ui_module()
     notice = ProjectInstructionDispatchNotice(

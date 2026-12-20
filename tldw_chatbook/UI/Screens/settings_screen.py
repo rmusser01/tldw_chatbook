@@ -181,7 +181,7 @@ from ...Sync_Interop.manual_sync_control import ManualSyncPreview, ManualSyncRun
 # NOTE (boot budget, ADR-097): `Workspaces.assistant_defaults` is imported
 # lazily at its render/use sites (settings interaction only) so it stays out
 # of the UI-ready module census.
-from ...Workspaces.display_state import LIBRARY_WORKSPACE_VISIBILITY_COPY
+from ...Workspaces.display_state import LIBRARY_WORKSPACE_VISIBILITY_COPY, plural_label
 from ...Workspaces.models import WorkspaceAssistantDefaults
 from ...Workspaces.registry_service import (
     DEFAULT_WORKSPACE_ID,
@@ -2499,7 +2499,7 @@ _INSPECTOR_GUIDANCE: dict[SettingsCategoryId, tuple[tuple[str, str], ...]] = {
         ),
         (
             "Recovery",
-            "switch/rename/archive in Console (Alt+W); create a workspace in Library",
+            "Create workspace…, Rename, Set active, Archive (with Undo) and Restore are on this page",
         ),
         (
             "Boundary",
@@ -21965,7 +21965,7 @@ class SettingsScreen(BaseAppScreen):
                     else 0
                 )
                 yield Button(
-                    Text(f"{archived_prefix}{record.name}{marker} - {folders} folders"),
+                    Text(f"{archived_prefix}{record.name}{marker} - {folders} {plural_label('folder', folders)}"),
                     id=f"settings-workspace-row-{record.workspace_id}",
                     classes="settings-workspace-row",
                     compact=True,
@@ -22457,14 +22457,14 @@ class SettingsScreen(BaseAppScreen):
             access = binding.metadata.get("access", "ro")
             status_word = cached_status_display(str(binding.binding_id))
             yield Static(
-                f"{binding.locator} [{access}] {status_word}",
+                f"{binding.locator} · {'Read/write' if access == 'rw' else 'Read-only'} · {status_word}",
                 id=f"settings-workspace-ssh-{binding.binding_id}",
                 classes="settings-detail-row",
                 markup=False,
             )
             with Horizontal(classes="settings-input-row"):
                 toggle_button = Button(
-                    "Allow write" if access != "rw" else "Read-only",
+                    "Allow write" if access != "rw" else "Make read-only",
                     id=f"settings-workspace-ssh-toggle-{binding.binding_id}",
                     classes="settings-workspace-ssh-toggle",
                     compact=True,

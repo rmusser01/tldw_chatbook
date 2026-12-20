@@ -346,6 +346,10 @@ from tldw_chatbook.Chat.console_settings_apply import (
     rebased_endpoint,
 )
 from tldw_chatbook.Chat.console_provider_endpoints import first_configured_endpoint
+from tldw_chatbook.Chat.console_project_consent import (  # noqa: F401  (re-export)
+    commit_project_instruction_dispatch_decision,
+    workspace_consent_remembered,
+)
 from tldw_chatbook.Chat.console_project_instructions import (
     ProjectInstructionControlState,
     fingerprint_canonical_locator,
@@ -2240,46 +2244,6 @@ def commit_project_instruction_setup_decision(
         ),
     )
     return "select", current
-
-
-def commit_project_instruction_dispatch_decision(
-    *,
-    store: Any,
-    session_id: str,
-    registry: Any,
-    expected_state: ProjectInstructionControlState,
-    expected_selection: ProjectInstructionBindingSelection,
-    notice_key: str,
-    decision: Literal["proceed", "cancel", "disable"] | None,
-) -> Literal["proceed", "cancel", "disable", "prompt"]:
-    """Atomically validate authority and apply consent on the owning loop."""
-    session = next((item for item in store.sessions() if item.id == session_id), None)
-    if session is None or session.project_instruction_state != expected_state:
-        return "cancel"
-    if not project_instruction_authority_is_current(
-        store=store,
-        session_id=session_id,
-        registry=registry,
-        expected_selection=expected_selection,
-    ):
-        return "cancel"
-    if expected_state.project_instruction_notice_key == notice_key:
-        return "proceed"
-    if decision is None:
-        return "prompt"
-    if decision == "cancel":
-        return "cancel"
-    enabled = decision == "proceed"
-    store.set_session_project_instruction_state(
-        session_id,
-        ProjectInstructionControlState(
-            project_instructions_enabled=enabled,
-            working_folder_binding_id=expected_selection.binding.binding_id,
-            working_folder_locator_fingerprint=expected_selection.locator_fingerprint,
-            project_instruction_notice_key=notice_key if enabled else None,
-        ),
-    )
-    return decision
 
 
 #: TASK-1861: the tool result a call gets when the user refused it at the
@@ -12941,8 +12905,7 @@ class ConsoleChatController:
             return "project_binding_required"
         if selection is None:
             return None
-        notice_key = project_instruction_notice_key(
-            selection.locator_fingerprint,
+        destination = (
             str(
                 getattr(resolution, "execution_key", "")
                 or getattr(resolution, "provider", "")
@@ -12950,7 +12913,12 @@ class ConsoleChatController:
             ),
             getattr(resolution, "base_url", None),
         )
-        if state.project_instruction_notice_key != notice_key:
+        notice_key = project_instruction_notice_key(
+            selection.locator_fingerprint, *destination
+        )
+        if state.project_instruction_notice_key != notice_key and not (
+            workspace_consent_remembered(registry, session.workspace_id, *destination)
+        ):
             return "project_consent_required"
         if not project_instruction_authority_is_current(
             store=self.store,

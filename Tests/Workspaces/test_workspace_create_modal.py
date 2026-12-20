@@ -896,3 +896,77 @@ async def test_default_description_used_when_surface_passes_none(request, tmp_pa
     stored = registry.get_workspace(result.workspace_id)
     assert stored is not None
     assert stored.description == "Created from the workspace setup dialog."
+
+
+# ---------------------------------------------------------------------------
+# TASK-47857: a path typed into the folder field binds on Create, and Enter
+# in that field adds it -- before this, both silently discarded the path.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_create_binds_a_typed_folder_path_without_add_folder(request, tmp_path):
+    registry = _registry(tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    app = _HarnessApp(registry)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        modal = app.screen
+        modal.query_one("#workspace-create-name", Input).value = "Pacman Game"
+        modal.query_one("#workspace-create-folder-path", Input).value = str(project)
+        await _click_visible(pilot, "#workspace-create-confirm")
+        await pilot.pause()
+    result = app.result
+    assert isinstance(result, WorkspaceCreateResult)
+    assert result.bound_folders == (str(project.resolve()),)
+    locators = [b.locator for b in registry.list_folder_bindings(result.workspace_id)]
+    assert locators == [str(project.resolve())]
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_create_with_an_invalid_typed_folder_shows_error_and_creates_nothing(
+    request, tmp_path
+):
+    registry = _registry(tmp_path)
+    app = _HarnessApp(registry)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        modal = app.screen
+        modal.query_one("#workspace-create-name", Input).value = "Pacman Game"
+        modal.query_one("#workspace-create-folder-path", Input).value = str(
+            tmp_path / "missing"
+        )
+        await _click_visible(pilot, "#workspace-create-confirm")
+        await pilot.pause()
+        error = modal.query_one("#workspace-create-error", Static)
+        assert "does not exist" in str(error.renderable)
+        assert app.screen is modal
+        assert app.result == "unset"
+    assert registry.list_workspaces() == ()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_enter_in_the_folder_field_adds_the_folder(request, tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    app = _HarnessApp(_registry(tmp_path))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        modal = app.screen
+        folder_input = modal.query_one("#workspace-create-folder-path", Input)
+        folder_input.focus()
+        await pilot.pause()
+        folder_input.value = str(project)
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.result == "unset"  # Enter adds; it does not create
+        locators = [
+            str(item.renderable)
+            for item in modal.query(".workspace-create-folder-locator")
+        ]
+        assert locators == [str(project.resolve())]
+        assert modal.query_one("#workspace-create-folder-path", Input).value == ""

@@ -48,6 +48,7 @@ from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderResolutio
 from tldw_chatbook.Chat.console_project_instructions import (
     ProjectInstructionControlState,
     fingerprint_canonical_locator,
+    project_instruction_acknowledgement_key,
     project_instruction_notice_key,
 )
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
@@ -175,7 +176,14 @@ def test_fenced_tool_result_is_complete_before_separate_project_context(tmp_path
     )
 
 
-def test_no_root_still_confirms_before_first_provider_call(tmp_path):
+def test_no_root_still_checks_consent_before_first_provider_call(tmp_path):
+    """The consent hook runs before the first provider call even with no root.
+
+    ADR-317 amendment (TASK-47859): the hook no longer means a prompt for every
+    new chat -- the controller answers it from a workspace acknowledgement when
+    one matches -- but it is still consulted before anything is sent, because
+    deeper AGENTS.md files may activate later.
+    """
     order = []
 
     def confirm(snapshot):
@@ -205,7 +213,26 @@ def test_no_root_still_confirms_before_first_provider_call(tmp_path):
     assert order == [("confirm", None), ("provider", None)]
 
 
-def test_notice_key_reprompts_for_provider_or_endpoint_not_model():
+def test_consent_keys_reprompt_for_workspace_folders_or_destination_not_model():
+    """ADR-317 amendment (TASK-47859): one acknowledgement per workspace,
+    bound folder set and provider destination; a model change never re-asks."""
+    folders = ("b1\0/srv/game", "b2\0/srv/assets")
+    ack = project_instruction_acknowledgement_key(
+        "w1", folders, "openai", "https://api.example/v1"
+    )
+    assert ack == project_instruction_acknowledgement_key(
+        "w1", tuple(reversed(folders)), "openai", "https://api.example/v1"
+    )
+    for changed in (
+        ("w2", folders, "openai", "https://api.example/v1"),
+        ("w1", folders[:1], "openai", "https://api.example/v1"),
+        ("w1", folders, "anthropic", "https://api.example/v1"),
+        ("w1", folders, "openai", "https://other.example/v1"),
+    ):
+        assert ack != project_instruction_acknowledgement_key(*changed)
+    assert "model" not in project_instruction_acknowledgement_key.__annotations__
+    assert "/srv/game" not in ack
+
     locator = "f" * 64
     first = project_instruction_notice_key(locator, "openai", "https://api.example/v1")
     assert first == project_instruction_notice_key(
@@ -1734,3 +1761,181 @@ def test_a_decline_is_claimed_only_by_the_reply_it_ended():
     assert "session" not in dispatch._DECLINED
     dispatch._DECLINED["session"] = ("reply-3", "disable")
     assert dispatch.take_declined_notice("session", "reply-3") == "disable"
+
+
+def _acknowledgement_rig(tmp_path, *, answer="proceed", restart=False):
+    """A persisted Console whose new chats in workspace ``w1`` reach consent.
+
+    ``restart`` reopens the same workspace registry file in a fresh registry,
+    store and controller, as an app restart would.
+    """
+    game, assets = tmp_path / "game", tmp_path / "assets"
+    if not restart:
+        game.mkdir()
+        assets.mkdir()
+        (game / "AGENTS.md").write_text(SENTINEL)
+    registry = LocalWorkspaceRegistryService(
+        WorkspaceDB(tmp_path / "workspaces.db", client_id="instruction-ack")
+    )
+    if not restart:
+        registry.create_workspace(workspace_id="w1", name="Workspace 1")
+        registry.save_runtime_binding(_binding(game))
+    store = persisted_console_store(
+        db_path=tmp_path / ("chat-restarted.db" if restart else "chat.db"),
+        workspace_registry=registry,
+    )
+    rig = SimpleNamespace(
+        registry=registry,
+        assets=assets,
+        notices=[],
+        decisions=[],
+        endpoint=["https://api.example/v1"],
+    )
+
+    def confirm(notice):
+        rig.notices.append(notice)
+        return answer
+
+    class Bridge:
+        def record_run_assistant_message(self, run_id, message_id):
+            pass
+
+        def run_reply(self, **kwargs):
+            candidate = kwargs["startup_instruction_candidate"]
+            snapshot = InstructionSnapshot(
+                binding_id=candidate.binding_id,
+                binding_root=candidate.binding_root,
+                locator_fingerprint=candidate.locator_fingerprint,
+                dispatch_started_wall_ns=candidate.dispatch_started_wall_ns,
+                startup_source=candidate.source,
+                global_outcomes=candidate.outcomes,
+                primary_delivery=InstructionChainDelivery(
+                    source_digests=(candidate.source.digest,),
+                    outcomes=candidate.outcomes,
+                ),
+                warning_codes=(),
+            )
+            rig.decisions.append(
+                kwargs["confirm_project_instruction_dispatch"](snapshot)
+            )
+            return "run-1", RunOutcome(status=RUN_CANCELLED, steps=[], final_text="")
+
+    class Gateway:
+        async def resolve_for_send(self, _selection):
+            return with_destination(
+                ConsoleProviderResolution(
+                    provider="OpenAI",
+                    base_url=rig.endpoint[0],
+                    model="test-model",
+                    ready=True,
+                    readiness_key="openai",
+                    execution_key="openai",
+                    max_tokens=128,
+                )
+            )
+
+    controller = ConsoleChatController(
+        store=store,
+        provider_gateway=Gateway(),
+        provider="openai",
+        model="test-model",
+        agent_bridge=Bridge(),
+        agent_runtime_enabled=True,
+        confirm_project_instruction_dispatch=confirm,
+    )
+    bind_app(
+        controller,
+        SimpleNamespace(
+            call_from_thread=lambda callback: callback(),
+            workspace_registry_service=registry,
+        ),
+    )
+    game_selected = ProjectInstructionControlState(
+        project_instructions_enabled=True,
+        working_folder_binding_id="b1",
+        working_folder_locator_fingerprint=fingerprint_canonical_locator(
+            str(game.resolve())
+        ),
+    )
+
+    async def new_chat_send():
+        store.create_session(workspace_id="w1", project_instruction_state=game_selected)
+        await controller.submit_draft("question")
+
+    rig.new_chat_send = new_chat_send
+    return rig
+
+
+def _remembered_rows(registry) -> int:
+    with registry.db.connection() as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM workspace_project_instruction_acks"
+        ).fetchone()[0]
+
+
+@pytest.mark.asyncio
+async def test_new_chat_in_an_acknowledged_workspace_is_not_asked_again(tmp_path):
+    """ADR-317 amendment (TASK-47859): Proceed is remembered for the workspace,
+    its bound folder set and the provider destination. A second new chat there
+    is not asked; a changed folder set or destination asks again."""
+    rig = _acknowledgement_rig(tmp_path)
+
+    await rig.new_chat_send()
+    await rig.new_chat_send()
+    assert rig.decisions == ["proceed", "proceed"]
+    assert len(rig.notices) == 1  # the second new chat was not asked
+
+    rig.registry.save_runtime_binding(_binding(rig.assets, "b2"))
+    await rig.new_chat_send()
+    assert len(rig.notices) == 2  # the bound folder set changed
+
+    await rig.new_chat_send()
+    assert len(rig.notices) == 2
+    rig.endpoint[0] = "https://other.example/v1"
+    await rig.new_chat_send()
+    assert len(rig.notices) == 3  # the provider destination changed
+    assert rig.decisions == ["proceed"] * 5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", ["cancel", "disable"])
+async def test_cancel_and_disable_remember_nothing(tmp_path, answer):
+    """ADR-317 amendment: only Proceed is remembered for the workspace."""
+    rig = _acknowledgement_rig(tmp_path, answer=answer)
+
+    await rig.new_chat_send()
+    await rig.new_chat_send()
+
+    assert rig.decisions == [answer, answer]
+    assert len(rig.notices) == 2  # nothing was remembered, so asked again
+    assert _remembered_rows(rig.registry) == 0
+
+
+@pytest.mark.asyncio
+async def test_remembered_consent_survives_a_restart(tmp_path):
+    """The acknowledgement lives in the workspace registry file, not memory."""
+    first = _acknowledgement_rig(tmp_path)
+    await first.new_chat_send()
+    assert len(first.notices) == 1
+    first.registry.db.close()
+
+    restarted = _acknowledgement_rig(tmp_path, restart=True)
+    await restarted.new_chat_send()
+
+    assert restarted.notices == []
+    assert restarted.decisions == ["proceed"]
+
+
+@pytest.mark.asyncio
+async def test_ask_again_makes_the_next_new_chat_ask(tmp_path):
+    """Settings' "Ask again about project instructions" takes the answer back."""
+    rig = _acknowledgement_rig(tmp_path)
+    await rig.new_chat_send()
+    await rig.new_chat_send()
+    assert len(rig.notices) == 1
+
+    assert rig.registry.db.clear_project_instruction_acknowledgements("w1") == 1
+    await rig.new_chat_send()
+
+    assert len(rig.notices) == 2
+    assert rig.decisions == ["proceed"] * 3

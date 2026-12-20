@@ -780,7 +780,11 @@ def current_run_sandbox_root() -> Path | None:
 
 
 def allowed_file_roots(
-    *, write: bool, sandbox_root: Path, _selection: tuple[Any, str | None] | None = None
+    *,
+    write: bool,
+    sandbox_root: Path,
+    _selection: tuple[Any, str | None] | None = None,
+    as_bound_now: bool = False,
 ) -> tuple[Path, ...]:
     """Sandbox root plus the run's workspace folder roots, existing-only.
 
@@ -798,6 +802,9 @@ def allowed_file_roots(
             read-only bindings are omitted entirely from the result.
         sandbox_root: The tool's own sandbox root; always included first,
             regardless of ``write``.
+        as_bound_now: Ignore the run's frozen binding authority and report
+            the registry's current bindings. Refusal copy only; never use
+            it to admit a path.
 
     Returns:
         A tuple of existing, non-symlinked directories the current run may
@@ -823,11 +830,13 @@ def allowed_file_roots(
         if workspace_id is None or workspace_id == DEFAULT_WORKSPACE_ID:
             return tuple(roots)
         maximum_binding_ids = (
-            _RUN_WORKSPACE_WRITE_BINDING_IDS.get()
+            None
+            if as_bound_now
+            else _RUN_WORKSPACE_WRITE_BINDING_IDS.get()
             if write
             else _RUN_WORKSPACE_READ_BINDING_IDS.get()
         )
-        frozen_authority = _RUN_WORKSPACE_BINDING_AUTHORITY.get()
+        frozen_authority = None if as_bound_now else _RUN_WORKSPACE_BINDING_AUTHORITY.get()
         authority_by_id = (
             {
                 str(getattr(item, "binding_id", "")): item

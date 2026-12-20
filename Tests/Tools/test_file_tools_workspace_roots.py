@@ -72,6 +72,56 @@ async def test_write_denied_in_ro_folder_allowed_in_rw(bound_workspace) -> None:
 
 
 @pytest.mark.asyncio
+async def test_write_in_ro_folder_points_at_allow_write_not_add_folder(
+    bound_workspace, tmp_path
+) -> None:
+    """TASK-47862: the folder is already bound; the fix is Allow write."""
+    ro_target = bound_workspace["ro"] / "out.txt"
+    with wfr.run_workspace("ws-a"):
+        denied = await WriteFileTool().execute(file_path=str(ro_target), content="x")
+        outside = await WriteFileTool().execute(
+            file_path=str(tmp_path / "elsewhere.txt"), content="x"
+        )
+    assert denied["error"] == (
+        f"Refused: '{ro_target}' is in a read-only workspace folder. "
+        "Press Allow write on that folder in Settings ▸ Workspaces."
+    )
+    assert not ro_target.exists()
+    # Unbound paths keep the bind-a-folder pointer.
+    assert "Add it to a named Workspace" in outside["error"]
+
+
+@pytest.mark.asyncio
+async def test_write_after_allow_write_mid_turn_says_next_turn(bound_workspace) -> None:
+    """Review of TASK-47862: the turn froze its write roots when it started.
+
+    Pressing Allow write mid-turn does not widen this turn, so the refusal
+    must not tell the user to press the button they already pressed.
+    """
+    registry = wfr._registry_factory()
+    by_root = {
+        Path(b.locator).resolve(): b.binding_id
+        for b in registry.list_folder_bindings("ws-a")
+    }
+    ro_target = bound_workspace["ro"] / "out.txt"
+    with wfr.run_workspace(
+        "ws-a", write_binding_ids=[by_root[bound_workspace["rw"].resolve()]]
+    ):
+        registry.set_folder_binding_access(
+            by_root[bound_workspace["ro"].resolve()], allow_write=True
+        )
+        denied = await WriteFileTool().execute(file_path=str(ro_target), content="x")
+    assert denied["error"] == (
+        f"Refused: '{ro_target}' was read-only when this turn started. Its "
+        "folder now allows writes; the change applies from the next turn."
+    )
+    assert not ro_target.exists()
+    with wfr.run_workspace("ws-a"):  # the next turn
+        allowed = await WriteFileTool().execute(file_path=str(ro_target), content="x")
+    assert allowed.get("error") is None
+
+
+@pytest.mark.asyncio
 async def test_denial_names_roots_and_other_workspace_is_denied(
     bound_workspace, tmp_path
 ) -> None:

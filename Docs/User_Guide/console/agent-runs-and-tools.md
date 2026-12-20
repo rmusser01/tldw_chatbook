@@ -2497,9 +2497,16 @@ fails closed instead of silently falling back. Instruction text is untrusted
 user-level context, never system policy and never permission to bypass tool
 approval.
 
-Before a chat's first send to a destination, **Send project instructions?**
-asks whether the folder's instructions may go to that provider. **Proceed**
-sends the turn with them. **Cancel** (also Escape, or no answer in time)
+Before the first send from a workspace to a destination, **Send project
+instructions?** asks whether its folders' instructions may go to that
+provider. **Proceed** sends the turn with them and is remembered for the
+workspace: later new chats there are not asked again until you add, remove or
+retarget one of its folders, or switch to another provider or endpoint (a
+model change at the same destination does not count). To be asked again
+anyway, press **Ask again about project instructions** on the workspace's
+card in Settings ▸ Workspaces. When the folder has no
+`AGENTS.md`, the notice is a short one: the destination, and a note that a
+deeper `AGENTS.md` that tools reach later is sent as untrusted guidance. **Cancel** (also Escape, or no answer in time)
 does not send the turn: its reply reads "Not sent" and says the instructions
 were not approved, and Retry on that reply asks again. **Disable** turns
 project instructions off for this chat and also leaves the turn unsent;

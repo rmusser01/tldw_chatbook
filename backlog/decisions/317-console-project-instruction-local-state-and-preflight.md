@@ -96,6 +96,41 @@ message independently removable by request windowing. Provider message order
 is preserved; tracing excludes only verified context artifacts when identifying
 the active saved turn and still rejects an unsaved active user message.
 
+### Amendment: ask once per workspace, folder set and destination (TASK-47859, 2026-12-19)
+
+Owner-approved on 2026-12-19. The per-session first-use notice appeared before
+every new chat, including when there was nothing to send (six times in one
+2026-12-19 walkthrough). A Proceed is now also remembered for the workspace,
+its bound folder set and the resolved provider destination; a new chat in
+that workspace is not asked again until one of those three changes. Adding,
+removing or retargeting any bound folder changes the set; a model-only change
+at the same destination still does not count.
+
+- The remembered key is a domain-separated SHA-256 over the workspace ID, the
+  sorted bound-folder identities (binding ID plus locator) and the existing
+  provider-destination fingerprint. It is stored only in the local workspace
+  registry (`workspace_project_instruction_acks`), outside every sync path,
+  and holds no raw locator or endpoint. Cancel and Disable record nothing.
+- The table arrives with workspace registry schema v16 (a v15 to v16
+  migration). Backup & Recovery accepts v16 and restores a v15 or older
+  backup into v16 with the table empty, so a restore asks again. A table
+  left by an earlier build in a different shape is recreated empty by the
+  migration, so those answers are asked again too.
+- The answer can be taken back: Settings ▸ Workspaces ▸ "Ask again about
+  project instructions" forgets that workspace's remembered answers, and the
+  next new chat there shows the notice again. Other workspaces keep theirs.
+- The per-session notice key and its four-field control envelope are
+  unchanged; a session answered from the workspace acknowledgement adopts its
+  own notice key as if the user had pressed Proceed in it.
+- The consent check still runs before the first provider request even when no
+  root instruction file exists, but it is answered from the acknowledgement
+  when one matches. When no root file exists the notice uses short copy and
+  omits the session ID.
+
+This narrows the Consequences bullet "The first-use notice appears before
+the first provider request even when no root instruction file exists": the
+notice is skipped wherever a matching workspace acknowledgement exists.
+
 ADR-316 established the untrusted project-context boundary, Codex filename
 precedence, lazy nested activation, and nonpersistence requirement. A later
 readiness audit found three implementation-breaking assumptions:
@@ -139,7 +174,9 @@ nonexistent problem.
   removal, or mismatch blocks silent use and asks the user to select again.
 - The first-use notice appears before the first provider request even when no
   root instruction file exists, because deeper guidance may activate later;
-  changing provider destinations requires renewed consent.
+  changing provider destinations requires renewed consent. (Amended
+  2026-12-19, TASK-47859: once per workspace, bound folder set and
+  destination; see the amendment above.)
 - Root startup discovery is O(1); nested discovery is O(depth). `fs_patch`
   preflights every parsed create/modify target, while `fs_glob` and `fs_grep`
   use only the binding root under their current schemas.

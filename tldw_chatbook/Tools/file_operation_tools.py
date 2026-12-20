@@ -678,6 +678,19 @@ class ListDirectoryTool(Tool):
             }
 
 
+#: TASK-47862: a write into a folder bound read-only.
+READ_ONLY_FOLDER_WRITE_REFUSAL = (
+    "Refused: '{path}' is in a read-only workspace folder. "
+    "Press Allow write on that folder in Settings ▸ Workspaces."
+)
+#: Review of TASK-47862: the folder allows writes now, but this turn froze its
+#: access when it started.
+WRITE_ACCESS_NEXT_TURN_REFUSAL = (
+    "Refused: '{path}' was read-only when this turn started. Its folder now "
+    "allows writes; the change applies from the next turn."
+)
+
+
 class WriteFileTool(Tool):
     """Tool for writing content to files."""
 
@@ -759,10 +772,25 @@ class WriteFileTool(Tool):
         try:
             # Validate the path against the sandbox plus any write-eligible
             # (rw) workspace folder roots bound to the run.
-            validated_path = validate_path_multi(
-                file_path,
-                allowed_file_roots(write=True, sandbox_root=_tool_sandbox_root()),
-            )
+            sandbox_root = _tool_sandbox_root()
+            try:
+                validated_path = validate_path_multi(
+                    file_path, allowed_file_roots(write=True, sandbox_root=sandbox_root)
+                )
+            except ValueError as write_denial:
+                # TASK-47862: inside a bound read-only folder, name the control
+                # that fixes it, not "add it to a named Workspace".
+                try:
+                    validate_path_multi(file_path, allowed_file_roots(write=False, sandbox_root=sandbox_root))
+                except ValueError:
+                    raise write_denial from None
+                refusal = READ_ONLY_FOLDER_WRITE_REFUSAL
+                try:  # Roots the registry grants now; this turn froze its own.
+                    validate_path_multi(file_path, allowed_file_roots(write=True, sandbox_root=sandbox_root, as_bound_now=True))
+                    refusal = WRITE_ACCESS_NEXT_TURN_REFUSAL
+                except ValueError:
+                    pass
+                return {"file_path": file_path, "error": refusal.format(path=file_path)}
             path = Path(validated_path)
 
             # Refuse credential, gate-state, and app-database paths outright,
