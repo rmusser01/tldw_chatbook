@@ -266,7 +266,13 @@ def test_current_hybrid_catalog_requires_its_exact_embedded_stamp(
             connection.execute(
                 "UPDATE db_schema_version SET version=?", (chat_version,)
             )
-    # The v4 Watchlist clock migration must leave the embedded primary stamp intact.
+    # ADR-401 converges the split histories in the shared file as well.
+    # The older, pre-split catalogs retain their embedded stamp.
+    from tldw_chatbook.DB.chachanotes_history import CHACHANOTES_CURRENT_VERSION
+
+    expected_primary = (
+        CHACHANOTES_CURRENT_VERSION if chat_version >= 90 else chat_version
+    )
     assert validate_candidate(owner, path, Event(), migrate=True) == ()
     with closing(sqlite3.connect(path)) as connection:
         assert connection.execute("SELECT version FROM schema_version").fetchall() == [
@@ -274,5 +280,5 @@ def test_current_hybrid_catalog_requires_its_exact_embedded_stamp(
         ]
         assert connection.execute(
             "SELECT version FROM db_schema_version WHERE schema_name='rag_char_chat_schema'"
-        ).fetchone() == (chat_version,)
+        ).fetchone() == (expected_primary,)
     assert owner.validate(path) == ()

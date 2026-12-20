@@ -432,7 +432,10 @@ def test_every_accepted_v80_catalog_migrates_to_its_exact_current_variant(
         assert path.read_bytes() == before
         return
     assert issues == ()
-    assert migration_scopes == set(range(version, current_version))
+    # ADR-401 bridges the exact dev v91 catalog to current in one scope.
+    # Checkpoint versions 92..97 are a different history, never intermediate
+    # stamps on this route. The merged and Research Chat DDL share that scope.
+    assert migration_scopes == set(range(version, 92))
     with closing(sqlite3.connect(path)) as connection:
         catalog = tuple(
             r[0]

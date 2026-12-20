@@ -52,7 +52,10 @@ def test_fleet_upgrade_preserves_native_receipts_and_predecessor_rows(
     for row in after:
         assert row.pop("mixin_snapshot_schema_version") is None
     assert after == before
-    assert actual_messages == messages
+    # v96->v97 leaves existing messages without an attachment name.
+    assert actual_messages == [
+        row | {"attachment_display_name": None} for row in messages
+    ]
     assert all(index in actual_indexes for index in indexes)
     assert validate_candidate(_owner(), path, Event(), migrate=False) == ()
     with closing(sqlite3.connect(path)) as connection:

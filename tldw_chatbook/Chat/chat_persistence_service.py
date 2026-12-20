@@ -140,6 +140,7 @@ _VOICE_PROMOTION_MANDATORY_LOCATORS = frozenset(
 _VOICE_PROMOTION_FORBIDDEN_MESSAGE_LOCATORS = frozenset(
     {
         ("canvas_revisions", "origin_message_id"),
+        ("chat_sync_undo_items", "message_id"),
         ("console_dispatch_checkpoints", "assistant_message_id"),
         ("console_dispatch_checkpoints", "user_message_id"),
         ("console_prompt_mixin_attempts", "user_message_id"),
@@ -159,6 +160,7 @@ _VOICE_PROMOTION_FORBIDDEN_MESSAGE_LOCATORS = frozenset(
         ("message_trajectory_metadata", "message_id"),
         ("rag_citation_traces", "legacy_message_id"),
         ("rag_message_trace_owners", "message_id"),
+        ("research_chat_message_details", "message_id"),
         ("transcript_annotations", "message_id"),
     }
 )
@@ -177,6 +179,8 @@ _VOICE_PROMOTION_FORBIDDEN_REVISION_LOCATORS = frozenset(
 _VOICE_PROMOTION_LOCATOR_EXEMPTIONS = frozenset(
     {
         ("canvas_revisions", "parent_revision_id"),
+        ("chat_sync_intents", "parent_message_id"),
+        ("chat_sync_undo_receipts", "previous_active_before_message_id"),
         ("console_conversation_memories", "boundary_message_id"),
         ("console_conversation_memories", "captured_leaf_message_id"),
         ("console_conversation_memory_scopes", "selection_anchor_message_id"),
@@ -189,6 +193,10 @@ _VOICE_PROMOTION_LOCATOR_EXEMPTIONS = frozenset(
         ("conversations", "topic_last_tagged_message_id"),
         ("messages", "parent_message_id"),
         ("messages", "variant_of"),
+        # The Note owns its link. The pending Research Chat upload owns
+        # frozen bytes keyed by its own uid, independent of the live message.
+        ("notes", "message_id"),
+        ("research_chat_pending_files", "message_id"),
     }
 )
 
@@ -705,7 +713,7 @@ class ChatPersistenceService:
                       role, variant_of, variant_number, is_selected_variant,
                       total_variants, usage_json, metadata_json,
                       provider_continuation_json, thinking_blocks_json,
-                      assistant_generation_state
+                      assistant_generation_state, attachment_display_name
                  FROM messages
                 WHERE id IN (?, ?)""",
             (identities.user_message_id, identities.assistant_message_id),
@@ -758,56 +766,48 @@ class ChatPersistenceService:
         by_id = {row["id"]: row for row in messages}
         user = by_id.get(identities.user_message_id)
         assistant = by_id.get(identities.assistant_message_id)
+
+        def is_original(row: sqlite3.Row | None) -> bool:
+            """Both sides must still be the exact, unedited text-only commit."""
+            return (
+                row is not None
+                and row["conversation_id"] == conversation_id
+                and row["attachment_display_name"] is None
+                and row["image_data"] is None
+                and row["image_mime_type"] is None
+                and isinstance(row["timestamp"], datetime)
+                and row["last_modified"] == row["timestamp"]
+                and row["ranking"] is None
+                and row["deleted"] == 0
+                and row["client_id"] == self.db.client_id
+                and row["version"] == 1
+                and row["feedback"] is None
+                and row["variant_of"] is None
+                and row["variant_number"] == 1
+                and row["is_selected_variant"] == 1
+                and row["total_variants"] == 1
+                and row["provider_continuation_json"] is None
+                and row["thinking_blocks_json"] is None
+            )
+
         user_matches = bool(
-            user is not None
-            and user["conversation_id"] == conversation_id
+            is_original(user)
             and user["parent_message_id"] == expected_leaf_message_id
             and user["sender"] == "user"
             and user["role"] == "user"
             and user["content"] == context.user_text
-            and user["image_data"] is None
-            and user["image_mime_type"] is None
-            and isinstance(user["timestamp"], datetime)
-            and user["last_modified"] == user["timestamp"]
-            and user["ranking"] is None
-            and user["deleted"] == 0
-            and user["client_id"] == self.db.client_id
-            and user["version"] == 1
-            and user["feedback"] is None
-            and user["variant_of"] is None
-            and user["variant_number"] == 1
-            and user["is_selected_variant"] == 1
-            and user["total_variants"] == 1
             and user["usage_json"] is None
             and user["metadata_json"] == user_metadata_json
-            and user["provider_continuation_json"] is None
-            and user["thinking_blocks_json"] is None
             and user["assistant_generation_state"] is None
         )
         assistant_matches = bool(
-            assistant is not None
-            and assistant["conversation_id"] == conversation_id
+            is_original(assistant)
             and assistant["parent_message_id"] == identities.user_message_id
             and assistant["sender"] == "assistant"
             and assistant["role"] == "assistant"
             and assistant["content"] == context.assistant_text
-            and assistant["image_data"] is None
-            and assistant["image_mime_type"] is None
-            and isinstance(assistant["timestamp"], datetime)
-            and assistant["last_modified"] == assistant["timestamp"]
-            and assistant["ranking"] is None
-            and assistant["deleted"] == 0
-            and assistant["client_id"] == self.db.client_id
-            and assistant["version"] == 1
-            and assistant["feedback"] is None
-            and assistant["variant_of"] is None
-            and assistant["variant_number"] == 1
-            and assistant["is_selected_variant"] == 1
-            and assistant["total_variants"] == 1
             and assistant["usage_json"] == context.usage_json
             and assistant["metadata_json"] == assistant_metadata_json
-            and assistant["provider_continuation_json"] is None
-            and assistant["thinking_blocks_json"] is None
             and assistant["assistant_generation_state"] == "complete"
         )
         revisions_by_message = {row["source_message_id"]: row for row in revisions}

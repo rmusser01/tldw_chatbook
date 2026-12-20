@@ -1631,9 +1631,13 @@ def test_the_undo_and_the_turn_boundary_reads_use_their_indexes(tmp_path):
             }
         )
         read = []
-        database.get_connection().set_trace_callback(read.append)
-        assert history_parents(cursor, chat, (second,)) == {second: first}
-        database.get_connection().set_trace_callback(None)
+        # Reacquiring the connection also runs the Notes restore gate's
+        # PRAGMA data_version. Trace just the reads on this cursor.
+        cursor.connection.set_trace_callback(read.append)
+        try:
+            assert history_parents(cursor, chat, (second,)) == {second: first}
+        finally:
+            cursor.connection.set_trace_callback(None)
         for statement in read:
             for step in plan(statement, ()).split(" | "):
                 assert step.startswith("SEARCH messages USING")

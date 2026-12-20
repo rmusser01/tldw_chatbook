@@ -255,13 +255,14 @@ def test_genuine_v71_preserves_archived_rows_columns_indexes_and_triggers(
                 "SELECT type, name, sql FROM sqlite_master WHERE tbl_name = 'conversations' ORDER BY type, name"
             )
         )
-        # Intentional conversations-schema changes after v72 (TASK-42517
-        # added the last three): ADR-224's sargable keyset index (v78->v79,
-        # conversations only), ADR-216's browse-order pair (v79->v80), the
+        # Intentional conversations-schema changes after v72 include
+        # ADR-224's sargable keyset index (v78->v79, conversations only),
+        # ADR-216's browse-order pair (v79->v80), the
         # response-rules cleanup trigger (v80->v81, d24c4c04b2), ADR-166's
         # archive chronology (v84->v85, dd8d60c9e8: the `archived_at` column,
-        # one index and a rewritten `conversations_sync_update`), and the
-        # prompt mix-ins' `conversations_ad` rewrite (v85->v86, 7970fbcada).
+        # one index and a rewritten `conversations_sync_update`), the prompt
+        # mix-ins' `conversations_ad` rewrite (v85->v86, 7970fbcada), and
+        # three Chat replica triggers (v95->v96, merged under ADR-401).
         # The later statements are read from their shipped migration files.
         # Strip exactly the sargable row and the v72 preservation guarantee
         # still pins everything else.
@@ -293,6 +294,21 @@ def test_genuine_v71_preserves_archived_rows_columns_indexes_and_triggers(
                         "CREATE INDEX idx_conversations_archive_chronology",
                     ),
                 ),
+            )
+            + tuple(
+                (
+                    "trigger",
+                    name,
+                    _migration_statement(
+                        "chachanotes_v95_to_v96_chat_replica.sql",
+                        f"CREATE TRIGGER {name} ",
+                    ),
+                )
+                for name in (
+                    "chat_sync_conversation_insert",
+                    "chat_sync_conversation_update",
+                    "chat_sync_conversation_remove",
+                )
             )
             + tuple((*key, sql) for key, sql in rewritten.items())
         )

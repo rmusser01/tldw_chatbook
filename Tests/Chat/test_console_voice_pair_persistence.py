@@ -266,6 +266,52 @@ def test_voice_promotion_locator_inventory_covers_owned_message_revision_tables(
     assert discovered == categorized
 
 
+def test_voice_retry_preserves_independent_links_and_upload_snapshot(db_instance):
+    conversation_id, root_id, destination, context = _voice_promotion_case(db_instance)
+    service = ChatPersistenceService(db_instance)
+    pair = service.commit_completed_voice_pair(destination=destination, context=context)
+    with db_instance.transaction() as cursor:
+        note_id = db_instance.add_note("Linked", "Text", cursor=cursor)
+        assert (
+            cursor.execute(
+                "UPDATE notes SET conversation_id=?, message_id=? WHERE id=?",
+                (conversation_id, pair.user_message_id, note_id),
+            ).rowcount
+            == 1
+        )
+        cursor.execute(
+            "INSERT INTO chat_sync_intents "
+            "(domain, object_id, local_version, operation, parent_message_id) "
+            "VALUES ('chat.message', ?, 1, 'append', ?)",
+            (pair.assistant_message_id, pair.user_message_id),
+        )
+        cursor.execute(
+            "INSERT INTO chat_sync_undo_receipts "
+            "(receipt_id, conversation_id, anchor_id, previous_active_before_message_id) "
+            "VALUES ('receipt', ?, ?, ?)",
+            (conversation_id, root_id, pair.assistant_message_id),
+        )
+        cursor.execute(
+            "INSERT INTO research_chat_state "
+            "(uid, conversation_id, workspace_uid, native_workspace, pending_id, pending_json) "
+            "VALUES ('upload', ?, 'workspace', 'local', 'request', '{}')",
+            (conversation_id,),
+        )
+        cursor.execute(
+            "INSERT INTO research_chat_pending_files (uid, message_id, position, data) "
+            "VALUES ('upload', ?, 0, ?)",
+            (pair.user_message_id, b"frozen"),
+        )
+
+    connection = db_instance.get_connection()
+    before = connection.total_changes
+    retry = service.commit_completed_voice_pair(
+        destination=destination, context=context
+    )
+    assert retry.already_committed
+    assert connection.total_changes == before
+
+
 @pytest.mark.parametrize("already_committed", [False, True])
 def test_archive_blocks_new_voice_pair_but_preserves_committed_reconciliation(
     db_instance, already_committed
@@ -823,6 +869,12 @@ def _seed_existing_voice_promotion_identity_set(
         else:
             assistant_message_id = db.add_message(assistant_payload)
         assert assistant_message_id == identities.assistant_message_id
+        if mutation == "attachment_display_name":
+            with db.transaction() as cursor:
+                cursor.execute(
+                    "UPDATE messages SET attachment_display_name=? WHERE id=?",
+                    ("voice.txt", user_message_id),
+                )
         if mutation == "transcript_annotation":
             db.upsert_transcript_annotation(
                 conversation_id=conversation_id,
@@ -936,6 +988,7 @@ def _seed_existing_voice_promotion_identity_set(
         "mark_timestamp_diverged",
         "mark_timestamp_pair_mismatch",
         "attachment",
+        "attachment_display_name",
         "generation_metadata",
         "transcript_annotation",
     ),
@@ -1300,6 +1353,11 @@ def test_a_root_fork_destination_refuses_a_parent():
         ("hook_assistant", "committed", "user"),
         ("hook_assistant", "committed", "assistant"),
         ("hook_parent", "committed", "assistant"),
+        ("chat_undo", "pending", "user"),
+        ("chat_undo", "committed", "assistant"),
+        ("chat_undo", "unrelated", "user"),
+        ("research_details", "committed", "assistant"),
+        ("research_details", "unrelated", "user"),
         ("fleet", "pending", "user"),
         ("fleet", "pending", "assistant"),
         ("fleet", "committed", "user"),
@@ -1323,13 +1381,35 @@ def test_voice_promotion_refuses_foreign_locator_ownership_without_mutation(
         else identities.assistant_message_id
     )
     if scenario == "unrelated":
-        message_id = root_id if locator == "hook_parent" else "unrelated-owned-id"
+        message_id = (
+            root_id
+            if locator in {"hook_parent", "research_details"}
+            else "unrelated-owned-id"
+        )
 
     # Every row obeys the actual SQLite constraints, including the hook parent FK.
     connection = db_instance.get_connection()
     assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     with db_instance.transaction() as cursor:
-        if locator == "fleet":
+        if locator == "chat_undo":
+            table = "chat_sync_undo_items"
+            cursor.execute(
+                "INSERT INTO chat_sync_undo_receipts (receipt_id, conversation_id, anchor_id) "
+                "VALUES ('receipt', ?, ?)",
+                (conversation_id, root_id),
+            )
+            cursor.execute(
+                "INSERT INTO chat_sync_undo_items (receipt_id, message_id, tombstone_version) "
+                "VALUES ('receipt', ?, 2)",
+                (message_id,),
+            )
+        elif locator == "research_details":
+            table = "research_chat_message_details"
+            cursor.execute(
+                "INSERT INTO research_chat_message_details (message_id, tools_json) VALUES (?, '[]')",
+                (message_id,),
+            )
+        elif locator == "fleet":
             table = "fleet_progress_messages"
             cursor.execute(
                 "INSERT INTO fleet_progress_messages "
