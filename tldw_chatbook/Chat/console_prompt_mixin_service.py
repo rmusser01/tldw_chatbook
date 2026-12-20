@@ -701,6 +701,7 @@ class ConsolePromptMixinService:
 
         from tldw_chatbook.DB.base_db import run_owned_db_call
 
+        from .console_dispatch_checkpoint import ConsoleDispatchOwnerExistsError
         from .console_prompt_mixins import MixinSnapshotUnavailableError
 
         owner_persistence = self.persistence if persistence is None else persistence
@@ -721,6 +722,8 @@ class ConsolePromptMixinService:
                 except asyncio.CancelledError:
                     cancelled = True
             worker.result()
+        except ConsoleDispatchOwnerExistsError:  # TASK-33621.195: not a save failure
+            raise
         except Exception:  # noqa: BLE001 - uncertain persistence refuses dispatch.
             raise MixinSnapshotUnavailableError("mixin_attempt_save_failed") from None
         return cancelled

@@ -272,7 +272,7 @@ async def test_the_compare_and_swap_still_refuses_when_no_lock_can_be_taken(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("action", ["send", "regenerate", "edit"])
+@pytest.mark.parametrize("action", ["send", "regenerate", "edit", "continue"])
 async def test_a_window_opened_before_the_other_reply_started_is_refused_too(
     tmp_path, databases, action
 ) -> None:
@@ -280,9 +280,10 @@ async def test_a_window_opened_before_the_other_reply_started_is_refused_too(
 
     B shows no card, so its gate admits the action; the database refuses it
     (one dispatch owner per conversation). Nothing is written or sent, and a
-    Regenerate or Edit & resend re-reads the owner so B's card appears.
-    Red before the branch refusal: B's Regenerate raised the store's
-    "Resolve pending dispatch ..." error out of its worker.
+    Regenerate, Edit & resend or Continue re-reads the owner so B's card
+    appears. Red before the branch refusal: B's Regenerate raised the store's
+    "Resolve pending dispatch ..." error out of its worker, and B's Continue
+    said its mix-in attempt could not be saved.
     """
     console = window(tmp_path, databases)
     user_id, reply_id = await first_turn(console)
@@ -302,10 +303,14 @@ async def test_a_window_opened_before_the_other_reply_started_is_refused_too(
         )
     elif action == "regenerate":
         result = await other.controller.regenerate_message(b_reply.id)
+    elif action == "continue":
+        result = await other.controller.continue_from_message(b_reply.id)
     else:
         result = await other.controller.edit_and_resend_message(b_user.id, "edited")
 
-    assert result.accepted is False
+    # A Continue is refused inside its stream, after its reply row was added:
+    # that row fails in this window only, as for every refusal there.
+    assert result.accepted is (action == "continue")
     assert other.gateway.calls == 0
     rows = console.db.get_messages_for_conversation(conversation_of(console), limit=50)
     assert len(rows) == len(rows_before)

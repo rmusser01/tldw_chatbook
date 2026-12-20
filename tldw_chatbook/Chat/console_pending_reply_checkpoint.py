@@ -388,11 +388,31 @@ def refuse_pending_branch(
     return pending_dispatch_branch_refusal(controller, session_id, error)
 
 
+def refuse_held_elsewhere(
+    controller: Any, session_id: str, assistant_message_id: str
+) -> Any:
+    """Refuse a pending reply whose save found another owner in the chat.
+
+    A Continue from a window that opened the chat before another window's
+    reply started, or a Regenerate or Edit & resend that window started after
+    the branch guard passed. As the guard's refusal: the owner is re-read so
+    its card appears, and the reply row the action added fails with its reason.
+    """
+    from .console_dispatch_repository import pending_dispatch_refusal_copy
+
+    return controller._block_context_preflight(
+        session_id=session_id,
+        assistant_message_id=assistant_message_id,
+        visible_copy=pending_dispatch_refusal_copy(controller, session_id),
+    )
+
+
 __all__ = [
     "PENDING_REPLY_REFERENCE_PREFIX",
     "PendingReply",
     "is_pending_reply_checkpoint",
     "pending_reply_checkpoint",
     "pending_reply_dispatch_entry",
+    "refuse_held_elsewhere",
     "refuse_pending_branch",
 ]

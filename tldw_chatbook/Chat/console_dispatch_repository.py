@@ -20,6 +20,7 @@ from tldw_chatbook.Chat.console_dispatch_checkpoint import (
     ConsoleDispatchCheckpoint,
     ConsoleDispatchCheckpointState,
     ConsoleDispatchCheckpointValidationError,
+    ConsoleDispatchOwnerExistsError,
     ConsoleDispatchReadResult,
     ConsoleDispatchResultStatus,
     ConsoleDispatchTransition,
@@ -534,7 +535,9 @@ class ConsoleDispatchRepository:
             "SELECT 1 FROM console_dispatch_checkpoints WHERE conversation_id = ?",
             (conversation_id,),
         ).fetchone():
-            raise RuntimeError("Conversation already has an active dispatch checkpoint.")
+            raise ConsoleDispatchOwnerExistsError(
+                "Conversation already has an active dispatch checkpoint."
+            )
         rows = {
             row["id"]: row
             for row in cursor.execute(
@@ -2481,17 +2484,26 @@ def pending_dispatch_branch_refusal(
     """
     if str(error) != PENDING_BRANCH_REFUSAL:
         raise error
+    return controller._block(
+        session_id, pending_dispatch_refusal_copy(controller, session_id)
+    )
+
+
+def pending_dispatch_refusal_copy(controller: Any, session_id: str) -> str:
+    """Re-read the chat's owner, so its card appears, and return the refusal.
+
+    For a branch guard's refusal, and for a pending reply's save that found
+    another owner: a Continue, or a Regenerate or Edit & resend that passed the
+    guard before the other window's reply started.
+    """
     store = controller.store
     session = store._sessions.get(session_id)
     conversation_id = getattr(session, "persisted_conversation_id", None)
     if conversation_id is not None:
         store._hydrate_dispatch_recovery(session_id, conversation_id)
-    return controller._block(
-        session_id,
-        CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY
-        if dispatch_held_elsewhere(store, session_id)
-        else "Finish or discard the pending response before sending another message.",
-    )
+    if dispatch_held_elsewhere(store, session_id):
+        return CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY
+    return "Finish or discard the pending response before sending another message."
 
 
 def unconfirmed_row_copy(

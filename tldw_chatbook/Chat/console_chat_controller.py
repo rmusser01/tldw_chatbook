@@ -251,6 +251,7 @@ from tldw_chatbook.DB.assistant_generation_state import (
 )
 from tldw_chatbook.Chat.console_dispatch_checkpoint import (
     ConsoleDispatchCheckpointState,
+    ConsoleDispatchOwnerExistsError,
     ConsoleDispatchResultStatus,
     ConsoleDispatchTransition,
     ConsoleDispatchWriteResult,
@@ -25113,6 +25114,10 @@ class ConsoleChatController:
                     assistant_message_id=assistant_message_id,
                     visible_copy="Mix-in attempt could not be saved; response was not sent.",
                 )
+            except ConsoleDispatchOwnerExistsError:  # TASK-33621.195: another window's reply
+                from .console_pending_reply_checkpoint import refuse_held_elsewhere
+
+                return refuse_held_elsewhere(self, owner_id, assistant_message_id)
         # Cost-ticker PR3: record this send's payload-fingerprint baseline at
         # the single dispatch choke point covering BOTH the direct-provider
         # and agent paths (they branch further down). Two boundaries are

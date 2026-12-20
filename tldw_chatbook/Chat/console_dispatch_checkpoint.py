@@ -82,6 +82,14 @@ class ConsoleDispatchCheckpointValidationError(ValueError):
     """A checkpoint value violated its strict bounded storage contract."""
 
 
+class ConsoleDispatchOwnerExistsError(RuntimeError):
+    """A pending reply's checkpoint found another owner in the conversation.
+
+    TASK-33621.195: usually another Console window's reply; the save refuses
+    it as the branch guard refuses a Regenerate or Edit & resend.
+    """
+
+
 class ConsoleDispatchCheckpointState(str, Enum):
     """States owned by the device-local operational checkpoint."""
 
