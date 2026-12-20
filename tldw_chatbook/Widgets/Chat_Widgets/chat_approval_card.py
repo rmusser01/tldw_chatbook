@@ -173,7 +173,7 @@ def _options_for_row(call: Mapping[str, Any]) -> list[tuple[str, str]]:
     Rows that omit ``options`` (every MCP row) get the full set, so MCP
     behavior is unchanged. A row may narrow it -- built-in tools offer
     only the session-scoped choices in P1, because persistent decisions
-    for them cannot yet be undone in the UI. One-way-door rows (ADR-387)
+    for them cannot yet be undone in the UI. One-way-door rows (ADR-416)
     always restrict choices to ``("approve_once", "deny")``. Unknown values
     are dropped, and an empty result falls back to the safe set rather than
     rendering an unusable empty ``Select``.

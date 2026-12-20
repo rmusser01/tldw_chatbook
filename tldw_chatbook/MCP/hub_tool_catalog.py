@@ -274,7 +274,7 @@ def builtin_tools_from_inventory(inventory: dict) -> list[HubTool]:
 
 
 def _annotation_tags(raw_tool: Mapping[str, Any]) -> tuple[str, ...]:
-    """Propagate MCP destructiveHint annotation into a normalized tag (ADR-387)."""
+    """Propagate MCP destructiveHint annotation into a normalized tag (ADR-416)."""
     annotations = raw_tool.get("annotations")
     if (
         isinstance(annotations, Mapping)

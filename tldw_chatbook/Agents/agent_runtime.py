@@ -481,7 +481,7 @@ class LoopDeps:
     # result omits only that exact call from review and approval Trace rows;
     # exceptions fail closed by keeping the call on the ordinary review path.
     is_tool_call_preauthorized: Callable[[ToolCall], bool] | None = None
-    # Optional ADR-387 registry-backed one-way-door classifier; when present,
+    # Optional ADR-416 registry-backed one-way-door classifier; when present,
     # `_phase_review` consults it before honoring `is_tool_call_preauthorized`.
     classify_one_way_door: Callable[[ToolCall], Any] | None = None
     # Optional post-review/pre-dispatch observation seam. The runtime calls
@@ -3371,7 +3371,7 @@ def _phase_guard(state: LoopState) -> None:
 
 
 def _is_one_way_door_call(deps: LoopDeps, call: ToolCall) -> bool:
-    """Return True when ``call`` matches ADR-387 Layer A or Layer B."""
+    """Return True when ``call`` matches ADR-416 Layer A or Layer B."""
     if deps.classify_one_way_door is not None:
         return deps.classify_one_way_door(call) is not None
     from tldw_chatbook.MCP.one_way_door import classify_invocation_one_way_door

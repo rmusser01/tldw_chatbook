@@ -1,7 +1,7 @@
 # Design Spec: Console Irreversible "One-Way Door" Permission Floor (TASK-45712)
 
 - **Task:** `backlog/tasks/task-45712 - Add-irreversible-one-way-door-floor-to-Console-permissions-and-hooks.md`
-- **ADR:** `backlog/decisions/387-console-one-way-door-permission-floor.md` (amends `ADR-325` and `ADR-345`)
+- **ADR:** `backlog/decisions/416-console-one-way-door-permission-floor.md` (amends `ADR-325` and `ADR-345`)
 - **Status:** Approved
 
 ## 1. Goals & Non-Goals
