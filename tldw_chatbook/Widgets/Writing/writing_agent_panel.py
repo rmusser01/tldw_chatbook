@@ -744,7 +744,9 @@ class WritingAgentPanel(Vertical):
 
         try:
             inbox_tab = self.query_one("#writing-agent-tab-inbox", Button)
-            inbox_tab.label = f"Inbox ({ready_count})" if ready_count > 0 else "Inbox"
+            inbox_tab.label = Text(
+                f"Inbox ({ready_count})" if ready_count > 0 else "Inbox"
+            )
             inbox_tab.set_class(ready_count > 0, "-writing-has-ready")
         except NoMatches:
             pass
@@ -801,7 +803,7 @@ class WritingAgentPanel(Vertical):
                 )
 
         if saved_jobs:
-            saved_btn.label = f"Saved ({len(saved_jobs)})"
+            saved_btn.label = Text(f"Saved ({len(saved_jobs)})")
             saved_btn.set_class(self._show_saved, "-writing-active")
             saved_btn.display = True
         else:

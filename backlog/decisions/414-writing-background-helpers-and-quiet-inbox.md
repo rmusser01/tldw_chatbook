@@ -1,7 +1,8 @@
-# ADR-383: Writing Background Helpers, `writing.local` Schema v1, and Quiet Inbox
+# ADR-414: Writing Background Helpers, `writing.local` Schema v1, and Quiet Inbox
 
 Status: Accepted
 Date: 2026-12-14
+Renumbering-Provenance: Originally drafted as ADR-383; renumbered to ADR-414 under the 2026-10-25 oldest-Date ownership rule because ADR-383 belongs to 383-console-audio-notifications.md.
 Related ADRs: [ADR-376](376-writing-destination-and-two-mode-harness.md), [ADR-150](150-design-token-system-and-design-language.md), [ADR-299](299-tui-keybinding-and-footer-hint-conventions.md)
 Related Spec: [Writing Background Helpers & Quiet Inbox — Design Spec (Spec 2)](../../Docs/superpowers/specs/2026-12-14-writing-background-helpers-design.md)
 Related Plan: [Writing Background Helpers & Quiet Inbox Implementation Plan](../../Docs/superpowers/plans/2026-12-14-writing-background-helpers.md)
@@ -27,7 +28,7 @@ Supporting durable background helpers requires:
    - Every review-first Save action (`create_character`, `link_scene_character`, `create_world_info`, `link_scene_world_info`, `create_citation`) explicitly passes `mode=job.source`, normalizes payloads against the strict Pydantic contracts shared with `ServerWritingService` (`CharacterRole`, `WorldInfoKind`, `ManuscriptCitationCreate`), and targets the captured `origin_scene_id` (falling back safely if deleted — never silently linking to a newly opened unrelated scene).
 
 3. **App-lived, bounded, read-only `WritingHelperRuntime`:**
-   - Reserve a `None`-initialized `self._writing_helper_runtime` slot in `TldwCli.__init__` (zero boot-time imports; zero `getattr(app, ...)` lookups) and instantiate `WritingHelperRuntime` lazily on first `WritingScreen` mount.
+   - Attach `app._writing_helper_runtime` lazily on first `WritingScreen` mount and read it directly via `try/except AttributeError` in `app_services.py` (zero boot-time imports; zero `getattr(app, ...)` lookups; zero line growth in `app.py`).
    - Run at most 2 concurrent background jobs (`asyncio.Semaphore(2)`), using isolated per-job `ConsoleProviderGateway` instances and per-job `asyncio.Event` cancellation completely decoupled from `WritingAgentPanel` Chat's `_generation` counter and `WritingScreen.on_unmount()`.
    - Hook graceful teardown into `tldw_chatbook/app_lifecycle.py` shutdown so running tasks cancel cleanly with `cancel_reason = "shutdown"` and persist `status = "interrupted"` (distinct from user-initiated `cancel_reason = "user"` → `status = "cancelled"`).
    - Keep all 4 helper pipelines (`research`, `character`, `world_info`, `custom`) strictly read-only until explicit Save in the Inbox, with deterministic `[S1]` citation grounding for Research (via `research_scene`, `run_library_rag_search`, and a shared structured `Tools.web_tool_impls.web_search_items` helper) and zero prose mutation.

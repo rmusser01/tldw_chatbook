@@ -4,7 +4,7 @@
 
 ```text
 ADR required: yes
-ADR path: backlog/decisions/383-writing-background-helpers-and-quiet-inbox.md
+ADR path: backlog/decisions/414-writing-background-helpers-and-quiet-inbox.md
 Reason: Adds a persistent writing_helper_jobs SQLite table (writing.local schema v0 -> v1 with Backup/Recovery migration contract in Writing_Interop/recovery.py) and introduces the app-lived WritingHelperRuntime background execution boundary.
 ```
 
@@ -15,7 +15,7 @@ Reason: Adds a persistent writing_helper_jobs SQLite table (writing.local schema
 **Tech Stack:** Python ≥3.12, Textual 8.x, SQLite (WAL + `ProducerLifetime` single-worker executor), Pydantic v2 (`ManuscriptCharacterCreate`, `ManuscriptWorldInfoCreate`, `ManuscriptCitationCreate`), `ConsoleProviderGateway`, `Library.library_rag_service.run_library_rag_search`, `Tools.web_tool_impls.web_search_items`, pytest + pytest-asyncio.
 
 **Spec:** [Docs/superpowers/specs/2026-12-14-writing-background-helpers-design.md](../specs/2026-12-14-writing-background-helpers-design.md)  
-**ADR:** [backlog/decisions/383-writing-background-helpers-and-quiet-inbox.md](../../../backlog/decisions/383-writing-background-helpers-and-quiet-inbox.md)
+**ADR:** [backlog/decisions/414-writing-background-helpers-and-quiet-inbox.md](../../../backlog/decisions/414-writing-background-helpers-and-quiet-inbox.md)
 
 ## Global Constraints
 

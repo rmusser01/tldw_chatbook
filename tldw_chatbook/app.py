@@ -1510,7 +1510,6 @@ class TldwCli(
             sync_scope_service=self.sync_scope_service,
         )
         self._wire_writing_services()
-        self._writing_helper_runtime: Any | None = None
 
         self.loguru_logger.debug(
             f"ULTRA EARLY APP INIT: self._media_types_for_ui VALUE: {self._media_types_for_ui}"

@@ -1,4 +1,4 @@
-"""End-to-end Textual Pilot tests for WritingScreen background helper integration (ADR-383)."""
+"""End-to-end Textual Pilot tests for WritingScreen background helper integration (ADR-414)."""
 
 from __future__ import annotations
 

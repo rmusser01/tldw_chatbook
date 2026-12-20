@@ -1,4 +1,4 @@
-"""App-lived background execution runtime for Writing harness helper jobs (ADR-383).
+"""App-lived background execution runtime for Writing harness helper jobs (ADR-414).
 
 Owns bounded concurrency, isolated per-job provider completions, research
 source retrieval (Project corpus, Library RAG, Web search), explicit Story
@@ -13,10 +13,11 @@ import inspect
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Any
 
 from loguru import logger
+
+from tldw_chatbook.Utils.timestamps import utc_now_iso
 
 from .writing_assistant_controller import GatewayWritingAssistantBackend
 from .writing_helper_models import (
@@ -58,7 +59,7 @@ _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return utc_now_iso()
 
 
 def _sanitize_error_message(
