@@ -27,6 +27,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from Tests.Chat.console_controller_factory import bind_app
 from Tests.Chat.test_console_dispatch_recovery_relaunch import _relaunch
 from Tests.Chat.test_console_turn_resend import (
     REPLY,
@@ -923,9 +924,12 @@ def automatic_library(console, queries: list[str]) -> None:
         note_id = console.db.add_note(title="Colors", content="EVIDENCE-TEXT")
         return {"runtime_backend": "local", "results": [_row("EVIDENCE-TEXT", note_id)]}
 
-    console.controller.app = SimpleNamespace(
-        chachanotes_db=console.db,
-        library_rag_search_service=SimpleNamespace(search=search),
+    bind_app(
+        console.controller,
+        SimpleNamespace(
+            chachanotes_db=console.db,
+            library_rag_search_service=SimpleNamespace(search=search),
+        ),
     )
     console.store.stage_session_library_policy(
         console.session_id,
@@ -945,9 +949,12 @@ def with_library(restored, queries: list[str]) -> None:
         note_id = restored.db.add_note(title="Colors", content="EVIDENCE-TEXT")
         return {"runtime_backend": "local", "results": [_row("EVIDENCE-TEXT", note_id)]}
 
-    restored.controller.app = SimpleNamespace(
-        chachanotes_db=restored.db,
-        library_rag_search_service=SimpleNamespace(search=search),
+    bind_app(
+        restored.controller,
+        SimpleNamespace(
+            chachanotes_db=restored.db,
+            library_rag_search_service=SimpleNamespace(search=search),
+        ),
     )
 
 
