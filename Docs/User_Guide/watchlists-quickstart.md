@@ -98,8 +98,8 @@ collects new arrivals for the next 08:00 attempt.
 
 The receipt shows your saved choice and flags an unconfirmed reload.
 Open **More briefing actions** for the scheduler acknowledgement.
-Compare the saved receipts for [08:00 in Los Angeles](../UAT/2026-12-19-watchlists-follow-up/journeys/daily-manual-keys-saved.txt)
-and [every 24 hours](../UAT/2026-12-19-watchlists-follow-up/journeys/interval-manual-keys-saved.txt).
+Compare the saved receipts for [08:00 in Los Angeles](../UAT/2026-12-19-watchlists-follow-up/journeys/daily-manual-keys.md#saved-schedule)
+and [every 24 hours](../UAT/2026-12-19-watchlists-follow-up/journeys/interval-manual-keys.md#saved-schedule).
 A reload confirms the scheduler saw the change. **Last attempt** and
 **Last text written** tell you what actually ran and produced text.
 
