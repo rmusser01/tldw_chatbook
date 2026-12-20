@@ -192,6 +192,36 @@ async def test_fixed_start_reloads_and_turn_off_preserves_history_and_feeds(
         )
 
 
+@pytest.mark.parametrize("rescheduled", [False, True])
+async def test_stop_after_feed_refresh_still_checks_schedule_revision(rescheduled):
+    app = _build_test_app()
+    wid = _seed_watchlist(app)
+    db = app.subscriptions_db
+    (source,) = app.watchlist_bundle_service.list_sources(wid)
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE subscriptions SET last_checked = ?, last_successful_check = ? WHERE id = ?",
+            ("2025-01-01 00:00:00", "2025-01-01 00:00:00", source),
+        )
+    db.set_watchlist_briefing_settings(wid, briefing_cadence_seconds=86400)
+    _wire_schedule_command(app)
+    async with _open_artifacts(app, wid) as (screen, pilot, host):
+        dialog = await _edit(screen, pilot, host, stop=True)
+        db.record_check_result(source)
+        if rescheduled:
+            db.set_watchlist_briefing_settings(wid, briefing_cadence_seconds=3600)
+        await _confirm_schedule(dialog, pilot, host)
+        if rescheduled:
+            assert host.screen is dialog
+            assert db.get_briefing_schedule(wid)["briefing_cadence_seconds"] == 3600
+            assert "Review again" in str(
+                dialog.query_one("#briefing-schedule-status", Static).content
+            )
+        else:
+            assert host.screen is screen
+            assert not db.list_briefing_schedules()
+
+
 async def test_crossing_fixed_slot_and_revision_change_both_require_another_review(
     monkeypatch,
 ):

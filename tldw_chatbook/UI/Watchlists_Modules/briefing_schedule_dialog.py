@@ -537,6 +537,10 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
                     # change while waiting for SQLite cannot escape confirmation.
                     if store is not db:
                         return False
+                    if draft["cadence"] == "off":
+                        # The writer already checked the Watchlist and revision.
+                        # A feed poll cannot invalidate consent to stop writing.
+                        return reviewed == (draft, None, False)
                     current = _read_review(screen, store, wid)
                     _, due, overdue = _attempts(current, draft, instant)
                     return row == current and reviewed == (draft, due, overdue)
