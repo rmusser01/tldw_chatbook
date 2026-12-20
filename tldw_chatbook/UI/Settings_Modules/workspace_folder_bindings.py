@@ -26,8 +26,9 @@ FOCUS_ADD_FOLDER = "add_folder"
 FOCUS_ALLOW_WRITE = "allow_write"
 FOCUS_CREATE_WORKSPACE = "create_workspace"
 
-#: Show Files refusals (review of TASK-47862): copy, and the control that fixes
-#: it, keyed by why Workspace Files cannot open. ``None`` focus: no navigation.
+#: Folder refusals (review of TASK-47862): copy, and the control that fixes it,
+#: keyed by why Show Files or a folder lock's Settings button cannot help.
+#: ``None`` focus: no navigation.
 WORKSPACE_FILES_REFUSALS: dict[str | None, tuple[str, str | None]] = {
     "no_folders": (
         "No folders yet. Opening Settings ▸ Workspaces to add one.",
@@ -40,10 +41,11 @@ WORKSPACE_FILES_REFUSALS: dict[str | None, tuple[str, str | None]] = {
     ),
     "archived": (
         "This workspace is archived. Restore it in Settings ▸ Workspaces to "
-        "see its files.",
+        "use its folders.",
         None,
     ),
-    None: ("Couldn't read this workspace's folders. Try Show Files again.", None),
+    "missing": ("This workspace no longer exists, so it has no folders.", None),
+    None: ("Couldn't read this workspace's folders. Try again.", None),
 }
 
 
@@ -73,6 +75,37 @@ def refuse_workspace_files(
     if focus is not None:
         open_workspace_settings(screen, workspace_id, focus=focus)
     return True
+
+
+def open_folder_lock_settings(
+    screen: Any, app: Any, workspace_id: str | None, *, focus: str
+) -> None:
+    """Deep-link a folder lock to its fix, only where Settings can fix it.
+
+    A chat with no session yet belongs to the active workspace. An archived,
+    deleted or unreadable workspace has no folder controls in Settings, so it
+    gets the Show Files refusal copy instead and nothing opens.
+
+    Args:
+        screen: Screen that posts the navigation message.
+        app: The app, for ``workspace_registry_service`` and ``notify``.
+        workspace_id: The chat session's workspace, or ``None``.
+        focus: The ``FOCUS_*`` control that fixes the lock.
+    """
+    registry = getattr(app, "workspace_registry_service", None)
+    reason: str | None = ""
+    try:
+        if not workspace_id and registry is not None:
+            workspace_id = getattr(registry.get_active_workspace(), "workspace_id", None)
+        if workspace_id not in (None, DEFAULT_WORKSPACE_ID):
+            workspace = registry.get_workspace(workspace_id)
+            reason = "missing" if workspace is None else "archived" if workspace.archived else ""
+    except Exception:  # noqa: BLE001 - unreadable: say so, open nothing
+        reason = None
+    if reason != "":
+        app.notify(WORKSPACE_FILES_REFUSALS[reason][0], severity="warning")
+        return
+    open_workspace_settings(screen, workspace_id, focus=focus)
 
 
 class AskAgainAboutProjectInstructionsButton(Button):

@@ -2329,8 +2329,11 @@ Each phase and any revision still needs its own approval.
    tool locked because the folders are read-only (or none is bound) has a
    **Settings → Workspaces** button that opens this card on **Allow write**
    (or **Add folder**; from a Default-workspace chat, on **Create
-   workspace…**, since Default takes no folders), and a `write_file` refused
-   in a read-only folder names **Allow write** too.
+   workspace…**, since Default takes no folders). A chat with no session
+   yet uses the active workspace. If that workspace is archived, deleted or
+   can't be read, the button says so and opens nothing, since Settings has
+   no folder controls for it. A `write_file` refused in a read-only folder
+   names **Allow write** too.
 6. **Repair a configuration you broke.** Open **Diagnostics** and press
    **Validate Config** — the error names the problem, with secrets redacted. Fix
    it in the guided pages if you can. If not, open **Advanced Config**, press

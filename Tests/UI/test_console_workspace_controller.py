@@ -630,7 +630,9 @@ async def test_workspace_files_no_folder_blocks_but_stale_available_request_open
     assert len(opened) == 2
 
 
-_UNREADABLE_COPY = "Couldn't read this workspace's folders. Try Show Files again."
+_UNREADABLE_COPY = "Couldn't read this workspace's folders. Try again."
+# A deleted workspace can never come back, so no "try again" (re-review).
+_MISSING_COPY = "This workspace no longer exists, so it has no folders."
 
 
 @pytest.mark.asyncio
@@ -648,11 +650,11 @@ _UNREADABLE_COPY = "Couldn't read this workspace's folders. Try Show Files again
             "ws-a",
             SimpleNamespace(get_workspace=lambda _id: SimpleNamespace(archived=True)),
             "This workspace is archived. Restore it in Settings ▸ Workspaces to "
-            "see its files.",
+            "use its folders.",
             None,
         ),
         ("ws-a", SimpleNamespace(get_workspace=lambda _id: 1 / 0), _UNREADABLE_COPY, None),
-        ("ws-a", SimpleNamespace(get_workspace=lambda _id: None), _UNREADABLE_COPY, None),
+        ("ws-a", SimpleNamespace(get_workspace=lambda _id: None), _MISSING_COPY, None),
         ("ws-a", None, _UNREADABLE_COPY, None),
     ],
     ids=["default", "archived", "storage-error", "missing", "no-registry"],

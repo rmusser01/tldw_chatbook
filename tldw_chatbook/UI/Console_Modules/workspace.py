@@ -1418,7 +1418,7 @@ class ConsoleWorkspaceController:
     def _resolve_workspace_files_visit(
         self, workspace_id: str
     ) -> _WorkspaceFilesResolution | str | None:
-        """Read workspace/bindings off-loop; ``"default"``/``"archived"``/``None`` refuse."""
+        """Read workspace/bindings off-loop; a reason string or ``None`` refuses."""
         from ...Widgets.Console.console_workspace_files_modal import (
             WorkspaceFilesBinding,
         )
@@ -1433,7 +1433,7 @@ class ConsoleWorkspaceController:
         try:
             workspace = registry.get_workspace(workspace_id)
             if workspace is None or workspace.archived:
-                return "archived" if workspace is not None else None
+                return "archived" if workspace is not None else "missing"
             raw_bindings = tuple(registry.list_folder_bindings(workspace_id))
             active = registry.get_active_workspace()
         except Exception:

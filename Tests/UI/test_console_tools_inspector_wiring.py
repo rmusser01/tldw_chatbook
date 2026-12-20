@@ -1741,21 +1741,108 @@ async def test_detached_save_failure_after_return_and_gather_paints_retry_banner
         assert "disk temporarily unavailable" in (section.snapshot.save_error or "")
 
 
+_LIVE = SimpleNamespace(archived=False)
+_ARCHIVED_COPY = (
+    "This workspace is archived. Restore it in Settings ▸ Workspaces to use "
+    "its folders."
+)
+_MISSING_COPY = "This workspace no longer exists, so it has no folders."
+_UNREADABLE_COPY = "Couldn't read this workspace's folders. Try again."
+
+
+def _lock_registry(workspace, active_id=None):
+    def get_workspace(_workspace_id):
+        if isinstance(workspace, Exception):
+            raise workspace
+        return workspace
+
+    active = SimpleNamespace(workspace_id=active_id) if active_id else None
+    return SimpleNamespace(
+        get_workspace=get_workspace, get_active_workspace=lambda: active
+    )
+
+
 @pytest.mark.parametrize(
-    ("lock_reason", "focus", "workspace_id"),
+    ("lock_reason", "workspace_id", "registry", "context", "notice"),
     [
-        (ToolLockReason.READ_ONLY_BINDING, "allow_write", "ws-a"),
-        (ToolLockReason.NO_ADMITTED_ROOTS, "add_folder", "ws-a"),
-        (ToolLockReason.KILL_SWITCH, None, "ws-a"),
+        (
+            ToolLockReason.READ_ONLY_BINDING,
+            "ws-a",
+            _lock_registry(_LIVE),
+            {"category": "workspaces", "workspace_id": "ws-a", "focus": "allow_write"},
+            None,
+        ),
+        (
+            ToolLockReason.NO_ADMITTED_ROOTS,
+            "ws-a",
+            _lock_registry(_LIVE),
+            {"category": "workspaces", "workspace_id": "ws-a", "focus": "add_folder"},
+            None,
+        ),
+        (ToolLockReason.KILL_SWITCH, "ws-a", None, {"category": "tools"}, None),
         # The Default workspace takes no folders: land on Create workspace.
-        (ToolLockReason.NO_ADMITTED_ROOTS, "create_workspace", "workspace-default"),
-        (ToolLockReason.NO_ADMITTED_ROOTS, "create_workspace", None),
+        (
+            ToolLockReason.NO_ADMITTED_ROOTS,
+            "workspace-default",
+            _lock_registry(_LIVE),
+            {"category": "workspaces", "focus": "create_workspace"},
+            None,
+        ),
+        (
+            ToolLockReason.NO_ADMITTED_ROOTS,
+            None,
+            _lock_registry(_LIVE, active_id="workspace-default"),
+            {"category": "workspaces", "focus": "create_workspace"},
+            None,
+        ),
+        # No session yet: the chat belongs to the active workspace.
+        (
+            ToolLockReason.NO_ADMITTED_ROOTS,
+            None,
+            _lock_registry(_LIVE, active_id="ws-b"),
+            {"category": "workspaces", "workspace_id": "ws-b", "focus": "add_folder"},
+            None,
+        ),
+        # Settings cannot add a folder to these: say why and stay put.
+        (
+            ToolLockReason.NO_ADMITTED_ROOTS,
+            "ws-a",
+            _lock_registry(SimpleNamespace(archived=True)),
+            None,
+            _ARCHIVED_COPY,
+        ),
+        (
+            ToolLockReason.READ_ONLY_BINDING,
+            "ws-a",
+            _lock_registry(None),
+            None,
+            _MISSING_COPY,
+        ),
+        (
+            ToolLockReason.READ_ONLY_BINDING,
+            "ws-a",
+            _lock_registry(OSError("disk")),
+            None,
+            _UNREADABLE_COPY,
+        ),
+    ],
+    ids=[
+        "read-only",
+        "no-folder",
+        "kill-switch",
+        "default",
+        "no-session-default-active",
+        "no-session-named-active",
+        "archived",
+        "missing",
+        "unreadable",
     ],
 )
 def test_workspace_folder_lock_settings_button_opens_that_workspace(
-    monkeypatch, lock_reason, focus, workspace_id
+    monkeypatch, lock_reason, workspace_id, registry, context, notice
 ):
-    """TASK-47862: a folder lock's Settings button lands on the fixing control."""
+    """TASK-47862: a folder lock's Settings button lands on the fixing control,
+    and only where Settings can fix it."""
     from tldw_chatbook.Chat.console_tool_inventory import (
         NO_FOLDER_LOCK_DETAIL,
         READ_ONLY_LOCK_DETAIL,
@@ -1776,7 +1863,9 @@ def test_workspace_folder_lock_settings_button_opens_that_workspace(
         source_label="Local",
         lock_reason=lock_reason,
     )
-    session = SimpleNamespace(id="s1", workspace_id=workspace_id)
+    session = (
+        SimpleNamespace(id="s1", workspace_id=workspace_id) if workspace_id else None
+    )
     monkeypatch.setattr(
         wiring, "ensure_tools_controller", lambda _s: SimpleNamespace(snapshot=None)
     )
@@ -1789,8 +1878,13 @@ def test_workspace_folder_lock_settings_button_opens_that_workspace(
     monkeypatch.setattr(wiring, "warm_tokenizer_fn", lambda _s: None)
     pushed: list[tuple[object, object]] = []
     posted: list[object] = []
+    notices: list[str] = []
     screen = SimpleNamespace(
         app=SimpleNamespace(push_screen=lambda modal, callback: pushed.append((modal, callback))),
+        app_instance=SimpleNamespace(
+            workspace_registry_service=registry,
+            notify=lambda text, **_kw: notices.append(text),
+        ),
         post_message=posted.append,
     )
 
@@ -1798,14 +1892,7 @@ def test_workspace_folder_lock_settings_button_opens_that_workspace(
     _modal, callback = pushed[0]
     callback(ToolDetailsModalResult(action="open_settings", canonical_id="local:fs_write"))
 
-    assert len(posted) == 1 and posted[0].screen_name == TAB_SETTINGS
-    if focus is None:
-        assert posted[0].screen_context == {"category": "tools"}
-    elif focus == "create_workspace":
-        assert posted[0].screen_context == {"category": "workspaces", "focus": focus}
-    else:
-        assert posted[0].screen_context == {
-            "category": "workspaces",
-            "workspace_id": "ws-a",
-            "focus": focus,
-        }
+    assert notices == ([notice] if notice else [])
+    assert [(m.screen_name, m.screen_context) for m in posted] == (
+        [(TAB_SETTINGS, context)] if context else []
+    )
