@@ -29,9 +29,22 @@ def _service() -> ReviewSetService:
 _ALL_LIVE = lambda _backing_id: True  # noqa: E731
 
 
-def test_schema_upgrades_to_v4():
+def test_schema_upgrades_to_the_current_version_with_review_sets():
+    """A fresh collections DB reaches the current schema, review-set tables
+    included (they arrived in v4).
+
+    Was ``== 4``, red on dev since cd65558bc9 moved the schema to v5 (now v8):
+    a fresh DB never stops at v4. The version is the DB's own constant, and
+    the tables v4 added are checked by name.
+    """
     db = LibraryCollectionsDB(":memory:")
-    assert db.get_schema_version() == 4
+    assert db.get_schema_version() == LibraryCollectionsDB._CURRENT_SCHEMA_VERSION >= 4
+    with db.read_transaction() as conn:
+        tables = {
+            row[0]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+    assert {"review_sets", "review_set_items"} <= tables
 
 
 def test_create_pins_ordered_items_and_activates():
