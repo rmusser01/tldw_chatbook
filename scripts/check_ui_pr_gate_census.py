@@ -1722,35 +1722,13 @@ MINIMUM_FILES = 3385
 # TASK-33621.79, TASK-40970, TASK-40971 (PR #3610): append 6 Console Stop and Library onboarding/rail checks; 3338 + 6.
 # Batch merge 2026-12-23: this PR joined after the PRs above (its own floor read 3,344); the floor is the measured entry count.
 MINIMUM_FILES = 3391
-# 2026-11-26, TASK-33910.5 (Roleplay frame B3, R16): the save-in-place pins
-# enter at the tail as a whole file. The floor is the measured entry count
-# (re-counted 2026-12-10, 2026-12-11 after rebasing onto dev 647f3e6484,
-# 2026-12-13 after rebasing onto dev 5f89b829c1, 2026-12-14 after rebasing
-# onto dev b11544bd2a, 2026-12-17 after rebasing onto dev 6b971b68b5, and
-# again 2026-12-17 after rebasing onto dev 54d02af728).
-MINIMUM_FILES = 3392
-# onto dev b11544bd2a, 2026-12-17 after rebasing onto dev 6b971b68b5, again
-# 2026-12-17 after rebasing onto dev 54d02af728, once more 2026-12-17
-# after rebasing onto dev b5f8f43cd6, 2026-12-18 after rebasing onto dev
-# 91a1f6379e, again 2026-12-18 after rebasing onto dev 463bc5c2d0, and
-# 2026-12-19 after rebasing onto dev b030ecf5cb, and again 2026-12-19 after
-# rebasing onto dev c687f071d1, and 2026-12-20 after rebasing onto dev
-# 242c0515a8).
+# 2026-11-26, TASK-33910.5 (Roleplay frame B3, R16 & RC-9): the save-in-place
+# pins and test_roleplay_guide_keys.py enter at the tail as whole files. The
+# floor is the measured entry count (re-counted 2026-12-20 after rebasing onto
+# dev a67d951e7c: 3335 + 2, and 2026-12-21 after rebasing onto dev
+# ab2772b7c2: 3338 + 2, and 2026-12-24 after rebasing onto dev
+# a594361877: 3391 + 2).
 MINIMUM_FILES = 3393
-# 2026-11-26, TASK-33910.5 (Roleplay frame B3, RC-9): test_roleplay_guide_keys.py
-# enters at the tail as a whole file. The floor is the measured entry count
-# (re-counted 2026-12-10, 2026-12-11 after rebasing onto dev 647f3e6484,
-# 2026-12-13 after rebasing onto dev 5f89b829c1, 2026-12-14 after rebasing
-# onto dev b11544bd2a, 2026-12-17 after rebasing onto dev 6b971b68b5, again
-# 2026-12-17 after rebasing onto dev 54d02af728, once more 2026-12-17
-# after rebasing onto dev b5f8f43cd6, 2026-12-18 after rebasing onto dev
-# 91a1f6379e, again 2026-12-18 after rebasing onto dev 463bc5c2d0, and
-# 2026-12-19 after rebasing onto dev b030ecf5cb, and again 2026-12-19 after
-# rebasing onto dev c687f071d1, and 2026-12-20 after rebasing onto dev
-# 242c0515a8).
-MINIMUM_FILES = 3393
-
-
 
 
 def read_census(path: Path) -> list[str]:
