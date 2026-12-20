@@ -305,7 +305,7 @@ async def test_direct_llama_stream_tool_call_arguments_keep_the_watchdog_fed(
     """TASK-47845: the direct llama.cpp path accumulates tool calls too.
 
     Its argument fragments, one every 0.05 s for about a second, must reach a
-    0.1 s stall watchdog as progress; the merged call still ends the stream.
+    0.3 s stall watchdog as progress; the merged call still ends the stream.
     """
     import asyncio
 
@@ -374,7 +374,7 @@ async def test_direct_llama_stream_tool_call_arguments_keep_the_watchdog_fed(
             reasoning_prefill=SEED,
         )
         # The first window also covers request setup; the gaps are the point.
-        watched = watch_content_stalls(stream, 0.1, first_item_timeout_seconds=5.0)
+        watched = watch_content_stalls(stream, 0.3, first_item_timeout_seconds=5.0)
         items = [item async for item in watched]
 
     assert isinstance(items[-1], ProviderToolCalls)

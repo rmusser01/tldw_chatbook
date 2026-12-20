@@ -4,7 +4,7 @@
 
 **Incident.** A Console agent run on llama.cpp failed with "no reply for 90 s" while a logging proxy showed the server streaming an `fs_write` call's arguments continuously for 642 s (5 MB). `stream_stall_watchdog.py` (TASK-26003) said "Only real items (content, thinking, tool-call deltas) reach the consumer, so only they reset the clock". In fact both gateway paths fed the deltas to `_ToolCallAccumulator` and yielded nothing until the merged `ProviderToolCalls` at the end of the stream. No test streamed a tool call past the stall window, so the claim was never exercised.
 
-**What to do.** A timeout at a consumption boundary sees only what crosses that boundary. When its docstring lists the item kinds that keep it alive, test each kind through the real producer (both gateway paths here), with gaps shorter than the window and a total length longer than it, plus a negative control that goes silent.
+**What to do.** A timeout at a consumption boundary sees only what crosses that boundary. When its docstring lists the item kinds that keep it alive, test each kind through the real producer (both gateway paths here), with gaps shorter than the window and a total length longer than it, plus a negative control that goes silent. Size the first-item window separately: request setup took over 0.6 s at load 80+, so a first draft that held the whole stream to 0.1 s failed in isolation. Keep that window shorter than the time a broken producer takes to yield anything, or the red on base disappears.
 
 ## Focus can survive while the text under it disappears (TASK-47950.16, 2026-12-19)
 
