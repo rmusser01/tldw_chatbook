@@ -2677,7 +2677,6 @@ PersonasInspectorPane #personas-export-include-tts:disabled {
 
 PersonasInspectorPane #personas-export-include-tts:disabled .toggle--button {
     background: $surface;
-    color: $text;
 }
 
 /* ===== WIDGET: PersonasLibraryPane (Widgets/Persona_Widgets/personas_library_pane.py) ===== */

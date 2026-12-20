@@ -672,6 +672,11 @@ async def test_disabled_tts_checkbox_stays_legible():
         # ...and the glyph box paints a real surface, not a dark gap.
         glyph_styles = checkbox.get_component_styles("toggle--button")
         assert glyph_styles.background == Color.parse(variables["surface"])
+        # TASK-47898 review r1: the box is unchecked whenever it is disabled,
+        # so its X is painted in the box's own fill (an empty box), not $text.
+        assert checkbox.value is False
+        glyph = checkbox.get_visual_style("toggle--button")
+        assert glyph.foreground == glyph.background
 
 
 async def test_tts_checkbox_hidden_until_a_profile_is_assigned():

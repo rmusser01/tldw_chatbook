@@ -1429,6 +1429,10 @@ Checkbox.-on > .toggle--button {
     color: $text-success;
 }
 
+#personas-export-include-tts:disabled > .toggle--button {
+    color: $surface;
+}
+
 Switch:focus {
     border: solid $ds-focus-accent;
     background: $ds-focus-bg;
