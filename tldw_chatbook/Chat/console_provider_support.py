@@ -875,5 +875,7 @@ def _warm_when_ready(runtime: Any, session_id: str) -> None:
         target = gateway._context_window_target(settings) if settings else None
         if target is not None and target.family in SERVER_REPORTED_WINDOW_FAMILIES:
             gateway._schedule_context_window_refresh(target)
-    except Exception:  # noqa: BLE001 -- an optional warm must never raise
-        logger.debug("Context-window warm skipped", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 -- an optional warm must never raise
+        logger.debug(
+            "Context-window warm skipped (error_type={})", type(exc).__name__
+        )
