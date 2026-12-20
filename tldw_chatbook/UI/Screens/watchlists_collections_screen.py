@@ -156,7 +156,6 @@ from ..Watchlists_Modules.artifacts_pane import (
     briefing_provider_display,
     cadence_scope_phrase,
 )
-from ..Watchlists_Modules.briefing_preset_modal import BriefingPresetModal
 from ..Watchlists_Modules.content_pane import (
     ContentPane,
     OpenInBrowserRequested,
@@ -10217,17 +10216,13 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         pane.presets = self._loaded_briefing_presets
 
     async def _open_briefing_preset_manager(self) -> None:
-        """Open `BriefingPresetModal`, then reload presets iff it changed.
-
-        A `False`/cancelled dismiss leaves `_loaded_briefing_presets`
-        untouched, matching every other reload-on-change flow already on
-        this screen (`_create_watchlist_flow`, `_rename_watchlist_flow`,
-        `_delete_watchlist_flow`).
-        """
+        """Load the preset editor on demand and refresh only after a change."""
         db = self._briefings_db()
         if db is None:
             self._notify_watchlists(WC_SERVICE_UNAVAILABLE_COPY, severity="error")
             return
+        from ..Watchlists_Modules.briefing_preset_modal import BriefingPresetModal
+
         character_options = await self._load_character_options()
         voice_options = await self._load_voice_options()
         changed = await self.app.push_screen_wait(
