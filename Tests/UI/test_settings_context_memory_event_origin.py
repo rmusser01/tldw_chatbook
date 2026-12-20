@@ -3,6 +3,8 @@
 import asyncio
 import tomllib
 
+import pytest
+from textual.css.query import QueryError
 from textual.widgets import Input, Select
 
 from Tests.private_profile import private_profile_test
@@ -71,28 +73,56 @@ def _controls(screen):
     }
 
 
-async def _drain_mount_changes(screen) -> None:
-    """Wait until every message queued in the pane so far has reached the screen.
+async def _drain_mount_changes(screen, timeout: float = 30.0) -> None:
+    """Wait until the pane has mounted and its mount-time messages reached the screen.
 
     A Console behavior control posts ``Changed`` for its initial value when it
     mounts, and the screen stages it into any draft that exists by then. Under
     load those messages were still queued when a test staged its draft, which
-    then held clean keys (19 of the 26 in one light run). Each pump handles its
-    queue in order and bubbles a message up before it takes the next, so a
-    callback queued on every node, deepest level first, runs only after
-    everything posted below it has moved up.
+    then held clean keys (19 of the 26 in one light run).
+
+    First wait until the nine context controls exist and every node is mounted:
+    Textual posts that ``Changed`` from ``_post_mount``, before it sets
+    ``is_mounted`` (review r3 m1: a starved ``pilot.pause()`` can return before
+    the pane mounts). Then drain: each pump handles its queue in order and
+    bubbles a message up before it takes the next, so a callback queued on
+    every node, deepest level first, runs only after everything posted below
+    it has moved up.
     """
-    loop = asyncio.get_running_loop()
-    levels: dict[int, list] = {}
-    for node in (screen, *screen.walk_children(with_self=False)):
-        levels.setdefault(len(node.ancestors), []).append(node)
-    for depth in sorted(levels, reverse=True):
-        reached = []
-        for node in levels[depth]:
-            future = loop.create_future()
-            if node.call_later(future.set_result, None):
-                reached.append(future)
-        await asyncio.gather(*reached)
+    stage = "mount"
+
+    async def settle() -> None:
+        nonlocal stage
+        while True:
+            try:
+                _controls(screen)
+            except QueryError:
+                pass
+            else:
+                if all(node.is_mounted for node in screen.walk_children()):
+                    break
+            await asyncio.sleep(0.01)
+        stage = "drain"
+        loop = asyncio.get_running_loop()
+        levels: dict[int, list] = {}
+        for node in (screen, *screen.walk_children(with_self=False)):
+            levels.setdefault(len(node.ancestors), []).append(node)
+        for depth in sorted(levels, reverse=True):
+            reached = []
+            for node in levels[depth]:
+                future = loop.create_future()
+                if node.call_later(future.set_result, None):
+                    reached.append(future)
+            await asyncio.gather(*reached)
+
+    try:
+        await asyncio.wait_for(settle(), timeout)
+    except TimeoutError:
+        unmounted = [node for node in screen.walk_children() if not node.is_mounted]
+        pytest.fail(
+            f"The Console behavior pane did not settle within {timeout}s "
+            f"(stage: {stage}; unmounted nodes: {unmounted[:5]!r})"
+        )
 
 
 @private_profile_test
