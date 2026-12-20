@@ -289,9 +289,14 @@ Checkbox.-on > .toggle--button {
 }
 
 /* The one box whose fill is not $panel: Personas' TTS export box is $surface
- * while disabled (F-041, widget defaults) and always off then. */
+ * while disabled (F-041, widget defaults). Unsaved edits disable it but keep
+ * its tick, so the on colour is restated for it. */
 #personas-export-include-tts:disabled > .toggle--button {
     color: $surface;
+}
+
+#personas-export-include-tts.-on:disabled > .toggle--button {
+    color: $text-success;
 }
 
 Switch:focus {
