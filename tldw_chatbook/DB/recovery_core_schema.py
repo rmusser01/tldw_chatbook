@@ -1642,7 +1642,7 @@ CHACHANOTES_TOOL_OVERRIDES_V91_TO_V92_SQL = (
 )
 
 
-# ADR-367: exact installed v91 declarations. All existing catalog lineages
+# ADR-414: exact installed v91 declarations. All existing catalog lineages
 # gain the two nullable associations and empty owner tables.
 CHACHANOTES_V91_OWNER_TABLES = (
     """CREATE TABLE note_sync_replica_heads (
@@ -1694,7 +1694,7 @@ CHACHANOTES_NOTES_REPLICA_V90_TO_V91_SQL = (
 )
 
 
-# ADR-367: copied publication requests retain the source database generation.
+# ADR-414: copied publication requests retain the source database generation.
 # Staged migration installs empty owner tables for each supported v91 lineage.
 CHACHANOTES_V92_PUBLICATION_TABLES = (
     """CREATE TABLE note_sync_publish_bindings (
@@ -1892,7 +1892,7 @@ CHACHANOTES_PURGE_V94_TO_V95_SQL = (
     "UPDATE db_schema_version SET version=95 WHERE schema_name='rag_char_chat_schema' AND version=94",
 )
 
-# Immutable native v96 declarations used by detached recovery (ADR-367).
+# Immutable native v96 declarations used by detached recovery (ADR-414).
 CHACHANOTES_V96_CHAT_OBJECTS = (
     """CREATE TABLE chat_sync_binding (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),

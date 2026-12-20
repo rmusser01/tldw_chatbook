@@ -4513,7 +4513,7 @@ class ConsoleRuntime:
             durable_service=durable_canvas_service, profile_snapshot=snapshot
         )
         # Enrolled Chat changes and open Undo receipts commit in ChaChaNotes.
-        # A second, store-level outbox would bypass that ownership (ADR-367).
+        # A second, store-level outbox would bypass that ownership (ADR-414).
         self.set_chat_store(ConsoleChatStore(
             persistence=persistence,
             assistant_defaults_provider=self._resolve_new_console_assistant,
