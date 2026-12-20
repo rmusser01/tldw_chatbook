@@ -1300,6 +1300,10 @@ def test_a_root_fork_destination_refuses_a_parent():
         ("hook_assistant", "committed", "user"),
         ("hook_assistant", "committed", "assistant"),
         ("hook_parent", "committed", "assistant"),
+        ("sync_undo", "pending", "user"),
+        ("note", "pending", "assistant"),
+        ("research_details", "committed", "assistant"),
+        ("research_file", "pending", "user"),
         ("fleet", "pending", "user"),
         ("fleet", "pending", "assistant"),
         ("fleet", "committed", "user"),
@@ -1329,7 +1333,46 @@ def test_voice_promotion_refuses_foreign_locator_ownership_without_mutation(
     connection = db_instance.get_connection()
     assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     with db_instance.transaction() as cursor:
-        if locator == "fleet":
+        if locator == "sync_undo":
+            table = "chat_sync_undo_items"
+            cursor.execute(
+                "INSERT INTO chat_sync_undo_receipts (receipt_id, conversation_id, anchor_id) "
+                "VALUES ('undo', ?, ?)",
+                (conversation_id, root_id),
+            )
+            cursor.execute(
+                "INSERT INTO chat_sync_undo_items (receipt_id, message_id, tombstone_version) "
+                "VALUES ('undo', ?, 1)",
+                (message_id,),
+            )
+        elif locator == "note":
+            table = "notes"
+            cursor.execute(
+                "INSERT INTO notes (id, title, content, conversation_id, message_id) "
+                "VALUES ('note', 'title', 'body', ?, ?)",
+                (conversation_id, message_id),
+            )
+        elif locator == "research_details":
+            table = "research_chat_message_details"
+            cursor.execute(
+                "INSERT INTO research_chat_message_details (message_id, tools_json) "
+                "VALUES (?, '[]')",
+                (message_id,),
+            )
+        elif locator == "research_file":
+            table = "research_chat_pending_files"
+            cursor.execute(
+                "INSERT INTO research_chat_state "
+                "(uid, conversation_id, workspace_uid, native_workspace) "
+                "VALUES ('research', ?, 'workspace', 'native')",
+                (conversation_id,),
+            )
+            cursor.execute(
+                "INSERT INTO research_chat_pending_files (uid, message_id, position, data) "
+                "VALUES ('research', ?, 0, ?)",
+                (message_id, b"pending"),
+            )
+        elif locator == "fleet":
             table = "fleet_progress_messages"
             cursor.execute(
                 "INSERT INTO fleet_progress_messages "

@@ -138,6 +138,7 @@ BOUNDARY_CALL_ROUTE_CLASSIFICATION: dict[str, str] = {
         {
             "tldw_chatbook/Character_Chat/Character_Chat_Lib.py::add_message_to_conversation::call:db:add_message",
             "tldw_chatbook/Sync_Interop/chat_replica.py::ChatReplicaOwner._project::call:db:add_message",
+            "tldw_chatbook/Sync_Interop/chat_replica.py::ChatReplicaOwner._project::call:db:add_message_with_semantic_sidecars",
             "tldw_chatbook/Character_Chat/Character_Chat_Lib.py::create_conversation::call:db:add_message",
             "tldw_chatbook/Character_Chat/Character_Chat_Lib.py::edit_message_content::call:db:update_message",
             "tldw_chatbook/Character_Chat/Character_Chat_Lib.py::load_chat_history_from_file_and_save_to_db::call:db:add_message",
@@ -3826,7 +3827,7 @@ def test_inventory_document_exists_and_names_the_contract() -> None:
     assert "ADR-337" in inventory
     assert "Hard deletion" in inventory
     assert "Generated and dynamic SQL" in inventory
-    assert "45 live SQL sink identities and 66 boundary call" in inventory
+    assert "45 live SQL sink identities and 69 boundary call" in inventory
     all_classifications = (
         *DIRECT_SQL_ROUTE_CLASSIFICATION.values(),
         *BOUNDARY_CALL_ROUTE_CLASSIFICATION.values(),
@@ -3835,11 +3836,11 @@ def test_inventory_document_exists_and_names_the_contract() -> None:
         classification: all_classifications.count(classification)
         for classification in CLASSIFICATIONS
     } == {
-        "model-visible": 68,
+        "model-visible": 69,
         "visibility/ownership-only": 15,
         "presentation-only": 30,
     }
-    assert "68 model-visible, 15 visibility/ownership-only, and 30" in inventory
+    assert "69 model-visible, 15 visibility/ownership-only, and 30" in inventory
     for phrase in (
         "generation settlement",
         "Edit and regeneration replacement",
