@@ -176,7 +176,10 @@ def companion_installation(tmp_path: Path) -> CompanionClient:
     python = (
         Path(python_var).expanduser().absolute()
     )  # Preserve the venv's executable symlink.
-    assert (root / "tldw_Server_API/app/api/v1/endpoints/sync.py").is_file()
+    router = root / "tldw_Server_API/app/api/v1/endpoints/sync"
+    assert router.with_suffix(".py").is_file() or (router / "__init__.py").is_file(), (
+        f"Missing Sync router in {router.parent}"
+    )
     assert python.is_file()
     (tmp_path / "empty.env").touch()
     (tmp_path / "config.txt").touch()
@@ -416,3 +419,21 @@ def _verify_new_replica(storage, note, envelopes, expected, dataset_id):
         assert row["version"] == 5
     finally:
         db.close_connection()
+
+
+@pytest.mark.parametrize("router", ["sync.py", "sync/__init__.py", None])
+def test_companion_router_layouts(tmp_path, monkeypatch, router):
+    """Both supported Sync API layouts work, but an empty package is invalid."""
+    import sys
+
+    root = tmp_path / "server"
+    endpoints = root / "tldw_Server_API/app/api/v1/endpoints"
+    (endpoints / "sync").mkdir(parents=True)
+    monkeypatch.setenv("TLDW_SYNC_SERVER_ROOT", str(root))
+    monkeypatch.setenv("TLDW_SYNC_SERVER_PYTHON", sys.executable)
+    if router is None:
+        with pytest.raises(AssertionError, match="Sync router"):
+            companion_installation(tmp_path)
+        return
+    (endpoints / router).touch()
+    assert companion_installation(tmp_path).root == root.resolve()

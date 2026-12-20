@@ -16,7 +16,7 @@ The release target is a user opening the same authored records and kept files in
 
 ## Verifying all seven automatic selections together
 
-Run the [combined timer test](../../Tests/Sync_Interop/test_automatic_libraries_live.py) from Chatbook with both projects’ dependencies installed. Use absolute paths to a compatible server checkout and its virtual environment.
+Run the [combined timer test](../../Tests/Sync_Interop/test_automatic_libraries_live.py) from Chatbook with both projects’ dependencies installed. Use absolute paths to a Git checkout of the companion and its virtual environment. Both current dev branches require Python 3.12 or newer. Point to the interpreter inside the virtual environment even when it is a symlink.
 
 ```sh
 TLDW_SYNC_SERVER_ROOT=/path/to/tldw_server \
@@ -24,9 +24,13 @@ TLDW_SYNC_SERVER_PYTHON=/path/to/tldw_server/.venv/bin/python \
 python -m pytest -q Tests/Sync_Interop/test_automatic_libraries_live.py
 ```
 
+For parallel local runs, start each pytest process with a private temporary directory, for example `TMPDIR="$(mktemp -d)" python -m pytest …`. A pending bootstrap marker in a shared temporary ancestor can block unrelated profiles. See [the storage guard incident](../../backlog/docs/lessons-testing-evidence.md#a-stale-bootstrap-creation-intent-in-the-shared-temp-dir-fails-every-later-test-run-task-45545-2026-12-12).
+
 Without both variables the paired test cannot run. It starts a disposable authenticated server on loopback, uses temporary databases and isolates replica credentials from the OS keychain. A Textual harness mounts the production startup callback and 60-second interval with Settings closed. One device approves Notes, personal Chat with attachments, Media, Reading List with content, personal collections, prompts and Research.
 
 The test reads both products through their native interfaces. It follows one Quick Note through Notes, Reading List and a mixed collection, checks the Media linked from a bookmark and Research source, and compares Chat attachments, Studio image bytes and both recipe formats. It blocks the client’s HTTP transport for an offline pass, closes and reopens the same stores, and checks independent edits while a conflicting recipe stays available for review. A later server edit must arrive on the next available interval without a manual run. A full pass can take several minutes. While a pass is running, Chatbook skips overlapping ticks.
+
+The loopback home snapshots the server application and its packaged SQLite users schema. The Notes companion accepts both the single-file Sync router and the router package. For a focused check of native writes, run `python -m pytest -q Tests/Sync_Interop/test_notes_companion_conformance.py Tests/Sync_Interop/test_automatic_files_live.py` with the same environment variables. The file test checks that ingest retained the original before comparing the bytes in the two libraries. An assigned Media ID alone only proves that the server saved the record.
 
 This samples one owner and one installation. The separate family tests above cover additional cases such as multi-device deletion, shared workspaces and artifact history.
 

@@ -6305,3 +6305,7 @@ A five-pass sync run passed in 330 seconds, but the redirected pytest log contai
 ## Check the sync file limit independently of native import (TASK-1602.26)
 
 The server imported a 4,370,000-byte document and Chatbook imported an 8 MiB WAV. The first paired stress run returned HTTP 413 on both Media capture and upload creation before the transport saw a single chunk. The tested server fell back to a 1 MiB attachment limit. The [large Media fixture](../../Tests/Sync_Interop/test_reading_live_interop.py) now configures a 16 MiB per-file limit for this scenario and keeps 64 KiB chunks. Check both limits before diagnosing a missing resume offset.
+
+## Check original retention before diagnosing file sync (TASK-1602.31)
+
+The disposable server returned a Media ID for a 22-byte upload, but Chatbook could not find the document. The runtime snapshot had omitted `sqlite_users.sql`. On the first migration-only startup, the server ran the retained-byte upgrade before the users table existed. Quota accounting then failed and ingest removed the file. Check `original_file_stored` and the ingest warnings at the source, then compare downloaded bytes. Keep the packaged schema in the paired fixture and cover the migration-only path in the server pool tests.
