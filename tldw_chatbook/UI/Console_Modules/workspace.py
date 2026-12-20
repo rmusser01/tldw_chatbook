@@ -1297,7 +1297,7 @@ class ConsoleWorkspaceController:
         Returns:
             None after refusal, focus recovery, or modal admission.
         """
-        requested_id = str(workspace_id or DEFAULT_WORKSPACE_ID).strip()
+        requested_id = _normalized_console_workspace_id(workspace_id)
         size = self._screen.size
         if size.width < 80 or size.height < 24:
             self.app_instance.notify(WORKSPACE_FILES_MINIMUM_COPY, severity="warning")

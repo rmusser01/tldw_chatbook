@@ -77,9 +77,18 @@ def refuse_workspace_files(
     return True
 
 
-def open_folder_lock_settings(
-    screen: Any, app: Any, workspace_id: str | None, *, focus: str
-) -> None:
+def is_default_workspace(workspace_id: str | None) -> bool:
+    """Whether ``workspace_id`` is Default in either spelling (unset, the
+    Console session's ``"global"``, or the registry's Default row)."""
+    from ...Chat.console_chat_models import CONSOLE_GLOBAL_WORKSPACE_ID
+    from ...Workspaces.display_state import normalized_console_workspace_id
+
+    return normalized_console_workspace_id(
+        workspace_id, global_workspace_id=CONSOLE_GLOBAL_WORKSPACE_ID
+    ) == DEFAULT_WORKSPACE_ID
+
+
+def open_folder_lock_settings(screen: Any, app: Any, session: Any, *, focus: str) -> None:
     """Deep-link a folder lock to its fix, only where Settings can fix it.
 
     A chat with no session yet belongs to the active workspace. An archived,
@@ -88,22 +97,28 @@ def open_folder_lock_settings(
 
     Args:
         screen: Screen that posts the navigation message.
-        app: The app, for ``workspace_registry_service`` and ``notify``.
-        workspace_id: The chat session's workspace, or ``None``.
+        app: The app, for ``workspace_registry_service`` and ``notify``; may
+            be ``None``.
+        session: The chat session, or ``None`` before the chat has one.
         focus: The ``FOCUS_*`` control that fixes the lock.
     """
     registry = getattr(app, "workspace_registry_service", None)
     reason: str | None = ""
     try:
-        if not workspace_id and registry is not None:
+        if session is None and registry is not None:
             workspace_id = getattr(registry.get_active_workspace(), "workspace_id", None)
-        if workspace_id not in (None, DEFAULT_WORKSPACE_ID):
+        else:
+            workspace_id = getattr(session, "workspace_id", None)
+        if is_default_workspace(workspace_id):
+            workspace_id = None
+        else:
             workspace = registry.get_workspace(workspace_id)
             reason = "missing" if workspace is None else "archived" if workspace.archived else ""
     except Exception:  # noqa: BLE001 - unreadable: say so, open nothing
         reason = None
     if reason != "":
-        app.notify(WORKSPACE_FILES_REFUSALS[reason][0], severity="warning")
+        if callable(notify := getattr(app, "notify", None)):
+            notify(WORKSPACE_FILES_REFUSALS[reason][0], severity="warning")
         return
     open_workspace_settings(screen, workspace_id, focus=focus)
 
@@ -154,7 +169,7 @@ def open_workspace_settings(
     from ...Constants import TAB_SETTINGS
     from ..Navigation.main_navigation import NavigateToScreen
 
-    if workspace_id in (None, DEFAULT_WORKSPACE_ID) and focus in (
+    if is_default_workspace(workspace_id) and focus in (
         FOCUS_ADD_FOLDER,
         FOCUS_CREATE_WORKSPACE,
     ):

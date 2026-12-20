@@ -1795,6 +1795,16 @@ def _lock_registry(workspace, active_id=None):
             {"category": "workspaces", "focus": "create_workspace"},
             None,
         ),
+        # A Console session's own Default spelling is "global" (the store's
+        # default), not "workspace-default": still Create workspace, never
+        # "no longer exists", even with a named workspace active.
+        (
+            ToolLockReason.NO_ADMITTED_ROOTS,
+            "global",
+            _lock_registry(None, active_id="ws-b"),
+            {"category": "workspaces", "focus": "create_workspace"},
+            None,
+        ),
         # No session yet: the chat belongs to the active workspace.
         (
             ToolLockReason.NO_ADMITTED_ROOTS,
@@ -1832,6 +1842,7 @@ def _lock_registry(workspace, active_id=None):
         "kill-switch",
         "default",
         "no-session-default-active",
+        "global-session",
         "no-session-named-active",
         "archived",
         "missing",
@@ -1863,9 +1874,9 @@ def test_workspace_folder_lock_settings_button_opens_that_workspace(
         source_label="Local",
         lock_reason=lock_reason,
     )
-    session = (
-        SimpleNamespace(id="s1", workspace_id=workspace_id) if workspace_id else None
-    )
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatSession
+
+    session = ConsoleChatSession(workspace_id=workspace_id) if workspace_id else None
     monkeypatch.setattr(
         wiring, "ensure_tools_controller", lambda _s: SimpleNamespace(snapshot=None)
     )
@@ -1896,3 +1907,52 @@ def test_workspace_folder_lock_settings_button_opens_that_workspace(
     assert [(m.screen_name, m.screen_context) for m in posted] == (
         [(TAB_SETTINGS, context)] if context else []
     )
+
+
+@pytest.mark.parametrize(
+    ("workspace_id", "context"),
+    [
+        ("ws-a", None),
+        (None, {"category": "workspaces", "focus": "create_workspace"}),
+    ],
+)
+def test_folder_lock_settings_button_without_an_app_instance_does_not_raise(
+    monkeypatch, workspace_id, context
+):
+    """The dismiss callback must not raise when the screen has no app_instance."""
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatSession
+    from tldw_chatbook.UI.Console_Modules import tools_inspector_wiring as wiring
+    from tldw_chatbook.Widgets.Console.console_tool_details_modal import (
+        ToolDetailsModalResult,
+    )
+
+    item = ConsoleToolItem(
+        canonical_id="local:fs_write",
+        display_name="fs_write",
+        group_id="local",
+        source_label="Local",
+        lock_reason=ToolLockReason.NO_ADMITTED_ROOTS,
+    )
+    session = ConsoleChatSession(workspace_id=workspace_id) if workspace_id else None
+    monkeypatch.setattr(
+        wiring, "ensure_tools_controller", lambda _s: SimpleNamespace(snapshot=None)
+    )
+    monkeypatch.setattr(wiring, "_find_tool_item", lambda _snap, _cid: item)
+    monkeypatch.setattr(wiring, "_is_active_console_screen", lambda _s: True)
+    monkeypatch.setattr(
+        wiring, "_active_session_and_store", lambda _s, **_k: (None, session)
+    )
+    monkeypatch.setattr(wiring, "active_subagents_warning", lambda _s: None)
+    monkeypatch.setattr(wiring, "warm_tokenizer_fn", lambda _s: None)
+    pushed: list[tuple[object, object]] = []
+    posted: list[object] = []
+    screen = SimpleNamespace(
+        app=SimpleNamespace(push_screen=lambda modal, callback: pushed.append((modal, callback))),
+        post_message=posted.append,
+    )
+
+    wiring.handle_tool_details_requested(screen, "local:fs_write")
+    _modal, callback = pushed[0]
+    callback(ToolDetailsModalResult(action="open_settings", canonical_id="local:fs_write"))
+
+    assert [m.screen_context for m in posted] == ([context] if context else [])

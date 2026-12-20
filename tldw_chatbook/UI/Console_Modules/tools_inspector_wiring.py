@@ -1695,7 +1695,7 @@ def handle_tool_details_requested(screen: Any, canonical_id: str) -> None:
             if (focus := WORKSPACE_FOLDER_LOCK_FOCUS.get(item.lock_reason)) is not None:
                 from ..Settings_Modules.workspace_folder_bindings import open_folder_lock_settings
 
-                open_folder_lock_settings(screen, _app_instance(screen), getattr(session, "workspace_id", None), focus=focus)
+                open_folder_lock_settings(screen, _app_instance(screen), session, focus=focus)
                 return
             screen.post_message(
                 NavigateToScreen(TAB_SETTINGS, screen_context={"category": "tools"})

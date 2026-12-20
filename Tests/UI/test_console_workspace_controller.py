@@ -32,6 +32,7 @@ import pytest
 from textual.widgets import Input
 
 from tldw_chatbook.Chat.console_chat_models import (
+    CONSOLE_GLOBAL_WORKSPACE_ID,
     CONSOLE_RUN_MARKER_GLYPHS,
     ConsoleMessageRole,
     ConsoleRunMarker,
@@ -647,6 +648,14 @@ _MISSING_COPY = "This workspace no longer exists, so it has no folders."
             {"category": "workspaces", "focus": "create_workspace"},
         ),
         (
+            # The Console session's own Default spelling.
+            CONSOLE_GLOBAL_WORKSPACE_ID,
+            SimpleNamespace(get_workspace=lambda _id: None),
+            "Folders belong to a named workspace. Create one in Settings ▸ "
+            "Workspaces to add a folder.",
+            {"category": "workspaces", "focus": "create_workspace"},
+        ),
+        (
             "ws-a",
             SimpleNamespace(get_workspace=lambda _id: SimpleNamespace(archived=True)),
             "This workspace is archived. Restore it in Settings ▸ Workspaces to "
@@ -657,7 +666,7 @@ _MISSING_COPY = "This workspace no longer exists, so it has no folders."
         ("ws-a", SimpleNamespace(get_workspace=lambda _id: None), _MISSING_COPY, None),
         ("ws-a", None, _UNREADABLE_COPY, None),
     ],
-    ids=["default", "archived", "storage-error", "missing", "no-registry"],
+    ids=["default", "global", "archived", "storage-error", "missing", "no-registry"],
 )
 async def test_show_files_deep_links_only_where_settings_can_fix_it(
     workspace_id, registry, copy, context
