@@ -20,6 +20,8 @@ from tldw_chatbook.Provider_Contract import (
     ChatProviderError,
     ChatBadRequestError,
     ChatConfigurationError,
+    ChatReplyBudgetExhaustedError,
+    length_stop_facts,
 )
 from tldw_chatbook.Chat.console_provider_support import (
     build_local_thinking_payload_fields,
@@ -461,12 +463,17 @@ def _chat_with_openai_compatible_local_server(
             )
 
             def stream_generator():
+                # TASK-47844: a stop on the token limit with no reply text and
+                # no tool call is the max-tokens error, raised after the stream.
+                stopped = replied = False
                 try:
                     if response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() == "application/json":
                         # Some local servers ignore stream=true. Preserve that
                         # completed generation (including tools and usage) in
                         # the same SSE envelope consumed by all local callers.
-                        yield f"data: {json.dumps(response.json())}\n\n"
+                        body = response.json()
+                        stopped, replied = length_stop_facts(body)
+                        yield f"data: {json.dumps(body)}\n\n"
                     else:
                         # TASK-38589: iterate BYTES and decode UTF-8 explicitly.
                         # ``decode_unicode=True`` makes ``requests`` decode with
@@ -480,6 +487,12 @@ def _chat_with_openai_compatible_local_server(
                                 if isinstance(raw_line, bytes)
                                 else str(raw_line)
                             )
+                            if line.startswith("data:"):
+                                try:
+                                    stop, reply = length_stop_facts(json.loads(line[5:]))
+                                except ValueError:  # [DONE] or junk
+                                    stop = reply = False
+                                stopped, replied = stopped or stop, replied or reply
                             # Return control even for keep-alives so Stop owns
                             # closing the response; invisible chunks stay empty.
                             yield line + "\n\n" if line.startswith("data:") else ""
@@ -509,6 +522,11 @@ def _chat_with_openai_compatible_local_server(
                         }
                     }
                     yield f"data: {json.dumps(error_content)}\n\n"
+                else:
+                    if stopped and not replied:
+                        raise ChatReplyBudgetExhaustedError(
+                            provider_name, provider=provider_key or provider_name
+                        )
             return _LocalResponseLines(response, stream_generator())
         else:
             response = session.post(
@@ -567,6 +585,11 @@ def _chat_with_openai_compatible_local_server(
                     },
                 )
 
+            stopped, replied = length_stop_facts(response_data)
+            if stopped and not replied:  # TASK-47844: the budget went on thinking
+                raise ChatReplyBudgetExhaustedError(
+                    provider_name, provider=provider_key or provider_name
+                )
             return response_data
     except requests.exceptions.HTTPError as e_http:
         # Logged by a higher level, but good to note here too

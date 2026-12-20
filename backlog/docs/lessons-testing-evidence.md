@@ -49,6 +49,7 @@
   - Inside `run_test`, Textual redirects `sys.stdout`; write emergency diagnostics to fd 1 (`os.write(1, ...)`).
   - A timeout stack dump on an awaited `Event` hides the hung owner; dump every non-idle task's await chain (following `asend` via `frame.f_locals['self'].gen`).
   - Record failing line numbers (`traceback.extract_tb`) when `sys.monitoring` swallows bare `AssertionError`.
+- **A runner that resets its scratch HOME and `--basetemp` is single-use while it runs (TASK-47844).** A second call, even for one file, deleted the profile under a background sweep's workers, and about an hour of results (5,401 setup errors) had to be thrown away. Read the running sweep's own log for an early look; give a parallel run its own runner and home.
 
 ## Static Censuses, Benchmarks & Assertions
 

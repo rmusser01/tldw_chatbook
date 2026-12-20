@@ -37,6 +37,8 @@ from tldw_chatbook.Provider_Contract import (
     ChatBadRequestError,
     ChatConfigurationError,
     ChatProviderError,
+    ChatReplyBudgetExhaustedError,
+    length_stop_facts,
 )
 from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
 from tldw_chatbook.Chat.console_tool_call_stream import (
@@ -1568,6 +1570,8 @@ def safe_provider_error_copy(
     )
     if provider_copy == _PROVIDER_REQUEST_FAILED_COPY:
         return provider_copy
+    if isinstance(exc, ChatReplyBudgetExhaustedError):  # its own finished sentence
+        return _sanitized_provider_diagnostic(exc.console_copy, known_credentials=known_credentials)
     status_code = getattr(exc, "status_code", None)
     field = getattr(exc, "field", None)
     if (
@@ -4983,6 +4987,7 @@ class ConsoleProviderGateway:
         stream_done = False
         emitted_content = False
         received_content = False
+        length_stopped = False  # TASK-47844
         stream_error: Exception | None = None
         client = self._active_http_client()
         request_url = f"{normalized_base_url.rstrip('/')}/v1/chat/completions"
@@ -5030,6 +5035,7 @@ class ConsoleProviderGateway:
                         if line.startswith("data:") and line[5:].strip() == "[DONE]":
                             stream_done = True
                         decoded = _decode_stream_item(line)
+                        length_stopped = length_stopped or length_stop_facts(decoded)[0]
                         if (
                             native_prefill_request is not None
                             and isinstance(decoded, Mapping)
@@ -5153,6 +5159,8 @@ class ConsoleProviderGateway:
                 return
         if emitted_content:
             return
+        if stream_error is None and length_stopped:  # the budget went on thinking
+            raise ChatReplyBudgetExhaustedError(provider_display_name(provider), provider=provider)
         if received_content:
             # Think-only reply: the filter removed every chunk, so a
             # non-streaming retry would return the same text — skip it and
@@ -5485,6 +5493,10 @@ class ConsoleProviderGateway:
                                 ProviderToolCalls(accumulator.calls()),
                             )
                         )
+                if not any(
+                    isinstance(item, (str, ProviderToolCalls)) for item in result.items
+                ) and length_stop_facts(_decode_stream_item(response.text))[0]:  # TASK-47844
+                    raise ChatReplyBudgetExhaustedError(provider_display_name(provider), provider=provider)
                 if include_thinking_events:
                     return result
                 if result.capture_failed:

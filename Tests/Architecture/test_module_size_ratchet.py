@@ -2034,7 +2034,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-19, TASK-47845: 8451 -> 8339 (-112), exact. The native
     # tool-call accumulator moved to console_tool_call_stream.py with the
     # progress item that keeps a long streamed tool call alive.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8339,
+    # 2026-12-19, TASK-47844 (owner rule 2026-10-04: raise by the change's own
+    # lines): 8339 -> 8351 (+12), exact. A llama.cpp reply that spent the whole
+    # Max tokens budget thinking stops with the max-tokens copy on the direct
+    # stream and completion paths, and the generic route keeps that sentence.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8351,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,
