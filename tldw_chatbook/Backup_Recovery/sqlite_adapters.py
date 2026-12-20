@@ -227,17 +227,12 @@ class _SubscriptionsAdapter(_SQLiteDeclaration):
             _schema.Path(_schema.__file__).with_name("migrations")
             / "subscriptions_v2_to_v3_url_provenance.sql"
         )
-        statements = []
-        pending = ""
-        for line in migration.read_text(encoding="utf-8").splitlines(keepends=True):
-            pending += line
-            if _schema.sqlite3.complete_statement(pending):
-                statements.append(pending)
-                pending = ""
-        if pending.strip():
-            raise ValueError("incomplete_provenance_migration")
         return _schema.SchemaPolicy(
-            self.owner_id, self.versions, self.schemas, ((2, 3, tuple(statements)), (3, 4, _schema._SUBSCRIPTIONS_CLOCK_MIGRATION))
+            self.owner_id, self.versions, self.schemas,
+            (
+                (2, 3, _schema._subscriptions_migration(migration)),
+                (3, 4, _schema._SUBSCRIPTIONS_CLOCK_MIGRATION),
+            ),
         )
 
     def relocate_restore(

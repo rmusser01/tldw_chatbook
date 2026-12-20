@@ -89,8 +89,9 @@ def _companion_record_calls(source):
     # Re-pinned 2026-12-10 (TASK-45611): c99e271b77 (#3972) moved
     # startup_permission's record checks into _startup_permission_from_records;
     # _records is untouched.
+    # ADR-244 threads the optional mobile budget and custody through _records.
     assert hashlib.sha256(defining_source).hexdigest() == (
-        "98d9f71c40786d9f231d02684b62b4c485a543b2a516d6cc86c2e01ebf3c18db"
+        "d15203f7602d8384a8ad323663b059ef1f1c114f5f54379cc3ffc9bbf9f83b48"
     )
     assert bootstrap.__spec__.name == bootstrap.__name__
     assert Path(bootstrap.__spec__.origin).resolve() == defining_path

@@ -944,6 +944,7 @@ def _legacy_absent(reads, purpose, family, table):
     if type(reads) is not _CapturedSQLite:
         raise ValueError("mobile_plan_native_snapshot_required")
     versions = {
+        ("chat", "console_tool_override_preferences"): tuple(range(81, 92)),
         ("chat", "console_trace_child_segments"): (81, 82, 83, 84, 85, 86),
         ("chat", "console_prompt_mixin_attempt_items"): (81, 82, 83, 84, 85),
         ("chat", "console_prompt_mixin_attempts"): (81, 82, 83, 84, 85),
@@ -1147,6 +1148,12 @@ _LEGACY_MIXIN_TABLES = (
 
 
 _SOURCE_HISTORY_PROBES = (
+    (
+        "chat",
+        "console_tool_override_preferences",
+        "SELECT substr(conversation_id,1,128) FROM console_tool_override_preferences LIMIT 1",
+        "mobile_source_tool_preferences_unsupported",
+    ),
     (
         "chat",
         "console_prompt_mixin_attempt_items",

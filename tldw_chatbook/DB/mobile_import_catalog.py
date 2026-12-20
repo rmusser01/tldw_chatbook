@@ -265,6 +265,7 @@ _TABLES = (
     _table('workspaces', 'workspace_rag_scopes', 'I', 'workspace_id payload updated_at', 'workspace_id'),
     _table('workspaces', 'workspace_records', 'I', 'workspace_id name description authority sync_status active archived created_at updated_at assistant_defaults assistant_defaults_explicit_none archived_at archive_revision', 'workspace_id'),
     _table('workspaces', 'workspace_runtime_bindings', 'I', 'binding_id workspace_id binding_kind label locator status metadata_json created_at updated_at', 'binding_id'),
+    _table('chat', 'console_tool_override_preferences', 'unsupported-populated', 'conversation_id schema_version revision overrides_json', 'conversation_id', True),
     _table('chat', 'console_prompt_mixin_attempt_items', 'C', 'conversation_id attempt_id ordinal snapshot_id', 'conversation_id attempt_id ordinal', True),
     _table('chat', 'console_prompt_mixin_attempts', 'C', 'conversation_id attempt_id schema_version user_message_id assistant_message_id retry_of_attempt_id replaces_attempt_id result_revision_id trace_call_id expected_item_count', 'conversation_id attempt_id', True),
     _table('chat', 'console_prompt_mixin_preferences', 'C', 'conversation_id schema_version revision selection_json', 'conversation_id', True),

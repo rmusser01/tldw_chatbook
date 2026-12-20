@@ -881,13 +881,16 @@ _SUBSCRIPTIONS_SCHEMA = (
 
 def _subscriptions_migration(path: Path) -> tuple[str, ...]:
     """Read installed SQL for the disposable recovery candidate."""
-    from .sql_validation import split_migration_statements
-
-    return tuple(
-        split_migration_statements(
-            path.read_text(encoding="utf-8"), error_type=ValueError
-        )
-    )
+    statements = []
+    pending = ""
+    for line in path.read_text(encoding="utf-8").splitlines(keepends=True):
+        pending += line
+        if sqlite3.complete_statement(pending):
+            statements.append(pending)
+            pending = ""
+    if pending.strip():
+        raise ValueError("incomplete_subscription_migration")
+    return tuple(statements)
 
 
 # ADR-219: exact constructor-captured v22 object deltas; all v18/v21 variants remain.

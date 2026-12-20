@@ -148,7 +148,7 @@ def test_schema_policy_matches_installed_store(core_store):
     )
     assert policy.schema_sql[0] == (owner._CURRENT_SCHEMA_VERSION, actual)
     assert len(policy.schema_sql) == (
-        162
+        170
         if name == "chachanotes"
         else 2
         if name == "media"

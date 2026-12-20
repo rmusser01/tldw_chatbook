@@ -1459,14 +1459,15 @@ async def test_actual_wired_preparation_still_refuses_real_draft_drift(
             ):
                 await task
             assert not runtime.has_custodied_turns()
-            assert case.composer.draft_text() == (
-                draft + "x" if change == "edit" else draft
-            )
-            assert case.store.session_draft(case.session.id) == (
-                "independent newer draft"
-                if change == "store_only"
-                else case.composer.draft_text()
-            )
+            expected = draft + "x" if change == "edit" else draft
+            if change == "store_only":
+                # ADR-244 mirrors a newer resident revision on the next sync.
+                # Refusal must leave that revision intact, even before repaint.
+                expected = "independent newer draft"
+                assert case.store.session_draft(case.session.id) == expected
+                case.screen._session._sync_console_session_draft()
+            assert case.composer.draft_text() == expected
+            assert case.store.session_draft(case.session.id) == expected
             assert all(
                 lease not in storage_admission._live_leases for lease in probe.leases
             )

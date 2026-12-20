@@ -43,15 +43,19 @@ class _PlanManifest:
             raise ValueError("mobile_plan_required_handlers_pending")
 
 
-def _legacy_mixin_catalog(reads, family, table):
+def _legacy_preference_catalog(reads, family, table):
     """Select fixed metadata only; the active reader already proved the native catalog."""
     from .mobile_captured_sqlite import _CapturedSQLite, _LEGACY_MIXIN_TABLES
 
-    if reads is None or family != "chat" or table not in _LEGACY_MIXIN_TABLES:
+    if reads is None or family != "chat":
         return False
     if type(reads) is not _CapturedSQLite:
         raise ValueError("mobile_plan_native_snapshot_required")
     reads.check()
+    if table == "console_tool_override_preferences":
+        return ("legacy", "chat", 92) in reads.versions
+    if table not in _LEGACY_MIXIN_TABLES:
+        return False
     return any(("legacy", "chat", version) in reads.versions for version in range(86, 93))
 
 
@@ -64,7 +68,7 @@ def _disposition(family, table, columns, canonical, *, reads=None):
         and (
             canonical
             or not row.canonical_only
-            or _legacy_mixin_catalog(reads, family, row.table)
+            or _legacy_preference_catalog(reads, family, row.table)
         )
     ]
     if len(matches) != 1:
@@ -112,7 +116,7 @@ def _plan_manifest(reads):
             and (
                 canonical
                 or not row.canonical_only
-                or _legacy_mixin_catalog(reads, family, row.table)
+                or _legacy_preference_catalog(reads, family, row.table)
             )
             and not _runs24_receipts_absent(reads, purpose, family, row.table)
         }

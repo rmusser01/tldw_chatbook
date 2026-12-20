@@ -19,6 +19,10 @@ import inspect
 import json
 
 import pytest
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from Tests.LLM_Calls.test_qwencloud import _RecordingSession
 
 from Tests.agent_runs_owner import owned_agent_runs_db
 from tldw_chatbook.Chat.Chat_Deps import ChatBadRequestError

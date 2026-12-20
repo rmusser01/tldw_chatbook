@@ -6,6 +6,7 @@ from threading import Event
 import pytest
 
 from Tests.agent_runs_owner import owned_agent_runs_db
+from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate
 from tldw_chatbook.DB.recovery_operations import _AGENT_RUNS_SCHEMA, recovery_adapters
 
