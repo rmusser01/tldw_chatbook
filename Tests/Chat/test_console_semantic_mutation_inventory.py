@@ -139,6 +139,9 @@ BOUNDARY_CALL_ROUTE_CLASSIFICATION: dict[str, str] = {
             "tldw_chatbook/Character_Chat/Character_Chat_Lib.py::add_message_to_conversation::call:db:add_message",
             "tldw_chatbook/Sync_Interop/chat_replica.py::ChatReplicaOwner._project::call:db:add_message",
             "tldw_chatbook/Sync_Interop/chat_replica.py::ChatReplicaOwner._project::call:db:add_message_with_semantic_sidecars",
+            "tldw_chatbook/Workspaces/research_chat_sync.py::ResearchChatSync._install_messages::call:db:add_message_with_semantic_sidecars",
+            "tldw_chatbook/Workspaces/research_chat_sync.py::ResearchChatSync._install_messages::call:db:update_message",
+            "tldw_chatbook/Workspaces/research_chat_sync.py::ResearchChatSync._install_messages::call:db:set_message_attachments",
             "tldw_chatbook/Character_Chat/Character_Chat_Lib.py::create_conversation::call:db:add_message",
             "tldw_chatbook/Character_Chat/Character_Chat_Lib.py::edit_message_content::call:db:update_message",
             "tldw_chatbook/Character_Chat/Character_Chat_Lib.py::load_chat_history_from_file_and_save_to_db::call:db:add_message",
@@ -196,6 +199,8 @@ BOUNDARY_CALL_ROUTE_CLASSIFICATION: dict[str, str] = {
         {
             "tldw_chatbook/Character_Chat/Character_Chat_Lib.py::remove_message_from_conversation::call:db:soft_delete_message",
             "tldw_chatbook/Sync_Interop/chat_replica.py::ChatReplicaOwner._project::call:db:soft_delete_message",
+            "tldw_chatbook/Workspaces/research_chat_sync.py::ResearchChatSync._install_messages::call:db:restore_message_subtree",
+            "tldw_chatbook/Workspaces/research_chat_sync.py::ResearchChatSync._install_messages::call:db:soft_delete_message",
             "tldw_chatbook/Character_Chat/local_character_persona_service.py::LocalCharacterPersonaService._delete_character_chat_message::call:db:soft_delete_message",
             "tldw_chatbook/Chat/chat_persistence_service.py::ChatPersistenceService.delete_message_subtree::call:db:soft_delete_message_subtree",
             "tldw_chatbook/Chat/chat_persistence_service.py::ChatPersistenceService.restore_message_subtree::call:db:restore_message_subtree",
@@ -3382,6 +3387,7 @@ def _boundary_action_for_receiver(
     if method in _DB_MUTATORS:
         if (
             chain in {("db",), ("self", "db")}
+            or (chain == ("self", "chat_db") and qualname.startswith("ResearchChatSync."))
             or _is_require_db_call(receiver)
             or (isinstance(receiver, ast.Name) and receiver.id in database_aliases)
         ):
@@ -3827,6 +3833,8 @@ def test_inventory_document_exists_and_names_the_contract() -> None:
     assert "ADR-337" in inventory
     assert "Hard deletion" in inventory
     assert "Generated and dynamic SQL" in inventory
+    assert len(DIRECT_SQL_ROUTE_CLASSIFICATION) == 45
+    assert len(BOUNDARY_CALL_ROUTE_CLASSIFICATION) == 74
     assert (
         f"{len(DIRECT_SQL_ROUTE_CLASSIFICATION)} live SQL sink identities and "
         f"{len(BOUNDARY_CALL_ROUTE_CLASSIFICATION)} boundary call identities"
@@ -3839,11 +3847,11 @@ def test_inventory_document_exists_and_names_the_contract() -> None:
         classification: all_classifications.count(classification)
         for classification in CLASSIFICATIONS
     } == {
-        "model-visible": 69,
-        "visibility/ownership-only": 15,
+        "model-visible": 72,
+        "visibility/ownership-only": 17,
         "presentation-only": 30,
     }
-    assert "69 model-visible, 15 visibility/ownership-only, and 30" in inventory
+    assert "72 model-visible, 17 visibility/ownership-only, and 30" in inventory
     for phrase in (
         "generation settlement",
         "Edit and regeneration replacement",
@@ -3883,6 +3891,15 @@ def outer():
         if (value := _string_value(node)) is not None
     }
     assert not any(_MUTATION_SQL.search(value) for value in values)
+
+
+def test_boundary_scanner_scopes_research_chat_database_to_its_owner() -> None:
+    call = ast.parse("self.chat_db.set_message_attachments(key, files)", mode="eval").body
+    assert isinstance(call, ast.Call)
+    assert _boundary_action(call, "ResearchChatSync._install_messages") == (
+        "call:db:set_message_attachments"
+    )
+    assert _boundary_action(call, "Unrelated._install_messages") is None
 
 
 def test_boundary_scanner_rejects_unrelated_add_message_receivers() -> None:

@@ -267,3 +267,39 @@ def test_audio_larger_than_an_sqlite_value_uses_ordered_parts_and_releases_them(
         db.execute_query("SELECT count(*) FROM media_original_blob_parts").fetchone()[0]
         == 0
     )
+
+
+@pytest.mark.asyncio
+async def test_media_original_readiness_preserves_device_scope_and_explicit_enable():
+    import json
+
+    import httpx
+
+    from tldw_chatbook.Sync_Interop.media_originals import (
+        FEATURE,
+        ROUTE,
+        probe_media_originals,
+    )
+    from tldw_chatbook.tldw_api import TLDWAPIClient
+
+    calls = []
+    scope = {"dataset_id": "home", "device_id": "local"}
+
+    def serve(request):
+        calls.append((request.method, request.url.path))
+        if request.method == "GET":
+            assert dict(request.url.params) == scope
+        else:
+            assert json.loads(request.content) == scope
+        return httpx.Response(
+            200,
+            json={**scope, "feature": FEATURE, "selected": request.method == "POST"},
+        )
+
+    api = TLDWAPIClient("https://home.test")
+    async with httpx.AsyncClient(
+        base_url=api.base_url, transport=httpx.MockTransport(serve)
+    ) as api._client:
+        assert not await probe_media_originals(api, **scope)
+        assert await probe_media_originals(api, **scope, enabling=True)
+    assert calls == [("GET", ROUTE + "/readiness"), ("POST", ROUTE + "/enable")]

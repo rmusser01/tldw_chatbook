@@ -24,10 +24,10 @@ that coordinator.
   generation provenance, legacy exchange capture, or trajectory diagnostics.
   These values do not change the provider-neutral message envelope.
 
-The structural test records 45 live SQL sink identities and 69 boundary call identities.
-The census includes 69 model-visible, 15 visibility/ownership-only, and 30
-presentation-only routes. A single user action can appear at both the public
-boundary and the SQL sink it reaches.
+The structural test records 45 live SQL sink identities and 74 boundary call identities.
+These include 72 model-visible, 17 visibility/ownership-only, and 30
+presentation-only identities. A single action can appear among these 119
+identities once at its public boundary and again at the SQL sink it reaches.
 
 ## Public owners and behavior
 
@@ -50,6 +50,7 @@ user-facing ownership chain and must be reviewed when a route changes.
 | Console character-greeting projection and repair | model-visible | `ConsoleChatStore.persist_roleplay_projection_plan`; producer `_snapshot_roleplay_message_projection_write` | frozen `_RoleplayMessageProjectionWrite.writer` invokes `ChatPersistenceService.update_message_content` |
 | Import | model-visible plus visibility | `ChatbookImporter.import_chatbook` via `_import_conversations` / `_import_conversations_with_database`; `Character_Chat_Lib.load_chat_history_from_file_and_save_to_db` | creates messages/attachments; V2 graph restoration writes variant/selection/tombstone fields |
 | Provider-continuation fallback create/update/discard | model-visible | `ConsoleChatStore.persist_provider_continuation_event`, `ConsoleChatStore.discard_provider_continuation` | `CharactersRAGDB.create_assistant_with_continuation` or `update_provider_continuation` through the persistence DB handle |
+| Chat replica and Research Chat sync | model-visible plus visibility | `ChatReplicaOwner._project` and `ResearchChatSync._install_messages` | Both import message content and attachments using the native database writers. Research Chat also updates existing messages. Soft deletion and restoration change visibility. |
 | Sync create/update/delete | model-visible plus visibility | `SyncEnvelopeApplier.apply` → `ChatSyncAdapter.apply` → `_ContinuationValidatingChatStore` → `CharactersRAGDBChatSyncSource.append_chat_message`/`delete_chat_message` | create/update changes the canonical envelope; delete retains those bytes and changes only tombstone visibility/ownership plus graph epoch |
 | Personal Chat replica | model-visible plus visibility | `ChatReplicaOwner.apply` → `_project` | `add_message` saves plain messages. `add_message_with_semantic_sidecars` saves the first attachment on the message and the rest as ordered sidecars. `soft_delete_message` retains their bytes. |
 | Regeneration variants in legacy DB API | model-visible plus visibility | `CharactersRAGDB.create_message_variant`, `select_message_variant` | new variant row plus selected/total flags |
@@ -190,9 +191,10 @@ tuple, so the helper itself is classified as the `messages` INSERT sink and
 
 The boundary scanner recognizes DB calls only through the exact `db`, `self.db`,
 `self._require_db()`, recognized local DB-handle aliases, the database class's
-own `self`, and the explicit Sync forwarding store. `_require_db()` must be the
-exact `self._require_db()` shape; unrelated receivers such as `widget.db` and
-`widget._require_db()` are not DB boundaries. Persistence and Console dispatch
+own `self`, the explicit Sync forwarding store, and `self.chat_db` inside
+`ResearchChatSync`. The scanner requires the exact `self._require_db()` shape
+and excludes unrelated receivers such as `widget.db` and
+`widget._require_db()`. Persistence and Console dispatch
 calls use their separate receiver allowlists. A local alias assigned from
 `getattr(recognized_receiver, "literal_mutator_name", ...)` is tracked in lexical
 order: a call uses the binding active at that point, reassignment can expose a
@@ -293,7 +295,12 @@ FTS and Sync-log triggers are derived indexes/logs, not canonical semantic owner
 - `tldw_chatbook/Character_Chat/Character_Chat_Lib.py::add_message_to_conversation::call:db:add_message` — model-visible
 - `tldw_chatbook/Sync_Interop/chat_replica.py::ChatReplicaOwner._project::call:db:add_message` — model-visible
 - `tldw_chatbook/Sync_Interop/chat_replica.py::ChatReplicaOwner._project::call:db:add_message_with_semantic_sidecars` — model-visible
+- `tldw_chatbook/Workspaces/research_chat_sync.py::ResearchChatSync._install_messages::call:db:add_message_with_semantic_sidecars` — model-visible
+- `tldw_chatbook/Workspaces/research_chat_sync.py::ResearchChatSync._install_messages::call:db:update_message` — model-visible
+- `tldw_chatbook/Workspaces/research_chat_sync.py::ResearchChatSync._install_messages::call:db:set_message_attachments` — model-visible
 - `tldw_chatbook/Sync_Interop/chat_replica.py::ChatReplicaOwner._project::call:db:soft_delete_message` — visibility/ownership-only
+- `tldw_chatbook/Workspaces/research_chat_sync.py::ResearchChatSync._install_messages::call:db:restore_message_subtree` — visibility/ownership-only
+- `tldw_chatbook/Workspaces/research_chat_sync.py::ResearchChatSync._install_messages::call:db:soft_delete_message` — visibility/ownership-only
 - `tldw_chatbook/Character_Chat/Character_Chat_Lib.py::create_conversation::call:db:add_message` — model-visible
 - `tldw_chatbook/Character_Chat/Character_Chat_Lib.py::edit_message_content::call:db:update_message` — model-visible
 - `tldw_chatbook/Character_Chat/Character_Chat_Lib.py::load_chat_history_from_file_and_save_to_db::call:db:add_message` — model-visible
