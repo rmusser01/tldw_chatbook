@@ -345,8 +345,8 @@ class ToolsHubPanel(Vertical):
         # TASK-47894: the one change a builder must make here, and where.
         # The mode chips' tooltips say what each mode is for (TASK-35155).
         yield Static(
-            "To build in a folder, turn on Full agent tools in Tool gates, "
-            "then bind the folder in Settings ▸ Workspaces.",
+            "To build in a folder, turn on Full agent tools in Servers ▸ Tool gates, "
+            "then bind it in Settings ▸ Workspaces.",
             id="tools-hub-purpose",
             classes="destination-purpose",
         )

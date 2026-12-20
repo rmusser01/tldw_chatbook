@@ -2238,44 +2238,65 @@ async def test_local_detail_toolbar_offers_lifecycle_actions():
 
 
 @pytest.mark.asyncio
-async def test_overview_tool_gates_button_opens_the_builtin_detail_at_its_gates(
-    monkeypatch,
+@pytest.mark.parametrize("source", ["local", "server"])
+async def test_overview_tool_gates_button_lands_on_the_gates_from_either_source(
+    source,
 ):
-    """The gates were reachable only by opening the built-in MCP server's
-    row, which reads "Off (opt-in)" for exposing the server to outside apps.
-    The overview's "Tool gates" button selects that row and, once its detail
-    renders, puts focus on the first gate (Full agent tools leads the pane).
+    """TASK-47892: the gates were reachable only by opening the built-in MCP
+    server's row (badge "Off (opt-in)", about outside apps). "Tool gates" on
+    the Servers overview runs the real ServerRowSelected -> _select_server_key
+    -> _sync_children path to that row's detail and focuses the first gate.
+    The row exists only under the Local source, so from Server the button
+    switches to Local first (review r1: it used to be hidden there).
     """
-    import tldw_chatbook.config as config_module
+    from Tests.UI.test_mcp_workbench import WorkbenchApp
+    from tldw_chatbook.MCP.readiness import BUILTIN_SERVER_KEY
+    from tldw_chatbook.UI.MCP_Modules.mcp_rail import MCPRail
+    from tldw_chatbook.UI.MCP_Modules.mcp_workbench import MCPWorkbench
 
-    monkeypatch.setattr(
-        config_module, "load_cli_config_and_ensure_existence", lambda *a, **k: {}
-    )
-    app = CanvasApp()
+    app = WorkbenchApp()
     async with app.run_test(size=(140, 50)) as pilot:
-        canvas = app.query_one(MCPServersMode)
-        builtin = builtin_readiness(enabled=False)
-        await canvas.update_overview([builtin, _snap("local:docs", "docs")])
         await pilot.pause()
+        workbench = app.query_one(MCPWorkbench)
+        if source == "server":
+            app.query_one(MCPRail).post_message(MCPRail.SourceChanged("server"))
+            await pilot.pause()
+            assert workbench._source == "server"
 
         button = app.query_one("#mcp-open-tool-gates", Button)
         assert button.display and str(button.label) == "Tool gates"
         button.press()
-        await pilot.pause()
-        assert [e.server_key for e in app.events] == [builtin.server_key]
+        for _ in range(20):
+            await pilot.pause()
+            if getattr(app.focused, "id", None) == "mcp-gate-full_agent_tools_enabled":
+                break
 
-        await canvas.show_detail(builtin)  # what the workbench does next
-        await pilot.pause()
-        focused = app.focused
-        assert focused is not None
-        assert focused.id == "mcp-gate-full_agent_tools_enabled"
+        assert workbench._source == "local"
+        assert workbench._selected_server_key == BUILTIN_SERVER_KEY
+        assert app.focused is not None
+        assert app.focused.id == "mcp-gate-full_agent_tools_enabled"
 
 
 @pytest.mark.asyncio
-async def test_overview_tool_gates_button_hides_without_a_builtin_row():
+async def test_a_tool_gates_press_never_lands_focus_on_a_later_visit():
+    """Review r1: the focus flag outlived a detail without gates, so a later
+    visit to the built-in row put focus on Full agent tools, where Space
+    toggles it. The first detail after the press now takes the flag."""
     app = CanvasApp()
-    async with app.run_test() as pilot:
+    async with app.run_test(size=(140, 50)) as pilot:
         canvas = app.query_one(MCPServersMode)
-        await canvas.update_overview([_snap("server:docs", "docs")], source="server")
+        builtin = builtin_readiness(enabled=False)
+        docs = _snap("local:docs", "docs")
+        await canvas.update_overview([builtin, docs])
         await pilot.pause()
-        assert not app.query_one("#mcp-open-tool-gates", Button).display
+
+        app.query_one("#mcp-open-tool-gates", Button).press()
+        await pilot.pause()
+        await canvas.show_detail(None)  # a source switch's overview pass
+        assert canvas._focus_tool_gates_next is True
+        await canvas.show_detail(docs)  # a detail with no gates takes it
+        assert canvas._focus_tool_gates_next is False
+
+        await canvas.show_detail(builtin)  # a later, ordinary visit
+        await pilot.pause()
+        assert getattr(app.focused, "id", None) != "mcp-gate-full_agent_tools_enabled"

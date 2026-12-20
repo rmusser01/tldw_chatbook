@@ -24,6 +24,7 @@ from tldw_chatbook.Agents.builtin_tool_gate import (
     tool_gate_effect_suffix,
 )
 from tldw_chatbook.MCP.readiness import (
+    BUILTIN_SERVER_KEY,
     STATE_CSS_CLASSES,
     STATE_GLYPHS,
     STATE_LABELS,
@@ -40,6 +41,7 @@ from tldw_chatbook.UI.MCP_Modules.mcp_inspector import MCPInspector
 from tldw_chatbook.UI.MCP_Modules.mcp_local_master_button import MCPLocalMasterButton
 from tldw_chatbook.UI.MCP_Modules.mcp_permissions_mode import state_text
 from tldw_chatbook.UI.MCP_Modules.mcp_profile_form import MCPImportPanel, MCPProfileForm
+from tldw_chatbook.UI.MCP_Modules.mcp_rail import MCPRail
 from tldw_chatbook.UI.MCP_Modules.mcp_server_mutations import MCPServerMutationsPanel
 from tldw_chatbook.UI.Widgets.table_click_select import DataTableClickSelectMixin
 from tldw_chatbook.Utils.input_validation import escape_markup
@@ -773,9 +775,6 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
         self._update_add_server_button()
         self._update_import_server_button()
         self._snapshots = list(snapshots)
-        self.query_one("#mcp-open-tool-gates", Button).display = any(
-            snap.source == "builtin" for snap in self._snapshots
-        )
         summary = self.query_one("#mcp-overview-summary", Static)
         summary.update(aggregate_summary(self._snapshots))
         # A5: the sentence itself stays neutral (no status class ever added
@@ -1292,9 +1291,12 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
         await self._rebuild_tool_gate_buttons()
         self._restore_toggle_focus(focused_id)
         gates = self.query("#mcp-detail-tool-gates Button")
-        if self._focus_tool_gates_next and gates:
-            self._focus_tool_gates_next = False  # TASK-47892: land on the gates
-            gates.first().focus()
+        # TASK-47892: the first detail after a "Tool gates" press takes the
+        # flag, gates or not, so no later visit lands focus on a live switch.
+        if self._focus_tool_gates_next and self._detail_snapshot is not None:
+            self._focus_tool_gates_next = False
+            if gates:
+                gates.first().focus()
 
     def _builtin_toggle_widgets(self) -> list[Widget]:
         """Build the built-in detail's enable/expose Checkbox rows + note.
@@ -1826,11 +1828,14 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
             self.post_message(self.ImportServersRequested())
             return
         if button_id == "mcp-open-tool-gates":
+            # TASK-47892: the gates live in the Local source's built-in row;
+            # from Server, switch to Local first (the workbench handles both
+            # messages in order).
             event.stop()
-            builtin = [s.server_key for s in self._snapshots if s.source == "builtin"]
-            if builtin:
-                self._focus_tool_gates_next = True
-                self.post_message(self.ServerRowSelected(builtin[0]))
+            self._focus_tool_gates_next = True
+            if self._source != "local":
+                self.post_message(MCPRail.SourceChanged("local"))
+            self.post_message(self.ServerRowSelected(BUILTIN_SERVER_KEY))
             return
         if button_id == "mcp-detail-back":
             # Task 11: breadcrumb -- reuses ServerRowSelected(None), the

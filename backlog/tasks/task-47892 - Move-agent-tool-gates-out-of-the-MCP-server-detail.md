@@ -51,6 +51,11 @@ Changes:
 AC#2: there was no code deep link into the gates, only the path copy above; all of it now names the new place.
 
 Tests: `Tests/UI/test_mcp_servers_mode.py::test_overview_tool_gates_button_opens_the_builtin_detail_at_its_gates` and `::test_overview_tool_gates_button_hides_without_a_builtin_row` (both red before the change). Pins re-pinned on purpose: `Tests/Agents/test_builtin_tool_gate.py::test_tool_gate_breadcrumb_names_the_tool_gates_pane`, the path assert in `Tests/Wizards/test_first_run_setup_state.py`, and the legend fixture text in `Tests/UI/test_mcp_permissions_mode.py`.
+Review r1 (2026-12-20):
+- The path is now "Settings ▸ Tools & MCP ▸ Servers ▸ Tool gates" everywhere: `TOOL_GATES_PANE_PATH` (shown in the Tools-mode empty state and the Permissions legend), the plain_chat_tool_surface docstring, the 7 User Guide pages and 3 test pins. The button lives only in Servers mode.
+- The button is always shown. The built-in row exists only under the Local source (`_collect_snapshots`), so in Server the press posts `MCPRail.SourceChanged("local")` and then `ServerRowSelected(BUILTIN_SERVER_KEY)`, which the workbench handles in order. mcp_workbench.py is unchanged (2 lines of size headroom).
+- The focus flag is taken by the first detail with a snapshot after the press, gates or not, so no later visit lands on Full agent tools. It survives the overview pass of the source switch.
+- Tests: `Tests/UI/test_mcp_servers_mode.py::test_overview_tool_gates_button_lands_on_the_gates_from_either_source[local|server]` runs the real WorkbenchApp path ([server] red before: the button was hidden). `::test_a_tool_gates_press_never_lands_focus_on_a_later_visit` was red before (the flag stayed set). They replace the canvas-only `test_overview_tool_gates_button_opens_the_builtin_detail_at_its_gates` and `test_overview_tool_gates_button_hides_without_a_builtin_row` (the button no longer hides).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

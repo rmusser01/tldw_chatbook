@@ -719,7 +719,7 @@ def test_tool_gate_breadcrumb_names_the_tool_gates_pane(monkeypatch):
 
     # TASK-36387, rewritten on purpose: MCP is a Settings category now.
     # TASK-47892, rewritten on purpose: the overview's Tool gates button.
-    assert TOOL_GATES_PANE_PATH == "Settings ▸ Tools & MCP ▸ Tool gates"
+    assert TOOL_GATES_PANE_PATH == "Settings ▸ Tools & MCP ▸ Servers ▸ Tool gates"
 
     _patch_gate_config(monkeypatch)
     everything_but_the_master_off = tool_gate_breadcrumb()

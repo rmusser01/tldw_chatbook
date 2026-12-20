@@ -57,6 +57,7 @@ Coordinator decision (2026-12-19): no tool merge and no default change in this s
 
 
 Tests: Tests/Agents/test_tool_gate_defaults.py (2) plus test_gateable_builtin_tools, test_first_run_tools_posture, test_mcp_full_agent_tools_gate and test_console_light_tool_surface: 126 passed.
+Review r1 (2026-12-20): `test_fresh_profile_gate_defaults_match_the_recorded_table` is kept as a pin. Nothing changed, so it passes with the copy change reverted, but flipping a default fails it (mutation: `CODE_REVIEW_DEFAULT_ENABLED = False`, 2026-12-20).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

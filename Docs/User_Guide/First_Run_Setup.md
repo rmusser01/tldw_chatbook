@@ -437,7 +437,7 @@ The Summary's **Tools** row then names exactly what chat is offered. With
 nothing switched on it reads "on: date and time, calculator and ask you a
 question, plus tools from MCP servers you add and Library tools in chats you
 allow. Sub-agents, skills, web, Watchlists, workspace tools and characters
-stay off until you turn on Full agent tools under Settings ▸ Tools & MCP ▸
+stay off until you turn on Full agent tools under Settings ▸ Tools & MCP ▸ Servers ▸
 Tool gates. A model with a small or not-yet-known
 context window gets no tools." With tools switched on it lists them (with Deep
 web research on, the off list says "web search and fetch" rather than "web"),

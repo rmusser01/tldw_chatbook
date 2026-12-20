@@ -2746,8 +2746,8 @@ async def test_tools_hub_labels_server_first_workbench_columns(request):
         purpose = pane.query_one("#tools-hub-purpose", Static)
         # TASK-47894, rewritten on purpose: the builder's next step.
         assert _static_text(purpose) == (
-            "To build in a folder, turn on Full agent tools in Tool gates, "
-            "then bind the folder in Settings ▸ Workspaces."
+            "To build in a folder, turn on Full agent tools in Servers ▸ Tool gates, "
+            "then bind it in Settings ▸ Workspaces."
         )
 
 
@@ -3720,7 +3720,7 @@ async def test_legacy_tools_settings_route_opens_tools_hub_not_global_settings(r
         pane = screen.query_one("#settings-tools-hub", ToolsHubPanel)
         purpose = pane.query_one("#tools-hub-purpose", Static)
         # TASK-47894: the purpose line names what a builder turns on, where.
-        assert "Full agent tools in Tool gates" in _static_text(purpose)
+        assert "Full agent tools in Servers ▸ Tool gates" in _static_text(purpose)
         assert "global preferences" not in _static_text(purpose)
 
 

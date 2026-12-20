@@ -637,7 +637,7 @@ def test_the_apps_wizard_reads_live_config() -> None:
 @pytest.mark.asyncio
 async def test_a_rerun_shows_gates_changed_since_launch(monkeypatch) -> None:
     """Review F8 (TASK-34100.13): the step read COMPREHENSIVE_CONFIG_RAW, the
-    TOML as it was at launch. After a gate was turned on in MCP ▸ Tool gates
+    TOML as it was at launch. After a gate was turned on in MCP ▸ Servers ▸ Tool gates
     the same session's re-run still showed it off and "All 8 are off". The
     posture reads the same live config (here: ask_user switched off)."""
     import tldw_chatbook.config as config_module

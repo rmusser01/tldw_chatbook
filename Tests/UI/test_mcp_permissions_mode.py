@@ -852,7 +852,7 @@ async def test_legend_and_breadcrumb_are_fully_readable_at_100_columns(request):
         breadcrumb = (
             "3 tool gate(s) are off. Configure the workspace, web, and "
             "Watchlists master switch in Tools mode; other registration "
-            "gates are under Settings ▸ Tools & MCP ▸ Tool gates."
+            "gates are under Settings ▸ Tools & MCP ▸ Servers ▸ Tool gates."
         )
         await canvas.update_matrix(
             [_global_row()],
@@ -873,7 +873,7 @@ async def test_legend_and_breadcrumb_are_fully_readable_at_100_columns(request):
         rendered = str(legend.renderable)
         # TASK-36387, rewritten on purpose: MCP is a Settings category.
         assert rendered.endswith(
-            "are under Settings ▸ Tools & MCP ▸ Tool gates."
+            "are under Settings ▸ Tools & MCP ▸ Servers ▸ Tool gates."
         )
 
 

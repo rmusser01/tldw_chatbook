@@ -19,7 +19,7 @@ Use Console when an agent needs to read or summarize a complete briefing on your
 MCP is not a screen of its own: **Settings ▸ Tools & MCP**, a Settings
 category, manages MCP servers, scoped tools, permissions, and history
 (on-screen subtitle: "To build in a folder, turn on Full agent tools in
-Tool gates, then bind the folder in Settings ▸ Workspaces."). It's
+Servers ▸ Tool gates, then bind it in Settings ▸ Workspaces."). It's
 organized into four modes: Servers, Tools, Permissions, and History.
 
 ## Getting there
@@ -260,7 +260,9 @@ decide MCP availability independently.
 ## Other registration gates (Servers mode ▸ Tool gates)
 
 Press **Tool gates** in the Servers overview's toolbar, beside **Add server**:
-it opens the built-in server's detail with focus on the first gate. These
+it opens the built-in server's detail with focus on the first gate. The gates
+belong to the Local source, so with Source on Server the button switches to
+Local first. These
 switches decide what your chats and agents can use; they are separate from the
 built-in server's enable/expose checkboxes above them, which only decide what
 outside MCP apps can launch, so the server's "Off (opt-in)" badge does not
@@ -355,7 +357,7 @@ If the local master is off, both the Permissions matrix's legend and the
 Tools-mode empty state explicitly name `web_search`, `web_fetch`, and
 `web_crawl` and point to the direct Tools-mode control. Other disabled gates
 still report the total number of gates that are off, and the legend names
-where they live: **Settings ▸ Tools & MCP ▸ Tool
+where they live: **Settings ▸ Tools & MCP ▸ Servers ▸ Tool
 gates**.
 
 ### `expand_document` and the Library consent boundary
@@ -587,7 +589,7 @@ cycle and every marker it can show:
 > Allow → Ask → Off
 
 When any registration gate is off, a second legend line names where the gates
-live — **Settings ▸ Tools & MCP ▸ Tool gates** —
+live — **Settings ▸ Tools & MCP ▸ Servers ▸ Tool gates** —
 since a gate-off tool
 has no row here to find.
 

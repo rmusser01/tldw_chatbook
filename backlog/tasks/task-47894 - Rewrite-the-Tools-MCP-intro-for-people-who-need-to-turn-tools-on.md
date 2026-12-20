@@ -39,6 +39,7 @@ The Tools & MCP intro now reads "To build in a folder, turn on Full agent tools 
 - Docs/User_Guide/mcp.md quotes the new subtitle.
 
 Run: those five plus the visual-parity test, 5 passed and 6 xfailed. `test_phase6_recovery_copy_is_visible_in_running_app` errors in setup with `RecoveryRequired: raw_source_selection_changed` from the scratch profile (not a private-profile test). It never reaches the copy assert; the same setup error hits other non-private Settings tests on base (see TASK-47891's notes).
+Review r1 (2026-12-20): the line names the mode, because the Tool gates button is only on the Servers overview: "To build in a folder, turn on Full agent tools in Servers ▸ Tool gates, then bind it in Settings ▸ Workspaces." (110 characters).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
