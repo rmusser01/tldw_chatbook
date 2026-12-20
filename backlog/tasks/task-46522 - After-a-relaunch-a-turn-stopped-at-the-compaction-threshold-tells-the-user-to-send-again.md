@@ -102,6 +102,11 @@ Dev did not touch `console_chat_controller.py`, `console_context_compaction.py`,
 - On 8be92076be: preflight passes, `Tests/CI` gives 2,496 passed, and the changed test files plus the size ratchet give 270 passed with 1 failure. That failure was dev's `local_tool_provider.py` ratchet red, fixed by #4277 (TASK-47547).
 - On 9408f19d0d: the size ratchet file gives 217 passed.
 
+**Sixth rebase (2026-12-20)**, onto dev 242c0515a8 (past #4151's Lab change and #4261), by `git rebase`; nothing merged in. Only the census floor conflicted; the census is dev's plus these three nodes: 3,334 + 3 = 3,337.
+- Preflight and `ruff --select F` pass; `Tests/CI` gives 2,510 passed.
+- The changed test files plus the size ratchet give 269 passed, 2 failed. Both failures are dev's own red rows (`Model_Artifacts/service.py` and `llm_screen.py`, grown on #4151), fixed by #4302 (TASK-47951).
+- The perf ratchets pass; the pre-import payload measures 547 modules and 422,894 LOC, the same as dev, so no re-pin.
+
 **Review round 5** (on b7bcd20d7f) found the conflict fix and the census clean. It raised 2 Minors and 5 Nits, all fixed in the fix commits (aff6522041, f473d6fa78):
 - this record of the later rebases;
 - ADR-079 scopes the offer coming back to a card press's gated start, and names the conservative early ends;
