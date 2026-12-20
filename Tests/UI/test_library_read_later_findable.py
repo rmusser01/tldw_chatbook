@@ -2279,9 +2279,10 @@ async def test_a_pre_write_stand_down_builds_nothing_even_if_the_form_cleans_up(
     tmp_path, monkeypatch
 ):
     """Final re-review N2: once the door stands down at its pre-write check,
-    it returns at once -- no build reads, no second look. A Media form that
-    was dirty at the check and clean again afterwards does not revive it
-    into building a second Read later set beside the rolling one.
+    it returns at once -- no build reads. A Media form that was dirty at the
+    check and clean again afterwards does not revive it into building a
+    second Read later set beside the rolling one. (Review r1 M3: no latch is
+    needed for that; the door returns before anything can change.)
 
     RED on 2f358af8af: the door reads the build pairs, finds the form clean
     and builds a sibling set.

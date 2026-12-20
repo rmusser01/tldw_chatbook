@@ -44,19 +44,16 @@ async def open_read_later_review_set(screen: Any, set_id: str | None = None) -> 
     """
     generation = screen._library_navigation_context_generation
     reader_item = screen._media_state.reader_session.selected_id
-    stood_down = False
 
     def still_wanted() -> bool:
-        # Final nits (N2): once it says no it stays no, so a condition
-        # that flips back cannot revive a door that stood down.
-        nonlocal stood_down
-        stood_down = stood_down or not (
+        # Every "no" returns at once, with no await before the next look,
+        # so a "no" cannot turn back into a "yes" (review r1 M3).
+        return bool(
             generation == screen._library_navigation_context_generation
             and screen._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
             and screen._media_state.reader_session.selected_id == reader_item
             and not screen._library_media_editor_dirty()
         )
-        return not stood_down
 
     try:
         resumed = await resume_read_later_review_set(
