@@ -76,10 +76,12 @@ CASES = [
     for method in ("keys", "click")
 ]
 
+MULTI_LIST = "daily-manual-multiple-click"
+
 
 @pytest.mark.integration
 @pytest.mark.timeout(460)
-@pytest.mark.parametrize("mode", [*CASES, "poll"])
+@pytest.mark.parametrize("mode", [*CASES, MULTI_LIST, "poll"])
 def test_first_briefing_journey(mode, tmp_path):
     """Keep the guide driver's process-global isolation out of the pytest process."""
     result = subprocess.run(
@@ -292,23 +294,40 @@ async def _journey(mode, output):
         await wait_until(pilot, lambda: app._ui_ready, "app")
         db = app.subscriptions_db
         observe_completion()
-        assert not app.watchlist_bundle_service.list_watchlists()
+        bundle = app.watchlist_bundle_service
+        assert not bundle.list_watchlists()
+        if mode == MULTI_LIST:
+            other = bundle.create("Archive")["id"]
+            wid = bundle.create("Morning Brief")["id"]
+            assert [w["id"] for w in bundle.list_watchlists()] == [other, wid]
+            untouched = db.get_briefing_schedule(other)
         await pilot.press("ctrl+5")
-        await wait_until(
-            pilot,
-            lambda: app.screen.query("#wc-setup-briefing, #wc-retry-local-snapshot"),
-            "initial Watchlists snapshot",
-        )
-        if app.screen.query("#wc-retry-local-snapshot"):
-            await activate("#wc-retry-local-snapshot")
-        await activate("#wc-setup-briefing")
-        await find("#watchlist-name-input")
-        await paste("watchlist-name-input", "Morning Brief")
-        if pointer:
-            await click("#watchlist-name-submit")
+        if mode == MULTI_LIST:
+            await pilot.press("6")
+            await activate("#artifacts-start-setup")
+            await find(f"#briefing-list-{other}")
+            await activate(f"#briefing-list-{wid}")
         else:
-            await pilot.press("enter")
+            await wait_until(
+                pilot,
+                lambda: app.screen.query(
+                    "#wc-setup-briefing, #wc-retry-local-snapshot"
+                ),
+                "initial Watchlists snapshot",
+            )
+            if app.screen.query("#wc-retry-local-snapshot"):
+                await activate("#wc-retry-local-snapshot")
+            await activate("#wc-setup-briefing")
+            await find("#watchlist-name-input")
+            await paste("watchlist-name-input", "Morning Brief")
+            if pointer:
+                await click("#watchlist-name-submit")
+            else:
+                await pilot.press("enter")
         await activate("#artifacts-input-add")
+        if mode != MULTI_LIST:
+            (created,) = bundle.list_watchlists()
+            wid = created["id"]
         await paste("sources-create-name", "City desk")
         if not pointer:
             await pilot.press("tab")
@@ -325,7 +344,7 @@ async def _journey(mode, output):
             "feed preview",
         )
         assert len(fetched) == 1 and not calls
-        wid = app.watchlist_bundle_service.list_watchlists()[0]["id"]
+        assert app.screen.tree_scope.watchlist_id == wid
         sources = app.watchlist_bundle_service.list_sources(wid)
         assert len(sources) == 1
         if mode == "poll":
@@ -537,6 +556,10 @@ async def _journey(mode, output):
         assert len(calls) == 2 and db.list_briefings(wid) == rows
         assert app.watchlist_bundle_service.list_sources(wid) == sources
         assert db.get_subscription(sources[0])["is_active"]
+        if mode == MULTI_LIST:
+            assert not app.watchlist_bundle_service.list_sources(other)
+            assert not db.list_briefings(other)
+            assert db.get_briefing_schedule(other) == untouched
         (output / f"{mode}-proof.json").write_text(
             json.dumps(
                 {
@@ -556,7 +579,13 @@ async def _journey(mode, output):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in {*CASES, "daily", "interval", "poll"}:
+    if len(sys.argv) != 3 or sys.argv[1] not in {
+        *CASES,
+        MULTI_LIST,
+        "daily",
+        "interval",
+        "poll",
+    }:
         raise SystemExit("Expected CLOCK-FIRST-METHOD or poll and a capture directory")
     with tempfile.TemporaryDirectory() as temp:
         isolate_profile(Path(temp).resolve())

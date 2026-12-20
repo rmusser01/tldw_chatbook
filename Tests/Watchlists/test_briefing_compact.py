@@ -367,3 +367,25 @@ async def test_scheduled_local_list_has_a_provider_repair_path_from_server(monke
         assert screen.query("#artifacts-input-off")
         assert screen.query_one("#artifacts-generate-button").disabled
         assert db.get_briefing_schedule(wid) == before and not db.list_briefings(wid)
+
+
+async def test_parked_read_lease_does_not_expand_compact_sources():
+    from tldw_chatbook.UI.Watchlists_Modules.region_layout import Region
+
+    app = _build_test_app()
+    host = full_app_destination_context(app, "watchlists_collections")
+    async with host.run_test(size=(100, 30)) as pilot:
+        screen = host.context_screen
+        nav = Region.LEFT_RAIL
+        assert screen.active_section == "items"
+        assert screen._effective_region_layout.is_collapsed(nav)
+        screen.query_one("#wl-grip-left_rail", Button).press()
+        await pilot.pause()
+        assert not screen._effective_region_layout.is_collapsed(nav)
+        screen.active_section = "sources"
+        await pilot.pause()
+        assert screen._responsive_priority_lease.read_mode
+        assert screen._effective_region_layout.is_collapsed(nav)
+        screen.query_one("#wl-grip-left_rail", Button).press()
+        await pilot.pause()
+        assert not screen._effective_region_layout.is_collapsed(nav)

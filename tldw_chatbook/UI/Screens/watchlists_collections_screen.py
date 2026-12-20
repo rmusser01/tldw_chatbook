@@ -3526,14 +3526,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         read_mode = section == "items"
         mounted = READ_SIDE_PANE_ORDER if read_mode else MANAGEMENT_SIDE_PANE_ORDER
         responsive = self._responsive_region_layout
+        lease = self._responsive_priority_lease
+        priority_target = (
+            lease.target if lease is not None and lease.read_mode == read_mode else None
+        )
         if cause != "article_focus" or responsive is None:
             previous = responsive if cause == "resize" else None
-            lease = self._responsive_priority_lease
-            priority_target = (
-                lease.target
-                if lease is not None and lease.read_mode == read_mode
-                else None
-            )
             if (
                 cause == "resize"
                 and priority_target is not None
@@ -3580,9 +3578,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         )
         self.set_class(compact, "watchlists-compact")
         effective = responsive
-        if self._article_focus_active or (
-            compact and self._responsive_priority_lease is None
-        ):
+        if self._article_focus_active or (compact and priority_target is None):
             effective = RegionLayout(collapsed=responsive.collapsed.union(mounted))
 
         previous = self._effective_region_layout
@@ -10692,7 +10688,14 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             )
             generated_id = int(receipt["id"])
             if setup is not None and setup.watchlist_id == watchlist_id:
-                setup.attempt_id = generated_id
+                if receipt.get("_claim_acquired"):
+                    setup.attempt_id = generated_id
+                else:
+                    setup.attempt_id = None
+                    self._notify_watchlists(
+                        "Another briefing was already running. Your request was not started.",
+                        severity="warning",
+                    )
             accepted = True
             self._durable_briefing_reload_target = (watchlist_id, generated_id)
             status = ""

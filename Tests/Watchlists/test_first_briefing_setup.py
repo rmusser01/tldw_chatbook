@@ -550,3 +550,46 @@ async def test_short_editor_global_help_and_pane_cycle_keep_draft():
         assert screen.query_one("#sources-create-name").value == "Daily"
         assert screen.region_layout == preferred
         assert not app.watchlist_bundle_service.list_watchlists()
+
+
+async def test_guide_follows_independent_receipt_without_claiming_it(monkeypatch):
+    import asyncio
+
+    from tldw_chatbook.Subscriptions.briefing_service import accept_briefing
+    from tldw_chatbook.Subscriptions.watchlists_operation_coordinator import (
+        WatchlistsOperationCoordinator,
+    )
+
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-api-key")
+    app = _build_test_app()
+    wid = _seed_watchlist(app, items=1)
+    db = app.watchlist_bundle_service.db
+    coordinator = WatchlistsOperationCoordinator(
+        local_service=app.local_watchlists_service, briefing_db=db
+    )
+    async with _open_artifacts(app, wid, visual=True) as (screen, pilot, host):
+        await _activate(pilot, screen, "#artifacts-start-setup")
+        await _wait(pilot, lambda: screen.query("#briefing-setup-back"), "guide")
+        winner = await accept_briefing(db, wid)
+        rid = winner["id"]
+        following = asyncio.create_task(
+            screen._follow_coordinated_briefing(db, wid, None, coordinator)
+        )
+        await _wait(
+            pilot,
+            lambda: screen._durable_briefing_reload_target == (wid, rid),
+            "existing receipt",
+        )
+        db.update_briefing(rid, status="complete", body_markdown="Independent")
+        await following
+        await _wait(
+            pilot,
+            lambda: (
+                screen._loaded_briefings
+                and screen._loaded_briefings[0]["status"] == "complete"
+            ),
+            "saved row",
+        )
+        assert not coordinator.active_receipt_ids
+        assert not screen._briefing_setup.confirmation(screen)
+        assert screen._briefing_setup.attempt_id is None

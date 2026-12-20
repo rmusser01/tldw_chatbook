@@ -1988,15 +1988,29 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         if watchlist_id is not None and self.validate_destination is not None:
             target = self.query_one("#sources-create-watchlist", Select)
             self.run_worker(
-                self._submit_checked(target, watchlist_id, payload),
+                self._submit_checked(
+                    target, watchlist_id, payload, self._form_values()
+                ),
                 group="source-submit",
                 exclusive=True,
             )
         else:
             self._post_submission(payload)
 
+    def _form_values(self) -> tuple[Any, ...]:
+        """Read live edits even if the corresponding Changed event is still queued."""
+        return tuple(
+            field.text if isinstance(field, TextArea) else field.value
+            for field in self.query_one("#sources-create-form").query("*")
+            if isinstance(field, (Input, Select, Switch, TextArea))
+        )
+
     async def _submit_checked(
-        self, target: Select, wid: int, payload: dict[str, Any]
+        self,
+        target: Select,
+        wid: int,
+        payload: dict[str, Any],
+        submitted: tuple[Any, ...],
     ) -> None:
         """A stale choice or late check cannot submit another form."""
         if self.validate_destination is None or not await self.validate_destination(
@@ -2009,6 +2023,11 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             and target.value == wid
             and self.create_runtime_backend == "local"
         ):
+            if self._form_values() != submitted:
+                self.app.notify(
+                    "Feed details changed. Review them and choose Create again."
+                )
+                return
             self._post_submission(payload)
 
     def _post_submission(self, payload: dict[str, Any]) -> None:

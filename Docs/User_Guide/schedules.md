@@ -51,8 +51,9 @@ for the result.
 
 **Sources → Next check** shows when a feed is due for a refresh. Writing
 uses collected stories. If feed checks are off, select the feed in
-**Sources** and choose **Check now**. Check **Last successful check**
-before expecting new stories.
+**Sources** and choose **Check now**. **Last checked** shows the attempt.
+Select the Watchlist and return to **Briefings** (**6**) to see
+**Last successful check** before expecting new stories.
 
 For a missing model, choose **Open Settings → Providers & Models** and
 return with **Ctrl+5**. The scheduler uses the Watchlist's saved briefing

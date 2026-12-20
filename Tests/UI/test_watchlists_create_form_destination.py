@@ -723,3 +723,38 @@ async def test_a_watchlist_created_mid_session_reaches_the_next_form():
             "Later",
             "Reading",
         ]
+
+
+@pytest.mark.asyncio
+async def test_url_edited_during_destination_validation_is_retained(monkeypatch):
+    import asyncio
+
+    app = _build_test_app()
+    wid = _seed_watchlists(app, "Morning")["Morning"]
+    host = _production_host(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = await _mounted_with_css(host, pilot)
+        screen._apply_tree_scope(TreeScope(kind="watchlist", watchlist_id=wid))
+        await pilot.pause()
+        pane = await _open_create_form(host, pilot, screen)
+        url = pane.query_one("#sources-create-url", Input)
+        pane.query_one("#sources-create-name", Input).value = "News"
+        url.value = "https://example.org/old"
+        await pilot.pause()
+        started, resume = asyncio.Event(), asyncio.Event()
+
+        async def validate(target):
+            assert target == wid
+            started.set()
+            await resume.wait()
+            return True
+
+        monkeypatch.setattr(pane, "validate_destination", validate)
+        pane.query_one("#sources-create-submit", Button).press()
+        await asyncio.wait_for(started.wait(), timeout=5)
+        url.value = "https://example.org/new"
+        resume.set()
+        await pilot.pause()
+        assert pane.show_create_form and url.is_attached
+        assert url.value == "https://example.org/new"
+        assert not app.watchlist_bundle_service.list_sources(wid)

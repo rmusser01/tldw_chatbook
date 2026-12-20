@@ -28,6 +28,7 @@ All eight cases started at 160×42. Before confirmation, no schedule was stored.
 - For fixed schedule-first the first text arrived on the future local slot. For rolling schedule-first it arrived immediately after confirmation. Replaying the next due attempt without a fresh item produced a single quiet row and the **No new items** notification. The rolling receipt uses the anchor established by the first run.
 - The eight cases disabled automatic checks. The driver explicitly requested the second check through the application coordinator. Each case ended with exactly two feed fetches, two model calls, two cited texts covering item IDs 2 and 1 in reverse chronological order, and no duplicate on a repeated tick. Only rolling schedule-first had the additional empty row.
 - Ctrl+5 reopened the first scheduled edition in schedule-first cases. Ctrl+7 → Manage briefings reopened the second edition in all eight. At 100×30, confirming Turn off briefing removed the schedule. Advancing another two days left the same rows, membership, active feed and model call count.
+- A separate two-list run started with Archive and Morning Brief. From All sources → Briefings, the driver clicked the second list, added a feed, generated once and scheduled 08:00 delivery. After restart it read the second edition and stopped delivery. Archive retained its initial schedule settings and had no feeds or briefing rows.
 - The separate polling control explicitly checked once, then advanced to the feed job's own due time. The real polling coordinator fetched the next fixture item. No briefing row or model call appeared. The [readiness cases](../../Tests/Watchlists/test_briefing_readiness.py) separately cover unavailable, mixed, paused, failed and quiet inputs.
 
 **Boundaries.** Feed HTTP and model responses are synthetic. The tests advance scheduling and job admission clocks, observe application dispatch and inspect durable rows. They do not establish external delivery, background operation while closed, overnight reliability, actual billing, provider availability or participant comprehension. The projected clock can be ahead of the wall clock shown elsewhere in a frame. Input counts measure these paths, not the minimum possible number of actions.
@@ -139,7 +140,7 @@ All final groups below exited 0. Counts overlap across runs. Earlier failures an
 | Shared-feed keyboard and pointer, F1 and guide contract | 24 passed |
 | Editing without zone data | 2 passed |
 | Final refresh, retained reader, quiet and Done checks | 6 passed |
-| Fixed and rolling journeys with rail checks | 4 fixed, 4 rolling passed. Separate polling case passed. |
+| Fixed and rolling journeys with rail checks | 4 fixed, 4 rolling passed. Separate two-list and polling cases passed. |
 | Cold sizes, live resizing and repair | 5 size processes and 1 provider process passed, 189 retained frames |
 | CSS integrity and token/component governance | 33 and 27 passed. Rebuilding all 20 top-level CSS files left SHA-256 values unchanged. |
 | Module and screen size limits, then combined with guide contract | 242 passed, 262 passed with guide checks |
@@ -163,6 +164,7 @@ for clock in daily interval; do
     done
   done
 done
+python -m Tests.QA.test_watchlists_first_briefing_journey daily-manual-multiple-click "$out/multiple"
 python -m Tests.QA.test_watchlists_first_briefing_journey poll "$out/poll"
 for size in 80x24 100x30 120x36 160x42 235x52 provider; do
   python -m Tests.QA.test_watchlists_briefing_sizes "$size" "$out/sizes"
