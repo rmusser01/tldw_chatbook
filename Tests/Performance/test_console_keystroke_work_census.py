@@ -728,6 +728,14 @@ async def _census(
         # Keep all original pauses if native readiness has not settled yet.
         await _settle(pilot, until=startup_has_settled)
         if storage_units:
+            # The first scheduled library poll opens ChaChaNotes on a worker
+            # even for this unlinked profile. The flag is absent until that
+            # poll starts and turns False in the worker's finally block.
+            # Let it finish before seeding. Leave all timers and counters live.
+            async with asyncio.timeout(60):
+                while getattr(app, "_notes_deletion_poll_active", None) is not False:
+                    await asyncio.sleep(0.05)
+                    await pilot.pause()
             # The monitor awaits probes serially: its first held call proves
             # any native probe already in flight finished before billing.
             assert await asyncio.to_thread(probe_held.wait, 5), (
