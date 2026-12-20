@@ -47,6 +47,10 @@ Files: tldw_chatbook/Chat/console_message_actions.py, tldw_chatbook/Chat/console
 Review fixes (2026-12-20):
 - Major: Save code N… overwrote without asking. The suggested `~/Downloads/code-N.ext` is now the first free name (`code-1-2.py`, …), worked out off the UI loop before the prompt opens (`_free_path`). A typed path that exists is opened with exclusive create ("x"), so nothing is replaced unasked. The resulting `MarkdownFileExists` asks through `ConfirmationDialog` ("Replace file?"), and Replace writes it over. Save .md for a whole chat keeps its existing replace behaviour.
 - Tests (red at 1a73363bf1): Tests/Console/test_console_markdown_export.py::test_save_code_suggests_a_name_no_file_has_yet and ::test_save_code_asks_before_replacing_a_typed_path_that_exists[cancel|replace]. Docs: chat-basics.md.
+Round 3 review fixes (2026-12-20):
+- `except FileExistsError` also caught `parent.mkdir`'s error (a dangling-link folder), even with replace=True. Replace then re-prompted forever, and Save .md prompted for a file that did not exist. Only the `open("x")` maps to `MarkdownFileExists` now; mkdir's error is a plain "Could not save" failure.
+- `_free_path` uses `os.path.lexists`, so a dangling link is never suggested as free. A replacing write refuses a link at the target ("it is a link to another file") instead of writing through it. This also applies to Save .md.
+- Tests (red first): test_console_markdown_export.py::test_a_dangling_link_parent_is_a_plain_failure_not_a_replace_prompt[replace|create], ::test_replace_does_not_write_through_a_link_at_the_target, ::test_save_code_never_suggests_a_dangling_link_as_free. Docs: chat-basics.md and sessions-tabs-workspaces.md.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

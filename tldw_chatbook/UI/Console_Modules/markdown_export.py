@@ -208,13 +208,21 @@ def _validate_and_write(path_text: str, markdown: str, replace: bool = True) -> 
             )
         try:
             parent.mkdir(parents=True, exist_ok=True)
+            if replace and target_path.is_symlink():
+                # Replacing writes the file, never the one a link points at.
+                raise MarkdownSaveError(
+                    f"Could not save {target_path.name}: it is a link to another "
+                    "file. Choose another name."
+                )
             if replace:
                 target_path.write_text(markdown, encoding="utf-8")
             else:  # "x" creates only, in one step: nothing is replaced unasked.
-                with target_path.open("x", encoding="utf-8") as handle:
+                try:
+                    handle = target_path.open("x", encoding="utf-8")
+                except FileExistsError as exc:  # Only this one: mkdir's is not.
+                    raise MarkdownFileExists(target_path) from exc
+                with handle:
                     handle.write(markdown)
-        except FileExistsError as exc:
-            raise MarkdownFileExists(target_path) from exc
         except OSError as exc:
             reason = exc.strerror or type(exc).__name__
             raise MarkdownSaveError(
@@ -272,10 +280,13 @@ def _ask_to_replace(screen: Any, existing: Path, path_text: str, markdown: str) 
 
 
 def _free_path(path: Path) -> Path:
-    """``path``, or the first free ``<stem>-N<suffix>`` beside it (blocking)."""
+    """``path``, or the first free ``<stem>-N<suffix>`` beside it (blocking).
+
+    ``lexists``: a dangling link is taken, not free.
+    """
     candidate = path
     for number in range(2, 1000):
-        if not candidate.exists():
+        if not os.path.lexists(candidate):
             break
         candidate = path.with_name(f"{path.stem}-{number}{path.suffix}")
     return candidate  # All taken: the replace prompt still guards it.

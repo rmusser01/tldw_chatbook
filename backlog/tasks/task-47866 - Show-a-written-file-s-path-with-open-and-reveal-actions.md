@@ -49,6 +49,11 @@ Review fixes (2026-12-20):
 - Click-time checks: `open_file` resolves the path and applies the allowlist to the resolved file, then opens that file. The producer stores `os.path.realpath` of the written file, and the card refuses a file whose realpath has changed since ("That file changed since it was written"). That covers a symlink swapped in on the file or on a folder above it. Removed .doc, .xls and .ppt (and never offered .docm/.xlsm/.pptm); Reveal is still offered for them.
 - Remote roots are detected from the selected authority's root type (`local_tool_authority.target_root_is_remote`, `is_remote`), passed in as `root_is_remote` from console_agent_preparation.py. This replaces `os.path.isfile(written)`, which a remote path could match by accident. Without that callable no path is shown (fail closed).
 - Tests (red at 1a73363bf1): test_console_written_file_card.py (HTML via the opener, darwin and linux; legacy Office refused; link resolved before the allowlist; link swapped in after the write; click keeps no focus; remote root gives no path), test_console_tool_activity.py, Tests/Agents/test_local_tool_provider.py::test_target_root_is_remote_follows_the_selected_authority_type. Docs: agent-runs-and-tools.md.
+Round 3 review fixes (2026-12-20):
+- Major: over SSH with no display, xdg-open falls back to run-mailcap/w3m. w3m opens /dev/tty itself, and the 5 s timeout kills only the shell. Open now launches with `start_new_session=True` (no controlling terminal), and `open_label` hides Open off macOS/Windows unless DISPLAY or WAYLAND_DISPLAY is set (as Reveal is hidden without gdbus). The module docstring no longer claims DEVNULL alone keeps a launch off the terminal.
+- `open_file` checks `S_ISREG` on the resolved path itself, rather than relying on its caller.
+- The macro rule is uniform: macro-capable office formats (.doc/.xls/.ppt, the *m variants, .odt/.ods/.odp) are revealed, not opened.
+- Tests (red first): test_console_written_file_card.py::test_open_is_hidden_on_linux_without_a_display, ::test_open_refuses_anything_but_a_regular_file, start_new_session asserted in the argv test, and the .odt/.ods/.odp cases. An autouse DISPLAY fixture keeps the widget tests meaningful on a headless runner. Docs: agent-runs-and-tools.md.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

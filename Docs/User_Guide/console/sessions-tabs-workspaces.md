@@ -79,7 +79,8 @@ transcript** copy it to the clipboard. **Save .md…** asks where to save the
 Clean version; the path starts as a file named after the chat in
 `~/Downloads`. Press Enter or **Save** to write the file, and a notification
 names the file and the folder it went to (a bare file name is saved in the
-folder the app was started from). Esc, **Cancel**, or a click outside the
+folder the app was started from). A path that is a link to another file is
+refused rather than written through. Esc, **Cancel**, or a click outside the
 prompt closes it without writing, and focus returns to the row you opened the
 menu from — that chat's row even if the list reordered meanwhile, or the row
 now in its place if the chat has left the list. If the file cannot be written — for example the folder is

@@ -614,7 +614,7 @@ async def _controller_accept_durable_turn(
     preparation_outcome: ConsolePreparationOutcome | None,
     prepared_continuation: _PreparedSendContinuation | None,
     echoed_user: ConsoleChatMessage,
-    staged_title: str | None,
+    staged_title: Any,
     staged_attachments: tuple[MessageAttachment, ...],
     resolution: ConsoleProviderResolution,
     provider_messages: list[dict[str, Any]],
@@ -654,15 +654,13 @@ async def _controller_accept_durable_turn(
     staged_identity = self.store.staged_durable_turn_identity_for(
         preparation.preparation_id
     )
-    if staged_identity is None and staged_title is None:
-        # TASK-47868: a first message's title is chosen here, in the same step
-        # that stages it, so two first sends in flight never take one title.
-        from .console_session_titles import distinct_console_session_title
+    if staged_identity is None and not isinstance(staged_title, str):
+        # TASK-47868: saved titles were read off the loop at submit; the title
+        # is picked here, against titles staged since, in the same step that
+        # stages it, so two first sends in flight never take one title.
+        from .console_session_titles import pick_title
 
-        staged_title = (
-            distinct_console_session_title(self.store, echoed_user.content)
-            or session.title
-        )
+        staged_title = pick_title(self.store, staged_title) or session.title
     identity = self.store.stage_durable_turn_identity(
         session.id,
         preparation.preparation_id,

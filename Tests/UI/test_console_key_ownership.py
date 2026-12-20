@@ -387,6 +387,46 @@ async def test_clicking_a_message_button_leaves_typing_in_the_composer():
 
 
 @pytest.mark.asyncio
+async def test_a_clicked_more_returns_to_the_composer_after_its_row_is_rebuilt():
+    """Round 3 review: the click origin lived on the opener button, so an
+    action-row rebuild (which closes the stale More) lost it and focused the
+    new button -- the transcript's letter keys live again."""
+    host = _host()
+    async with host.run_test(size=(160, 45)) as pilot:
+        console, composer, transcript = await _mounted(host, pilot)
+        actions = _spy_transcript_actions(transcript)
+        token = message_dom_token(await _click_select_answer(console, pilot, transcript))
+        selector = f"#console-message-action-more-{token}"
+        before = transcript.query_one(selector, Button)
+        await pilot.click(selector)
+        await _wait_for(
+            pilot,
+            lambda: bool(message_more_menus_on_screen(console)),
+            "More opened no menu",
+        )
+
+        signature = transcript._action_row_signature
+        transcript._action_row_signature = lambda message: (*signature(message), "x")
+        await transcript.refresh_messages()
+        await _wait_for(
+            pilot,
+            lambda: any(more is not before for more in transcript.query(selector)),
+            "the action row was not rebuilt",
+        )
+        # The rebuild retires the stale More; its restore must still know
+        # the menu was opened by a click.
+        await _wait_for(
+            pilot,
+            lambda: not message_more_menus_on_screen(console)
+            and composer.draft_has_focus,
+            lambda: f"after the rebuild closed More, focus is {console.focused!r}",
+        )
+        await _type(pilot, "re")
+        assert composer.draft_text() == "re"
+        assert actions == []
+
+
+@pytest.mark.asyncio
 async def test_esc_clears_text_selection_then_message_then_returns_to_composer():
     """AC#2: each layer is cleared, in order, before Esc returns to typing."""
     host = _host()

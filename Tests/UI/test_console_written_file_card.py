@@ -27,6 +27,13 @@ from tldw_chatbook.Widgets.Console.console_assistant_turn import (
 _RESULT = f"wrote 9 characters to index.html\nsha256: {'a' * 64}\nsize: 9"
 
 
+@pytest.fixture(autouse=True)
+def _graphical_display(monkeypatch):
+    # Off macOS/Windows, Open is offered only with a display (round 3); a
+    # headless Linux runner must still see the button these tests click.
+    monkeypatch.setenv("DISPLAY", ":0")
+
+
 def _write_row(path: str, *, status: str = "success") -> ConsoleActivityDisclosure:
     presentation = ConsoleActivityPresentation(
         "tool",
@@ -212,6 +219,7 @@ def test_open_hands_a_document_to_the_default_app_as_one_argv_operand(
         launcher, "shutil", SimpleNamespace(which=lambda _name: "/usr/bin/xdg-open")
     )
     target = tmp_path / "a b; $(x).txt"
+    target.write_text("hi", encoding="utf-8")
 
     assert launcher.open_file(target) is True
     ((command, kwargs),) = fake.calls
@@ -222,6 +230,44 @@ def test_open_hands_a_document_to_the_default_app_as_one_argv_operand(
         False,
         None,
     )
+    # Round 3 review: its own session, so a terminal fallback (w3m) that
+    # outlives the timeout cannot open /dev/tty and take over the TUI.
+    assert kwargs.get("start_new_session") is True
+
+
+def test_open_is_hidden_on_linux_without_a_display(tmp_path, monkeypatch):
+    """Round 3 review: over SSH with no display, xdg-open falls back to a
+    terminal browser that opens /dev/tty itself; Open is not offered."""
+    fake = _Launcher()
+    monkeypatch.setattr(launcher, "subprocess", fake)
+    monkeypatch.setattr(launcher, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(
+        launcher, "shutil", SimpleNamespace(which=lambda _name: "/usr/bin/xdg-open")
+    )
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    report = tmp_path / "report.pdf"
+    report.write_bytes(b"%PDF")
+
+    assert launcher.open_label(report) == ""
+    with pytest.raises(ValueError):
+        launcher.open_file(report)
+    assert fake.calls == []
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    assert launcher.open_label(report) == "Open"
+
+
+def test_open_refuses_anything_but_a_regular_file(tmp_path, monkeypatch):
+    """Round 3 review: ``open_file`` checks the type itself, not only callers."""
+    fake = _Launcher()
+    monkeypatch.setattr(launcher, "subprocess", fake)
+    monkeypatch.setattr(launcher, "sys", SimpleNamespace(platform="darwin"))
+    folder = tmp_path / "folder.txt"
+    folder.mkdir()
+    for refused in (folder, tmp_path / "missing.txt"):
+        with pytest.raises(ValueError):
+            launcher.open_file(refused)
+    assert fake.calls == []
 
 
 @pytest.mark.parametrize(
@@ -242,6 +288,7 @@ def test_open_sends_html_to_the_detached_opener_never_webbrowser(
         launcher, "shutil", SimpleNamespace(which=lambda _name: "/usr/bin/xdg-open")
     )
     page = tmp_path / "index.HTML"
+    page.write_text("<p>hi</p>", encoding="utf-8")
 
     assert launcher.open_label(page) == "Open in browser"
     assert launcher.open_file(page) is True
@@ -259,6 +306,7 @@ def test_windows_documents_go_to_startfile(tmp_path, monkeypatch):
         SimpleNamespace(fspath=os.fspath, environ=os.environ, startfile=started.append),
     )
     monkeypatch.setattr(launcher, "_validate_reveal_path", lambda value: value)
+    (tmp_path / "notes.txt").write_text("hi", encoding="utf-8")
     assert launcher.open_file(tmp_path / "notes.txt") is True
     assert started == [str(tmp_path / "notes.txt")]
 
@@ -267,14 +315,16 @@ def test_windows_documents_go_to_startfile(tmp_path, monkeypatch):
     "name",
     [
         "run.command", "setup.exe", "go.sh", "x.BAT", "a.py",
-        # Legacy and macro-enabled Office types (TASK-47866 review).
+        # Macro-capable office formats are revealed, not opened (reviews).
         "a.doc", "b.XLS", "c.ppt", "d.docm", "e.xlsm", "f.pptm",
+        "g.odt", "h.ods", "i.odp",
     ],
 )  # fmt: skip
 def test_open_refuses_files_the_system_would_run(tmp_path, monkeypatch, name):
     fake = _Launcher()
     monkeypatch.setattr(launcher, "subprocess", fake)
     monkeypatch.setattr(launcher, "sys", SimpleNamespace(platform="darwin"))
+    (tmp_path / name).write_text("x", encoding="utf-8")
 
     assert launcher.open_label(tmp_path / name) == ""
     with pytest.raises(ValueError):

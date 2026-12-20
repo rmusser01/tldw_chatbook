@@ -921,7 +921,8 @@ To take one code block from a reply, choose **More… ▸ Copy code N** (toast:
 for a file path, suggesting `~/Downloads/code-N` with an extension from the
 block's language (`.txt` when it has none), or `code-N-2` and so on when that
 name is taken. If the path you choose already exists, Save asks before it
-replaces the file. The toast names the saved file and its folder. Saving is not available in a temporary chat.
+replaces the file; a path that is a link to another file is refused rather
+than written through. The toast names the saved file and its folder. Saving is not available in a temporary chat.
 
 For the complete retained response trace, choose **More… ▸ Copy all**. It
 includes thinking, tool arguments and full retained results even when those

@@ -327,3 +327,46 @@ async def test_save_code_asks_before_replacing_a_typed_path_that_exists(
     assert target.read_text(encoding="utf-8") == ("x = 1\n" if replace else "mine")
     expected = [(f"Saved keep.py to {tmp_path}.", {"markup": False})]
     assert screen.notices == (expected if replace else [])
+
+
+@pytest.mark.parametrize("replace", (True, False), ids=("replace", "create"))
+@pytest.mark.asyncio
+async def test_a_dangling_link_parent_is_a_plain_failure_not_a_replace_prompt(
+    tmp_path, replace
+) -> None:
+    """Round 3 review: FileExistsError from mkdir (a dangling-link folder) was
+    read as "the file exists", so Replace re-prompted forever."""
+    folder = tmp_path / "gone"
+    folder.symlink_to(tmp_path / "nowhere")
+
+    with pytest.raises(MarkdownSaveError) as caught:
+        await write_markdown_file(str(folder / "chat.md"), "# Chat\n", replace=replace)
+    assert not isinstance(caught.value, markdown_export.MarkdownFileExists)
+
+
+@pytest.mark.asyncio
+async def test_replace_does_not_write_through_a_link_at_the_target(tmp_path) -> None:
+    elsewhere = tmp_path / "elsewhere.py"
+    elsewhere.write_text("keep me", encoding="utf-8")
+    target = tmp_path / "code-1.py"
+    target.symlink_to(elsewhere)
+
+    with pytest.raises(MarkdownSaveError, match="link"):
+        await write_markdown_file(str(target), "x = 1\n")
+    assert elsewhere.read_text(encoding="utf-8") == "keep me"
+
+
+@pytest.mark.asyncio
+async def test_save_code_never_suggests_a_dangling_link_as_free(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    downloads = tmp_path / "Downloads"
+    downloads.mkdir()
+    (downloads / "code-1.py").symlink_to(tmp_path / "nowhere.py")
+    screen = _SaveCodeScreen()
+    markdown_export.save_code_block(screen, "x = 1\n", "python", 1)
+    await screen.workers.pop()
+
+    (modal, _callback), = screen.pushed
+    assert modal._default_path == str(downloads / "code-1-2.py")

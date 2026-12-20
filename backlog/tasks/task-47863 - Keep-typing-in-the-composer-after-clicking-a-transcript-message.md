@@ -48,6 +48,9 @@ Review fixes (2026-12-20, independent review of fix/console-ux-C-transcript):
 - Major: only the message body was fixed. A clicked transcript button (Copy, More, the written-file Open/Reveal, Review approval, speech, citations, library activity) still took focus. `focus_in_transcript` (composer_run_controls.py:247) exempts that focus from type-to-compose, so the transcript's letter keys fired: typing "Projects" after Copy ran `r` Regenerate. New `TranscriptButton(Button)` with `FOCUS_ON_CLICK = False` (console_assistant_turn.py) is the base of `ConsoleTranscriptActionButton` and those buttons. Tab still lands on them and Enter presses them. A More menu opened by a click (`opener.console_pointer_opened`) returns focus to the composer when it closes (console_message_more_menu.py); a keyboard-opened one still returns to its opener.
 - Test (red at 1a73363bf1 on the Copy focus, and again on the More close with only TranscriptButton applied): Tests/UI/test_console_key_ownership.py::test_clicking_a_message_button_leaves_typing_in_the_composer.
 - Not changed: buttons in other card modules (canvas, generation, turn-file, video, cleanup-release cards) still take focus on click. That is a follow-up.
+Round 3 review fix (2026-12-20):
+- The click origin lived on the More button, so an action-row rebuild while More was open lost it. The rebuild retires the stale menu, and focus went to the new button with the transcript's letter keys live. `ConsoleMessageMoreMenu` now carries `pointer_opened` next to `opener_button_id`, and every restore path passes it (dismiss, Escape and dismiss_menu, captured action dispatch).
+- Test (red first): Tests/UI/test_console_key_ownership.py::test_a_clicked_more_returns_to_the_composer_after_its_row_is_rebuilt.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

@@ -2693,8 +2693,10 @@ def test_a_title_reserved_by_a_first_send_in_flight_counts(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_a_durable_first_send_takes_its_title_at_acceptance():
-    db = CharactersRAGDB(":memory:", "auto-title-durable")
+async def test_a_durable_first_send_takes_its_title_at_acceptance(tmp_path):
+    # A file, not ":memory:": the saved-title read runs on a worker thread,
+    # and each thread opens its own connection.
+    db = CharactersRAGDB(tmp_path / "titles.db", "auto-title-durable")
     service = ChatPersistenceService(db)
     service.create_conversation(conversation_title="hello")
     store = ConsoleChatStore(persistence=service)
@@ -2706,6 +2708,41 @@ async def test_a_durable_first_send_takes_its_title_at_acceptance():
     assert result.accepted is True
     saved = db.get_conversation_by_id(session.persisted_conversation_id)
     assert (session.title, saved["title"]) == ("hello (2)", "hello (2)")
+
+
+@pytest.mark.asyncio
+async def test_first_send_titles_read_saved_chats_off_the_loop_and_stay_distinct(
+    tmp_path,
+):
+    """Round 3 review: the exact-title query is a full scan (28-167 ms a batch
+    at 50k rows) and ran on the UI loop at acceptance. It runs on a worker
+    thread; two first sends accepted together still get distinct titles."""
+    import threading
+
+    db = CharactersRAGDB(tmp_path / "titles.db", "auto-title-off-loop")
+    service = ChatPersistenceService(db)
+    service.create_conversation(conversation_title="hello")
+    store = ConsoleChatStore(persistence=service)
+    first, second = store.create_session(), store.create_session()
+    controller = ConsoleChatController(store=store, provider_gateway=StreamingGateway())
+    query, seen = db.execute_query, []
+
+    def recording(sql, *args, **kwargs):
+        if "title IN" in sql:
+            seen.append((threading.get_ident(), sql))
+        return query(sql, *args, **kwargs)
+
+    db.execute_query = recording
+    results = await asyncio.gather(
+        controller.submit_draft("hello", session_id=first.id),
+        controller.submit_draft("hello", session_id=second.id),
+    )
+
+    assert all(result.accepted for result in results)
+    assert sorted((first.title, second.title)) == ["hello (2)", "hello (3)"]
+    loop_thread = threading.get_ident()
+    assert seen and all(ident != loop_thread for ident, _sql in seen)
+    assert all("SELECT DISTINCT title" in sql for _ident, sql in seen)
 
 
 @pytest.mark.asyncio

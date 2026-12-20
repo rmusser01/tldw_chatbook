@@ -8,6 +8,8 @@ the title a first send still in flight has reserved, or a saved chat's title
 
 from __future__ import annotations
 
+import asyncio
+from dataclasses import dataclass
 from itertools import count
 from typing import Any
 
@@ -21,7 +23,19 @@ from tldw_chatbook.Chat.console_chat_models import (
 #: Candidate titles looked up per saved-chat query; more repeats query again.
 _BATCH = 100
 #: Exact titles, no FTS ranking or result cap: deleted rows only are skipped.
-_SAVED_TITLES_SQL = "SELECT title FROM conversations WHERE deleted = 0 AND title IN ({})"
+#: No index (that is a schema bump): a full scan, so it never runs on the loop.
+_SAVED_TITLES_SQL = (
+    "SELECT DISTINCT title FROM conversations WHERE deleted = 0 AND title IN ({})"
+)
+
+
+@dataclass(frozen=True)
+class TitleLookup:
+    """Candidate titles in order, and the ones saved chats already use."""
+
+    draft: str
+    candidates: tuple[str, ...]
+    saved: frozenset[str]
 
 
 def _candidates(draft: str, start: int) -> list[str]:
@@ -52,8 +66,65 @@ def _open_and_reserved_titles(store: Any) -> set[str]:
     return taken
 
 
+def _saved_titles(db: Any, draft: str, reserved: int) -> TitleLookup:
+    """Blocking: batches of candidates until more are free of saved chats
+    than ``reserved`` (the open and in-flight titles) could take."""
+    candidates: list[str] = []
+    saved: set[str] = set()
+    for start in count(1, _BATCH):
+        batch = _candidates(draft, start)
+        candidates += batch
+        if db is not None:
+            try:
+                rows = db.execute_query(
+                    _SAVED_TITLES_SQL.format(", ".join("?" * len(batch))),
+                    tuple(batch),
+                    redact_params=True,  # The first message's words.
+                ).fetchall()
+                saved.update(row[0] for row in rows)
+            except Exception as error:  # noqa: BLE001 -- open tabs still count
+                logger.debug(
+                    "Saved chat titles unavailable for auto-title: exception_type={}",
+                    type(error).__name__,
+                )
+                db = None
+        if len(candidates) - len(saved) > reserved:
+            return TitleLookup(draft, tuple(candidates), frozenset(saved))
+    raise AssertionError("unreachable")  # pragma: no cover -- count() never ends
+
+
+async def look_up_title(store: Any, draft: str) -> TitleLookup | None:
+    """Read saved chats' titles for ``draft`` on a worker thread.
+
+    Returns:
+        The lookup for ``pick_title``, or None for a blank draft.
+    """
+    if not derive_console_session_title(draft):
+        return None
+    reserved = len(_open_and_reserved_titles(store))
+    db = getattr(getattr(store, "persistence", None), "db", None)
+    return await asyncio.to_thread(_saved_titles, db, draft, reserved)
+
+
+def pick_title(store: Any, lookup: TitleLookup) -> str:
+    """The first candidate no saved, open or in-flight chat uses.
+
+    Synchronous, so a caller that stages the result in the same step leaves
+    no gap for another first send to take it. Titles staged since the lookup
+    count too.
+    """
+    taken = lookup.saved | _open_and_reserved_titles(store)
+    free = next((title for title in lookup.candidates if title not in taken), None)
+    # ponytail: blocking redo if titles staged since took every candidate;
+    # needs a batch of first sends of one text in flight at once.
+    return free if free is not None else distinct_console_session_title(store, lookup.draft)
+
+
 def distinct_console_session_title(store: Any, draft: str) -> str:
     """Derive a first-message title no open, in-flight or saved chat uses.
+
+    Blocking: the Console reads saved titles with ``look_up_title`` and
+    picks with ``pick_title`` instead.
 
     Args:
         store: The Console store (``sessions()`` and its staged first-send
@@ -67,23 +138,6 @@ def distinct_console_session_title(store: Any, draft: str) -> str:
         return ""
     taken = _open_and_reserved_titles(store)
     db = getattr(getattr(store, "persistence", None), "db", None)
-    for start in count(1, _BATCH):
-        candidates = _candidates(draft, start)
-        if db is not None:
-            try:
-                rows = db.execute_query(
-                    _SAVED_TITLES_SQL.format(", ".join("?" * len(candidates))),
-                    tuple(candidates),
-                    redact_params=True,  # The first message's words.
-                ).fetchall()
-                taken.update(row[0] for row in rows)
-            except Exception as error:  # noqa: BLE001 -- open tabs still count
-                logger.debug(
-                    "Saved chat titles unavailable for auto-title: exception_type={}",
-                    type(error).__name__,
-                )
-                db = None
-        free = next((title for title in candidates if title not in taken), None)
-        if free is not None:
-            return free
-    return ""  # pragma: no cover -- count() never ends
+    lookup = _saved_titles(db, draft, len(taken))
+    taken |= lookup.saved
+    return next(title for title in lookup.candidates if title not in taken)
