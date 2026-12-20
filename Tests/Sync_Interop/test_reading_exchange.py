@@ -57,7 +57,7 @@ async def test_native_copy_replaced_after_metadata_acceptance_publishes_new_vers
             }
 
         transport = SimpleNamespace(
-            request=metadata, client=SimpleNamespace(_request=upload)
+            request=metadata, client=SimpleNamespace(request_product_sync=upload)
         )
         first = await exchange(
             owner, transport, **SCOPE, check=lambda: None, content=True

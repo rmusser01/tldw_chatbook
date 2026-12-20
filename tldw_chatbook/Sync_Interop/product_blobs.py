@@ -106,7 +106,7 @@ async def upload_blob(
         _verify_source, source, size_bytes, payload_hash, chunk_size
     )
     await asyncio.to_thread(check)
-    session = await client._request("POST", "/api/v1/sync/blob-uploads", json_data=body)
+    session = await client.request_product_sync("POST", "/api/v1/sync/blob-uploads", json_data=body)
     _matches(
         session,
         dataset_id=dataset_id,
@@ -145,7 +145,7 @@ async def upload_blob(
         hasher.update(block)
         if index in needed:
             checksum = _digest(block)
-            result = await client._request(
+            result = await client.request_product_sync(
                 "PUT",
                 f"{endpoint}/chunks/{index}",
                 raw_content=block,
@@ -170,7 +170,7 @@ async def upload_blob(
     ):
         raise ValueError("The managed original changed during upload")
     await asyncio.to_thread(check)
-    result = await client._request(
+    result = await client.request_product_sync(
         "POST", f"{endpoint}/complete", params={"dataset_id": dataset_id}
     )
     _matches(
@@ -202,7 +202,7 @@ async def download_blob(
     """Resume a private staging file and rewind it only after the complete owner digest verifies."""
     _check_identity(size_bytes, payload_hash, chunk_size)
     await asyncio.to_thread(check)
-    manifest = await client._request(
+    manifest = await client.request_product_sync(
         "GET",
         f"/api/v1/sync/attachments/{_path_id(attachment_id)}/manifest",
         params={"dataset_id": dataset_id, "chunk_size": chunk_size},
