@@ -937,6 +937,8 @@ async def test_reset_when_the_copy_changed_or_went_elsewhere(tmp_path, elsewhere
 CUSTOMIZE = "#library-skill-builtin-customize"
 CONSEQUENCE = "#library-skill-builtin-consequence"
 COPIED = "Copied to your skills — edit your copy."
+#: Review r1 I1: the toast when Customize finishes after the user moved on.
+MOVED_ON = "Your copy was made — pick it from the Skills list to open it."
 
 
 def _customize_settled(screen) -> bool:
@@ -1235,16 +1237,17 @@ async def test_customize_never_overwrites_an_unindexed_folder_of_the_same_name(t
         assert _marked_rows(screen) == [f"› ✓ {NAME} · Built-in"]
 
 
-async def test_customize_vetoed_by_unsaved_edits_keeps_them_and_says_the_copy_was_made(
+async def test_customize_finishing_after_you_edit_another_skill_keeps_your_edits(
     tmp_path, monkeypatch
 ):
-    """Review Minor 4: the user opens another skill and types while Customize
-    runs. The copy is still made, but the open is vetoed by the unsaved
-    edits, which stay as typed in the open editor. The toast says the copy
-    was made and how to open it, never "edit your copy" as if it were open.
+    """Review Minor 4, then review r1 I1: the user opens another skill and
+    types while Customize runs. The copy is still made, the edits stay as
+    typed in the open editor, and the toast says the copy was made and how to
+    open it, never "edit your copy" as if it were open. Since I1 the open is
+    not even tried once the user has moved on, so no veto toast is shown.
 
-    RED on c056a0c268: after the veto the toast still reads "Copied to your
-    skills — edit your copy."
+    RED before Minor 4's fix: the toast read "Copied to your skills — edit
+    your copy." RED before I1's fix: the veto toast came first.
     """
     from tldw_chatbook.UI.Library_Modules.screen_constants import (
         LIBRARY_SKILL_DIRTY_VETO_COPY,
@@ -1286,13 +1289,13 @@ async def test_customize_vetoed_by_unsaved_edits_keeps_them_and_says_the_copy_wa
             release.set()
         await _wait_for_condition(
             pilot,
-            lambda: _customize_settled(screen) and len(notices) >= 2,
+            lambda: _customize_settled(screen) and len(notices) >= 1,
             message=lambda: f"Customize never settled: notices={notices!r}",
         )
-        assert notices == [
-            LIBRARY_SKILL_DIRTY_VETO_COPY,
-            "Your copy was made. Save or discard your edits, then pick it from the list.",
-        ]
+        # Review r1 I1: moving to another skill is moving on, so the open is
+        # never tried (no veto toast) and the toast says how to open the copy.
+        assert notices == [MOVED_ON]
+        assert LIBRARY_SKILL_DIRTY_VETO_COPY not in notices
         assert screen._skills_state.view == "editor"
         assert screen._skills_state.editor_state.name == "mine"
         assert screen._skills_state.dirty
@@ -1305,6 +1308,109 @@ async def test_customize_vetoed_by_unsaved_edits_keeps_them_and_says_the_copy_wa
             and " mine" in _marked_rows(screen)[0],
             message=lambda: f"rows={_row_labels(screen)!r}",
         )
+
+
+# --- Review r1 I1: Customize finishing after the user moved on --------------
+
+
+@pytest.mark.parametrize("elsewhere", ["clean-notes", "clean-skill", "dirty-notes"])
+async def test_customize_finishing_after_you_moved_on_leaves_you_where_you_are(
+    tmp_path, monkeypatch, elsewhere
+):
+    """Review r1 I1: while the copy is made, the user opens Notes (with or
+    without typing into a note) or another, clean skill. When Customize
+    finishes, the user stays where they are -- same section, same open item,
+    the typed text intact -- and the toast says the copy was made and how to
+    open it. It never says "edit your copy", since no editor opened. The copy
+    still exists and the list shows it.
+
+    RED before the fix: the copy opened anyway and pulled the user back to
+    Skills -- from Notes ``browse-notes`` became ``browse-skills`` with the
+    copy in the editor, from ``mine`` the editor switched to the copy -- and
+    the dirty-Notes arm toasted "Copied to your skills — edit your copy."
+    """
+    from Tests.UI.library_quit_guard_support import (
+        _TITLE,
+        _NotesProfile,
+        _no_autosave,
+        _open_note,
+        _type_at_end,
+    )
+    from tldw_chatbook.Library.library_shell_state import (
+        LIBRARY_ROW_BROWSE_NOTES,
+        LIBRARY_ROW_BROWSE_SKILLS,
+    )
+
+    _no_autosave(monkeypatch)
+    host, app, local = _skills_app(tmp_path)
+    profile = _NotesProfile(tmp_path)
+    app.chachanotes_db = profile.db
+    app.notes_scope_service = profile.scope_service
+    app.notes_service = profile.interop
+    await local.create_skill(name="mine", content="---\nname: mine\n---\n# Mine\n")
+    entered, release = threading.Event(), threading.Event()
+    real_seed = local.seed_builtin_skills
+
+    async def held_seed(**kwargs):
+        # Runs on the Customize worker's own thread loop (isolate_in_worker).
+        entered.set()
+        release.wait(30)
+        return await real_seed(**kwargs)
+
+    monkeypatch.setattr(local, "seed_builtin_skills", held_seed)
+    notices: list = []
+    async with host.run_test(size=(120, 36)) as pilot:
+        monkeypatch.setattr(host, "notify", lambda message, **k: notices.append(str(message)))
+        monkeypatch.setattr(app, "notify", lambda message, **k: notices.append(str(message)))
+        screen = _active_library_screen(host)
+        typed = None
+        try:
+            await _wait_for_library_shell(screen, pilot)
+            await _open_skills(screen, pilot)
+            await _press_by_key(screen, pilot, f"#library-skill-row-{NAME}")
+            await _wait_for_selector(screen, pilot, CONSEQUENCE)
+            await _press_by_key(screen, pilot, CUSTOMIZE)
+            await _wait_for_condition(pilot, entered.is_set, message="Customize never reached the copy")
+            if elsewhere == "clean-skill":
+                await _press_by_key(screen, pilot, "#library-skill-row-mine")
+                await _wait_for_condition(
+                    pilot,
+                    lambda: getattr(screen._skills_state.editor_state, "name", None) == "mine",
+                    message="the other skill never opened",
+                )
+            else:
+                body = await _open_note(screen, pilot, _TITLE, profile.note_id)
+                if elsewhere == "dirty-notes":
+                    await _type_at_end(pilot, body, " later")
+                    typed = body.text
+                    assert typed.endswith(" later")
+        finally:
+            release.set()
+        await _wait_for_condition(
+            pilot,
+            lambda: _customize_settled(screen) and any(n.startswith(("Copied", "Your copy")) for n in notices),
+            message=lambda: f"Customize never settled: notices={notices!r}",
+        )
+        await pilot.pause()
+        assert [n for n in notices if n.startswith(("Copied", "Your copy"))] == [MOVED_ON]
+        assert await _copy_still_overrides(local)
+        if elsewhere == "clean-skill":
+            assert screen._library_selected_row_id == LIBRARY_ROW_BROWSE_SKILLS
+            assert screen._skills_state.view == "editor"
+            assert screen._skills_state.editor_state.name == "mine"
+            assert not screen._skills_state.dirty
+            await _wait_for_condition(
+                pilot,
+                lambda: f"✓ {NAME} · replaces built-in · trusted" in _row_labels(screen),
+                message=lambda: f"the list never showed the copy: {_row_labels(screen)!r}",
+            )
+        else:
+            assert screen._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
+            assert screen._skills_state.view != "editor"
+            body = screen.query_one("#library-note-body", TextArea)
+            assert screen._library_note_session.snapshot.note_id == profile.note_id
+            if typed is not None:
+                assert body.text == typed
 
 
 # --- TASK-34000.36 pre-PR fix round (close-out "Found" 2 and 4) --------------

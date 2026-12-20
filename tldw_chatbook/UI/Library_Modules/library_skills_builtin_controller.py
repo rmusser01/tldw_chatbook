@@ -197,20 +197,26 @@ class LibrarySkillsBuiltinController:
         if preview is None:
             return
         s.run_worker(
-            self._customize_library_skill_builtin(str(preview["name"])),
+            self._customize_library_skill_builtin(
+                str(preview["name"]), s._library_skill_detail_generation
+            ),
             exclusive=True,
             group="library_skill_builtin_customize",
             exit_on_error=False,
         )
 
-    async def _customize_library_skill_builtin(self, skill_name: str) -> None:
+    async def _customize_library_skill_builtin(
+        self, skill_name: str, generation: int
+    ) -> None:
         """Seed only this built-in, open the copy, and say what happened.
 
         TASK-34000.36 L-28 (AC#4, ruling Q1 (a)): the copy opens in Trust when
         it is blocked, otherwise in Edit. Nothing copied leaves the preview.
         A copy that was made is never reported as a failure: a failed read
-        back says it was copied, and unsaved edits elsewhere that veto the
-        open say how to open it (fix round 1).
+        back says it was copied (fix round 1). The copy opens only while the
+        user is still on this built-in's preview (``generation``, claimed at
+        the press); after they moved on, the toast says how to open it
+        (review r1 I1).
         """
         s = self._skills
         service = getattr(s.app_instance, "skills_scope_service", None)
@@ -251,15 +257,19 @@ class LibrarySkillsBuiltinController:
             )
             return
         blocked = isinstance(copy, Mapping) and bool(copy.get("trust_blocked"))
+        # A rail switch keeps the preview's fields, so the row is read too.
+        still_here = (
+            s._library_selected_row_id == LIBRARY_ROW_BROWSE_SKILLS
+            and self._library_skill_preview_is_current(skill_name, generation)
+        )
         s._refresh_library_skills_after_committed_mutation()
-        opened = await s._open_library_skill_editor_for_review(
+        opened = still_here and await s._open_library_skill_editor_for_review(
             skill_name, reader_mode="trust" if blocked else "edit"
         )
         notice = (
             "Copied to your skills — edit your copy."
             if opened
-            else "Your copy was made. Save or discard your edits, then pick it "
-            "from the list."
+            else "Your copy was made — pick it from the Skills list to open it."
         )
         if blocked:
             notice += " It needs review before the assistant can use it."

@@ -24,6 +24,7 @@ from textual.widgets import Button, Markdown
 
 import tldw_chatbook.app  # noqa: F401  -- collection-time import, see docstring
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
+from tldw_chatbook.Library.library_shell_state import LIBRARY_ROW_BROWSE_SKILLS
 from tldw_chatbook.Library.library_skills_state import build_skills_list_state
 from tldw_chatbook.UI.Library_Modules import library_skills_builtin_controller as lsbc
 from tldw_chatbook.UI.Library_Modules import library_skills_controller as lsc
@@ -140,6 +141,21 @@ async def _direct_call(fn, *args, isolate_in_worker=False, **kwargs):
     return await result if inspect.isawaitable(result) else result
 
 
+def _run_customize(fake: SimpleNamespace, *, moved_on: bool = False) -> None:
+    """Run Customize's worker body as a press on the built-in's preview would.
+
+    ``moved_on`` claims a new detail generation before the copy lands, as
+    opening anything else does (review r1 I1).
+    """
+    fake._library_selected_row_id = LIBRARY_ROW_BROWSE_SKILLS
+    fake._selected_skill_name = NAME
+    fake._library_skills_view = "preview"
+    generation = fake._library_skill_detail_generation
+    if moved_on:
+        fake._library_skill_detail_generation += 1
+    asyncio.run(fake.builtin._customize_library_skill_builtin(NAME, generation))
+
+
 def _record_copy_opens(fake: SimpleNamespace, *, opened: bool = True) -> None:
     """Give ``fake`` the review-open seam Customize calls, as a recorder.
 
@@ -182,7 +198,7 @@ def test_customize_seeds_only_that_builtin_and_refreshes(blocked, needs_review):
         _run_library_service_call=_direct_call,
     )
     _record_copy_opens(fake)
-    asyncio.run(fake.builtin._customize_library_skill_builtin(NAME))
+    _run_customize(fake)
     assert seeded == [{"names": [NAME], "mode": "local"}]
     assert ("open", NAME, "trust" if blocked else "edit") in fake.calls, fake.calls
     assert "refresh" in fake.calls
@@ -339,7 +355,7 @@ def test_customize_that_copied_nothing_says_so():
     # built-in's preview stays.
     _record_copy_opens(fake)
     fake._library_skills_view = "preview"
-    asyncio.run(fake.builtin._customize_library_skill_builtin(NAME))
+    _run_customize(fake)
     notices = [m[1] for m in fake.calls if isinstance(m, tuple) and m[0] == "notify"]
     assert notices and not notices[0].startswith("Copied")
     assert "Nothing was copied" in notices[0]
@@ -368,7 +384,7 @@ def test_customize_of_a_modified_builtin_says_it_failed_integrity():
     # Review Focus 5 (guard): refused, so nothing opens and the preview stays.
     _record_copy_opens(fake)
     fake._library_skills_view = "preview"
-    asyncio.run(fake.builtin._customize_library_skill_builtin(NAME))
+    _run_customize(fake)
     notices = [m[1] for m in fake.calls if isinstance(m, tuple) and m[0] == "notify"]
     assert notices and "integrity check" in notices[0]
     assert "reset" not in fake.calls and "refresh" not in fake.calls
@@ -1190,7 +1206,7 @@ def test_customize_whose_write_fails_opens_nothing():
     fake = _customize_stand_in(seed_builtin_skills=seed_builtin_skills, get_skill=get_skill)
     _record_copy_opens(fake)
     notices = _record_notices(fake)
-    asyncio.run(fake.builtin._customize_library_skill_builtin(NAME))
+    _run_customize(fake)
     assert notices == [("Couldn’t copy this built-in skill.", {"severity": "error"})]
     assert not [c for c in fake.calls if isinstance(c, tuple) and c[0] == "open"]
     assert "refresh" not in fake.calls
@@ -1211,7 +1227,7 @@ def test_customize_whose_copy_cannot_be_read_back_says_it_was_made():
     fake = _customize_stand_in(seed_builtin_skills=seed_builtin_skills, get_skill=get_skill)
     _record_copy_opens(fake)
     notices = _record_notices(fake)
-    asyncio.run(fake.builtin._customize_library_skill_builtin(NAME))
+    _run_customize(fake)
     assert notices == [
         (
             "Copied to your skills, but your copy couldn’t be opened — the list "
@@ -1239,12 +1255,52 @@ def test_customize_vetoed_by_unsaved_edits_says_the_copy_was_made(blocked):
     fake = _customize_stand_in(seed_builtin_skills=seed_builtin_skills, get_skill=get_skill)
     _record_copy_opens(fake, opened=False)
     notices = _record_notices(fake)
-    asyncio.run(fake.builtin._customize_library_skill_builtin(NAME))
-    expected = "Your copy was made. Save or discard your edits, then pick it from the list."
+    _run_customize(fake)
+    expected = "Your copy was made — pick it from the Skills list to open it."
     if blocked:
         expected += " It needs review before the assistant can use it."
     assert notices == [(expected, {"markup": False})]
     assert ("open", NAME, "trust" if blocked else "edit") in fake.calls
+
+
+@pytest.mark.parametrize("moved_on", ["generation", "rail"])
+def test_customize_after_you_moved_on_opens_nothing_and_says_how_to_open_it(moved_on):
+    """Review r1 I1: the user left the built-in's preview while the copy was
+    made -- opened something else (a new detail generation) or switched rail
+    rows (which keeps the preview's fields). Nothing opens, the list
+    refreshes, and the toast says how to open the copy, never "edit your
+    copy". RED with the guard removed: "Copied to your skills — edit your
+    copy." in both arms; with only the rail-row check removed, the rail arm."""
+
+    async def seed_builtin_skills(**kwargs):
+        return {"seeded": [NAME], "count": 1}
+
+    async def get_skill(name, **kwargs):
+        return {"name": name, "trust_blocked": False}
+
+    fake = _customize_stand_in(seed_builtin_skills=seed_builtin_skills, get_skill=get_skill)
+    _record_copy_opens(fake)
+    notices = _record_notices(fake)
+    if moved_on == "rail":
+        fake.app_instance.skills_scope_service.seed_builtin_skills = _leave_for_notes(
+            fake, seed_builtin_skills
+        )
+    _run_customize(fake, moved_on=moved_on == "generation")
+    assert notices == [
+        ("Your copy was made — pick it from the Skills list to open it.", {"markup": False})
+    ]
+    assert not [c for c in fake.calls if isinstance(c, tuple) and c[0] == "open"]
+    assert "refresh" in fake.calls
+
+
+def _leave_for_notes(fake, seed):
+    """Wrap ``seed`` so the user switches to Notes while the copy is made."""
+
+    async def leaving(**kwargs):
+        fake._library_selected_row_id = "browse-notes"
+        return await seed(**kwargs)
+
+    return leaving
 
 
 def test_customize_never_writes_into_an_unindexed_folder_of_the_same_name(tmp_path):

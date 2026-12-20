@@ -1642,6 +1642,11 @@ _BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"
 # failure -- the read-back has its own ``try`` and notice -- and a dirty
 # editor's veto of the open gets its own notice: 455 -> 473 (measured).
 _BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"] = 473
+# 2026-12-20, TASK-34000.36 review r1 I1 (owner rule: raise by the change's
+# own lines, exact): Customize opens the copy only while its built-in's
+# preview is still current (the generation claimed at the press, and the
+# Skills row), else says how to open it: 473 -> 483 (measured).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"] = 483
 # 2026-12-15, TASK-34000.36 L-28 Customize fix round 1 (owner decision: expand
 # limits, don't contort code): ``_open_library_skill_editor_for_review``
 # returns whether it opened (``False`` on a dirty veto), so Customize can say
