@@ -82,8 +82,9 @@ async def _drain_mount_changes(screen, timeout: float = 30.0) -> None:
     then held clean keys (19 of the 26 in one light run).
 
     First wait until the nine context controls exist and every node is mounted:
-    Textual posts that ``Changed`` from ``_post_mount``, before it sets
-    ``is_mounted`` (review r3 m1: a starved ``pilot.pause()`` can return before
+    an Input posts its initial ``Changed`` from its constructor and a Select from
+    its Mount handler, both before Textual sets ``is_mounted`` (review r3 m1,
+    wording review r4: a starved ``pilot.pause()`` can return before
     the pane mounts). Then drain: each pump handles its queue in order and
     bubbles a message up before it takes the next, so a callback queued on
     every node, deepest level first, runs only after everything posted below
