@@ -239,7 +239,7 @@ def _reconstruct_legacy_stores(
     from tldw_chatbook.DB import recovery_core_schema
     from tldw_chatbook.DB.recovery_operations import (
         _AGENT_RUNS_SCHEMA,
-        _WORKSPACES_SCHEMA,
+        _workspace_catalog,
     )
 
     assert legacy_runs_version in (24, 25)
@@ -255,7 +255,7 @@ def _reconstruct_legacy_stores(
         ),
         (
             stores.workspace_path,
-            next(c for v, c in _WORKSPACES_SCHEMA if v == legacy_workspace_version),
+            next(c for v, c in _workspace_catalog()[0] if v == legacy_workspace_version),
             legacy_workspace_version,
         ),
         (

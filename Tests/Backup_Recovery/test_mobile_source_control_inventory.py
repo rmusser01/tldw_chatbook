@@ -393,8 +393,8 @@ def test_distinct_alias_capture_preserves_source_and_canonical_bytes(
                 ("legacy", "chat", 81),
                 ("legacy", "workspaces", 8),
                 ("legacy", "runs", 25),
-                ("canonical", "chat", 93),
-                ("canonical", "workspaces", 11),
+                ("canonical", "chat", 101),
+                ("canonical", "workspaces", 16),
                 ("canonical", "runs", 33),
             )
             columns, rows = reads.page("legacy", "chat", "messages")
@@ -476,8 +476,8 @@ def test_distinct_alias_capture_preserves_native_optional_runs_absence(
                 password=b"test-private-mobile-rollback", cancel=Event()
             ) as reads,
         ):
-            assert ("canonical", "chat", 93) in reads.versions
-            assert ("canonical", "workspaces", 11) in reads.versions
+            assert ("canonical", "chat", 101) in reads.versions
+            assert ("canonical", "workspaces", 16) in reads.versions
             assert not any(row[:2] == ("canonical", "runs") for row in reads.versions)
             with pytest.raises(ValueError, match="member_absent"):
                 reads.page("canonical", "runs", "agent_runs")

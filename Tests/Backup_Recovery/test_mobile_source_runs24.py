@@ -85,8 +85,8 @@ def test_actual_source_version_capture_identity_and_integrated_plan(
             ("legacy", "chat", 81),
             ("legacy", "workspaces", 8),
             ("legacy", "runs", version),
-            ("canonical", "chat", 93),
-            ("canonical", "workspaces", 11),
+            ("canonical", "chat", 101),
+            ("canonical", "workspaces", 16),
             ("canonical", "runs", 33),
         )
         plan = reads.integrated_plan()

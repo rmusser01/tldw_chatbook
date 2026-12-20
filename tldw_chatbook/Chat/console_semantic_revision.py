@@ -267,6 +267,20 @@ def _project_revision_response_envelope(
     return projected
 
 
+def _trace_attachment_sql(
+    cursor: sqlite3.Cursor, read_budget: _TraceReadBudget | None
+) -> str:
+    """Captured trace readers may be looking at an older, unmigrated partition."""
+    if read_budget is None:
+        return primary_name_sql(CharactersRAGDB._CURRENT_SCHEMA_VERSION)
+    stamp = cursor.execute(
+        "SELECT version FROM db_schema_version WHERE schema_name='rag_char_chat_schema'"
+    ).fetchone()
+    if stamp is None or type(stamp[0]) is not int:
+        raise ValueError("semantic_revision_schema_unavailable")
+    return primary_name_sql(stamp[0])
+
+
 def project_semantic_revision_provider_messages(
     cursor: sqlite3.Cursor,
     *,
@@ -308,7 +322,7 @@ def project_semantic_revision_provider_messages(
         f"""SELECT id, conversation_id, parent_message_id, sender, role, content,
                    image_data, image_mime_type, provider_continuation_json,
                    thinking_blocks_json, assistant_generation_state,
-                   {primary_name_sql(CharactersRAGDB._CURRENT_SCHEMA_VERSION)}
+                   {_trace_attachment_sql(cursor, _read_budget)}
               FROM messages
              WHERE id IN ({message_placeholders})""",
         message_ids,
@@ -995,7 +1009,7 @@ class SemanticRevisionCoordinator:
             SELECT id, conversation_id, parent_message_id, sender, role, content,
                    image_data, image_mime_type, provider_continuation_json,
                    thinking_blocks_json, assistant_generation_state,
-                   {primary_name_sql(CharactersRAGDB._CURRENT_SCHEMA_VERSION)}
+                   {_trace_attachment_sql(cursor, _read_budget)}
               FROM messages
              WHERE id = ?
             """,

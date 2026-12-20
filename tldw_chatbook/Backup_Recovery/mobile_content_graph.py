@@ -276,6 +276,8 @@ def _notes(builder):
         mapped = row | {
             "id": builder.ref("note", row["id"]),
             "content": _note_body(row["content"], builder),
+            "conversation_id": None,
+            "message_id": None,
         }
         builder.emit("notes", row, mapped)
 

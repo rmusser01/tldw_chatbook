@@ -395,6 +395,7 @@ def _messages(builder):
         }
         values.update(
             id=builder.ref("message", row["id"]),
+            attachment_display_name=None,
             conversation_id=builder.ref("conversation", row["conversation_id"]),
             parent_message_id=builder.ref(
                 "message", row["parent_message_id"], optional=True

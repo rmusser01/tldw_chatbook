@@ -120,6 +120,9 @@ def _plan_manifest(reads):
             )
             and not _runs24_receipts_absent(reads, purpose, family, row.table)
         }
+        # The manual Notes graph is an optional, authenticated schema extension.
+        if family == "chat" and canonical and "LocalNoteGraphLinks" not in tables:
+            expected.discard("LocalNoteGraphLinks")
         if expected != tables:
             raise ValueError("mobile_plan_table_disposition_missing:" + family)
         for table in sorted(tables):

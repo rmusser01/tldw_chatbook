@@ -464,8 +464,8 @@ def test_private_lifecycle_verifies_fixed_native_partitions_before_owners(
                 key: versions(rollback)[key]
                 for key in ("db.chachanotes.primary", "db.workspaces", "db.agent_runs")
             } == {
-                "db.chachanotes.primary": 93,
-                "db.workspaces": 11,
+                "db.chachanotes.primary": 101,
+                "db.workspaces": 16,
                 "db.agent_runs": 33,
             }
             assert lifecycle.source.path.is_file()

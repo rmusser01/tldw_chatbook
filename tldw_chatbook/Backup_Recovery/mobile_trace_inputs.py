@@ -104,7 +104,11 @@ def _check_trace_members(reads):
 
 
 def _read_trace_inputs(reads, *, _read_budget=None):
-    from .mobile_captured_sqlite import _CapturedSQLite, _legacy_absent
+    from .mobile_captured_sqlite import (
+        _CapturedSQLite,
+        _legacy_absent,
+        _native_columns_match,
+    )
 
     if type(reads) is not _CapturedSQLite:
         raise ValueError("mobile_trace_native_snapshot_required")
@@ -122,7 +126,14 @@ def _read_trace_inputs(reads, *, _read_budget=None):
         if family == "chat"
     }
     if any(
-        catalog.get((purpose, table)) != spec.columns
+        not _native_columns_match(
+            purpose,
+            "chat",
+            table,
+            catalog.get((purpose, table)),
+            spec.columns,
+            next(v for p, f, v in reads.versions if (p, f) == (purpose, "chat")),
+        )
         for purpose in ("legacy", "canonical")
         for table, spec in specs.items()
         if not _legacy_absent(reads, purpose, "chat", table)
@@ -149,7 +160,7 @@ def _read_trace_inputs(reads, *, _read_budget=None):
             cursor = connection.execute('SELECT * FROM "' + table + '"')
             try:
                 columns = tuple(column[0] for column in cursor.description)
-                if columns != spec.columns:
+                if columns != catalog[purpose, table]:
                     raise ValueError("mobile_trace_schema_mismatch")
                 while True:
                     archive_reader._check(reads.cancel)

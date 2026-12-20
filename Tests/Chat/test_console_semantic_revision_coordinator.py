@@ -1244,3 +1244,40 @@ def test_chat_persistence_service_exposes_shared_coordinator(
         service.semantic_revision_coordinator.repository
         is service.console_trace_repository
     )
+
+
+@pytest.mark.parametrize("version", [81, 92, 100])
+def test_captured_revision_reads_use_the_source_attachment_schema(
+    tmp_path: Path, version: int
+) -> None:
+    """Reopen the archived partition under the current reader without migrating it."""
+    from contextlib import closing
+
+    from Tests.ChaChaNotesDB.historical_bootstrap import chachanotes_db_at_version
+    from tldw_chatbook.Chat.console_semantic_revision import (
+        project_semantic_revision_provider_messages,
+    )
+    from tldw_chatbook.Chat.console_trace_read_budget import _TraceReadBudget
+
+    path = tmp_path / "captured.db"
+    with chachanotes_db_at_version(path, version) as archived:
+        conversation, message = _message(archived)
+        with archived.transaction(immediate=True) as cursor:
+            revision = SemanticRevisionCoordinator(archived).ensure_current_revision(
+                cursor, message_id=message
+            )
+
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as captured:
+        cursor = captured.cursor()
+        budget = _TraceReadBudget()
+        single = SemanticRevisionCoordinator._message_envelope(
+            cursor, message, _read_budget=budget
+        )
+        batch = project_semantic_revision_provider_messages(
+            cursor,
+            revision_ids=(revision.revision_id,),
+            expected_conversation_id=conversation,
+            _read_budget=budget,
+        )
+        assert single["content"] == batch[revision.revision_id]["content"] == "before"
+        assert "attachment_display_name" not in single

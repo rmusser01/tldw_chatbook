@@ -321,8 +321,9 @@ compatibility exports.
 `<user_data_dir>/mobile` independently of canonical DB overrides. Read-only
 private SQLite inspection validates exact legacy catalogs (ChaChaNotes v81–v92,
 Workspaces v8–v10, AgentRuns v24–v25 including both ADR-147 and ADR-344 SQL
-variants) against the installed canonical heads (**ChaChaNotes v93, Workspaces
-v11, AgentRuns v33**). Unknown content, unsupported schemas, unresolved artifact
+variants) against the installed canonical heads (**ChaChaNotes v101, Workspaces
+v16, AgentRuns v33**). Notes, Chat and Research sync state stays with the
+canonical profile. Legacy imports cannot create sync bindings. Unknown content, unsupported schemas, unresolved artifact
 or physical Git/worktree dependencies, unsafe aliases, and unsupported populated
 source portrait, review, prompt-mixin, or tool preference tables refuse before any write. Historical
 note file locators remain admitted DB metadata without capturing external files

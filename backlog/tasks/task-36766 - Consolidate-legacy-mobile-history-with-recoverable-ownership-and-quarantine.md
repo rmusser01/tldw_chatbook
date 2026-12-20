@@ -44,7 +44,7 @@ Reason: Direct implementation of approved source-addressed recoverable consolida
 
 1. Establish physical legacy source discovery, read-only preview, and incompatible-preview preflight (`Backup_Recovery/profile_paths.py`, `mobile_consolidation.py`, `DB/mobile_preview_lineage.py`).
 2. Implement exclusive ADR-126 maintenance admission, two-partition capture (legacy source + canonical rollback), and journaled temp-inode creation for missing optional targets.
-3. Ship file-backed migrations to installed heads (ChaChaNotes v91, Workspaces v11, AgentRuns v32/v33) with exact legacy catalog support (Chat v81–90, Workspace v8–10, AgentRuns v24–25), batch receipts, and immutable `mobile_import_authority_holds`.
+3. Ship file-backed migrations to installed heads (ChaChaNotes v101, Workspaces v16, AgentRuns v32/v33) with exact legacy catalog support (Chat v81–92, Workspace v8–10, AgentRuns v24–25), batch receipts, and immutable `mobile_import_authority_holds`.
 4. Implement all-owner preflight, reader retirement before writes, atomic per-owner commits, imported `agents.history` custody, SafetyCopy preservation of unchanged builtin artwork and empty default history dirs, and receipt-first resume/rollback (`consolidate-mobile`, `recover`).
 5. Gate all automatic-work, Goal, wake, chain, workspace-binding, and Notes startup consumers against imported authority while allowing read-only inspection, explicit checkpoint `Discard`, and eligible Goal `Remove payloads`.
 <!-- SECTION:PLAN:END -->
@@ -52,7 +52,9 @@ Reason: Direct implementation of approved source-addressed recoverable consolida
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Implemented under ADR-244 and ADR-126 across `Backup_Recovery/mobile_*.py`, `DB/mobile_*.py`, and migrations `chachanotes_v90_to_v91_mobile_consolidation.sql`, `workspaces_v10_to_v11_mobile_consolidation.sql`, `agent_runs_v31_to_v32_console_command_receipts.sql`, and `agent_runs_v32_to_v33_mobile_consolidation.sql`.
+Implemented under ADR-244 and ADR-126 across `Backup_Recovery/mobile_*.py`, `DB/mobile_*.py`, and migrations `chachanotes_v100_to_v101_mobile_consolidation.sql`, `workspaces_v15_to_v16_mobile_consolidation.sql`, `agent_runs_v31_to_v32_console_command_receipts.sql`, and `agent_runs_v32_to_v33_mobile_consolidation.sql`.
+
+The v101 and v16 migrations follow the existing sync histories. Captured traces read the attachment layout from the original database stamp. Legacy rows receive no new sync bindings or links.
 
 Key boundaries preserved:
 - Read-only preflight refuses incompatible unmerged preview stamps before writer initialization while leaving main and existing WAL files intact.

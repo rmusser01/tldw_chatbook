@@ -13,10 +13,45 @@ from tldw_chatbook.DB.recovery_operations import _AGENT_RUNS_SCHEMA, recovery_ad
 
 
 @pytest.mark.parametrize(
+    "owner_id,filename",
+    [
+        ("db.chachanotes.primary", "chachanotes_v100_to_v101_mobile_consolidation.sql"),
+        ("db.workspaces", "workspaces_v15_to_v16_mobile_consolidation.sql"),
+        ("db.agent_runs", "agent_runs_v32_to_v33_mobile_consolidation.sql"),
+    ],
+)
+def test_installed_mobile_migration_matches_packaged_sql(owner_id, filename):
+    from pathlib import Path
+
+    from tldw_chatbook.DB import mobile_import_authority
+    from tldw_chatbook.DB.sql_identifier_core import split_migration_statements
+
+    path = Path(mobile_import_authority.__file__).with_name("migrations") / filename
+    statements = split_migration_statements(
+        path.read_text(encoding="utf-8"), error_type=ValueError
+    )
+    owner = next(
+        item
+        for item in (*core_adapters(), *recovery_adapters())
+        if item.owner_id == owner_id
+    )
+    policy = owner.schema_policy()
+    (installed,) = (
+        sql for _, end, sql in policy.migration_steps if end == max(policy.versions)
+    )
+    if owner_id == "db.chachanotes.primary":
+        # The Chat owner records its schema stamp separately from the DDL.
+        installed = installed[:-1]
+    assert tuple(s.strip().rstrip(";") for s in statements) == tuple(
+        s.strip().rstrip(";") for s in installed
+    )
+
+
+@pytest.mark.parametrize(
     "leaf,owner_id,old,new",
     [
-        ("chat.db", "db.chachanotes.primary", 81, 93),
-        ("workspaces.db", "db.workspaces", 8, 11),
+        ("chat.db", "db.chachanotes.primary", 81, 101),
+        ("workspaces.db", "db.workspaces", 8, 16),
         ("runs.db", "db.agent_runs", 25, 33),
     ],
 )
@@ -98,18 +133,24 @@ def test_populated_native_workflow_checkpoints_validate_before_mobile_upgrade(
             make_workflow_request(tmp_path), launch_id="historical"
         )
         closed = db.workflow_runs.set_status(
-            created.id, status="closed", expected_control_revision=created.control_revision
+            created.id,
+            status="closed",
+            expected_control_revision=created.control_revision,
         )
         db.workflow_runs.remove_payloads(
             closed.id, expected_control_revision=closed.control_revision
         )
         with db.connection() as original, closing(sqlite3.connect(path)) as installed:
-            for sql in sorted(catalog, key=lambda sql: not sql.startswith("CREATE TABLE")):
+            for sql in sorted(
+                catalog, key=lambda sql: not sql.startswith("CREATE TABLE")
+            ):
                 if not sql.startswith("CREATE TABLE sqlite_sequence"):
                     installed.execute(sql)
             installed.execute("INSERT INTO schema_version VALUES (?)", (version,))
             for table in ("automatic_work_chains", "workflow_runs"):
-                columns = tuple(row[1] for row in installed.execute(f"PRAGMA table_info({table})"))
+                columns = tuple(
+                    row[1] for row in installed.execute(f"PRAGMA table_info({table})")
+                )
                 names = ", ".join(columns)
                 values = original.execute(f"SELECT {names} FROM {table}").fetchone()
                 installed.execute(
@@ -118,12 +159,18 @@ def test_populated_native_workflow_checkpoints_validate_before_mobile_upgrade(
                 )
             installed.commit()
     path.chmod(0o600)
-    owner = next(item for item in recovery_adapters() if item.owner_id == "db.agent_runs")
+    owner = next(
+        item for item in recovery_adapters() if item.owner_id == "db.agent_runs"
+    )
     assert validate_candidate(owner, path, Event(), migrate=False) == ()
     assert validate_candidate(owner, path, Event(), migrate=True) == ()
     with closing(sqlite3.connect(path)) as conn:
-        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone() == (33,)
-        assert conn.execute("SELECT id, status FROM workflow_runs").fetchall() == [(created.id, "removed")]
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone() == (
+            33,
+        )
+        assert conn.execute("SELECT id, status FROM workflow_runs").fetchall() == [
+            (created.id, "removed")
+        ]
 
 
 def test_owner_migration_failure_rolls_back_new_tables_and_version(
@@ -178,7 +225,7 @@ def test_all_registered_native_mobile_column_projections(tmp_path):
 
     assert next(row[3:] for row in _FAMILIES if row[0] == "chat") == (
         (81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92),
-        93,
+        101,
     )
     specs = {(s.family, s.table): s for s in _TABLES}
     schemas = [
@@ -186,10 +233,10 @@ def test_all_registered_native_mobile_column_projections(tmp_path):
     ]
     schemas += [
         ("workspaces", v, c, None)
-        for v, c in recovery_operations._WORKSPACES_SCHEMA
-        if v in (8, 9, 10, 11)
+        for v, c in recovery_operations._workspace_catalog()[0]
+        if v in (8, 9, 10, 16)
     ]
-    for version in range(81, 94):
+    for version in (*range(81, 93), 101):
         schemas += [
             ("chat", version, c, None)
             for c in getattr(recovery_core_schema, f"CHACHANOTES_V{version}_SCHEMAS")
@@ -207,7 +254,7 @@ def test_all_registered_native_mobile_column_projections(tmp_path):
         (90, "TRACE_CALL_RUN_INDEX_V90"),
         (91, "SEQUENCE_LINEAGE_V91"),
         (92, "TOOL_OVERRIDES_V92"),
-        (93, "MOBILE_V93"),
+        (101, "MERGED_V101"),
     ):
         for catalog in getattr(recovery_operations, f"_SUBSCRIPTIONS_{name}_SCHEMAS"):
             for subscriptions_version in (2, 3):
@@ -222,7 +269,7 @@ def test_all_registered_native_mobile_column_projections(tmp_path):
     for family, version, catalog, subscriptions_version in schemas:
         shared = family == "shared_subscriptions"
         projected_family = "chat" if shared else family
-        target = {"chat": 93, "workspaces": 11, "runs": 33}[projected_family]
+        target = {"chat": 101, "workspaces": 16, "runs": 33}[projected_family]
         purpose = "canonical" if version == target else "legacy"
         with closing(sqlite3.connect(":memory:")) as conn:
             _install_canvas_revision_payload_validator(conn)
@@ -268,6 +315,9 @@ def test_all_registered_native_mobile_column_projections(tmp_path):
                 if spec is not None:
                     for column in set(spec.columns) - set(columns):
                         assert column in {
+                            "attachment_display_name",
+                            "conversation_id",
+                            "message_id",
                             "archived_at",
                             "archive_revision",
                             "review_boundary_id",
@@ -290,6 +340,7 @@ def test_all_registered_native_mobile_column_projections(tmp_path):
                                     "hidden",
                                 ),
                                 row,
+                                strict=True,
                             )
                         )
                         for row in metadata
@@ -333,7 +384,7 @@ def test_all_registered_native_mobile_column_projections(tmp_path):
 
 
 @pytest.mark.parametrize("route", ["runtime", "recovery"])
-def test_native_mixin_v86_migrates_to_mobile_v91_without_losing_attempts(
+def test_native_mixin_v86_migrates_to_mobile_v101_without_losing_attempts(
     tmp_path, route
 ):
     from Tests.ChaChaNotesDB.historical_bootstrap import chachanotes_db_at_version
@@ -350,7 +401,7 @@ def test_native_mixin_v86_migrates_to_mobile_v91_without_losing_attempts(
                 cursor, conversation_id, batch=attempt(), native_message_ids=messages
             )
     original = source.read_bytes()
-    candidate = tmp_path / "mobile-v91.sqlite"
+    candidate = tmp_path / "mobile-v101.sqlite"
     copy_private_sqlite("recovery.core.chachanotes", source, candidate)
     if route == "runtime":
         db = CharactersRAGDB(candidate, "mobile-mixin-migration")
@@ -367,7 +418,7 @@ def test_native_mixin_v86_migrates_to_mobile_v91_without_losing_attempts(
             connection.execute(
                 "SELECT version FROM db_schema_version WHERE schema_name='rag_char_chat_schema'"
             ).fetchone()[0]
-            == 93
+            == 101
         )
         assert (
             read_attempt(
@@ -386,8 +437,8 @@ def test_native_mixin_v86_migrates_to_mobile_v91_without_losing_attempts(
 
 
 @pytest.mark.parametrize("route", ["runtime", "recovery"])
-@pytest.mark.parametrize("source_version", [87, 88, 89, 90, 91, 92])
-def test_populated_native_child_history_reaches_exact_mobile_v93(
+@pytest.mark.parametrize("source_version", [87, 88, 89, 90, 91, 92, 100])
+def test_populated_native_child_history_reaches_exact_mobile_v101(
     tmp_path, route, source_version
 ):
     from Tests.ChaChaNotesDB.historical_bootstrap import chachanotes_db_at_version
@@ -398,7 +449,7 @@ def test_populated_native_child_history_reaches_exact_mobile_v93(
     from tldw_chatbook.DB.private_sqlite import copy_private_sqlite
     from tldw_chatbook.DB.recovery_core_schema import (
         CHACHANOTES_V88_LOCATOR_INDEXES,
-        CHACHANOTES_V93_SCHEMAS,
+        CHACHANOTES_V101_SCHEMAS,
     )
 
     source = tmp_path / f"native-child-v{source_version}.sqlite"
@@ -427,7 +478,7 @@ def test_populated_native_child_history_reaches_exact_mobile_v93(
                 )
             }
     original = source.read_bytes()
-    candidate = tmp_path / "mobile-child-v91.sqlite"
+    candidate = tmp_path / "mobile-child-v101.sqlite"
     copy_private_sqlite("recovery.core.chachanotes", source, candidate)
     owner = next(
         item for item in core_adapters() if item.owner_id == "db.chachanotes.primary"
@@ -440,7 +491,7 @@ def test_populated_native_child_history_reaches_exact_mobile_v93(
         assert validate_candidate(owner, candidate, Event(), migrate=True) == ()
     with closing(sqlite3.connect(candidate)) as raw:
         assert raw.execute("SELECT version FROM db_schema_version").fetchall() == [
-            (93,)
+            (101,)
         ]
         catalog = tuple(
             sql
@@ -448,7 +499,7 @@ def test_populated_native_child_history_reaches_exact_mobile_v93(
                 "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name"
             )
         )
-        assert catalog in CHACHANOTES_V93_SCHEMAS
+        assert catalog in CHACHANOTES_V101_SCHEMAS
         for table, rows in before.items():
             assert raw.execute("SELECT * FROM " + table).fetchall() == rows
         locators = dict(
@@ -465,3 +516,40 @@ def test_populated_native_child_history_reaches_exact_mobile_v93(
         assert raw.execute("PRAGMA foreign_key_check").fetchall() == []
     assert validate_candidate(owner, candidate, Event(), migrate=False) == ()
     assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize("route", ["runtime", "recovery"])
+def test_workspace_before_mobile_keeps_research_sync_state(
+    tmp_path, monkeypatch, route
+):
+    from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
+
+    path = tmp_path / "workspaces.sqlite"
+    with monkeypatch.context() as previous:
+        previous.setattr(WorkspaceDB, "_CURRENT_SCHEMA_VERSION", 15)
+        with closing(WorkspaceDB(path)) as old, old.transaction() as conn:
+            conn.execute(
+                "INSERT INTO quick_note_sync_selections(selection_key) VALUES ('retained')"
+            )
+            assert (
+                conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+                == 15
+            )
+    owner = next(
+        item for item in recovery_adapters() if item.owner_id == "db.workspaces"
+    )
+    if route == "recovery":
+        assert validate_candidate(owner, path, Event(), migrate=True) == ()
+    with closing(WorkspaceDB(path)) as current, current.connection() as conn:
+        assert current.get_schema_version() == 16
+        assert (
+            conn.execute("SELECT selection_key FROM quick_note_sync_selections").fetchall()[0][0]
+            == "retained"
+        )
+        assert (
+            conn.execute(
+                "SELECT count(*) FROM mobile_import_authority_holds"
+            ).fetchone()[0]
+            == 0
+        )
+    assert validate_candidate(owner, path, Event(), migrate=False) == ()

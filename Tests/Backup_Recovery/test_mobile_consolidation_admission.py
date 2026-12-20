@@ -339,7 +339,7 @@ def test_grant_refuses_foreign_repository_path_factory_thread_and_stale_config(
                 metadata.execute("SELECT MAX(version) FROM schema_version").fetchone()[
                     0
                 ]
-                == 11
+                == 16
             )
             metadata.close()
             with pytest.raises(sqlite3.ProgrammingError, match="closed database"):

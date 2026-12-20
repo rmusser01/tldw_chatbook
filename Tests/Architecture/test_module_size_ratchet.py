@@ -567,8 +567,8 @@ _BUDGETS: dict[str, int] = {
     # the setup probe uses instead of private members. 29257, exact.
     # 2026-12-14, rebased onto dev a687dcc72b (29,243 measured): TASK-34100.28's
     # +13 on top, 29,256, exact.
-    # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29248,
+    # PR #3345 after extracting the shared runtime and integrating portable sync.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28915,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -2416,9 +2416,8 @@ _BUDGETS: dict[str, int] = {
     # allowlist entry; dev pinned this row while the branch was in flight.
     # owner decision 2026-10-04 (expand limits): 2026-11-29 TASK-33621.110.1
     # +2 -- ArtifactFormat gains MLX and NEMO for managed speech models.
-    # 2026-12-20, dev 25b29cdea8 after #4151 (+394): lease managed models and projectors for local launches.
-    # Exact dev measurement. PR #4140 leaves this module unchanged.
-    "tldw_chatbook/Model_Artifacts/service.py": 5292,
+    # PR #3345 after extracting immutable model artifact descriptors.
+    "tldw_chatbook/Model_Artifacts/service.py": 4646,
     # TASK-36947.6: the config-getter default DB is gone (-15).
     # 2026-11-05, TASK-38226: the Markdown card regexes moved to
     # Character_Chat/card_markdown_scan.py as linear scans; 4,760 -> 4,758
