@@ -933,7 +933,7 @@ LIBRARY_MODAL_LAUNCH_EDGES = (
     _edge(
         _NOTES_CONTROLLER_FILE,
         "LibraryNotesController",
-        "handle_library_notes_trash_delete",
+        "_show_note_purge_confirmation",
         ConfirmationDialog,
     ),
     _edge(
