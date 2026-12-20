@@ -101,6 +101,9 @@ def display_literal(value: str) -> str:
 
 #: TASK-47887: how much of a file write the card shows; Details has it all.
 WRITE_PREVIEW_BYTES = 64 * 1024
+#: Only this much of the content is redacted for the preview: it covers the
+#: 64 KB shown plus room for a key block that crosses the cut (security review).
+WRITE_PREVIEW_REDACT_CHARS = WRITE_PREVIEW_BYTES + 16 * 1024
 _WRITE_ACTIONS = {
     "create": "Creates a new file",
     "overwrite": "Overwrites the existing file",
@@ -114,22 +117,20 @@ _WRITE_ACTIONS = {
 def _write_preview(call: MCPPendingCall, disposition: str) -> dict[str, str] | None:
     """The fs_write card's facts line and preview, built on the run's worker.
 
-    TASK-47887 review: counts survive a lone surrogate. Each secret-shaped
-    span is hidden (as in Details) across the whole content before the cut,
-    and counted. CRLF reads as one line break; every other control, bidi
-    and zero-width character shows as an escape, and the 64 KB cut never
-    splits one.
+    TASK-47887 reviews: counts survive a lone surrogate. Each secret span of
+    a bounded prefix is hidden (as in Details) before the cut, and counted
+    with the lines it covers. CRLF reads as one line break; every other
+    control, bidi and zero-width character shows as an escape, and the
+    64 KB cut never splits one.
     """
     content = (call.arguments or {}).get("content")
     if call.tool_name != "fs_write" or not isinstance(content, str):
         return None
     lines = content.count("\n") + (not content.endswith("\n") and bool(content))
     size = len(content.encode("utf-8", "surrogatepass"))
-    spans, hidden = redact_text_spans(content)
-    shown = str(redact_mapping({"content": spans})["content"])  # a whole-URL value
-    hidden += shown != spans
-    pieces, used, cut = [], 0, False
-    for char in shown.replace("\r\n", "\n"):
+    redacted = redact_text_spans(content[:WRITE_PREVIEW_REDACT_CHARS])
+    pieces, used, cut = [], 0, len(content) > WRITE_PREVIEW_REDACT_CHARS
+    for char in redacted.text.replace("\r\n", "\n"):
         piece = _literal(char, keep="\n\t")
         used += len(piece.encode("utf-8"))
         if used > WRITE_PREVIEW_BYTES:
@@ -140,8 +141,10 @@ def _write_preview(call: MCPPendingCall, disposition: str) -> dict[str, str] | N
     facts = f"{action} · {lines:,} lines · {size:,} bytes"
     if cut:
         facts += " · preview cut at 64 KB; Details has it all"
-    if hidden:
-        facts += f" · {hidden} secret{'s' if hidden != 1 else ''} hidden"
+    if redacted.secrets:
+        count = redacted.secrets
+        facts += f" · {count} secret{'s' if count != 1 else ''} hidden"
+        facts += f" ({redacted.lines:,} lines)" if redacted.lines else ""
     return {"facts": facts, "text": "".join(pieces)}
 
 

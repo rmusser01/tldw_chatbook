@@ -28,6 +28,7 @@ and_resume.py``) without also removing the now-orphaned widget code;
 
 from __future__ import annotations
 
+from contextlib import suppress
 from copy import deepcopy
 import math
 import time
@@ -1236,15 +1237,44 @@ class ChatApprovalCard(Container):
         A ``QueryError`` (an unmounted card) still goes to the caller, which
         swallows it and reports the sync undone. Any other error stops here,
         so it never reaches the timer or ``call_from_thread``; only its type
-        is logged, because rows hold user content.
+        is logged, because rows hold user content. The round is then denied
+        at once (security review): stale rows with dead buttons must not sit
+        on screen until the auto-deny.
         """
         try:
             self._render_batch(calls, **options)
-        except Exception as exc:  # noqa: BLE001 - the next sync rebuilds
+        except Exception as exc:  # noqa: BLE001 - the round is denied below
             self._batch_round_id = None
             if isinstance(exc, QueryError):
                 raise
             logger.warning(f"Approval card could not render a round ({type(exc).__name__})")
+            self._deny_unshowable(calls, options)
+
+    def _deny_unshowable(self, calls: list[dict[str, Any]], options: Mapping[str, Any]) -> None:
+        """Deny a round whose rows could not be built, with a reason the model reads."""
+        self._disable_batch_submit_controls()
+        with suppress(NoMatches):
+            self.query_one("#approval-title", Static).update(
+                "Couldn't show this request, so it was denied. Ask again."
+            )
+        round_id = options.get("round_id")
+        if round_id is None or options.get("phase") == "finishing":
+            return
+        view = options.get("view")
+        keys = (
+            [row.verdict_key for row in view.rows]
+            if view is not None
+            else [str(call.get("call_id") or call.get("llm_name") or "") for call in calls]
+        )
+        reason = "The approval card could not show this request."
+        self._batch_round_id = round_id  # a re-sync of this round keeps the notice
+        self.post_message(
+            self.ApprovalDecided(
+                dict.fromkeys(keys, "deny"),
+                round_id=round_id,
+                denial_reasons=dict.fromkeys(keys, reason),
+            )
+        )
 
     def _render_batch(
         self,

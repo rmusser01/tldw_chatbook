@@ -4,7 +4,7 @@ from html import unescape
 from typing import Any, ClassVar
 
 import pytest
-from textual.widgets import Button, Select
+from textual.widgets import Button, Select, Static
 
 from Tests.UI.consolidated_css import APP_STYLESHEETS
 from Tests.UI.test_console_mcp_approval import (
@@ -932,20 +932,28 @@ async def test_write_card_with_a_lone_surrogate_still_offers_its_decision():
 
 
 @pytest.mark.asyncio
-async def test_a_row_that_fails_to_build_does_not_wedge_the_card(monkeypatch):
-    """TASK-47887 review: set_batch stored the round id before building rows,
-    so after one failure every later sync returned early at the same-round
-    guard and the card stayed empty until it auto-denied. The failure also
-    escaped the production caller, which swallows only QueryError."""
+async def test_a_row_that_fails_to_build_denies_the_round_with_a_reason(monkeypatch):
+    """TASK-47887 reviews: a row that fails to build must not escape the
+    production caller (it swallows only QueryError), and must not leave a
+    card with stale rows and dead buttons until the auto-deny. The round is
+    denied at once, with a reason the model reads; only the error type is
+    logged."""
     from loguru import logger
+    from textual import on
 
     from tldw_chatbook.UI.Screens.chat_screen_state import TaskResumeState
     from tldw_chatbook.Widgets.Chat_Widgets import chat_approval_card as module
     from tldw_chatbook.Widgets.Chat_Widgets.chat_task_cards import ChatTaskCards
 
+    decided: list[Any] = []
+
     class TaskApp(_PaintedCardHarness):
         def compose(self):
             yield ChatTaskCards()
+
+        @on(ChatApprovalCard.ApprovalDecided)
+        def _record(self, event: ChatApprovalCard.ApprovalDecided) -> None:
+            decided.append(event)
 
     view, call = _write_round("x\n")
     state = TaskResumeState(
@@ -953,15 +961,11 @@ async def test_a_row_that_fails_to_build_does_not_wedge_the_card(monkeypatch):
             "calls": [call], "timeout_seconds": 0, "round_id": "w", "view": view
         }
     )
-    real = module._write_preview_children
-    failures = [RuntimeError("private row text")]
 
-    def flaky(entry):
-        if failures:
-            raise failures.pop()
-        return real(entry)
+    def broken(entry):
+        raise RuntimeError("private row text")
 
-    monkeypatch.setattr(module, "_write_preview_children", flaky)
+    monkeypatch.setattr(module, "_write_preview_children", broken)
     logged: list[str] = []
     app = TaskApp()
     async with app.run_test(size=(120, 40)) as pilot:
@@ -969,12 +973,16 @@ async def test_a_row_that_fails_to_build_does_not_wedge_the_card(monkeypatch):
         try:
             cards = app.query_one(ChatTaskCards)
             assert cards.sync_state(state) is True  # nothing escapes the caller
-            assert any("RuntimeError" in line for line in logged)
-            assert not any("private row text" in line for line in logged)
-            cards.sync_state(state)
             await pilot.pause()
         finally:
             logger.remove(sink)
+        assert any("RuntimeError" in line for line in logged)
+        assert not any("private row text" in line for line in logged)
+        (event,) = decided
+        key = view.rows[0].verdict_key
+        assert event.round_id == "w" and dict(event.decisions) == {key: "deny"}
+        assert "could not show" in event.decisions.denial_reasons[key]
         card = cards.query_one(ChatApprovalCard)
-        assert list(card.query(".approval-row-write-preview"))
-        assert list(card.query(f".{_FAST_APPROVE_CLASS}"))
+        title = str(card.query_one("#approval-title", Static).content)
+        assert title == "Couldn't show this request, so it was denied. Ask again."
+        assert card.query_one("#approval-deny-all", Button).disabled

@@ -187,3 +187,67 @@ def test_display_redaction_preserves_nonsecret_urls_paths_and_prose(value):
 def test_malformed_url_is_safe_to_display_without_query_credentials(url):
     assert redact_url(url) == REDACTED
     assert redact_mapping({"uri": url}) == {"uri": REDACTED}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://api.example.com/search?q=foo bar&api_key=SECRETVALUE123",
+        "//api.example.com/x?api_key=SECRETVALUE123 (retry 2)",
+        "https://h/?q=a b&password=hunter2",
+    ],
+)
+def test_text_that_starts_like_a_url_with_a_secret_query_is_hidden_whole(value):
+    """TASK-47887 security review: a value with whitespace is not read as one
+    URL any more, but mapping and log callers must still never show its
+    secret query; only the approval preview gets per-span redaction."""
+    assert redact_mapping({"url": value}) == {"url": REDACTED}
+
+
+def test_text_that_starts_like_a_url_without_a_secret_is_left_alone():
+    value = "name: x\nother: y z\n"
+    assert redact_mapping({"content": value}) == {"content": value}
+
+
+_ADVERSARIAL = {
+    "a.": "a." * 32768,
+    "sk-": "sk-" * 21845,
+    "x@": "x@" * 32768,
+    "-eyJ": "-eyJ" * 16384,
+    "a:": "a:" * 32768,
+    "url+a:": "http://" + "a:" * 32000,
+    "-AKIA": "-AKIA" * 13107,
+    "BEGIN": ("-----BEGIN " + "A " * 50) * 590,
+    "PEM no END": "-----BEGIN PRIVATE KEY-----\n" + ("A" * 64 + "\n") * 1000,
+    "token=": "token=" * 10922,
+    "a=": "a=" * 32768,
+    "basic": "basic " * 10922,
+    "https://": "https://" * 8192,
+}
+
+
+@pytest.mark.parametrize("label", sorted(_ADVERSARIAL))
+def test_every_redaction_pattern_is_linear_on_adversarial_input(label):
+    """TASK-47887 security review: the URL span pattern took 37.9 s on 64 KB
+    of "a."; redaction runs on the run's worker before the card shows."""
+    import time
+
+    from tldw_chatbook.MCP import redaction
+
+    text = _ADVERSARIAL[label]
+    free_text = (
+        *redaction._SECRET_VALUE_PATTERNS,
+        *getattr(redaction, "_SPAN_PATTERNS", ()),
+        *getattr(redaction, "_TOKEN_PATTERNS", ()),
+        redaction._URL_SPAN_RE,
+    )
+    checks = [(pattern.pattern[:40], pattern.findall) for pattern in free_text]
+    checks += [("redact_text_spans", redaction.redact_text_spans)]
+    checks += [("redact_mapping", lambda t: redact_mapping({"v": t}))]
+    checks += [("redact_args", lambda t: redact_args([t, "--token", t]))]
+    checks += [("redact_url", redact_url)]
+    for name, run in checks:
+        start = time.perf_counter()
+        run(text)
+        elapsed = time.perf_counter() - start
+        assert elapsed < 0.5, f"{name} took {elapsed:.2f}s on {label}"

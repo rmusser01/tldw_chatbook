@@ -10,7 +10,12 @@ from threading import Event
 from typing import TYPE_CHECKING
 from unicodedata import category
 
-from tldw_chatbook.MCP.redaction import redact_args, redact_mapping, redact_text_spans
+from tldw_chatbook.MCP.redaction import (
+    is_secret_key,
+    redact_args,
+    redact_mapping,
+    redact_text_spans,
+)
 
 if TYPE_CHECKING:
     from tldw_chatbook.Chat.approval_presentation import ApprovalRowView
@@ -57,18 +62,19 @@ def iter_redacted_details(
         for index, arguments in enumerate(argument_sets):
             if index or targets:
                 yield ","
-            # A key-shaped span hides itself, not the whole value: the write
-            # preview does the same, so the two match (TASK-47887 review).
-            display_arguments = {
-                key: redact_text_spans(value)[0] if isinstance(value, str) else value
-                for key, value in arguments.items()
-            }
+            display_arguments = dict(arguments)
             argv = display_arguments.get("argv")
             if isinstance(argv, (list, tuple)) and all(
                 isinstance(arg, str) for arg in argv
             ):
                 display_arguments["argv"] = redact_args(argv)
-            yield from encoder.iterencode(redact_mapping(display_arguments))
+            safe = redact_mapping(display_arguments)
+            # Top-level text hides each secret span, not the whole value, as
+            # the write preview does (TASK-47887 reviews).
+            for key, value in arguments.items():
+                if isinstance(value, str) and not is_secret_key(key):
+                    safe[key] = redact_text_spans(value).text
+            yield from encoder.iterencode(safe)
         yield "]"
 
     buffer = ""

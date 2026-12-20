@@ -632,8 +632,9 @@ The card shows the captured action and targets, permission profile and location.
 A workspace's own profile is named after the workspace ("Pac-Man workspace"),
 and a workspace folder by its folder name. When two of the run's folders share a
 name, the card adds parent folders until they differ ("a/src", "b/src"). A folder
-on a remote host names the host ("src on devbox"; no user name, and a port only
-when two folders differ by port alone), and its effects line says
+on a remote host names the host ("src on devbox"). It adds the user or the
+port only when another folder with the same host and path differs in it ("src
+on alice@devbox", "src on devbox:2222"), and its effects line says
 **on the remote host** instead of **local data**. Hover the line for the
 folder's full path or SSH address and the profile id that Settings ▸ Tools &
 MCP ▸ Permissions lists; open **Details** for the folder id when the call named
@@ -658,10 +659,20 @@ count as an earlier write. For a folder on a remote host the card just says
 "Writes the file". The preview keeps line breaks (a Windows CRLF reads as one)
 and tabs, and shows every other control, bidi and zero-width character as a
 visible escape (`\x1b`, `\u202e`), so file content cannot move the cursor or
-set the clipboard. Each credential-shaped part of the content, such as an API
-key or a private-key block, is hidden as `***` in the preview and in
-**Details**. The rest of the file stays readable, and the size line says how
-many were hidden ("1 secret hidden").
+set the clipboard. Each credential in the content is hidden as `***` in the
+preview and in **Details**. That covers API keys and tokens to their last
+character, a URL's password or secret query value, and the value of an
+assignment such as `DB_PASSWORD=...` or `"api_key": "..."`. The rest of the
+file stays readable, and the size line says how many were hidden ("2 secrets
+hidden"). A private-key block is hidden whole only when every line between its
+BEGIN and END lines is key data, and the size line then gives the lines hidden
+("1 secret hidden (28 lines)"). A BEGIN line followed by anything else hides
+only itself, so a planted marker cannot hide the code after it. For very large
+content, only the start is checked and previewed.
+
+If the card cannot show a request at all, it denies the round at once and says
+so ("Couldn't show this request, so it was denied. Ask again."). The agent is
+told why, and can make the request again.
 
 Identifying fields show line breaks and terminal formatting as visible escapes,
 such as `\n`. **Agent stated reason** labels the agent's advisory explanation.

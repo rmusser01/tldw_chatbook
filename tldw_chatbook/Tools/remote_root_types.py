@@ -167,20 +167,17 @@ def local_root_path(root: Path | AdmittedRoot, *, site: str) -> Path:
     return Path(root)
 
 
-def _locator(root: Path | AdmittedRoot) -> tuple[str, str, tuple[str, ...]]:
-    """``(host, port, path parts)``; host and port are "" for a local root.
-
-    The host drops any ``user@`` (TASK-47886 review); an IPv6 host keeps its
-    brackets.
-    """
+def _locator(root: Path | AdmittedRoot) -> tuple[str, str, str, tuple[str, ...]]:
+    """``(user, host, port, path parts)``; all but the parts are "" for a
+    local root. An IPv6 host keeps its brackets (TASK-47886 review)."""
     if not isinstance(root, RemoteRoot):
-        return "", "", (root.path if isinstance(root, LocalRoot) else Path(root)).parts
+        return "", "", "", (root.path if isinstance(root, LocalRoot) else Path(root)).parts
     authority = _ssh_display_uri(root.canonical_locator)[len("ssh://") :].partition("/")[0]
-    host = authority.rpartition("@")[2]
+    user, _at, host = authority.rpartition("@")
     head, colon, port = host.rpartition(":")
     if colon and port.isdigit() and (not head.startswith("[") or head.endswith("]")):
-        return head, port, root.root.parts
-    return host, "", root.root.parts
+        return user.partition(":")[0], head, port, root.root.parts
+    return user.partition(":")[0], host, "", root.root.parts
 
 
 def root_display_name(
@@ -188,18 +185,22 @@ def root_display_name(
 ) -> str:
     """The folder's own name for display; a root alias is an id (TASK-47886).
 
-    A remote root adds its host ("src on devbox"), and its port only when
-    another admitted root differs from it by port alone. When another root on
-    the same host has the same name, parent folders are added until the two
-    differ ("a/src", "b/src").
+    A remote root adds its host ("src on devbox"). The user and the port
+    appear only when another admitted root with the same host and path
+    differs in them ("src on alice@devbox", "src on devbox:2222"). When
+    another root on the same host has the same name, parent folders are
+    added until the two differ ("a/src", "b/src").
     """
-    host, port, parts = _locator(root)
-    peers = [(p, pt) for h, pt, p in map(_locator, siblings) if h == host]
-    others = [p for p, _pt in peers if p != parts]
+    user, host, port, parts = _locator(root)
+    peers = [(u, pt, p) for u, h, pt, p in map(_locator, siblings) if h == host]
+    others = [p for _u, _pt, p in peers if p != parts]
     depth = 1
     while depth < len(parts) and any(p[-depth:] == parts[-depth:] for p in others):
         depth += 1
     name = "/".join(parts[-depth:]).replace("//", "/") or str(root)
-    if port and any(p == parts and pt != port for p, pt in peers):
+    twins = [(u, pt) for u, pt, p in peers if p == parts]
+    if user and any(u != user for u, _pt in twins):
+        host = f"{user}@{host}"
+    if port and any(pt != port for _u, pt in twins):
         host = f"{host}:{port}"
     return f"{name} on {host}" if host else name

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections.abc import Mapping, Sequence
-from typing import Any
-from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
+from typing import Any, NamedTuple
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 REDACTED = "***"
 _MAX_URL_NESTING = 8
@@ -53,29 +54,29 @@ def _is_plausible_flag(text: str) -> bool:
 #: ordinary prose must NOT match. Over-redaction makes an approval card useless
 #: for deciding whether to approve, so these patterns describe specific
 #: credential formats rather than "looks random".
-_SECRET_VALUE_PATTERNS = (
-    # PEM/PGP private key block. The header ends `-----` for PEM but
-    # `KEY BLOCK-----` for PGP, so the anchor stops at PRIVATE KEY.
-    re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY"),
+#: TASK-47887 security review: each token pattern starts after a lookbehind,
+#: not ``\b``, so a run like "-eyJ-eyJ..." or "sk-sk-..." is scanned once
+#: rather than once per start (quadratic: seconds on 64 KB of file content).
+_TOKEN_PATTERNS = (
     # JWT: three base64url segments, and the header segment starts "eyJ".
-    re.compile(r"\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}"),
+    re.compile(r"(?<![\w-])eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}"),
     # OpenAI / Anthropic hyphenated keys. The long unhyphenated tail is what
     # separates a real key from a kebab-case path component: `sk-core-runtime-
     # helpers` is a directory, `sk-ant-api03-<32 chars>` is a credential.
-    re.compile(r"\bsk-(?:[A-Za-z0-9]+-)*[A-Za-z0-9_]{20,}"),
+    re.compile(r"(?<![\w-])sk-(?:[A-Za-z0-9]+-)*[A-Za-z0-9_]{20,}"),
     # Stripe-style underscore keys, which the hyphenated pattern never matched.
-    re.compile(r"\b[sprk]k_(?:live|test)_[A-Za-z0-9]{16,}"),
+    re.compile(r"(?<![\w-])[sprk]k_(?:live|test)_[A-Za-z0-9]{16,}"),
     # GitHub classic, fine-grained, and GitLab.
-    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"),
-    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"),
-    re.compile(r"\bglpat-[A-Za-z0-9_-]{16,}"),
+    re.compile(r"(?<![\w-])gh[pousr]_[A-Za-z0-9]{20,}"),
+    re.compile(r"(?<![\w-])github_pat_[A-Za-z0-9_]{20,}"),
+    re.compile(r"(?<![\w-])glpat-[A-Za-z0-9_-]{16,}"),
     # Slack bot/user tokens and app-level tokens.
-    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}"),
-    re.compile(r"\bxapp-[0-9]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"(?<![\w-])xox[baprs]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"(?<![\w-])xapp-[0-9]-[A-Za-z0-9-]{10,}"),
     # AWS access key id (fixed 20-char form).
     re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
     # Google API key (fixed 39-char form).
-    re.compile(r"\bAIza[0-9A-Za-z_-]{35,}"),
+    re.compile(r"(?<![\w-])AIza[0-9A-Za-z_-]{35,}"),
     # An Authorization header value, however it is labelled. The digit
     # lookahead and length floor are what stop this matching the English
     # sentence "supports basic authentication" -- credentials contain digits
@@ -84,40 +85,152 @@ _SECRET_VALUE_PATTERNS = (
         r"(?i)\b(?:bearer|basic)\s+(?=[A-Za-z0-9._~+/=-]*[0-9])"
         r"[A-Za-z0-9._~+/=-]{16,}"
     ),
+)
+_SECRET_VALUE_PATTERNS = (
+    # PEM/PGP private key block. The header ends `-----` for PEM but
+    # `KEY BLOCK-----` for PGP, so the anchor stops at PRIVATE KEY.
+    re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY"),
+    *_TOKEN_PATTERNS,
     # Credentials embedded in a connection URI: scheme://user:password@host
-    re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s:/@]+:[^\s/@]+@"),
+    re.compile(r"(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://[^\s:/@]++:[^\s/@]++@"),
 )
 
-
-#: Span form of the PEM/PGP pattern: the whole block, not just its header,
-#: so a file's key body is hidden too (to the end if the block is cut off).
-_PRIVATE_KEY_BLOCK_RE = re.compile(
-    r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY.*?"
-    r"(?:-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----|\Z)",
-    re.DOTALL,
+# -- Span mode: the approval write preview and Details (TASK-47887) -----------
+#: A private key block is hidden whole only when every line between BEGIN and
+#: END is key body: base64 in whole quads, a PGP checksum, an RFC 1421 or
+#: armor header with a plain value, or a blank line. Anything else (code)
+#: ends the block, and then only the header itself is hidden: a planted
+#: header must never hide the code after it (security review, Critical).
+_PEM_EOL = r"(?=[ \t]*+(?:\r?\n|\\n))"
+_PEM_SEP = r"[ \t]*+(?:\r?\n|\\n)[ \t]*+"
+_PEM_LINE = (
+    r"(?>(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)"
+    + _PEM_EOL
+    + r"|=[A-Za-z0-9+/]{4}"
+    + _PEM_EOL
+    + r"|(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset): [A-Za-z0-9 .,:/+_-]{0,100}"
+    + _PEM_EOL
+    + r"|"
+    + _PEM_EOL
+    + r")"
 )
+_PEM_LABEL = r"(?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
+#: Secret-looking assignments in free text, where the value has no known
+#: shape (``aws_secret_access_key = ...``, ``DB_PASSWORD=hunter2``,
+#: ``"api_key": "..."``). The key must hold a secret word and the value must
+#: be one plain token: a call, substitution or subscript stays readable.
+_ASSIGNMENT_RE = re.compile(
+    r"(?i)(?<![a-z0-9_.-])(?<!//)"
+    r"(?=[a-z0-9_.-]*?(?:token(?!s|iz)|secret|passw(?:or)?d|api[-_]?key|private[-_]?key"
+    r"|access[-_]?key|authorization|bearer|credential))"
+    r"[a-z0-9_.-]++[\"']?[ \t]*+[:=][ \t]*+"
+    r"(?:\"(?P<dq>[^\"\s$`();|&<>{}\\]++)\"|'(?P<sq>[^'\s$`();|&<>{}\\]++)'"
+    r"|(?P<bare>[^\s\"'$`();|&<>{}\\,\[\]]++)(?=[\s,;})\]&]|\Z))"
+)
+_SPAN_PATTERNS = (  # token patterns are run separately: they extend
+    re.compile(rf"-----BEGIN {_PEM_LABEL}(?:{_PEM_SEP}{_PEM_LINE})*+{_PEM_SEP}-----END {_PEM_LABEL}"),
+    re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?(?:-----)?"),
+    # Userinfo up to the LAST @ before the host: a password may hold an @.
+    re.compile(r"(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://[^\s/@:]*+:[^\s/]*@"),
+    _ASSIGNMENT_RE,
+)
+_TOKEN_TAIL_RE = re.compile(r"[A-Za-z0-9_-]*+")
+_URL_SPAN_RE = re.compile(r"(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://[^\s\"'<>`]++")
+_URL_EDGE = "".join(map(chr, range(0x21)))  # urlsplit strips these at the ends
 
 
-def redact_text_spans(text: str) -> tuple[str, int]:
+class SpanRedaction(NamedTuple):
+    """Free text with its secret spans hidden."""
+
+    text: str
+    secrets: int  # merged hidden spans, not pattern hits
+    lines: int  # lines inside spans that cross a line break
+
+
+def _merge(spans: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _extend_to_token_end(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Run each span to the end of its token (``sk-...-TAIL``); touching spans
+    merge. Right to left, so no stretch of text is scanned twice."""
+    out: list[tuple[int, int]] = []
+    for start, end in reversed(spans):
+        limit = out[-1][0] if out else len(text)
+        end = _TOKEN_TAIL_RE.match(text, end, limit).end()
+        if out and end >= limit:
+            end = out.pop()[1]
+        out.append((start, end))
+    return out[::-1]
+
+
+def redact_text_spans(text: str) -> SpanRedaction:
     """Hide each credential-shaped span of free text, and count them.
 
-    For long text such as file content: one fake key in a comment hides that
-    key, not the whole file, so the rest stays reviewable (TASK-47887 review).
-
-    Returns:
-        The text with each span replaced by ``REDACTED``, and the span count.
+    For file content shown before a write: one key in a comment hides that
+    key, not the file, so the rest stays reviewable (TASK-47887 review).
+    Every pattern is linear, but callers bound what they pass: this runs on
+    the run's worker before the card shows.
     """
-    hidden = 0
-    # The block form stands in for the header-only PEM pattern (listed first).
-    for pattern in (_PRIVATE_KEY_BLOCK_RE, *_SECRET_VALUE_PATTERNS[1:]):
-        text, count = pattern.subn(REDACTED, text)
-        hidden += count
-    text, count = _redact_url_spans(text, _MAX_URL_NESTING)
-    return text, hidden + count
-
-
-_URL_EDGE = "".join(map(chr, range(0x21)))  # urlsplit strips these at the ends
-_URL_SPAN_RE = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s\"'<>`]+")
+    tokens = [m.span() for pattern in _TOKEN_PATTERNS for m in pattern.finditer(text)]
+    spans = _merge(
+        [
+            *_extend_to_token_end(text, _merge(tokens)),
+            *(
+                match.span(match.lastgroup) if match.lastgroup else match.span()
+                for pattern in _SPAN_PATTERNS
+                for match in pattern.finditer(text)
+            ),
+        ]
+    )
+    out: list[str] = []
+    marks: list[int] = []  # output offset of each hidden span's start
+    size = pos = lines = 0
+    for start, end in spans:
+        out += (text[pos:start], REDACTED)
+        size += start - pos
+        marks.append(size)
+        size += len(REDACTED)
+        breaks = text.count("\n", start, end)
+        lines += breaks + 1 if breaks else 0
+        pos = end
+    out.append(text[pos:])
+    shown, secrets = "".join(out), len(spans)
+    # Secret query values and userinfo the URL parser finds, on the text with
+    # spans already hidden; a URL that holds a hidden span counts with it.
+    urls = (
+        [(0, len(shown))]
+        if _is_entire_url(shown)
+        else [match.span() for match in _URL_SPAN_RE.finditer(shown)]
+    )
+    out, pos = [], 0
+    for start, end in urls:
+        url = shown[start:end]
+        try:
+            parts = urlsplit(url)
+        except ValueError:
+            continue  # unparseable text is not a URL to hide: keep it readable
+        before = bisect_left(marks, end) - 1
+        holds_hidden = before >= 0 and marks[before] + len(REDACTED) > start
+        safe = _redact_url(url, _MAX_URL_NESTING)
+        if safe == url and holds_hidden and REDACTED in parts.query:
+            # A value hidden above reads as the URL parser writes it, as in
+            # the captured target line (``%2A%2A%2A``).
+            query = urlencode(parse_qsl(parts.query, keep_blank_values=True))
+            safe = urlunsplit(parts._replace(query=query))
+        if safe == url:
+            continue
+        out += (shown[pos:start], safe)
+        pos = end
+        secrets += not holds_hidden
+    out.append(shown[pos:])
+    return SpanRedaction("".join(out), secrets, lines)
 
 
 def _is_entire_url(value: str) -> bool:
@@ -130,21 +243,6 @@ def _is_entire_url(value: str) -> bool:
     return bool(_URI_PREFIX_RE.match(value)) and not any(
         char.isspace() and char not in "\t\r\n" for char in value.strip(_URL_EDGE)
     )
-
-
-def _redact_url_spans(text: str, remaining_depth: int) -> tuple[str, int]:
-    """Redact each ``scheme://`` URL inside free text; keep the rest as is."""
-    hidden = 0
-
-    def one(match: re.Match[str]) -> str:
-        nonlocal hidden
-        safe = _redact_url(match.group(), remaining_depth)
-        if REDACTED not in unquote(safe):
-            return match.group()  # a rebuilt but unredacted URL stays as written
-        hidden += 1
-        return safe
-
-    return _URL_SPAN_RE.sub(one, text), hidden
 
 
 def is_secret_key(key: str) -> bool:
@@ -179,7 +277,10 @@ def _redact_value(value: Any, *, remaining_url_depth: int = _MAX_URL_NESTING) ->
     if isinstance(value, str) and _URI_PREFIX_RE.match(value):
         if _is_entire_url(value):
             return _redact_url(value, remaining_url_depth)
-        return _redact_url_spans(value, remaining_url_depth)[0]
+        # Text that only starts like a URL: mapping and log callers hide it
+        # whole if its URL reading would redact anything (TASK-47887 review);
+        # only the approval preview redacts span by span.
+        return REDACTED if _redact_url(value, remaining_url_depth) != value else value
     return value
 
 
