@@ -134,6 +134,43 @@ def test_xml_xxe_dtd_and_entity_expansion_rejected(payload: str) -> None:
         assert outcome.status == "error"
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "<html><body>Bad Gateway</body></html>",
+        '<?xml version="1.0" encoding="utf-8"?><d:error xmlns:d="DAV:"/>',
+    ],
+)
+def test_non_multistatus_xml_rejected(payload: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _xml_response(207, payload)
+
+    with _make_client(handler) as client:
+        with pytest.raises(CalendarSyncError, match="multistatus"):
+            discover_caldav_calendars(
+                "https://caldav.example.com/dav/",
+                _basic_secret(),
+                client=client,
+            )
+
+        with pytest.raises(CalendarSyncError, match="multistatus"):
+            fetch_caldav_calendar_events(
+                "https://caldav.example.com/dav/alice/work/",
+                _basic_secret(),
+                window_start=datetime(2026, 12, 1, tzinfo=timezone.utc),
+                window_end=datetime(2026, 12, 31, tzinfo=timezone.utc),
+                client=client,
+            )
+
+        outcome = verify_caldav_account(
+            "https://caldav.example.com/dav/",
+            _basic_secret(),
+            client=client,
+        )
+        assert outcome.verified is False
+        assert outcome.status == "error"
+
+
 # ---------------------------------------------------------------------------
 # verify_caldav_account
 # ---------------------------------------------------------------------------
@@ -778,6 +815,7 @@ def test_fetch_caldav_events_multiget_fallback_skips_unchanged_etags(
                 </d:multistatus>""",
             )
         if request.method == "REPORT" and "calendar-multiget" in body:
+            assert request.headers.get("Depth") == "0"
             report_count += 1
             for href in ("unchanged.ics", "updated.ics"):
                 if href in body:
@@ -818,6 +856,8 @@ def test_fetch_caldav_events_multiget_fallback_skips_unchanged_etags(
     assert report_count == 2
     assert requested_multiget_hrefs == ["updated.ics"]
     assert outcome.unchanged is False
+    assert outcome.unchanged_hrefs == {"/dav/alice/work/unchanged.ics"}
+    assert outcome.events[0].metadata["source_href"] == "/dav/alice/work/updated.ics"
     assert outcome.partial is False
     assert outcome.seen_source_uids == {"ev-updated"}
     assert [ev.title for ev in outcome.events] == ["Updated Meeting"]
@@ -1164,6 +1204,66 @@ def test_parse_ics_valarm_does_not_overwrite_vevent_fields() -> None:
     )
 
 
+def test_parse_ics_stray_end_inside_valarm_does_not_leak_alarm_fields() -> None:
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:stray-end-alarm\r\n"
+        "DTSTART:20261220T120000Z\r\n"
+        "DTEND:20261220T130000Z\r\n"
+        "SUMMARY:Real Title\r\n"
+        "BEGIN:VALARM\r\n"
+        "ACTION:DISPLAY\r\n"
+        "END:BOGUS\r\n"
+        "SUMMARY:ALARM LEAK\r\n"
+        "DESCRIPTION:ALARM DESC LEAK\r\n"
+        "END:VALARM\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    events, warnings = parse_ics_vevents(ics)
+    assert warnings == []
+    assert len(events) == 1
+    assert events[0].title == "Real Title"
+    assert events[0].description is None
+
+
+def test_parse_ics_custom_vtimezone_with_rrule_warns() -> None:
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "BEGIN:VTIMEZONE\r\n"
+        "TZID:Custom/DstZone\r\n"
+        "BEGIN:DAYLIGHT\r\n"
+        "DTSTART:19700308T020000\r\n"
+        "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU\r\n"
+        "TZOFFSETFROM:-0500\r\n"
+        "TZOFFSETTO:-0400\r\n"
+        "END:DAYLIGHT\r\n"
+        "BEGIN:STANDARD\r\n"
+        "DTSTART:19701101T020000\r\n"
+        "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU\r\n"
+        "TZOFFSETFROM:-0400\r\n"
+        "TZOFFSETTO:-0500\r\n"
+        "END:STANDARD\r\n"
+        "END:VTIMEZONE\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:dst-custom\r\n"
+        "DTSTART;TZID=Custom/DstZone:20260715T090000\r\n"
+        "SUMMARY:Summer Event\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    events, warnings = parse_ics_vevents(ics)
+    assert len(events) == 1
+    assert events[0].timezone is None
+    assert events[0].metadata["source_tzid"] == "Custom/DstZone"
+    assert any(
+        "Custom/DstZone" in w and "RRULE" in w and "DST" in w for w in warnings
+    )
+
+
 def test_parse_ics_skips_malformed_vevents_and_keeps_valid_siblings() -> None:
     ics = (
         "BEGIN:VCALENDAR\r\n"
@@ -1233,3 +1333,30 @@ def test_parse_ics_enforces_line_and_property_length_bounds(
     assert len(events2) == 1
     assert events2[0].source_uid == "e1"
     assert any("line" in w.lower() for w in warnings2)
+
+
+def test_unfold_ics_lines_exact_limit_with_trailing_crlf_not_truncated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(caldav_protocol, "_MAX_ICS_LINES", 8)
+    exact_ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:exact-1\r\n"
+        "DTSTART:20261220T100000Z\r\n"
+        "SUMMARY:Exact\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    warnings: list[str] = []
+    lines, truncated = caldav_protocol._unfold_ics_lines(exact_ics, warnings)
+    assert truncated is False
+    assert warnings == []
+    assert len(lines) == 8
+
+    over_ics = exact_ics + "X-EXTRA:1\r\n"
+    warnings_over: list[str] = []
+    _, truncated_over = caldav_protocol._unfold_ics_lines(over_ics, warnings_over)
+    assert truncated_over is True
+    assert any("line" in w.lower() for w in warnings_over)

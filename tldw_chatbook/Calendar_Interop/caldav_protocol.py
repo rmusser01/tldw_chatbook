@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone, tzinfo
 import re
 from typing import Any
@@ -42,6 +42,7 @@ _NS_DAV = "DAV:"
 _NS_CALDAV = "urn:ietf:params:xml:ns:caldav"
 _NS_CS = "http://calendarserver.org/ns/"
 
+_TAG_MULTISTATUS = f"{{{_NS_DAV}}}multistatus"
 _TAG_RESPONSE = f"{{{_NS_DAV}}}response"
 _TAG_HREF = f"{{{_NS_DAV}}}href"
 _TAG_PROPSTAT = f"{{{_NS_DAV}}}propstat"
@@ -221,6 +222,7 @@ class CalDavFetchOutcome:
     seen_source_uids: set[str]
     skipped_count: int
     warnings: list[str]
+    unchanged_hrefs: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -243,6 +245,7 @@ class _VTimezoneRule:
     dtstart: datetime | None
     offset: tzinfo
     is_standard: bool
+    rrule: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -357,6 +360,8 @@ def _nested_href_text(parent: Any, tag: str) -> str | None:
 
 def _parse_multistatus(raw: bytes) -> list[_DavResource]:
     root = _parse_xml(raw)
+    if root.tag != _TAG_MULTISTATUS:
+        raise CalendarSyncError("Invalid WebDAV multistatus response")
     resources: list[_DavResource] = []
     for resp_elem in root.findall(_TAG_RESPONSE):
         href = _child_text(resp_elem, _TAG_HREF)
@@ -678,6 +683,7 @@ def _append_parsed_resources(
             res.calendar_data,
             default_timezone=default_timezone,
             source_etag=res.etag,
+            source_href=res.href,
         )
         skipped_count += skipped
         warnings.extend(parse_warnings)
@@ -714,6 +720,7 @@ def _fetch_via_multiget(
     resolver: Any,
     events: list[ParsedCalDavEvent],
     seen_source_uids: set[str],
+    unchanged_hrefs: set[str],
     warnings: list[str],
     skipped_count: int,
     partial: bool,
@@ -739,6 +746,7 @@ def _fetch_via_multiget(
             if known is None and res.href in known_etags:
                 known = known_etags[res.href]
             if known is not None and res.etag == known:
+                unchanged_hrefs.add(res.href)
                 continue
         to_fetch.append(res.href)
 
@@ -753,7 +761,7 @@ def _fetch_via_multiget(
             "REPORT",
             calendar_url,
             client=http_client,
-            headers=_auth_headers(secret, {**_XML_HEADERS, "Depth": "1"}),
+            headers=_auth_headers(secret, {**_XML_HEADERS, "Depth": "0"}),
             content=mg_xml,
             resolver=resolver,
         )
@@ -793,6 +801,7 @@ def fetch_caldav_calendar_events(
 
     events: list[ParsedCalDavEvent] = []
     seen_source_uids: set[str] = set()
+    unchanged_hrefs: set[str] = set()
     warnings: list[str] = []
     skipped_count = 0
     partial = False
@@ -852,6 +861,7 @@ def fetch_caldav_calendar_events(
                 resolver=resolver,
                 events=events,
                 seen_source_uids=seen_source_uids,
+                unchanged_hrefs=unchanged_hrefs,
                 warnings=warnings,
                 skipped_count=skipped_count,
                 partial=partial,
@@ -877,6 +887,7 @@ def fetch_caldav_calendar_events(
                     resolver=resolver,
                     events=events,
                     seen_source_uids=seen_source_uids,
+                    unchanged_hrefs=unchanged_hrefs,
                     warnings=warnings,
                     skipped_count=skipped_count,
                     partial=partial,
@@ -900,6 +911,7 @@ def fetch_caldav_calendar_events(
         seen_source_uids=seen_source_uids,
         skipped_count=skipped_count,
         warnings=warnings,
+        unchanged_hrefs=unchanged_hrefs,
     )
 
 
@@ -941,7 +953,9 @@ def _split_outside_quotes(text: str, sep: str, *, maxsplit: int = -1) -> list[st
 
 def _unfold_ics_lines(ics_text: str, warnings: list[str]) -> tuple[list[str], bool]:
     normalized = ics_text.replace("\r\n", "\n").replace("\r", "\n")
-    raw_lines = normalized.split("\n")
+    if normalized.endswith("\n"):
+        normalized = normalized[:-1]
+    raw_lines = normalized.split("\n", _MAX_ICS_LINES + 1)
     logical_lines: list[str] = []
     current: str | None = None
     oversized = False
@@ -1088,6 +1102,13 @@ def _resolve_tzid(
 
     rules = vtimezones.get(clean)
     if rules:
+        if any(r.rrule for r in rules):
+            msg = (
+                f"Custom VTIMEZONE {clean!r} defines RRULE DST transitions; "
+                "using static DTSTART offset fallback which may drift across DST"
+            )
+            if msg not in warnings:
+                warnings.append(msg)
         if event_naive_dt is not None:
             applicable = [
                 r for r in rules if r.dtstart is not None and r.dtstart <= event_naive_dt
@@ -1163,6 +1184,7 @@ def _convert_vevent(
     default_tz: ZoneInfo,
     default_tz_name: str,
     source_etag: str | None,
+    source_href: str | None,
     warnings: list[str],
 ) -> ParsedCalDavEvent | None:
     scalars: dict[str, tuple[dict[str, str], str]] = {}
@@ -1201,6 +1223,8 @@ def _convert_vevent(
 
     start_val, all_day, event_tz, custom_tzid = parsed_start
     metadata: dict[str, Any] = {"ical_uid": uid}
+    if source_href is not None:
+        metadata["source_href"] = source_href
     if custom_tzid is not None:
         metadata["source_tzid"] = custom_tzid
 
@@ -1411,6 +1435,7 @@ def _parse_ics_vevents_detailed(
     *,
     default_timezone: str = "UTC",
     source_etag: str | None = None,
+    source_href: str | None = None,
 ) -> tuple[list[ParsedCalDavEvent], int, list[str], bool]:
     if not isinstance(ics_text, str):
         raise CalendarValidationError("iCalendar payload must be a string")
@@ -1451,14 +1476,15 @@ def _parse_ics_vevents_detailed(
             comp = value.strip().upper()
             if not stack:
                 continue
-            top = stack.pop()
-            if top != comp:
-                # Re-sync conservatively if mismatched END occurs.
-                if comp in stack:
-                    while stack and stack[-1] != comp:
-                        stack.pop()
-                    if stack:
-                        stack.pop()
+            if stack[-1] == comp:
+                stack.pop()
+            elif comp in stack:
+                while stack and stack[-1] != comp:
+                    stack.pop()
+                if stack:
+                    stack.pop()
+            else:
+                continue
             if comp in ("STANDARD", "DAYLIGHT") and current_tz_sub is not None:
                 offset = _parse_tz_offset(current_tz_sub.get("TZOFFSETTO", ""))
                 if offset is not None:
@@ -1468,6 +1494,7 @@ def _parse_ics_vevents_detailed(
                             dtstart=dtstart,
                             offset=offset,
                             is_standard=current_tz_sub_is_standard,
+                            rrule=current_tz_sub.get("RRULE") or None,
                         )
                     )
                 current_tz_sub = None
@@ -1490,7 +1517,7 @@ def _parse_ics_vevents_detailed(
         elif top == "VTIMEZONE" and name == "TZID":
             current_tzid = value.strip()
         elif top in ("STANDARD", "DAYLIGHT") and current_tz_sub is not None:
-            if name in ("DTSTART", "TZOFFSETTO", "TZOFFSETFROM"):
+            if name in ("DTSTART", "TZOFFSETTO", "TZOFFSETFROM", "RRULE"):
                 current_tz_sub[name] = value.strip()
 
     events: list[ParsedCalDavEvent] = []
@@ -1502,6 +1529,7 @@ def _parse_ics_vevents_detailed(
             default_tz=default_tz,
             default_tz_name=default_timezone,
             source_etag=source_etag,
+            source_href=source_href,
             warnings=warnings,
         )
         if ev is None:
