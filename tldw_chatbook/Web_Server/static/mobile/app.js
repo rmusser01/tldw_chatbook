@@ -210,13 +210,13 @@
     if (state.refreshing) { state.refreshAgain = true; return; }
     state.refreshing = true;
     const selection = state.selectionRevision, confirmation = state.confirmationRevision, socket = state.ws;
+    const hostActionGeneration = state.hostActionGeneration;
     try {
       // Retained IDs reconcile even when changing transcript pages never reach EOF.
       await queryOutstanding();
       if (selection !== state.selectionRevision || confirmation !== state.confirmationRevision || socket !== state.ws) return;
-      const hostActionGeneration = state.hostActionGeneration;
       const list = await snapshot(null);
-      if (selection !== state.selectionRevision) return;
+      if (selection !== state.selectionRevision || hostActionGeneration !== state.hostActionGeneration) return;
       state.hostInactive = false;
       state.hostIdentity = Object.freeze({server_epoch: list.server_epoch, console_id: list.console_id});
       state.ownerAvailable = true; state.hostAvailable = list.execution_admitted === true; state.available = true;
@@ -238,6 +238,7 @@
       setConnection(state.ws?.readyState === WebSocket.OPEN ? "connected" : "disconnected");
       els.statusLine.hidden = true;
     } catch (error) {
+      if (hostActionGeneration !== state.hostActionGeneration) return;
       if (error === "snapshot_changed" && (state.targetConfirmed || state.view === "chats") && confirmation === state.confirmationRevision && socket === state.ws && socket?.readyState === WebSocket.OPEN) {
         if (state.targetConfirmed) { state.historyLoading = true; setConnection("connected"); }
         state.refreshAgain = false; setTimeout(refresh, 1000); return;
@@ -367,6 +368,9 @@
     try {
       const {host} = await api("POST", API_BASE + "/console/host", {protocol_version: 1});
       state.hostInactive = false;
+      // A bootstrap supersedes older list responses even if the new
+      // owner has an unresolved command and we never request a ticket.
+      state.hostActionGeneration++;
       state.hostIdentity = Object.freeze({...host});
       if (blockedFor(host)) throw "unresolved_host_command";
       await submit(action, host, payload, null, {revision, action, server_epoch: host.server_epoch, console_id: host.console_id});

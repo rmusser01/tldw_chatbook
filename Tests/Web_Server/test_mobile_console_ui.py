@@ -2415,20 +2415,52 @@ async def test_unknown_host_command_is_bound_to_bootstrapped_owner(
     else:
         await expect(page.locator("#new-chat-button")).to_be_enabled()
         if owner_relation == "bootstrap":
-            await page.locator("#back-button").click()
+            # Hold the Chats response for the previous owner until the
+            # bootstrap has already rejected a second create on its new owner.
+            original_snapshot = service.snapshot
+            old_ready, release_old = asyncio.Event(), asyncio.Event()
+            next_ready, release_next = asyncio.Event(), asyncio.Event()
+
+            async def delayed_list(target=None, **kwargs):
+                data = await original_snapshot(target=target, **kwargs)
+                if target is None:
+                    if not old_ready.is_set():
+                        old_ready.set()
+                        await release_old.wait()
+                    else:
+                        next_ready.set()
+                        await release_next.wait()
+                return data
 
             async def replacement_host():
                 service.calls.append(("bootstrap", None))
+                service.epoch = target.server_epoch
                 return target
 
+            service.snapshot = delayed_list
             service.bootstrap_host = replacement_host
             service.release.set()
-            await page.locator("#new-chat-button").click()
-            async with asyncio.timeout(5):
-                while not any(call[0] == "bootstrap" for call in service.calls):
-                    await asyncio.sleep(0.01)
-            await expect(page.locator("#status-line")).to_contain_text(
-                "unresolved_host_command"
-            )
-            await expect(page.locator("#new-chat-button")).to_be_disabled()
+            try:
+                await page.locator("#back-button").click()
+                await asyncio.wait_for(old_ready.wait(), 5)
+                await page.locator("#new-chat-button").click()
+                await expect(page.locator("#status-line")).to_contain_text(
+                    "unresolved_host_command"
+                )
+                await expect(page.locator("#new-chat-button")).to_be_disabled()
+                # Refreshes are serialized. Once the next request starts,
+                # the browser has processed the delayed list.
+                service.epoch = "next-owner"
+                await page.evaluate(
+                    "document.dispatchEvent(new Event('visibilitychange'))"
+                )
+                release_old.set()
+                await asyncio.wait_for(next_ready.wait(), 5)
+                await expect(page.locator("#new-chat-button")).to_be_disabled()
+                # The next list really does belong to a different owner.
+                release_next.set()
+                await expect(page.locator("#new-chat-button")).to_be_enabled()
+            finally:
+                release_old.set()
+                release_next.set()
     assert not service.tickets and not case.commands
