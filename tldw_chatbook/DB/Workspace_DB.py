@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Union
 
 from tldw_chatbook.DB import declare_store
+from tldw_chatbook.Utils.timestamps import utc_now_iso
 from . import store_kernel as _store_kernel
 from .base_db import BaseDB
 from .store_kernel import SQLiteStoreKernel
@@ -938,7 +939,7 @@ COMMIT;
                     (ack_key, workspace_id, acknowledged_at)
                 VALUES (?, ?, ?)
                 """,
-                (ack_key, workspace_id, datetime.now(timezone.utc).isoformat()),
+                (ack_key, workspace_id, utc_now_iso()),
             )
 
     def has_runtime_binding(self, binding_kinds: tuple[str, ...]) -> bool:
