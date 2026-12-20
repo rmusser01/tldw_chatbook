@@ -475,6 +475,9 @@ async def test_send_reads_held_at_every_width_and_send_again_once_lifted(
         line = chat.query_one("#console-status-text", ConsoleStatusText)
         spans = {name: (start, end) for name, start, end in line.segment_spans}
         assert spans["estop"][1] <= line.scrollable_content_region.width
+        viewport = chips.query_one("#console-status-chip-scroll").content_region
+        assert viewport.x <= line.region.x + spans["estop-clear"][0]
+        assert line.region.x + spans["estop-clear"][1] <= viewport.right
         # A held Send sends nothing: not by click, not by Enter.
         await pilot.click("#console-send-message")
         composer.focus()

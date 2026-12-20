@@ -2595,3 +2595,56 @@ ConsoleConversationActionMenu { width: $ds-conversation-menu-width; }
 /* TASK-33004.5: the value row's one-row controls and Source-word column. */
 .console-popover-value { width: $ds-size-8; height: $ds-control-height-compact; }
 .console-popover-source { width: $ds-size-18; }
+
+/* TASK-659.1: stay visible while the other status segments scroll. */
+#console-access {
+    width: auto;
+    min-width: $ds-size-7;
+    max-width: $ds-percent-90;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    max-height: $ds-size-1;
+    border: none;
+    padding: $ds-space-0;
+    margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+    background: $ds-surface-raised;
+    color: $ds-text-primary;
+}
+
+#console-access:focus, #console-access:hover {
+    outline: none;
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold;
+}
+
+ConsoleAccessModal {
+    align: center middle;
+}
+
+#console-access-dialog {
+    width: $ds-percent-95;
+    max-width: $ds-size-84;
+    height: $ds-percent-90;
+    border: round $ds-grid-line;
+    background: $ds-surface-panel;
+    padding: $ds-space-1;
+}
+
+#access-body {
+    height: $ds-height-fill;
+}
+
+#access-details, #access-changes {
+    height: auto;
+    margin-bottom: $ds-space-1;
+}
+
+Button#access-compare,
+Button#access-tools,
+Button#access-tool-profiles,
+Button#access-privacy-security,
+Button#access-close {
+    width: auto;
+    min-width: $ds-size-7;
+}

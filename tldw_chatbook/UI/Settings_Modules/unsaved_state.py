@@ -480,7 +480,7 @@ PANES: dict[SettingsCategoryId, Pane] = {
             *_ids(
                 "settings-console-agent-",
                 "max-total-tokens max-wall-seconds max-tool-call-seconds "
-                "max-model-turns max-steps",
+                "max-model-turns max-steps max-subagents max-subagent-result-chars",
             ),
             *_ids(
                 "settings-console-context-",
@@ -504,7 +504,10 @@ PANES: dict[SettingsCategoryId, Pane] = {
                 "custom-needs-approval",
             ),
         ),
-        view=_ids("settings-console-audio-notifications-", "test-kind"),
+        view=(
+            "settings-console-budget-scope",
+            "settings-console-audio-notifications-test-kind",
+        ),
         check=_capture_controls,
     ),
     _C.HOOKS: Pane(

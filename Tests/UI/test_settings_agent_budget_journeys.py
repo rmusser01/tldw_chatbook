@@ -103,6 +103,7 @@ async def test_workspace_budget_retries_and_preserves_other_saved_values(
         scope.value = "alpha"
         await _settle(host, pilot)
         assert not screen._category_has_unsaved_changes(screen.active_category)
+        assert screen.has_unsaved_editor_state() is False
         steps = screen.query_one(STEPS, Input)
         # A numeric value equal to General is an explicit override too.
         steps.value = "25000"

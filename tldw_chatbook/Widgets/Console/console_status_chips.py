@@ -758,6 +758,14 @@ class ConsoleStatusChips(Horizontal):
         except NoMatches:
             return
         text_widget.set_segments(self._build_segments())
+        if self.access_button is not None:
+            stop_width = 0
+            if self.state.emergency_stop_held:
+                for name, _, end in text_widget.segment_spans:
+                    if name == "estop-clear":
+                        stop_width = end
+                        break
+            self.access_button.fit_label(stop_width=stop_width)
         self._update_arrow_state()
 
     # -- shell ----------------------------------------------------------
@@ -1146,8 +1154,6 @@ class ConsoleStatusChips(Horizontal):
             _event: Textual resize notification; unused (segment labels
                 are width-independent; the line scrolls when it overflows).
         """
-        if self.access_button is not None:
-            self.access_button.fit_label()
         self._refresh_text()
 
     def sync_config_unreadable(self, shown: bool) -> None:
@@ -1168,7 +1174,10 @@ class ConsoleStatusChips(Horizontal):
         """Refresh segment labels and emphasis from a new snapshot."""
         if state == self.state:
             return
+        new_hold = state.emergency_stop_held and not self.state.emergency_stop_held
         self.state = state
+        if new_hold and (scroller := self._scroll_scroller()) is not None:
+            scroller.scroll_home(animate=False, immediate=True)
         self._refresh_text()
 
     @on(ConsoleApprovalsChip.ReviewRequested)
