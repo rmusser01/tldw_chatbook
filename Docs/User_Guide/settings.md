@@ -214,6 +214,11 @@ page links to each backend's setup guide and displays these restrictions.
 
 ### The category map
 
+Hover a category for its one-line description. The **Data & Privacy** group
+heading has one too: it covers where your data lives and what may reach it,
+while its **Privacy & Security** category covers secrets, redaction and what
+may leave this machine.
+
 | Group | Category | What it configures | Save model |
 |---|---|---|---|
 | Core | **Overview** (view) | Readiness, storage, privacy, Console behavior, diagnostics. | Read-only |
@@ -228,7 +233,7 @@ page links to each backend's setup guide and displays these restrictions.
 | Data & Privacy | **Workspaces** | Create, rename, archive, and bind folders for agent file tools. | Immediate actions |
 | Data & Privacy | **Tool Profiles** | Import, export, review, bind, and remove portable tool permission profiles (Tool Packs). | Immediate actions |
 | Data & Privacy | **My Profile** → [own page](settings/personal-context-profile.md) | Personal and workspace context, interviews, agent proposals, authority, export, and removal. | Applies immediately |
-| Data & Privacy | **Privacy & Security** | Secrets, encryption, redaction, local privacy boundaries, and the raw CLI host-access gate. | Draft — save with s |
+| Data & Privacy | **Privacy & Security** | Secrets, encryption, redaction, local privacy boundaries, and the raw CLI host-access gate: what may leave this machine. Where data lives is in the group's other categories. | Draft — save with s |
 | Data & Privacy | **Network** | TLS trust for outbound API traffic (corporate DPI networks). | Pending — save with s |
 | Troubleshooting | **Diagnostics** (view) | Config validation, logs, and troubleshooting signals. | Read-only |
 | Troubleshooting | **About** (view) | Version, license, and project links. | Read-only |

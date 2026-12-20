@@ -53,6 +53,7 @@ Product question, left to the owner (not implemented):
 - C. Make the Write file switch offer `fs_write` in plain chat, with no separate `write_file`: one tool, still one switch; needs a `write_file_enabled` migration.
 - D. Turn Read file / List directory on by default: easier starts, but each call still asks, and it breaks the off-by-default gate policy.
 Recommendation: A now. Decide B/C inside the coming folder-mode design, which already lets folder tools reach chats without the global switch; leave D off.
+Coordinator decision (2026-12-19): no tool merge and no default change in this stream. The folder-mode design already hides the built-in write_file in folder workspaces, and Read file stays off.
 
 
 Tests: Tests/Agents/test_tool_gate_defaults.py (2) plus test_gateable_builtin_tools, test_first_run_tools_posture, test_mcp_full_agent_tools_gate and test_console_light_tool_surface: 126 passed.

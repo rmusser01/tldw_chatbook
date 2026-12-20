@@ -1,7 +1,7 @@
 ---
 id: TASK-47897
 title: Resolve overlapping Settings categories
-status: In Progress
+status: Done
 created_date: 2026-12-19 21:28
 labels:
 - settings
@@ -17,7 +17,7 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each Settings category has a distinct purpose stated in its description, or overlapping ones are merged
+- [x] #1 Each Settings category has a distinct purpose stated in its description, or overlapping ones are merged
 - [x] #2 Deep links keep working
 <!-- AC:END -->
 
@@ -33,25 +33,24 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Appearance and Theme now each say what they own and where the other half lives. The "Data & Privacy" rail group against the "Privacy & Security" category is a naming decision left to the owner (AC#1 stays open for it).
+Each overlapping Settings row now states its own purpose and points at the other, with nothing merged or renamed: Appearance vs Theme, and the "Data & Privacy" rail group vs its "Privacy & Security" category. No category id, DOM id, group title or User Guide anchor changed, so deep links are unaffected.
 
 Cause (base 64e6b4b137 + task files):
-- Appearance and Theme are separate categories on purpose: Appearance is a draft pane (density, motion, layout, with a read-only theme row linking to Theme) and Theme applies immediately (picker, preview, editor); their save models differ. Their rail descriptions (settings_screen.py:5797 and 5803) both led with "theme", so the split was not visible.
-- "Data & Privacy" is a rail group heading, not a category (settings_screen.py:6753). It holds Storage, Workspaces, Tool Profiles, Tools & MCP, Privacy & Security, Network and My profile, so its name repeats the one category it contains whose job is privacy. The group id derives from its title (settings_screen.py:10652, `settings-category-group-data-and-privacy`), and the User Guide headings "Data & Privacy — <category>" are anchors other pages link to.
+- Appearance and Theme are separate on purpose: Appearance is a draft pane (density, motion, layout, plus a read-only theme row linking to Theme) and Theme applies immediately (picker, preview, editor). Their descriptions (settings_screen.py:5796 and 5802) both led with "theme".
+- "Data & Privacy" is a rail group heading, not a category (settings_screen.py:6752). It is rendered as a bare Static with no description (settings_screen.py:18883-18887), and it holds Storage, Workspaces, Tool Profiles, Tools & MCP, Privacy & Security, Network and My profile. The Privacy & Security description (settings_screen.py:5833) listed its contents without saying how it differs from the group around it.
 
-Changes:
+Changes (settings_screen.py, still 1 line under its 35046 budget):
 - Appearance: "Density, motion, and layout defaults; the theme is picked in Theme."
 - Theme: "Pick, try, clone, or edit a theme with live preview; layout is in Appearance."
-- Docs/User_Guide/settings.md category table: both rows say where the other half lives.
-- No category id, route or group title changed, so deep links are unaffected (AC#2).
+- Privacy & Security: "Secrets, encryption, redaction, raw CLI host access: what may leave this machine; where data lives is the rest of Data & Privacy."
+- The Data & Privacy heading gets a tooltip from a new `GROUP_TOOLTIPS` map: "Where your data lives and what may reach it: storage, workspaces, tools, network, your profile. Secrets and redaction: Privacy & Security." Other headings keep no tooltip; Domain Defaults keeps its own.
+- Docs/User_Guide/settings.md: the category map explains the group/category split, and the Appearance, Theme and Privacy & Security rows say where the other half lives.
 
-Owner decision (not implemented):
-- A. Keep the group name (today).
-- B. Rename the group, e.g. "Data, Tools & Access". Clearer, but the group's DOM id changes with its title (test_settings_configuration_hub.py and test_settings_personal_context.py reference it) and every "Data & Privacy — …" User Guide anchor needs a sweep.
-- C. Merge Appearance into Theme: one stop for looks, but it mixes a draft pane with an apply-now pane, which the Settings save contract keeps apart.
-Recommendation: B, done as its own change with the anchor sweep; not C.
+Optional, not needed for AC#1: renaming the group (e.g. "Data, Tools & Access") would change its DOM id and every "Data & Privacy — …" anchor, so it would need its own change with an anchor sweep. Merging Appearance into Theme would mix a draft pane with an apply-now pane, which the save contract keeps apart.
 
-Tests: the description copy has no pins, and no new test: nothing behavioural changed. Deep links: Tests/UI/test_settings_category_sweep.py (every category renders and is reachable) and Tests/UI/test_settings_theme_picker_screen.py: 133 passed, 1 failed; the failure (test_theme_names_with_markup_render_literally_everywhere, its toast list empty at load ~95) passed when re-run alone.
+Tests: new Tests/UI/test_settings_category_purposes.py. `test_appearance_and_theme_state_distinct_purposes` pins both descriptions as non-empty, distinct and pointing at each other. `test_data_privacy_group_and_privacy_security_state_distinct_purposes` does the same for the rendered group heading's tooltip and the Privacy & Security description; it failed before the change (no tooltip).
+
+Run: test_settings_category_purposes, test_settings_category_sweep and test_settings_personal_context: 125 passed.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

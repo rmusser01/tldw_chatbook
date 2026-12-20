@@ -5831,7 +5831,8 @@ class SettingsScreen(BaseAppScreen):
             SettingsCategorySummary(
                 SettingsCategoryId.PRIVACY_SECURITY,
                 "Privacy & Security",
-                "Raw CLI host-access gate, secrets, redaction, and local privacy boundaries.",
+                "Secrets, encryption, redaction, raw CLI host access: what may leave this "
+                "machine; where data lives is the rest of Data & Privacy.",
                 "Guided",
             ),
             SettingsCategorySummary(
@@ -18839,6 +18840,8 @@ class SettingsScreen(BaseAppScreen):
         return _INSPECTOR_GUIDANCE_FALLBACK
 
     DOMAIN_DEFAULTS_GROUP_TITLE = "Domain Defaults"
+    #: TASK-47897: rail group headings that need their purpose spelled out.
+    GROUP_TOOLTIPS = {"Data & Privacy": "Where your data lives and what may reach it: storage, workspaces, tools, network, your profile. Secrets and redaction: Privacy & Security."}
 
     def _domain_group_is_expanded(self) -> bool:
         """Domain Defaults rail group visibility.
@@ -18898,6 +18901,7 @@ class SettingsScreen(BaseAppScreen):
                     id=self._category_group_dom_id(group_title),
                     classes="settings-category-group-title",
                 )
+                group_heading.tooltip = self.GROUP_TOOLTIPS.get(group_title)
             group_heading.display = bool(visible_categories)
             yield group_heading
             group_expanded = (
