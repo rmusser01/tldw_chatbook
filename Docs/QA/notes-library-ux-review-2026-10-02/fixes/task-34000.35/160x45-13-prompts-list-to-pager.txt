@@ -1,0 +1,45 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌────────────────────────────────┐  N  ┌──────────────────────────────────────────────────────────────┐  P  Select a prompt to edit it here.                 │
+│ │ Navigation                     │  a  │ Prompts (10)                           Open Prompt Studio    │  r                                                   │
+│ │     Import…                    │  v  │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ │  o                                                   │
+│ │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎ │     │ ▊  All types                                            ▼  ▎ │  m                                                   │
+│ │ ▊ Search Library…         ▎▊x▎ │     │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎ │  p                                                   │
+│ │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎ │     │                                                              │  t                                                   │
+│ │                                │     │    New mix-in                                                │  s                                                   │
+│ │ ────────────────────────────── │     │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ │                                                      │
+│ │ Browse                     ▾   │     │ ▊ Filter prompts… (Enter)                                  ▎ │                                                      │
+│ │    Media (0) — your files      │     │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎ │                                                      │
+│ │    Conversations (12)          │     │                                                              │                                                      │
+│ │    Notes (0)                   │     │   collection: All prompts                                    │                                                      │
+│ │  ▸ Prompts (10) — reuse        │     │    sort: Newest        Select                                │                                                      │
+│ │    Skills (1) — AI add-ons     │<--- │      Import…          Export…                                │                                                      │
+│ │    Collections (0) — saved c…  │     │  Brainstorm titles                                           │                                                      │
+│ │    Search / RAG — find all     │     │  Local · User only                                           │                                                      │
+│ │ ────────────────────────────── │     │                                                              │                                                      │
+│ │ Artifacts                  ▾   │     │  Weekly status update                                        │                                                      │
+│ │    All artifacts               │     │  Local · User only                                           │<---                                                  │
+│ │    Chatbooks                   │     │                                                              │                                                      │
+│ │    Reports                     │     │  Compare two options                                         │                                                      │
+│ │    Dreams                      │     │  Local · User only                                           │                                                      │
+│ │ ────────────────────────────── │     │                                                              │                                                      │
+│ │ Create                     ▾   │     │  Explain like I'm new                                        │                                                      │
+│ │    New note                    │<--- │  Local · User only                                           │                                                      │
+│ │    New prompt                  │     │                                                              │                                                      │
+│ │    New skill                   │     │  Extract action items                                        │                                                      │
+│ │ ────────────────────────────── │     │  Local · User only                                           │                                                      │
+│ │ Study                      ▾   │     │                                                              │                                                      │
+│ │    Study decks (0)             │     │  Draft a polite reply                                        │                                                      │
+│ │    Flashcards due: 0           │     │  Local · User only                                           │                                                      │
+│ │    Quizzes (0)                 │     │                                                              │                                                      │
+│ │ ────────────────────────────── │     │  Rewrite for clarity                                         │                                                      │
+│ │ Import / Export            ▾   │     │  Local · User only                                           │                                                      │
+│ │    Import…                     │     │                                                              │                                                      │
+│ │    Export                      │     │ 1-10 of 10                                                   │                                                      │
+│ │ ────────────────────────────── │     │                                                              │                                                      │
+│ └────────────────────────────────┘     └──────────────────────────────────────────────────────────────┘                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  typing in field | esc focus rail | F6 next pane | F1 help · Ctrl+P palette · Ctrl+Q quit

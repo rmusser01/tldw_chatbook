@@ -26,6 +26,9 @@ from tldw_chatbook.Library.library_conversation_reader_state import (
     ConversationMessageView,
     ConversationReaderState,
 )
+from tldw_chatbook.UI.Library_Modules.library_conversations_controller import (
+    LibraryConversationsController,
+)
 from tldw_chatbook.Widgets.Library.library_conversations_canvas import (
     LibraryConversationsCanvas,
 )
@@ -42,6 +45,41 @@ from Tests.UI.test_library_shell import (
     _wait_for_library_shell,
     _wait_for_selector,
 )
+
+# TASK-34000.35 S0: this file boots the real app, which reads the selected
+# profile's config. Under the per-test sandbox that read raises
+# RecoveryRequired("raw_source_selection_changed") before any test body runs,
+# and polish-4a edits this file (or a file it imports), so the light job runs
+# it whole. The shared bootstrap profile is the route mounted Library suites
+# take; the conftest restores that profile's config after every test.
+pytestmark = [pytest.mark.bootstrap_profile]
+
+
+class _FakeConversationsController:
+    """The REAL stale-press guard over the fake host's own state.
+
+    TASK-34000.35 L-09 (re-review R-1) moved the row-press check onto the
+    controller: the list must be fresh and its current page must still list
+    the pressed row. This runs ``_row_press_is_current`` itself, reading the
+    fake's freshness and a page that lists ``page_ids``.
+    """
+
+    _row_press_is_current = LibraryConversationsController._row_press_is_current
+
+    def __init__(self, host, page_ids):
+        self._host = host
+        self._page_ids = tuple(page_ids)
+
+    @property
+    def _library_conversation_freshness(self):
+        return self._host._conversations_state.freshness
+
+    def _conversation_records(self):
+        return tuple({"id": conversation_id} for conversation_id in self._page_ids)
+
+    @staticmethod
+    def _conversation_record_id(record, index):
+        return record["id"]
 
 
 def _fake(select_mode):
@@ -78,6 +116,10 @@ def _fake(select_mode):
     fake._library_conversation_loaded_preview_selected = lambda: (
         LibraryScreen._library_conversation_loaded_preview_selected(fake)
     )
+    # A row press exists only for a row the page lists (c5 is pressed below).
+    fake._conversations_controller = _FakeConversationsController(
+        fake, ("c1", "c2", "c5")
+    )
     return fake
 
 
@@ -90,6 +132,21 @@ def test_convo_row_normal_mode_selects():
     LibraryScreen.handle_library_conversation_row(fake, ev)
     assert fake._selected_conversation_id == "c5"
     assert fake._library_selected_row_id == LIBRARY_ROW_BROWSE_CONVERSATIONS
+
+
+@pytest.mark.parametrize("freshness", ["fresh", "stale"])
+def test_the_row_press_guard_refuses_an_unlisted_or_stale_row(freshness):
+    """TASK-34000.35 L-09 (re-review R-1): the controller's guard, which the
+    screen's row handler asks first, still refuses a stale press -- a row the
+    current page no longer lists (c9), or any row while the list is stale.
+    Tested on the controller that owns it (the unbound-screen-call pin);
+    the handler on a mounted screen is pinned by
+    ``test_a_row_press_handled_after_the_settle_ignores_an_unlisted_row``."""
+    fake = _fake(False)
+    fake._conversations_state.freshness = freshness
+    guard = fake._conversations_controller
+    assert guard._row_press_is_current("c5") is (freshness == "fresh")
+    assert guard._row_press_is_current("c9") is False
 
 
 @pytest.mark.asyncio

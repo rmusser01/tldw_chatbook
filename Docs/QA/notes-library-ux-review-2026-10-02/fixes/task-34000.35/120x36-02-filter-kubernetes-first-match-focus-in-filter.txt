@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  Conversations (1)                                         I   █ ✓ Read    Info    Find                          │
+│   a       ✓ Active        Archived          All                t     Resume conversation    Archive conversation     │
+│   v      Export…                                               e     Use as source                                   │
+│           Select                                               m   Adds it to this workspace first — you can undo.   │
+│      ┌──────────────────────────────────────────────────────┐  s   Loaded Kubernetes crashloop debugging · 6 of 6 …  │
+│      │ kubernetes                                           │                                                        │
+│      └──────────────────────────────────────────────────────┘      │ user · 20m                                      │
+│                                                                    │ Question 1 about kubernetes crashloop           │
+│      1 match for 'kubernetes'                                      │ debugging: what is the next step?               │
+│       ▸ Kubernetes crashloop debugging                                                                               │
+│ --->      6 messages · 20m · Default · Active                      │ assistant · 20m                                 │
+│                                                                    │ Saved note 1 on kubernetes crashloop            │
+│                                                                    │ debugging: here is the next step.               │
+│                                                                                                                      │
+│                                                              <---  │ user · 20m                                      │
+│                                                                    │ Question 2 about kubernetes crashloop           │
+│                                                                    │ debugging: what is the next step?               │
+│                                                                                                                      │
+│ --->                                                               │ assistant · 20m                                 │
+│                                                                    │ Saved note 2 on kubernetes crashloop            │
+│                                                                    │ debugging: here is the next step.               │
+│                                                                                                                      │
+│                                                                    │ user · 20m                                      │
+│                                                                    │ Question 3 about kubernetes crashloop           │
+│                                                                    │ debugging: what is the next step?               │
+│                                                                                                                      │
+│                                                                    │ assistant · 20m                                 │
+│                                                                    │ Saved note 3 on kubernetes crashloop            │
+│                              1-1 of 1                              │ debugging: here is the next step.            ▇  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  typing in field | esc leave field | after esc: / focus filter | F6 next pane | F1 · Ctrl+P · Ctrl+Q

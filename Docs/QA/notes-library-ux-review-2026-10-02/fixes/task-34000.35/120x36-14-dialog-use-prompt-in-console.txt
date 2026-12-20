@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+──────────────────────╭──────────────────────────────────────────────────────────────────────────╮──────────────────────
+ Library | Local      │                                                                          │
+┌─────────────────────│   Use prompt in Console                                                  │─────────────────────┐
+│   N  ┌──────────────│                                                                          │                     │
+│   a  │ Prompts (1)  │  Append to the current Console draft                                     │                     │
+│   v  │ ▊▔▔▔▔▔▔▔▔▔▔▔▔│                                                                          │▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  │
+│      │ ▊  All types │  ┌───┐     Replace the current session System prompt with this System    │                  ▎  │
+│      │ ▊▁▁▁▁▁▁▁▁▁▁▁▁│  │☐  │ Off lane                                                          │▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎  │
+│      │              │  └───┘     Instructions not applied.                                     │                     │
+│      │    New mix-in│                                                                          │                     │
+│      │ ▊▔▔▔▔▔▔▔▔▔▔▔▔│  ──────────────────────────────────────────────────────────────────────  │▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  │
+│      │ ▊ Summarize  │                                                                          │ decisions.       ▎  │
+│      │ ▊▁▁▁▁▁▁▁▁▁▁▁▁│                                                                          │▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎  │
+│ ---> │              │                                                                          │                     │
+│      │   collection:│                                                                          │          Info       │
+│      │    sort: Newe│                                                                          │                     │
+│      │      Import… │                                                                          │                     │
+│      │ █› Summarize │                                                                          │                     │
+│      │ █Local · has │                                                                          │follows.             │
+│      │              │                                                                          │                     │
+│      │              │                                                                          │▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▅ │
+│ ---> │              │                                                                          │                  ▎  │
+│      │              │                                                                          │                  ▎  │
+│      │              │                                                                          │                  ▎  │
+│      │              │  ──────────────────────────────────────────────────────────────────────  │                  ▎  │
+│      │              │  {{notes}} will be inserted as {notes}                                   │▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎  │
+│      │              │                                                                          │                     │
+│      │              │                                                                          │                     │
+│      │              │                         Cancel    Use original placeholders    Apply     │composer.            │
+│      │ 1-1 of 1     │                                                                          │                     │
+│      │              │                                                                          │                     │
+│      └──────────────╰──────────────────────────────────────────────────────────────────────────╯s                    │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | esc back to list | F1 help · Ctrl+P palette · Ctrl+Q quit

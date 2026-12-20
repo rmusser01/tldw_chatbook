@@ -925,14 +925,24 @@ part)".
 user text (exact match, then unique prefix). Bare `/prompt`, or an
 ambiguous/unknown name, opens the **Insert prompt** picker ("Search
 prompts…"; empty state "No saved prompts yet — create them in Library ▸
-Prompts."). A large prompt body arrives in the composer as a collapsed
-paste token. Enter sends it as it is; to expand it, press Ctrl+E or click
-it.
+Prompts."). A prompt body of at most 6 lines and 400 characters lands as
+text (one final line break does not count as a line); a longer one keeps the
+ordinary paste rule: a collapsed paste token above the paste threshold, never
+when collapsing is off. Enter sends either as it is; to expand a token, press
+Ctrl+E or click it. After an insert, Console says how many placeholders were
+left unfilled and where:
+`Prompt inserted · 1 placeholder was left unfilled — it's shown in the composer`,
+or `… it's inside the pasted text (Ctrl+E expand)` when the insert is a token.
+It adds `· Instructions not applied` when the Prompt's Instructions were left
+out and never names a variable. An insert the composer refuses (for example,
+one that would take a raw CLI command past its 16 KiB limit) gets only the
+composer's warning. Inserting never sends anything.
 
 Saved Prompt System and User lanes may contain insertion-time variables such
 as `{customer}`. Names are case-sensitive and must match
 `[A-Za-z_][A-Za-z0-9_]*`: `{customer}` and `{Customer}` are different. The
-shared **Prompt variables** dialog lists each name once, in first-occurrence
+shared dialog (titled **Prompt variables** when the Prompt has variables, **Use
+prompt in Console** when it has none) lists each name once, in first-occurrence
 order across System then User, and reuses the one value everywhere that exact
 name appears. Blank values are valid. A value containing braces is inserted as
 text and is not scanned again.
@@ -940,7 +950,15 @@ text and is not scanned again.
 Use `{{` for a literal `{` and `}}` for a literal `}`. For example,
 `{{customer}}` inserts `{customer}`, while `{{{customer}}}` inserts the value
 inside literal braces. Invalid or unmatched forms such as `{first-name}`,
-`{ name }`, `{name`, and ordinary JSON object braces stay literal. A variable
+`{ name }`, `{name`, and ordinary JSON object braces stay literal. An escape in
+a lane that will be inserted (the User lane, and the System lane once its
+replacement is on) is named above the dialog's buttons before **Apply**, for
+example `{{customer}} will be inserted as {customer}`; with more than two, the
+first two and `+N more`. Names too long for the line fall back to the first
+name alone (plus `+N more` when there are others) or to a count, such as
+`3 double-brace names will be inserted with single braces`. Every form that
+does not list each name ends "will be inserted with single braces" instead of
+"as {name}". The full list is always on hover. A variable
 name may contain at most 64 characters, and one insertion may use at most 64
 unique names. If either limit is exceeded, **Apply** is disabled and the dialog
 says either `A Prompt variable name exceeds 64 characters.` or
@@ -949,7 +967,8 @@ remains available.
 
 When a Prompt has a System lane, the dialog shows
 `Replace the current session System prompt with this System lane`, **Off** by
-default. Turning it on may add System-only variables without losing values
+default; while it is off, the line `Instructions not applied.` sits beside it.
+Turning it on may add System-only variables without losing values
 already entered for shared or User-only variables. **Apply** inserts the filled
 active lanes; **Use original placeholders** inserts the selected lanes
 unchanged; **Cancel** changes nothing. A System-only Prompt, including one with

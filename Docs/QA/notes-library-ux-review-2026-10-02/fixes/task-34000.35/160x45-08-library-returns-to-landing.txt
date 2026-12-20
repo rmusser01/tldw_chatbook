@@ -1,0 +1,45 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌────────────────────────────────┐┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐ │
+│ │ Navigation       Collapse      ││ Search everything, pick a section, or add something new.                                                               │ │
+│ │     Import…                    ││                                                                                                                        │ │
+│ │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  ││ Notes (0) · Media (0) · Conversations (12)                                                                             │ │
+│ │ ▊ Search Library…        ▎▊x▎  ││ Continue                                                                                                               │ │
+│ │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  ││  Conversations                                                                                                         │ │
+│ │                                ││ From your Library                                                                                                      │ │
+│ │ ─────────────────────────────  ││  Conversations · Thesis: chapter 2 structure                                                                           │ │
+│ │ Browse                    ▾    ││ Quick actions                                                                                                          │ │
+│ │    Media (0) — your files      ││                                                                                                                        │ │
+│ │    Conversations (12)          ││      Import…         New note         Search                                                                           │ │
+│ │    Notes (0)                   ││                                                                                                                        │ │
+│ │    Prompts (10) — reuse        ││                                                                                                                        │ │
+│ │    Skills (1) — AI add-ons     ││                                                                                                                        │ │
+│ │    Collections (0)             ││                                                                                                                        │ │
+│ │    Search / RAG — find all     ││                                                                                                                        │ │
+│ │ ─────────────────────────────  ││                                                                                                                        │ │
+│ │ Artifacts                 ▾    ││                                                                                                                        │ │
+│ │    All artifacts               ││                                                                                                                        │ │
+│ │    Chatbooks                   ││                                                                                                                        │ │
+│ │    Reports                     ││                                                                                                                        │ │
+│ │    Dreams                      ││                                                                                                                        │ │
+│ │ ─────────────────────────────  ││                                                                                                                        │ │
+│ │ Create                    ▾    ││                                                                                                                        │ │
+│ │    New note                    ││                                                                                                                        │ │
+│ │    New prompt                  ││                                                                                                                        │ │
+│ │    New skill                   ││                                                                                                                        │ │
+│ │ ─────────────────────────────  ││                                                                                                                        │ │
+│ │ Study                     ▾    ││                                                                                                                        │ │
+│ │    Study decks (0)             ││                                                                                                                        │ │
+│ │    Flashcards due: 0           ││                                                                                                                        │ │
+│ │    Quizzes (0)                 ││                                                                                                                        │ │
+│ │ ─────────────────────────────  ││                                                                                                                        │ │
+│ │ Import / Export           ▾    ││                                                                                                                        │ │
+│ │    Import…                     ││                                                                                                                        │ │
+│ │    Export                    ▇ ││                                                                                                                        │ │
+│ │  ▾ scroll for more             ││                                                                                                                        │ │
+│ └────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | i import content | ctrl+n new note | F6 next pane | F1 help · Ctrl+P palette · Ctrl+Q quit

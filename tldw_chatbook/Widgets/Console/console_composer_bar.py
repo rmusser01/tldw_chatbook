@@ -1930,12 +1930,15 @@ class ConsoleComposerBar(Horizontal):
         self,
         snapshot: ComposerDraftSnapshot,
         text: str,
+        *,
+        literal: bool = False,
     ) -> ComposerDraftSnapshot | None:
         """Replace one exact complete draft snapshot through paste semantics.
 
         Args:
             snapshot: Complete composer state captured before asynchronous work.
             text: Final replacement payload; blank text clears the captured draft.
+            literal: Never collapse the payload (a short prompt insert).
 
         Returns:
             The captured snapshot when applied, or ``None`` for empty-to-empty.
@@ -1962,7 +1965,8 @@ class ConsoleComposerBar(Horizontal):
             return None
 
         should_collapse = (
-            self.collapse_large_pastes_enabled
+            not literal
+            and self.collapse_large_pastes_enabled
             and len(text) > self.paste_collapse_threshold
         )
         rebuilt = (
@@ -5405,14 +5409,18 @@ class ConsoleComposerBar(Horizontal):
             return True
         return False
 
-    def insert_pasted_text(self, text: str) -> None:
+    def insert_pasted_text(self, text: str, *, literal: bool = False) -> bool:
         """Insert pasted text at the caret, collapsing only large chunks for display.
 
         Args:
             text: Raw text inserted through a paste event.
+            literal: Never collapse the text (a short prompt insert).
+
+        Returns:
+            Whether the text landed as a collapsed token.
         """
         if self._refuse_raw_cli_insertion(text):
-            return
+            return False
         preserve_raw_cli_prefix = self._begin_raw_cli_mutation()
         replaces_selection = (
             self._draft_selection_all or self._draft_selection_range is not None
@@ -5422,7 +5430,7 @@ class ConsoleComposerBar(Horizontal):
             self._finish_raw_cli_mutation(preserve_raw_cli_prefix)
             self._sync_interaction_classes()
             self._sync_current_action_state()
-            return
+            return False
         if not self._segments_initialized:
             existing = self.draft_text()
             self._segments = [_DraftSegment(existing)] if existing else []
@@ -5440,7 +5448,8 @@ class ConsoleComposerBar(Horizontal):
         self._clamp_cursor()
         insertion_offset = self._cursor_index
         should_collapse = (
-            self.collapse_large_pastes_enabled
+            not literal
+            and self.collapse_large_pastes_enabled
             and len(text) > self.paste_collapse_threshold
             and not self._keeps_raw_cli_prefix(
                 preserve_raw_cli_prefix, insertion_offset, replaces_selection
@@ -5476,21 +5485,28 @@ class ConsoleComposerBar(Horizontal):
         self._refresh_visible_draft()
         self._sync_interaction_classes()
         self._sync_current_action_state()
+        return should_collapse
 
-    def insert_text_as_paste(self, text: str) -> None:
+    def insert_text_as_paste(self, text: str, *, literal: bool = False) -> bool:
         """Insert ``text`` through the same path a real OS paste event uses.
 
         Thin, clearly-named public entry point for programmatic insertions
         (the Console `/prompt` command and Library's "Use in Console"
-        handoff, Task 12) that must behave exactly like a user pasting the
-        same text -- collapsing into a stateful token display when it
-        exceeds the paste-collapse threshold, unlike ``insert_text``, which
-        always inserts as small literal text regardless of size.
+        handoff, Task 12) that behave like a user pasting the same text --
+        collapsing into a stateful token display when it exceeds the
+        paste-collapse threshold, unlike ``insert_text``, which always
+        inserts as small literal text regardless of size -- except that
+        ``literal=True`` keeps a short prompt insert as visible text
+        (TASK-34000.35); the segment keeps paste provenance either way.
 
         Args:
             text: Text to insert as if it had just been pasted.
+            literal: Never collapse the text (a short prompt insert).
+
+        Returns:
+            Whether the text landed as a collapsed token.
         """
-        self.insert_pasted_text(text)
+        return self.insert_pasted_text(text, literal=literal)
 
     def insert_file_segment(self, text: str, label: str) -> None:
         """Insert inlined file content at the caret as a labeled, display-collapsed segment.

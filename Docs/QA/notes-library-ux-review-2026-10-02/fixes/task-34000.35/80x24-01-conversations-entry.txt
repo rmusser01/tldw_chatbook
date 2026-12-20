@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+  N    I   ┃ ✓ Read ┃  Info    Find
+  a    t     Resume conversation    Archive conversation    Use as source
+  v    e   Loaded Thesis: chapter 2 structure · 40 of 40 messages · complete. …
+       m
+       s   │ user · 22m
+           │ Question 1 about thesis: what is the next step?                  ▁
+--->
+           │ assistant · 22m
+           │ Saved note 1 on thesis: here is the next step.
+     --->
+           │ user · 22m
+           │ Question 2 about thesis: what is the next step?
+--->
+           │ assistant · 22m
+           │ Saved note 2 on thesis: here is the next step.
+
+           │ user · 22m
+           │ Question 3 about thesis: what is the next step?
+
+  F6 next pane | F1 help · Ctrl+P palette · Ctrl+Q quit

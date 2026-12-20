@@ -1206,6 +1206,11 @@ class LibraryScreen(BaseAppScreen):
         # bindings in DECLARATION ORDER and getting back to a rail that is off
         # screen outranks both a blur and a hop that cannot land.
         ("escape", "library_narrow_stage_return", "Back to Library"),
+        # TASK-34000.35 L-31 fix round 1 (C1): Library closes a transient bar
+        # first, as Media's Find does -- Escape in the Conversations reader
+        # closes its open Find bar before any focus hop. Declared directly
+        # above the blur, whose gate stands down for every earlier binding.
+        ("escape", "library_reader_find_close", "Close Find"),
         # task-32051: the LAST resort before the focus-rail hop -- Escape in
         # a Library text box hands focus back to the canvas. Position is the
         # whole contract: every binding above owns Escape for its own
@@ -13941,13 +13946,15 @@ class LibraryScreen(BaseAppScreen):
         return LibraryConversationsController._conversation_updated_label(record)
 
     def _selected_conversation_handoff_payload(self) -> ChatHandoffPayload | None:
-        selected = self._selected_conversation_record()
-        if selected is None:
-            return None
-        index, record = selected
-        conversation_id = self._conversation_record_id(record, index)
+        """Reads only; never moves the list selection (TASK-34000.35 R4)."""
         reader = self._conversations_state.reader_state
-        if not reader.loaded_actions_eligible or reader.loaded_id != conversation_id:
+        conversation_id = str(reader.loaded_id or "")
+        if not (reader.loaded_actions_in_results and conversation_id):
+            return None
+        record = self._conversation_reader_controller._conversation_reader_record(
+            conversation_id
+        )
+        if record is None:
             return None
         # Read only the settled transcript already shown by this reader. Slice
         # each part before joining so large histories never allocate a full copy.
@@ -14026,7 +14033,7 @@ class LibraryScreen(BaseAppScreen):
             when the conversation is eligible or nothing is loaded.
             ``reason`` is a short phrase for the blocked control ("not in
             this workspace"); ``link_resolves_it`` is True only for the
-            reason codes "Link to workspace" actually fixes, so the remedy
+            reason codes a workspace link actually fixes, so the remedy
             is never offered where it would not work; ``detail`` is the
             eligibility rule's own recovery sentence, which the tooltip
             keeps for the blocks linking cannot resolve (review round 2 --
@@ -14073,7 +14080,7 @@ class LibraryScreen(BaseAppScreen):
 
     def _library_conversation_handoff_ready(self) -> bool:
         """Use the same retained-identity load fence as the Resume button."""
-        return self._conversations_state.reader_state.loaded_actions_eligible
+        return self._conversations_state.reader_state.loaded_actions_in_results
 
     def _library_conversation_link_would_unblock(self) -> bool:
         """Return whether a workspace link is what blocks the hand-off.
@@ -14151,7 +14158,7 @@ class LibraryScreen(BaseAppScreen):
         workspace while the receipt stands would otherwise make Undo remove a
         membership this press never added.
         """
-        if not self._conversations_state.reader_state.loaded_actions_eligible:
+        if not self._conversations_state.reader_state.loaded_actions_in_results:
             return
         if not self._library_conversation_visible_link_receipt():
             return
@@ -14193,23 +14200,31 @@ class LibraryScreen(BaseAppScreen):
         self._invalidate_library_workspace_depth_state()
         self._sync_library_conversation_reader()
 
-    def _link_selected_conversation_to_workspace(self) -> str:
+    def _link_selected_conversation_to_workspace(
+        self, *, on_insert: Callable[[Any, str, str], None] | None = None
+    ) -> str:
         """Link the open conversation into the active workspace (task-32056).
 
         The remedy the refusal used to name without offering. A no-op when
         the registry, the active workspace, or the loaded conversation is
         missing -- each of those already blocks the action's own affordance.
 
+        Args:
+            on_insert: Called with ``(registry, workspace_id,
+                conversation_id)`` only when THIS call inserted the
+                membership (TASK-34000.35 review Minor 1: the hand-off's
+                take-back uses this one read and this registry).
+
         Returns:
             The linked workspace's display name, or ``""`` when nothing was
-            linked (task-32107: "Use as source" links first and only
-            proceeds on a real name, so a failed link stages nothing).
+            linked (task-32107: "Use as source" links before staging and
+            only proceeds on a real name, so a failed link stages nothing).
         """
         # (review round 2) This writes membership for the RETAINED
-        # ``loaded_id``. The same fence that hides the button re-checks here,
-        # so no sync window can persist the conversation the user already
-        # navigated away from.
-        if not self._conversations_state.reader_state.loaded_actions_eligible:
+        # ``loaded_id``. The fence that disables "Use as source" re-checks
+        # here, so no sync window can persist the conversation the user
+        # already navigated away from.
+        if not self._conversations_state.reader_state.loaded_actions_in_results:
             return ""
         registry = getattr(self.app_instance, "workspace_registry_service", None)
         notify = getattr(self.app_instance, "notify", None)
@@ -14224,6 +14239,7 @@ class LibraryScreen(BaseAppScreen):
                     severity="warning",
                 )
             return ""
+        inserting = ""
         try:
             active = registry.get_active_workspace()
             if active is None:
@@ -14244,6 +14260,8 @@ class LibraryScreen(BaseAppScreen):
                     item_type="conversation", item_id=conversation_id
                 )
             )
+            if not already_linked:
+                inserting = active.workspace_id
             registry.link_membership(
                 active.workspace_id,
                 item_type="conversation",
@@ -14257,6 +14275,19 @@ class LibraryScreen(BaseAppScreen):
             logger.opt(exception=True).warning(
                 "Library conversation could not be linked to the active workspace."
             )
+            if inserting:
+                # TASK-34000.35 review Minor 2: ``link_membership`` commits its
+                # INSERT before reading the row back, so a failure there would
+                # leave a membership this notice says was not made. The read
+                # above proved none existed, so removing it is safe; best effort.
+                try:
+                    registry.unlink_membership(
+                        inserting, item_type="conversation", item_id=conversation_id
+                    )
+                except Exception:
+                    logger.opt(exception=True).warning(
+                        "Library conversation failed link could not be cleaned up."
+                    )
             if callable(notify):
                 notify(
                     "This conversation could not be linked to the active "
@@ -14273,9 +14304,59 @@ class LibraryScreen(BaseAppScreen):
             self._set_library_conversation_link_receipt(
                 workspace_name, active.workspace_id
             )
+            if on_insert is not None:
+                on_insert(registry, active.workspace_id, conversation_id)
         self._invalidate_library_workspace_depth_state()
         self._sync_library_conversation_reader()
         return workspace_name
+
+    def _link_selected_conversation_for_hand_off(self) -> Callable[[], None] | None:
+        """Link for "Use as source" and return its take-back (TASK-34000.35 L-09).
+
+        The take-back removes only a membership this press inserted
+        (pre-flight D8), as the link's own read reports it (``on_insert``):
+        one read, so a failed read links nothing (review Minor 1, fail
+        closed) and the link's notice says so. It never reads the visible
+        receipt: a block standing again hides that receipt (and Undo's gate
+        with it), but the press still owns its link. It unlinks through the
+        registry the link wrote with, so it adds no app lookup of its own.
+
+        Returns:
+            ``None`` when the link failed; a no-op when this press inserted
+            nothing (already a member); otherwise a callable that removes
+            that one membership by its workspace id and clears the receipt.
+        """
+        inserted: list[tuple[Any, str, str]] = []
+        if not self._link_selected_conversation_to_workspace(
+            on_insert=lambda *key: inserted.append(key)
+        ):
+            return None
+        if not inserted:
+            return lambda: None
+        ((registry, workspace_id, conversation_id),) = inserted
+
+        def take_back() -> None:
+            try:
+                registry.unlink_membership(
+                    workspace_id, item_type="conversation", item_id=conversation_id
+                )
+            except Exception:
+                # The link (and its receipt, still true) stays; say so.
+                logger.opt(exception=True).warning(
+                    "Library conversation workspace link could not be taken back."
+                )
+                notify = getattr(self.app_instance, "notify", None)
+                if callable(notify):
+                    notify(
+                        "This link could not be undone. Try again.",
+                        severity="warning",
+                    )
+                return
+            self._set_library_conversation_link_receipt("")
+            self._invalidate_library_workspace_depth_state()
+            self._sync_library_conversation_reader()
+
+        return take_back
 
     def _hub_table_cell(
         self, value: str, width: int = LIBRARY_HUB_RECENT_LABEL_WIDTH
@@ -14953,10 +15034,10 @@ class LibraryScreen(BaseAppScreen):
                 "Open the item to see why"
             )
         elif item_types == {"conversation"}:
-            # "Link to workspace" is a real button, and task-32056 put it on
-            # the conversation reader's header -- the ONLY reader in the repo
-            # that builds one. Naming a header for a blocked note or media
-            # item sent the reader to press something that is not there.
+            # The conversation reader's header links on use ("Use as source",
+            # TASK-34000.35 R9; task-32056 put the remedy there) -- the ONLY
+            # reader in the repo that does. Naming a header for a blocked note
+            # or media item sent the reader to press something not there.
             remedy = f"Link {pronoun} from the conversation's header"
         else:
             # Linkable, but no single control to name: the house wording for
@@ -22324,9 +22405,9 @@ class LibraryScreen(BaseAppScreen):
             event: Button press event emitted by a conversation row button.
         """
         event.stop()
-        if self._conversations_state.freshness != "fresh":
-            return
         conversation_id = str(getattr(event.button, "conversation_id", "") or "")
+        if not self._conversations_controller._row_press_is_current(conversation_id):
+            return
         if self._conversations_state.select_mode:
             self._conversations_state.row_selection.toggle(conversation_id)
             _apply_library_row_toggle(
@@ -22370,6 +22451,40 @@ class LibraryScreen(BaseAppScreen):
     @on(Input.Submitted, "#library-conversation-reader-find")
     def find_in_library_conversation(self, event: Input.Submitted) -> None:
         return self._conversation_reader_controller.find_in_library_conversation(event)
+
+    @on(LibraryConversationReader.FindClosed)
+    def _end_the_reader_find(self, event: LibraryConversationReader.FindClosed) -> None:
+        """One close step for every Find close (TASK-34000.35 final review M1).
+
+        Ctrl+F (from the box, Find previous/next or elsewhere), the ✓ Find
+        toggle (even over a box emptied by hand), Escape and a switch to
+        another conversation all end here. The sync's guard clears the query
+        (C3), so the status drops its Find copy now. After the refresh (a
+        close's own focus move lands first), focus left on nothing, on the
+        hidden box or navigation, or on the toggle that closed the bar goes
+        to Read; focus anywhere else (a list row, a message) stays put.
+        """
+        event.stop()
+        if self._library_selected_row_id != LIBRARY_ROW_BROWSE_CONVERSATIONS:
+            return
+        self._sync_library_conversation_reader()
+        self._register_footer_shortcuts()
+
+        def land_on_read() -> None:
+            focused = self.focused
+            in_bar = focused is not None and (
+                focused.id
+                in ("library-conversation-reader-find", "library-conversation-reader-find-toggle")
+                or any(
+                    node.id == "library-conversation-find-navigation"
+                    for node in focused.ancestors
+                )
+            )
+            if focused is None or in_bar:
+                for read in self.query("#library-conversation-reader-read"):
+                    read.focus()
+
+        self.call_after_refresh(land_on_read)
 
     @on(LibraryConversationReader.MessagesSynced)
     def library_conversation_reader_messages_synced(
@@ -24310,6 +24425,29 @@ class LibraryScreen(BaseAppScreen):
                     getattr(self._ingest_state, "last_submission", None) is not None
                 ),
             )
+        if action == "library_reader_find_close":
+            # TASK-34000.35 L-31 fix round 1 (C1): while the Conversations
+            # reader's Find bar is open and focus is anywhere in the reader
+            # (Media's rule), unless an earlier Escape binding owns the key.
+            # ``_library_conversation_escape_label`` reads this same gate.
+            if self._library_selected_row_id != LIBRARY_ROW_BROWSE_CONVERSATIONS:
+                return False
+            focused = self.focused
+            readers = self.query("#library-conversation-reader")
+            if focused is None or not readers:
+                return False
+            reader = readers.first(Widget)
+            finds = reader.query("#library-conversation-reader-find")
+            if (
+                (focused is not reader and reader not in focused.ancestors)
+                or not finds
+                or not finds.first(Widget).display
+            ):
+                return False
+            return not any(
+                self.check_action(earlier, ())
+                for earlier in self._library_escape_actions_before(action)
+            )
         if action == "library_blur_text_field":
             # task-32051: only while a text box genuinely owns the caret, and
             # only where no EARLIER Escape binding already owns the key --
@@ -24344,7 +24482,9 @@ class LibraryScreen(BaseAppScreen):
             if self._library_emergency_return_eligibility().visible:
                 return False
             if self._library_selected_row_id == LIBRARY_ROW_BROWSE_CONVERSATIONS:
-                return bool(self._library_conversation_escape_label())
+                # C1: the label reads "close" while Find's close owns Escape.
+                label = self._library_conversation_escape_label()
+                return bool(label) and label != "close"
             return (
                 self._library_list_canvas_showing_list()
                 or self._library_selected_row_id == LIBRARY_ROW_BROWSE_COLLECTIONS
@@ -24419,6 +24559,15 @@ class LibraryScreen(BaseAppScreen):
                     or focused.has_class("library-media-pane-grip")
                 )
             )
+        if (
+            action == "library_media_reader_find"
+            and self._library_selected_row_id == LIBRARY_ROW_BROWSE_CONVERSATIONS
+            and self._conversations_state.reader_layout.reader_width == 0
+        ):
+            # TASK-34000.35 L-31 fix round 1 (I1): with the list over the
+            # reader (80x24, Items open) Find's box is 0x0, so Ctrl+F would
+            # move focus somewhere nobody can see and swallow what is typed.
+            return False
         if action in ("library_media_next_item", "library_media_prev_item"):
             # task-28005: active only in the plain Reader with a neighbour in
             # that direction, so the key no-ops (and drops from the footer)
@@ -24436,6 +24585,9 @@ class LibraryScreen(BaseAppScreen):
                 return True
             direction = 1 if action == "library_media_next_item" else -1
             return self._library_media_adjacent_row(direction) is not None
+        if action == "library_media_reader_find" and self._library_selected_row_id == LIBRARY_ROW_BROWSE_CONVERSATIONS:
+            from ..Library_Modules.library_keyboard_focus import conversation_find_available
+            return conversation_find_available(self)
         if action in (
             "library_media_read_later",
             "library_media_use_in_console",
@@ -26262,6 +26414,31 @@ class LibraryScreen(BaseAppScreen):
                 break
             earlier.append(str(name))
         return tuple(earlier)
+
+    def action_library_reader_find_close(self) -> None:
+        """Escape: close the Conversations reader's open Find bar first.
+
+        TASK-34000.35 L-31 fix round 1 (C1). ``toggle_find_bar(False)`` closes
+        the bar and hands focus from the box to Read; a Find previous/next
+        button hides with the bar, so Read takes focus from it too. The sync
+        then ends the search (C3), and the footer drops its "esc close".
+        """
+        try:
+            reader = self.query_one(
+                "#library-conversation-reader", LibraryConversationReader
+            )
+        except (NoMatches, QueryError):
+            return
+        focused = self.focused
+        on_navigation = focused is not None and any(
+            node.id == "library-conversation-find-navigation"
+            for node in focused.ancestors
+        )
+        reader.toggle_find_bar(False)
+        if on_navigation:
+            reader.query_one("#library-conversation-reader-read", Button).focus()
+        self._sync_library_conversation_reader()
+        self._register_footer_shortcuts()
 
     def action_library_blur_text_field(self) -> None:
         """Escape in a Library text box: hand focus back to the canvas.
@@ -33144,24 +33321,23 @@ class LibraryScreen(BaseAppScreen):
 
     @on(Button.Pressed, "#library-conversation-use-source")
     def use_selected_conversation_as_source(self, event: Button.Pressed) -> None:
-        """Stage the loaded transcript, linking it first when that is the block.
+        """Stage the loaded transcript, linking it when that is the block.
 
         Args:
             event: Source action press forwarded to the browse controller.
         """
-        if self._library_conversation_link_would_unblock():
-            # task-32107: one gesture, not two. A failed link leaves the
-            # refusal exactly as it was and does not stage anything.
-            #
-            # (Qodo bot round #1) The freshness check that stood here is
-            # gone, not moved: a page that is not fresh is now reported as a
-            # non-linkable workspace block, so this predicate is already
-            # False for it and the literal had nowhere left to disagree with
-            # `_open_selected_conversation_handoff`'s own.
-            if not self._link_selected_conversation_to_workspace():
-                event.stop()
-                return
-        return self._conversations_controller.use_selected_conversation_as_source(event)
+        # TASK-34000.35 (L-09, AC#2): the controller runs every refusal that
+        # needs no link first, links only then, and takes back the link this
+        # press inserted if the stage is refused (task-32107's one gesture,
+        # now honest).
+        link = (
+            self._link_selected_conversation_for_hand_off
+            if self._library_conversation_link_would_unblock()
+            else None
+        )
+        return self._conversations_controller.use_selected_conversation_as_source(
+            event, link=link
+        )
 
     @on(Button.Pressed, "#library-conversation-link-undo")
     def undo_selected_conversation_workspace_link(self, event: Button.Pressed) -> None:
@@ -33172,18 +33348,6 @@ class LibraryScreen(BaseAppScreen):
         """
         event.stop()
         self._undo_selected_conversation_workspace_link()
-
-    @on(Button.Pressed, "#library-conversation-link-workspace")
-    def link_selected_conversation_to_workspace(self, event: Button.Pressed) -> None:
-        """Perform the remedy the blocked hand-off names (task-32056).
-
-        Args:
-            event: The "Link to workspace" press, stopped here so the
-                Library shell's generic canvas-button handlers do not also
-                act on it.
-        """
-        event.stop()
-        self._link_selected_conversation_to_workspace()
 
     def _library_conversation_block_sentence(self) -> str | None:
         """Explain the Resume load/identity fence using the Reader's shared copy."""

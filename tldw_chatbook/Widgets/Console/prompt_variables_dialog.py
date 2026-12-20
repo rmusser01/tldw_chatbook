@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalGroup, VerticalScroll
 from textual.content import Content
 from textual.events import DescendantFocus
 from textual.screen import ModalScreen
@@ -18,19 +18,26 @@ from tldw_chatbook.Prompt_Management.prompt_variables import (
     PromptVariableApplication,
     PromptVariablePlan,
     compile_prompt_variables,
+    escaped_variable_names,
+    literal_brace_notice,
+    literal_brace_notice_detail,
     validate_prompt_application_guards,
 )
+from tldw_chatbook.Utils.input_validation import escape_markup
 from tldw_chatbook.Widgets.glyph_fallback import ascii_glyph_mode
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 
 MODAL_ID = "prompt-variables-dialog"
+TITLE_ID = "prompt-variables-title"
 DESTINATION_COPY_ID = "prompt-variables-destination"
 SYSTEM_CHECKBOX_ID = "prompt-variables-apply-system"
 SYSTEM_STATE_ID = "prompt-variables-system-state"
 SYSTEM_COPY_ID = "prompt-variables-system-copy"
+INSTRUCTIONS_ID = "prompt-variables-instructions"
 VARIABLES_SCROLL_ID = "prompt-variables-scroll"
 STATUS_ID = "prompt-variables-status"
+NOTICE_ID = "prompt-variables-notice"
 APPLY_BUTTON_ID = "prompt-variables-apply"
 ORIGINAL_BUTTON_ID = "prompt-variables-original"
 CANCEL_BUTTON_ID = "prompt-variables-cancel"
@@ -38,6 +45,17 @@ VARIABLE_ROW_CLASS = "prompt-variable-row"
 VARIABLE_INPUT_CLASS = "prompt-variable-input"
 
 SYSTEM_CHECKBOX_COPY = "Replace the current session System prompt with this System lane"
+# TASK-34000.35 (L-26): one state-based title for every entry point, and the
+# words that say a Prompt's Instructions (its System lane) are not applied.
+USE_PROMPT_TITLE = "Use prompt in Console"
+VARIABLES_TITLE = "Prompt variables"
+INSTRUCTIONS_NOT_APPLIED_COPY = "Instructions not applied."
+# The escape notice must be painted whole at the 64x24 support floor, where
+# the dialog's content is 55 cells wide (96% of 64, less border and padding).
+# It takes the one-row status slot's place and may wrap to two rows: the slot
+# plus the row the Instructions line no longer needs below the checkbox.
+NOTICE_FLOOR_WIDTH = 55
+NOTICE_MAX_ROWS = 2
 
 
 class GlyphCheckbox(Checkbox):
@@ -110,7 +128,10 @@ class PromptVariablesDialog(
     def compose(self) -> ComposeResult:
         with Vertical(id=MODAL_ID):
             yield Static(
-                "Prompt variables", classes="console-modal-header", markup=False
+                self._title_copy,
+                id=TITLE_ID,
+                classes="console-modal-header",
+                markup=False,
             )
             yield Static(
                 self._destination_copy,
@@ -125,14 +146,31 @@ class PromptVariablesDialog(
                         id=SYSTEM_CHECKBOX_ID,
                     )
                     yield Static("Off", id=SYSTEM_STATE_ID, markup=False)
-                    yield Static(
-                        SYSTEM_CHECKBOX_COPY,
-                        id=SYSTEM_COPY_ID,
-                        markup=False,
-                    )
+                    # The copy is two rows high beside a three-row checkbox;
+                    # the Instructions line takes the third row, so it sits
+                    # by the checkbox it explains. VerticalGroup and the
+                    # unstyled Static need no rule: the boot sheet must not
+                    # grow.
+                    with VerticalGroup():
+                        yield Static(
+                            SYSTEM_CHECKBOX_COPY,
+                            id=SYSTEM_COPY_ID,
+                            markup=False,
+                        )
+                        instructions = Static(
+                            INSTRUCTIONS_NOT_APPLIED_COPY,
+                            id=INSTRUCTIONS_ID,
+                            markup=False,
+                        )
+                        instructions.display = not self._system_selected
+                        yield instructions
             with VerticalScroll(id=VARIABLES_SCROLL_ID, can_focus=False):
                 yield from self._variable_rows()
-            yield Static(self._status_copy, id=STATUS_ID, markup=False)
+            notice = Static(self._notice_copy, id=NOTICE_ID, markup=False)
+            status = Static(self._status_copy, id=STATUS_ID, markup=False)
+            self._show_notice_or_status(notice, status)
+            yield notice
+            yield status
             with Horizontal(id="prompt-variables-actions"):
                 yield Button("Cancel", id=CANCEL_BUTTON_ID)
                 yield Button(
@@ -152,6 +190,40 @@ class PromptVariablesDialog(
         if self.request.destination == "replace_snapshot":
             return "Replace the current Console draft"
         return "Append to the current Console draft"
+
+    @property
+    def _title_copy(self) -> str:
+        if self._plan.is_valid and not self._plan.variables:
+            return USE_PROMPT_TITLE
+        return VARIABLES_TITLE
+
+    @property
+    def _active_escaped_names(self) -> tuple[str, ...]:
+        return escaped_variable_names(
+            self.request.system_text if self._system_selected else None,
+            self.request.user_text,
+        )
+
+    @property
+    def _notice_copy(self) -> str:
+        if not self._has_active_lane or not self._plan.is_valid:
+            return ""  # a blocking reason holds the slot
+        return literal_brace_notice(
+            self._active_escaped_names,
+            width=NOTICE_FLOOR_WIDTH,
+            rows=NOTICE_MAX_ROWS,
+        )
+
+    def _show_notice_or_status(self, notice: Static, status: Static) -> None:
+        """Give the slot above the actions to the notice or to the status."""
+        shown = bool(self._notice_copy)
+        notice.display = shown
+        notice.tooltip = (
+            escape_markup(literal_brace_notice_detail(self._active_escaped_names))
+            if shown
+            else None
+        )
+        status.display = not shown
 
     @property
     def _has_active_lane(self) -> bool:
@@ -251,7 +323,14 @@ class PromptVariablesDialog(
         self.query_one(
             f"#{ORIGINAL_BUTTON_ID}", Button
         ).disabled = not self._can_use_original
-        self.query_one(f"#{STATUS_ID}", Static).update(self._status_copy)
+        status = self.query_one(f"#{STATUS_ID}", Static)
+        status.update(self._status_copy)
+        notice = self.query_one(f"#{NOTICE_ID}", Static)
+        notice.update(self._notice_copy)
+        self._show_notice_or_status(notice, status)
+        self.query_one(f"#{TITLE_ID}", Static).update(self._title_copy)
+        for line in self.query(f"#{INSTRUCTIONS_ID}"):
+            line.display = not self._system_selected
 
     def _application(self, *, render: bool) -> PromptVariableApplication:
         self._capture_visible_values()
@@ -274,6 +353,9 @@ class PromptVariablesDialog(
             composer_fingerprint=self.request.composer_fingerprint,
             system_fingerprint=(
                 self.request.system_fingerprint if apply_system else None
+            ),
+            instructions_left_out=(
+                self.request.system_text is not None and not apply_system
             ),
         )
 

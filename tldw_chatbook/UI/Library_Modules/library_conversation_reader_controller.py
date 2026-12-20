@@ -98,6 +98,7 @@ from textual.widgets import Button, Input
 from ...Library.library_conversation_reader_state import (
     LIBRARY_CONVERSATION_PAGE_SIZE,
     ConversationReaderRequest,
+    outside_results_after_select,
     retry_conversation,
     select_conversation,
     set_conversation_find_query,
@@ -387,13 +388,31 @@ class LibraryConversationReaderController:
         if not self._library_conversation_reader_layout.items_open:
             metadata["_list_summary"] = self._conversation_reader_list_summary()
         # (task-32056) Recomputed on every sync so the inline workspace
-        # refusal clears the moment "Link to workspace" lands.
+        # refusal clears the moment a workspace link lands.
         (
             metadata["_workspace_block"],
             metadata["_workspace_block_linkable"],
             metadata["_workspace_block_detail"],
         ) = self._library_conversation_workspace_block()
         metadata["_workspace_link_receipt"] = self._visible_link_receipt()
+        # TASK-34000.35 L-31 fix round 1 (C3; ruling: closing Find clears its
+        # query). The reader last synced this same query in Read mode and its
+        # bar is now hidden: only a close (Ctrl+F, the toggle, Escape) gets
+        # there, because a sync with a query opens the bar. The close ends
+        # the search, so the bar stays shut and the status drops its count.
+        state = self._library_conversation_reader_state
+        finds = reader.query("#library-conversation-reader-find")
+        if (
+            state.find_query
+            and finds
+            and not finds.first().display
+            and state.mode == reader.state.mode == "read"
+            and reader.state.find_query == state.find_query
+        ):
+            self._library_conversation_reader_state = set_conversation_find_query(
+                state, ""
+            )
+            self._library_conversation_find_focus_intent = None
         reader.sync_state(
             self._library_conversation_reader_state,
             loaded_metadata=metadata,
@@ -475,10 +494,26 @@ class LibraryConversationReaderController:
         ensure_reader_current(self, conversation_id)
 
     def _start_library_conversation_reader_selection(
-        self, conversation_id: str
+        self, conversation_id: str, *, hand_stage: bool = True
     ) -> None:
-        """Select one list record and launch its fenced progressive reader."""
+        """Select one list record and launch its fenced progressive reader.
+
+        ``hand_stage=False`` loads behind a list that holds the narrow stage
+        (TASK-34000.35 R3: a filter's first match is not a row the user picked).
+        """
         self._library_conversation_deleted_selection_id = ""
+        # TASK-34000.35 L-31 fix round 1 (C2): Find is per conversation, as
+        # Media's is per item. A DIFFERENT conversation drops the query here
+        # and closes the bar after the sync below; the reader's own target (a
+        # reload, a retry, the bootstrap's second select) keeps both -- the
+        # rule ``outside_results_after_select`` reads.
+        prior = self._library_conversation_reader_state
+        switching = conversation_id not in (prior.loaded_id, prior.selected_id)
+        if switching:
+            self._library_conversation_reader_state = set_conversation_find_query(
+                prior, ""
+            )
+            self._library_conversation_find_focus_intent = None
         record = self._conversation_reader_record(conversation_id)
         if record is not None:
             self._library_conversation_reader_selected_metadata = dict(record)
@@ -498,9 +533,15 @@ class LibraryConversationReaderController:
                 bulk_active=False,
                 bulk_selected_count=0,
                 bulk_loaded_preview_selected=None,
+                outside_results=outside_results_after_select(
+                    state, conversation_id
+                ),
             )
-            self._hand_the_list_stage_to_the_reader()
+            if hand_stage:
+                self._hand_the_list_stage_to_the_reader()
             self._sync_library_conversation_reader()
+            if switching:
+                self._close_the_reader_find_bar()
             self.run_worker(
                 self._bootstrap_library_conversation_reader(
                     conversation_id, generation
@@ -515,13 +556,27 @@ class LibraryConversationReaderController:
             version=version,
         )
         self._library_conversation_reader_state = state
-        self._hand_the_list_stage_to_the_reader()
+        if hand_stage:
+            self._hand_the_list_stage_to_the_reader()
         self._sync_library_conversation_reader()
+        if switching:
+            self._close_the_reader_find_bar()
         self.run_worker(
             self._load_library_conversation_reader(request),
             exclusive=True,
             group="library_conversation_reader",
         )
+
+    def _close_the_reader_find_bar(self) -> None:
+        """Close the mounted reader's Find bar (C2: a new conversation's
+        transcript starts with Find closed, as at first load)."""
+        try:
+            reader = self.query_one(
+                "#library-conversation-reader", LibraryConversationReader
+            )
+        except (NoMatches, QueryError):
+            return
+        reader.toggle_find_bar(False)
 
     def _hand_the_list_stage_to_the_reader(self) -> None:
         """TASK-38981 review: a conversation picked from the list holding the

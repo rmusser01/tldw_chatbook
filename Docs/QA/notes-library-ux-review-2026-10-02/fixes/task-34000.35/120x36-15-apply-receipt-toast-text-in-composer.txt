@@ -1,0 +1,36 @@
+         ╭──────────────╮
+ ⌃1 Home │ ⌃2 Console   │ ⌃3 Library  ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Console — Chat, source handoffs, live runs, and control ac… Speak replies: Off  Hands-free: Off    Ready · not tested
+   New tab     Settings     ⚓      Context rail     Search Library     Help
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                             │ Conversation | Chat 1                                                         │
+                  Context ◂  │         Chat 1         ✕    New tab     Temporary                             │
+   Terminal                  │                             ╭─────────────────────────────────────────────────────────╮
+ ──────────────────────────  │                             │                                                         │
+ Workspaces             ▸    │                             │ Prompt inserted · 1 placeholder was left unfilled —     │
+ ──────────────────────────  │                             │ it's shown in the composer · Instructions not applied   │
+ Conversations          ▾    │                             │                                                         │
+     Archive this chat       │                             ╰─────────────────────────────────────────────────────────╯
+      Archived chats         │                                                                               │
+     Search all chats…       │                                                                               │
+   Chat 1                    │                                                                               │
+                             │      Setup complete — OpenAI · gpt-4.1-mini. Ready · not tested — type a      │◂ Inspect
+  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  Clear    │                               message to begin.                               │
+  ▊  Filter      ▎           │                                                                               │
+  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎           │                                                                               │
+                           ▄ │                                                                               │
+   New conversation          │                                                                               │
+  Chats                 ▾    │                                                                               │
+    Today                    │                                                                               │
+   Chat 1              💬    │                                                                               │
+                             │                                                                               │
+ ▼ Character · Model · +2    │                                                                               │
+                             │                                                                               │
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Provider: OpenAI · Model: gpt-4.1-mini · System Prompt: off · Assistant: General · Sources: 0 · Approvals: 0 pendi◀ ▶
+
+█  Composer ▾  Menu  Summarize the following notes into Decisions and Action Items:      Send | $       Dictate
+█                    {notes}▌
+
+  Ctrl+Shift+F focus | F6 next pane | F1 help | Alt+M switch model | Ctrl+O chat settings | Ctrl+P · Ctrl+Q

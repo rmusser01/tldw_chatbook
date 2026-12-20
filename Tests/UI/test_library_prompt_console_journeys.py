@@ -24,6 +24,14 @@ from tldw_chatbook.Widgets.Console.prompt_variables_dialog import (
     PromptVariablesDialog,
 )
 
+# TASK-34000.35 S0: this file boots the real app, which reads the selected
+# profile's config. Under the per-test sandbox that read raises
+# RecoveryRequired("raw_source_selection_changed") before any test body runs,
+# and polish-4a edits this file (or a file it imports), so the light job runs
+# it whole. The shared bootstrap profile is the route mounted Library suites
+# take; the conftest restores that profile's config after every test.
+pytestmark = [pytest.mark.bootstrap_profile]
+
 
 def _prompt_host(tmp_path, theme, *, system="", user="Hello {{name}}."):
     db, service = _real_prompt_scope_service(tmp_path)
@@ -138,6 +146,7 @@ async def test_prompt_variables_cancel_authorize_apply_and_original_keyboard_jou
         assert application.system_text == "Use plain for Zoë {other} [bold]."
         assert application.user_text == "Hello Zoë {other} [bold]; literal {name}."
         assert application.apply_system and application.apply_user
+        assert application.instructions_left_out is False
 
         await _open_application(screen, host, pilot)
         dialog = await _dialog(host, pilot)
@@ -156,6 +165,7 @@ async def test_prompt_variables_cancel_authorize_apply_and_original_keyboard_jou
         assert applications[1].user_text == user
         assert applications[1].system_text is None
         assert not applications[1].apply_system
+        assert applications[1].instructions_left_out is True
         assert all(field.is_attached for field in fields)
         assert db.fetch_prompt_details(prompt_id) == original
 

@@ -266,6 +266,8 @@ def test_prompt_application_contains_only_the_guarded_final_payload() -> None:
         "target_session_id",
         "composer_fingerprint",
         "system_fingerprint",
+        # TASK-34000.35: one more lane flag (ADR-310 lists "lane flags" among an application's contents); never values or source text.
+        "instructions_left_out",
         "created_monotonic",
         "expires_monotonic",
     )
@@ -519,3 +521,233 @@ def test_application_validation_and_expiry_never_log_or_raise_payload(
 
     assert secret not in str(caught.value)
     assert secret not in caplog.text
+
+
+# --- TASK-34000.35 (L-26): say what {{name}} does, and what was left out ---
+
+
+@pytest.mark.parametrize(
+    ("lanes", "expected"),
+    [
+        (("Summarize: {{notes}}",), ("notes",)),
+        (("x {{a}} {{b}} {{a}}",), ("a", "b")),
+        (("{{name}",), ("name",)),
+        (('{{"key": "value"}}',), ()),
+        (("{{{name}}}",), ()),
+        (("{{ name }}",), ()),
+        (("{name} and {{name}}",), ("name",)),
+        (("Sys {{tone}}", None, "User {{notes}} {{tone}}"), ("tone", "notes")),
+        ((None,), ()),
+    ],
+)
+def test_escaped_variable_names_follow_the_adr_310_lexer(lanes, expected) -> None:
+    from tldw_chatbook.Prompt_Management.prompt_variables import escaped_variable_names
+
+    assert escaped_variable_names(*lanes) == expected
+
+
+def test_a_lane_without_double_braces_skips_the_escape_walk(monkeypatch) -> None:
+    """TASK-34000.35 final review M5. The Prompts editor hint runs this per
+    keystroke and the walk is pure Python per character, so a lane without
+    "{{" never reaches it. RED on 38a599a314: no ``_collect_escaped_names``
+    (the walk was inline, run on every lane; capability-absent)."""
+    from tldw_chatbook.Prompt_Management import prompt_variables
+
+    walked: list[str] = []
+    real = prompt_variables._collect_escaped_names
+
+    def counting(text, names):
+        walked.append(text)
+        return real(text, names)
+
+    monkeypatch.setattr(prompt_variables, "_collect_escaped_names", counting)
+    plain = ("Be terse.", "Summarize {notes} into Decisions } and { Actions.")
+    assert prompt_variables.escaped_variable_names(*plain) == ()
+    assert walked == []
+    assert prompt_variables.escaped_variable_names("Be terse.", "Use {{notes}}") == ("notes",)
+    assert walked == ["Use {{notes}}"]
+
+
+def test_instructions_left_out_is_a_lane_flag() -> None:
+    no_system = dict(apply_system=False, system_text=None, system_fingerprint=None)
+    assert _application(**no_system).instructions_left_out is False  # default
+    assert _application(**no_system, instructions_left_out=True).instructions_left_out is True
+    with pytest.raises(TypeError):
+        _application(**no_system, instructions_left_out="yes")
+    with pytest.raises(ValueError):
+        _application(instructions_left_out=True)  # the default _application applies System
+
+
+# The dialog's floor: 55 cells of content at 64x24, at most 2 rows.
+_FLOOR = dict(width=55, rows=2)
+
+
+@pytest.mark.parametrize(
+    ("names", "fit", "expected"),
+    [
+        (("notes",), _FLOOR, "{{notes}} will be inserted as {notes}"),
+        (
+            ("customer_account",),
+            _FLOOR,
+            "{{customer_account}} will be inserted as {customer_account}",
+        ),
+        (
+            ("notes", "due_date"),
+            _FLOOR,
+            "{{notes}}, {{due_date}} will be inserted as {notes}, {due_date}",
+        ),
+        (
+            ("alpha", "beta", "gamma", "delta"),
+            _FLOOR,
+            "{{alpha}}, {{beta}} +2 more will be inserted with single braces",
+        ),
+        # Too long to list in two rows: the first name and a count.
+        (
+            ("a" * 30, "b" * 30),
+            _FLOOR,
+            "{{" + "a" * 30 + "}} +1 more will be inserted with single braces",
+        ),
+        # A name wider than the row is never folded: count only.
+        (
+            ("n" * 64,),
+            _FLOOR,
+            "1 double-brace name will be inserted with single braces",
+        ),
+        (
+            tuple(f"{'v' * 60}{index}" for index in range(64)),
+            _FLOOR,
+            "64 double-brace names will be inserted with single braces",
+        ),
+        (
+            ("notes", "due_date"),
+            dict(width=55, rows=1),
+            "{{notes}} +1 more will be inserted with single braces",
+        ),
+        ((), _FLOOR, ""),
+    ],
+    ids=["one", "one-long", "two", "four", "two-wide", "one-too-wide", "64", "one-row", "none"],
+)
+def test_literal_brace_notice_fits_the_dialog_floor(names, fit, expected) -> None:
+    """TASK-34000.35 fix round 1 (review I-1): the notice is painted whole at
+    the 64x24 floor, so the copy is chosen to fit its rows."""
+    from tldw_chatbook.Prompt_Management.prompt_variables import literal_brace_notice
+
+    assert literal_brace_notice(names, **fit) == expected
+
+
+def test_literal_brace_notice_detail_lists_every_name() -> None:
+    from tldw_chatbook.Prompt_Management.prompt_variables import (
+        literal_brace_notice_detail,
+    )
+
+    assert literal_brace_notice_detail(("a", "b", "c")) == (
+        "{{a}}, {{b}}, {{c}} will be inserted as {a}, {b}, {c}"
+    )
+    assert literal_brace_notice_detail(()) == ""
+
+
+def test_literal_brace_hint_copy() -> None:
+    from tldw_chatbook.Prompt_Management.prompt_variables import literal_brace_hint
+
+    assert literal_brace_hint(("notes", "date")) == (
+        "{{notes}} is inserted as the literal text {notes}; write {notes} "
+        "with single braces to be asked for a value."
+    )
+    assert literal_brace_hint(()) == ""
+
+
+def test_prompt_insert_receipt_copy() -> None:
+    from tldw_chatbook.Prompt_Management.prompt_variables import prompt_insert_receipt
+
+    assert prompt_insert_receipt(placeholder_count=1, instructions_left_out=True) == (
+        "Prompt inserted · 1 placeholder was left unfilled — it's shown in the "
+        "composer · Instructions not applied"
+    )
+    assert prompt_insert_receipt(placeholder_count=2, instructions_left_out=False) == (
+        "Prompt inserted · 2 placeholders were left unfilled — they're shown in "
+        "the composer"
+    )
+    assert prompt_insert_receipt(placeholder_count=0, instructions_left_out=True) == (
+        "Prompt inserted · Instructions not applied"
+    )
+    assert prompt_insert_receipt(placeholder_count=0, instructions_left_out=False) is None
+
+
+def test_prompt_insert_fits_literal_is_six_lines_and_400_characters() -> None:
+    from tldw_chatbook.Prompt_Management.prompt_variables import (
+        PROMPT_INSERT_LITERAL_MAX_CHARS, PROMPT_INSERT_LITERAL_MAX_LINES,
+        prompt_insert_fits_literal,
+    )
+
+    assert (PROMPT_INSERT_LITERAL_MAX_CHARS, PROMPT_INSERT_LITERAL_MAX_LINES) == (400, 6)
+    assert prompt_insert_fits_literal("x" * 400)
+    assert not prompt_insert_fits_literal("x" * 401)
+    assert prompt_insert_fits_literal("\n".join(["line"] * 6))
+    assert not prompt_insert_fits_literal("\n".join(["line"] * 7))
+    assert prompt_insert_fits_literal("")
+
+
+def test_a_single_trailing_line_break_does_not_start_a_line() -> None:
+    """Fix round 1 (review M3, ruling): one final line break ends the sixth
+    line; a second one, or a seventh line, is over the cap."""
+    from tldw_chatbook.Prompt_Management.prompt_variables import (
+        prompt_insert_fits_literal,
+    )
+
+    six = "\n".join(["line"] * 6)
+    seven = "\n".join(["line"] * 7)
+    assert prompt_insert_fits_literal(six + "\n")
+    assert prompt_insert_fits_literal(six + "\r\n")
+    assert not prompt_insert_fits_literal(six + "\n\n")
+    assert not prompt_insert_fits_literal(seven)
+    assert not prompt_insert_fits_literal(seven + "\n")
+
+
+def test_unique_placeholder_count_ignores_the_variable_limits() -> None:
+    """Fix round 1 (review M1, ruling): the receipt counts every distinct
+    placeholder the composer holds; the render plan's limits do not apply."""
+    from tldw_chatbook.Prompt_Management.prompt_variables import (
+        unique_placeholder_count,
+    )
+
+    long_first = "{" + "n" * 65 + "} {a} {b}"
+    seventy = " ".join(f"{{v{index}}}" for index in range(70))
+    assert unique_placeholder_count(long_first) == 3
+    assert unique_placeholder_count(seventy) == 70
+    # The render plan stops at its first limit issue, which is why the
+    # receipt no longer counts with it.
+    assert len(compile_prompt_variables(user_text=long_first).variables) == 0
+    assert len(compile_prompt_variables(user_text=seventy).variables) == 64
+    assert unique_placeholder_count("{a} {b} {a}") == 2
+    assert unique_placeholder_count('{"key": "value"} {{notes}} {1x} { a }') == 0
+    assert unique_placeholder_count("") == 0
+
+
+def test_prompt_insert_receipt_says_a_collapsed_insert_holds_them() -> None:
+    """Fix round 1 (review M2, ruling): over the cap the placeholders sit in
+    the collapsed token, so the receipt says so with the chip's expand key.
+    It still counts and names nothing."""
+    from tldw_chatbook.Prompt_Management.prompt_variables import prompt_insert_receipt
+
+    assert prompt_insert_receipt(
+        placeholder_count=1, instructions_left_out=False, expand_key="Ctrl+E"
+    ) == (
+        "Prompt inserted · 1 placeholder was left unfilled — it's inside the "
+        "pasted text (Ctrl+E expand)"
+    )
+    assert prompt_insert_receipt(
+        placeholder_count=2, instructions_left_out=True, expand_key="Ctrl+E"
+    ) == (
+        "Prompt inserted · 2 placeholders were left unfilled — they're inside "
+        "the pasted text (Ctrl+E expand) · Instructions not applied"
+    )
+    assert prompt_insert_receipt(
+        placeholder_count=0, instructions_left_out=True, expand_key="Ctrl+E"
+    ) == "Prompt inserted · Instructions not applied"
+    assert prompt_insert_receipt(
+        placeholder_count=0, instructions_left_out=False, expand_key="Ctrl+E"
+    ) is None
+    with pytest.raises(TypeError):
+        prompt_insert_receipt(placeholder_count=1, instructions_left_out=False, expand_key=5)
+    with pytest.raises(ValueError):
+        prompt_insert_receipt(placeholder_count=1, instructions_left_out=False, expand_key=" ")

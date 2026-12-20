@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+  N    I   ┃ ✓ Read ┃  Info    Find
+  a    t     Resume conversation    Archive conversation    Use as source
+  v    e   Adds it to this workspace first — you can undo.
+       m   Loaded Kubernetes crashloop debugging · 6 of 6 messages · complete.…
+       s
+           │ user · 23m
+--->       │ Question 1 about kubernetes crashloop debugging: what is the
+           │ next step?
+
+     --->  │ assistant · 23m
+           │ Saved note 1 on kubernetes crashloop debugging: here is the next
+           │ step.
+--->
+           │ user · 23m                                                       ▆
+           │ Question 2 about kubernetes crashloop debugging: what is the
+           │ next step?
+
+           │ assistant · 23m
+           │ Saved note 2 on kubernetes crashloop debugging: here is the next
+  c resume conversation | F6 next pane | F1 · Ctrl+P · Ctrl+Q

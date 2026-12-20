@@ -238,9 +238,12 @@ from textual.widgets import Button, Input
 
 from ...Chat.chat_handoff_models import ChatHandoffPayload
 from ...Library.library_conversation_reader_state import (
+    CONVERSATION_OUTSIDE_RESULTS_SENTENCE,
     LIBRARY_CONVERSATION_PAGE_SIZE,
     confirm_conversation_deleted,
+    conversation_filter_settle,
     project_conversation_multiselect,
+    project_conversation_outside_results,
 )
 from ...Library.library_conversations_state import (
     validate_library_conversation_page,
@@ -284,7 +287,7 @@ class LibraryConversationsController:
         # (task 7) -- named callables the SCREEN wires, per "controllers
         # never import each other".
         ensure_reader_selection: Callable[[], None],
-        start_reader_selection: Callable[[str], None],
+        start_reader_selection: Callable[..., None],
         sync_reader: Callable[[], None],
         # -- shared, >=2-subsystems shell state this cluster reads AND
         # writes -- getter + setter, unlike the reader cluster's read-only
@@ -773,6 +776,9 @@ class LibraryConversationsController:
 
     def _library_conversation_escape_label(self) -> str:
         """Name the nearest visible prior role reached by Escape."""
+        # TASK-34000.35 L-31 fix round 1 (C1): an open Find bar closes first.
+        if self._screen.check_action("library_reader_find_close", ()):
+            return "close"
         region = self._library_conversation_focus_region()
         layout = self._library_conversation_reader_layout
         if region == "work" and layout.items_open:
@@ -867,6 +873,27 @@ class LibraryConversationsController:
 
     def _conversation_record_id(self, record: Mapping[str, Any], index: int) -> str:
         return self._source_record_id(record) or f"conversation-{index + 1}"
+
+    def _row_press_is_current(self, conversation_id: str) -> bool:
+        """Whether a row press may act on ``conversation_id`` now.
+
+        The list must be fresh and (TASK-34000.35 L-09, re-review R-1) its
+        current page must still list the row: the canvas recomposes at its
+        next idle after a page apply, so a press handled in between names a
+        row the settle already dropped, which would load unlisted and live.
+
+        Args:
+            conversation_id: The pressed row's conversation id.
+
+        Returns:
+            True when the press may select or toggle that row.
+        """
+        if self._library_conversation_freshness != "fresh":
+            return False
+        return not conversation_id or any(
+            self._conversation_record_id(record, index) == conversation_id
+            for index, record in enumerate(self._conversation_records())
+        )
 
     def _ensure_selected_conversation_id(self) -> str:
         records = self._conversation_records()
@@ -1338,6 +1365,7 @@ class LibraryConversationsController:
         self._library_conversation_total_known = True
         self._library_conversation_has_more = validated.has_more
         self._library_conversation_page_loaded = True
+        previous_query = self._library_conversation_query
         self._library_conversation_query = normalized_query
         self._library_conversation_requested_page = requested_page
         self._library_conversation_requested_query = normalized_query
@@ -1354,6 +1382,41 @@ class LibraryConversationsController:
         self._adopt_library_conversation_state_selection(
             self._build_library_conversations_state().selected_id
         )
+        # TASK-34000.35 (L-09, rulings C1/R1/R3): a new filter that drops
+        # the loaded conversation loads its first match behind the list;
+        # with no match the transcript stays, every action fenced.
+        pending = self._pending_library_source_open
+        if pending is None or pending[0] != "conversations":
+            page_ids = tuple(
+                self._conversation_record_id(record, index)
+                for index, record in enumerate(records)
+            )
+            # Review fix round 1 (I-1): settle on the reader's target, a
+            # pick still loading, else the loaded conversation.
+            reader = self._library_conversation_reader_state
+            target = (
+                reader.selected_id
+                if reader.loading and reader.selected_id
+                else reader.loaded_id
+            )
+            settle = conversation_filter_settle(
+                loaded_id=target,
+                previous_query=previous_query,
+                applied_query=normalized_query,
+                page_ids=page_ids,
+            )
+            if settle == "first_match":
+                self._selected_conversation_id = page_ids[0]
+                self._start_library_conversation_reader_selection(
+                    page_ids[0], hand_stage=False
+                )
+            elif settle in ("outside", "clear"):
+                self._library_conversation_reader_state = (
+                    project_conversation_outside_results(
+                        self._library_conversation_reader_state,
+                        outside=settle == "outside",
+                    )
+                )
         self._sync_library_conversation_canvas(
             then=self._finish_library_conversation_page_apply
         )
@@ -1656,7 +1719,7 @@ class LibraryConversationsController:
             return
         archived = "archive" in (event.button.id or "")
         bulk = (event.button.id or "").endswith("-selected")
-        if not bulk and not self._library_conversation_reader_state.loaded_actions_eligible:
+        if not bulk and not self._library_conversation_reader_state.loaded_actions_in_results:
             return
         ids = (tuple(self._library_conversations_row_selection.ids) if bulk
                else (self._library_conversation_reader_state.loaded_id,))
@@ -1678,39 +1741,46 @@ class LibraryConversationsController:
         ))
 
 
-    def _open_selected_conversation_handoff(self) -> None:
+    def _open_selected_conversation_handoff(
+        self, *, link: Callable[[], Callable[[], None] | None] | None = None
+    ) -> None:
+        """Stage the loaded conversation in Console, linking it only if it can go.
+
+        TASK-34000.35 L-09 AC#2 (pre-flight D8): every refusal that needs no
+        link runs first (freshness, the in-results fence, the payload, an
+        opener), so none of them leaves a membership behind. Only then is
+        ``link`` called; the item-eligibility check reads the depth state
+        after it, and a refusal from there on (eligibility, the opener
+        returning ``False``, or the opener raising) takes back exactly what
+        this press inserted -- directly, not through the visible-receipt
+        Undo. ``None`` from the opener counts as staged (a caller that does
+        not report).
+
+        Args:
+            link: Writes the workspace link this press needs and returns its
+                take-back, or ``None`` when the link failed (nothing is
+                staged, task-32107). ``None`` when no link is needed.
+        """
         if self._library_conversation_freshness != "fresh":
             return
-        if not self._library_conversation_reader_state.loaded_actions_eligible:
-            notify = getattr(self.app_instance, "notify", None)
+        notify = getattr(self.app_instance, "notify", None)
+        reader = self._library_conversation_reader_state
+        if not reader.loaded_actions_in_results:
             if callable(notify):
                 notify(
-                    "Wait for the selected conversation to finish loading.",
+                    CONVERSATION_OUTSIDE_RESULTS_SENTENCE
+                    if reader.outside_results and reader.loaded_id
+                    else "Wait for the selected conversation to finish loading.",
                     severity="warning",
                 )
             return
-        workspace_state = self._library_workspace_depth_state()
         payload = self._selected_conversation_handoff_payload()
-        notify = getattr(self.app_instance, "notify", None)
         if payload is None:
             if callable(notify):
                 notify(
                     "Select a conversation before using it in Console.",
                     severity="warning",
                 )
-            return
-        # Single-item action: gate on THIS conversation's own workspace
-        # eligibility, not the aggregate blocked-count — one foreign item
-        # elsewhere in the Library must not veto an eligible conversation
-        # (TASK-15423). Bulk staging keeps the aggregate gate.
-        item_eligible, item_reason = library_item_context_handoff(
-            workspace_state,
-            item_type=payload.item_type,
-            item_id=str(payload.source_id or ""),
-        )
-        if not item_eligible:
-            if callable(notify):
-                notify(item_reason, severity="warning")
             return
         open_chat_with_handoff = getattr(
             self.app_instance, "open_chat_with_handoff", None
@@ -1722,7 +1792,46 @@ class LibraryConversationsController:
                     severity="warning",
                 )
             return
-        open_chat_with_handoff(payload, action_label="Use in Console")
+        take_back = None
+        if link is not None:
+            take_back = link()
+            if take_back is None:
+                return
+        # After the link, which invalidated it. Single-item action: gate on
+        # THIS conversation's own workspace eligibility, not the aggregate
+        # blocked-count — one foreign item elsewhere in the Library must not
+        # veto an eligible conversation (TASK-15423). Bulk keeps the aggregate.
+        workspace_state = self._library_workspace_depth_state()
+        item_eligible, item_reason = library_item_context_handoff(
+            workspace_state,
+            item_type=payload.item_type,
+            item_id=str(payload.source_id or ""),
+        )
+        if not item_eligible:
+            if take_back is not None:
+                take_back()
+            if callable(notify):
+                notify(item_reason, severity="warning")
+            return
+        try:
+            staged = open_chat_with_handoff(payload, action_label="Use in Console")
+        except Exception:
+            # A stage that raised did not happen (fix round 0): take the link
+            # back first, then say so -- Media's sentence for the same case.
+            logger.opt(exception=True).warning(
+                "Library conversation Console handoff failed."
+            )
+            if take_back is not None:
+                take_back()
+            if callable(notify):
+                notify(
+                    "Can't use this conversation in Console — Console could not "
+                    "take it. Next: try again.",
+                    severity="warning",
+                )
+            return
+        if staged is False and take_back is not None:
+            take_back()
 
     @on(Button.Pressed, "#library-conversation-open-console")
     def open_selected_conversation_in_console(self, event: Button.Pressed) -> None:
@@ -1736,7 +1845,7 @@ class LibraryConversationsController:
 
     def resume_selected_conversation(self) -> None:
         """Resume the loaded original; the typed request rereads current storage."""
-        if not self._library_conversation_reader_state.loaded_actions_eligible:
+        if not self._library_conversation_reader_state.loaded_actions_in_results:
             return
         selected_id = self._library_conversation_reader_state.loaded_id
         resume = getattr(self.app_instance, "resume_console_conversation", None)
@@ -1744,14 +1853,25 @@ class LibraryConversationsController:
             resume(selected_id)
 
     @on(Button.Pressed, "#library-conversation-use-source")
-    def use_selected_conversation_as_source(self, event: Button.Pressed) -> None:
+    def use_selected_conversation_as_source(
+        self,
+        event: Button.Pressed,
+        *,
+        link: Callable[[], Callable[[], None] | None] | None = None,
+    ) -> None:
         """Stage the loaded transcript under the existing workspace source rules.
+
+        The link, when one is needed, is written only after every refusal
+        that does not need it, and taken back if the stage is then refused
+        (TASK-34000.35 L-09 AC#2; ``_open_selected_conversation_handoff``).
 
         Args:
             event: Source action press consumed before the handoff eligibility check.
+            link: The screen's link-and-take-back, or ``None`` when no link
+                is needed.
         """
         event.stop()
-        self._open_selected_conversation_handoff()
+        self._open_selected_conversation_handoff(link=link)
 
 # --- BEGIN generated conversations-state shims ---
 # Permanent, not a cleanup-PR deletion target: the conversations cleanup PR

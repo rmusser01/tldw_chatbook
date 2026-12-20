@@ -1885,7 +1885,9 @@ async def test_conversations_global_f6_cycles_visible_destination_roles() -> Non
         )
         rail = screen.query_one("#library-search-input", Input)
         items = screen.query_one("#library-conversations-filter", Input)
-        work = screen.query_one("#library-conversation-reader-find", Input)
+        # TASK-34000.35 (L-31): Find opens on demand, so F6's reader target
+        # is Read (the target list's second candidate).
+        work = screen.query_one("#library-conversation-reader-read", Button)
         await screen.workers.wait_for_complete()
         await pilot.pause()
         rail.focus()

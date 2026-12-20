@@ -660,20 +660,32 @@ requested load.
 |---|---|
 | "Filter conversations… (Enter)" | Type and press Enter to search conversation titles, stable IDs, and indexed message content before the 20-item result page is chosen. Clearing it restores unfiltered page 1. |
 | "Previous" / "Next" | Moves through complete 20-item pages; the final page may contain fewer rows. Disabled buttons state why they cannot move. |
-| Row press | Selects the row and loads it into the **Conversation reader** — not a preview. See below. |
+| Row press | Selects the row and loads it into the transcript reader beside the list — not a preview. See below. |
 | "Resume conversation" / "Restore and resume" | In the reader header, beside **Read** and **Info** (keyboard: `c`). Reopens the original conversation in Console — it does **not** stage it as source context, and it does not depend on workspace membership. |
-| "Use as source" | In the reader header. Stages the open conversation as **source context** in Console. If the conversation is not in the active workspace, the press **links it first**, then continues — see below. |
-| "Link to workspace" | Appears in the same header row only while the open conversation is not in the active workspace. Press it to take on the membership **without** handing anything to Console. |
-| "Undo link" | Appears under the **"✓ linked · \<workspace\>"** receipt after a link, only while that workspace is active, and removes exactly the membership that press added. |
+| "Use as source" | In the reader header. Stages the open conversation as **source context** in Console. If the conversation is not in the active workspace, the press **links it first**, then continues, and the line under the action row says so before you press: "Adds it to this workspace first — you can undo." See below. |
+| "Undo link" | Appears in the action row after a link, with the **"✓ linked · \<workspace\>"** receipt under the row, only while that workspace is active, and removes exactly the membership that press added. |
 | "Export…" / "Select" | The shared grammar; export packages conversations into a bundle. |
 
 **The detail pane is a transcript reader.** Pressing a row loads the whole
-conversation into a pane headed **"Conversation reader"** with:
+conversation into the reader, whose header is one compact block:
 
 - a **Read** / **Info** mode row (the same shape the media Reader uses);
-- a status line reading `Loaded <title> · N of M messages · complete.`
-  ("this conversation" when it has no title);
-- a **"Find in complete transcript…"** box; and
+- one row of actions (Resume, Archive, Use as source), which wraps onto a
+  second row — or one action per row — only when a narrow pane would cut a
+  label off. Use as source stays last, so the one-line explanation under
+  the row sits directly beneath it;
+- a one-line status reading `Loaded <title> · N of M messages · complete.`
+  ("this conversation" when it has no title). What just changed leads it:
+  an error, then your Find result (`Find: 3 exact matches.`, including
+  `Find: 0 exact matches.`), then loading progress; the list summary comes
+  last. A long status ends in "…"; hover it for the full text;
+- **Find** beside Read and Info (or **Ctrl+F**, while the transcript is on
+  screen in Read) opens the "Find in complete transcript…" box. Ctrl+F or
+  **✓ Find** again closes it, and so does **Escape** in the reader (the
+  footer reads "esc close") — except below 64 columns with the Library pane
+  shut, where Escape first reopens that pane. Closing it clears the search
+  and puts you on **Read**. A search belongs to its conversation: picking
+  another one, or a filter loading its first match, closes it; and
 - the transcript itself, one block per message, each headed with its
   sender and age (`user · 27m`).
 
@@ -682,7 +694,13 @@ reads again — when you reopen Conversations after Console, page, or filter —
 the open conversation's saved transcript is checked. If messages were deleted
 (or brought back with Undo), edited, or added in Console since the reader
 loaded it, the reader reloads it in place, so its message count matches the
-list. Read/Info and your Find text are kept.
+list. Read/Info and your Find text are kept. A filter whose first page of
+results leaves out the open conversation loads its first match into the reader
+(behind the list, without moving your cursor). When nothing matches, the
+reader keeps the transcript under **Not in current results**: Resume, Use as
+source, Archive and `c` stay off until you pick a listed conversation or clear
+the filter.
+Paging inside a filter, or without one, keeps the open conversation as before.
 
 Empty state: "No conversations yet. Chat in Console and it appears here."
 There is no create, rename, or delete here — this panel treats your chats
@@ -930,19 +948,21 @@ Global navigation keys live in the [guide index](../index.md).
   Workspace membership decides which items a Console turn may read, so a
   conversation that is not in the active workspace cannot simply be handed
   over in silence — but it is not refused either. **"Use as source" stays
-  pressable**, and one sentence beneath it says what the press will do:
-  "This conversation is not in this workspace. Pressing this adds it to the
-  active workspace first, and you can undo that." The press links it,
+  pressable**, and one line under the action row says what the press will
+  do: "Adds it to this workspace first — you can undo." The press links it,
   continues to Console, and leaves a receipt — **"✓ linked ·
   \<workspace\> · this conversation can now be used in Console"** — with
-  **"Undo link"** beside it, which removes exactly that membership. Switching
-  workspaces hides the receipt and Undo. Returning to the named workspace
-  while the same conversation stays loaded restores them, provided the
-  conversation can still be used there. An old Undo press cannot remove a
-  link after the workspace changes or the list becomes stale. The separate
-  **"Link to workspace"** button is still there for taking on the
-  membership without a hand-off. (The action name is painted once, on the
-  button; the line under it is the explanation, not a second control.)
+  **"Undo link"** in the action row, which removes exactly that membership.
+  The link is written only when the hand-off can go ahead: a refusal that does not
+  need the link (a stale list, a conversation that is not open, Console
+  unavailable) writes nothing, and if Console then refuses the stage or fails
+  to take it, the link and its receipt are taken back. Switching workspaces
+  hides the receipt and Undo. Returning to the named workspace while the same
+  conversation stays loaded restores them, provided the conversation can
+  still be used there. An old Undo press cannot remove a
+  link after the workspace changes or the list becomes stale. (The action
+  name is painted once, on the button; the line under the row is the
+  explanation, not a second control.)
   A block that a link cannot resolve still refuses: the button dims to
   "○ Use as source", states its own remedy (with no active workspace:
   "Select an active workspace before using this item in Console.") and

@@ -1,0 +1,77 @@
+# TASK-34000.35 AC#8 live run, 2026-12-15 (UTC times; the host clock read 2026-12-14 PST).
+# Branch fix/task-34000-polish-4a, code at 060c4addd7 (rebased on dev 5f82f70f9e). Real app, isolated
+# harness profile runs/p4a (own HOME/XDG, TLDW_CONFIG_PATH, data_dir, null keyring). Seeded with the
+# app's own DB APIs: 12 conversations (Thesis: chapter 2 structure = 40 messages, the others 6) and
+# 10 prompts ("Summarize meeting notes" with Instructions "Be terse.", "Notes template", "Greeting",
+# 7 fillers). Provider openai/gpt-4.1-mini seeded through seed_provider_key.py (key never printed).
+# Host load (1 min) 2.6-5.9 throughout.
+#
+# Paid calls: 0. No step pressed Enter in the Console composer. The app log has 0 "asking openai",
+# 0 "Routing to endpoint" and 0 HTTP request lines at the end of all three launches.
+#
+# Not driven live (would need Enter in the Console composer): /prompt Notes template. The Console
+# picker opens the Prompt Workbench, whose Apply asks to save a legacy prompt first, so it was
+# closed unchanged. Both entry points are Pilot-pinned (test_prompt_insertion_feedback.py).
+#
+# dev-* files: the same steps on dev 5f82f70f9e (no key, separate profile), to attribute two
+# observations to dev: the link receipt is gone after Use as source -> Console -> Library, and
+# the dialog's checkbox label wraps "lane" onto the "Off" row at 120x36.
+#
+# Driver incidents (harness, not product):
+# 04:02 After Library -> Console -> Library the Library opened on its landing page, so "/" focused
+#       the rail's Search Library box and "zzz" Enter ran a keyword Search (Search mode, no provider
+#       call). Redone from the Conversations canvas.
+# 04:03 Escape from the Conversations filter moved focus to the rail box, so "c" typed a letter
+#       there. Cleared, then "c" was pressed with focus on "Clear filter".
+# 04:10 Typing "Notes template" with focus on the Prompts list ran list keys (the sort chooser
+#       opened). Escaped; no prompt changed (still 10, log clean).
+# 04:10 Ctrl+U in the prompts filter deletes left of the caret only; a click had put the caret
+#       mid-word. Redone with End, then Ctrl+U.
+#
+04:01:29 160x45-01  Conversations, Thesis loaded. Navigation pane open; actions in two columns.
+04:01:40 160x45-02  / kubernetes Enter: Kubernetes crashloop debugging loads, focus stays in the filter.
+04:01:45 160x45-03  c from the row: Console opens Kubernetes crashloop debugging in a new tab.
+04:03:10 160x45-04  filter zzz: "Not in current results · Loaded Kubernetes…", Resume/Archive/Use as source dim.
+04:03:32 160x45-05  c (focus on Clear filter): toast "Not in current results. Clear the filter or pick a listed conversation to act on it."
+04:03:38 160x45-06  Clear filter: actions enabled again, status "Loaded Kubernetes…".
+04:03:50 160x45-07  Thesis, Use as source: Console with "Staged for next send · 1 source — Thesis: chapter 2 structure".
+04:04:16 160x45-08  Library tab: the Library landing page (same on dev).
+04:04:36 160x45-09  Conversations again: Thesis linked (no reason line), no "✓ linked" receipt (same on dev).
+04:08:07 dev-160x45 dev, same steps: no receipt either.
+04:08:50 160x45-10  Ctrl+F opens Find, focus in the box.
+04:08:57 160x45-11  "Saved" Enter: status "Find: 20 exact matches. · Loaded Thesis…".
+04:08:57 160x45-12  Ctrl+F closes Find; the status drops the Find count.
+04:09:05 160x45-13  Prompts: 7 whole rows, then "1-10 of 10" (no blank band).
+04:09:23 160x45-14  "Summarize meeting notes": hint under Message template.
+04:09:28 160x45-15  Use in Console: dialog "Use prompt in Console", checkbox Off, "Instructions not applied.", notice "{{notes}} will be inserted as {notes}".
+04:09:35 160x45-16  Apply: composer text, no chip; toast "Prompt inserted · 1 placeholder was left unfilled — it's shown in the composer · Instructions not applied".
+04:11:23 160x45-17  "Notes template": hint shown.
+04:18:18 160x45-18  Use in Console: no dialog; text "Summarize these notes: {notes}", no chip; toast "Prompt inserted · 1 placeholder was left unfilled — it's shown in the composer".
+04:19:26 160x45-19  "Greeting" Use in Console: dialog "Prompt variables", field "topic — User", notice "{{name}} will be inserted as {name}". Cancelled.
+04:20:12 120x36-01  Thesis (linked): Read/Info/Find, two action rows, status; first message header on reader row 6.
+04:20:31 120x36-02  / kubernetes Enter: first match loads, focus in filter; reason "Adds it to this workspace first — you can undo." whole on one line; message header on reader row 7.
+04:20:40 120x36-03  zzz: Not in current results; actions dim.
+04:20:40 120x36-04  Clear filter: actions back.
+04:20:51 120x36-05  Ctrl+F opens Find.
+04:20:56 120x36-06  "Saved" Enter: "Find: 20 exact matches. · Loaded Thesis…" (Find leads).
+04:21:02 120x36-07  Escape in the Find box: Find closes, the count is gone, focus on Read.
+04:21:09 120x36-08  Ctrl+F again: the box is empty (closing cleared the query).
+04:21:10 120x36-09  "Saved" Enter, then pick Release notes: Find closes (Find is per conversation).
+04:21:15 120x36-10  Ctrl+F on Release notes: the box is empty.
+04:21:15 120x36-11  Ctrl+F closes the empty bar.
+04:21:26 120x36-12  Prompts: 4 whole rows, then "1-10 of 10".
+04:21:36 120x36-13  "Summarize meeting notes": the hint is below the editor's fold at this size.
+04:21:43 120x36-14  Dialog: same copy; the checkbox label wraps "lane" beside "Off" (same on dev).
+04:21:53 120x36-15  Apply: receipt toast whole; composer text, no chip.
+04:22:22 dev-120x36 dev, same dialog: the same "Off lane" wrap.
+04:22:56 80x24-01   Thesis: actions on one row; first message line visible without scrolling.
+04:23:03 80x24-02   Items pane opened with its grip: the list holds the stage.
+04:23:09 80x24-03   / kubernetes Enter: the list keeps the stage, focus in the filter.
+04:23:18 80x24-04   zzz: "No conversations match 'zzz'."
+04:23:19 80x24-05   Reader (its grip): "Not in current results · Loaded Kubernetes…", actions dim.
+04:23:29 80x24-06   Clear filter: actions back.
+04:23:35 80x24-07   Ctrl+F opens Find.
+04:23:36 80x24-08   Escape closes Find, focus on Read.
+04:23:44 80x24-09   Prompts list.
+04:23:52 80x24-10   Dialog "Use prompt in Console" at 80x24.
+04:23:58 80x24-11   Apply: receipt toast whole; composer text (4 rows), no chip.

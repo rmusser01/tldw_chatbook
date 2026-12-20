@@ -192,8 +192,30 @@ _BUDGETS: dict[str, int] = {
     # recheck_settled_load, so a load a list read found in flight is re-checked.
     # 967 -> 983 (2026-11-06, TASK-38981 review; owner size waiver): a
     # conversation picked from the list holding the narrow stage takes it back.
-    "tldw_chatbook/UI/Library_Modules/library_conversation_reader_controller.py": 983,
-    "tldw_chatbook/UI/Library_Modules/library_conversations_controller.py": 1800,
+    # 2026-12-13, TASK-34000.35 L-09 (owner decision 2026-10-04: expand limits,
+    # don't contort code): a filter that drops the loaded conversation loads its
+    # first match or fences its actions; the first match loads behind the list
+    # (``hand_stage=False``): 983 -> 991 (measured). Re-review: the PF5 rule
+    # is one shared pure helper, called from the version-None path: 991 -> 993
+    # (measured).
+    # 2026-12-15, TASK-34000.35 L-31 fix round 1 (owner decision 2026-10-04:
+    # expand limits, don't contort code): closing Find ends its search (the
+    # sync's guard) and Find is per conversation (a different pick drops the
+    # query and closes the bar): 993 -> 1038 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_conversation_reader_controller.py": 1038,
+    # 2026-12-13, TASK-34000.35 L-09 (owner decision 2026-10-04: expand limits,
+    # don't contort code): a filter that drops the loaded conversation loads its
+    # first match or fences its actions: 1800 -> 1830 (measured). Review fix
+    # round 1 (I-1): the filter settles on the reader's target, a pick still
+    # loading, else the loaded one: 1830 -> 1838 (measured). Re-review R-1: a
+    # row press the current page no longer lists is refused: 1838 -> 1859
+    # (measured). AC#2: Use as source runs every refusal that needs no link
+    # first, then links, and takes back the link a refused stage leaves:
+    # 1859 -> 1900 (measured). Fix round 0: an opener that raises takes the
+    # link back too and says so: 1900 -> 1917 (measured). 2026-12-15, L-31
+    # fix round 1: the Escape label reads "close" while an open Find bar owns
+    # Escape: 1917 -> 1920 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_conversations_controller.py": 1920,
     # 2026-10-21, TASK-34000.22 fix round 1 (owner decision 2026-10-04: raise
     # the row to the measured value): 1453 -> 1492. Dev itself was already
     # over this row at 1484 (one of dev's own pre-existing ratchet reds);
@@ -735,7 +757,11 @@ _BUDGETS: dict[str, int] = {
     # lookups (UI census), recompose-safe Keywords… edit lock with on_failure
     # rollback, stale select-mode checks, reveal thread dedup, Cancel sync
     # order (+30): 12452 -> 12482 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12482,
+    # 2026-12-14, TASK-34000.35 L-31 (owner decision 2026-10-04: expand
+    # limits, don't contort code): ctrl+f opens the Conversations Find bar
+    # (PR #4026's LIB-08 routing): its five-line branch plus one docstring
+    # line (+6): 12482 -> 12488 on dev 5de0c86294 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12488,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only

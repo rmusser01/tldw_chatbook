@@ -1,0 +1,45 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌────────────────────────────────┐  N  Conversations (0)                                   I   █ ✓ Read    Info    Find                                      │
+│ │ Navigation                     │  a       ✓ Active        Archived          All          t     Resume conversation    Archive conversation                 │
+│ │     Import…                    │  v  ┌────────────────────────────────────────────────┐  e     ○ Use as source                                             │
+│ │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  │     │ zzz                                            │  m   Not in current results. Clear the filter or pick a listed     │
+│ │ ▊ Search Library…        ▎▊x▎  │     └────────────────────────────────────────────────┘  s   conversation to act on it.                                    │
+│ │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  │                                                             Not in current results · Loaded Kubernetes crashloop debugg…  │
+│ │                                │     No conversations match 'zzz'.                                                                                         │
+│ │ ─────────────────────────────  │       Clear filter                                          │ user · 3m                                                   │
+│ │ Browse                    ▾    │                                                             │ Question 1 about kubernetes crashloop debugging: what is    │
+│ │    Media (0) — your files      │                                                             │ the next step?                                              │
+│ │  ▸ Conversations (12)          │                                                                                                                           │
+│ │    Notes (0)                   │                                                             │ assistant · 3m                                              │
+│ │    Prompts (10) — reuse        │                                                             │ Saved note 1 on kubernetes crashloop debugging: here is     │
+│ │    Skills (1) — AI add-ons     │<---                                                         │ the next step.                                              │
+│ │    Collections (0)             │                                                                                                                           │
+│ │    Search / RAG — find all     │                                                             │ user · 3m                                                   │
+│ │ ─────────────────────────────  │                                                             │ Question 2 about kubernetes crashloop debugging: what is    │
+│ │ Artifacts                 ▾    │                                                             │ the next step?                                              │
+│ │    All artifacts               │                                                       <---                                                                │
+│ │    Chatbooks                   │                                                             │ assistant · 3m                                              │
+│ │    Reports                     │                                                             │ Saved note 2 on kubernetes crashloop debugging: here is     │
+│ │    Dreams                      │                                                             │ the next step.                                              │
+│ │ ─────────────────────────────  │                                                                                                                           │
+│ │ Create                    ▾    │                                                             │ user · 3m                                                   │
+│ │    New note                    │<---                                                         │ Question 3 about kubernetes crashloop debugging: what is    │
+│ │    New prompt                  │                                                             │ the next step?                                              │
+│ │    New skill                   │                                                                                                                           │
+│ │ ─────────────────────────────  │                                                             │ assistant · 3m                                              │
+│ │ Study                     ▾    │                                                             │ Saved note 3 on kubernetes crashloop debugging: here is     │
+│ │    Study decks (0)             │                                                             │ the next step.                                              │
+│ │    Flashcards due: 0           │                                                                                                                           │
+│ │    Quizzes (0)                 │                                                                                                                           │
+│ │ ─────────────────────────────  │                                                                                                                           │
+│ │ Import / Export           ▾    │                                                                                                                           │
+│ │    Import…                     │                                                                                                                           │
+│ │    Export                      │                                                                                                                           │
+│ │ ─────────────────────────────▇ │                                                                                                                           │
+│ └────────────────────────────────┘                                                                                                                           │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  typing in field | esc focus Library | F6 next pane | F1 help · Ctrl+P palette · Ctrl+Q quit
