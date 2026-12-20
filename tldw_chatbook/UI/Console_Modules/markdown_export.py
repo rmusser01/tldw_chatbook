@@ -21,6 +21,7 @@ on the boot path.
 from __future__ import annotations
 
 import asyncio
+import errno
 import os
 import threading
 from collections.abc import Iterator
@@ -147,7 +148,7 @@ async def save_conversation_markdown(screen: Any, target: Any) -> None:
 
 
 async def write_markdown_file(
-    path_text: str, markdown: str, *, replace: bool = True
+    path_text: str, markdown: str, *, replace: bool = True, follow_links: bool = True
 ) -> Path:
     """Validate ``path_text`` and write ``markdown`` there, off the UI loop.
 
@@ -157,6 +158,8 @@ async def write_markdown_file(
         markdown: The rendered document.
         replace: False to create the file only; an existing one raises
             ``MarkdownFileExists`` and is left as it was (TASK-47865).
+        follow_links: False to refuse replacing a link instead of writing
+            the file it points at (Save code's Replace).
 
     Returns:
         The absolute path that was written.
@@ -169,10 +172,14 @@ async def write_markdown_file(
     # Every step blocks on the filesystem (validation stats the path), and a
     # coroutine worker runs on the UI loop -- a sleeping external disk or a
     # network mount must not freeze the Console.
-    return await asyncio.to_thread(_validate_and_write, path_text, markdown, replace)
+    return await asyncio.to_thread(
+        _validate_and_write, path_text, markdown, replace, follow_links
+    )
 
 
-def _validate_and_write(path_text: str, markdown: str, replace: bool = True) -> Path:
+def _validate_and_write(
+    path_text: str, markdown: str, replace: bool = True, follow_links: bool = True
+) -> Path:
     """The blocking half of :func:`write_markdown_file`; runs on a thread."""
     from tldw_chatbook.Utils.path_validation import validate_path_simple
 
@@ -208,13 +215,9 @@ def _validate_and_write(path_text: str, markdown: str, replace: bool = True) -> 
             )
         try:
             parent.mkdir(parents=True, exist_ok=True)
-            if replace and target_path.is_symlink():
-                # Replacing writes the file, never the one a link points at.
-                raise MarkdownSaveError(
-                    f"Could not save {target_path.name}: it is a link to another "
-                    "file. Choose another name."
-                )
-            if replace:
+            if replace and not follow_links:
+                _replace_file_not_link(target_path, markdown)
+            elif replace:
                 target_path.write_text(markdown, encoding="utf-8")
             else:  # "x" creates only, in one step: nothing is replaced unasked.
                 try:
@@ -231,14 +234,40 @@ def _validate_and_write(path_text: str, markdown: str, replace: bool = True) -> 
     return target_path
 
 
+def _replace_file_not_link(target_path: Path, markdown: str) -> None:
+    """Write ``target_path``, refusing a link there in the same open call."""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)  # POSIX; Windows checks first.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | nofollow
+    try:
+        if not nofollow and target_path.is_symlink():
+            raise OSError(errno.ELOOP, "link")
+        descriptor = os.open(target_path, flags, 0o666)
+    except OSError as exc:
+        if exc.errno not in (errno.ELOOP, errno.EMLINK):  # EMLINK: BSD.
+            raise
+        raise MarkdownSaveError(
+            f"Could not save {target_path.name}: it is a link to another "
+            "file. Choose another name."
+        ) from exc
+    with open(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(markdown)
+
+
 async def _write_and_report(
-    screen: Any, path_text: str, markdown: str, *, replace: bool = True
+    screen: Any,
+    path_text: str,
+    markdown: str,
+    *,
+    replace: bool = True,
+    follow_links: bool = True,
 ) -> None:
     """Write the export and tell the user how it went -- never raise."""
     # markup=False throughout: these messages carry the path exactly as the
     # user typed it, and "[...]" in a folder name must not be read as markup.
     try:
-        saved = await write_markdown_file(path_text, markdown, replace=replace)
+        saved = await write_markdown_file(
+            path_text, markdown, replace=replace, follow_links=follow_links
+        )
     except MarkdownFileExists as exc:
         _ask_to_replace(screen, exc.path, path_text, markdown)
         return
@@ -260,9 +289,9 @@ def _ask_to_replace(screen: Any, existing: Path, path_text: str, markdown: str) 
     from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 
     def _replace(confirmed: "bool | None") -> None:
-        if confirmed:
+        if confirmed:  # Only Save code asks; its Replace never follows a link.
             screen.run_worker(
-                _write_and_report(screen, path_text, markdown),
+                _write_and_report(screen, path_text, markdown, follow_links=False),
                 exclusive=False,
                 group=WRITE_MARKDOWN_WORKER_GROUP,
             )

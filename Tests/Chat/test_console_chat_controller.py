@@ -2746,6 +2746,55 @@ async def test_first_send_titles_read_saved_chats_off_the_loop_and_stay_distinct
 
 
 @pytest.mark.asyncio
+async def test_a_title_a_closed_tab_committed_after_the_saved_read_still_counts(
+    tmp_path,
+):
+    """Round 4 review: saved titles are read at submit and compared at
+    acceptance. Tab A committing "hello" and closing in between left tab B's
+    read blind to it; every title picked in this process now counts."""
+    from tldw_chatbook.Chat.console_session_titles import look_up_title, pick_title
+
+    db = CharactersRAGDB(tmp_path / "titles.db", "auto-title-closed-tab")
+    service = ChatPersistenceService(db)
+    store = ConsoleChatStore(persistence=service)
+    tab_a = store.create_session()
+    store.create_session()  # tab B
+
+    late = await look_up_title(store, "hello")  # B's read, still preparing
+    picked = pick_title(store, await look_up_title(store, "hello"))  # A
+    service.create_conversation(conversation_title=picked)
+    store.close_session(tab_a.id)
+
+    assert (picked, pick_title(store, late)) == ("hello", "hello (2)")
+
+
+@pytest.mark.asyncio
+async def test_a_failed_title_lookup_keeps_the_send_and_its_title(
+    tmp_path, monkeypatch
+):
+    """Round 4 review: an exception from the lookup's await (an executor shut
+    down) refused the send. The chat now keeps its own title instead."""
+    from tldw_chatbook.Chat import console_session_titles
+
+    def shut_down(*_args):
+        raise RuntimeError("cannot schedule new futures after shutdown")
+
+    monkeypatch.setattr(console_session_titles, "_saved_titles", shut_down)
+    db = CharactersRAGDB(tmp_path / "titles.db", "auto-title-failed-lookup")
+    service = ChatPersistenceService(db)
+    store = ConsoleChatStore(persistence=service)
+    session = store.create_session()
+    title = session.title
+    controller = ConsoleChatController(store=store, provider_gateway=StreamingGateway())
+
+    result = await controller.submit_draft("hello", session_id=session.id)
+
+    assert result.accepted is True
+    saved = db.get_conversation_by_id(session.persisted_conversation_id)
+    assert (session.title, saved["title"]) == (title, title)
+
+
+@pytest.mark.asyncio
 async def test_submit_draft_preserves_user_renamed_session_title():
     controller = _auto_title_controller()
     session = controller.new_session(ephemeral=True)

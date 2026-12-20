@@ -51,6 +51,9 @@ Round 3 review fixes (2026-12-20):
 - `except FileExistsError` also caught `parent.mkdir`'s error (a dangling-link folder), even with replace=True. Replace then re-prompted forever, and Save .md prompted for a file that did not exist. Only the `open("x")` maps to `MarkdownFileExists` now; mkdir's error is a plain "Could not save" failure.
 - `_free_path` uses `os.path.lexists`, so a dangling link is never suggested as free. A replacing write refuses a link at the target ("it is a link to another file") instead of writing through it. This also applies to Save .md.
 - Tests (red first): test_console_markdown_export.py::test_a_dangling_link_parent_is_a_plain_failure_not_a_replace_prompt[replace|create], ::test_replace_does_not_write_through_a_link_at_the_target, ::test_save_code_never_suggests_a_dangling_link_as_free. Docs: chat-basics.md and sessions-tabs-workspaces.md.
+Round 4 review fixes (2026-12-20):
+- Round 3's link refusal applied to every replacing write, which also blocked Save .md onto a linked dotfile, and its `is_symlink` check ran apart from the write (a TOCTOU gap). Now only Save code's Replace refuses a link (`follow_links=False`, passed by `_ask_to_replace`, which only Save code reaches). It opens with `O_NOFOLLOW`, so the check and the write are one call; ELOOP (EMLINK on BSD) gives the same plain message. Windows has no `O_NOFOLLOW`, so there it checks `is_symlink` first. Save .md writes through a link as before, and its User Guide line is reverted.
+- Tests (red first): test_console_markdown_export.py::test_save_md_still_writes_through_a_link_at_the_target, ::test_save_code_replace_refuses_a_link_at_the_target_in_one_step (patches `Path.is_symlink` to False, so the refusal must come from the open).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

@@ -9,6 +9,7 @@ step's own rules on real files under ``tmp_path``.
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -345,15 +346,45 @@ async def test_a_dangling_link_parent_is_a_plain_failure_not_a_replace_prompt(
 
 
 @pytest.mark.asyncio
-async def test_replace_does_not_write_through_a_link_at_the_target(tmp_path) -> None:
+async def test_save_md_still_writes_through_a_link_at_the_target(tmp_path) -> None:
+    """Round 4 review: the link refusal also blocked Save .md onto a linked
+    dotfile; only Save code's Replace refuses a link."""
+    elsewhere = tmp_path / "elsewhere.md"
+    elsewhere.write_text("old", encoding="utf-8")
+    target = tmp_path / "notes.md"
+    target.symlink_to(elsewhere)
+
+    await write_markdown_file(str(target), "# Chat\n")
+    assert target.is_symlink()
+    assert elsewhere.read_text(encoding="utf-8") == "# Chat\n"
+
+
+@pytest.mark.asyncio
+async def test_save_code_replace_refuses_a_link_at_the_target_in_one_step(
+    tmp_path, monkeypatch
+) -> None:
+    """Round 4 review: a separate is_symlink check left a gap before the write.
+    Replace opens with O_NOFOLLOW, so it refuses even with no check to lean on."""
+    monkeypatch.setenv("HOME", str(tmp_path))
     elsewhere = tmp_path / "elsewhere.py"
     elsewhere.write_text("keep me", encoding="utf-8")
     target = tmp_path / "code-1.py"
     target.symlink_to(elsewhere)
+    monkeypatch.setattr(Path, "is_symlink", lambda _self: False)
+    screen = _SaveCodeScreen()
+    markdown_export.save_code_block(screen, "x = 1\n", "python", 1)
+    await screen.workers.pop()
+    (_modal, save), = screen.pushed
+    save(str(target))
+    await screen.workers.pop()
+    _dialog, confirm = screen.pushed[-1]
 
-    with pytest.raises(MarkdownSaveError, match="link"):
-        await write_markdown_file(str(target), "x = 1\n")
+    confirm(True)
+    await screen.workers.pop()
     assert elsewhere.read_text(encoding="utf-8") == "keep me"
+    (message, kwargs), = screen.notices
+    assert "it is a link to another file" in message
+    assert kwargs == {"severity": "error", "markup": False}
 
 
 @pytest.mark.asyncio
