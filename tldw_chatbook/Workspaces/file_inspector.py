@@ -657,6 +657,10 @@ class WorkspaceFileInspector:
         offset = page_offset or 0
         if offset < 0 or offset >= total_characters:
             return FileReadResult(FileReadKind.FAILED, error_code="invalid_page")
+        # A CRLF split by the page end: drop the CR, the next page opens on LF.
+        page_text, lookahead = page_text[:TEXT_PAGE_SIZE], page_text[TEXT_PAGE_SIZE:]
+        if lookahead == "\n" and page_text.endswith("\r"):
+            page_text = page_text[:-1]
         end = min(offset + TEXT_PAGE_SIZE, total_characters)
         cache_key = (scope.binding_fingerprint, raw_parts, revision)
         cache = self._page_cache.setdefault(cache_key, OrderedDict())
@@ -1017,7 +1021,7 @@ def _append_decoded_range(
     """Keep a small preview or the requested character-page intersection."""
     if start < PAGED_TEXT_THRESHOLD:
         small_parts.append(decoded[: PAGED_TEXT_THRESHOLD - start])
-    page_end = page_offset + TEXT_PAGE_SIZE
+    page_end = page_offset + TEXT_PAGE_SIZE + 1  # one lookahead character
     start_index = max(0, page_offset - start)
     end_index = min(len(decoded), page_end - start)
     if start_index < end_index:

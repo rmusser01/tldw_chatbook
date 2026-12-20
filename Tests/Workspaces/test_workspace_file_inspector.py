@@ -808,3 +808,24 @@ def test_preview_keeps_line_breaks_and_still_neutralizes_controls(tmp_path: Path
     paged = inspector.read_file(scope, ("big.txt",))
     assert paged.kind is FileReadKind.PAGED
     assert paged.text.startswith("row\nrow\n")
+
+
+def test_crlf_split_by_a_page_boundary_shows_no_lone_cr(tmp_path: Path) -> None:
+    """Review of TASK-47867: the CR ending page one belongs to the next LF."""
+    inspector, _registry_service, root, scope = _scope(tmp_path)
+    (root / "split.txt").write_text("a" * 99_999 + "\r\n" + "b" * 150_000, newline="")
+    (root / "lone.txt").write_text("a" * 99_999 + "\rb" + "b" * 150_000, newline="")
+
+    first = inspector.read_file(scope, ("split.txt",))
+    cached = inspector.read_file(scope, ("split.txt",))
+    second = inspector.read_file(
+        scope, ("split.txt",), page_offset=first.next_page_offset
+    )
+    lone = inspector.read_file(scope, ("lone.txt",))
+
+    assert first.kind is FileReadKind.PAGED
+    assert first.character_range == (0, 100_000)
+    assert first.text == cached.text == "a" * 99_999
+    assert second.text.startswith("\nbbb")
+    # A CR not followed by LF is still shown, escaped.
+    assert lone.text == "a" * 99_999 + "\\r"

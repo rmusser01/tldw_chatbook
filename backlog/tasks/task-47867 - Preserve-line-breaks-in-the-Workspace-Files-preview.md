@@ -39,6 +39,8 @@ Cause: Workspaces/file_inspector.py:252-253 -- `safe_filesystem_text` escapes "\
 - `safe_filesystem_text(value, multiline=True)` keeps LF and tab, folds CRLF to LF, and escapes everything else exactly as before (lone CR, C0/C1 controls, surrogate-escaped bytes, bidi overrides); the preview Static still renders with `markup=False`. Only the three file-content call sites pass `multiline=True`; entry names and display paths are unchanged (the existing one-way-safety test still pins "\\n\\t" in a name).
 - Docs/User_Guide/console.md: one sentence on the preview.
 - Test: Tests/Workspaces/test_workspace_file_inspector.py::test_preview_keeps_line_breaks_and_still_neutralizes_controls -- red on base (one escaped line), green after; the file's other tests pass.
+
+Review fix (2026-12-20): a CRLF split by a page boundary showed a lone `\r` at the end of the page. The page decoder now keeps one lookahead character, and `read_file` drops a page-final CR when that character is LF (cached pages store the trimmed text). A CR not followed by LF still shows escaped. Test: `test_crlf_split_by_a_page_boundary_shows_no_lone_cr`, red on e472f719c2; the existing exact-length paging test still pins 100,000-character pages.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
