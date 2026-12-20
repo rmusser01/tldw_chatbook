@@ -12504,10 +12504,11 @@ class SettingsScreen(BaseAppScreen):
         active_workspace = self._active_workspace_record()
         sync_scope = self._active_sync_scope(active_workspace)
         server_profile_id = sync_scope["server_profile_id"]
-        if not server_profile_id:  # TASK-47896: a state, not a fault
+        if not server_profile_id:  # TASK-47896: on the Local source, a state
+            local = getattr(self._runtime_source_state(), "active_source", "") == "local"
             return (
-                ("Manual sync status", "local only"),
-                ("Manual sync preview", "Switch Source / Server connects a server."),
+                ("Manual sync status", "local only" if local else "blocked"),
+                ("Manual sync preview", "Switch Source / Server connects a server." if local else "Manual Sync requires an active server profile."),
                 ("Pending outgoing", "none"),
             )
         issue = self._manual_sync_setup_issue

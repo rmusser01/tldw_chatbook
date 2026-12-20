@@ -48,6 +48,7 @@ Tests: Tests/UI/test_settings_sync_local_only.py::test_local_only_profile_reads_
 
 
 Related run: the two new tests, test_settings_runtime_source_switch, test_settings_panel_scoped_updates, test_settings_keyring_off_ui_thread, test_settings_worker_retirement and 14 manual-sync/Overview tests in test_settings_configuration_hub: 85 passed, 1 failed; the failure (test_settings_manual_sync_run_requires_confirmation_with_pending_counts, run worker not finished at load ~95) passed when re-run alone.
+Review r1 (2026-12-20): "local only" now needs the runtime policy to say the active source is `local`. Source set to Server with no `active_server_id`, or no runtime policy at all, reads "blocked" with the old "Manual Sync requires an active server profile." Tests: `test_only_a_healthy_local_source_reads_local_only[server-True]` and `[None-True]` fail against the pre-review version, which returned "local only" for every missing server id. `[local-False]` (no sync service) replaces `test_a_missing_sync_service_still_reads_blocked` as a guard: that branch was never changed, so it passes on base by design.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

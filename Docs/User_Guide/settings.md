@@ -264,11 +264,12 @@ and **Open Privacy & Security** take you to the corresponding settings. Use
 **Tab** to reach each action; the detail pane scrolls to the focused control,
 and paired actions stack at compact widths.
 
-With no server connected (a fresh local profile), the sync line reads
-"Sync: off (local only) · to sync: Advanced / Diagnostics ▸ Switch Source /
-Server", and the manual-sync status is **local only**: nothing is wrong, there
-is nothing to sync. **Blocked** is kept for a real problem, such as a server
-that refused sync setup.
+With Source on Local and no server connected (a fresh local profile), the sync
+line reads "Sync: off (local only) · to sync: Advanced / Diagnostics ▸ Switch
+Source / Server", and the manual-sync status is **local only**: nothing is
+wrong, there is nothing to sync. **Blocked** is kept for a real problem, such
+as Source set to Server with no server connected, or a server that refused
+sync setup.
 
 **Advanced / Diagnostics** holds server, workspace, handoff and manual-sync
 details. **Where changes happen** explains which destination owns each change.
