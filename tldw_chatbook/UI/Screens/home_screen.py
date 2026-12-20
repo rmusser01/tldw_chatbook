@@ -76,7 +76,7 @@ from tldw_chatbook.Widgets.destination_rail import (
 from tldw_chatbook.Widgets.Home.home_canvas import HomeCanvas
 from tldw_chatbook.Widgets.Home.home_rail import HOME_RAIL_ROW_PREFIX, HomeRail
 
-from ..Navigation.base_app_screen import BaseAppScreen
+from ..Navigation.base_app_screen import BaseAppScreen, repaint_static
 from ..Navigation.main_navigation import NavigateToScreen
 from ..Navigation.screen_state_store import RuntimeIdentity
 from ...state.settings_config_models import SettingsCategoryId
@@ -1055,8 +1055,8 @@ class HomeScreen(BaseAppScreen):
             # cost.py (TASK-34991). The 3 s auto-refresh tick lands here on
             # every adapter recompute, so the default would be ~0.3 whole-
             # screen reflows per idle second on Home.
-            self.query_one("#home-header-line", Static).update(
-                triage.header_line, layout=False
+            repaint_static(
+                self.query_one("#home-header-line", Static), triage.header_line
             )
         except Exception:
             pass

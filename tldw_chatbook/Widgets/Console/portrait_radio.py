@@ -10,6 +10,8 @@ from textual.containers import Vertical
 from textual.screen import Screen
 from textual.widgets import Static
 
+from ...UI.Navigation.base_app_screen import repaint_static
+
 if TYPE_CHECKING:
     from ...Audio.speech_presentation import SpeechPresentationSnapshot
 
@@ -81,7 +83,7 @@ class PortraitRadio(Vertical):
         if projection == self._projection:
             return
         self._projection = projection
-        status.update(label, layout=False)
+        repaint_static(status, label)
         status.set_class(label == "Voice unavailable", "voice-failed")
         status.tooltip = (
             "Speech failed. Open Settings to review speech configuration."
@@ -91,7 +93,7 @@ class PortraitRadio(Vertical):
             else None
         )
         meter.set_class(level is None, "voice-suppressed")
-        meter.update("▰" * projection[2], layout=False)
+        repaint_static(meter, "▰" * projection[2])
 
 
 def update_portrait_radio(

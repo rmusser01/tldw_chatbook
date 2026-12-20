@@ -3,7 +3,9 @@
 from typing import TYPE_CHECKING, Any, ClassVar, Dict, Optional
 from loguru import logger
 
+from rich.text import Text
 from textual.binding import Binding
+from textual.content import Content
 from textual.message import Message
 from textual.app import ComposeResult
 from textual.css.match import match
@@ -20,6 +22,91 @@ if TYPE_CHECKING:
     from textual.widget import Widget
 
     from tldw_chatbook.app import TldwCli
+
+
+def _static_content_unchanged(current: Any, new: Any) -> bool:
+    """Return True only when ``current`` and ``new`` are provably identical.
+
+    Checks exact types so mixed or subclassed renderables are never skipped:
+    - ``str``: direct string equality.
+    - ``textual.content.Content``: ``plain`` AND ``spans`` equality
+      (``Content.__eq__`` ignores ``spans``, TASK-36012).
+    - ``rich.text.Text``: ``plain``, ``spans``, AND ``style`` equality.
+    - Any other or mixed type: returns ``False`` (always repaint).
+
+    Args:
+        current: Existing value from ``widget.content``.
+        new: Candidate content to render.
+
+    Returns:
+        ``True`` if painting ``new`` is guaranteed to be a no-op.
+    """
+    current_type = type(current)
+    new_type = type(new)
+    if current_type is not new_type:
+        return False
+    if current_type is str:
+        return bool(current == new)
+    if current_type is Content:
+        return bool(current.plain == new.plain and current.spans == new.spans)
+    if current_type is Text:
+        return bool(
+            current.plain == new.plain
+            and current.spans == new.spans
+            and current.style == new.style
+        )
+    return False
+
+
+def repaint_static(
+    widget: Static,
+    content: Any,
+    *,
+    layout: bool = False,
+    skip_unchanged: bool = True,
+) -> bool:
+    """Repaint a ``Static`` widget safely, defaulting to ``layout=False``.
+
+    Args:
+        widget: Target ``Static`` widget (or compatible test double).
+        content: New content/renderable to pass to ``widget.update``.
+        layout: Whether to trigger a layout pass. Defaults to ``False`` so
+            timer-path repaints of fixed-size boxes do not arm whole-screen
+            reflows. Pass ``layout=True`` explicitly when the widget's box
+            depends on content size (e.g. ``height: auto``).
+        skip_unchanged: When ``True`` (the default), skip ``widget.update``
+            if ``widget.content`` is provably identical (including styles and
+            spans) to ``content``.
+
+    Returns:
+        ``True`` if ``widget.update(...)`` was called; ``False`` if skipped.
+    """
+    if skip_unchanged:
+        current = getattr(widget, "content", None)
+        if _static_content_unchanged(current, content):
+            return False
+    widget.update(content, layout=layout)
+    return True
+
+
+def _validate_exclusive_worker_group(group: str) -> str:
+    """Validate that an exclusive worker names an explicit non-default group.
+
+    Args:
+        group: Candidate worker group name.
+
+    Returns:
+        The validated group name.
+
+    Raises:
+        ValueError: If ``group`` is not a non-empty string or is ``"default"``.
+    """
+    if not isinstance(group, str) or not group.strip() or group == "default":
+        raise ValueError(
+            "Exclusive workers must specify an explicit non-empty, non-'default' "
+            f"group (got {group!r}); prefer self.run_exclusive_worker(..., group=...)."
+        )
+    return group
 
 
 class BaseAppScreen(Screen):
@@ -122,6 +209,70 @@ class BaseAppScreen(Screen):
         self.nav_bar_active: str = screen_name
 
         logger.debug(f"Initializing {self.__class__.__name__} screen: {screen_name}")
+
+    repaint_static = staticmethod(repaint_static)
+
+    def run_exclusive_worker(
+        self,
+        work: Any,
+        *,
+        group: str,
+        name: str | None = "",
+        description: str = "",
+        exit_on_error: bool = True,
+        start: bool = True,
+        thread: bool = False,
+    ) -> Any:
+        """Schedule an exclusive worker with a mandatory, named group.
+
+        Args:
+            work: Coroutine, callable, or awaitable to run as a worker.
+            group: Explicit non-empty, non-``"default"`` worker group name.
+            name: Optional worker name.
+            description: Optional worker description.
+            exit_on_error: Forwarded to ``run_worker``.
+            start: Forwarded to ``run_worker``.
+            thread: Forwarded to ``run_worker``.
+
+        Returns:
+            The created Textual ``Worker`` instance.
+        """
+        validated_group = _validate_exclusive_worker_group(group)
+        return self.run_worker(
+            work,
+            name=name,
+            group=validated_group,
+            description=description,
+            exit_on_error=exit_on_error,
+            start=start,
+            exclusive=True,
+            thread=thread,
+        )
+
+    def run_worker(
+        self,
+        work: Any,
+        name: str | None = "",
+        group: str = "default",
+        description: str = "",
+        exit_on_error: bool = True,
+        start: bool = True,
+        exclusive: bool = False,
+        thread: bool = False,
+    ) -> Any:
+        """Schedule a Textual worker, refusing ungrouped ``exclusive=True`` calls."""
+        if exclusive:
+            group = _validate_exclusive_worker_group(group)
+        return super().run_worker(
+            work,
+            name=name,
+            group=group,
+            description=description,
+            exit_on_error=exit_on_error,
+            start=start,
+            exclusive=exclusive,
+            thread=thread,
+        )
 
     def refresh(
         self,

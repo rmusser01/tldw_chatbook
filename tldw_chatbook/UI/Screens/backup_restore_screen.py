@@ -21,6 +21,7 @@ from tldw_chatbook.Third_Party.textual_fspicker import (
     FileSave,
     SelectDirectory,
 )
+from tldw_chatbook.UI.Navigation.base_app_screen import repaint_static
 from tldw_chatbook.Widgets.backup_group_selector import BackupDataGroupSelector
 
 from .backup_restore_state import (
@@ -2090,8 +2091,7 @@ class BackupRestoreScreen(Screen):
         # is the same rule. `Button.disabled` below needs no guard -- it is
         # a reactive and Textual already drops a same-value write.
         status = self.query_one("#backup-status", Static)
-        if status.content != text:
-            status.update(text)
+        repaint_static(status, text, layout=True)
         self.query_one("#backup-cancel", Button).disabled = (
             current["state"] != "running"
         )
