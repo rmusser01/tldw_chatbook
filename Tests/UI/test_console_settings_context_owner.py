@@ -45,7 +45,9 @@ def _screen(tmp_path, monkeypatch):
         return {"llama_cpp": ["test-model"]}
 
     monkeypatch.setattr(
-        ChatScreen, "app", property(lambda _self: SimpleNamespace(push_screen=push))
+        ChatScreen,
+        "app",
+        property(lambda self: SimpleNamespace(push_screen=push, screen_stack=[self])),
     )
     screen.app_instance = SimpleNamespace()
     screen._ensure_console_chat_store = lambda: store

@@ -91,7 +91,8 @@ class ConsoleAccessButton(Button):
         super().__init__("Access · unavailable", id="console-access", compact=True)
         self.owner_screen = owner
         self._view = AccessView()
-        self._stop_width = 0
+        self._status_width = 0
+        self._emergency_stop = False
         self._modal: ConsoleAccessModal | None = None
         self._request: AccessRequest | None = None
         self._reading = False
@@ -205,15 +206,18 @@ class ConsoleAccessButton(Button):
         if self._modal is not None:
             self._modal.update_view(view)
 
-    def fit_label(self, *, stop_width: int | None = None) -> None:
-        """Leave the hold and Clear visible, including after an async access update."""
-        if stop_width is not None:
-            self._stop_width = stop_width
+    def fit_label(
+        self, *, status_width: int | None = None, emergency_stop: bool = False
+    ) -> None:
+        """Remember the strip's space needs across asynchronous access updates."""
+        if status_width is not None:
+            self._status_width = status_width
+            self._emergency_stop = emergency_stop
         label = self._view.summary
         if not self.parent:
             return
         # Two 2-cell paging arrows, button line padding and trailing margin.
-        reserved = max(12, self._stop_width + 4 + 2 + 1)
+        reserved = max(12, self._status_width + 4 + 2 + 1)
         limit = max(1, self.parent.content_region.width - reserved)
         if cell_len(label) > limit and self._view.compact:
             access, profile, *facts = self._view.compact
@@ -222,7 +226,8 @@ class ConsoleAccessButton(Button):
             name = Text(profile)
             name.truncate(room, overflow="ellipsis")
             label = f"{access} {name.plain} {suffix}"
-        if self._stop_width and cell_len(label) > limit:
+        # Only an emergency hold may displace compact access warnings.
+        if self._emergency_stop and cell_len(label) > limit:
             compact = Text(label)
             compact.truncate(limit, overflow="ellipsis")
             label = compact.plain

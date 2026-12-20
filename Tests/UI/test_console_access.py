@@ -129,6 +129,31 @@ async def test_pinned_access_keyboard_comparison_and_settings(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_long_profile_leaves_room_for_the_blocked_run_after_access_refresh(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        "tldw_chatbook.Chat.console_effective_access._local_enabled", lambda: False
+    )
+    app = AccessApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await wait_for(pilot, lambda: "Research" in str(app.access.label))
+        strip = app.query_one(ConsoleStatusChips)
+        strip.sync_run_chip(True, "Blocked — Library timeout")
+        app.profile = "ws-received-failed-commit-no-stop-before"
+        await wait_for(pilot, lambda: app.profile in str(app.access.label))
+        await pilot.pause()
+        line = strip.query_one("#console-status-text")
+        viewport = strip.query_one("#console-status-chip-scroll")
+        end = next(end for name, _, end in line.segment_spans if name == "run")
+        assert end <= viewport.content_region.width
+        assert "scratch" in str(app.access.label) and "off" in str(app.access.label)
+        strip.sync_run_chip(False, "")
+        await pilot.pause()
+        assert "private scratch only" in str(app.access.label)
+
+
+@pytest.mark.asyncio
 async def test_new_stop_reveals_clear_after_paging_and_access_refresh():
     app = AccessApp()
     async with app.run_test(size=(80, 24)) as pilot:

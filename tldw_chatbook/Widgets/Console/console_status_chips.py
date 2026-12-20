@@ -759,13 +759,18 @@ class ConsoleStatusChips(Horizontal):
             return
         text_widget.set_segments(self._build_segments())
         if self.access_button is not None:
-            stop_width = 0
-            if self.state.emergency_stop_held:
-                for name, _, end in text_widget.segment_spans:
-                    if name == "estop-clear":
-                        stop_width = end
-                        break
-            self.access_button.fit_label(stop_width=stop_width)
+            # Keep Clear reachable during a hold. Otherwise leave up to a
+            # page for the active run, even after a long profile loads.
+            held = self.state.emergency_stop_held
+            target = "estop-clear" if held else "run"
+            end = next(
+                (end for name, _, end in text_widget.segment_spans if name == target),
+                0,
+            )
+            self.access_button.fit_label(
+                status_width=end if held else min(end, text_widget.PAGE_COLUMNS),
+                emergency_stop=held,
+            )
         self._update_arrow_state()
 
     # -- shell ----------------------------------------------------------
