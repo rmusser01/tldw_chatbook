@@ -278,8 +278,13 @@ def _has_control_chars(value: str) -> bool:
 
 
 def _format_utc_compact(dt: datetime) -> str:
+    """Format a UTC instant in RFC 5545 basic wire syntax (``YYYYMMDDTHHMMSSZ``)."""
     aware = dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
-    return aware.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    utc_dt = aware.astimezone(timezone.utc)
+    return (
+        f"{utc_dt.year:04d}{utc_dt.month:02d}{utc_dt.day:02d}"
+        f"T{utc_dt.hour:02d}{utc_dt.minute:02d}{utc_dt.second:02d}Z"
+    )
 
 
 def _build_calendar_query_xml(window_start: datetime, window_end: datetime) -> str:
