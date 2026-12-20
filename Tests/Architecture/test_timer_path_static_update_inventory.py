@@ -2728,6 +2728,8 @@ def _repaint_static_receiver(call: ast.Call) -> str | None:
         else next((kw.value for kw in call.keywords if kw.arg == "widget"), None)
     )
     if target is None:
+        if any(kw.arg is None for kw in call.keywords):
+            return "<**kwargs>"
         return None
     try:
         return ast.unparse(target)
@@ -3449,6 +3451,7 @@ def test_repaint_static_ungated_layout_true_is_flagged() -> None:
                     self.unsafe_var, "e", layout=True, skip_unchanged=flag
                 )
                 repaint_static(self.unsafe_spread, "f", **(opts or {}))
+                repaint_static(**(opts or {}))
         """
     )
     sites = census(modules)
@@ -3459,4 +3462,5 @@ def test_repaint_static_ungated_layout_true_is_flagged() -> None:
         "self.unsafe_ungated",
         "self.unsafe_var",
         "self.unsafe_spread",
+        "<**kwargs>",
     }

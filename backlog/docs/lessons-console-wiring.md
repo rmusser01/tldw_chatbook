@@ -1,7 +1,7 @@
 # Lessons: Console & Chat Wiring
 
 - Index & mechanically enforced rules: [lessons-index.md](lessons-index.md)
-- Full historical incident archive (830 lines verbatim): [lessons-console-wiring-archive.md](lessons-archive/lessons-console-wiring-archive.md)
+- Full historical incident archive (verbatim): [lessons-console-wiring-archive.md](lessons-archive/lessons-console-wiring-archive.md)
 - See also: [lessons-textual.md](lessons-textual.md), [lessons-testing-evidence.md](lessons-testing-evidence.md)
 
 ## Scope, Readiness Caches & Stale Activations

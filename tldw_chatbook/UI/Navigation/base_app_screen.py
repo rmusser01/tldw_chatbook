@@ -1,5 +1,6 @@
 """Base screen class for all application screens."""
 
+import inspect
 from typing import TYPE_CHECKING, Any, ClassVar, Dict, Optional
 from loguru import logger
 
@@ -251,7 +252,12 @@ class BaseAppScreen(Screen):
         Returns:
             The created Textual ``Worker`` instance.
         """
-        validated_group = _validate_exclusive_worker_group(group)
+        try:
+            validated_group = _validate_exclusive_worker_group(group)
+        except ValueError:
+            if inspect.iscoroutine(work):
+                work.close()
+            raise
         return self.run_worker(
             work,
             name=name,
@@ -276,7 +282,12 @@ class BaseAppScreen(Screen):
     ) -> Any:
         """Schedule a Textual worker, refusing ungrouped ``exclusive=True`` calls."""
         if exclusive:
-            group = _validate_exclusive_worker_group(group)
+            try:
+                group = _validate_exclusive_worker_group(group)
+            except ValueError:
+                if inspect.iscoroutine(work):
+                    work.close()
+                raise
         return super().run_worker(
             work,
             name=name,

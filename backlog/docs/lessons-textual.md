@@ -1,7 +1,7 @@
 # Lessons: Textual UI, Lifecycle, Focus & CSS
 
 - Index & mechanically enforced rules: [lessons-index.md](lessons-index.md)
-- Full historical incident archive (2,666 lines verbatim): [lessons-textual-archive.md](lessons-archive/lessons-textual-archive.md)
+- Full historical incident archive (verbatim): [lessons-textual-archive.md](lessons-archive/lessons-textual-archive.md)
 - See also: [lessons-textual-ui-verification.md](lessons-textual-ui-verification.md), [lessons-console-wiring.md](lessons-console-wiring.md)
 
 > Rules for `super().on_mount()`, container `.clear()`, mutable `reactive([])` defaults, exclusive worker `"default"` group cancellation, timer-path `Static.update()` / `Content.__eq__`, and self-awaited surface swaps are now enforced mechanically — see [lessons-index.md](lessons-index.md).

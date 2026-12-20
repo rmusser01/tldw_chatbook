@@ -1,7 +1,7 @@
 # Lessons: Live Verification & Real-Host Measurement
 
 - Index & mechanically enforced rules: [lessons-index.md](lessons-index.md)
-- Full historical incident archive (5,839 lines verbatim): [lessons-live-verification-archive.md](lessons-archive/lessons-live-verification-archive.md)
+- Full historical incident archive (verbatim): [lessons-live-verification-archive.md](lessons-archive/lessons-live-verification-archive.md)
 - See also: [lessons-testing-evidence.md](lessons-testing-evidence.md), [lessons-textual-ui-verification.md](lessons-textual-ui-verification.md)
 
 ## Host Load, Clocks & Paired Benchmarking

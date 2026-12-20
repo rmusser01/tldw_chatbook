@@ -1,7 +1,7 @@
 # Lessons: What Counts as Evidence a Change Works
 
 - Index & mechanically enforced rules: [lessons-index.md](lessons-index.md)
-- Full historical incident archive (25,678 lines verbatim): [lessons-testing-evidence-archive.md](lessons-archive/lessons-testing-evidence-archive.md)
+- Full historical incident archive (verbatim): [lessons-testing-evidence-archive.md](lessons-archive/lessons-testing-evidence-archive.md)
 - See also: [lessons-textual-ui-verification.md](lessons-textual-ui-verification.md), [lessons-live-verification.md](lessons-live-verification.md)
 
 > Rules for `run_test` eager task factories and stale `config` module bindings after `select_config_source` are now enforced mechanically — see [lessons-index.md](lessons-index.md).

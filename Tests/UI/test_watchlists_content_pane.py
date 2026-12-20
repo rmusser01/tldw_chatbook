@@ -1226,6 +1226,7 @@ async def test_opening_an_item_repaints_its_row_in_the_list():
         assert screen.query_one("#watchlists-items-pane", ArticleListPane) is pane
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_opening_an_item_does_not_cancel_unrelated_background_work():
     """`run_worker(exclusive=True)` with no `group=` lands in the default
@@ -1253,9 +1254,9 @@ async def test_opening_an_item_does_not_cancel_unrelated_background_work():
         async def _unrelated_long_fetch() -> None:
             await asyncio.sleep(3)
 
-        # Exactly the shape of `_check_now_source`'s call site: exclusive,
-        # default group.
-        unrelated = screen.run_worker(_unrelated_long_fetch(), exclusive=True)
+        # Unrelated work in the default group: any regression where reading an
+        # item schedules an exclusive worker in `"default"` cancels it too.
+        unrelated = screen.run_worker(_unrelated_long_fetch())
         await pilot.pause(0.1)
         assert unrelated.state is not WorkerState.CANCELLED
 

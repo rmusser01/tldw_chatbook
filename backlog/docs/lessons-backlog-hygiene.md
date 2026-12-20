@@ -1,7 +1,7 @@
 # Lessons: Backlog, Git, Worktree & Shell Hygiene
 
 - Index & mechanically enforced rules: [lessons-index.md](lessons-index.md)
-- Full historical incident archive (1,554 lines verbatim): [lessons-backlog-hygiene-archive.md](lessons-archive/lessons-backlog-hygiene-archive.md)
+- Full historical incident archive (verbatim): [lessons-backlog-hygiene-archive.md](lessons-archive/lessons-backlog-hygiene-archive.md)
 
 ## Backlog Task IDs, ADRs & CLI Quirks
 

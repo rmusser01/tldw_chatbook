@@ -298,3 +298,31 @@ def test_run_exclusive_worker_delegates_through_instance_run_worker_stub(
     assert observed[0][0] == (job,)
     assert observed[0][1]["exclusive"] is True
     assert observed[0][1]["group"] == "refresh"
+
+
+def test_rejected_exclusive_worker_closes_unawaited_coroutine() -> None:
+    """Rejecting an invalid group closes coroutine work instead of leaking it."""
+    import gc
+    import warnings
+
+    screen = _StubBaseScreen()
+
+    async def _sample() -> None:
+        return None
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", RuntimeWarning)
+        coro_a = _sample()
+        with pytest.raises(ValueError, match="run_exclusive_worker"):
+            screen.run_worker(coro_a, exclusive=True)
+        assert coro_a.cr_frame is None
+
+        coro_b = _sample()
+        with pytest.raises(ValueError, match="run_exclusive_worker"):
+            screen.run_exclusive_worker(coro_b, group="default")
+        assert coro_b.cr_frame is None
+
+        del coro_a, coro_b
+        gc.collect()
+
+    assert [w for w in caught if issubclass(w.category, RuntimeWarning)] == []

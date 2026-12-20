@@ -216,6 +216,7 @@ BASE_TESTS = [
     "Tests/test_smoke.py",
     "Tests/MCP/test_approval_timeout_policy.py",
     "Tests/Chat/test_console_approval_scope_journeys.py",
+    "Tests/Architecture/test_lessons_docs_hygiene.py",
 ]
 
 

@@ -57,14 +57,13 @@ Audit the top recurring failure classes across the lessons docs and AST census g
   - Tightened `Tests/Architecture/test_worker_exclusive_group_inventory.py` and `Tests/Architecture/test_timer_path_static_update_inventory.py` (fail-closed on spreads/non-constant flags and stale `CLASSIFIED_SITES` rows).
   - Drained 20 verified `BaseAppScreen` exclusive-worker sites across 4 screens (`plugins_screen.py`, `evals_screen.py`, `study_screen.py`, `llm_screen.py`) and 12 timer-path `Static.update` sites across 8 files, retiring 2 `CLASSIFIED_SITES` rows (`BackupRestoreScreen._refresh_status`, `SchedulesWorkbench._update_static_content`).
 - **AC #3 & #4 (Active lessons vs lossless archive, `AGENTS.md`, hygiene guard):**
-  - Archived the 5 oversized logs verbatim (100% SHA-256 byte-exact) under `backlog/docs/lessons-archive/`.
-  - Published `backlog/docs/lessons-index.md` and distilled the 5 canonical active rulebooks from 36,567 lines down to 265 lines (>99% reduction), dropping rules enforced mechanically.
-  - Wired `AGENTS.md` to `backlog/docs/lessons-index.md` and added `Tests/Architecture/test_lessons_docs_hygiene.py`.
+  - Archived the 5 oversized logs verbatim (40,335 lines total, 100% SHA-256 byte-exact at rebase onto `dev`) under `backlog/docs/lessons-archive/`.
+  - Published `backlog/docs/lessons-index.md` and distilled the 5 canonical active rulebooks from 40,335 lines down to 265 lines (>99% reduction), dropping rules enforced mechanically.
+  - Wired `AGENTS.md` to `backlog/docs/lessons-index.md`, added `Tests/Architecture/test_lessons_docs_hygiene.py` (wired into `scripts/ci/tier_policy.py::BASE_TESTS`), and enrolled `Tests/UI/test_pit_of_success_primitives.py` in `scripts/ui_pr_gate_census.txt`.
 - **Verification:**
-  - `test_text_selection_crash_guard.py` + `test_config_test_support.py`: 31/31 passed
-  - `test_pit_of_success_primitives.py` + `test_timer_path_layout_cost.py`: 18/18 passed
-  - `test_console_hook_review_send_freeze.py`: 21/21 passed
-  - `test_app_import_weight.py -k module_count`: 1/1 passed (`687/688`)
-  - `test_worker_exclusive_group_inventory.py` + `test_lessons_docs_hygiene.py` + `test_module_size_ratchet.py` + `test_screen_size_ratchet.py`: 264/264 passed
-  - `test_layer_direction.py`, `suppression_gate.py`, `check_ui_pr_gate_census.py`, `check_backlog_task_files.py`: all OK
+  - `test_text_selection_crash_guard.py` + `test_config_test_support.py`: passed
+  - `test_pit_of_success_primitives.py` + `test_timer_path_layout_cost.py` + `test_watchlists_briefing_presets_ui.py` + `test_watchlists_content_pane.py::test_opening_an_item_does_not_cancel_unrelated_background_work`: passed
+  - `test_console_hook_review_send_freeze.py`: passed
+  - `test_worker_exclusive_group_inventory.py` + `test_timer_path_static_update_inventory.py` + `test_lessons_docs_hygiene.py` + `Tests/CI/test_tiered_ci.py`: passed
+  - `check_ui_pr_gate_census.py`, `check_adr_numbers.py`, `check_backlog_task_files.py`: all OK
 <!-- SECTION:NOTES:END -->
