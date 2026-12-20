@@ -1294,6 +1294,9 @@ async def test_a_ui_queued_prompt_keeps_the_mixins_it_captured_at_enqueue(
         bodies = record_bodies(monkeypatch, hold=release)
         deferred = _captures(monkeypatch)
         registry = h.controller.prompt_queue_registry
+        # The first turn only holds the provider. Select the trust path for
+        # the queued turn independently after this one reaches the adapter.
+        await _prepare_skill_trust(h, "warm")
         try:
             await _press_send(h, DRAFT)
             await _until(
