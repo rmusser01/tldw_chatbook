@@ -2506,7 +2506,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-24, TASK-42517 review: 4265 -> 4266 (+1), v86's mix-in result
     # revision classified as a forbidden voice-promotion revision locator.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/Chat/chat_persistence_service.py": 4229,
+    # TASK-48053 shares the exact pair checks for citation-aware recovery.
+    "tldw_chatbook/Chat/chat_persistence_service.py": 4227,
     "tldw_chatbook/UI/Screens/evals_screen.py": 4211,
     # 2026-11-02, TASK-37655 review (owner rule: a fix over a size ratchet
     # raises the row with a dated comment): dev 88af9f9379's 4,304 + 1 = 4,305. The

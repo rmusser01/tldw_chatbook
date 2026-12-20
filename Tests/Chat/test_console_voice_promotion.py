@@ -762,3 +762,84 @@ async def test_close_fence_refuses_pair_and_destroys_winning_trace() -> None:
     assert outcome.failure_code == "claim_close_fenced"
     assert events == []
     assert registry.retained_bytes == 0
+
+
+@pytest.mark.asyncio
+async def test_lost_voice_acknowledgement_after_research_citation(tmp_path):
+    from Tests.Workspaces.test_research_chat_citations import cited
+    from Tests.Workspaces.test_research_source_sync import (
+        admit_media,
+        device,
+        enroll,
+        uid,
+    )
+    from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+    from tldw_chatbook.Workspaces.research_chat_citations import (
+        read_citations,
+        save_citations,
+    )
+
+    store, session_id, context, expected, registry, snapshot, events = _winning_case()
+    with device(tmp_path) as source:
+        workspace = uid()
+        native = enroll(source, workspace)
+        media_id = admit_media(source.media_db, uid())
+        source.registry.link_membership(native, item_type="media", item_id=media_id)
+        source.acknowledge(source.outgoing(workspace), "head")
+        payload = cited(int(media_id))
+        mid = expected.assistant_message_id
+        db = CharactersRAGDB(tmp_path / "chat.sqlite", "local")
+        try:
+            db.add_conversation(
+                dict(
+                    id=expected.conversation_id,
+                    title="Research",
+                    scope_type="workspace",
+                    workspace_id=native,
+                )
+            )
+            persistence = ChatPersistenceService(db)
+
+            def commit_then_lose_ack(**kwargs):
+                events.append("pair")
+                commit = persistence.commit_completed_voice_pair(**kwargs)
+                if not commit.already_committed:
+                    save_citations(source.registry, db, native, mid, payload)
+                    raise RuntimeError("lost acknowledgement")
+                return commit
+
+            store.persistence.commit_completed_voice_pair = commit_then_lose_ack
+            owner = VoicePromotionOwner(lambda: store, sync_runner=_inline)
+            outcome = await VoiceWinningPromotion(
+                owner,
+                trace_registry=registry,
+                trace_context_factory=lambda *_: events.append("trace context"),
+                trace_importer=lambda *_: events.append("trace import"),
+                sync_runner=_inline,
+            ).promote(context, snapshot)
+
+            assert db.get_conversation_active_leaf(expected.conversation_id) == mid
+            assert outcome.status is VoicePromotionOutcomeStatus.RECOVERY
+            assert outcome.failure_code == "VoicePairSavedWithCitations"
+            assert outcome.saved_receipt_id == expected.terminal_receipt_id
+            assert outcome._commit is None
+            assert expected.terminal_receipt_id not in repr(outcome)
+            assert registry.retained_bytes == 0
+            handle = owner.recovery_for_session(session_id)
+            assert handle is not None
+            assert await owner.retry_recovery(handle) == outcome
+            assert not owner.select_recovery_leaf(handle, None)
+            assert await owner.rebranch_recovery(handle) == outcome
+            assert events == ["pair", "pair"]
+            assert store.active_leaf(session_id) is None
+            assert owner.discard_recovery(handle)
+            assert read_citations(source.registry, db, native, mid) == payload
+            assert (
+                db.get_connection()
+                .execute("SELECT COUNT(*) FROM messages")
+                .fetchone()[0]
+                == 2
+            )
+        finally:
+            db.close_connection()

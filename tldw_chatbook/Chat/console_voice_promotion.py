@@ -349,6 +349,14 @@ class CompletedVoicePairCommit:
             raise ValueError("voice revision identities must be supplied together")
 
 
+class VoicePairSavedWithCitations(RuntimeError):
+    """The original save is confirmed, but the frozen pair is stale."""
+
+    def __init__(self, receipt_id: str) -> None:
+        super().__init__("Voice promotion conflict: saved pair has citations.")
+        self.receipt_id = receipt_id
+
+
 @dataclass(frozen=True, slots=True)
 class VoicePromotionIdentitySet:
     """Domain-separated durable and operation identities for one promotion."""
@@ -445,6 +453,15 @@ class VoicePromotionOutcome:
         compare=False,
     )
 
+    _cited_receipt_id: str | None = field(default=None, repr=False)
+
+    @property
+    def saved_receipt_id(self) -> str | None:
+        """Identify a confirmed save independently of native publication."""
+        if self._commit is not None:
+            return self._commit.terminal_receipt_id
+        return self._cited_receipt_id
+
     def __post_init__(self) -> None:
         if type(self.status) is not VoicePromotionOutcomeStatus:
             raise TypeError("status must be a VoicePromotionOutcomeStatus")
@@ -464,6 +481,16 @@ class VoicePromotionOutcome:
             and type(self._commit) is not CompletedVoicePairCommit
         ):
             raise TypeError("commit must be a CompletedVoicePairCommit or None")
+        if self._cited_receipt_id is not None:
+            if (
+                self.status is not VoicePromotionOutcomeStatus.RECOVERY
+                or self._commit is not None
+                or self._cited_receipt_id
+                != derive_voice_promotion_identities(
+                    self.promotion_id
+                ).terminal_receipt_id
+            ):
+                raise ValueError("Invalid cited voice recovery receipt.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -510,6 +537,7 @@ class VoicePromotionRecoveryHandle:
     session_id: str
     _owner_id: str = field(repr=False)
     _recovery_id: str = field(repr=False)
+    saved_outcome: VoicePromotionOutcome | None = field(default=None, repr=False)
 
 
 @dataclass(slots=True)
@@ -708,7 +736,6 @@ class VoicePromotionOwner:
         assert claim.lease is not None and claim._context is not None
         store = claim._store
         assert store is not None
-        failure_code: str | None = None
         committed: CompletedVoicePairCommit | None = None
         try:
             if claim.lease.destination.persisted_conversation_id is None:
@@ -727,6 +754,8 @@ class VoicePromotionOwner:
 
                 try:
                     committed = await self._sync_runner(commit)
+                except VoicePairSavedWithCitations:
+                    raise
                 except Exception:
                     # The first call may have committed before reporting failure.
                     # The persistence seam is idempotent and reconciles by promotion ID.
@@ -737,7 +766,24 @@ class VoicePromotionOwner:
                     claim._context,
                 )
         except Exception as exc:  # noqa: BLE001 -- becomes protected recovery
-            failure_code = type(exc).__name__
+            # A citation-only receipt acknowledges the save without giving
+            # publication or trace import a replayable commit.
+            cited = (
+                committed is None
+                and isinstance(exc, VoicePairSavedWithCitations)
+                and exc.receipt_id
+                == derive_voice_promotion_identities(
+                    claim.promotion_id
+                ).terminal_receipt_id
+            )
+            outcome = VoicePromotionOutcome(
+                VoicePromotionOutcomeStatus.RECOVERY,
+                claim.promotion_id,
+                claim.session_id,
+                type(exc).__name__,
+                committed,
+                _cited_receipt_id=exc.receipt_id if cited else None,
+            )
             with self._lock:
                 self._recoveries[claim.session_id] = _OwnedVoiceRecovery(
                     claim,
@@ -746,17 +792,12 @@ class VoicePromotionOwner:
                         claim.session_id,
                         self._owner_id,
                         str(uuid4()),
+                        saved_outcome=outcome if cited else None,
                     ),
                 )
                 self._remove_claim_locked(claim)
                 self._changed_locked()
-            return VoicePromotionOutcome(
-                VoicePromotionOutcomeStatus.RECOVERY,
-                claim.promotion_id,
-                claim.session_id,
-                failure_code,
-                committed,
-            )
+            return outcome
         with self._lock:
             self._remove_claim_locked(claim)
             self._changed_locked()
@@ -803,6 +844,8 @@ class VoicePromotionOwner:
 
         with self._lock:
             recovery = self._recovery_locked(handle)
+            if handle.saved_outcome is not None:
+                return handle.saved_outcome
             claim = recovery.claim
             assert claim.claim_id is not None and claim._owned is not None
             self._recoveries.pop(handle.session_id, None)
@@ -836,6 +879,8 @@ class VoicePromotionOwner:
 
         with self._lock:
             recovery = self._recovery_locked(handle)
+            if handle.saved_outcome is not None:
+                return False
             claim = recovery.claim
             store = claim._store
             lease = claim.lease
@@ -860,6 +905,8 @@ class VoicePromotionOwner:
 
         with self._lock:
             recovery = self._recovery_locked(handle)
+            if handle.saved_outcome is not None:
+                return handle.saved_outcome
             old_claim = recovery.claim
             store = old_claim._store
             lease = old_claim.lease
@@ -1366,6 +1413,7 @@ __all__ = [
     "VoicePromotionClaim",
     "VoicePromotionClaimStatus",
     "VoicePromotionIdentitySet",
+    "VoicePairSavedWithCitations",
     "VoicePromotionOutcome",
     "VoicePromotionOutcomeStatus",
     "VoicePromotionOwner",
