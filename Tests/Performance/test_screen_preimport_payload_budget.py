@@ -228,7 +228,18 @@ MAX_PASS_ADDED_MODULES = 559
 #: "How should I handle the pins?" Owner answer: "Approve both deltas
 #: (Recommended)": each PR, as it lands, pins to dev's measurement at that
 #: moment plus its own delta, with a ledger row; come back if a delta grows.
-MAX_PASS_ADDED_LOC = 428_555
+#: 428,555 -> 430,255 (2026-12-20, TASK-33910.5, PR #3981, Roleplay frame B3,
+#: rebased onto dev 0b0e405206; owner decision 2026-11-05 "Re-pin per PR (Rec.)",
+#: B3 plan rule R17): same-session paired arms, dev 557 modules / 428,555 LOC ->
+#: head 557 / 430,255, +1,700, all on the `ccp` route (60,489 -> 62,189; every
+#: other route identical on both arms): the keyboard layer in modules the
+#: Roleplay route already pre-imports (`roleplay_frame_state` +1,145,
+#: `personas_screen` +534, `personas_conversations_controller` +9,
+#: `personas_library_pane` +8, `persona_profile_editor_widget` +4). B3 adds no
+#: pre-imported module. Its earlier re-pins on
+#: its own branch (427,830 -> ... -> 429,529, against older dev pins) never
+#: reached dev; this one replaces them. ADR-097 ledger.
+MAX_PASS_ADDED_LOC = 430_255
 #: Historical B2b source pin only (TASK-33910.4): 425,347 -> 440,410;
 #: integration retains current dev 426,512 above. The old measurement at
 #: B2b's Task 5 (425,410) plus ADR-097's standard 15,000-line slack, modules
