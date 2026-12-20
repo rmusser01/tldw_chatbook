@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-19 23:58'
-updated_date: '2026-12-20 05:15'
+updated_date: '2026-12-20 06:12'
 labels:
   - flaky-test
   - perf-guard
@@ -85,22 +85,28 @@ after physical retirement. Every failure was the gate or the loop timing, never 
   awaits those two Timer tasks, then a `call_next` sentinel on the App. Textual runs a fired timer's callback from the
   App's callback queue, so the sentinel runs only after both jobs have finished. This follows the tests' existing
   settling of skill trust and the AgentRuns readers. Nothing sleeps or polls, and every wait is bounded (15 s, 30 s).
-  The match reads Textual's private `set_timer` wrapper, `partial(call_next, callback)`, so the helper first sets a
-  paused canary timer. If the wrapper's shape differs, it fails with `textual_set_timer_wrapper_changed` instead of
-  silently matching nothing (review r1). A timer that does not fire is named by its job.
+  The timers come from `record_startup_timers(app)`, which each test calls right after constructing the App: it
+  keeps every `(callback, Timer)` the App's `set_timer` creates. `app._timers` is a WeakSet, so a one-shot timer that
+  has fired can drop out of it; the record still has it. If either job was not scheduled as itself (renamed, wrapped
+  in a lambda, moved off `set_timer`), the helper fails with `('deferred_startup_job_not_found', [<job>])`, so
+  neither a Textual nor a product change can make it silently match nothing (review r2; this replaces review r1's
+  canary on Textual's private `partial(call_next, callback)` wrapper, which the helper no longer reads). The record
+  is an instance attribute that delegates to the stock `set_timer`; no product code reads `set_timer` from the App's
+  instance dict, so this does not repeat TASK-42140's lesson, where replacing a stock service's method on the instance
+  made the Console refuse the send. A timer that does not fire is named by its job.
 - The bound is unchanged: `progress.wait(0.1)` still has to see the probe answer. The subclass now sets `progress`
   when the probe runs. A `_after_probe` hook in the base controller holds the read until that action has finished.
   The hold is bounded at 8 s, inside the worker's own 10 s `release.wait`, so its timeout is the one reported:
   `compact_control_action_unfinished_while_held` in `invalid`. A lock makes the probe's decision to act and the
   controller's decision to stop waiting atomic. `actual_loop_probe_called_after_release` keeps its meaning (after the
   release); a probe after the controller's decision is refused but not counted there.
-- Line 224 (child line 230 after this change) now also requires `gate.probe_answered_in_bound`. Its message gives the
+- Line 224 (child line 231 after this change) now also requires `gate.probe_answered_in_bound`. Its message gives the
   lag in ms and `gate.stack_lead()`: the first frames in `tldw_chatbook/` or `Tests/` (not the gate's own monitoring
   callbacks), then the innermost distinct frames with recursion collapsed, both bounded. The lead is now captured on
   every miss (up to 64 frames), not only under `TLDW_LOCAL_COMPACT_STACKS=1`.
 - The checked-read receipt's `actual_loop_progress_while_original_checked_read_held` now also requires
   `probe_answered_in_bound`. A probe landing after the bound but before the release, during the stack walk, can no
-  longer pass (review r1). Its message carries the same lead.
+  longer pass (review r1). Its message carries the lag in ms and the same lead (review r2, AC#4).
 
 **Why this does not loosen anything.** The probe still has to answer within 100 ms, and an injected 150 ms loop stall
 at the probe still fails all 12 gated outcomes (below). The test still proves the original callback's producer
@@ -144,8 +150,9 @@ None was a deferred startup job or a released action. A loop idle in `select` 10
 was running no UI step. The likely wait is the OS scheduler or the GIL, on a machine 5-7 times oversubscribed (18
 cores). The light tier, Architecture and lint commands are in the PR body.
 
-**Review r1 follow-ups** (six Minors, on the final code, `-n 4 --timeout=180` unless noted). Each injection was a
-scratch edit, reverted and checked byte-identical afterwards:
+**Review r1 follow-ups** (six Minors, on the round-2 code, `-n 4 --timeout=180` unless noted; child line numbers here
+are one lower than on the round-3 code, which adds one line before them). Each injection was a scratch edit, reverted
+and checked byte-identical afterwards:
 - wrapper shape (Minor 1): with `set_timer`'s callback replaced by a plain lambda, 17 of 17 nodes fail with
   `('textual_set_timer_wrapper_changed', '<function ... <lambda> ...>')`;
 - late probe (Minor 2): a 150 ms stall queued before the probe fails 14 nodes (12 gated outcomes and both checked-read
@@ -164,6 +171,21 @@ Soak after these changes (load 15-60): both compact files three times at `-n 4` 
 misses (`queued_reader` 145 ms in `Compositor.reflow`, `body` 131 ms idle in `select`, `normal` 131 ms in
 `Signal.publish` from `Screen._refresh_layout`), all of the owner class below. The light shard passed in full (load
 40-60).
+
+**Review r2 follow-ups** (four Minors, on the round-3 code, load about 20-24 for the injections). The product edits were
+scratch-only, reverted, and `git diff -- tldw_chatbook` was empty afterwards:
+- job not found (Minor 1): with the Notes timer's callback wrapped in a lambda at `app_startup.py:114`, the round-2
+  helper passed 17 of 17 nodes silently (the gap), and the round-3 helper fails 17 of 17 with
+  `('deferred_startup_job_not_found', ['_deferred_wire_notes_sync_services'])`. Wrapping `perform_media_cleanup` the
+  same way at `app_lifecycle.py:1500` fails `[normal]`, `[malformed]` and checked-read `[compose]` with
+  `('deferred_startup_job_not_found', ['perform_media_cleanup'])`;
+- checked-read lag (Minor 3): a 150 ms stall before the probe now prints `('Original compact model settings read
+  blocked its actual shared loop', 151, ...)` and `160` for the two checked-read nodes; before, the message had no lag;
+- Minor 4 is the `Raises:` docstring only (the 30 s sentinel wait's bare `TimeoutError`); Minor 2 is PR-body wording.
+
+Soak on the round-3 code (load 15-22): both compact files three times at `-n 4` and once serial
+(`-p no:xdist -v --timeout=300`), 68 of 68 node runs passed. The record found both jobs in every run. The light shard
+passed in full (load 12-17).
 
 **Not fixed (owner).**
 - The other loop holders seen at misses (compositor reflow, `_sync_native_console_chat_ui`, the workspace context

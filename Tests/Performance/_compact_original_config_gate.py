@@ -7,7 +7,6 @@ import os
 import sys
 import threading
 import time
-from functools import partial
 from pathlib import Path
 from types import ModuleType
 
@@ -109,6 +108,28 @@ _OWNED_SOURCE_DIRS = tuple(
 _GATE_DIR = os.path.dirname(os.path.abspath(__file__)) + os.sep
 
 
+def record_startup_timers(app):
+    """Keep every timer the App sets from now on, fired or not (TASK-47818).
+
+    Call before the App starts. ``app._timers`` is a WeakSet, so a one-shot
+    timer that has fired can drop out of it; this list keeps it, so
+    ``finish_deferred_startup_jobs`` can tell a job that already ran from one
+    whose scheduling changed.
+
+    Args:
+        app: The ``TldwCli``, not yet running.
+    """
+    set_timer = app.set_timer
+    app._compact_fixture_timers = recorded = []
+
+    def recording_set_timer(delay, callback=None, **kwargs):
+        timer = set_timer(delay, callback, **kwargs)
+        recorded.append((callback, timer))
+        return timer
+
+    app.set_timer = recording_set_timer
+
+
 async def finish_deferred_startup_jobs(app):
     """Run the App's 5 s deferred startup jobs to the end before a gate is armed.
 
@@ -120,42 +141,33 @@ async def finish_deferred_startup_jobs(app):
     runs them.
 
     Args:
-        app: The running ``TldwCli``.
+        app: The running ``TldwCli``, set up with ``record_startup_timers``.
 
     Returns:
         How many of the two timers had not fired yet.
 
     Raises:
-        AssertionError: Textual no longer wraps a ``set_timer`` callback as
-            ``partial(call_next, callback)``, so the jobs' timers could not be
-            recognised; or a timer did not fire within 15 s.
+        AssertionError: A job was not scheduled as itself through
+            ``set_timer`` (renamed, wrapped or moved), so its timer could not
+            be awaited; or a timer did not fire within 15 s.
+        TimeoutError: The App's callback queue did not reach the sentinel
+            within 30 s: a fired job hung, or raised and Textual dropped the
+            rest of that callback batch.
     """
-
-    def canary():
-        pass
-
-    # The match below reads Textual's private set_timer wrapper. If its shape
-    # changes, fail here rather than silently matching no timer.
-    probe = app.set_timer(3600, canary, pause=True)
-    try:
-        shape = probe._callback
-        assert (
-            type(shape) is partial and shape.func == app.call_next and shape.args == (canary,)
-        ), ("textual_set_timer_wrapper_changed", repr(shape))
-    finally:
-        probe.stop()
-    deferred = (app._deferred_wire_notes_sync_services, app.perform_media_cleanup)
-    timers = [
-        timer
-        for timer in list(app._timers)
-        if type(timer._callback) is partial and timer._callback.args[:1] in [(job,) for job in deferred]
-    ]
-    unfired = [t._task for t in timers if t._task is not None and not t._task.done()]
+    jobs = {job.__name__: job for job in (app._deferred_wire_notes_sync_services, app.perform_media_cleanup)}
+    timers = {
+        callback.__name__: timer
+        for callback, timer in app._compact_fixture_timers
+        if callback in jobs.values()
+    }
+    missing = sorted(jobs.keys() - timers.keys())
+    assert not missing, ("deferred_startup_job_not_found", missing)
+    unfired = [t._task for t in timers.values() if t._task is not None and not t._task.done()]
     if unfired:
         _, late = await asyncio.wait(unfired, timeout=15)
         assert not late, (
             "deferred_startup_timers_unfired",
-            sorted(t._callback.args[0].__name__ for t in timers if t._task in late),
+            sorted(name for name, t in timers.items() if t._task in late),
         )
     drained = asyncio.Event()
     app.call_next(drained.set)  # Queued behind the fired timers' callbacks.

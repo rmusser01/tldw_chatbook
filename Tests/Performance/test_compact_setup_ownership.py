@@ -51,8 +51,9 @@ async def run():
     from tldw_chatbook.Widgets import compact_model_bar as module
     from textual.widgets import Select, Input
     from Tests.Performance._compact_setup_ownership_controls import CompactSetupControlGate
-    from Tests.Performance._compact_original_config_gate import finish_deferred_startup_jobs
+    from Tests.Performance._compact_original_config_gate import finish_deferred_startup_jobs, record_startup_timers
     app = TldwCli()
+    record_startup_timers(app)
     runtime = app.console_runtime
     original_mapping = app.app_config
     original_reader = module.get_cli_providers_and_models

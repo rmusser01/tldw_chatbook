@@ -38,8 +38,9 @@ def external_editor():
 async def run():
     from tldw_chatbook.app import TldwCli
     from tldw_chatbook.Widgets.compact_model_bar import CompactModelBar
-    from Tests.Performance._compact_original_config_gate import OriginalCompactModelReadGate, finish_deferred_startup_jobs
+    from Tests.Performance._compact_original_config_gate import OriginalCompactModelReadGate, finish_deferred_startup_jobs, record_startup_timers
     app = TldwCli()
+    record_startup_timers(app)
     runtime = app.console_runtime
     gate = None
     receipt = None
@@ -111,7 +112,7 @@ async def run():
     assert receipt['controller_retired'] and receipt['original_body_normal_RETURN']
     assert receipt['original_raw_scope_and_leases_retired'] and receipt['normal_original_runtime_disposal']
     assert receipt['network_refusals'] == receipt['profile_refusals'] == 0
-    assert receipt['actual_loop_progress_while_original_checked_read_held'], ('Original compact model settings read blocked its actual shared loop', gate.stack_lead())
+    assert receipt['actual_loop_progress_while_original_checked_read_held'], ('Original compact model settings read blocked its actual shared loop', gate.loop_probe_called_at and round((gate.loop_probe_called_at - gate.loop_probe_queued_at) * 1000), gate.stack_lead())
     print('retired and reopened')
 
 
