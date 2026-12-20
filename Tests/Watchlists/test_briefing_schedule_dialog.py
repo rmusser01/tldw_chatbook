@@ -235,6 +235,36 @@ async def test_stop_after_feed_refresh_still_checks_schedule_revision(reschedule
             assert previous not in screen._briefing_schedule_receipt
 
 
+async def test_guided_edit_of_saved_queued_schedule_warns_without_requiring_picks():
+    from Tests.Watchlists.test_first_briefing_setup import _wait
+
+    app = _build_test_app()
+    wid = _seed_watchlist(app)
+    db = app.subscriptions_db
+    db.set_watchlist_briefing_settings(
+        wid, selection_mode="curated", briefing_cadence_seconds=86400
+    )
+    _wire_schedule_command(app)
+    async with _open_artifacts(app, None, visual=True) as (screen, pilot, host):
+        await pilot.click("#artifacts-start-setup")
+        await _wait(pilot, lambda: host.screen.query(f"#briefing-list-{wid}"), "picker")
+        await pilot.pause()
+        assert await pilot.click(f"#briefing-list-{wid}", offset=(3, 0))
+        await _wait(pilot, lambda: screen.query("#artifacts-input-off"), "saved clock")
+        assert screen._guided_briefing()
+        dialog = await _edit(screen, pilot, host)
+        dialog.query_one("#briefing-schedule-interval", Select).value = 43200
+        await pilot.pause()
+        assert "Queue items in Read" in str(
+            dialog.query_one("#briefing-schedule-preview", Static).content
+        )
+        assert not dialog.query_one("#briefing-schedule-save", Button).disabled
+        await _confirm_schedule(dialog, pilot, host)
+        assert host.screen is screen
+        assert db.get_briefing_schedule(wid)["briefing_cadence_seconds"] == 43200
+        assert not db.list_briefings(wid)
+
+
 async def test_receipt_read_failure_does_not_undo_stop_or_show_old_health(monkeypatch):
     from tldw_chatbook.UI.Watchlists_Modules import briefing_schedule_dialog
 

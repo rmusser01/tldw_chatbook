@@ -464,7 +464,11 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
                 self.reader._guided_briefing() and inputs.check_targets
             ):
                 blocked = "Add and successfully check feeds before scheduling."
-            elif self.reader._guided_briefing() and inputs.state == "needs_picks":
+            elif (
+                not scheduled
+                and self.reader._guided_briefing()
+                and inputs.state == "needs_picks"
+            ):
                 blocked = "Queue stories in Read before scheduling."
             else:
                 if not row["running"]:
