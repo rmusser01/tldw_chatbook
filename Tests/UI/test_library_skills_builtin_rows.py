@@ -178,7 +178,7 @@ def _record_copy_opens(fake: SimpleNamespace, *, opened: bool = True) -> None:
 def test_customize_seeds_only_that_builtin_and_refreshes(blocked, needs_review):
     """AC#4 (ruling Q1 (a)): Customize refreshes, then opens the copy, in
     Trust when it is blocked and in Edit otherwise; the toast is today's
-    (ruling R7). RED on 29113360b1: no ``("open", NAME, …)`` call (the old
+    (ruling R7). RED on 2a89c75dc5: no ``("open", NAME, …)`` call (the old
     tail reset to the list)."""
     seeded: list[Any] = []
 
@@ -553,7 +553,7 @@ def test_overriding_copy_row_says_it_replaces_the_builtin():
     """Ruling Q2 (a). RED on 5f89b829c1: the row ends '· overrides built-in'.
 
     Pre-PR fix round (AC#4): the badge comes before the trust words, so a
-    row cut beside an open work pane keeps it. RED on 2e4aae4d11: '…
+    row cut beside an open work pane keeps it. RED on 99c5722e84: '…
     · needs review · replaces built-in'."""
     from tldw_chatbook.Widgets.Library.library_skills_canvas import skill_list_row_label
 
@@ -679,7 +679,7 @@ def test_reset_confirm_names_the_files_you_added_and_a_builtin_left_off():
     you (a built-in ships SKILL.md only), so the confirm names them -- up to
     three, then "and N more" -- and says Reset cannot be undone, as Delete's
     confirm does. A copy of a built-in that is turned off says the built-in
-    stays off. RED on dd03304774: TypeError (the copy takes no file names)."""
+    stays off. RED on 3ddc54cf6f: TypeError (the copy takes no file names)."""
     from tldw_chatbook.Widgets.Library.library_skills_canvas import (
         skill_builtin_reset_confirm_copy,
     )
@@ -827,7 +827,7 @@ def test_reset_when_the_copy_is_already_gone_shows_the_builtin(builtin_off):
     refuses the delete (the name now resolves to the read-only built-in).
     That is an honest success: the built-in opens and the notice says the
     copy was already deleted -- and, for a built-in left off, that it stays
-    off. RED on dd03304774: the error notice, the copy kept open."""
+    off. RED on 3ddc54cf6f: the error notice, the copy kept open."""
     order: list[Any] = []
 
     def delete_skill(*args, **kwargs):
@@ -859,7 +859,7 @@ def test_reset_when_the_copy_is_already_gone_shows_the_builtin(builtin_off):
 
 def test_reset_of_a_copy_of_a_builtin_left_off_says_it_stays_off():
     """Fix round 1 (M2): Reset brings back a built-in that is turned off, so
-    the notice says so. RED on dd03304774: the plain notice."""
+    the notice says so. RED on 3ddc54cf6f: the plain notice."""
     order: list[Any] = []
     fake = _reset_stand_in(
         delete_skill=lambda *a, **k: {"deleted": True},
@@ -976,7 +976,7 @@ def test_reset_never_arms_or_deletes_anything_but_an_overriding_copy(case):
 def test_enabled_press_flips_the_value_the_pane_shows_when_none_is_recorded(monkeypatch):
     """Task 5 review Minor 3: the pane paints a preview with no ``enabled``
     key as on (``preview.get("enabled", True)``), so one press turns it off.
-    RED on 5062b4428a: the handler read the missing key as off and wrote on."""
+    RED on e3208c0409: the handler read the missing key as off and wrote on."""
     monkeypatch.setattr(lsbc, "_sync_library_canvas", lambda *a, **k: True)
     fake = _controller_stand_in(app_instance=SimpleNamespace(app_config={}))
     fake._library_skill_builtin_preview = {"name": NAME}
@@ -999,7 +999,7 @@ def test_a_saved_copy_still_says_it_replaces_the_builtin(tmp_path):
     """Fix round 1 (I1): every response for a user copy of a built-in says it
     replaces the built-in -- a save's too, which is built from the raw index
     (``_load_index`` strips service-assigned keys). Derived from the name,
-    never from the index. RED on dd03304774: the update response had no
+    never from the index. RED on 3ddc54cf6f: the update response had no
     ``overrides_builtin``, so the editor state lost it."""
     from tldw_chatbook.Library.library_skills_state import build_skill_editor_state
     from tldw_chatbook.Skills_Interop.local_skills_service import LocalSkillsService
@@ -1051,7 +1051,7 @@ def test_a_copy_composed_with_reset_armed_offers_no_save(confirming):
 def test_escape_is_claimed_only_while_the_reset_confirm_is_on_screen():
     """Fix round 1 (I1): the pane claims Escape only while the confirm row is
     mounted and shown, never from the armed flag alone, so a pane without
-    that row never swallows Escape. RED on dd03304774: the bare flag claimed
+    that row never swallows Escape. RED on 3ddc54cf6f: the bare flag claimed
     it for a skill with no Reset row."""
     from tldw_chatbook.Library.library_skills_state import build_skill_editor_state
 
@@ -1082,7 +1082,7 @@ def test_preview_says_customize_replaces_the_builtin_and_needs_review(
     """AC#3 (ruling R2): before any press, the preview says the copy replaces
     the built-in, and that it needs review unless the preview knows it will
     not; a missing answer warns. Painted whole at 80x24 under the app
-    stylesheet. RED on 29113360b1: ImportError for
+    stylesheet. RED on 2a89c75dc5: ImportError for
     ``skill_builtin_customize_consequence`` (capability-absent)."""
     from textual.widgets import Static
 
@@ -1114,7 +1114,7 @@ def test_preview_says_customize_replaces_the_builtin_and_needs_review(
 
 
 def test_customize_consequence_copy_is_verbatim():
-    """AC#3 copy (the brief's strings). RED on 29113360b1: ImportError."""
+    """AC#3 copy (the brief's strings). RED on 2a89c75dc5: ImportError."""
     from tldw_chatbook.Widgets.Library.library_skills_canvas import (
         SKILL_BUILTIN_CUSTOMIZE_REPLACES_COPY,
         SKILL_BUILTIN_CUSTOMIZE_REVIEW_COPY,
@@ -1188,7 +1188,7 @@ def test_builtin_copy_needs_review_follows_the_services_trust_rule(
 ):
     """Ruling R2: a new copy is runnable only with no trust service and the
     escape hatch on (``LocalSkillsService._trust_fields_for_record``); any
-    doubt warns. RED on 29113360b1: ImportError (capability-absent)."""
+    doubt warns. RED on 2a89c75dc5: ImportError (capability-absent)."""
     from tldw_chatbook.UI.Library_Modules.library_skills_builtin_controller import (
         builtin_copy_needs_review,
     )
@@ -1236,7 +1236,7 @@ def test_customize_whose_write_fails_opens_nothing():
 def test_customize_whose_copy_cannot_be_read_back_says_it_was_made():
     """Review Minor 5: the copy was made but reading it back failed. The toast
     says it was copied and the list refreshes to show it; nothing opens. RED
-    on d32cfcd83a: "Couldn’t copy this built-in skill." and no refresh."""
+    on c856926507: "Couldn’t copy this built-in skill." and no refresh."""
 
     async def seed_builtin_skills(**kwargs):
         return {"seeded": [NAME], "count": 1}
@@ -1263,7 +1263,7 @@ def test_customize_whose_copy_cannot_be_read_back_says_it_was_made():
 def test_customize_vetoed_by_unsaved_edits_says_the_copy_was_made(blocked):
     """Review Minor 4: unsaved edits in another skill veto the open, so the
     toast must not read as if the copy were open: it says the copy was made
-    and how to open it. RED on d32cfcd83a: "Copied to your skills — edit your
+    and how to open it. RED on c856926507: "Copied to your skills — edit your
     copy." after a veto."""
 
     async def seed_builtin_skills(**kwargs):
@@ -1326,7 +1326,7 @@ def _leave_for_notes(fake, seed):
 def test_customize_never_writes_into_an_unindexed_folder_of_the_same_name(tmp_path):
     """Review risk 1 (data loss): a folder of the built-in's name that the
     index does not list is the user's, so Customize (and the blanket seed)
-    skip it and write nothing. RED on d32cfcd83a: ``seeded`` lists the name
+    skip it and write nothing. RED on c856926507: ``seeded`` lists the name
     and the user's ``SKILL.md`` is replaced by the built-in's."""
     from tldw_chatbook.Skills_Interop.local_skills_service import LocalSkillsService
 
@@ -1367,7 +1367,7 @@ def test_customize_skips_a_dangling_symlink_of_the_same_name(tmp_path):
     is left as it was, and Customize gives the same-name notice (its
     nothing-copied arm) instead of "Couldn't copy this built-in skill."
 
-    RED on cb27a6ab6c: the import's ``mkdir`` raises ``FileExistsError``.
+    RED on 7f0583116f: the import's ``mkdir`` raises ``FileExistsError``.
     """
     from tldw_chatbook.Skills_Interop.local_skills_service import LocalSkillsService
 

@@ -47,7 +47,7 @@ Captures (plain text; NN-<size>-<AC>-<step>.txt):
                  Reader; the Read later toast "(2)" whole; Collections; Skills AC#1-#4 (the copy's
                  row reads whole with the list expanded).
 
-Superseded since these captures (2026-12-20, review r1 M2): e7adc86462 ("typed app reads, and a
+Superseded since these captures (2026-12-20, review r1 M2): b1f0add285 ("typed app reads, and a
 copy's row keeps its badge and loses a stale marker") came after them. The copy's row now reads
 "⚠ character-creator · replaces built-in · needs review", so the badge stays whole beside an open
 pane, and Back from the copy clears "›". Captures 13-18, 29-31 and 42-45 show the older row and
