@@ -1,8 +1,10 @@
-# ADR-377 — Product-store ownership for two-way Sync v2
+# ADR-414 — Product-store ownership for two-way Sync v2
 
 Status: Accepted for production Database Notes and the compatible home deletion protocol. Implemented for personal Chat conversations and messages with the v1 home contract. Proposed for other domains.
 
 Date: 2026-12-01
+
+Renumbered from ADR-377 on 2026-12-20. The [Windows timer decision](377-windows-textual-timer-waits-use-the-event-loop.md) dated 2026-11-04 keeps that number under the [numbering rule](README.md#numbering-rule).
 
 Related task: TASK-1602
 

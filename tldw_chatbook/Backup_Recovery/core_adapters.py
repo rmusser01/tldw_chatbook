@@ -36,7 +36,6 @@ class _CoreAdapter:
         from tldw_chatbook.Backup_Recovery.mobile_preview_budget import (
             reserve,
             scalar_cost,
-            table_cost,
         )
 
         reserve(4096)

@@ -1,6 +1,6 @@
 # ADR-387 — Background exchange for enrolled Database Notes
 
-Accepted December 11, 2026 for TASK-1602.17. Extends the manual-run approval in [ADR-377](377-production-sync-owner-transactions.md) for Database Notes only.
+Accepted December 11, 2026 for TASK-1602.17. Extends the manual-run approval in [ADR-414](414-production-sync-owner-transactions.md) for Database Notes only.
 
 ## Decision
 

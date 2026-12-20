@@ -92,7 +92,7 @@ its Notes become available. A matching adopted row is removed even if the old ba
 If the backup predates adoption and the row could be an independent local note with the same ID,
 Chatbook keeps it behind the recovery gate and withholds the device acknowledgement pending identity
 review. External Markdown files retain their own lifecycle. The home server retains its separate
-deletion ledger across restores under ADR-377.
+deletion ledger across restores under ADR-414.
 
 Interrupted operations recover through `recover <operation-id> --finish|--rollback|--abort` with typed confirmation; rollback needs the rollback password; retained copies are listable/inspectable.
 

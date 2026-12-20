@@ -2,7 +2,7 @@
 
 **Goal.** After an explicit link, a user can change any portable item in Chatbook or on the home server, open it from the other product, and recover the same content and files on a fresh device. Start with one independently qualified slice, Database Notes.
 
-**ADR assessment.** A new decision is required for local product-store ownership, durable receipt/intent placement and irreversible deletion across replicas. [ADR-377, used by production Database Notes and personal Chat](../../../backlog/decisions/377-production-sync-owner-transactions.md) records the choice. [ADR-008](../../../backlog/decisions/008-sync-v2-client-m1-contract-alignment.md) keeps the server wire contract authoritative.
+**ADR assessment.** A new decision is required for local product-store ownership, durable receipt/intent placement and irreversible deletion across replicas. [ADR-414, used by production Database Notes and personal Chat](../../../backlog/decisions/414-production-sync-owner-transactions.md) records the choice. [ADR-008](../../../backlog/decisions/008-sync-v2-client-m1-contract-alignment.md) keeps the server wire contract authoritative.
 
 **Evidence baseline.** Chatbook `b6af34c6f1`, server `35f50512d5`. Domain names in code document what *could* be negotiated. Enable a slice only with live capability, readiness, both product owners, durable local state and passing qualification. [Current Settings entry point](../../../tldw_chatbook/UI/Settings_Modules/manual_sync.py) · [Server versioned capabilities][server-models]
 
