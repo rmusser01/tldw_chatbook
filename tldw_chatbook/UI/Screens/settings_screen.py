@@ -15286,8 +15286,8 @@ class SettingsScreen(BaseAppScreen):
         )
 
     def _provider_credential_env_var(self, provider: str) -> str:
-        env_var = self._provider_config(provider).get("api_key_env_var", "")
-        return str(env_var or "").strip()
+        table = self._provider_config(provider)  # TASK-47878: keyless names no var
+        return "" if table.get("credential_source") == "none" else str(table.get("api_key_env_var") or "").strip()
 
     def _provider_api_key_value(self, provider: str) -> str:
         api_key = self._provider_config(provider).get("api_key", "")

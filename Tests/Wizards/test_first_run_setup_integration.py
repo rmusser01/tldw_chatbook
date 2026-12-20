@@ -891,6 +891,59 @@ class TestWizardAtomicProviderHandoff:
         assert readiness.api_key_source == "config:api_settings.custom.api_key"
 
 
+    @pytest.mark.asyncio
+    async def test_keyless_llama_cpp_env_var_row_reads_the_same_after_reload(
+        self, temp_config, monkeypatch
+    ):
+        """TASK-47878: a keyless llama.cpp save deletes ``api_key_env_var``,
+        but a reload merges the template's back, so Settings' Env var row
+        read 'No credential required · not used' and then 'LLAMA_CPP_API_KEY
+        · not set'. A table saved keyless names no variable on the row either
+        way; an untouched table still names, and reads, the template's."""
+        from tldw_chatbook.Chat.provider_readiness import provider_credential_source
+        from tldw_chatbook.UI.Screens.settings_screen import SettingsScreen
+
+        def env_var_row(config):
+            table = config["api_settings"]["llama_cpp"]
+            return SettingsScreen._provider_credential_env_var(
+                SimpleNamespace(_provider_config=lambda _provider: table),
+                "llama_cpp",
+            )
+
+        monkeypatch.delenv("LLAMA_CPP_API_KEY", raising=False)
+        owner = SimpleNamespace(app_config=_reload())
+        # AC#2: the untouched template's variable is named and still read.
+        assert env_var_row(owner.app_config) == "LLAMA_CPP_API_KEY"
+        assert (
+            provider_credential_source(
+                "llama_cpp",
+                owner.app_config,
+                environ={"LLAMA_CPP_API_KEY": "server-token-canary"},
+            )
+            == "env:LLAMA_CPP_API_KEY"
+        )
+
+        container = SetupWizardContainer(owner)
+        assert container.stage_provider_setup(
+            _typed_provider_draft(
+                provider="llama_cpp",
+                endpoint="http://127.0.0.1:8080",
+                source="none",
+                value="",
+            )
+        )
+        assert await container.commit_staged_provider_setup("setup-model.gguf")
+        persisted = tomllib.loads(temp_config.read_text())["api_settings"]["llama_cpp"]
+        assert persisted["credential_source"] == "none"
+        assert "api_key_env_var" not in persisted
+        reloaded = _reload()
+        # The cause: the merge brings the template's name back.
+        assert reloaded["api_settings"]["llama_cpp"]["api_key_env_var"] == (
+            "LLAMA_CPP_API_KEY"
+        )
+        assert env_var_row(owner.app_config) == env_var_row(reloaded) == ""
+
+
 # -- TASK-33001.5 (D1): every setup exit reaches an untouched Console chat ----
 #
 # The shipped template default is OpenAI. With an OpenAI key in the
