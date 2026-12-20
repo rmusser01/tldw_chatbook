@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Awaitable, Callable
 
 from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB, CharactersRAGDBError
@@ -34,9 +34,11 @@ from .notes_first_link import (
 from .sync_state import SERVER_TRUSTED_SYNC_POLICY
 
 if TYPE_CHECKING:
-    from tldw_chatbook.Sync_Interop.server_sync_service import (
-        ServerSyncClient,
-        ServerSyncService,
+    from tldw_chatbook.Sync_Interop.server_sync_service import ServerSyncService
+    from tldw_chatbook.tldw_api.sync_schemas import (
+        SyncV2DeviceRegisterRequest,
+        SyncV2DeviceRegisterResponse,
+        SyncV2ProfileBootstrapResponse,
     )
 
 DOMAIN = "notes.note"
@@ -81,17 +83,19 @@ def uses_default_home(capabilities: dict, domains: list[str]) -> bool:
 
 
 async def enroll_default_home(
-    client: ServerSyncClient, device: str, name: str, features: dict, *, reservation: str,
+    register_device: Callable[[SyncV2DeviceRegisterRequest], Awaitable[SyncV2DeviceRegisterResponse]],
+    bootstrap_profile: Callable[[SyncV2ProfileBootstrapRequest], Awaitable[SyncV2ProfileBootstrapResponse]],
+    device: str, name: str, features: dict, *, reservation: str,
 ) -> str:
     """Reserve the authenticated home and device without enrolling a product domain."""
     from ..tldw_api.sync_schemas import SyncV2DeviceRegisterRequest
 
-    registration = await client.register_sync_v2_device(
+    registration = await register_device(
         SyncV2DeviceRegisterRequest(device_id=device, display_name=name, supported_domains=[], capabilities=features)
     )
     if registration.device_id != device:
         raise _Blocked("scope_ineligible")
-    profile = await client.bootstrap_sync_v2_profile(
+    profile = await bootstrap_profile(
         SyncV2ProfileBootstrapRequest(
             device_id=device, device_name=name, requested_domains=[], client_instance={reservation: True},
         )

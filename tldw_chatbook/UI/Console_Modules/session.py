@@ -6458,31 +6458,33 @@ class ConsoleSessionController:
         # DISABLED, not broken — ssh-filesystem options refuse with the
         # one feature-off message (ineligible + recovery row); local
         # folder options are untouched.
-        from ...Tools.remote_workspace_transport import (
-            SSH_UNAVAILABLE_MESSAGE,
-            ssh_available,
-        )
-
-        ssh_missing = not ssh_available()
-
         def _binding_kind(binding: Any) -> str:
             return getattr(
                 getattr(binding, "binding_kind", None), "value", None
             ) or str(getattr(binding, "binding_kind", ""))
 
+        ssh_refusal = ""
+        if any(_binding_kind(item.binding) == "ssh-filesystem" for item in selections):
+            from ...Tools.remote_workspace_transport import (
+                SSH_UNAVAILABLE_MESSAGE,
+                ssh_available,
+            )
+
+            if not ssh_available():
+                ssh_refusal = SSH_UNAVAILABLE_MESSAGE
+
         options = tuple(
             ProjectInstructionBindingOption(
                 binding_id=str(selection.binding.binding_id),
                 label=self._project_instruction_binding_label(
-                    selection, index, ssh_missing=ssh_missing
+                    selection, index, ssh_missing=bool(ssh_refusal)
                 ),
                 eligible=not (
-                    ssh_missing and _binding_kind(selection.binding) == "ssh-filesystem"
+                    ssh_refusal and _binding_kind(selection.binding) == "ssh-filesystem"
                 ),
                 recovery=(
-                    SSH_UNAVAILABLE_MESSAGE
-                    if ssh_missing
-                    and _binding_kind(selection.binding) == "ssh-filesystem"
+                    ssh_refusal
+                    if _binding_kind(selection.binding) == "ssh-filesystem"
                     else ""
                 ),
             )

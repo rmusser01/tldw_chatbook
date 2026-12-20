@@ -22,7 +22,7 @@ from tldw_chatbook.Event_Handlers.LLM_Management_Events.server_lifecycle import 
 from tldw_chatbook.LLM_Management.llamacpp_comparison_lock import (
     comparison_host_supported,
 )
-from tldw_chatbook.LLM_Management.llamacpp_comparison_owner import ComparisonOwner
+from tldw_chatbook.Event_Handlers.LLM_Management_Events.llamacpp_comparison_owner import ComparisonOwner
 from tldw_chatbook.LLM_Management.llamacpp_comparison_store import (
     ComparisonCatalog,
     ComparisonRepository,

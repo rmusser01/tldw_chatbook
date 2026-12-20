@@ -22,7 +22,7 @@ from tldw_chatbook.Event_Handlers.LLM_Management_Events import (
 from tldw_chatbook.Event_Handlers.LLM_Management_Events.gguf_source_modes import (
     initial_gguf_selection,
 )
-from tldw_chatbook.LLM_Management import llamacpp_comparison_owner as owners
+from tldw_chatbook.Event_Handlers.LLM_Management_Events import llamacpp_comparison_owner as owners
 from tldw_chatbook.LLM_Management.llamacpp_comparison_lock import (
     ComparisonLockError,
     ComparisonRunLock,

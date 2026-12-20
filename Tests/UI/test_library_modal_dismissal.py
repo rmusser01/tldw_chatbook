@@ -46,6 +46,9 @@ from tldw_chatbook.Third_Party.textual_fspicker import (
     FileSave,
     SelectDirectory,
 )
+from tldw_chatbook.UI.Library_Modules.personal_collections_editor import (
+    PersonalCollectionsEditor,
+)
 from tldw_chatbook.UI.Library_Modules.prompt_collection_manager_modal import (
     PromptCollectionManagerModal,
 )
@@ -211,6 +214,13 @@ async def _no_note_folders(_query: str, _offset: int) -> NoteFolderChildPage:
     )
 
 
+def _contract_personal_collections_editor() -> PersonalCollectionsEditor:
+    async def empty_page(_invoke: Any) -> dict[str, Any]:
+        return {"items": [], "total": 0}
+
+    return PersonalCollectionsEditor(None, empty_page)
+
+
 def _contract_prompt_collection_modal() -> PromptCollectionManagerModal:
     async def load(*, query: str, offset: int):
         del offset
@@ -311,6 +321,18 @@ _FOCUS_POSTCONDITION = "restore the exact eligible opener identity"
 
 
 LIBRARY_MODAL_CONTRACTS = (
+    LibraryModalContract(
+        PersonalCollectionsEditor,
+        _contract_personal_collections_editor,
+        "#pc-dialog",
+        "#pc-close",
+        _assert_none,
+        type(None),
+        None,
+        "_busy",
+        _FOCUS_POSTCONDITION,
+        None,
+    ),
     LibraryModalContract(
         SkillImportChoiceModal,
         lambda: SkillImportChoiceModal(("skills/alpha", "skills/zeta")),
@@ -719,6 +741,12 @@ LIBRARY_MODAL_LAUNCH_EDGES = (
     _edge(
         _LIBRARY_SCREEN_FILE,
         "LibraryScreen",
+        "open_personal_collections",
+        PersonalCollectionsEditor,
+    ),
+    _edge(
+        _LIBRARY_SCREEN_FILE,
+        "LibraryScreen",
         "_present_library_skills_import_choice_if_needed",
         SkillImportChoiceModal,
     ),
@@ -905,7 +933,7 @@ LIBRARY_MODAL_LAUNCH_EDGES = (
     _edge(
         _NOTES_CONTROLLER_FILE,
         "LibraryNotesController",
-        "handle_library_notes_trash_delete",
+        "_show_note_purge_confirmation",
         ConfirmationDialog,
     ),
     _edge(
@@ -1796,7 +1824,7 @@ def test_library_modal_contract_table_covers_every_discovered_concrete_type() ->
     # 24 -> 25 (TASK-34000.29 N-14, 2026-10-26; rebased 2026-11-06 onto
     # TASK-38985's 24): LibraryNoteKeywordDialog. 25 -> 26 (TASK-34000.30
     # N-36, 2026-12-03): SessionGitDiffDialog.
-    assert len(contract_types) == len(set(contract_types)) == 26
+    assert len(contract_types) == len(set(contract_types)) == 27
     assert edge_types == set(contract_types)
     assert set(ENHANCED_PICKER_COMPATIBILITY_TYPES).isdisjoint(contract_types)
     assert {SessionGitTrustDialog}.issubset(contract_types)
@@ -1812,7 +1840,10 @@ def test_library_modal_contract_table_covers_every_discovered_concrete_type() ->
         row.concrete_type: row.active_guard
         for row in LIBRARY_MODAL_CONTRACTS
         if row.active_guard is not None
-    } == {PromptCollectionManagerModal: "_mutation_in_flight"}
+    } == {
+        PromptCollectionManagerModal: "_mutation_in_flight",
+        PersonalCollectionsEditor: "_busy",
+    }
     assert all(
         row.focus_postcondition == _FOCUS_POSTCONDITION
         for row in LIBRARY_MODAL_CONTRACTS
@@ -1858,7 +1889,7 @@ def test_library_modal_inventory_matches_declared_edges_bidirectionally() -> Non
     # TASK-38985's 38): bulk Move and bulk keyword. 40 -> 41 (2026-11-06):
     # Delete forever's confirm (TASK-34000.29 part 8b), which the walk now
     # reaches. 41 -> 42 (TASK-34000.30 N-36, 2026-12-03): View diff.
-    assert len(discovered) == len(declared) == 42
+    assert len(discovered) == len(declared) == 43
 
 
 @pytest.mark.parametrize(

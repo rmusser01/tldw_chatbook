@@ -65,7 +65,7 @@ async def upload_kept_copy(owner, client, scope, obj, head, record, check) -> No
                 yield payload[offset : offset + DEFAULT_CHUNK_SIZE]
 
         check()
-        reply = await client._request(
+        reply = await client.request_product_sync(
             "PUT",
             _endpoint(obj),
             params={**scope, "head": head},

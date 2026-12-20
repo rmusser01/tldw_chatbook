@@ -380,7 +380,7 @@ async def test_rollback_selects_only_the_next_generation(
                 )
                 (record,) = saved.catalog.records
                 assert record.compatibility.runtime_generation == a
-            from tldw_chatbook.LLM_Management.llamacpp_runtime_qualification import (
+            from tldw_chatbook.Event_Handlers.LLM_Management_Events.llamacpp_runtime_qualification import (
                 QualificationSubmission,
                 qualify_running_runtime,
             )
@@ -525,7 +525,7 @@ async def test_rollback_selects_only_the_next_generation(
 async def test_qualification_rejects_another_process_serving_the_verified_endpoint(
     tmp_path, monkeypatch
 ):
-    from tldw_chatbook.LLM_Management import (
+    from tldw_chatbook.Event_Handlers.LLM_Management_Events import (
         llamacpp_runtime_qualification as qualification,
     )
 

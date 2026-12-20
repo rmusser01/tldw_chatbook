@@ -16,7 +16,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
-from tldw_chatbook.Event_Handlers.LLM_Management_Events.llamacpp_projector_sources import (
+from tldw_chatbook.LLM_Management.llamacpp_projector_sources import (
     projector_identity_is_current,
 )
 from tldw_chatbook.Event_Handlers.LLM_Management_Events.server_lifecycle import (

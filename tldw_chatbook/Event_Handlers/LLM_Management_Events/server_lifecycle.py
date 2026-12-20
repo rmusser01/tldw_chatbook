@@ -21,7 +21,7 @@ if TYPE_CHECKING:
         FitLaunchDraft,
         RequestedLaunchSettings,
     )
-    from tldw_chatbook.LLM_Management.llamacpp_runtime_qualification import (
+    from tldw_chatbook.Event_Handlers.LLM_Management_Events.llamacpp_runtime_qualification import (
         RuntimeQualificationLaunch,
     )
     from tldw_chatbook.LLM_Management.llamacpp_runtimes import RuntimeRef
@@ -783,7 +783,10 @@ def stop_all_server_processes(app: Any, timeout: float = 5.0) -> list[str]:
     stopped: list[str] = []
     for provider, attribute in SERVER_PROCESS_ATTRS.items():
         process = getattr(app, attribute, None)
-        claims = getattr(app, "_llm_server_launch_claims", {})
+        try:
+            claims = app._llm_server_launch_claims
+        except AttributeError:
+            claims = {}
         claim = claims.get(provider)
         try:
             if claim is not None and claim.purpose == "comparison":

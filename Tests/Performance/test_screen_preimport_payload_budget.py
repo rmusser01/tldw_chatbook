@@ -413,10 +413,11 @@ _WARMUP_CENSUS_SCRIPT = """
 import importlib
 import json
 import sys
+from types import SimpleNamespace
 
 import tldw_chatbook.app  # noqa: F401
 import tldw_chatbook.UI.Screens.chat_screen  # noqa: F401  (pre-warm, as above)
-from tldw_chatbook.Chat.console_first_send_modules import FIRST_SEND_MODULES
+from tldw_chatbook.Chat.console_first_send_modules import FIRST_SEND_MODULES, SSH_FIRST_SEND_MODULES, _warmup_modules
 
 heavy = json.loads(sys.argv[1])
 
@@ -446,7 +447,22 @@ def loc_of(mods):
 heavy_before = {m for m in heavy if m in sys.modules}
 baseline = tldw_modules()
 rows = []
+probes = []
+
+
+def has_runtime_binding(kinds):
+    probes.append(kinds)
+    return True
+
+
+app = SimpleNamespace(
+    _pause_between_preimports=lambda gap: None,
+    local_workspace_db=SimpleNamespace(has_runtime_binding=has_runtime_binding),
+)
+steps = _warmup_modules(app)
 for name in FIRST_SEND_MODULES:
+    actual = next(steps)
+    assert actual == name, (actual, name)
     before = tldw_modules()
     heavy_seen = {m for m in heavy if m in sys.modules}
     importlib.import_module(name)
@@ -462,11 +478,24 @@ for name in FIRST_SEND_MODULES:
     )
 
 final = tldw_modules() - baseline
+# The probe runs even for local profiles. Its imports must not escape the
+# ordinary snapshot or be charged only to profiles with an SSH binding.
+ssh_steps = list(steps)
+assert probes == [("ssh-filesystem",)], probes
+assert ssh_steps == list(SSH_FIRST_SEND_MODULES), ssh_steps
+probe_added = tldw_modules() - baseline - final
+assert not probe_added, sorted(probe_added)
+for name in ssh_steps:
+    importlib.import_module(name)
+ssh_added = tldw_modules() - baseline - final
 print(
     "BUDGET_JSON:"
     + json.dumps(
         {
             "listed": list(FIRST_SEND_MODULES),
+            "ssh_steps": list(SSH_FIRST_SEND_MODULES),
+            "ssh_added": sorted(ssh_added),
+            "startup_modules": sorted(baseline),
             "warmup_added_modules": len(final),
             "warmup_added_loc": loc_of(final),
             "heavy_added": sorted(m for m in heavy if m in sys.modules and m not in heavy_before),
@@ -772,6 +801,31 @@ def test_first_send_warmup_payload_stays_within_budget(tmp_path: Path, ratchet) 
         f"(by entry: {heavy_rows}); defer them behind the call that needs them"
     )
 
+    # TASK-47146: inspect transitive imports as well as explicit steps.
+    ordinary = {name for row in census["entries"] for name in row["modules"]}
+    ssh_only = set(census["ssh_added"])
+    assert "tldw_chatbook.Tools.remote_workspace_transport" in ssh_only
+    assert "tldw_chatbook.Tools.remote_workspace_executor" in ssh_only
+    assert set(census["ssh_steps"]) <= ssh_only, sorted(
+        ordinary & set(census["ssh_steps"])
+    )
+    assert "tldw_chatbook.Tools.remote_binding_status" in ordinary
+    # Check startup too. Its SQLite validation helpers are already resident,
+    # separate from the deferred recovery catalogs. Keep both deltas strict.
+    startup = set(census["startup_modules"]) - {"tldw_chatbook.DB.recovery_sqlite"}
+    deferred = {
+        name
+        for name in startup | ordinary | ssh_only
+        if name.startswith(
+            (
+                "tldw_chatbook.Personal_Context.interview_",
+                "tldw_chatbook.DB.recovery_",
+            )
+        )
+        or name == "tldw_chatbook.Personal_Context.recovery"
+    }
+    assert not deferred, sorted(deferred)
+
     diff = _warmup_snapshot_diff(census, ratchet)
     refresh = f"Deliberate snapshot refresh: `{ratchet.SNAPSHOT_REFRESH}`"
     assert census["warmup_added_modules"] <= MAX_FIRST_SEND_WARMUP_ADDED_MODULES, (
@@ -787,6 +841,22 @@ def test_first_send_warmup_payload_stays_within_budget(tmp_path: Path, ratchet) 
                 (
                     "modules",
                     census["warmup_added_modules"],
+                    MAX_FIRST_SEND_WARMUP_ADDED_MODULES,
+                )
+            ],
+        )
+    )
+    assert len(ordinary | ssh_only) <= MAX_FIRST_SEND_WARMUP_ADDED_MODULES, (
+        f"SSH profile warm-up adds {len(ordinary | ssh_only)} modules "
+        f"including {sorted(ssh_only)}"
+    )
+    ratchet.emit_headroom(
+        ratchet.headroom_line(
+            "first-send-warmup-ssh",
+            [
+                (
+                    "modules",
+                    len(ordinary | ssh_only),
                     MAX_FIRST_SEND_WARMUP_ADDED_MODULES,
                 )
             ],

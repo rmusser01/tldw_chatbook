@@ -205,7 +205,7 @@ Runtime qualification captures the registered launch and GGUF file identities be
 The native gate qualified b13144 and b13145 for the same GGUF and CPU settings on macOS 26.5.2 (25F84) arm64. The mounted Lab exercised both kinds of rollback, exact Stop after monitor failure, Console adoption and removal. [Native release gate](../superpowers/reviews/2026-12-11-llamacpp-native-release-gate.md)
 
 `llamacpp_profile_comparison.py` runs fixed, single-slot SSE requests against
-purpose-scoped children from `llamacpp_comparison_owner.py`. The Lab captures
+purpose-scoped children from `Event_Handlers/LLM_Management_Events/llamacpp_comparison_owner.py`. Runtime qualification lives alongside the launch lifecycle in that package. Projector selection and identity checks live in `LLM_Management/llamacpp_projector_sources.py` so snapshot admission and launch preview share the same domain checks. The Lab captures
 exact model and checked runtime refs and two immutable tuning arms at
 confirmation. The run holds a per-profile exclusive lock and run-wide
 artifact and runtime leases. Each fresh child receives separate process pins,

@@ -140,6 +140,7 @@ _VOICE_PROMOTION_MANDATORY_LOCATORS = frozenset(
 _VOICE_PROMOTION_FORBIDDEN_MESSAGE_LOCATORS = frozenset(
     {
         ("canvas_revisions", "origin_message_id"),
+        ("chat_sync_undo_items", "message_id"),
         ("console_dispatch_checkpoints", "assistant_message_id"),
         ("console_dispatch_checkpoints", "user_message_id"),
         ("console_prompt_mixin_attempts", "user_message_id"),
@@ -159,6 +160,7 @@ _VOICE_PROMOTION_FORBIDDEN_MESSAGE_LOCATORS = frozenset(
         ("message_trajectory_metadata", "message_id"),
         ("rag_citation_traces", "legacy_message_id"),
         ("rag_message_trace_owners", "message_id"),
+        ("research_chat_message_details", "message_id"),
         ("transcript_annotations", "message_id"),
     }
 )
@@ -177,6 +179,8 @@ _VOICE_PROMOTION_FORBIDDEN_REVISION_LOCATORS = frozenset(
 _VOICE_PROMOTION_LOCATOR_EXEMPTIONS = frozenset(
     {
         ("canvas_revisions", "parent_revision_id"),
+        ("chat_sync_intents", "parent_message_id"),
+        ("chat_sync_undo_receipts", "previous_active_before_message_id"),
         ("console_conversation_memories", "boundary_message_id"),
         ("console_conversation_memories", "captured_leaf_message_id"),
         ("console_conversation_memory_scopes", "selection_anchor_message_id"),
@@ -189,6 +193,10 @@ _VOICE_PROMOTION_LOCATOR_EXEMPTIONS = frozenset(
         ("conversations", "topic_last_tagged_message_id"),
         ("messages", "parent_message_id"),
         ("messages", "variant_of"),
+        # The Note owns its link. The pending Research Chat upload owns
+        # frozen bytes keyed by its own uid, independent of the live message.
+        ("notes", "message_id"),
+        ("research_chat_pending_files", "message_id"),
     }
 )
 
@@ -695,12 +703,11 @@ class ChatPersistenceService:
         ``root_fork`` marker when the destination is a root fork, otherwise
         ``None`` (TASK-33628.12).
         """
-        from tldw_chatbook.Chat.console_voice_promotion import (
-            CompletedVoicePairCommit,
-        )
+        from tldw_chatbook.Chat.console_voice_promotion import CompletedVoicePairCommit
+        message_ids = (identities.user_message_id, identities.assistant_message_id)
         messages = cursor.execute(
             """SELECT id, conversation_id, parent_message_id, sender, content,
-                      image_data, image_mime_type, timestamp, ranking,
+                      image_data, image_mime_type, attachment_display_name, timestamp, ranking,
                       last_modified, deleted, client_id, version, feedback,
                       role, variant_of, variant_number, is_selected_variant,
                       total_variants, usage_json, metadata_json,
@@ -708,7 +715,7 @@ class ChatPersistenceService:
                       assistant_generation_state
                  FROM messages
                 WHERE id IN (?, ?)""",
-            (identities.user_message_id, identities.assistant_message_id),
+            message_ids,
         ).fetchall()
         revisions = cursor.execute(
             """SELECT revision_id, source_conversation_id, source_message_id,
@@ -718,27 +725,18 @@ class ChatPersistenceService:
                  FROM console_trace_semantic_revisions
                 WHERE source_message_id IN (?, ?)
                    OR live_message_id IN (?, ?)""",
-            (
-                identities.user_message_id,
-                identities.assistant_message_id,
-                identities.user_message_id,
-                identities.assistant_message_id,
-            ),
+            (*message_ids, *message_ids),  # Source and live locators.
         ).fetchall()
         message_sidecar = self._voice_promotion_locator_exists(
             cursor,
             locators=_VOICE_PROMOTION_FORBIDDEN_MESSAGE_LOCATORS,
-            identifiers=(
-                identities.user_message_id,
-                identities.assistant_message_id,
-            ),
+            identifiers=message_ids,
         )
         unseen_mark = self.local_marks.console_unseen_mark_type(
             identities.terminal_receipt_id
         )
         complete_mark = self.local_marks.console_terminal_outcome_mark_type(
-            identities.terminal_receipt_id,
-            "complete",
+            identities.terminal_receipt_id, "complete"
         )
         outcome_prefix = (
             f"{self.local_marks.CONSOLE_TERMINAL_OUTCOME_PREFIX}"
@@ -767,6 +765,7 @@ class ChatPersistenceService:
             and user["content"] == context.user_text
             and user["image_data"] is None
             and user["image_mime_type"] is None
+            and user["attachment_display_name"] is None
             and isinstance(user["timestamp"], datetime)
             and user["last_modified"] == user["timestamp"]
             and user["ranking"] is None
@@ -793,6 +792,7 @@ class ChatPersistenceService:
             and assistant["content"] == context.assistant_text
             and assistant["image_data"] is None
             and assistant["image_mime_type"] is None
+            and assistant["attachment_display_name"] is None
             and isinstance(assistant["timestamp"], datetime)
             and assistant["last_modified"] == assistant["timestamp"]
             and assistant["ranking"] is None

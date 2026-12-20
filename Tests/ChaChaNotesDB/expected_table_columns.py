@@ -30,10 +30,35 @@ EXPECTED_TABLE_COLUMNS: dict[str, frozenset[str]] = {
     "chat_sync_binding": frozenset({"singleton","server_profile_id","authenticated_principal_id","dataset_id","device_id","source_dev","source_ino","scan_phase","scan_after","last_published_cursor","projecting"}),
     "chat_sync_heads": frozenset({"domain","object_id","object_revision","server_cursor","object_hash","local_version","local_hash","deleted"}),
     "chat_sync_receipts": frozenset({"server_cursor","client_envelope_id","domain","object_id","object_revision","fingerprint"}),
+    "chat_sync_intent_attachments": frozenset({"intent_id", "position", "data"}),
     "chat_sync_intents": frozenset({"intent_id","domain","object_id","local_version","operation","payload_json","conversation_id","parent_message_id","request_json","client_sequence","hold_code"}),
     "chat_sync_review_holds": frozenset({"domain","object_id","conversation_id","server_cursor","reason","fingerprint"}),
     "chat_sync_undo_receipts": frozenset({"receipt_id","conversation_id","anchor_id","previous_active_leaf_id","previous_active_before_message_id","restore_cursor"}),
     "chat_sync_undo_items": frozenset({"receipt_id","message_id","tombstone_version"}),
+    "research_chat_home": frozenset({"singleton", "binding"}),
+    "research_chat_selections": frozenset({"selection_key"}),
+    "research_chat_state": frozenset(
+        {
+            "uid",
+            "conversation_id",
+            "workspace_uid",
+            "native_workspace",
+            "head",
+            "identities_json",
+            "pending_id",
+            "pending_json",
+        }
+    ),
+    "research_chat_receipts": frozenset(
+        {"uid", "head", "payload_hash", "mutation_id", "expected_head"}
+    ),
+    "research_chat_reviews": frozenset(
+        {"uid", "head", "record_json", "local_witness", "reason"}
+    ),
+    "research_chat_message_details": frozenset(
+        {"message_id", "tools_json", "citations_json"}
+    ),
+    "research_chat_pending_files": frozenset({"uid", "message_id", "position", "data"}),
     "sync_native_device_sequences": frozenset({"server_profile_id","authenticated_principal_id","dataset_id","device_id","last_sequence"}),
     "actor_pack_persona_intents": frozenset(
         {
@@ -1071,6 +1096,7 @@ EXPECTED_TABLE_COLUMNS: dict[str, frozenset[str]] = {
             "provider_continuation_json",
             "assistant_generation_state",
             "thinking_blocks_json",
+            "attachment_display_name",
         }
     ),
     "messages_fts": frozenset({"content"}),

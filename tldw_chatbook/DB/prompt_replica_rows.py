@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 import json
 from pathlib import Path
 import sqlite3
@@ -11,7 +10,6 @@ from uuid import uuid4
 
 from tldw_chatbook.Utils.prompt_sync_record import canonical_keywords, validate_record
 
-from .keyword_store import KeywordStore
 from .sql_identifier_core import split_migration_statements
 
 if TYPE_CHECKING:
@@ -87,10 +85,7 @@ def replace_stored_keywords(
     db: PromptsDatabase, prompt_id: int, words: list[str]
 ) -> None:
     """Apply captured display strings using the native dictionary, links, events and FTS."""
-    exact_keywords = KeywordStore(
-        db,
-        replace(db._keywords.spec, normalize_keyword=str, canonicalize_keywords=list),
-    )
+    exact_keywords = db._keyword_store(exact=True)
     exact_keywords.update_keywords_for_entity(prompt_id, words)
 
 

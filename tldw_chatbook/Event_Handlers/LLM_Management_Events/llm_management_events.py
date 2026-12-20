@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from tldw_chatbook.LLM_Management.snapshot_models import FileIdentity
     from tldw_chatbook.Utils.local_process_pins import ProcessPin
 
-    from .llamacpp_projector_sources import ProjectorSelection
+    from tldw_chatbook.LLM_Management.llamacpp_projector_sources import ProjectorSelection
     from tldw_chatbook.Model_Artifacts.local_server_pins import LocalServerArtifactPin
     from tldw_chatbook.Model_Artifacts.service import (
         LeasedArtifactHandle,
@@ -246,7 +246,7 @@ def _gguf_server_source_failure_message(error: BaseException) -> str:
 
     from tldw_chatbook.LLM_Management.snapshot_models import SnapshotError
 
-    from .llamacpp_projector_sources import ProjectorSourceError
+    from tldw_chatbook.LLM_Management.llamacpp_projector_sources import ProjectorSourceError
 
     if isinstance(error, (RuntimeRegistryError, ProjectorSourceError)):
         return str(error)
@@ -483,7 +483,7 @@ def _inspect_launch_projector(
     artifacts: LeasedLlamaCppArtifacts | None,
     cancelled: Callable[[], bool],
 ) -> FileIdentity:
-    from .llamacpp_projector_sources import ProjectorSourceError, inspect_projector
+    from tldw_chatbook.LLM_Management.llamacpp_projector_sources import ProjectorSourceError, inspect_projector
 
     if projector.managed_ref is not None:
         assert artifacts is not None and artifacts.handle.projector_path is not None
@@ -518,7 +518,7 @@ def _check_projector_model(
     selection: GGUFSourceSelection, expected: GGUFSourceIdentity | None
 ) -> None:
     if selection.mode is GGUFSourceMode.EXTERNAL:
-        from .llamacpp_projector_sources import ProjectorSourceError
+        from tldw_chatbook.LLM_Management.llamacpp_projector_sources import ProjectorSourceError
 
         try:
             observed = selected_gguf_identity(selection, managed_service)
@@ -541,7 +541,7 @@ def _recheck_launch_projector(
 ) -> None:
     from tldw_chatbook.LLM_Management.llamacpp_runtimes import RuntimeRegistryError
 
-    from .llamacpp_projector_sources import (
+    from tldw_chatbook.LLM_Management.llamacpp_projector_sources import (
         ProjectorSourceError,
         projector_identity_is_current,
     )
@@ -696,7 +696,7 @@ def _run_gguf_server_worker(
                 validate_projector_launch_arguments,
             )
 
-            from .llamacpp_projector_sources import ProjectorMode, ProjectorSelection
+            from tldw_chatbook.LLM_Management.llamacpp_projector_sources import ProjectorMode, ProjectorSelection
 
             if provider != "llamacpp" or type(projector) is not ProjectorSelection:
                 raise RuntimeRegistryError("Choose a projector in the llama.cpp Lab.")
@@ -761,7 +761,7 @@ def _run_gguf_server_worker(
                         cancelled=claim.cancel_event.is_set,
                     )
                 except ArtifactError as error:
-                    from .llamacpp_projector_sources import ProjectorSourceError
+                    from tldw_chatbook.LLM_Management.llamacpp_projector_sources import ProjectorSourceError
 
                     if isinstance(
                         error,
@@ -804,7 +804,7 @@ def _run_gguf_server_worker(
             except GGUFPathError:
                 if projector is None:
                     raise
-                from .llamacpp_projector_sources import ProjectorSourceError
+                from tldw_chatbook.LLM_Management.llamacpp_projector_sources import ProjectorSourceError
 
                 _report_projector_unavailable(
                     app, claim, selection, projector, projector_model_stamp
@@ -834,7 +834,7 @@ def _run_gguf_server_worker(
                 _recheck_launch_fit_model, model_path, fit.model_identity
             )
         if projector is not None:
-            from .llamacpp_projector_sources import ProjectorSourceError
+            from tldw_chatbook.LLM_Management.llamacpp_projector_sources import ProjectorSourceError
 
             assert service is not None and projector_flag is not None
             try:
@@ -880,7 +880,7 @@ def _run_gguf_server_worker(
                 from tldw_chatbook.LLM_Management.llamacpp_diagnostics import (
                     DiagnosticSink,
                 )
-                from tldw_chatbook.LLM_Management.llamacpp_runtime_qualification import (
+                from tldw_chatbook.Event_Handlers.LLM_Management_Events.llamacpp_runtime_qualification import (
                     QUALIFICATION_VERBOSITY,
                     capture_qualification_launch,
                 )

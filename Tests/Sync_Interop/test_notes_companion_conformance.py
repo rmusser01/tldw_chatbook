@@ -50,6 +50,7 @@ class CompanionClient(TLDWAPIClient):
         }
         env.update(
             HOME=str(self.storage),
+            PYTHON_KEYRING_BACKEND="keyring.backends.null.Keyring",
             USERPROFILE=str(self.storage),
             XDG_CONFIG_HOME=str(self.storage),
             XDG_CACHE_HOME=str(self.storage),

@@ -29,10 +29,8 @@ from Tests.UI.test_llm_gguf_source_modes import _deterministic_models_mount
 from Tests.app_module_patches import set_app_global
 from tldw_chatbook.Constants import TAB_LLM
 from tldw_chatbook.Event_Handlers.LLM_Management_Events import server_lifecycle
-from tldw_chatbook.LLM_Management import (
-    llamacpp_comparison_owner,
-    llamacpp_runtime_install,
-)
+from tldw_chatbook.Event_Handlers.LLM_Management_Events import llamacpp_comparison_owner
+from tldw_chatbook.LLM_Management import llamacpp_runtime_install
 from tldw_chatbook.LLM_Management.llamacpp_comparison_lock import (
     ComparisonRunLock,
     comparison_host_supported,

@@ -189,7 +189,7 @@ def test_startup_evidence_requires_cpu_and_conflicting_observations_are_ineligib
 
 
 def test_unknown_or_ambiguous_launch_settings_do_not_make_evidence(tmp_path):
-    from tldw_chatbook.LLM_Management import (
+    from tldw_chatbook.Event_Handlers.LLM_Management_Events import (
         llamacpp_runtime_qualification as qualification,
     )
 
@@ -230,7 +230,7 @@ def test_missing_cpu_or_flash_observation_is_insufficient():
 
 
 def test_changed_model_locator_with_a_symlink_loop_refuses_evidence(tmp_path):
-    from tldw_chatbook.LLM_Management import (
+    from tldw_chatbook.Event_Handlers.LLM_Management_Events import (
         llamacpp_runtime_qualification as qualification,
     )
 

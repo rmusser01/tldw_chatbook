@@ -266,6 +266,52 @@ def test_voice_promotion_locator_inventory_covers_owned_message_revision_tables(
     assert discovered == categorized
 
 
+def test_voice_retry_preserves_independent_links_and_upload_snapshot(db_instance):
+    conversation_id, root_id, destination, context = _voice_promotion_case(db_instance)
+    service = ChatPersistenceService(db_instance)
+    pair = service.commit_completed_voice_pair(destination=destination, context=context)
+    with db_instance.transaction() as cursor:
+        note_id = db_instance.add_note("Linked", "Text", cursor=cursor)
+        assert (
+            cursor.execute(
+                "UPDATE notes SET conversation_id=?, message_id=? WHERE id=?",
+                (conversation_id, pair.user_message_id, note_id),
+            ).rowcount
+            == 1
+        )
+        cursor.execute(
+            "INSERT INTO chat_sync_intents "
+            "(domain, object_id, local_version, operation, parent_message_id) "
+            "VALUES ('chat.message', ?, 1, 'append', ?)",
+            (pair.assistant_message_id, pair.user_message_id),
+        )
+        cursor.execute(
+            "INSERT INTO chat_sync_undo_receipts "
+            "(receipt_id, conversation_id, anchor_id, previous_active_before_message_id) "
+            "VALUES ('receipt', ?, ?, ?)",
+            (conversation_id, root_id, pair.assistant_message_id),
+        )
+        cursor.execute(
+            "INSERT INTO research_chat_state "
+            "(uid, conversation_id, workspace_uid, native_workspace, pending_id, pending_json) "
+            "VALUES ('upload', ?, 'workspace', 'local', 'request', '{}')",
+            (conversation_id,),
+        )
+        cursor.execute(
+            "INSERT INTO research_chat_pending_files (uid, message_id, position, data) "
+            "VALUES ('upload', ?, 0, ?)",
+            (pair.user_message_id, b"frozen"),
+        )
+
+    connection = db_instance.get_connection()
+    before = connection.total_changes
+    retry = service.commit_completed_voice_pair(
+        destination=destination, context=context
+    )
+    assert retry.already_committed
+    assert connection.total_changes == before
+
+
 @pytest.mark.parametrize("already_committed", [False, True])
 def test_archive_blocks_new_voice_pair_but_preserves_committed_reconciliation(
     db_instance, already_committed
@@ -600,8 +646,8 @@ def _insert_raw_voice_promotion_identity_set(
           deleted, client_id, version, feedback, role, variant_of,
           variant_number, is_selected_variant, total_variants, usage_json,
           metadata_json, provider_continuation_json, assistant_generation_state,
-          thinking_blocks_json
-        ) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, NULL, ?, 0, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL)"""
+          thinking_blocks_json, attachment_display_name
+        ) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, NULL, ?, 0, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?)"""
     user_feedback = "1;voice-user" if mutation == "user_feedback" else None
     assistant_feedback = (
         "1;voice-assistant" if mutation == "assistant_feedback" else None
@@ -639,6 +685,7 @@ def _insert_raw_voice_promotion_identity_set(
                 None,
                 None,
                 None,
+                "foreign.txt" if mutation == "user_attachment_name" else None,
             ),
         )
         cursor.execute(
@@ -663,6 +710,7 @@ def _insert_raw_voice_promotion_identity_set(
                     terminal_receipt_id=identities.terminal_receipt_id
                 ).to_json(),
                 "complete",
+                "foreign.txt" if mutation == "assistant_attachment_name" else None,
             ),
         )
         if mutation == "missing_semantic_revisions":
@@ -733,6 +781,8 @@ def _seed_existing_voice_promotion_identity_set(
         "mismatched_semantic_revision",
         "user_feedback",
         "assistant_feedback",
+        "user_attachment_name",
+        "assistant_attachment_name",
         "variant_state",
         "client_id",
         "timestamps",
@@ -922,6 +972,8 @@ def _seed_existing_voice_promotion_identity_set(
         "mismatched_semantic_revision",
         "user_feedback",
         "assistant_feedback",
+        "user_attachment_name",
+        "assistant_attachment_name",
         "variant_state",
         "client_id",
         "timestamps",
@@ -1300,6 +1352,8 @@ def test_a_root_fork_destination_refuses_a_parent():
         ("hook_assistant", "committed", "user"),
         ("hook_assistant", "committed", "assistant"),
         ("hook_parent", "committed", "assistant"),
+        ("sync_undo", "pending", "user"),
+        ("research_details", "committed", "assistant"),
         ("fleet", "pending", "user"),
         ("fleet", "pending", "assistant"),
         ("fleet", "committed", "user"),
@@ -1329,7 +1383,26 @@ def test_voice_promotion_refuses_foreign_locator_ownership_without_mutation(
     connection = db_instance.get_connection()
     assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     with db_instance.transaction() as cursor:
-        if locator == "fleet":
+        if locator == "sync_undo":
+            table = "chat_sync_undo_items"
+            cursor.execute(
+                "INSERT INTO chat_sync_undo_receipts (receipt_id, conversation_id, anchor_id) "
+                "VALUES ('undo', ?, ?)",
+                (conversation_id, root_id),
+            )
+            cursor.execute(
+                "INSERT INTO chat_sync_undo_items (receipt_id, message_id, tombstone_version) "
+                "VALUES ('undo', ?, 1)",
+                (message_id,),
+            )
+        elif locator == "research_details":
+            table = "research_chat_message_details"
+            cursor.execute(
+                "INSERT INTO research_chat_message_details (message_id, tools_json) "
+                "VALUES (?, '[]')",
+                (message_id,),
+            )
+        elif locator == "fleet":
             table = "fleet_progress_messages"
             cursor.execute(
                 "INSERT INTO fleet_progress_messages "

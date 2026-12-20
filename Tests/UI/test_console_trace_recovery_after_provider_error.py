@@ -1190,6 +1190,17 @@ def _cold_skill_trust(h) -> None:
     vars(app._skills_scope_service.local_service)["_trust_service"] = None
 
 
+async def _prepare_skill_trust(h, trust: str) -> None:
+    """Finish startup before selecting the capture path for this send."""
+    from tldw_chatbook.Chat.console_configuration_preparation import (
+        publish_cold_skill_trust,
+    )
+
+    await publish_cold_skill_trust(h.console.app_instance)
+    if trust == "cold":
+        _cold_skill_trust(h)
+
+
 def _layout(h) -> tuple[int, list[str]]:
     """The chat's preference revision and its mix-ins' placements."""
     preferences = h.controller.prompt_mixin_service().preferences(h.session.id)
@@ -1241,8 +1252,7 @@ async def test_a_send_the_received_route_declines_keeps_its_mixins(
         answer_http(monkeypatch, [200], posts)
         bodies = record_bodies(monkeypatch)
         deferred = _captures(monkeypatch)
-        if trust == "cold":
-            _cold_skill_trust(h)
+        await _prepare_skill_trust(h, trust)
         await _send(h, DRAFT)
         await _until_completed(h)
 
@@ -1284,6 +1294,9 @@ async def test_a_ui_queued_prompt_keeps_the_mixins_it_captured_at_enqueue(
         bodies = record_bodies(monkeypatch, hold=release)
         deferred = _captures(monkeypatch)
         registry = h.controller.prompt_queue_registry
+        # The first turn only holds the provider. Select the trust path for
+        # the queued turn independently after this one reaches the adapter.
+        await _prepare_skill_trust(h, "warm")
         try:
             await _press_send(h, DRAFT)
             await _until(
@@ -1294,8 +1307,7 @@ async def test_a_ui_queued_prompt_keeps_the_mixins_it_captured_at_enqueue(
             )
             assert _layout(h) == (1, ["before"])
             source["prompt_definition"]["placement"] = "after"
-            if trust == "cold":
-                _cold_skill_trust(h)
+            await _prepare_skill_trust(h, trust)
             await _press_send(h, "Name another color")
             await _until(
                 h.pilot,

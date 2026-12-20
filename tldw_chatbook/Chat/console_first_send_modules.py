@@ -67,7 +67,7 @@ from __future__ import annotations
 
 import importlib
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 from loguru import logger
@@ -205,8 +205,9 @@ FIRST_SEND_MODULES: tuple[str, ...] = (
     # project message to import, about 0.2 s there: the plugin services
     # (``Plugins.*``), trace capture (``Chat.console_trace_*``), the profile
     # tool provider and ``anyio``. They cost the most objects per second of
-    # import; the two slow imports (``Personal_Context.recovery`` 0.57 s,
-    # ``Tools.remote_binding_status`` 0.13 s) are light and stay. Measured
+    # import. TASK-47146: profile bootstrap now reads the restore marker
+    # without recovery catalogs and resolves interviews only on demand.
+    # Binding status uses the lightweight transport models. Measured
     # 2026-11-27 on dev c0a999302f: 44,271 booked with this block (44,322
     # and 44,305 in two later measurements).
     "cryptography",
@@ -239,20 +240,11 @@ FIRST_SEND_MODULES: tuple[str, ...] = (
     "tldw_chatbook.Agents.archive_recovery_tool_provider",
     "tldw_chatbook.Personal_Context.proposal_service",
     "tldw_chatbook.Chat.console_personal_context",
-    "tldw_chatbook.Personal_Context.recovery",
-    "tldw_chatbook.DB.recovery_operations",
     "tldw_chatbook.UI.Console_Modules.view_workers",
-    "tldw_chatbook.DB.recovery_review_boundary_schema",
-    "tldw_chatbook.DB.recovery_goal_schema",
-    "tldw_chatbook.DB.recovery_core_schema",
     "tldw_chatbook.Personal_Context.native_compatibility",
     "tldw_chatbook.Personal_Context.bootstrap",
     "tldw_chatbook.Personal_Context.paths",
     "tldw_chatbook.Personal_Context",
-    "tldw_chatbook.Personal_Context.interview_coordinator",
-    "tldw_chatbook.Personal_Context.interview_provider",
-    "tldw_chatbook.Personal_Context.interview_draft_repository",
-    "tldw_chatbook.Personal_Context.interview_diff",
     "tldw_chatbook.Personal_Context.context_service",
     "tldw_chatbook.Personal_Context.service",
     "tldw_chatbook.Personal_Context.settings_provenance",
@@ -285,14 +277,20 @@ FIRST_SEND_MODULES: tuple[str, ...] = (
     "tldw_chatbook.Backup_Recovery.dictionary_source_job",
     "tldw_chatbook.RAG_Search.simplified.active_config",
     "tldw_chatbook.Tools.remote_binding_status",
+    "tldw_chatbook.Agents.legacy_hook_ownership",
+    "tldw_chatbook.Chat.console_skill_cost_report",
+)
+
+
+# The executor factory runs during agent send preparation. Keep its imports
+# off the UI thread for profiles which actually have an SSH workspace.
+SSH_FIRST_SEND_MODULES = (
     "tldw_chatbook.Tools.remote_workspace_transport",
     "tldw_chatbook.Tools.remote_workspace_executor",
     "tldw_chatbook.Tools.remote_session_frames",
     "tldw_chatbook.Tools.remote_worker_bundle",
     "tldw_chatbook.Tools.remote_binding_locator",
     "tldw_chatbook.Tools.build_remote_worker_bundle",
-    "tldw_chatbook.Agents.legacy_hook_ownership",
-    "tldw_chatbook.Chat.console_skill_cost_report",
 )
 
 
@@ -308,7 +306,7 @@ INPUT_QUIET_SECONDS = 0.15
 
 
 def preimport_first_send_modules(app: Any, on_complete: Callable[[], None]) -> None:
-    """Import ``FIRST_SEND_MODULES`` in order, then parse the MCP manifest source.
+    """Warm ordinary imports, optional SSH execution, then the MCP manifest.
 
     Runs on the pre-import daemon thread after the screen routes, and never
     raises: a fault anywhere in it, the app's own pacing and park included,
@@ -339,15 +337,18 @@ def preimport_first_send_modules(app: Any, on_complete: Callable[[], None]) -> N
         logger.debug("First-send warm-up stopped (error_type={})", type(exc).__name__)
 
 
+def _is_shutting_down(app: Any) -> bool:
+    try:
+        return app._shutting_down
+    except AttributeError:
+        return False
+
+
 def _pause(app: Any, gap: float) -> None:
     """The pass's gap and park, then wait out recent input and park again."""
     app._pause_between_preimports(gap)
     while True:
-        try:
-            shutting_down = app._shutting_down
-        except AttributeError:
-            shutting_down = False
-        if shutting_down:
+        if _is_shutting_down(app):
             return
         quiet = seconds_since_user_input()
         if quiet >= INPUT_QUIET_SECONDS:
@@ -356,16 +357,37 @@ def _pause(app: Any, gap: float) -> None:
         app._pause_between_preimports(0.0)
 
 
+def _warmup_modules(app: Any) -> Iterator[str]:
+    """Check for saved bindings on the daemon after the ordinary pass."""
+    yield from FIRST_SEND_MODULES
+    try:
+        db = app.local_workspace_db
+    except AttributeError:
+        return
+    if db is None or _is_shutting_down(app):
+        return
+    _pause(app, 0.0)
+    if _is_shutting_down(app):
+        return
+    try:
+        # Retire the daemon's SQLite handle before backup maintenance can
+        # wait on a lease owned by a thread that has already exited.
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+        has_ssh = run_finite_local_worker(db.has_runtime_binding, ("ssh-filesystem",))
+    except Exception as exc:  # A speculative read must not prevent completion.
+        logger.debug("SSH warm-up skipped (error_type={})", type(exc).__name__)
+        return
+    if has_ssh:
+        yield from SSH_FIRST_SEND_MODULES
+
+
 def _warm_first_send(app: Any, on_complete: Callable[[], None]) -> None:
     ratio, cap = app._screen_preimport_pacing()
     previous = 0.0
-    for name in FIRST_SEND_MODULES:
+    for name in _warmup_modules(app):
         _pause(app, min(previous * ratio, cap))
-        try:
-            shutting_down = app._shutting_down
-        except AttributeError:
-            shutting_down = False
-        if shutting_down:
+        if _is_shutting_down(app):
             return
         started = time.monotonic()
         try:
@@ -378,7 +400,7 @@ def _warm_first_send(app: Any, on_complete: Callable[[], None]) -> None:
             )
         previous = time.monotonic() - started
     _pause(app, min(previous * ratio, cap))
-    if getattr(app, "_shutting_down", False):
+    if _is_shutting_down(app):
         return
     try:
         from tldw_chatbook.MCP.server import prime_local_manifest_source
@@ -389,10 +411,6 @@ def _warm_first_send(app: Any, on_complete: Callable[[], None]) -> None:
             "First-send manifest warm-up failed (error_type={})", type(exc).__name__
         )
     _pause(app, 0.0)  # the completion re-freezes on the UI loop: a step's wait
-    try:
-        shutting_down = app._shutting_down
-    except AttributeError:
-        shutting_down = False
-    if shutting_down:
+    if _is_shutting_down(app):
         return
     app.call_from_thread(on_complete)

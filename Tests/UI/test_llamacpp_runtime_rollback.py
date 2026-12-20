@@ -321,7 +321,7 @@ async def test_keyboard_rollback_and_forget_leave_the_live_candidate_alone(tmp_p
 
 @pytest.mark.asyncio
 async def test_explicit_qualification_cancel_failure_and_retry(tmp_path, monkeypatch):
-    from tldw_chatbook.LLM_Management import llamacpp_runtime_qualification as backend
+    from tldw_chatbook.Event_Handlers.LLM_Management_Events import llamacpp_runtime_qualification as backend
 
     repository = RuntimeRepository(tmp_path / "runtimes")
     ref = _custom(repository, tmp_path / "server-a", body=b"server a")

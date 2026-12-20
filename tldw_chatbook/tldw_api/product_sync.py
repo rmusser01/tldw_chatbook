@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import AsyncIterable
+from typing import Any, Literal
 from urllib.parse import quote
 
 import httpx
@@ -23,6 +24,24 @@ from .sync_schemas import (
 
 class ProductSyncAPI:
     """Native product sync operations on an authenticated home connection."""
+
+    async def request_product_sync(
+        self,
+        method: Literal["GET", "POST", "PUT"],
+        endpoint: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json_data: dict[str, Any] | None = None,
+        raw_content: bytes | AsyncIterable[bytes] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Exchange product metadata or upload bytes within the Sync API."""
+        if method not in ("GET", "POST", "PUT") or not endpoint.startswith("/api/v1/sync/"):
+            raise ValueError("Invalid product sync operation")
+        return await self._request(
+            method, endpoint, params=params, json_data=json_data,
+            raw_content=raw_content, headers=headers,
+        )
 
     async def get_sync_v2_notes_first_link_inventory(
         self, *, dataset_id: str, device_id: str, offset: int = 0, limit: int = 100

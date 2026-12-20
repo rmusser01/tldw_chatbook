@@ -266,7 +266,9 @@ def test_current_hybrid_catalog_requires_its_exact_embedded_stamp(
             connection.execute(
                 "UPDATE db_schema_version SET version=?", (chat_version,)
             )
-    # The v4 Watchlist clock migration must leave the embedded primary stamp intact.
+    # v91 and v92 also take the shared Chat history bridge to v100.
+    # Older embedded catalogs only receive the v4 Watchlist clock migration.
+    expected_chat_version = 100 if chat_version in (91, 92) else chat_version
     assert validate_candidate(owner, path, Event(), migrate=True) == ()
     with closing(sqlite3.connect(path)) as connection:
         assert connection.execute("SELECT version FROM schema_version").fetchall() == [
@@ -274,5 +276,5 @@ def test_current_hybrid_catalog_requires_its_exact_embedded_stamp(
         ]
         assert connection.execute(
             "SELECT version FROM db_schema_version WHERE schema_name='rag_char_chat_schema'"
-        ).fetchone() == (chat_version,)
+        ).fetchone() == (expected_chat_version,)
     assert owner.validate(path) == ()

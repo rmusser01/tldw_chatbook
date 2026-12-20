@@ -10,6 +10,21 @@ import pytest
 from tldw_chatbook.tldw_api import TLDWAPIClient
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "method, endpoint",
+    [
+        ("DELETE", "/api/v1/sync/blob-uploads"),
+        ("POST", "/api/v1/sync-other/blob-uploads"),
+        ("GET", "https://elsewhere.invalid/api/v1/sync/attachments"),
+    ],
+)
+async def test_product_sync_rejects_unrelated_operations_before_transport(method, endpoint):
+    api = TLDWAPIClient("https://home.test")
+    with pytest.raises(ValueError, match="Invalid product sync operation"):
+        await api.request_product_sync(method, endpoint)
+
+
 def digest(data):
     return "sha256:" + sha256(data).hexdigest()
 

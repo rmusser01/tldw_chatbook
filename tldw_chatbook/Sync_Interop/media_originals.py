@@ -45,9 +45,9 @@ async def probe_media_originals(
     """Negotiate ownership without sending content. Only the explicit enable operation records consent."""
     ids = dict(dataset_id=dataset_id, device_id=device_id)
     if enabling:
-        body = await client._request("POST", ROUTE + "/enable", json_data=ids)
+        body = await client.request_product_sync("POST", ROUTE + "/enable", json_data=ids)
     else:
-        body = await client._request("GET", ROUTE + "/readiness", params=ids)
+        body = await client.request_product_sync("GET", ROUTE + "/readiness", params=ids)
     _scope(body, dataset_id, device_id)
     return body.get("selected") is True
 
@@ -306,7 +306,7 @@ async def _send(client, db, scope, ids, row, check, chunk_size):
             )
     check()
     mutation = str(uuid5(UUID(uid), f"{scope}/{ids['device_id']}/{row['seq']}"))
-    answer = await client._request(
+    answer = await client.request_product_sync(
         "PUT",
         ROUTE + "/" + uid,
         json_data={
@@ -345,7 +345,7 @@ def _admission(db, scope, entry):
 
 async def _capture(client, ids, entry, check):
     record = entry["record"]
-    captured = await client._request(
+    captured = await client.request_product_sync(
         "POST",
         ROUTE + "/capture",
         json_data={**ids, "media_uuid": record["media_uuid"], "head": entry["head"]},
@@ -386,7 +386,7 @@ async def _receive(client, db, scope, ids, entry, check, chunk_size, decision=No
 
 async def _chunk_limit(client, ids, check):
     check()
-    readiness = await client._request("GET", ROUTE + "/readiness", params=ids)
+    readiness = await client.request_product_sync("GET", ROUTE + "/readiness", params=ids)
     _scope(readiness, ids["dataset_id"], ids["device_id"])
     chunk_size = readiness.get("max_chunk_bytes")
     if type(chunk_size) is not int or chunk_size < 1:
@@ -400,7 +400,7 @@ async def _chunk_limit(client, ids, check):
 
 async def _inventory_page(client, ids, cursor, check):
     check()
-    page = await client._request(
+    page = await client.request_product_sync(
         "GET", ROUTE, params={**ids, "after": cursor, "limit": 50}
     )
     check()

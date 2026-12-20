@@ -58,7 +58,7 @@ if TYPE_CHECKING:
         RuntimeObservation,
         ServingProperties,
     )
-    from tldw_chatbook.LLM_Management.llamacpp_runtime_qualification import (
+    from tldw_chatbook.Event_Handlers.LLM_Management_Events.llamacpp_runtime_qualification import (
         QualificationSubmission,
     )
     from tldw_chatbook.Event_Handlers.LLM_Management_Events.server_lifecycle import (
@@ -849,7 +849,7 @@ class LlamaCppSetupView(Vertical):
         revision = controls.available_revision
         if revision is None:
             return
-        from tldw_chatbook.LLM_Management.llamacpp_runtime_qualification import (
+        from tldw_chatbook.Event_Handlers.LLM_Management_Events.llamacpp_runtime_qualification import (
             QualificationSubmission,
         )
 
@@ -871,7 +871,7 @@ class LlamaCppSetupView(Vertical):
         revision: int,
         cancel: QualificationSubmission,
     ) -> None:
-        from tldw_chatbook.LLM_Management.llamacpp_runtime_qualification import (
+        from tldw_chatbook.Event_Handlers.LLM_Management_Events.llamacpp_runtime_qualification import (
             qualify_running_runtime,
         )
 

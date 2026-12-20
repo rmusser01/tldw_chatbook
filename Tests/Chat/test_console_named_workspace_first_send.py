@@ -78,22 +78,29 @@ _WORKSPACE_ID = "workspace-1"
 _BINDING_ID = "workspace-1-folder"
 
 
-def _new_named_workspace_console(
+@pytest.fixture
+def named_workspace_console(
     tmp_path: Path,
+    request: pytest.FixtureRequest,
 ) -> tuple[ConsoleChatStore, ConsoleChatController, LocalWorkspaceRegistryService]:
     """Create a named workspace the way the New Workspace dialog does."""
     folder = tmp_path / "project"
     folder.mkdir()
     (folder / "AGENTS.md").write_text("Always answer briefly.\n", encoding="utf-8")
     db = CharactersRAGDB(tmp_path / "chachanotes.sqlite", client_id="task-33621-23")
+    request.addfinalizer(db.close)
     personas = LocalCharacterPersonaService(
         db, persona_store_path=tmp_path / "personas.json"
     )
     provisioner = WorkspaceAgentProvisioner(
         personas, MCPPermissionStore(tmp_path / "mcp_permissions.json")
     )
+    workspace_db = WorkspaceDB(
+        tmp_path / "workspaces.sqlite", client_id="task-33621-23"
+    )
+    request.addfinalizer(workspace_db.close)
     registry = LocalWorkspaceRegistryService(
-        WorkspaceDB(tmp_path / "workspaces.sqlite", client_id="task-33621-23"),
+        workspace_db,
         agent_provisioner=provisioner.provision,
     )
     workspace = registry.create_workspace(
@@ -157,10 +164,12 @@ def _choose_project_folder(
 
 @pytest.mark.asyncio
 async def test_first_send_in_a_new_named_workspace_reaches_the_provider(
-    tmp_path: Path,
+    named_workspace_console: tuple[
+        ConsoleChatStore, ConsoleChatController, LocalWorkspaceRegistryService
+    ],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    store, controller, registry = _new_named_workspace_console(tmp_path)
+    store, controller, registry = named_workspace_console
     _force_capture_on(monkeypatch)
     entries = _record_provider_entries(controller, monkeypatch)
 

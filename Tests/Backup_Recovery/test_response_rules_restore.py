@@ -432,7 +432,9 @@ def test_every_accepted_v80_catalog_migrates_to_its_exact_current_variant(
         assert path.read_bytes() == before
         return
     assert issues == ()
-    assert migration_scopes == set(range(version, current_version))
+    # v91 joins the two installed histories in one restricted step to v100.
+    assert current_version == 100
+    assert migration_scopes == set(range(version, 91)) | {91}
     with closing(sqlite3.connect(path)) as connection:
         catalog = tuple(
             r[0]

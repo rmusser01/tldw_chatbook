@@ -24,9 +24,9 @@ that coordinator.
   generation provenance, legacy exchange capture, or trajectory diagnostics.
   These values do not change the provider-neutral message envelope.
 
-The structural test records 45 live SQL sink identities and 66 boundary call
-identities: 68 model-visible, 15 visibility/ownership-only, and 30
-presentation-only identities in total. These are route-layer identities, not 113
+The structural test records 45 live SQL sink identities and 69 boundary call
+identities: 69 model-visible, 15 visibility/ownership-only, and 30
+presentation-only identities in total. These are route-layer identities, not 114
 distinct user actions; a public action appears once at its boundary and again at
 the SQL sink it reaches.
 
@@ -292,6 +292,7 @@ FTS and Sync-log triggers are derived indexes/logs, not canonical semantic owner
 
 - `tldw_chatbook/Character_Chat/Character_Chat_Lib.py::add_message_to_conversation::call:db:add_message` — model-visible
 - `tldw_chatbook/Sync_Interop/chat_replica.py::ChatReplicaOwner._project::call:db:add_message` — model-visible
+- `tldw_chatbook/Sync_Interop/chat_replica.py::ChatReplicaOwner._project::call:db:add_message_with_semantic_sidecars` — model-visible
 - `tldw_chatbook/Sync_Interop/chat_replica.py::ChatReplicaOwner._project::call:db:soft_delete_message` — visibility/ownership-only
 - `tldw_chatbook/Character_Chat/Character_Chat_Lib.py::create_conversation::call:db:add_message` — model-visible
 - `tldw_chatbook/Character_Chat/Character_Chat_Lib.py::edit_message_content::call:db:update_message` — model-visible

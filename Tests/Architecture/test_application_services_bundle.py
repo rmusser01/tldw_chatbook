@@ -262,6 +262,8 @@ EXCLUDED: dict[str, str] = {
     ),
     **dict.fromkeys(
         (
+            "collections_capture_repository",
+            "collections_offline_store",
             "collections_capture_scope_service",
             "collections_legacy_recovery_service",
             "notes_organization_repository",
@@ -269,6 +271,7 @@ EXCLUDED: dict[str, str] = {
             "local_library_collections_db",
         ),
         "rule 5, replaced afterwards / reset and rebuilt: collections capture "
+        "resets the repository and offline store to None before rebuilding them and "
         "reassigns local_library_collections_db when it is not a LibraryCollectionsDB "
         "(app_collections_wiring.py, `self.local_library_collections_db = database` in "
         "_wire_collections_capture_services); Notes-sync wiring re-runs on a source switch",
