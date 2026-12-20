@@ -35,13 +35,12 @@ from tldw_chatbook.Calendar_Interop.errors import (
     CalendarRateLimitError,
     CalendarReadOnlyError,
     CalendarRouteDisabledError,
-    CalendarSyncError,
     CalendarValidationError,
 )
 from tldw_chatbook.runtime_policy.domain_edge_contracts import get_domain_edge_contract
 from tldw_chatbook.runtime_policy.enforcement import ServicePolicyEnforcer
 from tldw_chatbook.runtime_policy.registry import FULL_AUDITED_CAPABILITY_IDS
-from tldw_chatbook.runtime_policy.types import PolicyDeniedError, RuntimeSourceState
+from tldw_chatbook.runtime_policy.types import RuntimeSourceState
 from tldw_chatbook.runtime_policy.unsupported_capabilities import (
     validate_unsupported_capability_report,
 )
@@ -200,7 +199,7 @@ async def test_scope_service_resolves_active_source_and_advertises_local_capabil
         caps = scope.get_capabilities(mode=CalendarBackend.LOCAL)
         assert validate_unsupported_capability_report(caps) == caps
         by_id = {c["operation_id"]: c for c in caps}
-        assert by_id["calendar.external_sync.local"]["reason_code"] == "server_required"
+        assert "calendar.external_sync.local" not in by_id
         assert by_id["calendar.memberships.local"]["reason_code"] == "not_implemented_locally"
 
         default_scope = CalendarScopeService(local_service=local, server_service=None)
@@ -534,20 +533,18 @@ async def test_scope_service_server_routing_policy_and_health_probe_no_negative_
         assert (await scope.list_calendars()).total == 1
         assert (await scope.list_external_calendar_accounts()).total == 1
 
-        # Flip active source to local: remote-only external sync denied by policy
+        # Flip active source to local: external CalDAV sync is now supported locally (ADR-414)
         active = "local"
         assert (await scope.list_calendars()).total == 0
-        with pytest.raises(PolicyDeniedError):
-            await scope.list_external_calendar_accounts()
+        assert (await scope.list_external_calendar_accounts()).total == 0
 
-        # Without policy enforcer, external sync in local mode raises typed CalendarSyncError/CalendarError
+        # Without policy enforcer, external sync works locally while memberships stay server-only
         unpolicied_scope = CalendarScopeService(
             local_service=local,
             server_service=ServerCalendarService(client=client),
             active_source_provider=lambda: "local",
         )
-        with pytest.raises(CalendarSyncError):
-            await unpolicied_scope.list_external_calendar_accounts()
+        assert (await unpolicied_scope.list_external_calendar_accounts()).total == 0
         with pytest.raises(CalendarError):
             await unpolicied_scope.add_membership(
                 1, CalendarMembershipCreateRequest(principal_type="user", principal_id="1", role="viewer")

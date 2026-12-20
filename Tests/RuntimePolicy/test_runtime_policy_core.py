@@ -220,6 +220,9 @@ EXPECTED_AUDITED_CAPABILITIES = {
     "calendar_external_sync": {
         "expected_domain_ids": {"calendar"},
         "expected_action_kinds_by_source": {
+            "local": _action_kinds(
+                "browse", "detail", "create", "update", "delete", "launch", "observe"
+            ),
             "server": _action_kinds(
                 "browse", "detail", "create", "update", "delete", "launch", "observe"
             ),
@@ -897,16 +900,29 @@ EXPECTED_ACTION_IDS_BY_CAPABILITY = {
         calendar.views.list.server
     """),
     "calendar_external_sync": _action_ids("""
+        calendar.external_accounts.create.local
         calendar.external_accounts.create.server
+        calendar.external_accounts.delete.local
         calendar.external_accounts.delete.server
+        calendar.external_accounts.launch.local
         calendar.external_accounts.launch.server
+        calendar.external_accounts.list.local
         calendar.external_accounts.list.server
+        calendar.external_accounts.update.local
+        calendar.external_accounts.update.server
+        calendar.external_bindings.create.local
         calendar.external_bindings.create.server
+        calendar.external_bindings.delete.local
         calendar.external_bindings.delete.server
+        calendar.external_bindings.list.local
         calendar.external_bindings.list.server
+        calendar.external_bindings.update.local
         calendar.external_bindings.update.server
+        calendar.external_sync.detail.local
         calendar.external_sync.detail.server
+        calendar.external_sync.launch.local
         calendar.external_sync.launch.server
+        calendar.external_sync.list.local
         calendar.external_sync.list.server
     """),
     "translation_utility": _action_ids("""
