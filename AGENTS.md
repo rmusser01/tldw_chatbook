@@ -340,7 +340,7 @@ Hard rules:
 - Hard-won working knowledge starts at **`backlog/docs/lessons-index.md`** — the
   subsystem routing table for active `backlog/docs/lessons-*.md` rulebooks (≤ 250 lines
   each) and the table of traps already enforced mechanically (see
-  `backlog/decisions/386-harness-defaults-pit-of-success-and-lessons-archive.md`, ADR-386).
+  `backlog/decisions/415-harness-defaults-pit-of-success-and-lessons-archive.md`, ADR-415).
   **Start at `lessons-index.md` and read the active rulebook for your area before
   starting**; common active files include:
   - `lessons-testing-evidence.md` -- what actually counts as evidence a change works
@@ -537,7 +537,7 @@ A task is **Done** only when **ALL** of the following are complete:
 9. **Lessons learned**: if the task surfaced knowledge that generalises beyond it — a
    trap, a wrong assumption that cost time, a verification that only worked one way —
    follow the mechanical-first and active-vs-archive policy in
-   `backlog/docs/lessons-index.md` (ADR-386): prefer a harness default, pit-of-success
+   `backlog/docs/lessons-index.md` (ADR-415): prefer a harness default, pit-of-success
    API, or CI/AST guard first; otherwise add a concise, actionable rule citing the
    triggering incident/task to the matching active `backlog/docs/lessons-*.md` (must stay
    ≤ 250 lines) and put long chronological postmortems in `backlog/docs/lessons-archive/`.

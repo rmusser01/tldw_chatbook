@@ -1,6 +1,6 @@
 # Lessons Learned Index
 
-Governance: [ADR-386](../decisions/386-harness-defaults-pit-of-success-and-lessons-archive.md) (enforced by `Tests/Architecture/test_lessons_docs_hygiene.py`).
+Governance: [ADR-415](../decisions/415-harness-defaults-pit-of-success-and-lessons-archive.md) (enforced by `Tests/Architecture/test_lessons_docs_hygiene.py`).
 
 Active rulebooks under `backlog/docs/lessons-*.md` hold concise, high-signal traps that cannot yet be enforced mechanically (strictly **≤ 250 lines** each). Full chronological postmortems, commit hashes, and multi-round reproducers live verbatim in [lessons-archive/](lessons-archive/).
 

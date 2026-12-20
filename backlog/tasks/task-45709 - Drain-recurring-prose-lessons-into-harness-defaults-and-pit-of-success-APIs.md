@@ -13,7 +13,7 @@ labels:
 dependencies: []
 references:
   - AGENTS.md
-  - backlog/decisions/386-harness-defaults-pit-of-success-and-lessons-archive.md
+  - backlog/decisions/415-harness-defaults-pit-of-success-and-lessons-archive.md
   - Docs/superpowers/specs/2026-12-14-drain-prose-lessons-design.md
   - Docs/superpowers/plans/2026-12-14-drain-prose-lessons.md
   - backlog/docs/lessons-index.md
@@ -46,7 +46,7 @@ Audit the top recurring failure classes across the lessons docs and AST census g
 
 <!-- SECTION:NOTES:BEGIN -->
 - **ADR / Spec / Plan:**
-  - `backlog/decisions/386-harness-defaults-pit-of-success-and-lessons-archive.md`
+  - `backlog/decisions/415-harness-defaults-pit-of-success-and-lessons-archive.md`
   - `Docs/superpowers/specs/2026-12-14-drain-prose-lessons-design.md`
   - `Docs/superpowers/plans/2026-12-14-drain-prose-lessons.md`
 - **AC #1 (Harness defaults & loud stale config-source guards):**

@@ -1,4 +1,6 @@
-# ADR-386: Harness Defaults, Pit-of-Success Textual Primitives, and Active/Archive Lessons Split
+# ADR-415: Harness Defaults, Pit-of-Success Textual Primitives, and Active/Archive Lessons Split
+
+> Renumbered from ADR-386 on 2026-12-20 when unstacking PR #4220 onto `dev` (ADR-386 was taken by `386-calendar-local-server-interop-and-screen.md`).
 
 Status: Accepted 2026-12-14
 Date: 2026-12-14

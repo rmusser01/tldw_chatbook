@@ -2,7 +2,7 @@
 
 Date: 2026-12-14
 Task: [TASK-45709](../../../backlog/tasks/task-45709%20-%20Drain-recurring-prose-lessons-into-harness-defaults-and-pit-of-success-APIs.md)
-ADR: [ADR-386](../../../backlog/decisions/386-harness-defaults-pit-of-success-and-lessons-archive.md)
+ADR: [ADR-415](../../../backlog/decisions/415-harness-defaults-pit-of-success-and-lessons-archive.md)
 
 ## Problem Statement
 
