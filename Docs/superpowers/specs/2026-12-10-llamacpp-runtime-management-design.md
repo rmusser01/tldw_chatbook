@@ -1,6 +1,6 @@
 # How the Lab identifies, installs and rolls back llama.cpp
 
-2026-12-10 · [ADR-378](../../../backlog/decisions/378-llamacpp-runtime-ownership.md) · [Implementation plan](../plans/2026-12-10-llamacpp-runtime-management.md) · [Catapult comparison](../reviews/2026-09-17-catapult-llamacpp-management-review.md)
+2026-12-10 · [ADR-411](../../../backlog/decisions/411-llamacpp-runtime-ownership.md) · [Implementation plan](../plans/2026-12-10-llamacpp-runtime-management.md) · [Catapult comparison](../reviews/2026-09-17-catapult-llamacpp-management-review.md)
 
 ## The user's choices
 

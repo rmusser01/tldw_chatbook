@@ -1,6 +1,6 @@
 # Verified llama.cpp release installation — TASK-32730
 
-December 11, 2026 · [ADR-378](../../../backlog/decisions/378-llamacpp-runtime-ownership.md) · [Runtime plan](../plans/2026-12-10-llamacpp-runtime-management.md)
+December 11, 2026 · [ADR-411](../../../backlog/decisions/411-llamacpp-runtime-ownership.md) · [Runtime plan](../plans/2026-12-10-llamacpp-runtime-management.md)
 
 ## Official asset and native install
 

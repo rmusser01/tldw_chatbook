@@ -1,4 +1,4 @@
-# ADR-378 — Local llama.cpp runtime identity, installation and rollback
+# ADR-411 — Local llama.cpp runtime identity, installation and rollback
 
 **Status** Accepted 2026-12-10. The macOS 26.5.2 (25F84) arm64 CPU gate passed with b13144 and b13145 on 2026-12-11. Windows remains unqualified. [Native release gate](../../Docs/superpowers/reviews/2026-12-11-llamacpp-native-release-gate.md)
 
@@ -22,3 +22,5 @@
 | Fetch the newest matching filename or build from source | A reviewed asset pin and a native run provide an auditable release boundary. New pins ship with catalog updates. Custom registration covers externally maintained builds. |
 
 The Lab owns execution choice. Console owns the session handoff, Settings owns durable provider defaults, and tuning profiles contain tuning values. Runtime state is device-bound under the recovery policy. [Profiles and diagnostics](165-llamacpp-tuning-profiles-and-startup-diagnostics.md) · [Local recovery](126-complete-local-backup-and-recovery.md)
+
+Renumbering-Provenance: Renumbered from ADR-378 to ADR-411 in PR #4140. The older decision on native Chat attachments and managed Library Media originals retains ADR-378.

@@ -61,7 +61,7 @@ Tool history records completed calls, including failed results. Sync never invok
 
 The home must advertise `research_workspace_studio_v1`. The exchange checks workspace ownership, including workspaces the owner shares. It holds incomplete, redacted, unsupported or oversized snapshots and unresolved references. Verify source membership and Media sync before retrying. The 4 MiB limit applies to the complete encoded snapshot. Source text in saved outputs can be sensitive.
 
-[Studio decision](../../backlog/decisions/408-research-studio-snapshot-sync.md) · [Paired test](../../Tests/Sync_Interop/test_research_studio_live.py)
+[Studio decision](../../backlog/decisions/413-research-studio-snapshot-sync.md) · [Paired test](../../Tests/Sync_Interop/test_research_studio_live.py)
 
 ## Research Studio files
 
@@ -82,7 +82,7 @@ Each saved version can reference one original up to 128 MiB. Studio deck JSON al
 
 The current snapshot and up to 4,096 prior versions share the 4 MiB record limit. Distinct originals share a 256 MiB transfer budget per card. Identical bytes transfer once per exchange of that card. Save a separate output if the next version would exceed the limit. If a source, Media association or original is missing, recover that dependency before retrying sync. Removing a card sends a tombstone without prior content.
 
-[Decision](../../backlog/decisions/390-studio-artifact-history.md) · [Text and Study verification](../../Tests/Sync_Interop/test_research_studio_live.py) · [Original file verification](../../Tests/Sync_Interop/test_research_studio_files_live.py)
+[Decision](../../backlog/decisions/412-studio-artifact-history.md) · [Text and Study verification](../../Tests/Sync_Interop/test_research_studio_live.py) · [Original file verification](../../Tests/Sync_Interop/test_research_studio_files_live.py)
 
 ### Editable projects
 

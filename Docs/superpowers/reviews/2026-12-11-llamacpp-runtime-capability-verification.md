@@ -1,6 +1,6 @@
 # llama.cpp Lab runtime capability verification
 
-December 11, 2026. [TASK-32729](../../../backlog/tasks/task-32729%20-%20Add-runtime-aware-llama.cpp-device-controls-and-advanced-help.md) follows [ADR-378](../../../backlog/decisions/378-llamacpp-runtime-ownership.md) for runtime evidence and [ADR-165](../../../backlog/decisions/165-llamacpp-tuning-profiles-and-startup-diagnostics.md) for tuning.
+December 11, 2026. [TASK-32729](../../../backlog/tasks/task-32729%20-%20Add-runtime-aware-llama.cpp-device-controls-and-advanced-help.md) follows [ADR-411](../../../backlog/decisions/411-llamacpp-runtime-ownership.md) for runtime evidence and [ADR-165](../../../backlog/decisions/165-llamacpp-tuning-profiles-and-startup-diagnostics.md) for tuning.
 
 | Acceptance area | Evidence |
 | --- | --- |

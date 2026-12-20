@@ -17,7 +17,7 @@ dependencies:
 documentation:
   - Docs/superpowers/plans/2026-09-17-llamacpp-management-roadmap.md
   - Docs/superpowers/reviews/2026-09-17-catapult-llamacpp-management-review.md
-  - backlog/decisions/378-llamacpp-runtime-ownership.md
+  - backlog/decisions/411-llamacpp-runtime-ownership.md
   - Docs/superpowers/specs/2026-12-10-llamacpp-runtime-management-design.md
   - Docs/superpowers/plans/2026-12-10-llamacpp-runtime-management.md
   - backlog/decisions/390-llamacpp-launch-fit-and-profile-comparison.md

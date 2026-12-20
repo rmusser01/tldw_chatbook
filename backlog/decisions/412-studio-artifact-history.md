@@ -1,6 +1,6 @@
-# ADR-390 — History and restore for saved Research Studio outputs
+# ADR-412 — History and restore for saved Research Studio outputs
 
-Accepted December 11, 2026 for TASK-1602.16.10. Extends [ADR-408](408-research-studio-snapshot-sync.md) and [ADR-384](384-research-studio-files.md). [ADR-389](389-studio-presentation-history.md) continues to govern JSON decks. Server counterpart ADR-165.
+Accepted December 11, 2026 for TASK-1602.16.10. Extends [ADR-413](413-research-studio-snapshot-sync.md) and [ADR-384](384-research-studio-files.md). [ADR-389](389-studio-presentation-history.md) continues to govern JSON decks. Server counterpart ADR-165.
 
 ## Decision
 
@@ -25,3 +25,5 @@ Replaying native audit logs would expose local-only data and couple unrelated ve
 ## Consequences
 
 Studio sync includes prior content for enrolled owners, including their shared workspaces. Replacing a file retains its old bytes. Ordinary exports still contain the selected current output. Existing clients need the history contract before exchanging revised cards. Restore does not run a generator or publish to another library.
+
+Renumbering-Provenance: Renumbered from ADR-390 to ADR-412 in PR #4140. The older decision on llama.cpp launch fitting and local profile comparison retains ADR-390.

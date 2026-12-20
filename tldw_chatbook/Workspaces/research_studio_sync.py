@@ -1,4 +1,4 @@
-"""Exchange one saved Studio output per conditional history (ADR-408 and ADR-384)."""
+"""Exchange one saved Studio output per conditional history (ADR-413 and ADR-384)."""
 
 from __future__ import annotations
 

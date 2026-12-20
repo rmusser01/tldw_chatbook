@@ -16,7 +16,7 @@ dependencies:
 documentation:
   - Docs/superpowers/plans/2026-09-17-llamacpp-management-roadmap.md
   - Docs/superpowers/reviews/2026-09-17-catapult-llamacpp-management-review.md
-  - backlog/decisions/378-llamacpp-runtime-ownership.md
+  - backlog/decisions/411-llamacpp-runtime-ownership.md
   - Docs/superpowers/specs/2026-12-10-llamacpp-runtime-management-design.md
   - Docs/superpowers/plans/2026-12-10-llamacpp-runtime-management.md
   - Docs/superpowers/reviews/2026-12-11-llamacpp-native-release-gate.md
@@ -39,7 +39,7 @@ No benchmark ranking, automatic snapshot reuse, claims for unexecuted platforms 
 
 ### Architecture gate
 
-ADR required: no additional ADR. ADR path: backlog/decisions/378-llamacpp-runtime-ownership.md. Reason: qualify the required macOS arm64 CPU lane. Windows is unqualified in v1. ADR-114 governs readiness, ADR-025 model leases and ADR-165 diagnostics.
+ADR required: no additional ADR. ADR path: backlog/decisions/411-llamacpp-runtime-ownership.md. Reason: qualify the required macOS arm64 CPU lane. Windows is unqualified in v1. ADR-114 governs readiness, ADR-025 model leases and ADR-165 diagnostics.
 
 ### Affected areas
 
@@ -76,8 +76,8 @@ This is a scoped To Do ticket. Read its dependencies and the linked roadmap befo
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-ADR required: yes (existing ADR-378).
-ADR path: backlog/decisions/378-llamacpp-runtime-ownership.md
+ADR required: yes (existing ADR-411).
+ADR path: backlog/decisions/411-llamacpp-runtime-ownership.md
 Reason: the ADR defines the native managed lane and the evidence required to advertise it.
 
 1. Review the official b13144 Apple Silicon release, checking release/asset IDs, tag commit, archive digests, Mach-O platform/dependencies and license. Add its finite catalog pin beside b13145 without changing the existing bundle's identity.
@@ -93,5 +93,5 @@ Reason: the ADR defines the native managed lane and the evidence required to adv
 - Passed the mounted Lab gate on macOS 26.5.2 (25F84) arm64 with stories260K-f32.gguf. Both builds produced real CPU completions and were adopted in Console. A corrupt install and failed native start preserved the good b13144 receipt. After switching to b13145, rollback selected b13144 while b13145 served and a fresh b13144 process qualified again.
 - A monitor failure retained both claims until exact Stop. An independent server stayed healthy. The Lab removed the exact b13145 bundle after explicit history removal and preserved the external executable and source GGUF.
 - Tests/LLM_Management/test_llamacpp_runtime_live.py contains the opt-in harness. Tests/LLM_Management/test_llamacpp_runtime_bundle.py verifies the catalog provenance. The native gate passed with zero skips. Both official-network installs, the older native smoke, targeted backend and mounted regressions, and scoped Ruff and packaging checks passed.
-- Updated the Lab guide, spec and plan with the tested support boundary and reproduction steps. Windows, Linux, Metal and other macOS versions remain unqualified. [ADR-378](../decisions/378-llamacpp-runtime-ownership.md) · [Native release gate](../../Docs/superpowers/reviews/2026-12-11-llamacpp-native-release-gate.md)
+- Updated the Lab guide, spec and plan with the tested support boundary and reproduction steps. Windows, Linux, Metal and other macOS versions remain unqualified. [ADR-411](../decisions/411-llamacpp-runtime-ownership.md) · [Native release gate](../../Docs/superpowers/reviews/2026-12-11-llamacpp-native-release-gate.md)
 <!-- SECTION:NOTES:END -->

@@ -1,6 +1,6 @@
 # Custom llama.cpp runtime verification — TASK-32728
 
-2026-12-11 · [ADR-378](../../../backlog/decisions/378-llamacpp-runtime-ownership.md) · [Runtime plan](../plans/2026-12-10-llamacpp-runtime-management.md)
+2026-12-11 · [ADR-411](../../../backlog/decisions/411-llamacpp-runtime-ownership.md) · [Runtime plan](../plans/2026-12-10-llamacpp-runtime-management.md)
 
 | Acceptance area | Observed behavior |
 | --- | --- |

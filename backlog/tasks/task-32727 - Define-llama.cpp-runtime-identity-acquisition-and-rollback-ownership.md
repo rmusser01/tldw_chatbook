@@ -18,7 +18,7 @@ dependencies:
 documentation:
   - Docs/superpowers/plans/2026-09-17-llamacpp-management-roadmap.md
   - Docs/superpowers/reviews/2026-09-17-catapult-llamacpp-management-review.md
-  - backlog/decisions/378-llamacpp-runtime-ownership.md
+  - backlog/decisions/411-llamacpp-runtime-ownership.md
   - Docs/superpowers/specs/2026-12-10-llamacpp-runtime-management-design.md
   - Docs/superpowers/plans/2026-12-10-llamacpp-runtime-management.md
 priority: high
@@ -39,7 +39,7 @@ No runtime downloader implementation, auto-update service, source builds, broad 
 
 ### Architecture gate
 
-ADR required: yes. ADR path: backlog/decisions/378-llamacpp-runtime-ownership.md. Reason: this decision governs native executable trust, private storage and lifecycle authority.
+ADR required: yes. ADR path: backlog/decisions/411-llamacpp-runtime-ownership.md. Reason: this decision governs native executable trust, private storage and lifecycle authority.
 
 ### Affected areas
 
@@ -71,7 +71,7 @@ This ticket delivers the runtime decision, design and implementation plan. Each 
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: yes
-ADR path: backlog/decisions/378-llamacpp-runtime-ownership.md
+ADR path: backlog/decisions/411-llamacpp-runtime-ownership.md
 Reason: The Lab acquires executable bundles and owns private identity, process leases, qualification and rollback across launches.
 
 1. Compare the roadmap, review, existing launch, model, snapshot and transfer contracts.
@@ -83,7 +83,7 @@ Reason: The Lab acquires executable bundles and owns private identity, process l
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Published [ADR-378](../decisions/378-llamacpp-runtime-ownership.md), the [runtime design](../../Docs/superpowers/specs/2026-12-10-llamacpp-runtime-management-design.md) and the [implementation plan](../../Docs/superpowers/plans/2026-12-10-llamacpp-runtime-management.md). Runtime generations have private locators, immutable owned bundles, bounded evidence, exact process/model pins and two retained qualified builds per model and settings context. The first required native qualification lane is macOS arm64 CPU.
+Published [ADR-411](../decisions/411-llamacpp-runtime-ownership.md), the [runtime design](../../Docs/superpowers/specs/2026-12-10-llamacpp-runtime-management-design.md) and the [implementation plan](../../Docs/superpowers/plans/2026-12-10-llamacpp-runtime-management.md). Runtime generations have private locators, immutable owned bundles, bounded evidence, exact process/model pins and two retained qualified builds per model and settings context. The first required native qualification lane is macOS arm64 CPU.
 
 Mapped all five acceptance criteria to implementation and verification tickets. Restored the original roadmap, review and linked milestone evidence from the repository snapshot, and repaired renumbered references. Checked local Markdown targets, ticket documentation, dependencies, consumer statuses, changed-file whitespace and ADR number uniqueness across fetched refs and worktrees. Application and native runs belong to the implementation tickets. Native lifecycle qualification is pending.
 <!-- SECTION:NOTES:END -->

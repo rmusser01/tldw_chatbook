@@ -1,6 +1,6 @@
 # ADR-391 — Complete text history for Studio
 
-Accepted December 11, 2026 for TASK-1602.16.11. Extends [ADR-390](390-studio-artifact-history.md). Server counterpart ADR-166.
+Accepted December 11, 2026 for TASK-1602.16.11. Extends [ADR-412](412-studio-artifact-history.md). Server counterpart ADR-166.
 
 ## Decision
 

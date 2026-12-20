@@ -16,7 +16,7 @@ dependencies:
 documentation:
   - Docs/superpowers/plans/2026-09-17-llamacpp-management-roadmap.md
   - Docs/superpowers/reviews/2026-09-17-catapult-llamacpp-management-review.md
-  - backlog/decisions/378-llamacpp-runtime-ownership.md
+  - backlog/decisions/411-llamacpp-runtime-ownership.md
   - Docs/superpowers/specs/2026-12-10-llamacpp-runtime-management-design.md
   - Docs/superpowers/plans/2026-12-10-llamacpp-runtime-management.md
   - Docs/User_Guide/lab.md
@@ -39,7 +39,7 @@ No background updates, source compilation, arbitrary repository/package executio
 
 ### Architecture gate
 
-ADR required: no additional ADR. ADR path: backlog/decisions/378-llamacpp-runtime-ownership.md. Reason: implement its release trust, installation and recovery contract.
+ADR required: no additional ADR. ADR path: backlog/decisions/411-llamacpp-runtime-ownership.md. Reason: implement its release trust, installation and recovery contract.
 
 ### Affected areas
 
@@ -76,7 +76,7 @@ This is a scoped To Do ticket. Read its dependencies and the linked roadmap befo
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: yes (covered by existing ADR)
-ADR path: backlog/decisions/378-llamacpp-runtime-ownership.md
+ADR path: backlog/decisions/411-llamacpp-runtime-ownership.md
 Reason: the existing ADR defines executable trust, bounded acquisition, atomic publication and recovery.
 
 1. Inspect one official macOS arm64 release archive and record exact upstream identities, SHA-256, layout, licenses, minimum OS and backend evidence in the reviewed catalog. Keep qualification pending until the native lifecycle gate.
@@ -93,5 +93,5 @@ Reason: the existing ADR defines executable trust, bounded acquisition, atomic p
 - The installer pins the public GitHub route, verifies the archive and every reviewed file, preserves the upstream MIT license and publishes a sealed side-by-side generation before the registry commit. Recovery removes only identified staging or unreferenced bundles, including after an interrupted rename. Installation grants no selection or launch authority.
 - Managed Start uses the verified bundle directory and an admitted environment. Expert input files require absolute paths. Flags that invoke external runtimes require a manual or custom executable.
 - 430 targeted backend and 49 UI, preview and CSS cases passed across runs, including scoped loopback reruns. Ruff gates, formatting for new modules, the sdist and wheel validator, native download and executable probing passed. The [verification report](../../Docs/superpowers/reviews/2026-12-11-llamacpp-pinned-install-verification.md) records digests and rerun evidence. Publisher signature verification and model inference qualification remain pending.
-- Implemented the existing trust and recovery contract in [ADR-378](../decisions/378-llamacpp-runtime-ownership.md). Updated runtime acquisition, registry and launch paths, shared transfer, Lab controls, packaging, targeted tests and the user guide.
+- Implemented the existing trust and recovery contract in [ADR-411](../decisions/411-llamacpp-runtime-ownership.md). Updated runtime acquisition, registry and launch paths, shared transfer, Lab controls, packaging, targeted tests and the user guide.
 <!-- SECTION:NOTES:END -->

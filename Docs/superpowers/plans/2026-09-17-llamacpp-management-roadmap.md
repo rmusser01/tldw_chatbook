@@ -12,7 +12,7 @@
 
 Date: 2026-09-17. This is a scoped delivery roadmap, not a direction to execute all tickets now. Backlog status is authoritative. The 20 new tickets are **To Do**, unassigned, and have individually numbered acceptance criteria, exclusions, dependencies, affected areas and validation contracts. Detailed task Implementation Plans are added only after moving that task to In Progress, as required by AGENTS.md.
 
-The runtime design from TASK-32727 is recorded in the [runtime ownership decision](../../../backlog/decisions/378-llamacpp-runtime-ownership.md) and [runtime implementation plan](2026-12-10-llamacpp-runtime-management.md).
+The runtime design from TASK-32727 is recorded in the [runtime ownership decision](../../../backlog/decisions/411-llamacpp-runtime-ownership.md) and [runtime implementation plan](2026-12-10-llamacpp-runtime-management.md).
 
 ## Global Constraints
 

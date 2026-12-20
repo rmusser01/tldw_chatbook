@@ -1,6 +1,6 @@
 # llama.cpp native release gate — TASK-32732
 
-December 11, 2026 · [ADR-378](../../../backlog/decisions/378-llamacpp-runtime-ownership.md) · [Runtime plan](../plans/2026-12-10-llamacpp-runtime-management.md)
+December 11, 2026 · [ADR-411](../../../backlog/decisions/411-llamacpp-runtime-ownership.md) · [Runtime plan](../plans/2026-12-10-llamacpp-runtime-management.md)
 
 The Lab installed two official llama.cpp builds side by side on macOS 26.5.2
 (build 25F84), Apple Silicon arm64. Both served CPU inference for the same

@@ -28229,7 +28229,7 @@ and the final status text at their respective steps. Prove process reaping
 and claim settlement independently. Initialize an asynchronously populated
 picker as disabled and enable it when its options are ready. [Mounted comparison verification](../../Docs/superpowers/reviews/2026-12-11-llamacpp-profile-comparison-verification.md)
 
-### Check the visible content when a synced document uses a compatibility view
+## Check the visible content when a synced document uses a compatibility view
 
 During Prompt Library sync qualification, a fresh offline Chatbook had the exact server recipe in SQLite. Its mounted editor reported read-only text areas, yet both were hidden and empty. The paired test now opens the received artifact, verifies that each text area occupies space on screen, and compares its displayed text with the native server record. [Paired Prompt Library test](../../Tests/Sync_Interop/test_prompt_artifacts_live.py)
 

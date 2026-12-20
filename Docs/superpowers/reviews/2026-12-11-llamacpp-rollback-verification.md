@@ -1,6 +1,6 @@
 # llama.cpp qualification, rollback and safe removal — TASK-32731
 
-December 11, 2026 · [ADR-378](../../../backlog/decisions/378-llamacpp-runtime-ownership.md) · [Lab guide](../../User_Guide/lab.md#qualify-a-runtime-and-roll-back)
+December 11, 2026 · [ADR-411](../../../backlog/decisions/411-llamacpp-runtime-ownership.md) · [Lab guide](../../User_Guide/lab.md#qualify-a-runtime-and-roll-back)
 
 ## Native CPU check
 

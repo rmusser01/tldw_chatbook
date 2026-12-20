@@ -16,7 +16,7 @@ dependencies:
 documentation:
   - Docs/superpowers/plans/2026-09-17-llamacpp-management-roadmap.md
   - Docs/superpowers/reviews/2026-09-17-catapult-llamacpp-management-review.md
-  - backlog/decisions/378-llamacpp-runtime-ownership.md
+  - backlog/decisions/411-llamacpp-runtime-ownership.md
   - Docs/superpowers/specs/2026-12-10-llamacpp-runtime-management-design.md
   - Docs/superpowers/plans/2026-12-10-llamacpp-runtime-management.md
   - Docs/User_Guide/lab.md
@@ -39,7 +39,7 @@ No live binary replacement, automatic process restart, automatic rollback after 
 
 ### Architecture gate
 
-ADR required: no additional ADR. ADR path: backlog/decisions/378-llamacpp-runtime-ownership.md. Reason: implement its selection, qualification, rollback and removal contract.
+ADR required: no additional ADR. ADR path: backlog/decisions/411-llamacpp-runtime-ownership.md. Reason: implement its selection, qualification, rollback and removal contract.
 
 ### Affected areas
 
@@ -76,8 +76,8 @@ This is a scoped To Do ticket. Read its dependencies and the linked roadmap befo
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-ADR required: yes (already covered by ADR-378).
-ADR path: backlog/decisions/378-llamacpp-runtime-ownership.md
+ADR required: yes (already covered by ADR-411).
+ADR path: backlog/decisions/411-llamacpp-runtime-ownership.md
 Reason: the existing ADR defines the qualification, rollback and deletion authority.
 
 1. Add failing tests for the fixed, bounded request, stale inference evidence and rollback history rotation. Extend the registry to store two distinct receipts per model and effective configuration with revision fencing and readable pre-existing data.
@@ -94,5 +94,5 @@ Reason: the existing ADR defines the qualification, rollback and deletion author
 - The device-local registry reads older records and retains the two newest distinct qualified generations for each model and settings. Rollback changes the next Start. A running server continues serving through selection changes. A fresh launch requires its own readiness and explicit Console adoption.
 - Owned removal requires confirmation, a current revision, an unselected generation, no retained history and no outstanding process claim. Retirement is durable before bytes are touched and cleanup retries only exact stamped members. Custom unregister leaves the external file on disk.
 - Verified 346 targeted backend cases, 42 mounted and governance cases, and five scoped localhost cases. The four launcher scenarios also passed after the final error-reporting fix. Ruff gates and diff whitespace passed. A single isolated b13145 CPU qualification passed with the previously verified archive and exact Stop. The [verification report](../../Docs/superpowers/reviews/2026-12-11-llamacpp-rollback-verification.md) records provenance and the separate native release gate.
-- Implemented [ADR-378](../decisions/378-llamacpp-runtime-ownership.md) across the registry, qualification connection, server lifecycle, snapshot compatibility, installer recovery and Lab controls. Updated the Lab guide and tracked plan.
+- Implemented [ADR-411](../decisions/411-llamacpp-runtime-ownership.md) across the registry, qualification connection, server lifecycle, snapshot compatibility, installer recovery and Lab controls. Updated the Lab guide and tracked plan.
 <!-- SECTION:NOTES:END -->
