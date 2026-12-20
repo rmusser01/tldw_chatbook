@@ -190,8 +190,8 @@ def test_each_actual_dump_has_independent_full_tree_reservation(
     first, second = seen["event_dumps"]
     assert tuple(
         target["schema_version"] for target in first["evidence"]["targets"]
-    ) == (92, 11, 33)
-    for stale_version in (87, 88, 89, 90, 91):
+    ) == (93, 11, 33)
+    for stale_version in (87, 88, 89, 90, 91, 92):
         stale = {
             **first["evidence"],
             "targets": [

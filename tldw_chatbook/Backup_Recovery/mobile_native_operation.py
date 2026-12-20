@@ -918,6 +918,7 @@ def _consolidate(captured, *, password, cancel):
 
         from . import bootstrap
         from .journal import (
+            _MOBILE_TARGET_VERSIONS,
             _mobile_ref,
             _mobile_sidecar_state,
             _mobile_state,
@@ -974,7 +975,9 @@ def _consolidate(captured, *, password, cancel):
             terminal_budget.value(witnesses, text_copies=3)
             terminal_budget.container(3)
             targets = []
-            for target, version in zip(prepared.targets, (93, 11, 33), strict=True):
+            for target, version in zip(
+                prepared.targets, _MOBILE_TARGET_VERSIONS, strict=True
+            ):
                 terminal_budget.value(target.model_dump(), text_copies=2)
                 targets.append(
                     {
