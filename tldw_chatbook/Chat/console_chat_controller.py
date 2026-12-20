@@ -6433,7 +6433,10 @@ class ConsoleChatController:
                 one_shot_prefill, one_shot_prefill_revision = (
                     self.store.session_one_shot_prefill_snapshot(session_id)
                 )
-            entry_id = (self.prompt_queue_registry.allocate_entry_id() if _command_inputs is None else _command_inputs.command_id)
+            entry_id = (
+                self.prompt_queue_registry.allocate_entry_id()
+                if _command_inputs is None else _command_inputs.command_id
+            )
             if entry_id is None:
                 return self._invalid_queue_mutation(session_id, "Queue identity is unavailable.")
             request = ConsoleTurnCustodyRequest(
@@ -6448,12 +6451,15 @@ class ConsoleChatController:
                 command_inputs=_command_inputs,
             )
             try:
-                await self.prepare_reasoning_prefill_admission(session_id, configuration)
+                use_next = _command_inputs is None
+                await self.prepare_reasoning_prefill_admission(
+                    session_id, configuration, use_next=use_next
+                )
                 if _before_admission is not None:
                     _before_admission()
                 if mixin_current is not None:
                     mixin_current()
-                request = self.capture_reasoning_prefill_request(request)
+                request = self.capture_reasoning_prefill_request(request, use_next=use_next)
             except (PrefillUnsupportedError, PrefillValidationError) as exc:
                 return self._invalid_queue_mutation(session_id, str(exc))
             if mixin_current is not None:

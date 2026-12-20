@@ -662,6 +662,7 @@ def restore_persisted_session(
                 session._progress_owner_id = sibling._progress_owner_id
         session.generation_durable_snapshot = generation_durable_snapshot
         session.generation_metadata_status = generation_metadata_status
+        self.hydrate_reasoning_prefill_pin(session.id)
         self.hydrate_session_capture_policy(session.id)
         recovery = self._hydrate_dispatch_recovery(
             session.id,

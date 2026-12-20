@@ -595,12 +595,12 @@ def _assert_detached_normalization_source(source: str, module: str) -> None:
     expected = {
         "detached_layout": {
             "_normalize_sqlite": "eff395f259323b2638e538ee166142c727c6256368c53e8d9230fe99c0496d61",
-            "_owner_items": "47bfb9165f74f3cddc9408fa63b50a3b3ddf671f6ed5685c821985cb2c31f7d2",
+            "_owner_items": "28106b4b4152005d2b347872fee28a4d05a7bb2b038c63696b269439800d6a47",
             "produce_detached_archive": "13b2fa24977beb8ba1388b807d9ce7b576fa75c01523cd4b5fc1624edb3dd454",
         },
         "sqlite_validation": {
             "normalize_detached_candidate": "0958fde34420ac25689ef1b9162c3dc1e3e3401ad71b2b3a4de924c8a0d3093b",
-            "_validate_candidate": "b55b64b3ce31470dc630834c43ff56c6d34d14950b6a7b6d8c10160de1cc0f58",
+            "_validate_candidate": "e937c1c982bfb2a3b550ff41a3820da61da051e20b0447208109cdabe7ee6648",
             "_write_normalized_candidate": "29ee683bec2883fa9d4bb1b962819308b9630efb6c0c5b880373bda3a6bd3ed6",
         },
         "private_sqlite": {

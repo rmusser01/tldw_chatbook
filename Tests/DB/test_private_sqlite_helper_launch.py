@@ -418,7 +418,7 @@ def _close_reply(child: subprocess.Popen) -> dict[str, object] | None:
     codec = importlib.import_module("tldw_chatbook.DB.private_sqlite_protocol")
     try:
         try:
-            child.stdin.write(codec.encode_frame({"version": 1, "operation": "close"}))
+            child.stdin.write(codec.encode_frame({"version": 2, "operation": "close"}))
         except BrokenPipeError:
             return None
         return codec.read_frame(child.stdout)
@@ -440,7 +440,7 @@ def test_helper_answers_after_a_refused_listing_of_its_own_package():
     """A refused listing at startup is waited out, not fatal (fails on origin/dev)."""
     child = _entry_with_refused_listing(1)
     reply = _close_reply(child)
-    assert reply == {"version": 1, "operation": "close", "status": "ok"}
+    assert reply == {"version": 2, "operation": "close", "status": "ok"}
     assert child.returncode == 0
 
 

@@ -310,7 +310,7 @@ so a restored profile without it reports `recovery_required`.
 `Backup_Recovery/profile_paths.py::preflight_selected_console_stores` owns
 full-cohort selection and read-only compatibility checks from one atomic config
 snapshot (retaining explicit owner overrides and `:memory:`). Known colliding
-unmerged preview stamps (receipt-bearing Chat v86–v90 previews) refuse before
+unmerged preview stamps (receipt-bearing Chat v86–v92 previews) refuse before
 writer initialization via must-exist, nonimmutable read-only connections
 (`db.workspaces.preflight` plus existing Chat/Runs read roles). SQLite may
 coordinate SHM and allocate an empty WAL without altering main or pre-existing
@@ -319,12 +319,12 @@ compatibility exports.
 
 `Backup_Recovery/mobile_consolidation.py` observes the three legacy files under
 `<user_data_dir>/mobile` independently of canonical DB overrides. Read-only
-private SQLite inspection validates exact legacy catalogs (ChaChaNotes v81–v90,
+private SQLite inspection validates exact legacy catalogs (ChaChaNotes v81–v92,
 Workspaces v8–v10, AgentRuns v24–v25 including both ADR-147 and ADR-344 SQL
-variants) against the installed canonical heads (**ChaChaNotes v91, Workspaces
+variants) against the installed canonical heads (**ChaChaNotes v93, Workspaces
 v11, AgentRuns v33**). Unknown content, unsupported schemas, unresolved artifact
 or physical Git/worktree dependencies, unsafe aliases, and unsupported populated
-source portrait/review/prompt-mixin tables refuse before any write. Historical
+source portrait, review, prompt-mixin, or tool preference tables refuse before any write. Historical
 note file locators remain admitted DB metadata without capturing external files
 or activating Notes Sync.
 

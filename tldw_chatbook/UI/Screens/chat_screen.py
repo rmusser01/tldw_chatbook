@@ -10,7 +10,6 @@ import contextlib
 from functools import partial
 import inspect
 import json
-import os
 from pathlib import Path
 import re
 import threading

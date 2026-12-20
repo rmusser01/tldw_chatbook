@@ -898,6 +898,11 @@ async def test_command_queue_preserves_desktop_riders_through_native_drain(
     record = runtime._turn_custody[first]
     try:
         await _wait_for_seam(record, gateway.started[0])
+        from tldw_chatbook.Chat.reasoning_prefill import make_prefill_value
+
+        reasoning = store.reasoning_prefill_state(session.id)
+        desktop_next = make_prefill_value("Only the desktop may send this")
+        reasoning.set_next(desktop_next)
         second = await commands.send(
             target, "phone second", "phone-second", expected_revisions=revisions
         )
@@ -907,6 +912,7 @@ async def test_command_queue_preserves_desktop_riders_through_native_drain(
         prompt = case.controller.prompt_queue_registry._states[session.id].waiting[0]
         assert prompt.custody_request.input_origin == "command"
         assert prompt.custody_request.one_shot_prefill is None
+        assert prompt.custody_request.reasoning_prefill is None
         assert prompt.custody_request.command_id == "phone-second"
         assert prompt.custody_request.command_inputs is not None
         if change_settings:
@@ -927,6 +933,7 @@ async def test_command_queue_preserves_desktop_riders_through_native_drain(
     assert gateway.user_turns == (
         ["phone first"] if change_settings else ["phone first", "phone second"]
     )
+    assert reasoning.next_value == desktop_next
     assert store.session_draft(session.id) == "desktop draft"
     assert store.pending_attachments(session.id) == [attachment]
     assert session.one_shot_prefill == "desktop prefill"

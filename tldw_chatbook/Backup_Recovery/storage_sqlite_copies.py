@@ -214,7 +214,12 @@ def _capture_sqlite_state(self, source):
                 ):
                     raise ValueError("capture_sqlite_source_changed")
                 result.append(self._sqlite_identity(info))
-            if result[0] is None or (source, *result[0][:2]) not in self.sources:
+            # Capture records canonical paths, even for trusted /var and /tmp links.
+            try:
+                canonical = source.resolve(strict=True)
+            except (OSError, RuntimeError):
+                raise ValueError("capture_sqlite_source_changed") from None
+            if result[0] is None or (canonical, *result[0][:2]) not in self.sources:
                 raise ValueError("capture_sqlite_source_changed")
             if result[3] is not None and result[3][5]:
                 raise ValueError("capture_sqlite_hot_journal")
@@ -294,13 +299,7 @@ def _preview_sqlite_target(
                     self.custody.fds.append(descriptor)
                 try:
                     opened = host.os.fstat(descriptor)
-                    if (
-                        opened.st_dev,
-                        opened.st_ino,
-                        opened.st_size,
-                        opened.st_mtime_ns,
-                        opened.st_ctime_ns,
-                    ) != expected:
+                    if _member_state(suffix, opened) != expected:
                         raise ValueError("preview_sqlite_changed")
                     with create_private_file(
                         target.with_name(target.name + suffix),
@@ -332,13 +331,7 @@ def _preview_sqlite_target(
                                     raise OSError("preview_sqlite_write_failed")
                                 view = view[written:]
                         info = host.os.fstat(descriptor)
-                        observed = (
-                            info.st_dev,
-                            info.st_ino,
-                            info.st_size,
-                            info.st_mtime_ns,
-                            info.st_ctime_ns,
-                        )
+                        observed = _member_state(suffix, info)
                         if count != expected[2] or observed != expected:
                             raise ValueError("preview_sqlite_changed")
                 finally:
@@ -356,6 +349,20 @@ def _preview_sqlite_target(
     self.copied_bytes += required
     self.snapshots[source] = before, target
     return target
+
+
+def _member_state(suffix, info):
+    """One member's identity; an empty WAL's times are not its content.
+
+    Closing any connection runs ``PRAGMA wal_checkpoint(TRUNCATE)``, which
+    truncates an already empty WAL again and moves only its times. Read as
+    a change, every idle close during a live preview marked the database
+    unavailable. A WAL that gains a frame changes size, and a checkpoint
+    that moves frames changes the main file, so both are still refused.
+    """
+    if suffix == "-wal" and info.st_size == 0:
+        return (info.st_dev, info.st_ino, 0, 0, 0)
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
 def _preview_source_state(self, source):
@@ -377,15 +384,7 @@ def _preview_source_state(self, source):
             or info.st_uid != host.os.geteuid()
         ):
             raise ValueError("preview_sqlite_unavailable")
-        result.append(
-            (
-                info.st_dev,
-                info.st_ino,
-                info.st_size,
-                info.st_mtime_ns,
-                info.st_ctime_ns,
-            )
-        )
+        result.append(_member_state(suffix, info))
     if result[0] is None or result[2] is not None and result[2][2]:
         # A hot rollback journal needs recovery; preview never runs that on
         # the source or guesses a committed image from an incomplete copy.

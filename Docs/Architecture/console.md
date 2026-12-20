@@ -900,8 +900,8 @@ full literal body, rather than embedding bodies in fingerprint diagnostics.
 The unreleased v86 marker-preservation trigger permits only the exact recorded
 same-owner predecessor/successor transition. It continues to preserve valid markers
 against arbitrary metadata writes. The exact recovery schema catalog changes with
-that trigger; the native mix-in step remains 86, followed by native v87–v90
-and shared Console consolidation at 91 (ADR-244).
+that trigger; the native mix-in step remains 86, followed by native v87–v92
+and shared Console consolidation at 93 (ADR-244).
 
 Context Next Send uses the same literal composition and source fences with
 `capture(publish_facts=False)`: it does not publish last-used/reconciliation facts,

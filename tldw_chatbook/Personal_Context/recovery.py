@@ -42,10 +42,7 @@ if TYPE_CHECKING:
 from tldw_chatbook.Backup_Recovery.models import (
     OwnerAdapter,
     StorageItem,
-    discovery_context,
-    storage_logical_id,
 )
-from tldw_chatbook.DB.recovery_sqlite import _SQLiteDeclaration
 from tldw_chatbook.Personal_Context.repository_keys import (
     stored_restore_marker as stored_restore_marker,
 )

@@ -396,6 +396,7 @@ def resolve_pending_approval(
         if (
             round_state is None
             or round_state.get("settled")
+            or round_state.get("folder_review") is not None
             or round_state["event"].is_set()
         ):
             return

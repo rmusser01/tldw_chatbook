@@ -97,7 +97,8 @@ PINS = {
     "ag_code": 0,
     "ag_frame": 0,
     # function, code, default and closure identity
-    "__func__": 130,
+    # PR #3345 retains both method-part checks in same_bound_callable (ADR-097).
+    "__func__": 132,
     "__code__": 360,
     "__defaults__": 190,
     "__kwdefaults__": 283,
