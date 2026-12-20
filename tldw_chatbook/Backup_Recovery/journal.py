@@ -494,7 +494,7 @@ class _RollbackCredentialReference(_Evidence):
     logical_id: str
     target: str
     artifact_id: str
-    owner: Literal["mcp.targets"]
+    owner: Literal["mcp.targets", "calendar.local"]
 
 
 class _RollbackCredentialArtifact(_Evidence):
@@ -580,7 +580,7 @@ class _CredentialIntent(_Evidence):
 
 class _CredentialApplied(_Evidence):
     record_id: str = Field(pattern=r"^[0-9a-f]{64}$")
-    action: Literal["create", "retain"]
+    action: Literal["create", "retain", "reuse"]
     purpose: str
     value_digest: str
 
@@ -932,7 +932,8 @@ def _validate(
             planned = json.loads(intent["scopes"].get(validated.record_id, "{}"))
             if (
                 validated.action != planned.get("action")
-                or validated.purpose != planned.get("purpose", "")
+                or validated.purpose
+                != planned.get("purpose", planned.get("target_ref", ""))
                 or any(
                     row.event == "credential_applied"
                     and row.evidence["record_id"] == validated.record_id
@@ -940,7 +941,7 @@ def _validate(
                 )
                 or (validated.action == "retain" and validated.value_digest != "")
                 or (
-                    validated.action == "create"
+                    validated.action in {"create", "reuse"}
                     and (
                         len(validated.value_digest) != 64
                         or any(
@@ -1321,7 +1322,10 @@ def _validate_reverse_evidence(
             import re
 
             if (
-                re.fullmatch(r"recovery_[0-9a-f]{32}_[A-Za-z0-9_.-]+", scope.purpose)
+                re.fullmatch(
+                    r"(?:recovery_[0-9a-f]{32}_[A-Za-z0-9_.-]+|caldav:recovery_[0-9a-f]{32})",
+                    scope.purpose,
+                )
                 is None
             ):
                 raise ValueError("rollback_credential_plan_invalid")
