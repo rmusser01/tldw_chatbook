@@ -389,6 +389,8 @@ class _FakeWorkflowService:
 
 
 class _FakeCoordinator:
+    reads_unproven: bool = False
+
     def __init__(self, service: _FakeWorkflowService) -> None:
         self.service = service
         self._subscribers: list = []
@@ -409,6 +411,9 @@ class _FakeCoordinator:
     async def get(self, workflow_id: str) -> WorkflowSnapshot:
         assert workflow_id == self.service.snapshot.id
         return self.service.snapshot
+
+    async def view(self, workflow_id: str) -> WorkflowSnapshot:
+        return await self.get(workflow_id)
 
 
 async def _wait_until(pilot, predicate) -> None:
