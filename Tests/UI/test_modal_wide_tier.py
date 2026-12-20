@@ -44,6 +44,7 @@ from tldw_chatbook.Agents.goal_models import (
     GoalRequest,
     GoalToolScope,
 )
+from tldw_chatbook.Chat.console_effective_access import AccessView
 from tldw_chatbook.Chat.console_side_chat import ConsoleSideChatService
 from tldw_chatbook.Library.library_prompts_state import (
     begin_prompt_collection_catalog,
@@ -68,6 +69,7 @@ from tldw_chatbook.UI.Workflows_Modules.run_controls import (
     WorkflowRunConfirmation,
     WorkflowRunSetup,
 )
+from tldw_chatbook.Widgets.Console.console_access import ConsoleAccessModal
 from tldw_chatbook.Widgets.Console.console_goal_setup_modal import (
     ConsoleGoalSetupModal,
 )
@@ -115,7 +117,7 @@ WIDE_TIER_BUNDLE = CSS_ROOT / "tldw_cli_modular.tcss"
 
 #: Tier rules that left the boot bundle with the rest of their modal's CSS,
 #: as ``(source module, built split sheet, anchor)``. Each split claims the
-#: ``-wide-viewport`` token in ``build_css.py``. Side Chat, the hook review
+#: ``-wide-viewport`` token in ``build_css.py``. Access, Side Chat, the hook review
 #: and File Notes history use their modal's ``CSS_PATH``. The workflow run
 #: dialogs use the sheet loaded on entry to the Workflows route.
 WIDE_TIER_SPLITS = (
@@ -128,6 +130,11 @@ WIDE_TIER_SPLITS = (
         "features/_watchlists.tcss",
         "screen_feature_watchlists.tcss",
         "#watchlists-schedule-dialog",
+    ),
+    (
+        "features/_console_panels.tcss",
+        "screen_modal_console_access.tcss",
+        "#console-access-dialog",
     ),
     (
         "features/_console_side_chat.tcss",
@@ -679,6 +686,10 @@ _WORKFLOW_REVISION = Revision(
 _WORKFLOW_MODEL = ModelSelection("llama_cpp", "http://127.0.0.1:9", "fixture")
 
 
+def _build_access_modal(_app: object) -> ConsoleAccessModal:
+    return ConsoleAccessModal(AccessView())
+
+
 def _build_side_chat_modal(_app: object) -> ConsoleSideChatModal:
     return ConsoleSideChatModal(
         service=ConsoleSideChatService(gateway=None),
@@ -744,6 +755,7 @@ SPOT_REPRESENTATIVES: dict[str, tuple[int, tuple[int, int | None]]] = {
     "#grm-dialog": (120, (76, 96)),
     "MCPRecoveryReviewDialog #confirmation-dialog": (120, (80, 96)),
     "#file-notes-history-dialog": (150, (90, 95)),
+    "#console-access-dialog": (150, (84, 95)),
     "#console-side-chat-modal": (170, (92, 100)),
     ".workflow-run-dialog": (170, (100, 90)),
     "WorkflowRunSetup .workflow-run-dialog": (170, (100, 90)),
@@ -772,6 +784,7 @@ SPOT_BUILDERS = {
     "#grm-dialog": _build_guardian_rule_modal,
     "MCPRecoveryReviewDialog #confirmation-dialog": _build_mcp_recovery_modal,
     "#file-notes-history-dialog": _build_file_notes_history_modal,
+    "#console-access-dialog": _build_access_modal,
     "#console-side-chat-modal": _build_side_chat_modal,
     ".workflow-run-dialog": _build_workflow_run_confirmation_modal,
     "WorkflowRunSetup .workflow-run-dialog": _build_workflow_run_setup_modal,

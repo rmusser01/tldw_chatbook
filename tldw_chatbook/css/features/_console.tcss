@@ -111,9 +111,20 @@
 
 #console-auto-speak {margin-right:$ds-space-1;}
 
+#console-access,
 #console-auto-speak-retry,
 #console-auto-speak-resume {
     width:auto;height:$ds-size-1;min-height:$ds-size-1;max-height:$ds-size-1;margin:$ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+}
+
+/* The Access button stays pinned while the status segments scroll. */
+#console-access {
+    min-width: $ds-size-7;
+    max-width: $ds-percent-90;
+    border: none;
+    padding: $ds-space-0;
+    background: $ds-surface-raised;
+    color: $ds-text-primary;
 }
 
 /* TASK-35160 follow-up: the Status collapsible is gone -- the expanded/
@@ -197,6 +208,7 @@
 
 /* Keyboard reachability: the strip's segment cursor (reverse video) is the
    in-line position cue; focusing the line itself gets a non-obscuring cue. */
+#console-access:focus, #console-access:hover,
 .console-status-text:focus {
     background: $background;
     color: $ds-focus-fg;

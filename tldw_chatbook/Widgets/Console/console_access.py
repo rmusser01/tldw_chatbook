@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, ClassVar
 
 from rich.cells import cell_len
@@ -23,11 +24,14 @@ from ..modal_dismissal import SafeModalDismissMixin
 class ConsoleAccessModal(SafeModalDismissMixin, ModalScreen[str | None]):
     """Inspect the same live projection as the pinned button."""
 
+    CSS_PATH = str(
+        Path(__file__).resolve().parents[2] / "css" / "screen_modal_console_access.tcss"
+    )
     BINDINGS: ClassVar = [("escape", "request_safe_cancel", "Close")]
     SAFE_MODAL_CONTENT = "#console-access-dialog"
 
     def __init__(self, view: AccessView) -> None:
-        super().__init__()
+        super().__init__(classes="console-access-screen")
         self.view = view
         self.expanded = False
 
