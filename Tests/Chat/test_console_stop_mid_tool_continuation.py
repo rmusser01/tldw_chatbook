@@ -21,7 +21,7 @@ import httpx
 import pytest
 import urllib3
 
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+from Tests.agent_runs_owner import owned_agent_runs_db
 
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.owned_http_client]
 
@@ -70,7 +70,7 @@ async def test_stop_racing_a_tool_result_ends_cancelled_not_persistence_error(
     chat = CharactersRAGDB(str(tmp_path / "chat.db"), client_id="stopmid")
     gateway = ConsoleProviderGateway(config_provider=lambda: profile, environ={})
     store = ConsoleChatStore(persistence=ChatPersistenceService(chat))
-    runs = AgentRunsDB(tmp_path / "runs.db", client_id="stopmid")
+    runs = owned_agent_runs_db(tmp_path / "runs.db", client_id="stopmid")
     controller = ConsoleChatController(
         store=store,
         provider_gateway=gateway,

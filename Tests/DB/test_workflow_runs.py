@@ -6,15 +6,16 @@ from contextlib import closing
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
+
 pytestmark = pytest.mark.bootstrap_profile
 
 
 def test_duplicate_start_preserves_identity_and_no_dispatch(tmp_path):
     from Tests.Agents.workflow_support import make_workflow_request
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.DB.workflow_runs import WorkflowRunsStore
 
-    with closing(AgentRunsDB(tmp_path / "runs.db")) as db:
+    with closing(owned_agent_runs_db(tmp_path / "runs.db")) as db:
         store = WorkflowRunsStore(db)
         first = store.create(make_workflow_request(tmp_path), launch_id="start-1")
         again = store.create(make_workflow_request(tmp_path), launch_id="start-1")
@@ -38,9 +39,8 @@ def test_duplicate_start_preserves_identity_and_no_dispatch(tmp_path):
 
 @pytest.mark.parametrize("status", ["completed", "stopped", "closed"])
 def test_terminal_history_cannot_reopen_after_another_workflow_starts(tmp_path, status):
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
-    with closing(AgentRunsDB(tmp_path / "runs.db")) as db:
+    with closing(owned_agent_runs_db(tmp_path / "runs.db")) as db:
         original = planned(db, tmp_path)
         terminal = db.workflow_runs.set_status(
             original.id,
@@ -70,9 +70,8 @@ def test_terminal_history_cannot_reopen_after_another_workflow_starts(tmp_path, 
 
 def test_create_rolls_back_chain_on_sql_failure(tmp_path):
     from Tests.Agents.workflow_support import make_workflow_request
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
-    with closing(AgentRunsDB(tmp_path / "runs.db")) as db:
+    with closing(owned_agent_runs_db(tmp_path / "runs.db")) as db:
         with db.connection() as conn:
             conn.execute(
                 "CREATE TRIGGER refuse_workflow BEFORE INSERT ON workflow_runs BEGIN SELECT RAISE(ABORT, 'test refusal'); END"
@@ -123,10 +122,9 @@ def attempt(db, snapshot, run_id=None):
 def test_plan_cas_separate_progress_and_reopen(tmp_path):
     from Tests.Agents.workflow_support import plan_data
     from tldw_chatbook.Agents.workflow_models import WorkflowPlan
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
     path = tmp_path / "runs.db"
-    with closing(AgentRunsDB(path)) as db:
+    with closing(owned_agent_runs_db(path)) as db:
         snap = planned(db, tmp_path)
         assert (snap.control_revision, snap.progress_cursor, len(snap.plans)) == (
             2,
@@ -145,7 +143,7 @@ def test_plan_cas_separate_progress_and_reopen(tmp_path):
         db.workflow_runs.set_status(
             snap.id, status="paused", expected_control_revision=2
         )
-    with closing(AgentRunsDB(path)) as db:
+    with closing(owned_agent_runs_db(path)) as db:
         saved = db.workflow_runs.get(snap.id)
         assert saved.status == "paused" and saved.control_revision == 3
         assert len(saved.plans) == 1 and saved.progress_cursor == 1
@@ -165,9 +163,8 @@ def test_plan_cas_separate_progress_and_reopen(tmp_path):
 
 def test_private_results_require_reservation_and_exact_owner(tmp_path):
     from tldw_chatbook.Agents.workflow_models import WorkflowTaskResult
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
-    with closing(AgentRunsDB(tmp_path / "runs.db")) as db:
+    with closing(owned_agent_runs_db(tmp_path / "runs.db")) as db:
         snap = planned(db, tmp_path)
         run = db.create_run(
             conversation_id=snap.request.conversation_id,
@@ -223,9 +220,8 @@ def test_private_results_require_reservation_and_exact_owner(tmp_path):
 
 
 def test_capacity_and_active_evidence_retention(tmp_path):
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
-    with closing(AgentRunsDB(tmp_path / "runs.db")) as db:
+    with closing(owned_agent_runs_db(tmp_path / "runs.db")) as db:
         snap = planned(db, tmp_path)
         a = attempt(db, snap)
         with pytest.raises(ValueError, match="record"):
@@ -247,9 +243,8 @@ def test_capacity_and_active_evidence_retention(tmp_path):
 
 def test_required_results_refuse_undersized_and_multibyte_without_success(tmp_path):
     from tldw_chatbook.Agents.workflow_models import WorkflowTaskResult
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
-    with closing(AgentRunsDB(tmp_path / "runs.db")) as db:
+    with closing(owned_agent_runs_db(tmp_path / "runs.db")) as db:
         snap = planned(db, tmp_path)
         run = db.create_run(
             conversation_id=snap.request.conversation_id,
@@ -283,9 +278,8 @@ def test_required_results_refuse_undersized_and_multibyte_without_success(tmp_pa
 
 def test_workflow_and_aggregate_capacity_refuse_without_partial_reservations(tmp_path):
     from tldw_chatbook.Agents.workflow_models import WorkflowTaskAttempt
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
-    with closing(AgentRunsDB(tmp_path / "runs.db")) as db:
+    with closing(owned_agent_runs_db(tmp_path / "runs.db")) as db:
         snapshots = [
             planned(db, tmp_path, launch=f"start-{i}", conversation_id=f"chat-{i}")
             for i in range(34)
@@ -330,9 +324,8 @@ def test_workflow_and_aggregate_capacity_refuse_without_partial_reservations(tmp
 
 def test_decision_cas_duplicate_identity_and_no_budget_refill(tmp_path):
     from tldw_chatbook.Agents.workflow_models import WorkflowDecision
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
-    with closing(AgentRunsDB(tmp_path / "runs.db")) as db:
+    with closing(owned_agent_runs_db(tmp_path / "runs.db")) as db:
         snap = planned(db, tmp_path)
         decision = WorkflowDecision(
             id="decision",
@@ -355,9 +348,8 @@ def test_decision_cas_duplicate_identity_and_no_budget_refill(tmp_path):
 
 def test_missing_published_payload_fails_snapshot_instead_of_empty_success(tmp_path):
     from Tests.Backup_Recovery.test_workflow_recovery_schema import saved_result
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
-    with closing(AgentRunsDB(tmp_path / "runs.db")) as db:
+    with closing(owned_agent_runs_db(tmp_path / "runs.db")) as db:
         snap, a, _ = saved_result(db, tmp_path)
         with db.connection() as conn:
             conn.execute("DELETE FROM workflow_results WHERE attempt_id=?", (a.id,))
@@ -367,9 +359,8 @@ def test_missing_published_payload_fails_snapshot_instead_of_empty_success(tmp_p
 
 def test_terminal_result_alone_does_not_retire_physical_owner(tmp_path):
     from Tests.Backup_Recovery.test_workflow_recovery_schema import saved_result
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
-    with closing(AgentRunsDB(tmp_path / "runs.db")) as db:
+    with closing(owned_agent_runs_db(tmp_path / "runs.db")) as db:
         snap, a, result = saved_result(db, tmp_path)
         db.set_status(result.run_id, "done", "logical completion only")
         with pytest.raises(ValueError, match="active"):
@@ -395,9 +386,8 @@ def test_terminal_result_alone_does_not_retire_physical_owner(tmp_path):
 
 
 def test_snapshot_refuses_tampered_structural_plan_rows(tmp_path):
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
-    with closing(AgentRunsDB(tmp_path / "runs.db")) as db:
+    with closing(owned_agent_runs_db(tmp_path / "runs.db")) as db:
         snap = planned(db, tmp_path)
         with db.connection() as conn:
             conn.execute("UPDATE workflow_tasks SET task_id='foreign'")
@@ -420,9 +410,8 @@ def test_snapshot_refuses_tampered_structural_plan_rows(tmp_path):
 )
 def test_snapshot_rejects_missing_required_history_from_attempts(tmp_path, damage):
     from Tests.Backup_Recovery.test_workflow_recovery_schema import saved_result
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
-    with closing(AgentRunsDB(tmp_path / "runs.db")) as db:
+    with closing(owned_agent_runs_db(tmp_path / "runs.db")) as db:
         snap, a, _ = saved_result(db, tmp_path)
         with db.connection() as conn:
             conn.execute("DELETE FROM workflow_results WHERE attempt_id=?", (a.id,))
@@ -462,9 +451,8 @@ def test_snapshot_rejects_missing_required_history_from_attempts(tmp_path, damag
 
 @pytest.mark.parametrize("reserved", [False, True])
 def test_prepared_attempt_without_result_remains_readable(tmp_path, reserved):
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
-    with closing(AgentRunsDB(tmp_path / "runs.db")) as db:
+    with closing(owned_agent_runs_db(tmp_path / "runs.db")) as db:
         snap = planned(db, tmp_path)
         a = attempt(db, snap)
         if reserved:
@@ -475,9 +463,8 @@ def test_prepared_attempt_without_result_remains_readable(tmp_path, reserved):
 
 def test_snapshot_refuses_disagreeing_attempt_and_result_outcomes(tmp_path):
     from Tests.Backup_Recovery.test_workflow_recovery_schema import saved_result
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
-    with closing(AgentRunsDB(tmp_path / "runs.db")) as db:
+    with closing(owned_agent_runs_db(tmp_path / "runs.db")) as db:
         snap, a, _ = saved_result(db, tmp_path)
         with db.connection() as conn:
             conn.execute(

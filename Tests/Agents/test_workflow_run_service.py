@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Agents.test_workflow_child_launch import (
     workflow_host as workflow_host,  # noqa: PLC0414
 )
@@ -14,7 +15,6 @@ from Tests.Agents.test_workflow_task_scope import (
 )
 from Tests.DB.test_workflow_runs import attempt, planned
 from tldw_chatbook.Agents.workflow_models import WorkflowCheck, WorkflowTaskResult
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from Tests.Chat.console_controller_factory import update_app
 
 pytestmark = pytest.mark.bootstrap_profile
@@ -23,7 +23,7 @@ pytestmark = pytest.mark.bootstrap_profile
 def test_model_done_and_passed_label_require_original_native_custody(tmp_path):
     from tldw_chatbook.Agents.workflow_run_service import WorkflowRunService
 
-    with closing(AgentRunsDB(tmp_path / "runs.db")) as db:
+    with closing(owned_agent_runs_db(tmp_path / "runs.db")) as db:
         snapshot = planned(db, tmp_path)
         run = db.create_run(
             conversation_id=snapshot.request.conversation_id,
@@ -442,7 +442,7 @@ def test_native_verifier_checkpoint_reopens_with_complete_private_output(
             assert evidence.cleanup_proven and evidence.fresh
             return
         assert saved.results[0].checks[0].status == "passed"
-        reopened = AgentRunsDB(host.db.db_path_str)
+        reopened = owned_agent_runs_db(host.db.db_path_str)
         try:
             history = WorkflowRunService(reopened, _history_persistence(host.root))
             checkpoint = history._checkpoint(saved.id, result.attempt_id)
@@ -705,7 +705,7 @@ def test_required_checkpoint_archives_and_protects_change_windows_until_private_
     with closing(sqlite3.connect(archive)) as copy, host.db.connection() as source:
         source.backup(copy)
     assert validate_candidate(owner(), archive, Event(), migrate=False) == ()
-    with closing(AgentRunsDB(archive)) as reopened:
+    with closing(owned_agent_runs_db(archive)) as reopened:
         assert (
             reopened.workflow_runs.read_result(saved.id, result.attempt_id).handoff
             == result.handoff

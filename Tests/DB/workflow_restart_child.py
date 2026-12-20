@@ -9,12 +9,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests import real_profile_guard
 
 real_profile_guard.install()
 
 from tldw_chatbook.Agents.workflow_run_service import WorkflowRunService
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
 root, mode, boundary = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 
@@ -56,7 +56,7 @@ if mode == "produce":
         # transaction. This fresh producer has no app to perform that startup.
         load_settings()
         path = root / "runs.db"
-        db = AgentRunsDB(path)
+        db = owned_agent_runs_db(path)
         db.automatic_work.recover(current_owner_id="old")
         snapshot = planned(db, root)
         db.automatic_work.prepare_workflow_phase(
@@ -173,7 +173,7 @@ if mode == "produce":
         stamp(service.get(workflow_id), path)
 else:
     saved = json.loads((root / "boundary.json").read_text())
-    db = AgentRunsDB(saved["path"])
+    db = owned_agent_runs_db(saved["path"])
     service = WorkflowRunService(db, SimpleNamespace(workspace_registry=None))
     assert service.get(saved["id"]).results == tuple(
         __import__(

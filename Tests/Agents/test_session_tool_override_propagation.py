@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Agents.conftest import join_fleet_children
 
 pytestmark = pytest.mark.bootstrap_profile
@@ -78,7 +79,6 @@ from tldw_chatbook.Chat.console_workflow_runs import (
     native_workflow_qualified,
 )
 from tldw_chatbook.config import get_cli_setting
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
 from tldw_chatbook.MCP.permission_store import EffectiveToolState
@@ -285,7 +285,7 @@ def test_preview_re_enabling_disabled_tool_restores_schema_immediately():
 
 def test_tool_surface_memory_retains_pre_override_catalog_across_off_on_toggles(tmp_path):
     store = persisted_console_store(db_path=tmp_path / "chat.db")
-    runs_db = AgentRunsDB(tmp_path / "runs.db")
+    runs_db = owned_agent_runs_db(tmp_path / "runs.db")
     try:
         session = store.create_session(session_id="s-preview", workspace_id="w1")
         initial_disabled = frozenset(
@@ -618,7 +618,7 @@ def test_shared_registry_mcp_filtered_and_remembered_when_mcp_provider_is_none(t
     from tldw_chatbook.Chat.console_tool_surface_preview import capture_tool_surface_inputs
 
     store = persisted_console_store(db_path=tmp_path / "chat.db")
-    runs_db = AgentRunsDB(tmp_path / "runs.db")
+    runs_db = owned_agent_runs_db(tmp_path / "runs.db")
     try:
         session = store.create_session(session_id="s-shared-mcp", workspace_id="w1")
         shared_reg = ToolCatalogRegistry()
@@ -883,7 +883,7 @@ def test_fresh_skill_subagent_intersects_explicit_allowed_tools_and_inherits_dis
         {"choices": [{"message": {"content": "skill child finished"}}]},
         {"choices": [{"message": {"content": "parent finished"}}]},
     ]
-    db = AgentRunsDB(tmp_path / "runs.db", client_id="fresh-skill-subagent")
+    db = owned_agent_runs_db(tmp_path / "runs.db", client_id="fresh-skill-subagent")
     try:
         parent_cfg = AgentConfig(
             model="test-model",
@@ -934,7 +934,7 @@ def test_fresh_fleet_subagent_inherits_disabled_runtime_and_refuses_calls(
 
     monkeypatch.setattr(agent_service_module, "AgentConfig", spy_agent_config)
 
-    db = AgentRunsDB(tmp_path / "runs.db", client_id="fresh-subagent")
+    db = owned_agent_runs_db(tmp_path / "runs.db", client_id="fresh-subagent")
     try:
         parent_cfg = AgentConfig(
             model="test-model",
@@ -1009,7 +1009,7 @@ def test_resumed_fleet_child_via_send_to_agent_inherits_disabled_runtime_and_all
 
     monkeypatch.setattr(agent_service_module, "AgentConfig", spy_agent_config)
 
-    db = AgentRunsDB(tmp_path / "runs.db", client_id="resume-subagent")
+    db = owned_agent_runs_db(tmp_path / "runs.db", client_id="resume-subagent")
     try:
         holder: dict[str, str] = {}
 
@@ -1235,7 +1235,7 @@ async def test_console_agent_reply_forwards_session_disabled_tools_to_bridge(
     from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
     from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 
-    runs = AgentRunsDB(tmp_path / "runs.db")
+    runs = owned_agent_runs_db(tmp_path / "runs.db")
     chat = CharactersRAGDB(tmp_path / "chat.db", "reply-t5")
     workspace_db = WorkspaceDB(tmp_path / "workspaces.db")
     registry = LocalWorkspaceRegistryService(workspace_db)
@@ -1339,7 +1339,7 @@ def _build_lightweight_workflow_host(tmp_path, monkeypatch):
     monkeypatch.setenv("TLDW_AGENTS_AUTOWAKE_ENABLED", "false")
     prev_local_tools = get_cli_setting("console", "local_tools_enabled", False)
 
-    db = AgentRunsDB(tmp_path / "runs.db")
+    db = owned_agent_runs_db(tmp_path / "runs.db")
     chat = CharactersRAGDB(tmp_path / "chat.db", "workflow-t5")
     workspace_db = WorkspaceDB(tmp_path / "workspaces.db")
     registry = LocalWorkspaceRegistryService(workspace_db)

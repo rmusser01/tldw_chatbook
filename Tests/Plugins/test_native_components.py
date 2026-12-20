@@ -1403,7 +1403,6 @@ async def test_native_agent_empty_tools_survives_real_spawn_and_resume(
         WAIT_AGENTS_TOOL_NAME,
     )
     from tldw_chatbook.Agents.agent_service import build_first_request_schema_plan
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.Plugins.agent_presets import agent_definition
 
     pin_agent_settings(monkeypatch, max_live_subagents=3)
@@ -1416,7 +1415,7 @@ async def test_native_agent_empty_tools_survives_real_spawn_and_resume(
     snapshot = await rig.service.capture_mcp_snapshot(
         install.installation_id, "workspace-a", "native-agent-test"
     )
-    db = AgentRunsDB(tmp_path / "native-runs.sqlite", client_id="native-agent")
+    db = owned_agent_runs_db(tmp_path / "native-runs.sqlite", client_id="native-agent")
     holder = {}
     service, chat, fleet = make_fleet_service(db, [], {})
     definition = agent_definition(

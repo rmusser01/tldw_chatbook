@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.private_profile import private_profile_test
 from tldw_chatbook.Agents.local_tool_provider import LocalToolProvider
 from tldw_chatbook.Agents.tool_catalog import ToolCatalogRegistry
@@ -315,7 +316,6 @@ def test_custom_operating_prompt_keeps_workspace_guidance(
     request, tmp_path, monkeypatch
 ) -> None:
     from tldw_chatbook.Agents.agent_service import AgentService
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.Internal_Prompts import resolver
 
     run = _workspace_run(tmp_path, monkeypatch)
@@ -328,7 +328,7 @@ def test_custom_operating_prompt_keeps_workspace_guidance(
 
     monkeypatch.setattr(resolver, "_config_value", custom_config_value)
     plan = _plan(run, _local_provider(run))
-    service = AgentService(AgentRunsDB(tmp_path / "runs.db"), plan.registry)
+    service = AgentService(owned_agent_runs_db(tmp_path / "runs.db"), plan.registry)
     model_request = service._build_model_request(
         plan.config,
         plan.api_endpoint,

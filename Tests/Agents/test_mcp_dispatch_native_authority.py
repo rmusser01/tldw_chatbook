@@ -9,6 +9,7 @@ import time
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Agents.test_mcp_tool_provider import (
     FakeMCPService,
     _catalog_record,
@@ -18,7 +19,6 @@ from Tests.DB.test_automatic_wake_attempts import chain, claim, survivor
 from tldw_chatbook.Agents.automatic_work_runtime import AutomaticWorkContext
 from tldw_chatbook.Agents.mcp_tool_provider import MCPToolProvider
 from tldw_chatbook.Agents.tool_catalog import ToolCatalogRegistry
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.DB.base_db import operation_owned_connection
 from tldw_chatbook.MCP.permission_store import EffectiveToolState
 
@@ -34,7 +34,7 @@ async def test_accepted_mcp_bridge_keeps_real_ledger_reads_off_client_loop(tmp_p
             transports.append(threading.get_ident())
             return await super().execute_hub_tool(*args, **kwargs)
 
-    db = AgentRunsDB(tmp_path / "runs.sqlite", client_id="mcp-automatic-work")
+    db = owned_agent_runs_db(tmp_path / "runs.sqlite", client_id="mcp-automatic-work")
     try:
         chain_id = chain(db)
         claim(db, chain_id, [survivor(db, chain_id)])
@@ -194,7 +194,7 @@ async def test_last_native_review_cannot_send_after_revocation(
             return await service.execute_hub_tool_result("local:fixture", "fixture", {})
 
         if change == "automatic":
-            db = AgentRunsDB(tmp_path / "wake.sqlite", client_id="mcp-wire-test")
+            db = owned_agent_runs_db(tmp_path / "wake.sqlite", client_id="mcp-wire-test")
             cleanup.callback(db.close)
             chain_id = chain(db)
             claim(db, chain_id, [survivor(db, chain_id)])

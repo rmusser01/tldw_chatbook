@@ -5,6 +5,7 @@ import threading
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Chat.test_console_reference_custody import (
     reference_host as reference_host,  # noqa: PLC0414 - expose pytest fixture
 )
@@ -14,7 +15,6 @@ from Tests.Chat.test_console_reference_custody import (
 from tldw_chatbook.Agents.execution_capacity import current_execution_owner
 from tldw_chatbook.Chat import console_references
 from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from Tests.Chat.console_controller_factory import bind_app, bind_runtime_app, bound_app
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
@@ -23,7 +23,7 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 @pytest.fixture
 async def ordinary_host(reference_host):
     h = reference_host
-    database = AgentRunsDB(h.tmp_path / "agent-runs.sqlite", client_id="ordinary-tree")
+    database = owned_agent_runs_db(h.tmp_path / "agent-runs.sqlite", client_id="ordinary-tree")
     bridge = ConsoleAgentBridge(
         agent_runs_db=database,
         store=h.store,
@@ -1372,7 +1372,7 @@ async def native_ordinary_host(snapshot_case, tmp_path_factory, monkeypatch):
     runtime.set_chat_store(store)
     bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
-    database = AgentRunsDB(root / "runs.db", client_id="received-native")
+    database = owned_agent_runs_db(root / "runs.db", client_id="received-native")
     bridge = ConsoleAgentBridge(
         agent_runs_db=database,
         store=store,

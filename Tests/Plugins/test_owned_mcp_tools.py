@@ -2215,7 +2215,6 @@ async def test_console_agent_send_admits_the_plugins_own_mcp_tools(
     )
     from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
     from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.Plugins.host_references import owned_mcp_tool_name
     from tldw_chatbook.Plugins.mcp_provider import MCPProviderGroup
     from tldw_chatbook.Skills_Interop.local_skills_service import LocalSkillsService
@@ -2279,7 +2278,7 @@ async def test_console_agent_send_admits_the_plugins_own_mcp_tools(
         return provider
 
     monkeypatch.setattr(rig.controller, "_compose_mcp_provider", connected)
-    db = AgentRunsDB(tmp_path / "agent-runs.sqlite", client_id="plugin-mcp")
+    db = owned_agent_runs_db(tmp_path / "agent-runs.sqlite", client_id="plugin-mcp")
     runtime = ConsoleRuntime(app=bound_app(rig.controller))
     runtime.set_chat_store(rig.store)
     bind_runtime_app(rig.controller, runtime)

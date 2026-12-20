@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from tldw_chatbook.Chat.console_agent_bridge import inject_resume_agent_markers
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleChatMessage,
@@ -535,10 +536,9 @@ def test_resume_passes_local_commands_apart_from_primary_runs(tmp_path) -> None:
 
     from Tests.UI.test_console_resume_active_path import _append_local_command_run
     from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.UI.Console_Modules.agent import ConsoleAgentController
 
-    db = AgentRunsDB(tmp_path / "agent-runs.db")
+    db = owned_agent_runs_db(tmp_path / "agent-runs.db")
     conversation = "local-and-blocked"
     for anchor in ("a1", "a2"):
         run_id = db.create_run(
@@ -620,7 +620,6 @@ def test_resume_reads_the_branch_point_from_the_restored_tree(
     from tldw_chatbook.Chat.console_conversation_hydration import (
         console_messages_from_conversation_tree,
     )
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
     from tldw_chatbook.UI.Console_Modules.agent import ConsoleAgentController
 
@@ -658,7 +657,7 @@ def test_resume_reads_the_branch_point_from_the_restored_tree(
             active_leaf_persisted_id=leaf_id,
             active_leaf_before_persisted_id=before_id,
         )
-        agent_runs = AgentRunsDB(tmp_path / "agent-runs.db")
+        agent_runs = owned_agent_runs_db(tmp_path / "agent-runs.db")
         for anchor in runs:
             run_id = agent_runs.create_run(
                 conversation_id=conversation_id,
@@ -804,10 +803,9 @@ def test_the_bridge_marks_a_finished_null_run_as_answering(tmp_path) -> None:
 
     from tldw_chatbook.Agents.agent_models import STEP_TOOL_RESULT
     from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.UI.Console_Modules.agent import ConsoleAgentController
 
-    db = AgentRunsDB(tmp_path / "agent-runs.db")
+    db = owned_agent_runs_db(tmp_path / "agent-runs.db")
     conversation = "answering-null"
     for anchor in ("a1", "a2"):
         run_id = db.create_run(
@@ -1050,10 +1048,9 @@ def test_the_bridge_pairs_an_unanchored_answer_on_a_chats_first_turn(tmp_path) -
 
     from tldw_chatbook.Agents.agent_models import STEP_TOOL_RESULT
     from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.UI.Console_Modules.agent import ConsoleAgentController
 
-    db = AgentRunsDB(tmp_path / "agent-runs.db")
+    db = owned_agent_runs_db(tmp_path / "agent-runs.db")
     conversation = "first-turn-answering-null"
     blocked = db.create_run(conversation_id=conversation, agent_kind="primary")
     db.append_steps(

@@ -6,19 +6,19 @@ from dataclasses import replace
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Agents.conftest import join_fleet_children, pin_turn_scoped_children
 from Tests.Agents.test_agent_service import fence
 from Tests.Agents.test_fleet_runtime import FLEET_CFG, make_fleet_service
 from tldw_chatbook.Agents import agent_service
 from tldw_chatbook.Agents.agent_models import RUN_DONE, RUN_ERROR, SPAWN_TOOL_NAME
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
 pytestmark = pytest.mark.bootstrap_profile
 
 
 @pytest.fixture
 def db(tmp_path):
-    database = AgentRunsDB(tmp_path / "runs.db")
+    database = owned_agent_runs_db(tmp_path / "runs.db")
     yield database
     database.close()
 

@@ -7,6 +7,7 @@ bookkeeping must leave it unbuilt when no review ever started.
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Chat.test_console_close_fence_composition import rig
 from Tests.Chat.console_controller_factory import bound_app
 
@@ -66,7 +67,6 @@ async def test_unexpected_review_composition_failure_keeps_agent_turn(
     from tldw_chatbook.Chat.console_turn_context import (
         ConsoleTurnConfigurationSnapshot,
     )
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
     class Gateway(ConsoleProviderGateway):
         def __init__(self):
@@ -92,7 +92,7 @@ async def test_unexpected_review_composition_failure_keeps_agent_turn(
         store=store,
         provider_gateway=gateway,
         agent_bridge=ConsoleAgentBridge(
-            agent_runs_db=AgentRunsDB(tmp_path / "runs.db", client_id="t"),
+            agent_runs_db=owned_agent_runs_db(tmp_path / "runs.db", client_id="t"),
             store=store,
             provider_gateway=gateway,
         ),

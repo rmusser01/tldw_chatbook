@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Chat.test_console_agent_bridge import _run
 from Tests.Chat.test_local_reasoning_prefill import SEED, supported
 from tldw_chatbook.Agents.agent_models import RUN_DONE
@@ -20,7 +21,6 @@ from tldw_chatbook.Chat.console_provider_gateway import (
     ConsoleProviderResolution,
 )
 from tldw_chatbook.Chat.local_reasoning import ReasoningReplayPolicy
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Utils.token_counter import estimate_tokens
 
@@ -88,7 +88,7 @@ def native_harness(tmp_path, streaming, reply, ordinary_call=None):
         reasoning_replay=ReasoningReplayPolicy("all", "fixture", native_tools=True),
     )
     chat_db = CharactersRAGDB(tmp_path / "chat.sqlite", "native-bridge")
-    db = AgentRunsDB(tmp_path / "runs.sqlite", client_id="native-bridge")
+    db = owned_agent_runs_db(tmp_path / "runs.sqlite", client_id="native-bridge")
     store = ConsoleChatStore(persistence=ChatPersistenceService(chat_db))
     session = store.create_session(title="Native bridge")
     store.append_message(

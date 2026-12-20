@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from tldw_chatbook.Widgets.settings_agents_panel import AgentsSettingsPanel
 
 pytestmark = pytest.mark.bootstrap_profile
@@ -76,7 +77,6 @@ async def test_review_team_config_load_and_atomic_save_run_offloop(
     from Tests.UI.consolidated_css import APP_STYLESHEETS
     from tldw_chatbook.Agents.code_review_models import ReviewTeam
     from tldw_chatbook.config import save_settings_to_cli_config
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.Widgets import settings_agents_panel as module
 
     threads = []
@@ -93,7 +93,7 @@ async def test_review_team_config_load_and_atomic_save_run_offloop(
     monkeypatch.setattr(module, "save_settings_to_cli_config", save)
     path = Path(os.environ["TLDW_CONFIG_PATH"])
     original = path.read_bytes()
-    db = AgentRunsDB(tmp_path / "agents.db", client_id="test")
+    db = owned_agent_runs_db(tmp_path / "agents.db", client_id="test")
     panel = module.AgentsSettingsPanel(
         SimpleNamespace(app_config={"agents": {"code_review": {}}}), runs_db=db
     )

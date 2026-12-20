@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.hooks_v2_process_support import child_argv
 from Tests.MCP.test_credential_bindings import MemoryCredentialBackend
 from Tests.Plugins.test_native_components import install_components
@@ -873,7 +874,6 @@ async def test_bridge_validates_captured_requirements_without_availability_rows(
 ):
     from Tests.Plugins.test_owned_hook_acceptance import _runtime
     from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
     rig = native_console
     await install_components(
@@ -896,7 +896,7 @@ async def test_bridge_validates_captured_requirements_without_availability_rows(
 
     monkeypatch.setattr(rig.service, "capture_maximum", narrowed)
     monkeypatch.setattr(rig.service, "admit", admitting)
-    db = AgentRunsDB(tmp_path / "refusal-bridge.sqlite", client_id="refusal-bridge")
+    db = owned_agent_runs_db(tmp_path / "refusal-bridge.sqlite", client_id="refusal-bridge")
     try:
         async with _runtime(rig) as runtime:
             bridge = ConsoleAgentBridge(

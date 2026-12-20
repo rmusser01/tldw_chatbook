@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Backup_Recovery.test_home_citation_retirement import _run, _run_child
 from Tests.Chat.workflow_rig import WorkflowProvider, build_workflow_rig
 
@@ -1078,11 +1079,10 @@ def _read_accounting_after_restart(root):
     from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
     from tldw_chatbook.Agents.automatic_work_runtime import current_automatic_work
     from tldw_chatbook.Backup_Recovery import participants, storage_admission
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
     receipt = json.loads((root / "accounting-boundary.json").read_text())
     assert current_automatic_work() is None
-    database = AgentRunsDB(receipt["db"])
+    database = owned_agent_runs_db(receipt["db"])
     participant = participants._repository_participant(database)
     with storage_admission._lock:
         original_connections = tuple(participant.connections.items())
