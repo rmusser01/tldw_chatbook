@@ -91,6 +91,7 @@ class ConsoleAccessButton(Button):
         super().__init__("Access · unavailable", id="console-access", compact=True)
         self.owner_screen = owner
         self._view = AccessView()
+        self._stop_width = 0
         self._modal: ConsoleAccessModal | None = None
         self._request: AccessRequest | None = None
         self._reading = False
@@ -204,12 +205,16 @@ class ConsoleAccessButton(Button):
         if self._modal is not None:
             self._modal.update_view(view)
 
-    def fit_label(self) -> None:
-        """Reserve space for paging and keep warnings visible on narrow terminals."""
+    def fit_label(self, *, stop_width: int | None = None) -> None:
+        """Leave the hold and Clear visible, including after an async access update."""
+        if stop_width is not None:
+            self._stop_width = stop_width
         label = self._view.summary
         if not self.parent:
             return
-        limit = self.parent.content_region.width - 12
+        # Two 2-cell paging arrows, button line padding and trailing margin.
+        reserved = max(12, self._stop_width + 4 + 2 + 1)
+        limit = max(1, self.parent.content_region.width - reserved)
         if cell_len(label) > limit and self._view.compact:
             access, profile, *facts = self._view.compact
             suffix = " ".join(facts)
@@ -217,6 +222,10 @@ class ConsoleAccessButton(Button):
             name = Text(profile)
             name.truncate(room, overflow="ellipsis")
             label = f"{access} {name.plain} {suffix}"
+        if self._stop_width and cell_len(label) > limit:
+            compact = Text(label)
+            compact.truncate(limit, overflow="ellipsis")
+            label = compact.plain
         if str(self.label) != label:
             self.label = Text(label)
             self.refresh(layout=True)
