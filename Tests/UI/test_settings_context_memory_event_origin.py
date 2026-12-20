@@ -1,5 +1,6 @@
 """Mounted context-memory refresh and queued-edit contracts (TASK-40969)."""
 
+import asyncio
 import tomllib
 
 from textual.widgets import Input, Select
@@ -70,6 +71,30 @@ def _controls(screen):
     }
 
 
+async def _drain_mount_changes(screen) -> None:
+    """Wait until every message queued in the pane so far has reached the screen.
+
+    A Console behavior control posts ``Changed`` for its initial value when it
+    mounts, and the screen stages it into any draft that exists by then. Under
+    load those messages were still queued when a test staged its draft, which
+    then held clean keys (19 of the 26 in one light run). Each pump handles its
+    queue in order and bubbles a message up before it takes the next, so a
+    callback queued on every node, deepest level first, runs only after
+    everything posted below it has moved up.
+    """
+    loop = asyncio.get_running_loop()
+    levels: dict[int, list] = {}
+    for node in (screen, *screen.walk_children(with_self=False)):
+        levels.setdefault(len(node.ancestors), []).append(node)
+    for depth in sorted(levels, reverse=True):
+        reached = []
+        for node in levels[depth]:
+            future = loop.create_future()
+            if node.call_later(future.set_result, None):
+                reached.append(future)
+        await asyncio.gather(*reached)
+
+
 @private_profile_test
 async def test_context_refresh_keeps_nine_clean_fields_out_of_unrelated_draft(request):
     app = _build_test_app()
@@ -78,6 +103,7 @@ async def test_context_refresh_keeps_nine_clean_fields_out_of_unrelated_draft(re
     async with host.run_test(size=(180, 50)) as pilot:
         await _open_settings_category(pilot, "#settings-category-console-behavior")
         screen = _active_destination_screen(host)
+        await _drain_mount_changes(screen)
         assert not screen._category_has_unsaved_changes(CATEGORY)
         draft = screen._settings_drafts.setdefault(CATEGORY, SettingsDraft(CATEGORY))
         draft.set_value("paste_collapse_threshold", 50, 120)
@@ -107,6 +133,7 @@ async def test_context_validation_save_and_confirmed_revert_use_real_writer(requ
     async with host.run_test(size=(180, 50)) as pilot:
         await _open_settings_category(pilot, "#settings-category-console-behavior")
         screen = _active_destination_screen(host)
+        await _drain_mount_changes(screen)
         controls = _controls(screen)
         before = adapter.read_serialized()
         trigger = controls["compaction_trigger_ratio"]
@@ -154,6 +181,7 @@ async def test_context_queued_real_edits_survive_refresh_for_all_nine_controls(r
     async with host.run_test(size=(180, 50)) as pilot:
         await _open_settings_category(pilot, "#settings-category-console-behavior")
         screen = _active_destination_screen(host)
+        await _drain_mount_changes(screen)
         controls = _controls(screen)
         for key, control in controls.items():
             message = Input.Changed if key in INPUTS else Select.Changed
@@ -181,6 +209,7 @@ async def test_context_refresh_preserves_raw_percent_and_editing_context(request
     async with host.run_test(size=(90, 30)) as pilot:
         await _open_settings_category(pilot, "#settings-category-console-behavior")
         screen = _active_destination_screen(host)
+        await _drain_mount_changes(screen)
         control = _controls(screen)["compaction_trigger_ratio"]
         for raw, expected in (("80.", 0.80), ("85.", 0.85), (".", "."), ("", ""), ("100", "100"), ("10000", "10000")):
             if raw:
@@ -221,6 +250,7 @@ async def test_context_prevented_programmatic_write_does_not_wedge_pending_queue
     async with host.run_test(size=(180, 50)) as pilot:
         await _open_settings_category(pilot, "#settings-category-console-behavior")
         screen = _active_destination_screen(host)
+        await _drain_mount_changes(screen)
         control = _controls(screen)["compaction_trigger_ratio"]
         # Simulate a direct prevented write that bypassed _sync_console_input.
         with control.prevent(Input.Changed):
