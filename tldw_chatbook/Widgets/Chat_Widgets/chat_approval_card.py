@@ -35,10 +35,11 @@ from typing import TYPE_CHECKING, Any, Iterable, Mapping, Sequence
 
 from rich.cells import cell_len
 from rich.text import Text
+from loguru import logger
 from textual import events, on
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal, Vertical
-from textual.css.query import NoMatches
+from textual.css.query import NoMatches, QueryError
 from textual.events import Resize, Key
 from textual.message import Message
 from textual.timer import Timer
@@ -1232,12 +1233,18 @@ class ChatApprovalCard(Container):
         TASK-47887 review: ``_render_batch`` records the round id before it
         builds rows. If a row fails, forget it, or every later sync for the
         round returns early and the card stays empty until it auto-denies.
+        A ``QueryError`` (an unmounted card) still goes to the caller, which
+        swallows it and reports the sync undone. Any other error stops here,
+        so it never reaches the timer or ``call_from_thread``; only its type
+        is logged, because rows hold user content.
         """
         try:
             self._render_batch(calls, **options)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - the next sync rebuilds
             self._batch_round_id = None
-            raise
+            if isinstance(exc, QueryError):
+                raise
+            logger.warning(f"Approval card could not render a round ({type(exc).__name__})")
 
     def _render_batch(
         self,

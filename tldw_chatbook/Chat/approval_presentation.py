@@ -13,7 +13,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
 from unicodedata import category
 
-from tldw_chatbook.MCP.redaction import redact_args, redact_mapping
+from tldw_chatbook.MCP.redaction import redact_args, redact_mapping, redact_text_spans
 
 if TYPE_CHECKING:
     from tldw_chatbook.Agents.mcp_tool_provider import MCPPendingCall
@@ -86,19 +86,17 @@ _ACTIONS = {
 }
 
 
-def display_literal(value: str, keep: str = "") -> str:
-    """Expose line, terminal and Unicode formatting controls in display facts.
+def _literal(char: str, keep: str = "") -> str:
+    """One character as shown: controls, bidi, zero-width and surrogate
+    characters become visible escapes unless ``keep`` names them."""
+    if char not in keep and category(char) in {"Cc", "Cf", "Cs", "Zl", "Zp"}:
+        return char.encode("unicode_escape").decode("ascii")
+    return char
 
-    ``keep`` names controls to leave as they are (a file preview keeps its
-    newlines and tabs); every other control, bidi, zero-width and surrogate
-    character becomes a visible escape.
-    """
-    return "".join(
-        char.encode("unicode_escape").decode("ascii")
-        if char not in keep and category(char) in {"Cc", "Cf", "Cs", "Zl", "Zp"}
-        else char
-        for char in value
-    )
+
+def display_literal(value: str) -> str:
+    """Expose line, terminal and Unicode formatting controls in display facts."""
+    return "".join(_literal(char) for char in value)
 
 
 #: TASK-47887: how much of a file write the card shows; Details has it all.
@@ -109,31 +107,42 @@ _WRITE_ACTIONS = {
     "dry_run": "Dry run: nothing is written",
     "refused": "Will be refused: the file already exists",
     "repeat": "Creates the file, or overwrites it if an earlier call here writes it first",
+    "guarded_repeat": "Creates the file; refused if an earlier call here creates it first",
 }
 
 
 def _write_preview(call: MCPPendingCall, disposition: str) -> dict[str, str] | None:
     """The fs_write card's facts line and preview, built on the run's worker.
 
-    TASK-47887 review: counts survive a lone surrogate, the preview shows
-    terminal controls as escapes (newlines and tabs stay), is redacted as
-    Details is, and is cut at 64 KB on a character boundary.
+    TASK-47887 review: counts survive a lone surrogate. Each secret-shaped
+    span is hidden (as in Details) across the whole content before the cut,
+    and counted. CRLF reads as one line break; every other control, bidi
+    and zero-width character shows as an escape, and the 64 KB cut never
+    splits one.
     """
     content = (call.arguments or {}).get("content")
     if call.tool_name != "fs_write" or not isinstance(content, str):
         return None
     lines = content.count("\n") + (not content.endswith("\n") and bool(content))
     size = len(content.encode("utf-8", "surrogatepass"))
-    shown = str(redact_mapping({"content": content})["content"])
-    head = display_literal(shown[:WRITE_PREVIEW_BYTES], keep="\n\t")
-    text = head.encode("utf-8")[:WRITE_PREVIEW_BYTES].decode("utf-8", "ignore")
-    cut = len(shown) > WRITE_PREVIEW_BYTES or len(text) < len(head)
+    spans, hidden = redact_text_spans(content)
+    shown = str(redact_mapping({"content": spans})["content"])  # a whole-URL value
+    hidden += shown != spans
+    pieces, used, cut = [], 0, False
+    for char in shown.replace("\r\n", "\n"):
+        piece = _literal(char, keep="\n\t")
+        used += len(piece.encode("utf-8"))
+        if used > WRITE_PREVIEW_BYTES:
+            cut = True
+            break
+        pieces.append(piece)
     action = _WRITE_ACTIONS.get(disposition, "Writes the file")
     facts = f"{action} · {lines:,} lines · {size:,} bytes"
-    return {
-        "facts": facts + (" · preview cut at 64 KB; Details has it all" if cut else ""),
-        "text": text,
-    }
+    if cut:
+        facts += " · preview cut at 64 KB; Details has it all"
+    if hidden:
+        facts += f" · {hidden} secret{'s' if hidden != 1 else ''} hidden"
+    return {"facts": facts, "text": "".join(pieces)}
 
 
 def _write_previews(pending: Sequence[MCPPendingCall]) -> list[dict[str, str] | None]:
@@ -149,8 +158,10 @@ def _write_previews(pending: Sequence[MCPPendingCall]) -> list[dict[str, str] | 
             # not matched. Carry the resolved target if that case matters.
             key = (call.server_key, args.get("root_alias"), os.path.normpath(str(args.get("path", ""))))
             if key in seen and disposition == "create":
-                disposition = "repeat"
-            seen.add(key)
+                guarded = args.get("expected_absent") is True
+                disposition = "guarded_repeat" if guarded else "repeat"
+            if disposition in ("create", "overwrite", ""):
+                seen.add(key)  # only a write that can land changes the path
         previews.append(_write_preview(call, disposition))
     return previews
 

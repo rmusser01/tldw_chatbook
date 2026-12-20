@@ -935,12 +935,26 @@ async def test_write_card_with_a_lone_surrogate_still_offers_its_decision():
 async def test_a_row_that_fails_to_build_does_not_wedge_the_card(monkeypatch):
     """TASK-47887 review: set_batch stored the round id before building rows,
     so after one failure every later sync returned early at the same-round
-    guard and the card stayed empty until it auto-denied."""
+    guard and the card stayed empty until it auto-denied. The failure also
+    escaped the production caller, which swallows only QueryError."""
+    from loguru import logger
+
+    from tldw_chatbook.UI.Screens.chat_screen_state import TaskResumeState
     from tldw_chatbook.Widgets.Chat_Widgets import chat_approval_card as module
+    from tldw_chatbook.Widgets.Chat_Widgets.chat_task_cards import ChatTaskCards
+
+    class TaskApp(_PaintedCardHarness):
+        def compose(self):
+            yield ChatTaskCards()
 
     view, call = _write_round("x\n")
+    state = TaskResumeState(
+        pending_approval={
+            "calls": [call], "timeout_seconds": 0, "round_id": "w", "view": view
+        }
+    )
     real = module._write_preview_children
-    failures = [RuntimeError("row build failed")]
+    failures = [RuntimeError("private row text")]
 
     def flaky(entry):
         if failures:
@@ -948,12 +962,19 @@ async def test_a_row_that_fails_to_build_does_not_wedge_the_card(monkeypatch):
         return real(entry)
 
     monkeypatch.setattr(module, "_write_preview_children", flaky)
-    app = _PaintedCardHarness()
+    logged: list[str] = []
+    app = TaskApp()
     async with app.run_test(size=(120, 40)) as pilot:
-        card = app.query_one(ChatApprovalCard)
-        with pytest.raises(RuntimeError):
-            card.set_batch([call], timeout_seconds=0, round_id="w", view=view)
-        card.set_batch([call], timeout_seconds=0, round_id="w", view=view)
-        await pilot.pause()
+        sink = logger.add(lambda line: logged.append(str(line)), level="WARNING")
+        try:
+            cards = app.query_one(ChatTaskCards)
+            assert cards.sync_state(state) is True  # nothing escapes the caller
+            assert any("RuntimeError" in line for line in logged)
+            assert not any("private row text" in line for line in logged)
+            cards.sync_state(state)
+            await pilot.pause()
+        finally:
+            logger.remove(sink)
+        card = cards.query_one(ChatApprovalCard)
         assert list(card.query(".approval-row-write-preview"))
         assert list(card.query(f".{_FAST_APPROVE_CLASS}"))

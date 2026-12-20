@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 REDACTED = "***"
 _MAX_URL_NESTING = 8
@@ -89,6 +89,64 @@ _SECRET_VALUE_PATTERNS = (
 )
 
 
+#: Span form of the PEM/PGP pattern: the whole block, not just its header,
+#: so a file's key body is hidden too (to the end if the block is cut off).
+_PRIVATE_KEY_BLOCK_RE = re.compile(
+    r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY.*?"
+    r"(?:-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----|\Z)",
+    re.DOTALL,
+)
+
+
+def redact_text_spans(text: str) -> tuple[str, int]:
+    """Hide each credential-shaped span of free text, and count them.
+
+    For long text such as file content: one fake key in a comment hides that
+    key, not the whole file, so the rest stays reviewable (TASK-47887 review).
+
+    Returns:
+        The text with each span replaced by ``REDACTED``, and the span count.
+    """
+    hidden = 0
+    # The block form stands in for the header-only PEM pattern (listed first).
+    for pattern in (_PRIVATE_KEY_BLOCK_RE, *_SECRET_VALUE_PATTERNS[1:]):
+        text, count = pattern.subn(REDACTED, text)
+        hidden += count
+    text, count = _redact_url_spans(text, _MAX_URL_NESTING)
+    return text, hidden + count
+
+
+_URL_EDGE = "".join(map(chr, range(0x21)))  # urlsplit strips these at the ends
+_URL_SPAN_RE = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s\"'<>`]+")
+
+
+def _is_entire_url(value: str) -> bool:
+    """Whether ``urlsplit`` would read the whole value as one URL.
+
+    It drops tabs and line breaks, so ``https://h/?\naccess_token=x`` is one
+    URL, but other whitespace inside means text that merely starts like a
+    scheme (YAML ``name: x``): urlsplit would join its lines (TASK-47887).
+    """
+    return bool(_URI_PREFIX_RE.match(value)) and not any(
+        char.isspace() and char not in "\t\r\n" for char in value.strip(_URL_EDGE)
+    )
+
+
+def _redact_url_spans(text: str, remaining_depth: int) -> tuple[str, int]:
+    """Redact each ``scheme://`` URL inside free text; keep the rest as is."""
+    hidden = 0
+
+    def one(match: re.Match[str]) -> str:
+        nonlocal hidden
+        safe = _redact_url(match.group(), remaining_depth)
+        if REDACTED not in unquote(safe):
+            return match.group()  # a rebuilt but unredacted URL stays as written
+        hidden += 1
+        return safe
+
+    return _URL_SPAN_RE.sub(one, text), hidden
+
+
 def is_secret_key(key: str) -> bool:
     """Whether a mapping key / arg name looks like it holds a secret."""
     return bool(_SECRET_KEY_RE.search(str(key)))
@@ -119,7 +177,9 @@ def _redact_value(value: Any, *, remaining_url_depth: int = _MAX_URL_NESTING) ->
     if looks_like_secret_value(value):
         return REDACTED
     if isinstance(value, str) and _URI_PREFIX_RE.match(value):
-        return _redact_url(value, remaining_url_depth)
+        if _is_entire_url(value):
+            return _redact_url(value, remaining_url_depth)
+        return _redact_url_spans(value, remaining_url_depth)[0]
     return value
 
 

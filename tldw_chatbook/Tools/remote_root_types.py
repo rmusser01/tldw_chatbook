@@ -167,11 +167,20 @@ def local_root_path(root: Path | AdmittedRoot, *, site: str) -> Path:
     return Path(root)
 
 
-def _host_and_parts(root: Path | AdmittedRoot) -> tuple[str, tuple[str, ...]]:
-    if isinstance(root, RemoteRoot):
-        host = _ssh_display_uri(root.canonical_locator)[len("ssh://") :].partition("/")[0]
-        return host, root.root.parts
-    return "", (root.path if isinstance(root, LocalRoot) else Path(root)).parts
+def _locator(root: Path | AdmittedRoot) -> tuple[str, str, tuple[str, ...]]:
+    """``(host, port, path parts)``; host and port are "" for a local root.
+
+    The host drops any ``user@`` (TASK-47886 review); an IPv6 host keeps its
+    brackets.
+    """
+    if not isinstance(root, RemoteRoot):
+        return "", "", (root.path if isinstance(root, LocalRoot) else Path(root)).parts
+    authority = _ssh_display_uri(root.canonical_locator)[len("ssh://") :].partition("/")[0]
+    host = authority.rpartition("@")[2]
+    head, colon, port = host.rpartition(":")
+    if colon and port.isdigit() and (not head.startswith("[") or head.endswith("]")):
+        return head, port, root.root.parts
+    return host, "", root.root.parts
 
 
 def root_display_name(
@@ -179,14 +188,18 @@ def root_display_name(
 ) -> str:
     """The folder's own name for display; a root alias is an id (TASK-47886).
 
-    A remote root adds its host ("src on devbox"). When another admitted root
-    on the same host has the same name, parent folders are added until the
-    two differ ("a/src", "b/src").
+    A remote root adds its host ("src on devbox"), and its port only when
+    another admitted root differs from it by port alone. When another root on
+    the same host has the same name, parent folders are added until the two
+    differ ("a/src", "b/src").
     """
-    host, parts = _host_and_parts(root)
-    others = [p for h, p in map(_host_and_parts, siblings) if h == host and p != parts]
+    host, port, parts = _locator(root)
+    peers = [(p, pt) for h, pt, p in map(_locator, siblings) if h == host]
+    others = [p for p, _pt in peers if p != parts]
     depth = 1
     while depth < len(parts) and any(p[-depth:] == parts[-depth:] for p in others):
         depth += 1
     name = "/".join(parts[-depth:]).replace("//", "/") or str(root)
+    if port and any(p == parts and pt != port for p, pt in peers):
+        host = f"{host}:{port}"
     return f"{name} on {host}" if host else name

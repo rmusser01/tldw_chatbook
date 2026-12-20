@@ -10,7 +10,7 @@ from threading import Event
 from typing import TYPE_CHECKING
 from unicodedata import category
 
-from tldw_chatbook.MCP.redaction import redact_args, redact_mapping
+from tldw_chatbook.MCP.redaction import redact_args, redact_mapping, redact_text_spans
 
 if TYPE_CHECKING:
     from tldw_chatbook.Chat.approval_presentation import ApprovalRowView
@@ -57,7 +57,12 @@ def iter_redacted_details(
         for index, arguments in enumerate(argument_sets):
             if index or targets:
                 yield ","
-            display_arguments = dict(arguments)
+            # A key-shaped span hides itself, not the whole value: the write
+            # preview does the same, so the two match (TASK-47887 review).
+            display_arguments = {
+                key: redact_text_spans(value)[0] if isinstance(value, str) else value
+                for key, value in arguments.items()
+            }
             argv = display_arguments.get("argv")
             if isinstance(argv, (list, tuple)) and all(
                 isinstance(arg, str) for arg in argv

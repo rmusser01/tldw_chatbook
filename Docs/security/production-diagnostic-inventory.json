@@ -4909,6 +4909,13 @@
     },
     {
       "call_count": 1,
+      "diagnostic_digest": "92bee13cc813d2106c28",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Widgets/Chat_Widgets/chat_approval_card.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 1,
       "diagnostic_digest": "cffdbfc70db7b4b48c6d",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Widgets/Console/character_expression_avatar.py",

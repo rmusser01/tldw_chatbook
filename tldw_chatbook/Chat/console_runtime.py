@@ -1808,10 +1808,8 @@ class ConsoleRuntime:
                 return False
         from .console_terminal_notice import terminal_notice_copy  # TASK-47883
         message = terminal_notice_copy(
-            failed=failed,
-            console_on_screen=self._console_is_on_screen(),
-            store=self._chat_store,
-            conversation_id=conversation_id,
+            failed=failed, console_on_screen=self._console_is_on_screen(),
+            store=self._chat_store, conversation_id=conversation_id,
         )
         severity = "error" if failed else "information"
         delivered = False
