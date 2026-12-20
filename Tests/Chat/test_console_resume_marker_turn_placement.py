@@ -528,6 +528,7 @@ def test_a_local_command_on_a_user_message_does_not_split_its_turn() -> None:
     assert contents[contents.index("turn 3") :] == ["turn 3", "$ ls", "", ERROR_ROW]
 
 
+@pytest.mark.bootstrap_profile
 def test_resume_passes_local_commands_apart_from_primary_runs(tmp_path) -> None:
     """Through the real bridge and AgentRunsDB, and the Console's own resume
     seam: the local command is anchored to turn 3's reply row, and the

@@ -318,6 +318,8 @@ async def test_scheduled_retention_reuses_console_owner_only_for_existing_store(
         assert len(pruned) == 1
         assert pruned[0]._execution_owner is owner
         assert not worker_leases(pruned[0])
+        assert _local_pause_drains(), "idle execution owner blocked backup"
+        owner.require_current(path)
     finally:
         await runtime.dispose()
 

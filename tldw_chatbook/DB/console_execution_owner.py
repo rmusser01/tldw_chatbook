@@ -78,9 +78,14 @@ class ConsoleExecutionOwner:
             result = verify_trusted_directory(path.parent, allow_shared_sticky=False)
             if result.status != PrivatePathStatus.TRUSTED_DIRECTORY:
                 raise ConsoleExecutionUnavailable("unverified_run_store_parent")
-            stream = open_private_lock_stream(
+            # The checked open participates in storage admission. Keep only a
+            # duplicate of that verified descriptor for the process lock. An
+            # idle Console must let backup drain storage while continuing to
+            # exclude other executors. SQLite operations have their own leases.
+            with open_private_lock_stream(
                 path.with_name(f".{path.name}.execution.lock")
-            )
+            ) as checked:
+                stream = os.fdopen(os.dup(checked.fileno()), "a", encoding="utf-8")
             try:
                 fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError as exc:
