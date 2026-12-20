@@ -46,3 +46,11 @@ Captures (plain text; NN-<size>-<AC>-<step>.txt):
                  width; Home's layout, unchanged here), Sets "(1)" and the Sets-door landing in the
                  Reader; the Read later toast "(2)" whole; Collections; Skills AC#1-#4 (the copy's
                  row reads whole with the list expanded).
+
+Superseded since these captures (2026-12-20, review r1 M2): e7adc86462 ("typed app reads, and a
+copy's row keeps its badge and loses a stale marker") came after them. The copy's row now reads
+"⚠ character-creator · replaces built-in · needs review", so the badge stays whole beside an open
+pane, and Back from the copy clears "›". Captures 13-18, 29-31 and 42-45 show the older row and
+the stale "›" (17). The two fixes are verified by tests on the real screen
+(test_an_open_copys_row_paints_that_it_replaces_the_builtin at 120x36 and 160x45,
+test_back_from_a_copy_leaves_no_row_marked), not by new captures.

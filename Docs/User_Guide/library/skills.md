@@ -125,9 +125,11 @@ before the assistant can use it.
   built-in everywhere: its row reads **replaces built-in** and is the one
   marked **›**.
   The open copy shows **Reset to built-in…** right away (see below).
-  - If you were typing in another skill while the copy was made, your
-    unsaved edits stay as they are and your copy is not opened; the notice
-    says the copy was made and to save or discard your edits to open it.
+  - If you moved on while the copy was being made (to another skill, or
+    away from Skills, say to Notes), you stay where you are, with any
+    unsaved edits as you left them, and your copy is not opened. The
+    notice reads "Your copy was made — pick it from the Skills list to open
+    it."
   - If nothing is copied, the built-in's preview stays open and the notice
     says why: the built-in failed its integrity check, or a skill or folder
     of that name is already in your skills folder (Customize never writes
