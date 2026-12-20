@@ -129,6 +129,8 @@ run_check "markup interpolation census" \
   "$PYTHON" scripts/check_markup_interpolation.py
 run_check "gated Tests/UI census" \
   "$PYTHON" scripts/check_ui_pr_gate_census.py
+run_check "mypy per-file typecheck ratchet" \
+  "$PYTHON" Tests/lint/mypy_gate.py
 
 echo
 if [ ${#failed[@]} -eq 0 ]; then
