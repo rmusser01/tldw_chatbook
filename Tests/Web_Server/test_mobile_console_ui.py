@@ -792,7 +792,7 @@ async def test_unrelated_attention_refresh_preserves_question_pointer_gesture(
     }
 
 
-async def test_identical_refresh_preserves_overview_pointer_navigation(
+async def test_unrelated_refresh_preserves_overview_pointer_navigation(
     mobile_browser_case,
 ):
     case = mobile_browser_case
@@ -802,6 +802,8 @@ async def test_identical_refresh_preserves_overview_pointer_navigation(
     await page.locator("#approvals-button").click()
     overview = page.get_by_role("button", name="Planning · 1 pending decisions")
     await expect(overview).to_be_visible()
+    # Only the chat without a pending decision changes.
+    service.incarnation = "replacement-a"
     original_button = await overview.element_handle()
     box = await overview.bounding_box()
     assert box is not None
@@ -2018,16 +2020,21 @@ async def test_selected_chat_decision_appears_in_overview(mobile_browser_case):
     await expect(page.get_by_label("Decision for character_search")).to_be_enabled()
 
 
-async def test_timeout_cannot_reenable_host_commands(mobile_browser_case):
+@pytest.mark.parametrize("first_load", [True, False])
+async def test_timeout_cannot_reenable_host_commands(mobile_browser_case, first_load):
     case = mobile_browser_case
     service, page = case.service, case.page
-    await case.open_chat("chat-a")
+    if not first_load:
+        await case.open_chat("chat-a")
 
     async def timeout(**_):
         raise TimeoutError
 
     service.snapshot = timeout
-    await page.locator("#back-button").click()
+    if first_load:
+        await page.reload()
+    else:
+        await page.locator("#back-button").click()
     await expect(page.locator("#connection-state")).to_contain_text("State uncertain")
     await expect(page.locator("#new-chat-button")).to_be_disabled()
     assert not any(name == "bootstrap" for name, _ in service.calls)

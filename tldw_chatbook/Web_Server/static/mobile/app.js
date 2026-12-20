@@ -357,7 +357,7 @@
     // Only an explicit New/Open can start a missing owner. Keep ordinary
     // disconnects and unresolved commands paused until they reconcile.
     return blockedFor(state.hostIdentity) || state.hostBusy || !navigator.onLine ||
-      (state.lastConfirmedUpdate && !state.hostInactive && state.connectionState !== "connected");
+      (!state.hostInactive && state.connectionState !== "connected");
   }
   async function hostCommand(action, payload) {
     if (hostCommandBlocked()) return;
@@ -649,15 +649,16 @@
   }
   function renderDecisions() {
     const rows = state.snapshot?.decisions || [];
-    const overviewSignature = JSON.stringify(state.chats);
+    const pendingChats = state.chats.filter(row => row.pending_decision_count);
+    const overviewSignature = JSON.stringify(pendingChats);
     if (state.decisionOverviewSignature !== overviewSignature) {
       state.decisionOverviewSignature = overviewSignature;
       els.approvalsList.replaceChildren();
-      const count = state.chats.reduce((total, row) => total + (row.pending_decision_count || 0), 0);
+      const count = pendingChats.reduce((total, row) => total + row.pending_decision_count, 0);
       els.approvalsBadge.hidden = !count; els.approvalsBadge.textContent = String(count);
       $("approvals-button").setAttribute("aria-label", "Pending decisions (" + count + ")");
       // Only the list is refreshed outside the chat view, including for the selected chat.
-      for (const row of state.chats.filter(row => row.pending_decision_count)) {
+      for (const row of pendingChats) {
         const overview = node("li"); overview.append(button((row.title || "Chat") + " · " + row.pending_decision_count + " pending decisions", () => openChat(row))); els.approvalsList.append(overview);
       }
       els.approvalsEmpty.hidden = els.approvalsList.children.length > 0;
