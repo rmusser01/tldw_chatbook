@@ -1,8 +1,9 @@
-"""Server-mode External CalDAV Sync view and Local-mode capability notice."""
+"""External CalDAV Sync view for Local and Server modes."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from datetime import datetime, timezone
 from typing import Any
 
 from textual import on
@@ -10,7 +11,7 @@ from textual.app import ComposeResult
 from textual.containers import HorizontalGroup, VerticalGroup, VerticalScroll
 from textual.content import Content
 from textual.message import Message
-from textual.widgets import Button, Static
+from textual.widgets import Button, Checkbox, Static
 
 from tldw_chatbook.tldw_api.calendar_schemas import (
     CalendarSyncEventResponse,
@@ -59,8 +60,35 @@ class BindingActionRequested(Message):
         super().__init__()
 
 
+class AutoSyncOnOpenToggled(Message):
+    """Emitted when the local-mode auto-sync-on-open checkbox is toggled."""
+
+    def __init__(self, enabled: bool) -> None:
+        self.enabled = bool(enabled)
+        super().__init__()
+
+
+def _is_binding_overdue(binding: ExternalCalendarBindingResponse) -> bool:
+    """Return True when an enabled binding's ``next_scan_at`` is at or before UTC now."""
+    if not binding.sync_enabled or binding.disabled_at is not None:
+        return False
+    raw = binding.next_scan_at
+    if not raw:
+        return False
+    normalized = str(raw).strip()
+    if normalized.endswith("Z"):
+        normalized = normalized[:-1] + "+00:00"
+    try:
+        due_at = datetime.fromisoformat(normalized)
+    except ValueError:
+        return False
+    if due_at.tzinfo is None:
+        due_at = due_at.replace(tzinfo=timezone.utc)
+    return due_at.astimezone(timezone.utc) <= datetime.now(timezone.utc)
+
+
 class CalendarSyncView(VerticalScroll):
-    """View displaying local-mode capability notice or server CalDAV sync workbench."""
+    """View displaying the External CalDAV Sync workbench in local or server mode."""
 
     def __init__(
         self,
@@ -72,6 +100,7 @@ class CalendarSyncView(VerticalScroll):
         discovered_by_account: Mapping[int, Sequence[ExternalCalendarDiscoveryItem]]
         | None = None,
         capabilities: Sequence[Mapping[str, Any]] = (),
+        auto_sync_on_open: bool = False,
         id: str | None = "calendar-sync-view",
         classes: str | None = None,
     ) -> None:
@@ -84,35 +113,16 @@ class CalendarSyncView(VerticalScroll):
             int(k): list(v) for k, v in (discovered_by_account or {}).items()
         }
         self._capabilities: list[Mapping[str, Any]] = list(capabilities)
+        self._auto_sync_on_open = bool(auto_sync_on_open)
         self._bind_targets: dict[str, tuple[int, ExternalCalendarDiscoveryItem]] = {}
 
     def compose(self) -> ComposeResult:
         self._bind_targets.clear()
-        if self._source_mode != "server":
-            yield from self._compose_local_notice()
-            return
-        yield from self._compose_server_sync()
-
-    def _compose_local_notice(self) -> ComposeResult:
-        yield Static("External CalDAV Sync", classes="section-header", markup=False)
-        with VerticalGroup(classes="ds-info-callout calendar-sync-section"):
-            yield Static(
-                "External CalDAV account and sync management currently requires a "
-                "connected tldw_server backend (local CalDAV import is planned as a "
-                "follow-up). Switch Calendar source to Server when connected to add "
-                "CalDAV accounts, discover remote calendars, and run syncs.",
-                id="calendar-sync-local-notice",
-                markup=False,
-            )
-            for cap in self._capabilities:
-                msg = str(cap.get("user_message") or "").strip()
-                if msg:
-                    yield Static(msg, classes="status-label", markup=False)
-
-    def _compose_server_sync(self) -> ComposeResult:
+        is_local = self._source_mode != "server"
+        mode_label = "Local" if is_local else "Server"
         with VerticalGroup(classes="calendar-sync-section h-auto"):
             yield Static(
-                "External CalDAV Sync (Server)",
+                f"External CalDAV Sync ({mode_label})",
                 classes="section-header",
                 markup=False,
             )
@@ -122,6 +132,14 @@ class CalendarSyncView(VerticalScroll):
                 variant="primary",
                 classes="action-button primary",
             )
+            if is_local:
+                yield Checkbox(
+                    Content("Auto-sync overdue bindings on open"),
+                    value=self._auto_sync_on_open,
+                    compact=True,
+                    id="calendar-sync-auto-open-checkbox",
+                    classes="form-checkbox",
+                )
 
         yield Static("CalDAV Accounts", classes="form-section-title", markup=False)
         if not self._accounts:
@@ -186,6 +204,10 @@ class CalendarSyncView(VerticalScroll):
             f" · Revoked: {account.revoked_at}" if account.revoked_at else ""
         )
         is_revoked = account.status == "revoked" or account.revoked_at is not None
+        needs_reauth = (
+            self._source_mode != "server"
+            and account.status in {"reauth_required", "revoked", "error"}
+        )
 
         with VerticalGroup(
             id=f"calendar-sync-account-{account.id}", classes="calendar-sync-row"
@@ -207,6 +229,13 @@ class CalendarSyncView(VerticalScroll):
                     id=f"calendar-sync-account-discover-{account.id}",
                     classes="action-button",
                 )
+                if needs_reauth:
+                    yield Button(
+                        Content("Re-auth"),
+                        id=f"calendar-sync-account-reauth-{account.id}",
+                        variant="warning",
+                        classes="action-button",
+                    )
                 yield Button(
                     Content("Revoke"),
                     id=f"calendar-sync-account-revoke-{account.id}",
@@ -249,6 +278,7 @@ class CalendarSyncView(VerticalScroll):
     ) -> ComposeResult:
         label = binding.remote_display_name or binding.remote_calendar_id
         state = "Enabled" if binding.sync_enabled else "Disabled"
+        due_tag = " [Due]" if _is_binding_overdue(binding) else ""
         last_sync = binding.last_sync_at or "Never"
         interval = (
             f"{binding.sync_interval_minutes}m"
@@ -259,7 +289,7 @@ class CalendarSyncView(VerticalScroll):
             id=f"calendar-sync-binding-{binding.id}", classes="calendar-sync-row"
         ):
             yield Static(
-                f"#{binding.id} {label} [{state}] · Calendar #{binding.calendar_id} · "
+                f"#{binding.id} {label} [{state}]{due_tag} · Calendar #{binding.calendar_id} · "
                 f"Interval: {interval} · Last sync: {last_sync}",
                 id=f"calendar-sync-binding-{binding.id}-summary",
                 markup=False,
@@ -307,6 +337,7 @@ class CalendarSyncView(VerticalScroll):
         discovered_by_account: Mapping[int, Sequence[ExternalCalendarDiscoveryItem]]
         | None = None,
         capabilities: Sequence[Mapping[str, Any]] = (),
+        auto_sync_on_open: bool | None = None,
     ) -> None:
         """Replace displayed sync state and recompose cleanly."""
         self._source_mode = source_mode or "local"
@@ -317,11 +348,20 @@ class CalendarSyncView(VerticalScroll):
             self._discovered_by_account = {
                 int(k): list(v) for k, v in discovered_by_account.items()
             }
-        elif self._source_mode != "server":
-            self._discovered_by_account.clear()
         self._capabilities = list(capabilities)
+        if auto_sync_on_open is not None:
+            self._auto_sync_on_open = bool(auto_sync_on_open)
         if self.is_mounted:
             self.refresh(recompose=True)
+
+    @on(Checkbox.Changed, "#calendar-sync-auto-open-checkbox")
+    def _on_auto_sync_changed(self, event: Checkbox.Changed) -> None:
+        event.stop()
+        enabled = bool(event.value)
+        if enabled == self._auto_sync_on_open:
+            return
+        self._auto_sync_on_open = enabled
+        self.post_message(AutoSyncOnOpenToggled(enabled))
 
     @on(Button.Pressed)
     def _on_sync_button_pressed(self, event: Button.Pressed) -> None:
@@ -346,7 +386,7 @@ class CalendarSyncView(VerticalScroll):
             )
             return
 
-        for action in ("verify", "discover", "revoke", "delete"):
+        for action in ("verify", "discover", "reauth", "revoke", "delete"):
             prefix = f"calendar-sync-account-{action}-"
             if btn_id.startswith(prefix):
                 try:
@@ -372,6 +412,7 @@ class CalendarSyncView(VerticalScroll):
 __all__ = [
     "AccountActionRequested",
     "AddAccountRequested",
+    "AutoSyncOnOpenToggled",
     "BindRemoteCalendarRequested",
     "BindingActionRequested",
     "CalendarSyncView",

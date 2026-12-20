@@ -29,6 +29,7 @@ from tldw_chatbook.UI.Calendar.calendar_models import is_occurrence_edit_locked
 from tldw_chatbook.Widgets.confirmation_dialog import confirm_quit_discarding_edits
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 from tldw_chatbook.tldw_api.calendar_schemas import (
+    CalDavAccountVerifyRequest,
     CalendarAnnotationCreateRequest,
     CalendarCreateRequest,
     CalendarItemCreateRequest,
@@ -64,6 +65,11 @@ _UNSAFE_LINK_SCHEMES = frozenset(
     }
 )
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _is_select_empty(value: Any) -> bool:
+    """Return True when a Textual Select holds no selection (BLANK, NULL, or None)."""
+    return value is None or value is Select.BLANK or value is Select.NULL
 
 
 def _format_pydantic_error(exc: PydanticValidationError | ValueError) -> str:
@@ -139,6 +145,45 @@ def _hash_presence(secret: str) -> str:
     if not secret:
         return ""
     return hashlib.sha256(secret.encode("utf-8")).hexdigest()
+
+
+def _validate_and_normalize_caldav_url(
+    raw_url: str, *, source_mode: str
+) -> tuple[str | None, str | None]:
+    """Normalize CalDAV URL scheme and enforce HTTPS unless allowlisted in local mode."""
+    lower_url = raw_url.lower()
+    if lower_url.startswith("https://"):
+        normalized = "https://" + raw_url[8:]
+    elif lower_url.startswith("http://"):
+        normalized = "http://" + raw_url[7:]
+        from tldw_chatbook.Calendar_Interop.caldav_egress import (
+            is_http_allowed_for_caldav_url,
+        )
+
+        if not (
+            source_mode == "local" and is_http_allowed_for_caldav_url(normalized)
+        ):
+            if source_mode == "local":
+                return (
+                    None,
+                    "CalDAV server_url must start with https:// "
+                    "(plain http:// is refused unless the host is in "
+                    "[web_security] allowed_hosts).",
+                )
+            return (
+                None,
+                "CalDAV server_url must start with https:// (non-HTTPS URLs are refused).",
+            )
+    else:
+        return (
+            None,
+            "CalDAV server_url must start with https:// (non-HTTPS URLs are refused).",
+        )
+
+    parsed_url = urlsplit(normalized)
+    if not parsed_url.netloc:
+        return None, "CalDAV server_url must include a valid host."
+    return normalized, None
 
 
 class _CalendarFormModal(SafeModalDismissMixin, ModalScreen[_T], Generic[_T]):
@@ -612,7 +657,7 @@ class CalendarItemModal(
         cal_val = self.query_one("#calendar-item-calendar", Select).value
         calendar_id = (
             None
-            if cal_val is Select.BLANK or cal_val is None
+            if _is_select_empty(cal_val)
             else int(cal_val)  # type: ignore[arg-type]
         )
         rrule = ""
@@ -1220,7 +1265,7 @@ class CalendarReminderModal(_CalendarFormModal[CalendarReminderCreateRequest | N
 class CalDavAccountModal(
     _CalendarFormModal[ExternalCalendarAccountCreateRequest | None]
 ):
-    """Modal for adding a server-managed external CalDAV account with HTTPS enforcement."""
+    """Modal for adding a server-managed or local keyring-backed CalDAV account."""
 
     SAFE_MODAL_CONTENT = "#calendar-caldav-account-modal"
     AUTO_FOCUS = "#calendar-caldav-name"
@@ -1232,18 +1277,21 @@ class CalDavAccountModal(
         self,
         *,
         server_base_url: str | None = None,
+        source_mode: str = "server",
         id: str | None = None,
         classes: str | None = None,
     ) -> None:
         super().__init__(id=id, classes=classes)
         self._server_base_url = server_base_url
+        self._source_mode = source_mode or "server"
 
     def compose(self) -> ComposeResult:
+        is_local = self._source_mode == "local"
         with VerticalScroll(
             id="calendar-caldav-account-modal", classes="calendar-modal-dialog"
         ):
             yield Static("Add CalDAV Account", classes="dialog-title", markup=False)
-            if _is_insecure_non_loopback_base_url(self._server_base_url):
+            if not is_local and _is_insecure_non_loopback_base_url(self._server_base_url):
                 yield Static(
                     "Security warning: connected tldw_server URL uses plain HTTP on a "
                     "non-loopback host. CalDAV credentials submitted here are not "
@@ -1265,7 +1313,12 @@ class CalDavAccountModal(
                 id="calendar-caldav-name",
                 classes="form-input",
             )
-            yield Label("CalDAV Server URL (https://) *", classes="form-label", markup=False)
+            url_label = (
+                "CalDAV Server URL (https://; http:// allowlisted only) *"
+                if is_local
+                else "CalDAV Server URL (https://) *"
+            )
+            yield Label(url_label, classes="form-label", markup=False)
             yield Input(
                 placeholder="https://caldav.fastmail.com/dav/",
                 id="calendar-caldav-url",
@@ -1277,10 +1330,15 @@ class CalDavAccountModal(
                 id="calendar-caldav-username",
                 classes="form-input",
             )
+            password_placeholder = (
+                "Masked app password (stored in OS keyring)"
+                if is_local
+                else "Masked app password (never stored locally)"
+            )
             yield Label("App Password", classes="form-label", markup=False)
             yield Input(
                 password=True,
-                placeholder="Masked app password (never stored locally)",
+                placeholder=password_placeholder,
                 id="calendar-caldav-password",
                 classes="form-input",
             )
@@ -1352,17 +1410,13 @@ class CalDavAccountModal(
         token = self.query_one("#calendar-caldav-token", Input).value or None
         verify = bool(self.query_one("#calendar-caldav-verify", Checkbox).value)
 
-        if not server_url.lower().startswith("https://"):
-            self._show_error(
-                "CalDAV server_url must start with https:// (non-HTTPS URLs are refused)."
-            )
+        normalized_url, url_err = _validate_and_normalize_caldav_url(
+            server_url, source_mode=self._source_mode
+        )
+        if url_err is not None or normalized_url is None:
+            self._show_error(url_err or "Invalid CalDAV server_url.")
             return
-        if server_url.startswith("HTTPS://") or not server_url.startswith("https://"):
-            server_url = "https://" + server_url[8:]
-        parsed_url = urlsplit(server_url)
-        if not parsed_url.netloc:
-            self._show_error("CalDAV server_url must include a valid host.")
-            return
+        server_url = normalized_url
 
         try:
             payload = ExternalCalendarAccountCreateRequest(
@@ -1383,10 +1437,159 @@ class CalDavAccountModal(
         self.dismiss_safe_once(payload)
 
 
+class CalDavReauthModal(_CalendarFormModal[CalDavAccountVerifyRequest | None]):
+    """Modal for rotating or restoring credentials on a local CalDAV account."""
+
+    SAFE_MODAL_CONTENT = "#calendar-caldav-reauth-modal"
+    AUTO_FOCUS = "#calendar-reauth-password"
+    _error_selector = "#calendar-reauth-error"
+    _cancel_button_id = "calendar-reauth-cancel"
+    _save_button_id = "calendar-reauth-save"
+
+    def __init__(
+        self,
+        account_id: int,
+        display_name: str,
+        server_url: str | None = None,
+        username: str | None = None,
+        *,
+        id: str | None = None,
+        classes: str | None = None,
+    ) -> None:
+        super().__init__(id=id, classes=classes)
+        self._account_id = int(account_id)
+        self._display_name = display_name
+        self._server_url = server_url or ""
+        self._username = username or ""
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(
+            id="calendar-caldav-reauth-modal", classes="calendar-modal-dialog"
+        ):
+            yield Static(
+                "Re-authenticate CalDAV Account",
+                classes="dialog-title",
+                markup=False,
+            )
+            yield Static(
+                f"Account #{self._account_id} · {self._display_name}",
+                id="calendar-reauth-info",
+                classes="form-description",
+                markup=False,
+            )
+            yield Label(
+                "CalDAV Server URL (https://; http:// allowlisted only)",
+                classes="form-label",
+                markup=False,
+            )
+            yield Input(
+                value=self._server_url,
+                placeholder="https://caldav.fastmail.com/dav/",
+                id="calendar-reauth-url",
+                classes="form-input",
+            )
+            yield Label("Username", classes="form-label", markup=False)
+            yield Input(
+                value=self._username,
+                placeholder="Username or email (optional)",
+                id="calendar-reauth-username",
+                classes="form-input",
+            )
+            yield Label("New App Password", classes="form-label", markup=False)
+            yield Input(
+                password=True,
+                placeholder="Masked app password (stored in OS keyring)",
+                id="calendar-reauth-password",
+                classes="form-input",
+            )
+            yield Label("New Bearer / OAuth Token", classes="form-label", markup=False)
+            yield Input(
+                password=True,
+                placeholder="Masked token (optional)",
+                id="calendar-reauth-token",
+                classes="form-input",
+            )
+            yield Static(
+                "",
+                id="calendar-reauth-error",
+                classes="calendar-modal-error",
+                markup=False,
+            )
+            with HorizontalGroup(classes="dialog-buttons button-group-right"):
+                yield Button(
+                    "Cancel", id="calendar-reauth-cancel", classes="action-button"
+                )
+                yield Button(
+                    "Update Credentials",
+                    id="calendar-reauth-save",
+                    variant="primary",
+                    classes="action-button primary",
+                )
+
+    def _clear_sensitive_fields(self) -> None:
+        """Clear masked secret inputs before dismissal or unmount."""
+        for selector in ("#calendar-reauth-password", "#calendar-reauth-token"):
+            try:
+                self.query_one(selector, Input).value = ""
+            except (NoMatches, QueryError):
+                pass
+
+    def _snapshot_state(self) -> tuple[str, str, str, str]:
+        return (
+            self.query_one("#calendar-reauth-url", Input).value,
+            self.query_one("#calendar-reauth-username", Input).value,
+            _hash_presence(self.query_one("#calendar-reauth-password", Input).value),
+            _hash_presence(self.query_one("#calendar-reauth-token", Input).value),
+        )
+
+    async def _perform_safe_cancel(self, *, source: str) -> None:
+        del source
+        self._clear_sensitive_fields()
+        self.dismiss_safe_once(None)
+
+    def on_unmount(self) -> None:
+        """Ensure credential inputs never linger after modal teardown."""
+        self._clear_sensitive_fields()
+
+    def _save(self) -> None:
+        raw_url = self.query_one("#calendar-reauth-url", Input).value.strip()
+        username = self.query_one("#calendar-reauth-username", Input).value.strip() or None
+        password = self.query_one("#calendar-reauth-password", Input).value or None
+        token = self.query_one("#calendar-reauth-token", Input).value or None
+
+        normalized_url: str | None = None
+        if raw_url:
+            normalized_url, url_err = _validate_and_normalize_caldav_url(
+                raw_url, source_mode="local"
+            )
+            if url_err is not None:
+                self._show_error(url_err)
+                return
+
+        if not password and not token:
+            self._show_error("Provide a new app password or bearer token.")
+            return
+
+        try:
+            payload = CalDavAccountVerifyRequest(
+                server_url=normalized_url,
+                username=username,
+                password=password,
+                token=token,
+            )
+        except (PydanticValidationError, ValueError) as exc:
+            self._show_error(_format_pydantic_error(exc))
+            return
+
+        self._clear_error()
+        self._clear_sensitive_fields()
+        self.dismiss_safe_once(payload)
+
+
 class CalDavBindingModal(
     _CalendarFormModal[ExternalCalendarBindingCreateRequest | None]
 ):
-    """Modal for binding a discovered remote CalDAV calendar to a server calendar."""
+    """Modal for binding a discovered remote CalDAV calendar to a local or server calendar."""
 
     SAFE_MODAL_CONTENT = "#calendar-caldav-binding-modal"
     AUTO_FOCUS = "#calendar-binding-calendar"
@@ -1498,7 +1701,7 @@ class CalDavBindingModal(
     def _snapshot_state(self) -> tuple[Any, ...]:
         cal_val = self.query_one("#calendar-binding-calendar", Select).value
         return (
-            None if cal_val is Select.BLANK else cal_val,
+            None if _is_select_empty(cal_val) else cal_val,
             self.query_one("#calendar-binding-display-name", Input).value,
             self.query_one("#calendar-binding-interval", Input).value,
             self.query_one("#calendar-binding-lookback", Input).value,
@@ -1508,8 +1711,8 @@ class CalDavBindingModal(
 
     def _save(self) -> None:
         cal_val = self.query_one("#calendar-binding-calendar", Select).value
-        if cal_val is Select.BLANK or cal_val is None:
-            self._show_error("Create a server calendar before binding a remote calendar.")
+        if _is_select_empty(cal_val):
+            self._show_error("Create a calendar before binding a remote calendar.")
             return
         try:
             interval = int(
@@ -1556,6 +1759,7 @@ class CalDavBindingModal(
 __all__ = [
     "CalDavAccountModal",
     "CalDavBindingModal",
+    "CalDavReauthModal",
     "CalendarAnnotationModal",
     "CalendarCreateModal",
     "CalendarItemModal",

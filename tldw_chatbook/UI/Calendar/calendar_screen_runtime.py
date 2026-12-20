@@ -61,6 +61,7 @@ def on_mount(screen: CalendarScreen) -> None:
     screen._sync_footer_shortcuts()
     screen.call_after_refresh(screen._focus_main_pane_if_unfocused)
     screen.refresh_calendar()
+    screen._maybe_auto_sync_on_open()
 
 
 def on_resize(screen: CalendarScreen, event: Resize) -> None:
@@ -89,6 +90,7 @@ def on_screen_resume(screen: CalendarScreen) -> None:
         screen._reset_for_source_change(current_identity[0])
     screen._runtime_identity_key = current_identity
     screen.refresh_calendar()
+    screen._maybe_auto_sync_on_open()
 
 
 async def handle_runtime_backend_changed(
