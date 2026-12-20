@@ -237,6 +237,33 @@ async def test_old_run_floor_filters_before_top_k_after_removal_and_refresh(
         await rig.close()
 
 
+@pytest.mark.parametrize("dir_name", ["agent-runs", ".agent-runs"])
+@private_profile_test
+async def test_search_never_returns_a_run_log_tree_at_the_root(
+    tmp_path, request, dir_name
+):
+    """Review of TASK-47900: an old run-log tree at the top of the folder is
+    excluded from fs_search_index by the live floor, even when indexed and
+    with no user exclusion configured."""
+    rig = Rig(tmp_path)
+    try:
+        (rig.root / dir_name / "old-run").mkdir(parents=True)
+        (rig.root / dir_name / "old-run" / "logs.0001.txt").write_text(
+            "marker RUN_LOG_SECRET", encoding="utf-8"
+        )
+        (rig.root / "visible.txt").write_text("marker visible", encoding="utf-8")
+        rig.enable()
+        rig.refresh()
+        rig.settle()
+        result = invoke(provider(rig))
+        assert result.ok, result.error
+        payload = json.loads(result.content)
+        assert [hit["relative_path"] for hit in payload["hits"]] == ["visible.txt"]
+        assert "RUN_LOG_SECRET" not in result.content
+    finally:
+        await rig.close()
+
+
 @pytest.mark.parametrize(
     "args",
     [

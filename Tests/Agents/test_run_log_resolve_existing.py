@@ -212,3 +212,33 @@ def test_legacy_log_roots_are_only_this_chats_admitted_folders(
         == old_dir
     )
     assert run_log_module.legacy_log_roots(RunLogWriter(root=scratch)) == ()
+
+
+def test_search_takes_a_console_writers_root_from_its_source(tmp_path):
+    """Review of TASK-47900: conversation search takes a Console writer's
+    root from its original source (``console_writer_source``, with the real
+    ``bind_writer`` and writer checks). A writer whose source no longer
+    matches fails closed instead of falling back to its own root."""
+    from tldw_chatbook.Agents.activation import OriginalSourceChanged
+    from tldw_chatbook.Agents.agent_run_tools import _writer_log_root
+    from tldw_chatbook.Agents.native_source_storage import NativeAgentSources
+
+    scratch, elsewhere = tmp_path / "scratch", tmp_path / "elsewhere"
+    scratch.mkdir()
+    elsewhere.mkdir()
+    source = object.__new__(NativeAgentSources)
+    vars(source).update(
+        writer=None,
+        bound=None,
+        root=scratch,
+        # Only the app-wiring guard is stubbed: no Console app is built here.
+        _check_original_sources=lambda: None,
+    )
+    writer = RunLogWriter(root=scratch)
+    source.bind_writer(writer)
+
+    assert _writer_log_root(writer) == scratch
+    stray = RunLogWriter(root=elsewhere)
+    stray._console_storage_source = source
+    with pytest.raises(OriginalSourceChanged):
+        _writer_log_root(stray)

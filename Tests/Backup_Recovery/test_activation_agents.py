@@ -589,8 +589,10 @@ _LAZY_SAVED_HISTORY = (
 import threading
 from tldw_chatbook.Agents import agent_service as agents, run_log, run_log_search
 from tldw_chatbook.Backup_Recovery.admission import AdmissionTimeout
-# history_missing: also a run with no log, so the search runs the REAL
-# old-folder lookup (TASK-47900) before profile maintenance must drain.
+# history_missing: also a run with no log, so the search runs the real
+# old-folder step (TASK-47900). With this non-Console writer it must find no
+# folders without opening the app's Workspace registry, so profile
+# maintenance still drains afterwards.
 missing_run = route == 'history_missing'
 if missing_run: route = 'history'
 history = (data if route == 'history' else base)/'saved-history'

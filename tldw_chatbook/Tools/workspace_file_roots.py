@@ -870,6 +870,29 @@ def allowed_file_roots(
     return tuple(roots)
 
 
+def run_log_exclusion_paths(root: Path) -> tuple[Path, ...]:
+    """The exact run-log trees at the top of ``root`` (ADR-414).
+
+    ``root/agent-runs`` and ``root/.agent-runs`` (plus the configured name),
+    resolved; no tree scan (ADR-174). An older version logged tool results
+    there, and no file tool may read them. One that resolves outside
+    ``root`` (a planted symlink) is skipped: containment already refuses it,
+    and excluding its target could hide another folder.
+    """
+    from tldw_chatbook.Agents.run_log import run_log_dir_names
+
+    paths: list[Path] = []
+    try:
+        base = Path(root).resolve(strict=False)
+        for name in run_log_dir_names():
+            path = (base / name).resolve(strict=False)
+            if path.is_relative_to(base):
+                paths.append(path)
+    except (OSError, RuntimeError, ValueError):
+        logger.warning("Run-log exclusions could not be resolved for a root")
+    return tuple(paths)
+
+
 def current_folder_binding_exclusions(
     *, _selection: tuple[Any, str | None] | None = None
 ) -> tuple[Path, ...]:

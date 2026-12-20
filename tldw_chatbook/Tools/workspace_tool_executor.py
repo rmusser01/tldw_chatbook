@@ -468,13 +468,18 @@ class WorkspaceToolExecutor:
                 "exclusion classification (remote exclusions ride the "
                 "request as serialized SensitiveExclusion entries)"
             )
+        from .workspace_file_roots import run_log_exclusion_paths
+
         base = resolve_sensitive_context()
-        if self._user_exclusion_paths is None:
-            return base
-        try:
-            extra = tuple(self._user_exclusion_paths())
-        except Exception:  # provider failure falls back to the base denylist
-            return base
+        # ADR-414: no run-log tree at the top of this root is readable, for
+        # every executor (scratch, bound folder, worktree), with or without
+        # user exclusions.
+        extra = run_log_exclusion_paths(self._workspace_root)
+        if self._user_exclusion_paths is not None:
+            try:
+                extra += tuple(self._user_exclusion_paths())
+            except Exception:  # provider failure: base denylist plus run logs
+                pass
         if not extra:
             return base
         return merge_sensitive_context(

@@ -1205,11 +1205,11 @@ class LocalToolProvider:
             def exclusions():
                 # Exact marked paths remain exclusions even when deleted or
                 # changed from files to directories. Subtree includes the leaf.
-                paths = (
-                    authority.exclusions_provider()
-                    if authority.exclusions_provider
-                    else ()
-                )
+                # ADR-414: so do the run-log trees at the top of the root.
+                from tldw_chatbook.Tools import workspace_file_roots as wfr
+
+                own = authority.exclusions_provider
+                paths = (*(own() if own else ()), *wfr.run_log_exclusion_paths(root))
                 return tuple(
                     SensitiveExclusion(
                         "subtree", Path(path).relative_to(root).as_posix()

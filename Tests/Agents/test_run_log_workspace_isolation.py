@@ -38,6 +38,8 @@ import asyncio
 import json
 from pathlib import Path
 
+import pytest
+
 from tldw_chatbook.Agents.agent_models import (
     RUN_DONE,
     SPAWN_TOOL_NAME,
@@ -231,26 +233,115 @@ def test_bound_workspace_folder_log_is_hidden_from_grep_and_glob(tmp_path, monke
     )
 
 
-def test_legacy_undotted_log_left_in_a_bound_folder_stays_hidden_from_grep_and_glob(
-    tmp_path, monkeypatch
-):
-    """TASK-47900 (ADR-414): an older version's undotted run-log tree in a
-    bound folder is no longer renamed there, so the file tools must hide it
-    in place -- the guarantee TASK-1270's migration used to give. A user's
-    own deeper ``agent-runs`` directory stays visible."""
-    sandbox = tmp_path / "sandbox"
-    workspace = tmp_path / "genuine-workspace"
-    _workspace_seams(monkeypatch, sandbox, workspace)
-    secret = "LEGACY_FOLDER_SECRET=sk-live-legacy555"
-    _plant_legacy_record(workspace / "agent-runs" / "old-run", "old-run", secret)
-    nested = workspace / "src" / "agent-runs"
-    nested.mkdir(parents=True)
-    (nested / "notes.txt").write_text("NESTED_VISIBLE_6c1f\n", encoding="utf-8")
+#: Default and configured run-log names, undotted and dotted (ADR-414).
+_RUN_LOG_DIRS = ["agent-runs", ".agent-runs", "custom-logs", ".custom-logs"]
 
-    assert _grep("NESTED_VISIBLE_6c1f"), "positive control: deeper dirs stay visible"
-    assert _grep("LEGACY_FOLDER_SECRET") == []
-    assert not [m for m in _glob("**/*") if "old-run" in m]
-    assert (workspace / "agent-runs" / "old-run" / "logs.0001.txt").is_file()
+
+def _configure_log_dir_name(monkeypatch, name="custom-logs"):
+    real = run_log_module._setting
+    monkeypatch.setattr(
+        run_log_module,
+        "_setting",
+        lambda key, default: name if key == "run_log_dir_name" else real(key, default),
+    )
+
+
+def _plant_run_log_tree(folder: Path, dir_name: str) -> tuple[str, Path]:
+    secret = f"RUN_LOG_SECRET_{dir_name.strip('.').replace('-', '_')}"
+    _plant_legacy_record(folder / dir_name / "old-run", "old-run", secret)
+    (folder / "visible.txt").write_text("VISIBLE_CONTROL_3e1a\n", encoding="utf-8")
+    return secret, folder / dir_name / "old-run" / "logs.0001.txt"
+
+
+@pytest.mark.parametrize("dir_name", _RUN_LOG_DIRS)
+def test_builtin_file_tools_cannot_read_a_run_log_tree_in_a_bound_folder(
+    tmp_path, monkeypatch, dir_name
+):
+    """Review of TASK-47900: an old run-log tree left at the top of a bound
+    folder (no longer renamed there) is unreadable to read_file,
+    list_directory, grep_files and glob_files through exact-path binding
+    exclusions, dotted or not, default or configured name. The run-log
+    reader still finds the same log."""
+    import tldw_chatbook.Tools.file_operation_tools as fot
+    import tldw_chatbook.Tools.workspace_file_roots as wfr
+    from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
+    from tldw_chatbook.Tools.file_operation_tools import (
+        ListDirectoryTool,
+        ReadFileTool,
+    )
+    from tldw_chatbook.Workspaces import LocalWorkspaceRegistryService
+
+    if "custom" in dir_name:  # the reader looks under the configured name
+        _configure_log_dir_name(monkeypatch)
+    registry = LocalWorkspaceRegistryService(
+        WorkspaceDB(tmp_path / "ws.sqlite", client_id="t")
+    )
+    registry.ensure_default_workspace()
+    registry.create_workspace(workspace_id="ws-a", name="A")
+    folder, sandbox = tmp_path / "project", tmp_path / "sandbox"
+    folder.mkdir()
+    sandbox.mkdir()
+    registry.add_folder_binding("ws-a", folder)
+    monkeypatch.setattr(wfr, "_registry_factory", lambda: registry)
+    monkeypatch.setattr(fot, "_resolve_sandbox_config", lambda: str(sandbox))
+    secret, log_file = _plant_run_log_tree(folder, dir_name)
+
+    with wfr.run_workspace("ws-a"):
+        read = asyncio.run(ReadFileTool().execute(file_path=str(log_file)))
+        listing = asyncio.run(
+            ListDirectoryTool().execute(
+                directory_path=str(folder), recursive=True, include_hidden=True
+            )
+        )
+        found = _grep("RUN_LOG_SECRET|VISIBLE_CONTROL")
+        globbed = _glob("**/*")
+
+    assert read.get("error") and secret not in json.dumps(read)
+    names = [entry["path"] for entry in listing["entries"]]
+    assert "visible.txt" in names and not [n for n in names if dir_name in n]
+    assert [m["line"] for m in found] == ["VISIBLE_CONTROL_3e1a"]
+    assert any(m.endswith("visible.txt") for m in globbed)
+    assert not [m for m in globbed if "old-run" in m]
+    log_dir = run_log_module.resolve_existing_log_dir(
+        "old-run", root=sandbox, extra_roots=(folder,)
+    )
+    assert log_dir == log_file.parent, "the run-log reader must still find it"
+    assert secret in json.dumps([r.content for r in load_records(log_dir)])
+
+
+@pytest.mark.parametrize("dir_name", _RUN_LOG_DIRS)
+def test_fs_tools_cannot_read_a_run_log_tree_in_their_root(
+    tmp_path, monkeypatch, dir_name
+):
+    """Review of TASK-47900: fs_read, fs_list, fs_grep and fs_glob allow
+    hidden paths (ADR-300), so the executor itself excludes the run-log
+    trees at the top of every local root: a bound folder or the chat's
+    scratch, where the Console now logs."""
+    from Tests.Agents.test_local_tool_provider import make_provider
+    from tldw_chatbook.Agents import local_tool_provider
+
+    _configure_log_dir_name(monkeypatch)
+    monkeypatch.setattr(local_tool_provider, "get_cli_setting", lambda *a, **k: False)
+    secret, _log_file = _plant_run_log_tree(tmp_path, dir_name)
+    provider = make_provider(root=tmp_path, use_default_executor=True)
+
+    read = provider.invoke(
+        "local:fs_read", {"path": f"{dir_name}/old-run/logs.0001.txt"}
+    )
+    listing = provider.invoke("local:fs_list", {"path": "."})
+    found = provider.invoke(
+        "local:fs_grep",
+        {"pattern": "RUN_LOG_SECRET|VISIBLE_CONTROL", "mode": "content"},
+    )
+    globbed = provider.invoke("local:fs_glob", {"pattern": "**/*"})
+
+    assert not read.ok and secret not in (read.content or "") + (read.error or "")
+    assert listing.ok and "visible.txt" in listing.content
+    assert dir_name not in listing.content
+    assert found.ok and "VISIBLE_CONTROL" in found.content
+    assert secret not in found.content
+    assert globbed.ok and "visible.txt" in globbed.content
+    assert "old-run" not in globbed.content
 
 
 def test_spawned_subagent_cannot_read_parents_log_via_grep_files_in_bound_workspace(
