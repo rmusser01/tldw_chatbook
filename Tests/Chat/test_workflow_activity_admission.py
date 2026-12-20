@@ -29,6 +29,12 @@ async def journey(tmp_path, monkeypatch):
             "workflow-test-chat", object()
         )
         assert [key for key, _ in rig.provider.calls].count("planning") == 1
+        # Disposal cancels an in-flight model call. Let this admitted child
+        # return its usage before shutdown so the ledger can settle the call.
+        rig.provider_release()
+        reviewed = await rig.wait_for_status("awaiting_result_review")
+        assert [result.status for result in reviewed.results] == ["completed"]
+        assert not reviewed.accounting.uncertain
     finally:
         await rig.close()
 

@@ -120,6 +120,7 @@ def native_harness(tmp_path, streaming, reply, ordinary_call=None):
         chat_db.close()
         asyncio.run(client.aclose())
 
+
 pytestmark = pytest.mark.bootstrap_profile
 
 
@@ -338,6 +339,12 @@ def test_child_before_primary_cannot_consume_native_first_call(
 ):
     import threading
 
+    from tldw_chatbook.Agents.run_context import (
+        CurrentRunActor,
+        current_model_run_cancellation,
+        use_model_run_cancellation,
+        use_run_actor,
+    )
     from tldw_chatbook.Chat.console_agent_bridge import _StreamingModelAdapter
 
     original_scope = _StreamingModelAdapter.run_scope
@@ -350,11 +357,21 @@ def test_child_before_primary_cannot_consume_native_first_call(
                 yield
                 return
             errors = []
+            primary_cancellation = current_model_run_cancellation()
+            assert primary_cancellation is not None
 
             def run_child():
                 try:
                     with (
                         adapter.child_lifeline(),
+                        use_run_actor(
+                            CurrentRunActor(
+                                kind="subagent",
+                                run_id="fixture-child",
+                                parent_run_id=run_id,
+                            )
+                        ),
+                        use_model_run_cancellation(threading.Event().is_set),
                         original_scope(adapter, "fixture-child", "subagent"),
                     ):
                         adapter.chat_call(
@@ -389,6 +406,7 @@ def test_child_before_primary_cannot_consume_native_first_call(
             if errors:
                 assert isinstance(errors[0], child_failure)
             assert adapter._thread_loop.run_scope == (run_id, "primary")
+            assert current_model_run_cancellation() is primary_cancellation
             yield
         assert getattr(adapter._thread_loop, "run_scope", None) is None
 
