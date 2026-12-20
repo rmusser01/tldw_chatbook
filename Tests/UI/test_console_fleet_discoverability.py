@@ -354,6 +354,10 @@ async def test_fleet_coachmark_says_it_hides_for_good_and_stays_hidden():
         dismiss = console.query_one("#console-fleet-coachmark-dismiss", Button)
         assert banner.display is True
         assert str(dismiss.label) == "Don't show again"
+        for _ in range(40):  # a loaded host can lay the banner out a frame late
+            if dismiss.region.width:
+                break
+            await pilot.pause(0.05)
         assert dismiss.region.width >= len("Don't show again") + 2
         assert dismiss.region.right <= banner.region.right
 

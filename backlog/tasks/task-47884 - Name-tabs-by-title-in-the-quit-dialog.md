@@ -41,6 +41,8 @@ Cause (traced on base 64e6b4b137):
 This is deliberate. ADR-098, section "Loss-dialog label clarification (2026-10-31, TASK-33628.17)" (`backlog/decisions/098-visible-bounded-console-prompt-queue.md:210-227`), says the close and quit projections "must not include session titles". The reason it gives: an auto-title can be the complete first prompt, and a renamed title can hold private text. It also rules that sanitizing or truncating does not make either content-free. TASK-33628.17 (label `privacy`) implemented it, and `Tests/UI/test_console_session_close_impact.py` and `Tests/UI/test_app_quit_guard.py` pin "Tab N" and the numbering note.
 
 AC#1 cannot be met without amending ADR-098 and reversing TASK-33628.17. No code was changed. Owner choices: (a) amend ADR-098 so the dialogs may show the strip's visible (truncated) titles; (b) keep positional labels and make them findable instead, for example by showing tab numbers in the strip.
+
+Re-checked 2026-12-20 when asked to finish the task: ADR-098 (lines 210-227) is unchanged and still rules out titles in the close and quit projections, "Sanitization and truncation do not make either content-free". An owner ruling is still needed before AC#1 can be met. Option (a) means amending ADR-098 and changing `tab_display_title` plus the pins in `test_console_session_close_impact.py` and `test_app_quit_guard.py`. Option (b) changes the tab strip, which ADR-098 says "keeps its normal titles", and touches the strip-fit tests.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
