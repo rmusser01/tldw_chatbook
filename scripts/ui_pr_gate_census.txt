@@ -4806,3 +4806,6 @@ Tests/UI/test_approval_interaction.py::test_card_shows_the_workspace_name_and_ke
 # TASK-47888 (2026-12-19): with More options open, a single-call card shows each decision
 # once, painted with the shipping CSS (one case, ~7 s locally).
 Tests/UI/test_approval_interaction.py::test_more_options_shows_each_decision_once
+# TASK-47889 (2026-12-19): a disabled composer-menu row clears 3:1 painted, in the
+# lowest-contrast shipped light theme (one case, ~3 s locally).
+Tests/UI/test_console_modal_theme_frames.py::test_disabled_composer_menu_rows_read_in_every_theme[paper_light]

@@ -8224,7 +8224,7 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
 .console-composer-menu-item:disabled {
     text-style: none;
     text-opacity: 1;
-    color: rgb(245,245,245);
+    color: $ds-text-disabled-readable;
 }
 
 .console-frame-solid, .console-frame-quiet { border: none !important; }

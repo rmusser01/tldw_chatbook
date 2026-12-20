@@ -2682,7 +2682,7 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
 .console-composer-menu-item:disabled {
     text-style: none;
     text-opacity: 1;
-    color: rgb(245,245,245);
+    color: $ds-text-disabled-readable;
 }
 
 /* Explicit Console frame states (ADR-161): replace inline edge painting.
