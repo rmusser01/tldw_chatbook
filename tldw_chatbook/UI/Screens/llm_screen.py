@@ -65,6 +65,7 @@ from ...Widgets.ModelArtifacts import (
     ManagedGGUFRuntimeChoiceModal,
     ModelInstallModal,
 )
+from ...Widgets.ModelArtifacts.plan_panel import insufficient_space_recovery
 from ..Lab_Modules.lab_rail_layout import LAB_RAIL_INSPECTOR, LAB_RAIL_LEFT
 from ..Lab_Modules.lab_server_status import (
     LAB_SERVER_SOURCES,
@@ -189,19 +190,6 @@ class _VllmProfileDeleteConfirmationDialog(ConfirmationDialog):
         for button in self.query(Button):
             button.disabled = True
         return super().dismiss(result)
-
-
-def _insufficient_space_recovery(report: object) -> str | None:
-    """Return byte-exact bounded recovery for one ungrantable real plan."""
-
-    from tldw_chatbook.Model_Artifacts.acquisition import PreflightReport
-
-    if type(report) is not PreflightReport or report.sufficient_space:
-        return None
-    return (
-        f"Insufficient space — {report.required_bytes:,} bytes required; "
-        f"{report.free_bytes:,} bytes free. Free space, then select Retry install."
-    )
 
 
 #: (section title, ((view key, label), ...)) in rail order. The view keys are
@@ -2030,7 +2018,7 @@ class LLMScreen(LabScreen):
         """Start provisioning only after explicit consent."""
         if not confirmed:
             report = self._model_install_pending_report
-            self._clear_curated_install_state(_insufficient_space_recovery(report))
+            self._clear_curated_install_state(insufficient_space_recovery(report))
             return
         reference = self._model_install_reference
         if reference is not None:
@@ -2344,7 +2332,7 @@ class LLMScreen(LabScreen):
         if isinstance(error, _AudioCppConsentDeclined):
             self._model_install_worker = None
             self._clear_curated_install_state(
-                _insufficient_space_recovery(self._model_install_pending_report)
+                insufficient_space_recovery(self._model_install_pending_report)
             )
             return
         if error is not None:
