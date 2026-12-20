@@ -3900,8 +3900,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 33,
-      "diagnostic_digest": "47e121c0272a63cba25c",
+      "call_count": 32,
+      "diagnostic_digest": "893f4ed9cd5cf603b1c4",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/STTS_Window.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -4215,8 +4215,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 9,
-      "diagnostic_digest": "fc1475d0b9b4f535254a",
+      "call_count": 8,
+      "diagnostic_digest": "59b8626478feb257a19c",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Speech/speech_catalog_mixin.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -4229,8 +4229,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 25,
-      "diagnostic_digest": "2e743f0394a7c226f6be",
+      "call_count": 18,
+      "diagnostic_digest": "e62e749eff8d8ca29049",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Speech/speech_settings_mixin.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -5262,13 +5262,6 @@
       "diagnostic_digest": "598e53cfec73196e2f16",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Widgets/template_selector.py",
-      "reason": "remaining Chatbook production diagnostic owner"
-    },
-    {
-      "call_count": 2,
-      "diagnostic_digest": "0dccab848f33dcd93e4b",
-      "owner": "TASK-494",
-      "path": "tldw_chatbook/Widgets/voice_blend_dialog.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
