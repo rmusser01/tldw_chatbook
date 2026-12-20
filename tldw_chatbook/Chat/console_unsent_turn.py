@@ -304,6 +304,30 @@ def card_action_finished(
     return None
 
 
+def release_finished_turn(
+    runtime: Any, record: Any, *, accepted: bool, recover_before_acceptance: bool
+) -> None:
+    """Release a finished turn's custody, then tidy the "Not sent" shelf.
+
+    The tail of ``ConsoleRuntime._finish_custodied_turn``: the unbound
+    reasoning seed, then custody (which clears ``record.request``), then
+    ``retire_sent_turn_recoveries`` on the request captured before that.
+    """
+    from tldw_chatbook.Chat.console_received_dispatch import (
+        release_unbound_reasoning_prefill,
+    )
+
+    release_unbound_reasoning_prefill(
+        runtime,
+        record,
+        accepted=accepted,
+        recover_before_acceptance=recover_before_acceptance,
+    )
+    request = record.request
+    runtime._release_custody(record.turn_id)
+    retire_sent_turn_recoveries(runtime, request, accepted=accepted)
+
+
 def retire_sent_turn_recoveries(runtime: Any, request: Any, *, accepted: bool) -> None:
     """Drop the "Not sent" shelf entries an accepted send has just sent.
 

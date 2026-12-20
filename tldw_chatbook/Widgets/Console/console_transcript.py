@@ -114,8 +114,7 @@ from tldw_chatbook.Widgets.Console.console_assistant_turn import (
     ConsoleActivityActivated,
     ConsoleActivityDisclosure,
     ConsoleAssistantTurnWidget,
-    TranscriptButton,
-    TranscriptCompositionMixin,
+    TranscriptButton, TranscriptCompositionMixin,
     raw_cli_status_copy,
 )
 from tldw_chatbook.Widgets.Console.console_canvas_card import (
@@ -2788,7 +2787,6 @@ def console_transcripts_on_screen(
 class ConsoleTranscript(VerticalScroll):
     """Focusable native Console transcript with compact rule-separated messages."""
 
-    can_focus = True
     FOCUS_ON_CLICK = False  # TASK-47863: typing stays in the draft; F6 focuses it
     _turn_file_cards_shown: bool = True  # TASK-35645: last rendered switch (the default)
 

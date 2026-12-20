@@ -2127,7 +2127,9 @@ _BUDGETS: dict[str, int] = {
     # (code review, Minor 4): a public console_local_marks_service wrapper
     # for the setup probe. 7229, exact.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/Chat/console_runtime.py": 7222,
+    # 2026-12-20, TASK-47869 (shrink): 7222 -> 7221 (-1), exact; the finished
+    # turn's release tail moved to console_unsent_turn.release_finished_turn.
+    "tldw_chatbook/Chat/console_runtime.py": 7221,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in
