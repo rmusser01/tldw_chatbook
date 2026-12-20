@@ -722,6 +722,7 @@ async def test_a_raw_command_after_a_failed_arrival_read_is_held_until_a_reread(
     assert read_emergency_stop(persisted_stop).active
 
 
+@pytest.mark.emergency_stop_unavailable
 def test_still_held_with_unknown_path_bumps_serial_and_surfaces_unavailable_copy(
     monkeypatch, tmp_path
 ) -> None:
@@ -762,9 +763,7 @@ def test_still_held_with_unknown_path_bumps_serial_and_surfaces_unavailable_copy
     monkeypatch.setattr(
         emergency_stop,
         "current_emergency_stop",
-        lambda: emergency_stop.EmergencyStopState(
-            active=True, reason=emergency_stop.STATE_UNAVAILABLE_REASON
-        ),
+        emergency_stop.stop_state_unavailable,
     )
     refusal = emergency_stop_hold.raw_cli_refusal(screen)
     assert refusal == emergency_stop.STATE_UNAVAILABLE_COPY
