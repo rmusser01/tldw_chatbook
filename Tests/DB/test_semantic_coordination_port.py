@@ -262,7 +262,7 @@ def _mobile_service(monkeypatch, tmp_path):
 
     # Served mobile writes now use the normal served Console runtime.
     monkeypatch.setattr(serve, "check_web_server_available", lambda: True)
-    monkeypatch.setattr(serve, "get_cli_setting", lambda *_args, default: default)
+    monkeypatch.setattr(serve, "get_cli_setting", lambda section, key, default: default)
     monkeypatch.setattr(serve, "create_server", _stop)
     return serve.run_web_server
 

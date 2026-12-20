@@ -262,6 +262,9 @@ def _collect_previous_owner_during_admission(root):
     def collect_at_holder_entry(frame, event, _argument):
         if event != "call" or frame.f_code is not holder_entry:
             return
+        # Only the first holder forces collection. Further admissions start
+        # fresh threads after the previous owner has already been released.
+        threading.setprofile(None)
         sys.setprofile(None)
         assert frame.f_locals["self"].key[1] == second_bootstrap
         assert first_ref() is not None

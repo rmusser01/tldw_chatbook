@@ -1043,8 +1043,9 @@ def test_repaired77_false_native76_constructor_refuses(
         db = SubscriptionsDB(tmp_path / "false76.sqlite")
         db.close()
     path = tmp_path / "false76.sqlite"
-    db = CharactersRAGDB(path, client_id="fresh77")
-    try:
+    # A relabelled current database contains mobile receipts and is rejected
+    # by preview preflight before the v76 receipt catalog can be inspected.
+    with chachanotes_db_at_version(path, 77, client_id="fresh77") as db:
         connection = db.get_connection()
         if dictionary:
             connection.execute("DROP TRIGGER chat_dictionaries_au")
@@ -1054,8 +1055,6 @@ def test_repaired77_false_native76_constructor_refuses(
             (CharactersRAGDB._SCHEMA_NAME,),
         )
         connection.commit()
-    finally:
-        db.close_connection()
     with closing(sqlite3.connect(path)) as connection:
         before = tuple(connection.iterdump())
     with pytest.raises(SchemaError, match="unsupported native receipt catalog"):
