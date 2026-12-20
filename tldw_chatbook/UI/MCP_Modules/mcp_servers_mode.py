@@ -539,7 +539,8 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
                     tooltip=(
                         "Turn on what chats and agents can use (Full agent "
                         "tools, file and note tools). Separate from the "
-                        "built-in server's on/off for outside MCP apps."
+                        "built-in server's on/off for outside MCP apps. "
+                        "With Source on Server, it switches Source to Local."
                     ),
                 )
             # A5: the aggregate line is a neutral sentence with a small

@@ -56,6 +56,7 @@ Review r1 (2026-12-20):
 - The button is always shown. The built-in row exists only under the Local source (`_collect_snapshots`), so in Server the press posts `MCPRail.SourceChanged("local")` and then `ServerRowSelected(BUILTIN_SERVER_KEY)`, which the workbench handles in order. mcp_workbench.py is unchanged (2 lines of size headroom).
 - The focus flag is taken by the first detail with a snapshot after the press, gates or not, so no later visit lands on Full agent tools. It survives the overview pass of the source switch.
 - Tests: `Tests/UI/test_mcp_servers_mode.py::test_overview_tool_gates_button_lands_on_the_gates_from_either_source[local|server]` runs the real WorkbenchApp path ([server] red before: the button was hidden). `::test_a_tool_gates_press_never_lands_focus_on_a_later_visit` was red before (the flag stayed set). They replace the canvas-only `test_overview_tool_gates_button_opens_the_builtin_detail_at_its_gates` and `test_overview_tool_gates_button_hides_without_a_builtin_row` (the button no longer hides).
+Review r2 (2026-12-20): the button's tooltip now ends "With Source on Server, it switches Source to Local." (constant text), since the press changes Source. The either-source test asserts it (red before), and it now applies the same settings stubs as test_mcp_workbench.py through a shared `stub_workbench_settings(monkeypatch)` helper; that module's autouse fixture calls the same helper.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

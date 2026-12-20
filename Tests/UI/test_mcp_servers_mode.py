@@ -2240,7 +2240,7 @@ async def test_local_detail_toolbar_offers_lifecycle_actions():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source", ["local", "server"])
 async def test_overview_tool_gates_button_lands_on_the_gates_from_either_source(
-    source,
+    source, monkeypatch
 ):
     """TASK-47892: the gates were reachable only by opening the built-in MCP
     server's row (badge "Off (opt-in)", about outside apps). "Tool gates" on
@@ -2249,11 +2249,12 @@ async def test_overview_tool_gates_button_lands_on_the_gates_from_either_source(
     The row exists only under the Local source, so from Server the button
     switches to Local first (review r1: it used to be hidden there).
     """
-    from Tests.UI.test_mcp_workbench import WorkbenchApp
+    from Tests.UI.test_mcp_workbench import WorkbenchApp, stub_workbench_settings
     from tldw_chatbook.MCP.readiness import BUILTIN_SERVER_KEY
     from tldw_chatbook.UI.MCP_Modules.mcp_rail import MCPRail
     from tldw_chatbook.UI.MCP_Modules.mcp_workbench import MCPWorkbench
 
+    stub_workbench_settings(monkeypatch)  # review r2: as test_mcp_workbench does
     app = WorkbenchApp()
     async with app.run_test(size=(140, 50)) as pilot:
         await pilot.pause()
@@ -2265,6 +2266,8 @@ async def test_overview_tool_gates_button_lands_on_the_gates_from_either_source(
 
         button = app.query_one("#mcp-open-tool-gates", Button)
         assert button.display and str(button.label) == "Tool gates"
+        # Review r2: the press may change Source, so the tooltip says so.
+        assert "switches Source to Local" in str(button.tooltip)
         button.press()
         for _ in range(20):
             await pilot.pause()
