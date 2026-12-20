@@ -32,6 +32,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from loguru import logger
+
 from tldw_chatbook.Chat.console_turn_preparation import (
     CARD_OWNED_PAUSES,
     SHELF_RELEASABLE_PAUSES,
@@ -302,19 +304,27 @@ def card_action_finished(
     return None
 
 
-def retire_sent_turn_recoveries(runtime: Any, record: Any, *, accepted: bool) -> None:
+def retire_sent_turn_recoveries(runtime: Any, request: Any, *, accepted: bool) -> None:
     """Drop the "Not sent" shelf entries an accepted send has just sent.
 
     TASK-47869: a refused send keeps its text in the composer and an entry on
     the shelf. Sending that text again used to leave the entry behind, still
     offering Restore and Discard for a message that was delivered. Only an
-    entry of the same session with the same text goes, through
-    ``discard_turn_recovery``, so an entry its card holds stays.
+    entry of the same session with the same text and the same attachments
+    goes, through ``discard_turn_recovery``, so an entry its card holds stays.
+    Runs after custody is released and never raises: a shelf that cannot be
+    tidied must not stop the turn's terminal callback.
     """
-    request = getattr(record, "request", None)
     if not accepted or request is None or not str(request.draft or "").strip():
         return
-    for entry in runtime.recoveries_for_session(request.session_id):
-        sent_again = entry.draft.strip() == request.draft.strip()
-        if sent_again and entry.turn_id != request.turn_id:
-            runtime.discard_turn_recovery(entry.turn_id)
+    sent = (request.draft.strip(), tuple(request.attachment_ids))
+    try:
+        for entry in runtime.recoveries_for_session(request.session_id):
+            kept = tuple(getattr(item, "attachment_id", None) for item in entry.attachments)
+            if entry.turn_id != request.turn_id and (entry.draft.strip(), kept) == sent:
+                runtime.discard_turn_recovery(entry.turn_id)
+    except Exception as exc:  # noqa: BLE001 -- the shelf is tidied best effort
+        logger.warning(
+            "Console sent-turn shelf cleanup failed (exception_type={})",
+            type(exc).__name__,
+        )

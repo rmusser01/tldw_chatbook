@@ -42,6 +42,11 @@ Fix:
 - New `retire_sent_turn_recoveries(runtime, record, accepted=)` in tldw_chatbook/Chat/console_unsent_turn.py. When a custodied turn is accepted, it discards the shelf entries of the same session whose draft equals the sent text (stripped), through `discard_turn_recovery`, so an entry its card holds keeps the existing guard. It is called from `_finish_custodied_turn`'s finally block: 2 lines in console_runtime.py, 7228 of a 7229-line budget. Edited text that differs from the refused message keeps its entry, because the banner refers to that other text. Discard already cleared an entry, and the test pins it.
 - Test (red first: the entry survived the accepted resend): Tests/UI/test_console_blocked_send_recovery.py::test_a_refused_message_sent_later_clears_its_not_sent_shelf. It runs through the real ChatScreen: archive the chat, send "Second" (refused, shelf shown), unarchive, send "Second" (accepted, shelf gone, no recoveries left), archive again, send "Third", press Discard (shelf gone).
 - Docs: context-and-rag.md (the Not sent shelf paragraph).
+Review fixes (2026-12-20):
+- Order and guard: `retire_sent_turn_recoveries` ran in `_finish_custodied_turn`'s finally before `_release_custody` and the terminal callback, so a storage error from `discard_turn_recovery` (raised on purpose) skipped both. It now runs after release, using the request captured before release clears it. It never raises: a failure logs `exception_type` only.
+- Matching: an entry is retired only when its text and its attachment ids equal the sent request's, so the same words sent without the image keep the entry.
+- Tests (red at 1a73363bf1): Tests/Chat/test_console_runtime_shutdown.py::test_an_accepted_send_retires_a_shelf_entry_only_with_its_attachments and ::test_a_shelf_that_cannot_be_tidied_still_releases_the_turn.
+- Diagnostic inventory: one new TASK-492 call, `logger.warning("Console sent-turn shelf cleanup failed (exception_type={})", type(exc).__name__)`, with no draft text or ids. Docs/security/production-diagnostic-inventory.json was regenerated after reading it with `--statements`.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
