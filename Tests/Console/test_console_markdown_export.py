@@ -87,9 +87,9 @@ async def test_the_filesystem_work_runs_off_the_event_loop_thread(
     seen: list[int] = []
     original = markdown_export._validate_and_write
 
-    def _recording(path_text: str, markdown: str):
+    def _recording(path_text: str, markdown: str, *replace: bool):
         seen.append(threading.get_ident())
-        return original(path_text, markdown)
+        return original(path_text, markdown, *replace)
 
     monkeypatch.setattr(markdown_export, "_validate_and_write", _recording)
 
@@ -240,11 +240,13 @@ class _SaveCodeScreen:
 )
 @pytest.mark.asyncio
 async def test_save_code_prompts_writes_through_validation_and_names_the_path(
-    tmp_path, language, number, default_name
+    tmp_path, monkeypatch, language, number, default_name
 ) -> None:
     """TASK-47865: Save code N… writes one fence and reports where it went."""
+    monkeypatch.setenv("HOME", str(tmp_path))
     screen = _SaveCodeScreen()
     markdown_export.save_code_block(screen, "print('hi')\n", language, number)
+    await screen.workers.pop()  # The free-name check runs off the UI loop.
 
     (modal, callback), = screen.pushed
     assert modal._default_path.endswith(default_name)
@@ -260,9 +262,13 @@ async def test_save_code_prompts_writes_through_validation_and_names_the_path(
 
 
 @pytest.mark.asyncio
-async def test_save_code_refused_path_is_reported_not_written(tmp_path) -> None:
+async def test_save_code_refused_path_is_reported_not_written(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
     screen = _SaveCodeScreen()
     markdown_export.save_code_block(screen, "x = 1\n", "python", 1)
+    await screen.workers.pop()
     (_modal, callback), = screen.pushed
 
     callback(str(tmp_path / "bad\x00name.py"))
@@ -272,3 +278,52 @@ async def test_save_code_refused_path_is_reported_not_written(tmp_path) -> None:
     assert message.startswith("Could not save")
     assert kwargs["severity"] == "error"
     assert not [path for path in tmp_path.iterdir() if path.name.startswith("bad")]
+
+
+@pytest.mark.asyncio
+async def test_save_code_suggests_a_name_no_file_has_yet(tmp_path, monkeypatch) -> None:
+    """TASK-47865 review: the default was always ~/Downloads/code-N.ext, so a
+    second save of block 1 overwrote the first without a word."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    downloads = tmp_path / "Downloads"
+    downloads.mkdir()
+    (downloads / "code-1.py").write_text("first", encoding="utf-8")
+    (downloads / "code-1-2.py").write_text("second", encoding="utf-8")
+    screen = _SaveCodeScreen()
+    markdown_export.save_code_block(screen, "x = 1\n", "python", 1)
+    await screen.workers.pop()
+
+    (modal, _callback), = screen.pushed
+    assert modal._default_path == str(downloads / "code-1-3.py")
+
+
+@pytest.mark.parametrize("replace", (False, True), ids=("cancel", "replace"))
+@pytest.mark.asyncio
+async def test_save_code_asks_before_replacing_a_typed_path_that_exists(
+    tmp_path, monkeypatch, replace
+) -> None:
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    target = tmp_path / "keep.py"
+    target.write_text("mine", encoding="utf-8")
+    screen = _SaveCodeScreen()
+    markdown_export.save_code_block(screen, "x = 1\n", "python", 1)
+    await screen.workers.pop()
+    (_modal, save), = screen.pushed
+
+    save(str(target))
+    await screen.workers.pop()
+    assert target.read_text(encoding="utf-8") == "mine"
+    assert screen.notices == []
+    dialog, confirm = screen.pushed[-1]
+    assert isinstance(dialog, ConfirmationDialog)
+    assert "keep.py already exists" in dialog.message
+
+    confirm(replace)
+    if replace:
+        await screen.workers.pop()
+    assert screen.workers == []
+    assert target.read_text(encoding="utf-8") == ("x = 1\n" if replace else "mine")
+    expected = [(f"Saved keep.py to {tmp_path}.", {"markup": False})]
+    assert screen.notices == (expected if replace else [])

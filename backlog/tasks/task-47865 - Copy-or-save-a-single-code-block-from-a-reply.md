@@ -44,6 +44,9 @@ Copy copied the whole message (Chat/console_message_actions.py "copy" dispatch, 
 - Docs: Docs/User_Guide/console/chat-basics.md (More… contents and a "take one code block" paragraph).
 
 Files: tldw_chatbook/Chat/console_message_actions.py, tldw_chatbook/Chat/console_ephemeral.py, tldw_chatbook/UI/Console_Modules/message.py, tldw_chatbook/UI/Console_Modules/markdown_export.py, tldw_chatbook/Widgets/Console/console_save_markdown_modal.py, the three test files, chat-basics.md.
+Review fixes (2026-12-20):
+- Major: Save code N… overwrote without asking. The suggested `~/Downloads/code-N.ext` is now the first free name (`code-1-2.py`, …), worked out off the UI loop before the prompt opens (`_free_path`). A typed path that exists is opened with exclusive create ("x"), so nothing is replaced unasked. The resulting `MarkdownFileExists` asks through `ConfirmationDialog` ("Replace file?"), and Replace writes it over. Save .md for a whole chat keeps its existing replace behaviour.
+- Tests (red at 1a73363bf1): Tests/Console/test_console_markdown_export.py::test_save_code_suggests_a_name_no_file_has_yet and ::test_save_code_asks_before_replacing_a_typed_path_that_exists[cancel|replace]. Docs: chat-basics.md.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

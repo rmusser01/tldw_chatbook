@@ -49,6 +49,14 @@ class MarkdownSaveError(Exception):
     """A markdown save that could not complete; the message is user-facing."""
 
 
+class MarkdownFileExists(MarkdownSaveError):
+    """The file is already there and this save may not replace it unasked."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"{path.name} already exists in {path.parent}.")
+        self.path = path
+
+
 @contextmanager
 def _one_writer_per_file(path: Path) -> Iterator[None]:
     """Hold the write lock for ``path`` until the block ends (Qodo #2932).
@@ -138,13 +146,17 @@ async def save_conversation_markdown(screen: Any, target: Any) -> None:
     )
 
 
-async def write_markdown_file(path_text: str, markdown: str) -> Path:
+async def write_markdown_file(
+    path_text: str, markdown: str, *, replace: bool = True
+) -> Path:
     """Validate ``path_text`` and write ``markdown`` there, off the UI loop.
 
     Args:
         path_text: The path as the user typed it; ``~`` is expanded, and a
             relative path is taken from the working directory.
         markdown: The rendered document.
+        replace: False to create the file only; an existing one raises
+            ``MarkdownFileExists`` and is left as it was (TASK-47865).
 
     Returns:
         The absolute path that was written.
@@ -157,10 +169,10 @@ async def write_markdown_file(path_text: str, markdown: str) -> Path:
     # Every step blocks on the filesystem (validation stats the path), and a
     # coroutine worker runs on the UI loop -- a sleeping external disk or a
     # network mount must not freeze the Console.
-    return await asyncio.to_thread(_validate_and_write, path_text, markdown)
+    return await asyncio.to_thread(_validate_and_write, path_text, markdown, replace)
 
 
-def _validate_and_write(path_text: str, markdown: str) -> Path:
+def _validate_and_write(path_text: str, markdown: str, replace: bool = True) -> Path:
     """The blocking half of :func:`write_markdown_file`; runs on a thread."""
     from tldw_chatbook.Utils.path_validation import validate_path_simple
 
@@ -196,7 +208,13 @@ def _validate_and_write(path_text: str, markdown: str) -> Path:
             )
         try:
             parent.mkdir(parents=True, exist_ok=True)
-            target_path.write_text(markdown, encoding="utf-8")
+            if replace:
+                target_path.write_text(markdown, encoding="utf-8")
+            else:  # "x" creates only, in one step: nothing is replaced unasked.
+                with target_path.open("x", encoding="utf-8") as handle:
+                    handle.write(markdown)
+        except FileExistsError as exc:
+            raise MarkdownFileExists(target_path) from exc
         except OSError as exc:
             reason = exc.strerror or type(exc).__name__
             raise MarkdownSaveError(
@@ -205,12 +223,17 @@ def _validate_and_write(path_text: str, markdown: str) -> Path:
     return target_path
 
 
-async def _write_and_report(screen: Any, path_text: str, markdown: str) -> None:
+async def _write_and_report(
+    screen: Any, path_text: str, markdown: str, *, replace: bool = True
+) -> None:
     """Write the export and tell the user how it went -- never raise."""
     # markup=False throughout: these messages carry the path exactly as the
     # user typed it, and "[...]" in a folder name must not be read as markup.
     try:
-        saved = await write_markdown_file(path_text, markdown)
+        saved = await write_markdown_file(path_text, markdown, replace=replace)
+    except MarkdownFileExists as exc:
+        _ask_to_replace(screen, exc.path, path_text, markdown)
+        return
     except MarkdownSaveError as exc:
         screen.app.notify(str(exc), severity="error", markup=False)
         return
@@ -224,11 +247,47 @@ async def _write_and_report(screen: Any, path_text: str, markdown: str) -> None:
     screen.app.notify(f"Saved {saved.name} to {saved.parent}.", markup=False)
 
 
+def _ask_to_replace(screen: Any, existing: Path, path_text: str, markdown: str) -> None:
+    """Confirm before a save replaces ``existing``; Replace writes it over."""
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+    def _replace(confirmed: "bool | None") -> None:
+        if confirmed:
+            screen.run_worker(
+                _write_and_report(screen, path_text, markdown),
+                exclusive=False,
+                group=WRITE_MARKDOWN_WORKER_GROUP,
+            )
+
+    # ConfirmationDialog renders its title and message with markup off.
+    screen.app.push_screen(
+        ConfirmationDialog(
+            title="Replace file?",
+            message=f"{existing.name} already exists in {existing.parent}. Replace it?",
+            confirm_label="Replace",
+            cancel_label="Cancel",
+        ),
+        callback=_replace,
+    )
+
+
+def _free_path(path: Path) -> Path:
+    """``path``, or the first free ``<stem>-N<suffix>`` beside it (blocking)."""
+    candidate = path
+    for number in range(2, 1000):
+        if not candidate.exists():
+            break
+        candidate = path.with_name(f"{path.stem}-{number}{path.suffix}")
+    return candidate  # All taken: the replace prompt still guards it.
+
+
 def save_code_block(screen: Any, source: str, language: str, number: int) -> None:
     """Prompt for a path and write one reply code block there (TASK-47865).
 
     Reuses the Save .md prompt and write: the path goes through
     ``validate_path_simple`` and the toast names the saved file and folder.
+    The suggested name is one no file has yet (``code-1-2.py`` beside an
+    existing ``code-1.py``), and a typed path that exists asks first.
 
     Args:
         screen: The Console ``ChatScreen`` (app, notify and worker host).
@@ -242,17 +301,24 @@ def save_code_block(screen: Any, source: str, language: str, number: int) -> Non
     )
 
     extension = FileExtractor.LANGUAGE_EXTENSIONS.get(language, ".txt")
-    default_path = str(Path.home() / "Downloads" / f"code-{number}{extension}")
+    suggested = Path.home() / "Downloads" / f"code-{number}{extension}"
 
     def _write(chosen: "str | None") -> None:
         if chosen:
             screen.run_worker(
-                _write_and_report(screen, chosen, source),
+                _write_and_report(screen, chosen, source, replace=False),
                 exclusive=False,
                 group=WRITE_MARKDOWN_WORKER_GROUP,
             )
 
-    screen.app.push_screen(
-        ConsoleSaveMarkdownModal(default_path=default_path, title="Save code to…"),
-        callback=_write,
-    )
+    async def _prompt() -> None:
+        # One stat per candidate name: off the UI loop.
+        default_path = await asyncio.to_thread(_free_path, suggested)
+        screen.app.push_screen(
+            ConsoleSaveMarkdownModal(
+                default_path=str(default_path), title="Save code to…"
+            ),
+            callback=_write,
+        )
+
+    screen.run_worker(_prompt(), exclusive=True, group=SAVE_MARKDOWN_WORKER_GROUP)
