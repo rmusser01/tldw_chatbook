@@ -155,5 +155,10 @@ def test_shortened_titles_keep_a_repeat_ordinal_in_rail_and_tab():
     tabs = [ConsoleSessionSurface._display_title(t) for t in (first, second)]
     assert tabs[0] != tabs[1] and tabs[1].endswith("… (2)")
     assert len(tabs[1]) <= 19
-    # Too narrow for the ordinal: plain truncation, still inside the budget.
-    assert cell_len(conversation_title_cells(second, 4)) <= 4
+    # The ordinal outlasts the words, down to the bare "(2)" (review of
+    # TASK-47868: the doc promised it, the code dropped it below 2 cells).
+    narrow = {width: conversation_title_cells(second, width) for width in range(7)}
+    assert narrow == {
+        0: "", 1: "…", 2: "B…", 3: "(2)", 4: "…(2)", 5: "B…(2)", 6: "B… (2)"
+    }  # fmt: skip
+    assert conversation_title_cells("Plain title", 3) == "Pl…"

@@ -27,8 +27,10 @@ layout tour). Everything on this page lives in two places:
 
 **Tab strip.** Each open chat is a tab. A tab's label starts out as
 "Chat 2"-style and takes the text of the first message you send. If an open or
-saved chat already has that title, the new one ends with a number, such as
-"(2)", which stays visible however short the tab or the rail row is. Labels are
+saved chat (archived ones included) already has that title, the new one ends
+with a number, such as "(2)". A shortened tab or rail row trims the words and
+keeps the number; a rail row narrower than the number shows the trimmed title
+instead. Labels are
 trimmed to about 19 characters — hover a tab to see the full title. Each tab
 has a "✕" close button, and the strip always ends with a "New tab" button and
 a "Temporary" button (a chat that is never saved locally and records no

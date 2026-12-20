@@ -2642,31 +2642,70 @@ async def test_repeated_first_messages_get_distinct_titles():
     ]
 
 
-def test_a_saved_chat_with_the_same_title_also_counts(monkeypatch):
+def test_saved_chats_count_by_exact_title_archived_and_past_a_hundred():
+    """TASK-47868 review: saved titles came from an FTS search capped at 100
+    rows that skipped archived chats; now an exact-title query on real SQLite
+    counts every saved chat, punctuation and all."""
+    from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
     from tldw_chatbook.Chat.console_session_titles import (
         distinct_console_session_title,
     )
 
-    searched = []
-
-    class _Db:
-        def search_conversations_by_title(self, query, limit=10):
-            searched.append(query)
-            return [{"title": "Build me a Pac-Man game I w..."}]
-
-    store = SimpleNamespace(sessions=lambda: [], persistence=SimpleNamespace(db=_Db()))
-    title = distinct_console_session_title(
-        store, "Build me a Pac-Man game I want to play"
+    db = CharactersRAGDB(":memory:", "auto-title-test")
+    service = ChatPersistenceService(db)
+    store = ConsoleChatStore(persistence=service)
+    draft = "Build me a Pac-Man game I want to play"
+    first = distinct_console_session_title(store, draft)
+    assert first == "Build me a Pac-Man game I w..."
+    archived_id = service.create_conversation(conversation_title=first)
+    version = db.get_conversation_by_id(archived_id)["version"]
+    ChatConversationService(db).set_conversations_archived(
+        [archived_id], archived=True, expected_versions={archived_id: version}
     )
-    assert title == "Build me a Pac-Man game... (2)"
-    assert searched == ["Build me a Pac-Man game I"]
 
-    class _BrokenDb:
-        def search_conversations_by_title(self, query, limit=10):
-            raise RuntimeError("db closed")
+    titles = [first]
+    for _ in range(120):
+        titles.append(distinct_console_session_title(store, draft))
+        service.create_conversation(conversation_title=titles[-1])
+    assert len(set(titles)) == 121
+    assert titles[1] == "Build me a Pac-Man game... (2)"
+    assert titles[-1] == "Build me a Pac-Man ga... (121)"
 
-    store.persistence = SimpleNamespace(db=_BrokenDb())
+    def closed(*_args, **_kwargs):
+        raise RuntimeError("db closed")
+
+    db.execute_query = closed
     assert distinct_console_session_title(store, "hello") == "hello"
+
+
+def test_a_title_reserved_by_a_first_send_in_flight_counts(tmp_path):
+    """TASK-47868 review: two first sends in flight computed one title each
+    before either was staged; a staged (not yet saved) title now counts."""
+    from Tests.Chat.test_console_durable_turn_acceptance import _ready_store
+    from tldw_chatbook.Chat.console_session_titles import (
+        distinct_console_session_title,
+    )
+
+    _db, _service, store, _preparation, _acceptance = _ready_store(
+        tmp_path, attachments=False
+    )
+    assert distinct_console_session_title(store, "Atomic hello") == "Atomic hello (2)"
+
+
+@pytest.mark.asyncio
+async def test_a_durable_first_send_takes_its_title_at_acceptance():
+    db = CharactersRAGDB(":memory:", "auto-title-durable")
+    service = ChatPersistenceService(db)
+    service.create_conversation(conversation_title="hello")
+    store = ConsoleChatStore(persistence=service)
+    session = store.create_session()
+    controller = ConsoleChatController(store=store, provider_gateway=StreamingGateway())
+
+    result = await controller.submit_draft("hello", session_id=session.id)
+
+    assert result.accepted is True
+    saved = db.get_conversation_by_id(session.persisted_conversation_id)
+    assert (session.title, saved["title"]) == ("hello (2)", "hello (2)")
 
 
 @pytest.mark.asyncio

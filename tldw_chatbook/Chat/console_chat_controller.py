@@ -10691,22 +10691,14 @@ class ConsoleChatController:
                 origin=origin,
                 queue_entry_id=queue_entry_id,
             )
-        staged_title = session.title
-        if (
-            not origin.automatic
-            and resumed_preparation is None
-        ):
-            from .console_session_titles import distinct_console_session_title
-            derived_title = (
-                distinct_console_session_title(self.store, clean_draft)
-                if session.persisted_conversation_id is None
-                and is_default_console_session_title(session.title)
-                else ""
-            )
-            if durable_turn:
-                staged_title = derived_title or session.title
-            else:
+        staged_title: str | None = session.title
+        if not origin.automatic and resumed_preparation is None:
+            if not durable_turn:
                 self._maybe_auto_title_session(session, clean_draft)
+            elif session.persisted_conversation_id is None and (
+                is_default_console_session_title(session.title)
+            ):
+                staged_title = None  # TASK-47868: derived at acceptance, see there.
         staged_attachments = tuple(
             MessageAttachment(
                 data=pending.data,
@@ -12969,7 +12961,7 @@ class ConsoleChatController:
         preparation_outcome: ConsolePreparationOutcome | None,
         prepared_continuation: _PreparedSendContinuation | None,
         echoed_user: ConsoleChatMessage,
-        staged_title: str,
+        staged_title: str | None,
         staged_attachments: tuple[MessageAttachment, ...],
         resolution: ConsoleProviderResolution,
         provider_messages: list[dict[str, Any]],
