@@ -25,6 +25,7 @@ from Tests.UI.library_quit_guard_support import (
     _library,
     _library_app,
     _open_notes,
+    _open_notes_settled,
     _settings_without_splash,
     _until,
 )
@@ -91,7 +92,7 @@ async def test_a_focus_that_went_dead_by_any_route_still_delivers_the_next_key(
     with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
         async with app.run_test(size=SIZE) as pilot:
             screen = await _library(app, pilot)
-            await _open_notes(screen, pilot)
+            await _open_notes_settled(screen, pilot)
             filter_widget = screen.query_one("#library-notes-filter")
 
             removal = filter_widget.remove()
@@ -99,6 +100,12 @@ async def test_a_focus_that_went_dead_by_any_route_still_delivers_the_next_key(
             # The BASE method: bypasses the screen's refusal on purpose.
             Screen.set_focus(screen, filter_widget)
             await removal
+            # TASK-47847: a late entry-focus tick (CI's slow runner) is now a
+            # no-op; inside the armed window it moved focus onto note 1.
+            screen._focus_library_list_entry_if_current(
+                screen._library_list_entry_focus_generation
+            )
+            await pilot.pause()
             assert screen.focused is filter_widget and not filter_widget.is_attached, (
                 "precondition: the corpse state the review observed"
             )

@@ -19,6 +19,7 @@ from Tests.UI.library_quit_guard_support import (
     _library,
     _library_app,
     _open_notes,
+    _open_notes_settled,
     _settings_without_splash,
     _until,
 )
@@ -84,7 +85,7 @@ async def test_a_focus_that_went_dead_by_any_route_still_delivers_the_next_key_a
     with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
         async with app.run_test(size=WIDE) as pilot:
             screen = await _library(app, pilot)
-            await _open_notes(screen, pilot)
+            await _open_notes_settled(screen, pilot)
             filter_widget = screen.query_one("#library-notes-filter")
 
             removal = filter_widget.remove()
@@ -216,12 +217,12 @@ async def test_rows_all_being_replaced_wait_for_the_replacement_rows_not_the_fil
     with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
         async with app.run_test(size=WIDE) as pilot:
             screen = await _library(app, pilot)
-            await _open_notes(screen, pilot)
+            await _open_notes_settled(screen, pilot)
             old_rows = list(screen.query(".library-notes-row"))
             assert old_rows, "precondition: a list with rows"
             filter_input = screen.query_one("#library-notes-filter")
             # Park focus somewhere that is neither the filter nor a row first:
-            # entry focus has already landed on the filter here, and
+            # entry focus has landed on the first row here, and
             # ``App._prune`` resets a focused widget's focus synchronously when
             # it is pruned -- either would hide the picker's own choice.
             elsewhere = next(
