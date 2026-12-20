@@ -12503,13 +12503,10 @@ class SettingsScreen(BaseAppScreen):
         active_workspace = self._active_workspace_record()
         sync_scope = self._active_sync_scope(active_workspace)
         server_profile_id = sync_scope["server_profile_id"]
-        if not server_profile_id:
+        if not server_profile_id:  # TASK-47896: a state, not a fault
             return (
-                ("Manual sync status", "blocked"),
-                (
-                    "Manual sync preview",
-                    "Manual Sync requires an active server profile.",
-                ),
+                ("Manual sync status", "local only"),
+                ("Manual sync preview", "Switch Source / Server connects a server."),
                 ("Pending outgoing", "none"),
             )
         issue = self._manual_sync_setup_issue
@@ -18945,8 +18942,9 @@ class SettingsScreen(BaseAppScreen):
             # task-1369 (review): readable first paint, never
             # "loading; pending outgoing: unknown".
             return "Loading sync status..."
-        pending = rows.get("Pending outgoing", "unknown")
-        return f"{status}; pending outgoing: {pending}"
+        if status == "local only":  # TASK-47896: neutral, with the next step
+            return "off (local only) · to sync: Advanced / Diagnostics ▸ Switch Source / Server"
+        return f"{status}; pending outgoing: {rows.get('Pending outgoing', 'unknown')}"
 
     def _manual_sync_action(self) -> tuple[str, bool]:
         rows = dict(self.manual_sync_rows)
