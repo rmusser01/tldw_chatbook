@@ -110,7 +110,7 @@ def test_explicit_console_resolution_keeps_the_log_in_the_chat_scratch(
     tmp_path,
     monkeypatch,
 ):
-    """TASK-47900 (ADR-408): this used to pin the writable workspace folder
+    """TASK-47900 (ADR-414): this used to pin the writable workspace folder
     as the Console's log root; the log now stays in the chat's scratch."""
     from tldw_chatbook.Tools import workspace_file_roots as ws_roots
 
@@ -422,7 +422,7 @@ def test_legacy_undotted_log_directory_is_migrated_and_hidden_on_bind(
     sandbox = tmp_path / "sandbox"
     workspace = tmp_path / "genuine-workspace"
     _workspace_seams(monkeypatch, sandbox, workspace)
-    # TASK-47900 (ADR-408): bind() writes only under the app-owned sandbox
+    # TASK-47900 (ADR-414): bind() writes only under the app-owned sandbox
     # root now and never touches a bound folder, so the migration is pinned
     # at the root it actually runs on.
 
@@ -474,7 +474,7 @@ def test_legacy_and_dotted_log_directories_both_merge_without_clobbering(
     sandbox = tmp_path / "sandbox"
     workspace = tmp_path / "genuine-workspace"
     _workspace_seams(monkeypatch, sandbox, workspace)
-    # TASK-47900 (ADR-408): bind() writes only under the app-owned sandbox
+    # TASK-47900 (ADR-414): bind() writes only under the app-owned sandbox
     # root now and never touches a bound folder, so the migration is pinned
     # at the root it actually runs on.
 
@@ -530,7 +530,7 @@ def test_legacy_migration_skips_a_colliding_run_id_without_overwriting(
     sandbox = tmp_path / "sandbox"
     workspace = tmp_path / "genuine-workspace"
     _workspace_seams(monkeypatch, sandbox, workspace)
-    # TASK-47900 (ADR-408): bind() writes only under the app-owned sandbox
+    # TASK-47900 (ADR-414): bind() writes only under the app-owned sandbox
     # root now and never touches a bound folder, so the migration is pinned
     # at the root it actually runs on.
 

@@ -313,7 +313,7 @@ def resolve_log_root(
     """Return the directory the log tree is created under, or ``None``.
 
     Always the app-owned tool sandbox root, never a bound workspace folder
-    (TASK-47900, ADR-408): a writable folder is the user's project, and the
+    (TASK-47900, ADR-414): a writable folder is the user's project, and the
     log used to land there as ``.agent-runs/``. Logs written there before
     the move stay put; ``legacy_log_roots`` lets readers find them. Any
     failure resolves to ``None`` (logging off) rather than to a wider or

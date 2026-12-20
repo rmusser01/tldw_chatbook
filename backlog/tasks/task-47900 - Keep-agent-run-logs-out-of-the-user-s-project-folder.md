@@ -30,7 +30,7 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 2. Find every place that picks the log root. `run_log.resolve_log_root` (AgentService and the Console's non-native path) and `native_source_storage._AgentSources.prepare` (the Console's native path) both prefer `roots[1]`, a bound folder. Make both use `roots[0]`, the app-owned sandbox or chat scratch. Leave `bind()`'s unconditional dotting alone.
 3. Keep logs older versions left in folders readable without moving them: `legacy_log_roots()` returns the bound folders, `resolve_existing_log_dir` searches them after the log root, and `search_run_log scope="conversation"` admits them, only for runs it cannot find under the log root.
 4. TDD: pin the new root (writer and resolver), a folder that stays untouched with old logs in it, and a legacy log found by the reader and by an end-to-end cross-run search. Re-point the pre-existing tests whose premise was the folder root.
-5. Record the decision as ADR-408, amend spec §3.3, and say where logs live in the user guide.
+5. Record the decision as ADR-414, amend spec §3.3, and say where logs live in the user guide.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -38,11 +38,11 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 New run logs no longer land in a bound folder. `resolve_log_root` and the Console's native source selection both return `roots[0]` of `allowed_file_roots`. That is `<user data>/tool_sandbox/.agent-runs/` outside the Console, and the chat's private scratch in the Console, which is what an unbound chat already used. No new profile path was added, and the backup owner and census are unchanged.
 
-Why the log was in the folder: the run-memory spec §3.3 wanted a user-visible artifact. TASK-1270's guarantee (sub-agents cannot read the parent's log through `grep_files`/`glob_files`) still holds: `bind()` still dots the directory, and the log now sits only under the sandbox or scratch root. The decision is ADR-408 (new; no earlier ADR recorded the folder choice), with a dated amendment at the top of spec §3.3 and a README row.
+Why the log was in the folder: the run-memory spec §3.3 wanted a user-visible artifact. TASK-1270's guarantee (sub-agents cannot read the parent's log through `grep_files`/`glob_files`) still holds: `bind()` still dots the directory, and the log now sits only under the sandbox or scratch root. The decision is ADR-414 (new; no earlier ADR recorded the folder choice), with a dated amendment at the top of spec §3.3 and a README row.
 
 Old logs: nothing in a folder is written, renamed or deleted. `legacy_log_roots()` returns the bound folders (read roots). `resolve_existing_log_dir(..., legacy_roots=...)` searches them after the log root. `search_run_log scope="conversation"` opens the new `legacy_history_execution` (which admits those folders) only when a run's log is missing from the log root, so an ordinary search never enumerates folders. An eager first version opened the workspace registry on every search and left a profile lease held; `test_saved_history_is_admitted_at_its_real_read_boundary[history]` caught it. The Console's View full log reads through a process-local locator that records the new root, so it needs no fallback.
 
-Trade-offs, recorded in ADR-408:
+Trade-offs, recorded in ADR-414:
 - In a folder-bound Console chat, logs now end with the chat's scratch, as an unbound chat's always did.
 - TASK-1270's undotted-to-dotted rename now runs only under the log root, so a folder whose last agent run predates 2026-07-28 keeps an undotted `agent-runs/`. The user guide says those folders are safe to delete.
 - Per-folder keying was skipped: run ids are UUIDs and every reader resolves by run id.
@@ -51,7 +51,7 @@ Tests: new `test_real_resolve_log_root_never_picks_a_bound_workspace_folder` (re
 
 Diagnostic inventory: `run_log.py` gained one debug call (`run log: legacy roots unavailable category={}` with the exception class name only; no user content, secret, path or URL), reviewed with `--statements` and the pin regenerated.
 
-Files: `Agents/run_log.py`, `Agents/native_source_storage.py`, `Agents/activation.py`, `Agents/agent_run_tools.py`, `Chat/console_ordinary_tree.py` (comments), ADR-408 and the decisions README, the spec, `Docs/User_Guide/console/agent-runs-and-tools.md`, and the tests above.
+Files: `Agents/run_log.py`, `Agents/native_source_storage.py`, `Agents/activation.py`, `Agents/agent_run_tools.py`, `Chat/console_ordinary_tree.py` (comments), ADR-414 and the decisions README, the spec, `Docs/User_Guide/console/agent-runs-and-tools.md`, and the tests above.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

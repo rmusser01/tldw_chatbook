@@ -273,7 +273,7 @@ def legacy_history_execution(service: object) -> Iterator[tuple[Path, ...]]:
     """Admit the bound folders that may hold logs written before TASK-47900.
 
     Opened only when a run's log is not under the log root, so an ordinary
-    history search never enumerates folders (ADR-408).
+    history search never enumerates folders (ADR-414).
     """
     from .run_log import legacy_log_roots
 

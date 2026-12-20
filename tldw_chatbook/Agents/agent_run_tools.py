@@ -1942,7 +1942,7 @@ class AgentRunTools:
                             else:
                                 directory = resolve_existing_log_dir(candidate_id)
                             resolved_runs.append((candidate_id, directory))
-                    # TASK-47900 (ADR-408): a run logged into a bound folder
+                    # TASK-47900 (ADR-414): a run logged into a bound folder
                     # before the move is looked up there, only when missing.
                     missing = standard_resolver and history_root is not None and any(
                         d is None for i, d in resolved_runs if i != self.run_id

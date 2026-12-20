@@ -191,7 +191,7 @@ def test_workspace_folder_inside_the_sandbox_is_dotted_and_hidden_from_grep(
         f"a workspace folder resolving inside the sandbox root must still "
         f"get the DOTTED name; got {writer.log_dir.parent.name!r}"
     )
-    # TASK-47900 (ADR-408): the log is under the sandbox, never the folder.
+    # TASK-47900 (ADR-414): the log is under the sandbox, never the folder.
     assert writer.log_dir.parent.parent == sandbox
 
     writer.append(
@@ -259,7 +259,7 @@ def test_bound_workspace_folder_also_gets_dotted_and_hidden_from_grep(
         f"a genuinely bound workspace folder must now get the DOTTED name "
         f"too; got {writer.log_dir.parent.name!r}"
     )
-    # TASK-47900 (ADR-408): the log is under the sandbox, never the folder.
+    # TASK-47900 (ADR-414): the log is under the sandbox, never the folder.
     assert writer.log_dir.parent.parent == sandbox
 
     writer.append(

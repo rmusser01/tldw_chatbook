@@ -705,7 +705,7 @@ def test_workspace_folder_resolving_inside_the_sandbox_still_gets_dotted_name(
     writer.bind("run-abc")
 
     assert writer.is_active is True
-    # TASK-47900 (ADR-408): the log is under the sandbox, never the folder.
+    # TASK-47900 (ADR-414): the log is under the sandbox, never the folder.
     assert writer.log_dir == sandbox_root / ".agent-runs" / "run-abc"
     # The undotted name must never have been created at all.
     assert not (workspace_folder / "agent-runs").exists()
@@ -799,7 +799,7 @@ def test_workspace_folder_outside_the_sandbox_also_gets_dotted_and_hidden(
     writer.bind("run-abc")
 
     assert writer.is_active is True
-    # TASK-47900 (ADR-408): the log is under the sandbox, never the folder.
+    # TASK-47900 (ADR-414): the log is under the sandbox, never the folder.
     assert writer.log_dir == sandbox_root / ".agent-runs" / "run-abc"
     assert not (workspace_folder / "agent-runs").exists(), (
         "the undotted name must never have been created at all"
