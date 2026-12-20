@@ -2,7 +2,7 @@
 
 ```text
 ADR required: yes
-ADR path: backlog/decisions/387-console-one-way-door-permission-floor.md
+ADR path: backlog/decisions/416-console-one-way-door-permission-floor.md
 Reason: Establishes a new cross-module security boundary (non-bypassable one-way door floor) amending ADR-325 (workspace permission profiles and persona policy rules) and ADR-345 (Console run hooks), defining taxonomy, precedence, and per-call single-use stamp invariants.
 ```
 
@@ -101,4 +101,4 @@ Reason: Establishes a new cross-module security boundary (non-bypassable one-way
    - Targeted existing regression suites (`Tests/MCP/test_permission_store*.py`, `Tests/MCP/test_hub_tool_catalog*.py`, `Tests/Agents/test_raw_shell_tool_provider*.py`, `Tests/Agents/test_run_hooks*.py`, `Tests/UI/test_chat_approval_card*.py`, `Tests/UI/test_mcp_permissions_mode*.py`)
    - `Tests/Performance/test_app_import_weight.py -k module_count` (must stay ≤ 687/688)
    - `Tests/Architecture/test_layer_direction.py`, `test_module_size_ratchet.py`, `test_screen_size_ratchet.py`, `Tests/lint/suppression_gate.py`, `scripts/check_backlog_task_files.py`, `scripts/check_ui_pr_gate_census.py`, `ruff check`.
-2. Close `backlog/tasks/task-45712*.md` (`status: Done`, ACs `#1`–`#4` checked, link `ADR-387`, spec, plan, and exact verification counts).
+2. Close `backlog/tasks/task-45712*.md` (`status: Done`, ACs `#1`–`#4` checked, link `ADR-416`, spec, plan, and exact verification counts).

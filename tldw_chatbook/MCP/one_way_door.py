@@ -1,4 +1,4 @@
-"""Single-source-of-truth classifier for Console "one-way door" actions (ADR-387).
+"""Single-source-of-truth classifier for Console "one-way door" actions (ADR-416).
 
 Pure, UI-free, lazily imported module classifying irreversible actions across
 two layers:
@@ -410,7 +410,7 @@ def coerce_one_way_door_verdict(verdict: Any) -> str:
 
 
 class OneWayDoorStampStore:
-    """Thread-safe, single-use, call-id + args-fingerprint stamp store (ADR-387).
+    """Thread-safe, single-use, call-id + args-fingerprint stamp store (ADR-416).
 
     Every stamp is keyed by ``(run_id, call_id)`` and stores the coerced verdict
     (``"approve_once"`` or ``"deny"``), canonical SHA-256 fingerprint of

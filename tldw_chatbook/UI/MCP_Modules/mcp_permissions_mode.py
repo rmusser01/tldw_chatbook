@@ -369,7 +369,7 @@ def format_tool_state_label(effective: EffectiveToolState) -> str:
 
     Shared by `MCPToolsMode` and `MCPWorkbench` so matrix and catalog rows
     render identically: `"Ask ⚠"` (definition changed), `"Ask ⛨"` / `"Off ⛨"`
-    (one-way door, ADR-387), `"Ask ⚑"` (high-risk floor), `"Allow •"` (explicit
+    (one-way door, ADR-416), `"Ask ⚑"` (high-risk floor), `"Allow •"` (explicit
     override), or a bare label.
     """
     owd = getattr(effective, "one_way_door", False)

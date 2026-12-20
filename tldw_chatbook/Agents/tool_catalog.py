@@ -2551,7 +2551,7 @@ class ToolCatalogRegistry:
         )
 
     def classify_one_way_door_call(self, call: ToolCall) -> Any:
-        """Classify ``call`` against ADR-387 Layer A + Layer B using owner metadata."""
+        """Classify ``call`` against ADR-416 Layer A + Layer B using owner metadata."""
         from tldw_chatbook.MCP.one_way_door import classify_invocation_one_way_door
         from tldw_chatbook.MCP.permission_store import BUILTIN_TOOL_SERVER_KEY
 

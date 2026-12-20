@@ -1,4 +1,6 @@
-# ADR-387: Console Irreversible "One-Way Door" Permission Floor
+# ADR-416: Console Irreversible "One-Way Door" Permission Floor
+
+> Renumbered from ADR-387 on 2026-12-20 when unstacking PR #4233 onto `dev` (ADR-387 was taken by `387-background-database-notes.md`).
 
 - **Status:** Accepted
 - **Date:** 2026-12-14

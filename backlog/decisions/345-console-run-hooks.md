@@ -83,6 +83,6 @@ requires process-handle exit signals and an empty Job within the existing
 cleanup deadline. A failed membership snapshot or new admission during
 shutdown makes completion unproven. Native POSIX workflow attachment is unchanged.
 
-## Amendment: Irreversible One-Way Door Floor (ADR-387, 2026-12-14)
+## Amendment: Irreversible One-Way Door Floor (ADR-416, 2026-12-14)
 
-Amended by [ADR-387](387-console-one-way-door-permission-floor.md) (TASK-45712): `PreToolUse` hooks (legacy and v2) remain strictly deny-only and cannot weaken or bypass the irreversible one-way-door floor. Post-hook `updated_input` argument transforms are re-classified against the one-way-door floor at both review and dispatch time, and `is_tool_call_preauthorized` cannot exempt classified one-way-door invocations.
+Amended by [ADR-416](416-console-one-way-door-permission-floor.md) (TASK-45712): `PreToolUse` hooks (legacy and v2) remain strictly deny-only and cannot weaken or bypass the irreversible one-way-door floor. Post-hook `updated_input` argument transforms are re-classified against the one-way-door floor at both review and dispatch time, and `is_tool_call_preauthorized` cannot exempt classified one-way-door invocations.
