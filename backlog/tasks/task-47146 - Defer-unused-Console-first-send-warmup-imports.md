@@ -33,6 +33,9 @@ Avoid paying for profile interviews, recovery catalogs and SSH execution in ordi
 - [x] #15 Lab imports follow the layer map and use explicit application attributes while retaining launch and projector behavior.
 - [x] #16 Managed model and projector ownership tests tolerate ordinary filesystem scheduling delays without weakening ownership assertions.
 - [x] #17 Sync test subprocesses introduced by #4140 have isolated homes and a null keyring.
+- [x] #18 Historical bootstrap, migration and restore checks cover the integrated sync schema.
+- [x] #19 Sync API, application service, SQL ownership, modal and review boundary checks account for current routes.
+- [x] #20 Console send recovery, roleplay, trace index and media duplicate behavior pass targeted regressions. Voice retries reject unexpected attachment names for either role.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -59,6 +62,7 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 15. Place comparison and qualification orchestration beside server lifecycle and projector sources in the domain. Use explicit optional attributes. ADR required: no. ADR path: backlog/decisions/378-llamacpp-runtime-ownership.md. Reason: apply existing layer map and lifecycle ownership without changing contracts.
 16. Reproduce a delayed first lock, allow time for both test leases and rerun the ownership cases.
 17. Pin both companion test environments and account for their five subprocess consumers per TASK-42520.
+18. Compare the dev #4140 failures against actual schema and runtime contracts, repair affected integration points and verify each group independently before requeueing. Preserve security checks and prior coverage.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -84,4 +88,7 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 - Integrated #4301 guards. Moved projector sources into the domain and comparison and qualification orchestration beside the lifecycle owner per ADR-378. Replaced three private name lookups with direct reads. All 335 targeted architecture tests passed, with no inventory drift.
 - A 15 ms delay after the first lock reproduced an ArtifactLeaseTimeoutError on the second for both registration modes. Raised only the projector fixture deadline from 10 to 500 ms. Both delayed cases and 247 targeted Lab tests passed. One opt-in live comparison skipped.
 - On d926f130a7, retained upstream Lab sizes and timer guards. Pinned the null keyring in two Sync test builders and verified all five consumers. Combined run passed 713 tests with one opt-in live comparison skipped.
+- Verified the Sync integration with 253 schema and recovery checks and 305 SDK, service and architecture checks. Updated the modal and Notes launch inventory and separated managed originals from parsed-only duplicate handling. The Library run passed 166 tests with one skip.
+- Local review reproduced adoption of unexpected attachment names on both voice roles. Require absent names on retry. All 459 voice, SQL inventory and module size checks passed. Both worker-retirement cases passed locally after a CI timeout.
+- The holding turn and queued turn now prepare trust independently. The combined rerun passed 713 tests with one opt-in skip, including 187 ordinary and 193 SSH imports under 203. The final local Superpowers review found no blockers.
 <!-- SECTION:NOTES:END -->
