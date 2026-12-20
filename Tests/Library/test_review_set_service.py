@@ -257,3 +257,30 @@ def test_reopen_clears_completion():
     svc.reopen(set_id)
     assert svc.get_review_set(set_id).completed_at is None
     assert svc.get_review_set(set_id).items[0].done is True  # marks kept
+
+
+def test_a_resume_whose_replan_under_the_lock_writes_nothing_keeps_the_revision():
+    """TASK-34000.36 review r1 M5: ``_resume`` plans in a read, then plans again
+    under the write lock. When another writer changed the set in between, so
+    the second plan finds nothing to write (or no set at all), the revision
+    must not move -- "no write, no revision bump". A second plan that does
+    write still bumps it once.
+
+    RED before the fix: the write transaction's exit bumped the revision
+    whether or not anything was written.
+    """
+    service = _service()
+    set_id = service.create_review_set("Read later", "read_later", [(1, "One"), (2, "Two")])
+    with service._db.read_transaction() as conn:
+        stale = service._plan_resume(conn, set_id, [3, 1, 2], {3: "Three"}, 500, False)
+        settled = service._plan_resume(conn, set_id, [1, 2], {}, 500, False)
+    assert not stale.unchanged and settled.unchanged
+    for under_lock in (None, settled):
+        plans = iter([stale, under_lock])
+        before = service.revision
+        service._resume(lambda _conn: next(plans))
+        assert service.revision == before, under_lock
+    plans = iter([stale, stale])
+    before = service.revision
+    service._resume(lambda _conn: next(plans))
+    assert service.revision == before + 1

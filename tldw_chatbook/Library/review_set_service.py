@@ -489,6 +489,8 @@ class ReviewSetService:
 
         The plan is redone under the write lock, so a concurrent writer
         between the two transactions is never overwritten with a stale plan.
+        That second plan may find nothing left to write; then :attr:`revision`
+        stays put, so the lock is taken without :meth:`_write`'s bump.
         """
         with self._db.read_transaction() as conn:
             planned = plan(conn)
@@ -496,13 +498,16 @@ class ReviewSetService:
             return None, False
         if planned.unchanged:
             return planned.review_set, planned.truncated
-        with self._write() as conn:
+        with self._db.transaction() as conn:
             planned = plan(conn)
             if planned is None:
                 return None, False
-            if not planned.unchanged:
-                self._apply_resume(conn, planned)
-            return self._read_review_set(conn, planned.review_set.set_id), planned.truncated
+            if planned.unchanged:
+                return self._read_review_set(conn, planned.review_set.set_id), planned.truncated
+            self._apply_resume(conn, planned)
+            resumed = self._read_review_set(conn, planned.review_set.set_id)
+        self._revision += 1
+        return resumed, planned.truncated
 
     def _plan_resume(
         self,
