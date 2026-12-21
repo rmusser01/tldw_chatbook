@@ -1382,11 +1382,18 @@ async def test_the_received_route_publishes_the_layout_it_captured(
         try:
             if queued:
                 await _press_send(h, DRAFT)
+                # The provider can receive the first request while the composer
+                # still shows Preparing. A press then takes the ordinary route.
+                composer = h.console._console_composer_or_none()
                 await _until(
                     h.pilot,
-                    lambda: len(bodies) == 1,
+                    lambda: (
+                        len(bodies) == 1
+                        and composer._send_label == "Queue"
+                        and not composer._send_blocked
+                    ),
                     timeout=30.0,
-                    what="the first send did not reach the provider",
+                    what="the first send did not reach the provider with Queue ready",
                 )
             source["prompt_definition"]["placement"] = "after"
             await _press_send(h, "Name another color")

@@ -244,7 +244,15 @@ async def test_console_asks_for_a_refreeze_when_it_is_shown_again(
     async with host.run_test(size=(160, 45)) as pilot:
         with eager_tasks():
             console, _composer = await ready_console(host, pilot, gateway)
-            await until(lambda: "conversation_painted" in reasons)
+            # Paint can precede the deferred mount resume. Covering the Console
+            # then would make the return consume the mount's one-shot token.
+            await until(
+                lambda: (
+                    "conversation_painted" in reasons
+                    and console._console_attach_reconciled
+                    and not console._console_mount_visit_refreshed
+                )
+            )
             at_first_sight = reasons.count("console_resumed")
 
             await host.push_screen(Screen())
