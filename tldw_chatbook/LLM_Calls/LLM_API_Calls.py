@@ -690,7 +690,11 @@ def chat_with_openai(
         "stream": final_streaming,
     }
     if use_responses_api:
-        payload["input"] = api_messages
+        from tldw_chatbook.LLM_Calls.openai_protocol import (
+            _chat_messages_to_responses_input,
+        )
+
+        payload["input"] = _chat_messages_to_responses_input(api_messages)
     else:
         payload["messages"] = api_messages
     if final_streaming and not use_responses_api:
@@ -756,7 +760,14 @@ def chat_with_openai(
     if stop is not None:
         payload["stop"] = stop
     if tools is not None:
-        payload["tools"] = tools
+        if use_responses_api:
+            from tldw_chatbook.LLM_Calls.openai_protocol import (
+                _chat_tools_to_responses_tools,
+            )
+
+            payload["tools"] = _chat_tools_to_responses_tools(tools)
+        else:
+            payload["tools"] = tools
     if use_responses_api:
         reasoning_options = {}
         if normalized_reasoning_effort is not None:
@@ -774,7 +785,16 @@ def chat_with_openai(
 
     # Then conditionally add tool_choice:
     if payload.get("tools") and tool_choice is not None:
-        payload["tool_choice"] = tool_choice
+        if use_responses_api:
+            from tldw_chatbook.LLM_Calls.openai_protocol import (
+                _chat_tool_choice_to_responses_tool_choice,
+            )
+
+            payload["tool_choice"] = _chat_tool_choice_to_responses_tool_choice(
+                tool_choice
+            )
+        else:
+            payload["tool_choice"] = tool_choice
     elif tool_choice == "none":  # Allow "none" even if no tools are present
         payload["tool_choice"] = "none"
     if user is not None:
