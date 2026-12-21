@@ -10,9 +10,14 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 from uuid import uuid4
 
 from tldw_chatbook.Utils.path_validation import validate_existing_absolute_directory
+from tldw_chatbook.Utils.process_tree import (
+    _WindowsJobApi,
+    windows_job_object_available,
+)
 
 from .budgets import HookTicket
 from .models import HookEvent, HookHandler, HookResult
@@ -96,6 +101,8 @@ class CommandJob:
     native_target: object | None = None
     native_terminal: bool = False
     native_cancelled: bool = False
+    win_job_api: Any = None
+    win_job_handle: int = 0
 
     def stop(self) -> None:
         if not self.cancel.is_set():
@@ -104,16 +111,18 @@ class CommandJob:
         self.signal_child()
 
     def signal_child(self) -> None:
-        if (
-            self.cancel.is_set()
-            and self.capture
-            and self.capture.transport
-            and os.name != "nt"
-        ):
-            try:
-                os.killpg(self.capture.transport.get_pid(), signal.SIGKILL)
-            except OSError:
-                pass
+        if self.cancel.is_set() and self.capture and self.capture.transport:
+            if os.name == "nt":
+                if self.win_job_api is not None and self.win_job_handle:
+                    try:
+                        self.win_job_api.terminate_job(self.win_job_handle)
+                    except OSError:
+                        pass
+            else:
+                try:
+                    os.killpg(self.capture.transport.get_pid(), signal.SIGKILL)
+                except OSError:
+                    pass
 
 
 class CommandExecutor:
@@ -224,9 +233,9 @@ class CommandExecutor:
         terminal = False
         capture = job.capture = _Capture(job.signal_child)
         try:
-            # R47: without whole-tree terminal proof, a Windows launch would
-            # permanently consume custody. Refuse before root/owner/env access.
-            if sys.platform == "win32":
+            # TASK-48307 (ADR-427): allow Windows command hooks when Win32 Job
+            # Object containment is available; fail closed otherwise.
+            if sys.platform == "win32" and not windows_job_object_available():
                 terminal = True
                 outcome.failure = "unsupported_platform"
                 return outcome
@@ -306,6 +315,19 @@ class CommandExecutor:
 
                     transport, _ = await self._thread_call(job, guarded_launch)
                 launched = True
+                if os.name == "nt":
+                    job_api = _WindowsJobApi()
+                    job_handle = job_api.create_kill_on_close_job()
+                    try:
+                        job_api.assign_process(job_handle, transport.get_pid())
+                    except Exception:
+                        try:
+                            job_api.close_handle(job_handle)
+                        except OSError:
+                            pass
+                        raise
+                    job.win_job_api = job_api
+                    job.win_job_handle = job_handle
             except (OSError, ValueError):
                 # subprocess_exec has positively reported no child; a transport
                 # already delivered still needs the terminal path below.
@@ -411,23 +433,27 @@ class CommandExecutor:
 
     async def _terminate(self, job: CommandJob) -> bool:
         capture = job.capture
+        if capture is None or capture.transport is None:
+            return False
         transport = capture.transport
         pid = transport.get_pid()
         if os.name == "nt":
-            # Existing host tree-kill mechanics. Windows tree terminal proof is
-            # not qualified here; retain unresolved custody after the attempt.
-            # The system's own taskkill.exe by absolute path: a bare name is
-            # looked up in the app's current directory before the system
-            # directory (TASK-43170). A missing program is an OSError, a
-            # failed kill like any other; nothing falls back to the name.
-            from tldw_chatbook.Utils.windows_system_programs import (
-                taskkill_process_tree,
-            )
+            if job.win_job_api is not None and job.win_job_handle:
+                try:
+                    await asyncio.to_thread(
+                        job.win_job_api.terminate_job, job.win_job_handle
+                    )
+                except OSError:
+                    pass
+            else:
+                from tldw_chatbook.Utils.windows_system_programs import (
+                    taskkill_process_tree,
+                )
 
-            try:
-                await asyncio.to_thread(taskkill_process_tree, pid, timeout=1)
-            except (OSError, subprocess.TimeoutExpired):
-                pass
+                try:
+                    await asyncio.to_thread(taskkill_process_tree, pid, timeout=1)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
         else:
             try:
                 os.killpg(pid, signal.SIGKILL)
@@ -443,10 +469,32 @@ class CommandExecutor:
             if pipe is not None:
                 pipe.close()
         while time.monotonic() < job.cleanup_deadline:
-            if (
+            if os.name == "nt":
+                if (
+                    capture.exited.done()
+                    and transport.get_returncode() is not None
+                    and job.win_job_api is not None
+                    and job.win_job_handle
+                ):
+                    try:
+                        empty = await asyncio.to_thread(
+                            job.win_job_api.wait_for_job_empty,
+                            job.win_job_handle,
+                            0.05,
+                        )
+                    except OSError:
+                        empty = False
+                    if empty:
+                        try:
+                            job.win_job_api.close_handle(job.win_job_handle)
+                        except OSError:
+                            pass
+                        job.win_job_handle = 0
+                        transport.close()
+                        return True
+            elif (
                 capture.exited.done()
                 and transport.get_returncode() is not None
-                and os.name != "nt"
             ):
                 try:
                     os.killpg(pid, 0)
@@ -456,6 +504,12 @@ class CommandExecutor:
                 except OSError:
                     pass
             await asyncio.sleep(0.01)
+        if os.name == "nt" and job.win_job_api is not None and job.win_job_handle:
+            try:
+                job.win_job_api.close_handle(job.win_job_handle)
+            except OSError:
+                pass
+            job.win_job_handle = 0
         return False
 
     async def reap_pending(self) -> None:
