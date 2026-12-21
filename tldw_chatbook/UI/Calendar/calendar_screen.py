@@ -66,6 +66,7 @@ _CALENDAR_SHORTCUT_SPECS: tuple[tuple[str, str, str], ...] = (
     ("t", "tags", "edit_tags"),
     ("u", "links", "manage_links"),
     ("m", "remind", "create_reminder"),
+    ("M", "mirror", "open_mirror_modal"),
     ("o", "open link", "open_linked"),
 )
 
@@ -132,6 +133,7 @@ class CalendarScreen(BaseAppScreen):
         Binding("t", "edit_tags", "Tags"),
         Binding("u", "manage_links", "Links"),
         Binding("m", "create_reminder", "Remind"),
+        Binding("M", "open_mirror_modal", "Mirror"),
         Binding("o", "open_linked", "Open linked"),
         Binding("escape", "focus_main_pane", "Back", show=False),
     ]
@@ -457,6 +459,9 @@ class CalendarScreen(BaseAppScreen):
 
     def action_open_linked(self) -> None:
         _ops().action_open_linked(self)
+
+    def action_open_mirror_modal(self) -> None:
+        _ops().open_mirror_modal(self)
 
     def on_add_account_requested(self, event: Any) -> None:
         _sync_ops().on_add_account_requested(self, event)

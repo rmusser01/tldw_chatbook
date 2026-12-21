@@ -52,6 +52,7 @@ _INPUT_BLOCKED_ACTIONS: frozenset[str] = frozenset(
         "edit_tags",
         "manage_links",
         "create_reminder",
+        "open_mirror_modal",
         "open_linked",
     }
 )
@@ -575,7 +576,7 @@ def check_action(
 
     if action in {"refresh_calendar", "focus_main_pane", "set_view"}:
         return True
-    if action == "switch_source":
+    if action in {"switch_source", "open_mirror_modal"}:
         return screen._is_server_configured()
     if action in {"toggle_filter_rail", "toggle_inspector", "focus_filter"}:
         return screen._view_mode in {"agenda", "week"}
