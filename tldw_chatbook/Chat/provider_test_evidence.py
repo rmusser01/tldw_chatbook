@@ -255,8 +255,33 @@ def console_generation_test_availability(
     return ConsoleGenerationTestAvailability.UNSUPPORTED
 
 
+#: TASK-47879 review r1: Ollama serves an untagged name as its ``:latest`` tag.
+_OLLAMA_FAMILY_KEYS = frozenset({"ollama", "local_ollama"})
+
+
+def model_listed(model: str, model_ids: Collection[str], provider: str = "") -> bool:
+    """Whether a server's listing names ``model``.
+
+    Args:
+        model: The model id a chat would send.
+        model_ids: The ids the server's listing returned.
+        provider: The server's provider key; for Ollama an untagged
+            ``llama3.2`` is listed as ``llama3.2:latest``.
+
+    Returns:
+        True when the listing names the model (or its Ollama ``:latest`` tag).
+    """
+    if model in model_ids:
+        return True
+    return (
+        provider in _OLLAMA_FAMILY_KEYS
+        and ":" not in model
+        and f"{model}:latest" in model_ids
+    )
+
+
 def model_facet(
-    model: object, endpoint: str, model_ids: Collection[str]
+    model: object, endpoint: str, model_ids: Collection[str], provider: str = ""
 ) -> ModelFacet:
     """The model facet of a snapshot (TASK-33005.10: one derivation).
 
@@ -264,6 +289,7 @@ def model_facet(
         model: The selected model; blank or not a string is missing.
         endpoint: The endpoint facet of the evidence for this connection.
         model_ids: The models that evidence's listing returned.
+        provider: The connection's provider key (``model_listed``).
 
     Returns:
         ``confirmed`` only for a model a reached listing returned;
@@ -274,7 +300,7 @@ def model_facet(
     model_id = model.strip() if isinstance(model, str) else ""
     if not model_id:
         return "missing"
-    if endpoint == "reachable" and model_id in model_ids:
+    if endpoint == "reachable" and model_listed(model_id, model_ids, provider):
         return "confirmed"
     if endpoint == "reachable" and 0 < len(model_ids) < _MAX_MODEL_IDS:
         return "unlisted"

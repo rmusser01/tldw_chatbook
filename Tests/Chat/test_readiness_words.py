@@ -190,6 +190,57 @@ def test_a_local_server_listing_other_models_says_so_without_blocking(listed, wo
         )
 
 
+@pytest.mark.parametrize(
+    ("provider", "endpoint", "word", "row"),
+    [
+        (
+            "ollama",
+            "http://127.0.0.1:11434",
+            "Ready · reachable 09:07",
+            "Model · Confirmed",
+        ),
+        # The tag rule is Ollama's: llama.cpp serves only the literal name.
+        (
+            "llama_cpp",
+            "http://127.0.0.1:9099",
+            "Ready · reachable 09:07 · model not listed",
+            "Model · Selected — not in this server's model list",
+        ),
+    ],
+    ids=["ollama-latest-tag", "llama-cpp-literal"],
+)
+def test_ollama_lists_an_untagged_model_under_its_latest_tag(
+    provider, endpoint, word, row
+):
+    """TASK-47879 review r1: first-run saves ``llama3.2`` and Ollama's
+    listing names ``llama3.2:latest``. Readiness read 'model not listed' and
+    Chat settings 'not in this server's model list', though sends work: for
+    Ollama an untagged id is its ``:latest`` tag."""
+    from tldw_chatbook.Widgets.Console.console_settings_summary import (
+        build_console_readiness_presentation,
+    )
+
+    identity = _identity(provider, endpoint)
+    owner = ProviderConnectionEvidence()
+    owner.publish(
+        ProviderTestEvidence(
+            identity, "reachable", ("llama3.2:latest", "qwen3:4b"), observed_at=SEEN
+        ),
+        order=1,
+    )
+    readiness = build_console_settings_readiness(
+        ConsoleSessionSettings(provider=provider, model="llama3.2"),
+        app_config={"api_settings": {provider: {"api_url": endpoint}}},
+        environ={},
+        connection_evidence=owner,
+    )
+
+    assert readiness.connection == identity  # The build HIT the record.
+    assert readiness_words(readiness) == word
+    assert model_readiness_words(readiness, "llama3.2") == word
+    assert build_console_readiness_presentation(readiness).model_row == row
+
+
 def test_a_cloud_key_accepted_by_its_listing_reads_verified():
     """AC#2/#6: an authenticated listing verifies the key, not generation."""
     readiness = _console(

@@ -906,6 +906,12 @@ _GGUF = "../../Language_Models/Qwen-38-27B/RVN-Q8_0-multilingual-mtp.gguf"
         ("meta-llama/Llama-3.1-8B-Instruct", "meta-llama/Llama-3.1-8B-Instruct"),
         ("openai/gpt-4.1", "openai/gpt-4.1"),
         ("qwen3:4b", "qwen3:4b"),
+        # Review r1: a generic stem names its folder too, or Q4 and Q8 of one
+        # model both read "model".
+        ("/m/Q4/model.gguf", "Q4/model"),
+        ("/m/Q8/model.gguf", "Q8/model"),
+        ("/models/Q5/ggml-model.gguf", "Q5/ggml-model"),
+        ("./main.gguf", "main"),  # no folder to tell it by
     ],
 )
 def test_a_model_path_reads_as_its_file_stem_and_other_ids_stay(model, shown):

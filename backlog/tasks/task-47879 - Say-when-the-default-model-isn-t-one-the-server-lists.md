@@ -43,6 +43,7 @@ Fix: a reached local listing that names other models, read whole, now says so wi
 - Pins rewritten on purpose (they read any non-listed model as "unconfirmed"): `Tests/Chat/test_readiness_words.py::test_a_key_check_verifies_only_the_models_its_listing_returned` (a cloud listing's facet is now "unlisted"; its word stays "Ready · reachable"), `Tests/Chat/test_provider_readiness.py::test_provider_readiness_snapshot_confirms_only_returned_model_choice`, `Tests/Chat/test_provider_evidence_hardening.py::test_settings_and_the_snapshot_derive_the_model_facet_one_way` (plus an empty-listing case that stays "unconfirmed").
 - `Tests/Chat/test_console_session_settings.py::test_settings_active_compaction_close_anyway_keeps_provider_work_running_and_reopens_fresh` fails the same way on base sources ("Local chat dictionary backend is unavailable.").
 - Docs: `Docs/User_Guide/console.md` readiness-word table.
+- Review r1: `model_facet` takes the connection's provider and matches through `model_listed` (Ollama: untagged id == `<id>:latest`), passed from provider_readiness, `model_readiness_words` (evidence identity) and Settings (one `facet`, reused for its `unlisted` line; net-zero lines). Test `test_ollama_lists_an_untagged_model_under_its_latest_tag[ollama-latest-tag|llama-cpp-literal]` covers the readiness note and the Chat settings Model row.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

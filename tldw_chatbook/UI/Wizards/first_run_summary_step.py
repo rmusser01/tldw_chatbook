@@ -147,16 +147,25 @@ class SummaryStep(SetupStep):
                 compact=True,
             )
             # TASK-47877 AC#1: Quick setup has no Tools step; this is its one
-            # switch for chat's workspace file tools (Full agent tools).
-            file_tools = Checkbox(
-                "Let chat work with files in your workspace folders "
-                "(Full agent tools)",
-                False,
-                id="setup-summary-file-tools",
-                compact=True,
+            # switch for Full agent tools, in the Full track's own copy
+            # (review r1: it adds every agent group, not just file tools).
+            from tldw_chatbook.Agents.plain_chat_tool_surface import (
+                FULL_AGENT_TOOLS_BLURB,
+                FULL_AGENT_TOOLS_TITLE,
             )
-            file_tools.display = False
+
+            file_tools = Checkbox(
+                FULL_AGENT_TOOLS_TITLE, False, id="setup-summary-file-tools", compact=True
+            )
+            blurb = Static(
+                FULL_AGENT_TOOLS_BLURB,
+                id="setup-summary-file-tools-blurb",
+                classes="setup-subtitle",
+                markup=False,
+            )
+            file_tools.display = blurb.display = False
             yield file_tools
+            yield blurb
         # The exit actions are a DIRECT child of the step (the .setup-step
         # scroll container), not of the scrolling .setup-summary Vertical:
         # Textual docks position against the container's visible frame and
@@ -212,8 +221,11 @@ class SummaryStep(SetupStep):
         from tldw_chatbook.Agents.plain_chat_tool_surface import summarize_tool_surface
 
         # TASK-47877 AC#1: offered while Full agent tools is off.
-        for box in self.query("#setup-summary-file-tools").results(Checkbox):
-            box.display = not summarize_tool_surface(config).full_agent
+        offered = not summarize_tool_surface(config).full_agent
+        for widget in self.query(
+            "#setup-summary-file-tools, #setup-summary-file-tools-blurb"
+        ):
+            widget.display = offered
 
     def _render_running(self) -> bool:
         return self._render_worker is not None and self._render_worker.is_running
@@ -538,6 +550,18 @@ class SummaryStep(SetupStep):
             if self.review_lands_on_model
             else "Return to Provider and finish the connection and model setup."
         )
+        # Review r1: incomplete, Build something does what the primary does
+        # (``_exit_build``), so its tooltip says so too.
+        for build in self.query("#setup-exit-build").results(Button):
+            build.tooltip = (
+                "Open Console's New workspace dialog to build in a folder."
+                if self.provider_model_complete
+                else "Needs a provider and model first. Return to Model and "
+                "choose a default model."
+                if self.review_lands_on_model
+                else "Needs a provider and model first. Return to Provider and "
+                "finish the connection and model setup."
+            )
         # Static.update() parses "[...]" as Rich markup by default, so any
         # bracketed literal in a label/detail (e.g. a package extra name)
         # must be escaped or it silently vanishes from the rendered text.

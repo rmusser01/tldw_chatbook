@@ -920,6 +920,32 @@ async def test_recent_and_typed_rows_follow_what_the_server_lists(servers):
     assert typed == []
 
 
+async def test_an_ollama_listing_keeps_an_untagged_recent_and_typed_id(servers):
+    """TASK-47872 review r1: Ollama lists ``llama3.2:latest`` for the
+    ``llama3.2`` first-run saved, and the switcher hid that RECENT pair and the
+    typed id as if the server did not serve them."""
+    from datetime import timedelta
+
+    servers.up = {OLLAMA}
+    servers.listing = {OLLAMA: ["llama3.2:latest", "qwen3:4b"]}
+
+    async def recent():
+        return (_Use("ollama", "llama3.2", timedelta(hours=1)),)
+
+    app = _harness()
+    async with app.run_test(size=(211, 44)) as pilot:
+        switcher = build(app, recent_pairs_loader=recent)
+        await app.push_screen(switcher)
+        await _settle(app, pilot)
+        listed = [(row.provider, row.model) for row in _group(switcher, "RECENT")]
+        switcher.query_one("#console-popover-find", Input).value = "llama3.2"
+        await _settle(app, pilot)
+        typed = [(row.provider, row.model) for row in switcher._rows if row.kind == "typed"]
+
+    assert listed == [("ollama", "llama3.2")]
+    assert typed == [("ollama", "llama3.2")]
+
+
 @pytest.mark.parametrize(
     ("status", "word", "blocked"),
     [(401, "Not ready · key rejected", True), (403, "Ready · not tested", False)],

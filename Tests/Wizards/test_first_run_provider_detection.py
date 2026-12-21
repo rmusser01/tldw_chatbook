@@ -237,6 +237,9 @@ async def test_a_server_on_another_port_is_reached_by_typing_its_address(monkeyp
             )
         )
         await pick_provider(pilot, step, "llama_cpp")
+        # Review r1: the hint named "Endpoint", but a local engine's field
+        # reads "Server address"; it names the label the form shows.
+        label = str(step.query_one("#setup-provider-endpoint-label").render())
         step.query_one("#setup-provider-endpoint", Input).value = "http://127.0.0.1:9931"
         await pilot.pause()
         step.query_one("#setup-provider-test", Button).press()
@@ -246,7 +249,9 @@ async def test_a_server_on_another_port_is_reached_by_typing_its_address(monkeyp
             in static_text(step, "#setup-provider-probe-status"),
         )
 
-    assert "On another port?" in text and "Endpoint" in text, text
+    assert label == "Server address"
+    assert "On another port?" in text and f"address in {label} and" in text, text
+    assert "Endpoint" not in text, text
     assert "Test connection" in text, text
     assert step._probe.await_args.args[0].startswith("http://127.0.0.1:9931")
 

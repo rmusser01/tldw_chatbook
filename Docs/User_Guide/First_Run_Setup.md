@@ -212,7 +212,7 @@ field shows into `[api_settings.custom_2] api_url`, so after that the older
 
 When nothing answers, the step says which addresses it checked, how to
 reach a server on another port (pick its engine, type its address in
-**Endpoint** and press **Test connection**, which checks that address),
+**Server address** and press **Test connection**, which checks that address),
 offers **Check again**, and has a collapsed **Don't have a local server yet?** with
 a pointer to this section, the set-it-up-now path (pick your engine, press
 Next, and type the model you'll run), and **Use llama3.2 with Ollama — I'll
@@ -341,9 +341,10 @@ the terminal before the app opens.
   is one: a setting changed on an earlier run, such as Library search on every
   message, is stated on its own with where to change it. Quick setup has no
   Tools step, so while Full agent tools is off its Summary offers one box,
-  **Let chat work with files in your workspace folders (Full agent tools)**;
-  ticked, finishing setup turns Full agent tools on (tools that read or
-  change files still ask before they run). The
+  **Full agent tools**, described as on the Full track's Tools step (it adds
+  sub-agents, skills, web, Watchlists, workspace tools, characters, Canvas
+  and chatbook's own MCP tools); ticked, finishing setup turns it on (tools
+  that read or change files still ask before they run). The
   step count never changes mid-run — the key-protection step is always shown,
   and reads "Nothing to protect — step skipped" when there is nothing to
   protect (the progress tracker then marks it – instead of ✓).
@@ -741,7 +742,8 @@ when only the default model is missing), **Add your first document**
 needed), **Explore Home**, **Review settings**, and, on a row of its own,
 **Build something**: it opens Console as **Start chatting** does, then its
 **New workspace** dialog, where you choose the project folder to build in
-(without a provider and model it opens provider setup instead).
+(without a provider and model it opens provider setup instead, and its
+tooltip says so).
 
 Finishing with **Start chatting** opens Console on the provider and model you
 just saved, in one chat tab, with no warning. The empty transcript says what

@@ -36,6 +36,7 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 - An untouched default left standing carries `host:port` as its rows' note (READY and Find matches). Probing and NOT RUNNING are untouched (owner ruling TASK-33005.6 AC#3).
 - Tests: `test_untouched_defaults_on_one_server_are_one_row`, `test_a_configured_provider_on_that_server_keeps_its_row` (both red on base: four rows).
 - Docs: `Docs/User_Guide/console.md` READY PROVIDERS bullet.
+- Review r1: `one_server_per_port` also merges `0.0.0.0` with loopback (never probed; the probe allowlist is unchanged). Test `test_one_server_per_port_merges_the_any_address_with_loopback`.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

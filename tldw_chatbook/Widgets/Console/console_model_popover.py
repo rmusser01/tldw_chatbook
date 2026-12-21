@@ -305,6 +305,12 @@ class SwitcherRow:
         return (self.kind, self.provider, self.model)
 
 
+#: Review r1: a typed id's note while its provider's saved key is unreadable
+#: (the note column fits ~20 cells; the provider's NEEDS SETUP row opens
+#: Settings).
+_UNREADABLE_KEY_NOTE = "key not readable"
+
+
 def switcher_readiness_words(
     readiness: ConsoleSettingsReadiness | None, model: str | None = None
 ) -> str:
@@ -1242,12 +1248,13 @@ class ConsoleModelPopover(
         """Whether a server's whole listing (under its bound) leaves ``model``
         out: that server serves only what it listed (TASK-47872)."""
         from tldw_chatbook.Chat.local_server_discovery import MODEL_IDS_MAX_COUNT
+        from tldw_chatbook.Chat.provider_test_evidence import model_listed
 
         listed = self._listing(key)
         return (
             listed is not None
             and len(listed) < MODEL_IDS_MAX_COUNT
-            and model not in listed
+            and not model_listed(model, listed, key)
         )
 
     def _demoted(self, row: SwitcherRow) -> bool:
@@ -1264,6 +1271,19 @@ class ConsoleModelPopover(
         while its readiness is still being read."""
         readiness = self._readiness.get(key)
         return readiness is None or _is_ready(readiness) or _only_needs_a_model(readiness)
+
+    def _key_unreadable(self, key: str) -> bool:
+        """Review r1: a saved key still encrypted (a locked session) is not a
+        missing one; its typed id stays, unpickable, saying what to check.
+        Readiness carries the reason only in its detail text."""
+        from tldw_chatbook.Chat.provider_readiness import STILL_ENCRYPTED_REASON
+
+        readiness = self._readiness.get(key)
+        return (
+            readiness is not None
+            and readiness.blocker == "credential_missing"
+            and STILL_ENCRYPTED_REASON in readiness.detail
+        )
 
     # -- rows -----------------------------------------------------------
 
@@ -1828,19 +1848,20 @@ class ConsoleModelPopover(
             # TASK-47872: only a provider that can send it, and not a server
             # whose listing names every id it serves. While its readiness is
             # still unknown the row stays; the commit checks readiness.
-            or not self._can_take_a_typed_id(provider)
+            or not (
+                self._can_take_a_typed_id(provider) or self._key_unreadable(provider)
+            )
             or self._unlisted(provider, typed)
         ):
             return []
+        note = (
+            _UNREADABLE_KEY_NOTE
+            if self._key_unreadable(provider)
+            else "typed id · in no catalog"
+        )
         return [
             SwitcherRow("header", "TYPED MODEL ID · not in any catalog"),
-            SwitcherRow(
-                "typed",
-                provider=provider,
-                model=typed,
-                note="typed id · in no catalog",
-                score=98,
-            ),
+            SwitcherRow("typed", provider=provider, model=typed, note=note, score=98),
         ]
 
     def _context_label(self, provider: str, model: str) -> str:
@@ -1963,9 +1984,11 @@ class ConsoleModelPopover(
         self.call_after_refresh(self._sync_list_height)
 
     def _selectable(self, row: SwitcherRow) -> bool:
-        """Headers and info rows never; NEEDS SETUP rows not while picking."""
+        """Headers and info rows never; NEEDS SETUP rows not while picking; a
+        typed id not while its provider's key is unreadable."""
         return row.kind not in {"header", "info"} and not (
-            self._pick_only and row.kind == "setup"
+            (self._pick_only and row.kind == "setup")
+            or (row.kind == "typed" and row.note == _UNREADABLE_KEY_NOTE)
         )
 
     def _returned_models_arriving(self) -> bool:

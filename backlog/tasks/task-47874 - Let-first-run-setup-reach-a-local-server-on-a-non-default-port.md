@@ -39,6 +39,7 @@ Fix: the 'nothing answered' line now ends "On another port? Pick its engine, typ
 - Pinned copy updated deliberately: `test_no_local_server_lists_the_addresses_checked_and_how_to_go_on` (it pinned the line ending at "nothing answered.").
 - Test: `Tests/Wizards/test_first_run_provider_detection.py::test_a_server_on_another_port_is_reached_by_typing_its_address` (scan stubbed, probe an AsyncMock; no real ports).
 - Docs: `Docs/User_Guide/First_Run_Setup.md` (Local servers).
+- Review r1: the hint said "Endpoint" but a local engine's field reads "Server address". `endpoint_field_label` (new, `first_run_provider_detection.py`) is the one rule for the form label and the hint; the test now requires the hint to name the label the form shows.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

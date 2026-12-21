@@ -10879,6 +10879,11 @@ async def test_summary_build_exit_asks_console_for_a_workspace(complete):
                 break
             await pilot.pause(0.05)
         assert step.provider_model_complete is complete
+        # Review r1: incomplete, Build does what the primary does, and its
+        # tooltip says so (the primary's label and tooltip change; Build's
+        # said nothing).
+        build_tip = str(step.query_one("#setup-exit-build", Button).tooltip)
+        primary_tip = str(step.query_one("#setup-exit-chat", Button).tooltip)
         step._exit_build()
         await pilot.pause()
         asked = handoffs.has_pending(HandoffChannel.CONSOLE_WORKSPACE_SETUP)
@@ -10894,6 +10899,11 @@ async def test_summary_build_exit_asks_console_for_a_workspace(complete):
             wizard.review_provider_setup.assert_called_once()
             wizard.advance_programmatically.assert_not_called()
             assert not asked
+    if complete:
+        assert build_tip == "Open Console's New workspace dialog to build in a folder."
+    else:
+        assert build_tip == f"Needs a provider and model first. {primary_tip}"
+        assert primary_tip.startswith("Return to ")
 
 
 @pytest.mark.asyncio
@@ -10914,7 +10924,9 @@ async def test_quick_summary_turns_on_workspace_file_tools_in_one_tick(
     workspace folder. The Quick Summary now offers that switch as one box;
     ticked, finishing setup saves it."""
     from tldw_chatbook.Agents.plain_chat_tool_surface import (
+        FULL_AGENT_TOOLS_BLURB,
         FULL_AGENT_TOOLS_GATE_KEY,
+        FULL_AGENT_TOOLS_TITLE,
     )
 
     wizard = SimpleNamespace(
@@ -10943,7 +10955,12 @@ async def test_quick_summary_turns_on_workspace_file_tools_in_one_tick(
         box = step.query_one("#setup-summary-file-tools", Checkbox)
         assert box.display is offered
         assert box.value is False
-        assert "files in your workspace folders" in str(box.label)
+        blurb = step.query_one("#setup-summary-file-tools-blurb", Static)
+        # Review r1: the box turns on every agent group, not just file
+        # tools, so it reads as the Full track's own row does.
+        assert str(box.label) == FULL_AGENT_TOOLS_TITLE
+        assert str(blurb.render()) == FULL_AGENT_TOOLS_BLURB
+        assert blurb.display is offered
         box.value = True
         ok, _error = await step.commit()
 

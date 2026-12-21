@@ -17400,7 +17400,8 @@ class SettingsScreen(BaseAppScreen):
                 getattr(evidence, "category", None), cloud=cloud
             )
 
-        unlisted = bool(model_ids) and listing == "reachable" and model not in model_ids
+        facet = model_facet(model, listing, model_ids, readiness.provider_key)
+        unlisted = bool(model_ids) and listing == "reachable" and facet != "confirmed"
         if not model:
             model_text = "not set — choose a default model"
         else:
@@ -17450,8 +17451,7 @@ class SettingsScreen(BaseAppScreen):
         word = verdict_readiness_words(
             ProviderReadinessSnapshot(
                 configuration=readiness.configuration_facet,
-                endpoint=listing,
-                model=model_facet(model, listing, model_ids),  # TASK-33005.10
+                endpoint=listing, model=facet,  # TASK-33005.10; Ollama tags
                 category=(
                     getattr(evidence, "category", None)
                     if listing in {"unreachable", "model_listing_unavailable"}

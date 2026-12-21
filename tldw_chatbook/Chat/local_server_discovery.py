@@ -804,7 +804,9 @@ def one_server_per_port(servers: Sequence[DiscoveredLocalServer]) -> tuple:
             port = parts.port
         except ValueError:
             continue
-        if host in _LOCALHOST_HOSTNAMES or host == "::1":
+        # Review r1: "0.0.0.0" (a server's bind address, saved as its URL)
+        # merges too; it is never probed (``_LOCALHOST_HOSTNAMES``).
+        if host in _LOCALHOST_HOSTNAMES or host in {"::1", "0.0.0.0"}:
             host = "127.0.0.1"
         if (host, port) in seen:
             continue

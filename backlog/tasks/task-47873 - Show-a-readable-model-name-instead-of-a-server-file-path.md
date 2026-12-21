@@ -42,6 +42,7 @@ Model ids that are file paths now display as the file's stem; requests still sen
 - Pinned test rewritten on purpose: `Tests/Chat/test_console_arrival_vocabulary.py::test_arrival_is_one_setup_complete_line_naming_the_pair` (now without the extension, plus a relative path).
 - Tests: `Tests/Chat/test_console_display_state.py::test_a_model_path_reads_as_its_file_stem_and_other_ids_stay`, `::test_the_inspector_recipe_keeps_the_exact_model_id`.
 - Docs: `Docs/User_Guide/console.md` (Switch model section).
+- Review r1: a generic stem (`model`, `ggml-model`, `main`) keeps its folder (`Q4/model`). No surface shows two readable names side by side (Switch model and the Inspector show whole ids), so there is no second listed id for a collision check to compare against; the generic-stem rule covers the reported Q4/Q8 case. Cases added to `test_a_model_path_reads_as_its_file_stem_and_other_ids_stay`.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

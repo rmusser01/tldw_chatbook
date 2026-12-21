@@ -41,6 +41,7 @@ Summary gains a "Build something" exit that finishes setup into Console and open
 - Existing exits keep their ids, labels, rows and routes (AC#2); the pinned id/label lists gain the new exit at the end.
 - Tests: `Tests/Wizards/test_first_run_setup_wizard.py::test_summary_build_exit_asks_console_for_a_workspace[complete|incomplete]`, `Tests/Wizards/test_first_run_setup_integration.py::test_build_exit_opens_new_workspace_once_console_lands_the_chat[finished|stale]`; pins updated in `test_summary_primary_first_run_exit_buttons_set_expected_routes`, `test_summary_primary_rerun_complete_actions_start_chatting`, `Tests/UI/test_first_run_wizard_live_contract.py::test_summary_five_actions_visible_and_focused_on_full_track` (80x24 and 120x40) and `Tests/Wizards/test_first_run_step_modules.py` (handler census).
 - Docs: `Docs/User_Guide/First_Run_Setup.md` (Summary exits).
+- Review r1: incomplete, Build something's tooltip says it needs a provider and model first and where it goes, as the primary's does (literal copy, markup census clean). Asserted in `test_summary_build_exit_asks_console_for_a_workspace`.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

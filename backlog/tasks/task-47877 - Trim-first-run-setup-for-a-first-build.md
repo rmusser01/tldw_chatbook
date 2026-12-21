@@ -48,6 +48,7 @@ Five copy/layout trims for someone whose first goal is building.
 - New tests: `Tests/Wizards/test_first_run_setup_wizard.py::test_quick_summary_turns_on_workspace_file_tools_in_one_tick[quick|full|already-on]`, `Tests/Wizards/test_first_run_protect_state.py::test_a_profile_with_no_saved_key_reads_the_step_as_skipped[keyless|env-only]`.
 - Docs: `Docs/User_Guide/First_Run_Setup.md` (Quick setup, Model note, Protect states, Exit setup wording), `Docs/User_Guide/getting-started.md`.
 - `Tests/Wizards/test_first_run_setup_wizard.py::test_mounted_model_owner_timeout_fences_late_result_and_keeps_manual_retry` fails when run alone on base sources too (3/3 at f8f53b7bbd, `setup-model-option-0` where a status line is expected); it passed inside the full-file xdist runs.
+- Review r1: the Quick Summary box understated its switch; it now reads `FULL_AGENT_TOOLS_TITLE` with `FULL_AGENT_TOOLS_BLURB` under it (`#setup-summary-file-tools-blurb`, shown with the box), the Full track's copy. First_Run_Setup.md updated.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

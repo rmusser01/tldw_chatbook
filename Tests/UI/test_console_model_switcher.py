@@ -614,6 +614,41 @@ async def test_no_typed_id_row_for_a_provider_that_is_not_ready() -> None:
     assert typed == []
 
 
+async def test_a_typed_id_stays_but_cannot_be_picked_while_the_key_is_unreadable() -> None:
+    """TASK-47872 review r1: a saved key still encrypted (a locked session)
+    is not a missing key, but the typed-id row vanished as if Find had found
+    nothing. The row stays, unpickable, and says what to check."""
+    from tldw_chatbook.Chat.console_session_settings import (
+        ConsoleSessionSettings,
+        build_console_settings_readiness,
+    )
+    from tldw_chatbook.config import ENCRYPTED_CONFIG_VALUE_PREFIX
+
+    locked = build_console_settings_readiness(
+        ConsoleSessionSettings(provider="openai", model="gpt-5.1"),
+        app_config={
+            "api_settings": {"openai": {"api_key": f"{ENCRYPTED_CONFIG_VALUE_PREFIX}x"}}
+        },
+        environ={},
+    )
+    assert locked.blocker == "credential_missing"  # the switcher's only signal
+    recorder = Recorder()
+    recorder.readiness = lambda provider, model: locked if provider == "openai" else NO_KEY
+    app = SwitcherHarness()
+    async with app.run_test(size=(211, 44)) as pilot:
+        switcher = await open_switcher(
+            app, pilot, build_switcher(recorder, draft=_draft("openai", "gpt-5.1"))
+        )
+        switcher.query_one("#console-popover-find", Input).value = "private/model-id"
+        await _settle(app, pilot)
+        typed = [row for row in switcher._rows if row.kind == "typed"]
+        line = line_with(list_lines(app, switcher), "private/model-id")
+
+    assert [(row.provider, row.model) for row in typed] == [("openai", "private/model-id")]
+    assert not switcher._selectable(typed[0])
+    assert line.rstrip().endswith("key not readable"), line
+
+
 async def test_loading_empty_and_unavailable_catalogs_each_show_a_row() -> None:
     """AC#9: a provider never silently shows no rows."""
     release = asyncio.Event()
