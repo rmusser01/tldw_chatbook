@@ -1964,3 +1964,28 @@ def test_before_any_full_send_the_kill_switch_estimate_counts_no_ask_user(tmp_pa
     assert _row_names(counted) <= _row_names(sent), (
         sorted(_row_names(counted) - _row_names(sent))
     )
+
+@pytest.mark.parametrize(
+    ("key", "tool", "turn_on"),
+    [
+        ("full_agent_tools_enabled", "spawn_subagent", True),
+        ("full_agent_tools_enabled", "spawn_subagent", False),
+        ("read_file_enabled", "read_file", True),
+    ],
+    ids=["full-on", "full-off", "read-file-on"],
+)
+def test_an_open_chat_picks_up_a_gate_flip_at_its_next_send(
+    tmp_path, key, tool, turn_on
+):
+    """TASK-47856: a gate flipped in the MCP hub changes what the open chat's
+    next send carries, not only a new chat's."""
+    if not turn_on:
+        assert save_setting_to_cli_config("tools", key, True)
+    bridge, gateway, session, assistant = _production_bridge(tmp_path, [["hi"], ["hi"]])
+    assert _send(bridge, session, assistant, _roomy_native()).status == "done"
+    assert (tool in _native_names(gateway, 0)) is not turn_on
+
+    assert save_setting_to_cli_config("tools", key, turn_on)
+    assert _send(bridge, session, assistant, _roomy_native()).status == "done"
+
+    assert (tool in _native_names(gateway, 1)) is turn_on
