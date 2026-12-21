@@ -33,6 +33,7 @@ $ds-status-blocked: $error;
 $ds-status-error: $error;
 $ds-status-error-readable: $text-error;
 $ds-status-warning-readable: $text-warning;
+$ds-status-ready-readable: $text-success;
 $ds-text-placeholder: $text-muted;
 $ds-text-disabled-readable: $text-muted;
 $ds-status-paused: $warning;
@@ -319,7 +320,7 @@ $ds-writing-modal-height: 88%;
 /* ========================================
  * FEATURES: Kanban (F9)
  * ========================================
- * Screen-owned Kanban board and modal styles (ADR-150 / ADR-161 / ADR-414).
+ * Screen-owned Kanban board and modal styles (ADR-150 / ADR-161 / ADR-415).
  * Split into `screen_feature_kanban.tcss` and loaded on first navigation to
  * the Kanban destination so boot-parsed CSS stays within ADR-097 budgets.
  * ======================================== */

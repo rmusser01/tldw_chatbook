@@ -1,4 +1,4 @@
-"""Kanban board UI package (TASK-18934, ADR-237, ADR-414).
+"""Kanban board UI package (TASK-18934, ADR-237, ADR-415).
 
 Board TUI ported and adapted from backlog-md-py's ``src/backlog_py/tui``
 (``models.py`` / ``widgets.py`` / ``screens.py`` / ``app.py`` @ main

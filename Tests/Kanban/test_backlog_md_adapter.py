@@ -1,4 +1,4 @@
-"""Tests for the in-tree Backlog.md Kanban board adapter (Task 3 / ADR-414)."""
+"""Tests for the in-tree Backlog.md Kanban board adapter (Task 3 / ADR-415)."""
 
 from __future__ import annotations
 
@@ -391,7 +391,7 @@ async def test_surgical_move_and_ac_toggle_preserve_untouched_markdown_and_file_
         "created_date: '2026-05-01 09:00'\n"
         "references:\n"
         "  - Docs/spec.md\n"
-        "  - ADR-414\n"
+        "  - ADR-415\n"
         "labels: core\n"
         "---\n"
         + original_body,
@@ -418,7 +418,7 @@ async def test_surgical_move_and_ac_toggle_preserve_untouched_markdown_and_file_
         "references",
         "labels",
     ]
-    assert fm_after_move["references"] == ["Docs/spec.md", "ADR-414"]
+    assert fm_after_move["references"] == ["Docs/spec.md", "ADR-415"]
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", str(fm_after_move["updated_date"]))
     assert (task_path.stat().st_mode & 0o777) == 0o644
     _cross_parse_with_backlog_py(after_move)
