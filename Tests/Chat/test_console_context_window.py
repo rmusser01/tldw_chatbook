@@ -1174,3 +1174,82 @@ async def test_a_settings_write_on_a_worker_loop_warms_on_the_app_loop():
             assert probed == ["qwen"]
         finally:
             await runtime.dispose()
+
+
+def _count_warm_io(gateway):
+    """Count the warm's send resolutions per model."""
+    from collections import Counter
+
+    resolves = Counter()
+    real = gateway.resolve_for_send
+
+    async def counting(selection, **kwargs):
+        resolves[selection.explicit_model] += 1
+        return await real(selection, **kwargs)
+
+    gateway.resolve_for_send = counting
+    return resolves
+
+
+def _llama_chat(model):
+    from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
+
+    return ConsoleSessionSettings(
+        provider="llama_cpp", model=model, base_url="http://localhost:9000"
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_warm_coalesces_and_skips_a_fresh_or_unchanged_target(monkeypatch):
+    """P0 review round 2: every chat switch and every settings write (system
+    prompt, display name, prefill) ran ``resolve_for_send``, an uncached
+    llama.cpp GET each time, and nothing coalesced them. Rapid switching now
+    resolves each chat at most once, a fresh window makes no I/O, and a write
+    that cannot change the target does not warm."""
+    from tldw_chatbook.Chat import console_context_window
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+
+    clock = [console_context_window.monotonic()]
+    monkeypatch.setattr(console_context_window, "monotonic", lambda: clock[0])
+    probed, requests = [], []
+    serve = _llama_server(probed, delay=0.2)
+
+    async def handler(request):
+        requests.append(request.url.path)
+        return await serve(request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        gateway = ConsoleProviderGateway(http_client=client)
+        resolves = _count_warm_io(gateway)
+        runtime = ConsoleRuntime(app=None)
+        runtime.set_provider_gateway(gateway)
+        store = ConsoleChatStore()
+        runtime.set_chat_store(store)
+        try:
+            first = store.create_session(settings=_llama_chat("qwen-a"))
+            second = store.create_session(settings=_llama_chat("qwen-b"))
+            for _ in range(10):  # while the probes are still in flight
+                store.switch_session(first.id)
+                store.switch_session(second.id)
+                await asyncio.sleep(0.01)
+            await _settle_window_warms(gateway)
+            assert resolves == {"qwen-a": 1, "qwen-b": 1}
+            assert sorted(probed) == ["qwen-a", "qwen-b"]
+
+            seen = len(requests)
+            store.switch_session(first.id)  # its window is fresh: no I/O
+            await _settle_window_warms(gateway)
+            assert (len(requests), resolves["qwen-a"]) == (seen, 1)
+
+            clock[0] += 10 * console_context_window.METADATA_SUCCESS_TTL
+            store.set_session_system_prompt(first.id, "Be brief.")
+            await _settle_window_warms(gateway)
+            assert (len(requests), resolves["qwen-a"]) == (seen, 1)
+
+            store.switch_session(second.id)  # reopened with a stale window
+            await _settle_window_warms(gateway)
+            assert resolves["qwen-b"] == 2
+        finally:
+            await runtime.dispose()

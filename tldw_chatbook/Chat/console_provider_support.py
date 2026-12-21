@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from threading import get_ident
 from typing import Any, Literal
+from weakref import WeakKeyDictionary
 
 from loguru import logger
 
@@ -833,79 +834,145 @@ def supported_console_provider_readiness_keys(
     )
 
 
-def warm_session_context_window(runtime: Any, session_id: str | None) -> None:
+@dataclass
+class _WarmState:
+    """One gateway's warms (P0 review round 2): what is in flight, what resolved."""
+
+    #: Chat -> whether a trigger arrived while its warm runs; it then runs
+    #: once more (not once per trigger), for a target changed meanwhile.
+    queued: dict[str, bool] = field(default_factory=dict)
+    #: Chat -> (its settings' window target, the send's resolved target).
+    resolved: dict[str, tuple[Any, Any]] = field(default_factory=dict)
+
+
+_WARM_STATES: WeakKeyDictionary[Any, _WarmState] = WeakKeyDictionary()
+
+
+def warm_session_context_window(
+    runtime: Any, session_id: str | None, *, opened: bool = False
+) -> None:
     """Start the probe for a chat's chosen server window, off the send path.
 
     TASK-47843: a send attaches only a window already cached, so the first
     send after a chat opened or its model was chosen always planned against
     the unverified fallback (4,096 tokens for a self-hosted server). The
-    runtime calls this on session activation and on every settings write. It
-    runs on the app's own loop (a worker thread's short-lived loop would
-    cancel the probe and leave a failure record), never blocks or raises,
-    and waits for ``_ui_ready``: serving-metadata discovery stays off the
-    boot census (ADR-097).
+    runtime calls this on session activation (``opened``) and on every
+    settings write. It runs on the app's own loop (a worker thread's
+    short-lived loop would cancel the probe and leave a failure record),
+    never blocks or raises, and waits for ``_ui_ready``: serving-metadata
+    discovery stays off the boot census (ADR-097). Review round 2: one warm
+    per chat at a time, none for a write that cannot change the target, and
+    no I/O on open while its window is fresh.
 
     Args:
         runtime: The ``ConsoleRuntime`` that owns the store and gateway.
         session_id: The chat whose selection changed or that opened.
+        opened: True when the chat was opened rather than its settings written.
     """
     if not session_id:
         return
     app_loop = getattr(getattr(runtime, "app", None), "_loop", None)
     try:
         if app_loop is not None:
-            app_loop.call_soon_threadsafe(_warm_when_ready, runtime, session_id)
+            app_loop.call_soon_threadsafe(_warm_when_ready, runtime, session_id, opened)
         elif get_ident() == getattr(runtime, "_receipt_owner_thread_id", None):
-            asyncio.get_running_loop().call_soon(_warm_when_ready, runtime, session_id)
+            asyncio.get_running_loop().call_soon(
+                _warm_when_ready, runtime, session_id, opened
+            )
     except RuntimeError:  # no live app loop: the chat's first send refreshes
         return
 
 
-def _warm_when_ready(runtime: Any, session_id: str) -> None:
+def _warm_when_ready(runtime: Any, session_id: str, opened: bool) -> None:
     if getattr(runtime, "_disposed", False):
         return
     loop = asyncio.get_running_loop()
     if not getattr(runtime.app, "_ui_ready", True):
         # ponytail: one 50 ms poll per pre-ready call (boot is ~1 s); coalesce
         # per runtime if a long pre-ready phase ever makes these pile up.
-        loop.call_later(0.05, _warm_when_ready, runtime, session_id)
+        loop.call_later(0.05, _warm_when_ready, runtime, session_id, opened)
         return
     gateway, store = runtime.provider_gateway, runtime.chat_store
     refreshes = getattr(gateway, "_context_window_refreshes", None)
     if store is None or refreshes is None:
         return
-    task = loop.create_task(_warm_send_target(gateway, store, session_id))
+    state = _WARM_STATES.setdefault(gateway, _WarmState())
+    if session_id in state.queued:  # in flight: it runs once more when done
+        state.queued[session_id] = True
+        return
+    state.queued[session_id] = False
+    task = loop.create_task(_warm_send_target(gateway, store, session_id, opened, state))
     refreshes.add(task)
     task.add_done_callback(refreshes.discard)
 
 
-async def _warm_send_target(gateway: Any, store: Any, session_id: str) -> None:
+async def _warm_send_target(
+    gateway: Any, store: Any, session_id: str, opened: bool, state: _WarmState
+) -> None:
+    """Warm one chat, then once more if a trigger arrived meanwhile.
+
+    The warm that just ran already serves a chat opened meanwhile, so the
+    second pass only catches a target its settings changed to.
+    """
+    try:
+        while True:
+            await _warm_once(gateway, store, session_id, opened, state)
+            if not state.queued.get(session_id):
+                return
+            state.queued[session_id], opened = False, False
+    finally:
+        state.queued.pop(session_id, None)
+
+
+async def _warm_once(
+    gateway: Any, store: Any, session_id: str, opened: bool, state: _WarmState
+) -> None:
     """Resolve the chat exactly as its send does; that schedules the probe.
 
     The send's model can be explicit, the configured default, or the one a
     llama.cpp server lists, so the warm uses the send's own selection builder
-    and ``resolve_for_send`` rather than the settings' Model field.
+    and ``resolve_for_send`` rather than the settings' Model field. It is
+    skipped when the settings' target is the one last resolved and, on open,
+    that window is fresh or being probed.
     """
     try:
         from .console_chat_controller import (
             build_console_provider_selection_from_settings,
         )
-        from .console_context_window import SERVER_REPORTED_WINDOW_FAMILIES
+        from .console_context_window import (
+            SERVER_REPORTED_WINDOW_FAMILIES,
+            ContextWindowTarget,
+        )
 
         settings = store.effective_session_settings(session_id)
-        if settings is None or (
-            gateway._context_window_target(settings).family
-            not in SERVER_REPORTED_WINDOW_FAMILIES
+        if settings is None:
+            return
+        chosen = gateway._context_window_target(settings)
+        if chosen.family not in SERVER_REPORTED_WINDOW_FAMILIES:
+            return
+        last = state.resolved.get(session_id)
+        if last is not None and last[0] == chosen and not (
+            opened and gateway._get_context_windows().needs_refresh(last[1])
         ):
             return
-        await gateway.resolve_for_send(
-            build_console_provider_selection_from_settings(
-                settings,
-                app_config=gateway._config_provider() or {},
-                workspace_context=store.workspace_context,
-                endpoint_policy=store.session_ephemeral_endpoint_policy(session_id),
-            )
+        selection = build_console_provider_selection_from_settings(
+            settings,
+            app_config=gateway._config_provider() or {},
+            workspace_context=store.workspace_context,
+            endpoint_policy=store.session_ephemeral_endpoint_policy(session_id),
         )
+        resolution = await gateway.resolve_for_send(selection)
+        if resolution.ready:  # the target resolve_for_send keyed its probe by
+            state.resolved[session_id] = (
+                chosen,
+                ContextWindowTarget(
+                    selection.provider,
+                    resolution.readiness_key or resolution.provider,
+                    resolution.base_url,
+                    resolution.model or "",
+                    resolution.api_key,
+                ),
+            )
     except Exception as exc:  # noqa: BLE001 -- an optional warm must never raise
         logger.debug(
             "Context-window warm skipped (error_type={})", type(exc).__name__

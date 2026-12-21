@@ -2379,7 +2379,7 @@ class ConsoleRuntime:
         if callable(callback := getattr(controller, "active_session_changed", None)):
             callback()
         self._schedule_project_instruction_projection()
-        warm_session_context_window(self, active)  # TASK-47843
+        warm_session_context_window(self, active, opened=True)  # TASK-47843
         getattr(controller, "review_session_activated", lambda: None)()
         shown = self._staged_evidence_shown()
         self._prune_staged_evidence()
