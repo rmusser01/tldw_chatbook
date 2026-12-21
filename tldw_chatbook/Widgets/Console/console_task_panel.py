@@ -61,6 +61,20 @@ def render_task_lines(
     return header, rows
 
 
+class _TaskPanelHeader(Static):
+    """Keyboard-focusable single-line header that toggles the task panel."""
+
+    can_focus = True
+
+    def on_key(self, event: events.Key) -> None:
+        if event.key not in {"enter", "space"}:
+            return
+        event.stop()
+        event.prevent_default()
+        if isinstance(self.parent, ConsoleTaskPanel):
+            self.parent.toggle_collapsed()
+
+
 class ConsoleTaskPanel(Vertical):
     """Collapsible task list pinned above the Console transcript.
 
@@ -89,6 +103,12 @@ class ConsoleTaskPanel(Vertical):
     ConsoleTaskPanel > #console-task-panel-header:hover {
         background: $boost;
     }
+    ConsoleTaskPanel > #console-task-panel-header:focus {
+        outline: none;
+        background: $ds-focus-bg;
+        color: $ds-focus-fg;
+        text-style: bold underline;
+    }
     ConsoleTaskPanel > #console-task-panel-body {
         height: auto;
         max-height: 10;
@@ -109,8 +129,8 @@ class ConsoleTaskPanel(Vertical):
         self._collapsed_by_session: dict[str, bool] = {}
 
     def compose(self) -> ComposeResult:
-        """Yield the clickable header line and the scrollable rows body."""
-        yield Static("", id="console-task-panel-header")
+        """Yield the clickable, focusable header line and scrollable rows body."""
+        yield _TaskPanelHeader("", id="console-task-panel-header")
         with VerticalScroll(id="console-task-panel-body"):
             yield Static("", id="console-task-panel-rows")
 

@@ -14,7 +14,6 @@ from tldw_chatbook.Chat.console_ephemeral import ACTION_SAVE_CHAT
 # trips the config-participant admission (sibling strip suites' opt-in).
 pytestmark = pytest.mark.bootstrap_profile
 
-import asyncio
 
 from textual import on
 from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
@@ -494,6 +493,46 @@ async def test_generate_image_modal_returns_the_composed_command():
     assert received == ["/generate-image a fox"]
 
 
+@pytest.mark.asyncio
+async def test_generate_image_modal_scrolls_80x24_button_order_and_selects():
+    """TASK-45500.5 (F-07 + F-33): VerticalScroll body, [Cancel, Paste command],
+    allow_blank=False on selects, and no button clipping at 80x24."""
+    from textual.containers import VerticalScroll
+    from textual.widgets import Button, Select
+
+    from tldw_chatbook.Widgets.Console.console_generate_image_modal import (
+        ConsoleGenerateImageModal,
+    )
+
+    class _Host(ConsolidatedCSSApp):
+        pass
+
+    app = _Host()
+    async with app.run_test(size=(80, 24)) as pilot:
+        modal = ConsoleGenerateImageModal(
+            backends=("swarmui",), styles={"anime": "Anime"}
+        )
+        await app.push_screen(modal)
+        await pilot.pause()
+
+        assert isinstance(
+            modal.query_one("#console-generate-image-body"), VerticalScroll
+        )
+        assert modal.query_one("#console-generate-image-backend", Select)._allow_blank is False
+        assert modal.query_one("#console-generate-image-style", Select)._allow_blank is False
+
+        actions = list(modal.query("#console-generate-image-actions Button").results(Button))
+        assert [b.id for b in actions] == [
+            "console-generate-image-cancel",
+            "console-generate-image-accept",
+        ]
+        root = modal.query_one("#console-generate-image-modal")
+        for button in actions:
+            assert root.content_region.contains_region(button.region)
+            assert app.screen.region.contains_region(button.region)
+
+
+
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_impersonate_payload_obeys_the_provider_contract():
@@ -793,9 +832,6 @@ async def test_character_picker_new_chat_clears_a_stale_temporary_chip():
     from tldw_chatbook.Widgets.Console.console_character_picker_modal import (
         ConsoleCharacterChoice,
     )
-    from tldw_chatbook.Widgets.Console.console_status_chips import (
-        ConsoleTemporaryChip,
-    )
 
     app = _build_test_app()
     host = ConsoleHarness(app)
@@ -846,9 +882,6 @@ async def test_workspace_conversation_row_click_on_open_tab_keeps_temporary_chip
     from Tests.UI.test_destination_shells import _wait_for_selector
     from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
         ConsoleHarness,
-    )
-    from tldw_chatbook.Widgets.Console.console_status_chips import (
-        ConsoleTemporaryChip,
     )
 
     app = _build_test_app()
@@ -915,9 +948,6 @@ async def test_temporary_chip_survives_screen_recreation_return():
     from Tests.UI.test_destination_shells import _wait_for_selector
     from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
         ConsoleHarness,
-    )
-    from tldw_chatbook.Widgets.Console.console_status_chips import (
-        ConsoleTemporaryChip,
     )
 
     app = _build_test_app()

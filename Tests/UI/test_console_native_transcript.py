@@ -1435,12 +1435,12 @@ def save_as_modal_destinations() -> list[ConsoleSaveDestination]:
 
 
 def test_console_transcript_enter_binding_describes_selection_toggle():
-    """Keep the visible Enter hint aligned with its select-or-clear behavior."""
+    """Keep the visible Enter hint aligned with F1 Help's action-focus behavior."""
     enter_binding = next(
         binding for binding in ConsoleTranscript.BINDINGS if binding[0] == "enter"
     )
 
-    assert enter_binding[2] == "Toggle message selection"
+    assert enter_binding[2] == "Show message actions"
 
 
 def test_console_transcript_renderable_uses_full_width_rules():
@@ -1958,7 +1958,7 @@ async def test_console_transcript_enter_selects_first_message_when_none_selected
 
 
 @pytest.mark.asyncio
-async def test_console_transcript_enter_clears_keyboard_selected_message():
+async def test_console_transcript_enter_focuses_actions_and_esc_clears_selection():
     app = TranscriptHarness()
 
     async with app.run_test(size=(100, 32)) as pilot:
@@ -1973,8 +1973,183 @@ async def test_console_transcript_enter_clears_keyboard_selected_message():
         await pilot.press("enter")
         await pilot.pause()
 
+        assert transcript.selected_message_id == "m1"
+        first_action = app.query_one("#console-message-action-copy-m1", Button)
+        assert first_action.has_focus
+
+        await pilot.press("escape")
+        await pilot.pause()
+
         assert transcript.selected_message_id is None
         assert "More…" not in _visible_text(app)
+        assert transcript.has_focus
+
+
+@pytest.mark.asyncio
+async def test_console_transcript_action_row_arrows_stay_in_row_and_tab_exits():
+    app = TranscriptHarness()
+
+    async with app.run_test(size=(100, 32)) as pilot:
+        transcript = app.query_one("#console-native-transcript", ConsoleTranscript)
+        transcript.focus()
+        await pilot.press("down")
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+
+        copy_btn = app.query_one("#console-message-action-copy-m1", Button)
+        edit_btn = app.query_one("#console-message-action-edit-m1", Button)
+        more_btn = app.query_one("#console-message-action-more-m1", Button)
+        assert copy_btn.has_focus
+
+        await pilot.press("right")
+        await pilot.pause()
+        assert edit_btn.has_focus
+
+        await pilot.press("left")
+        await pilot.pause()
+        assert copy_btn.has_focus
+
+        more_btn.focus()
+        await pilot.pause()
+        assert more_btn.has_focus
+        await pilot.press("tab")
+        await pilot.pause()
+        # Tab exits the action row linearly instead of looping back to Copy.
+        assert not copy_btn.has_focus
+
+
+@pytest.mark.asyncio
+async def test_console_transcript_d_and_m_bindings_trigger_delete_and_more():
+    pressed: list[tuple[str | None, str | None]] = []
+
+    class ActionCaptureHarness(TranscriptHarness):
+        def on_button_pressed(self, event: Button.Pressed) -> None:
+            pressed.append(
+                (
+                    getattr(event.button, "console_action_id", None),
+                    getattr(event.button, "console_message_id", None),
+                )
+            )
+
+    app = ActionCaptureHarness(css_path=str(_BUNDLE))
+
+    async with app.run_test(size=(100, 32)) as pilot:
+        transcript = app.query_one("#console-native-transcript", ConsoleTranscript)
+        transcript.focus()
+        await pilot.press("down")
+        await pilot.pause()
+        assert transcript.selected_message_id == "m1"
+
+        await pilot.press("m")
+        await _wait_for_selector(app, pilot, "#console-message-more-menu")
+        assert app.query_one("#console-message-more-menu").message_id == "m1"
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not app.query("#console-message-more-menu")
+
+        transcript.focus()
+        await pilot.pause()
+        await pilot.press("d")
+        await pilot.pause()
+        assert ("delete", "m1") in pressed
+
+
+@pytest.mark.asyncio
+async def test_console_transcript_select_message_releases_anchor_and_scrolls_into_view():
+    app = MutableTranscriptHarness(css_path=str(_BUNDLE))
+    messages = [
+        ConsoleChatMessage(
+            role=ConsoleMessageRole.USER if i % 2 == 0 else ConsoleMessageRole.ASSISTANT,
+            content=f"Line {i}\n" * 3,
+            id=f"msg-{i}",
+        )
+        for i in range(18)
+    ]
+
+    async with app.run_test(size=(90, 20)) as pilot:
+        transcript = app.query_one(ConsoleTranscript)
+        transcript.styles.height = 12
+        transcript.set_messages(messages)
+        await transcript.refresh_messages()
+        transcript.anchor()
+        await pilot.pause()
+        assert transcript.max_scroll_y > 0
+        assert transcript.scroll_y > 0
+
+        transcript.select_message("msg-0")
+        await pilot.pause()
+        await pilot.pause()
+
+        assert not transcript._is_following_tail()
+        assert transcript.scroll_y < transcript.max_scroll_y
+        first_row = transcript.query_one("#console-message-msg-0")
+        assert transcript.region.contains_region(first_row.region)
+
+
+@pytest.mark.asyncio
+async def test_console_transcript_enter_on_selected_activity_toggles_disclosure():
+    app = MutableTranscriptHarness()
+    user, assistant, _thinking, tool = _assistant_turn_messages()
+
+    async with app.run_test(size=(100, 28)) as pilot:
+        transcript = app.query_one(ConsoleTranscript)
+        transcript.set_messages([user, assistant, tool])
+        await transcript.refresh_messages()
+        transcript.focus()
+        transcript.select_message(tool.id)
+        await pilot.pause()
+        assert tool.id not in transcript._expanded_tool_output_ids
+
+        await pilot.press("enter")
+        await pilot.pause()
+        assert tool.id in transcript._expanded_tool_output_ids
+
+        await pilot.press("enter")
+        await pilot.pause()
+        assert tool.id not in transcript._expanded_tool_output_ids
+
+
+@pytest.mark.asyncio
+async def test_console_tool_preview_click_expands_disclosure():
+    app = MutableTranscriptHarness()
+    assistant = ConsoleChatMessage(
+        role=ConsoleMessageRole.ASSISTANT,
+        content="Here is the result.",
+        id="a-preview",
+    )
+    tool = ConsoleChatMessage(
+        role=ConsoleMessageRole.TOOL,
+        content="line 1\nline 2\nline 3\nline 4\nline 5",
+        tool_output_full="line 1\nline 2\nline 3\nline 4\nline 5",
+        id="t-preview",
+        activity_presentation=ConsoleActivityPresentation(
+            "tool",
+            "Read file",
+            "success",
+            call_id="call-preview-1",
+            result_preview="line 1\nline 2\nline 3\nline 4\nline 5",
+        ),
+    )
+
+    async with app.run_test(size=(100, 28)) as pilot:
+        transcript = app.query_one(ConsoleTranscript)
+        transcript.set_messages([assistant, tool])
+        await transcript.refresh_messages()
+        await pilot.pause()
+
+        preview = transcript.query_one(f"#console-tool-preview-{tool.id}")
+        assert preview.display is True
+        assert "more lines — expand" in str(preview.render())
+
+        await pilot.click(f"#console-tool-preview-{tool.id}")
+        await pilot.pause()
+        assert tool.id in transcript._expanded_tool_output_ids
+        disclosure = transcript.query_one(
+            f"#console-activity-disclosure-{tool.id}", ConsoleActivityDisclosure
+        )
+        assert disclosure.expanded is True
 
 
 @pytest.mark.asyncio
@@ -2073,9 +2248,7 @@ async def test_console_transcript_more_menu_captures_message_and_closes_before_c
     ("dismissal", "expected_selection"),
     (
         ("selection-change", "m1"),
-        ("row-recompose", "m2"),
         ("row-removal", None),
-        ("refresh", "m2"),
         ("escape", "m2"),
     ),
 )
@@ -2100,14 +2273,8 @@ async def test_console_more_menu_lifecycle_dismisses_without_dispatch(
         if dismissal == "selection-change":
             transcript.select_message("m1")
             await pilot.pause()
-        elif dismissal == "row-recompose":
-            transcript._messages[1].content = "recomposed answer"
-            transcript.set_messages(transcript._messages)
-            await transcript.refresh_messages()
         elif dismissal == "row-removal":
             transcript.set_messages([transcript._messages[0]])
-            await transcript.refresh_messages()
-        elif dismissal == "refresh":
             await transcript.refresh_messages()
         else:
             await pilot.press("escape")
@@ -2121,6 +2288,36 @@ async def test_console_more_menu_lifecycle_dismisses_without_dispatch(
         elif dismissal == "selection-change":
             assert transcript.has_focus
             assert transcript.selected_message_id == "m1"
+
+
+@pytest.mark.parametrize("tick_kind", ("refresh", "streaming-content"))
+@pytest.mark.asyncio
+async def test_console_more_menu_survives_refresh_and_streaming_ticks(
+    monkeypatch, tick_kind
+):
+    app = TranscriptHarness(css_path=str(_BUNDLE))
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        transcript = app.query_one(ConsoleTranscript)
+        await pilot.click("#console-message-m2")
+        await pilot.click("#console-message-action-more-m2")
+        await _wait_for_selector(app, pilot, "#console-message-more-menu")
+        dispatched = []
+        monkeypatch.setattr(
+            transcript,
+            "dispatch_captured_message_action",
+            lambda *args, **kwargs: dispatched.append((args, kwargs)),
+        )
+
+        if tick_kind == "streaming-content":
+            transcript._messages[1].content = "streaming token update"
+            transcript.set_messages(transcript._messages)
+        await transcript.refresh_messages()
+        await pilot.pause()
+
+        assert app.query("#console-message-more-menu")
+        assert transcript.selected_message_id == "m2"
+        assert dispatched == []
 
 
 @pytest.mark.asyncio

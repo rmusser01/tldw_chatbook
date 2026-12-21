@@ -408,9 +408,13 @@ async def test_native_widget_blur_repaints_the_actual_focus_successor() -> None:
         geometry = _geometry_snapshot(screen)
         hits = _hit_snapshot(screen)
 
-        reveal.focus()
+        # TASK-45500.2: ConsoleRailHandle is focusable directly ahead of its inner
+        # open button in the focus chain, so blurring the handle itself advances
+        # focus to its immediate predecessor (the transcript).
+        handle.focus()
         await pilot.pause()
-        reveal.blur()
+        assert handle.has_class("console-edge-region-focused")
+        handle.blur()
         await pilot.pause()
 
         assert pilot.app.focused is transcript

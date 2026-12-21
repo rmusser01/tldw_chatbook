@@ -185,6 +185,9 @@ class ConsoleTerminalSessionModal(
                     variant="primary",
                 )
 
+    def on_mount(self) -> None:
+        self.query_one("#console-terminal-session-name", Input).focus()
+
     @on(Button.Pressed, "#console-terminal-session-cancel")
     async def _cancel(self, event: Button.Pressed) -> None:
         event.stop()
@@ -193,6 +196,15 @@ class ConsoleTerminalSessionModal(
     @on(Button.Pressed, "#console-terminal-session-save")
     def _save(self, event: Button.Pressed) -> None:
         event.stop()
+        self._submit()
+
+    @on(Input.Submitted, "#console-terminal-session-name")
+    @on(Input.Submitted, "#console-terminal-session-directory")
+    def _submit_from_input(self, event: Input.Submitted) -> None:
+        event.stop()
+        self._submit()
+
+    def _submit(self) -> None:
         error = self.query_one("#console-terminal-session-error", Static)
         try:
             result = TerminalSessionFormResult.model_validate(

@@ -1323,11 +1323,11 @@ def test_seed_flush_writes_held_defaults_before_a_record_that_could_seed_them():
     assert take(records, {shared: dict(defaults)}, ws_a) == []
 
 
-@pytest.mark.parametrize("columns", [80, 84, 99])
-def test_terminal_takes_both_rails_below_100_columns_without_touching_preference(
+@pytest.mark.parametrize("columns", [80, 84, 99, 100, 120, 129])
+def test_terminal_takes_both_rails_below_130_columns_without_touching_preference(
     columns: int,
 ) -> None:
-    """TASK-33625.3: rails the user opened yield to a narrow Terminal, render-only."""
+    """TASK-33625.3 / TASK-45500.3: rails yield below 130 cols, render-only."""
     key = build_console_rail_preference_key(workspace_id="w", session_id="s")
     stored = {
         "left_open": True,
@@ -1346,8 +1346,8 @@ def test_terminal_takes_both_rails_below_100_columns_without_touching_preference
     assert (yielded.preferred_left_open, yielded.preferred_right_open) == (True, True)
 
 
-@pytest.mark.parametrize("columns", [100, 160, None])
-def test_terminal_leaves_rails_alone_at_100_columns_and_up(columns: int | None) -> None:
+@pytest.mark.parametrize("columns", [130, 160, None])
+def test_terminal_leaves_rails_alone_at_130_columns_and_up(columns: int | None) -> None:
     key = build_console_rail_preference_key(workspace_id="w", session_id="s")
     state = build_console_rail_state(
         preference_key=key,

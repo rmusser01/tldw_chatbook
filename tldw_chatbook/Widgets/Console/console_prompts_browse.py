@@ -102,6 +102,7 @@ class ConsolePromptsBrowse(Vertical):
                 else "Mix-ins"
             ),
             id="console-prompts-mixins",
+            compact=True,
         )
         improve = Button(
             "Improve My Prompt",
@@ -133,6 +134,7 @@ class ConsolePromptsBrowse(Vertical):
             yield Button(
                 "Configure provider / model",
                 id="console-prompts-configure-provider",
+                compact=True,
             )
         with Horizontal(id="console-prompts-browse-controls"):
             yield Select(
@@ -155,7 +157,7 @@ class ConsolePromptsBrowse(Vertical):
             id="console-prompts-browse-status",
             markup=False,
         )
-        retry = Button("Retry", id="console-prompts-retry")
+        retry = Button("Retry", id="console-prompts-retry", compact=True)
         retry.display = False
         yield retry
         with VerticalScroll(id="console-prompts-results"):
@@ -164,6 +166,18 @@ class ConsolePromptsBrowse(Vertical):
             yield Button("Previous", id="console-prompts-previous", disabled=True)
             yield Static("Page 1 of 1", id="console-prompts-page", markup=False)
             yield Button("Next", id="console-prompts-next", disabled=True)
+
+    def apply_compact_layout(self, *, short: bool, keep_horizontal: bool = True) -> None:
+        """Compact vertical chrome on short viewports (e.g. 80x24) so pagination never clips."""
+        if not self.is_mounted:
+            return
+        compact_row = short and keep_horizontal
+        self.set_class(short, "console-prompts-short")
+        self.set_class(compact_row, "console-prompts-short-horizontal")
+        source = self.query_one("#console-prompts-source", Select)
+        search = self.query_one("#console-prompts-search", Input)
+        source.compact = compact_row
+        search.compact = compact_row
 
     def show_loading(self, *, source: PromptSource, query: str) -> None:
         action = "Searching" if query.strip() else "Loading"

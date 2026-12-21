@@ -1899,7 +1899,10 @@ async def test_notice_modal_is_usable_at_supported_sizes(size):
         assert "AGENTS[1].md" in visible_copy
         assert "[1]" in visible_copy
         assert "deeper AGENTS.md" in visible_copy
-        assert "omitted_token_budget" in visible_copy
+        assert "session-a" not in visible_copy
+        assert "Current chat" in visible_copy
+        assert "omitted_token_budget" not in visible_copy
+        assert "exceeded the model token budget" in visible_copy
         await pilot.press("p")
         await pilot.pause()
     assert decisions == ["proceed"]
@@ -1946,5 +1949,52 @@ async def test_notice_modal_escape_cancels_without_acknowledging():
         app.push_screen(ui.ProjectInstructionNoticeModal(notice), decisions.append)
         await pilot.pause()
         await pilot.press("escape")
+        await pilot.pause()
+    assert decisions == ["cancel"]
+
+
+@pytest.mark.asyncio
+async def test_notice_modal_focuses_cancel_so_enter_cannot_commit_and_uses_chat_title():
+    """TASK-45500.7 (F-09): AUTO_FOCUS lands on Cancel; session UUID is hidden."""
+    ui = _ui_module()
+    assert ui.ProjectInstructionNoticeModal.AUTO_FOCUS == "#console-project-notice-cancel"
+
+    store = ConsoleChatStore()
+    session = store.create_session(title="Sprint planning")
+    notice = ProjectInstructionDispatchNotice(
+        session_id=session.id,
+        destination_label="OpenAI (https://api.example)",
+        relative_source="AGENTS.md",
+        scope=".",
+        byte_count=128,
+        outcomes=("omitted_byte_budget",),
+        warning_codes=("binding_retargeted",),
+    )
+
+    class _ConsoleLikeHarness(App):
+        def compose(self) -> ComposeResult:
+            yield Static("background")
+
+        def on_mount(self) -> None:
+            self.screen._console_chat_store = store
+
+    app = _ConsoleLikeHarness()
+    decisions: list[str] = []
+    async with app.run_test(size=(100, 30)) as pilot:
+        app.push_screen(ui.ProjectInstructionNoticeModal(notice), decisions.append)
+        await pilot.pause()
+        modal = app.screen
+        assert app.focused is modal.query_one("#console-project-notice-cancel", Button)
+        visible_copy = " ".join(
+            str(widget.renderable) for widget in modal.query(Static)
+        )
+        assert session.id not in visible_copy
+        assert "Chat: Sprint planning" in visible_copy
+        assert "exceeded the size limit" in visible_copy
+        assert "changed location" in visible_copy
+        assert "omitted_byte_budget" not in visible_copy
+        assert "binding_retargeted" not in visible_copy
+        # Rapid Enter activates the focused Cancel button, never Proceed.
+        await pilot.press("enter")
         await pilot.pause()
     assert decisions == ["cancel"]

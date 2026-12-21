@@ -45,6 +45,8 @@ $ds-status-error-readable: $text-error;
 
 $ds-status-warning-readable: $text-warning;
 
+$ds-status-ready-readable: $text-success;
+
 $ds-text-placeholder: $text-muted;
 
 $ds-text-disabled-readable: $text-muted;
@@ -3528,6 +3530,11 @@ MCPSchemaForm Checkbox.-on > .toggle--button {
   width: $ds-width-full;
 }
 
+#chat-approval-card,
+ChatApprovalCard.ds-approval-card {
+  border: thick $ds-status-warning-readable;
+}
+
 #approval-batch-body,
 #approval-batch-actions {
   height: auto;
@@ -3611,8 +3618,13 @@ MCPSchemaForm Checkbox.-on > .toggle--button {
   width: $ds-size-14;
   min-width: $ds-size-14;
 }
-.approval-compact .approval-row-controls, .approval-compact #approval-batch-actions {
+.approval-stacked .approval-row-controls {
   layout: vertical;
+}
+.approval-stacked #approval-batch-actions {
+  layout: grid;
+  grid-size: $ds-size-2;
+  grid-columns: $ds-width-fill $ds-width-fill;
 }
 .approval-compact .approval-row-controls ApprovalActionButton {
   width: $ds-width-fill;
@@ -3665,6 +3677,10 @@ MCPSchemaForm Checkbox.-on > .toggle--button {
   max-height: $ds-size-4;
 }
 .approval-compact.approval-batch.approval-options-open #approval-batch-rows {
+  max-height: $ds-size-6;
+}
+
+.approval-compact.approval-stacked.approval-batch.approval-options-open #approval-batch-rows {
   max-height: $ds-size-2;
 }
 
@@ -5927,7 +5943,8 @@ PersonalContextReviewModal .personal-context-review-row Input.personal-context-r
 
 
 .console-dictation-unavailable {
-    text-opacity: 60%;
+    background: $ds-disabled-bg;
+    color: $ds-text-disabled-readable;
 }
 
 .console-region {
@@ -6074,9 +6091,9 @@ PersonalContextReviewModal .personal-context-review-row Input.personal-context-r
 }
 
 .console-status-text:focus {
-    background: $ds-focus-bg;
+    background: $background;
     color: $ds-focus-fg;
-    text-style: bold;
+    text-style: bold underline;
 
     outline: none;
 }
@@ -6173,6 +6190,39 @@ PersonalContextReviewModal .personal-context-review-row Input.personal-context-r
     margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
 }
 
+#console-workspace-conversation-search > .input--placeholder,
+#console-workspace-search > .input--placeholder,
+#console-workspace-files-filter > .input--placeholder {
+    color: $ds-text-placeholder;
+    text-style: none;
+}
+
+#console-workspace-conversation-search:focus,
+#console-workspace-search:focus,
+#console-workspace-files-filter:focus {
+    background: $tldw-focus-fill;
+    background-tint: transparent;
+    color: $ds-focus-fg;
+}
+
+#console-workspace-conversation-search:focus > .input--placeholder,
+#console-workspace-search:focus > .input--placeholder,
+#console-workspace-files-filter:focus > .input--placeholder {
+    color: $ds-focus-fg;
+    text-style: $ds-text-emphasis;
+}
+
+#console-workspace-conversation-search:focus > .input--selection,
+#console-workspace-conversation-search:focus > .input--cursor,
+#console-workspace-search:focus > .input--selection,
+#console-workspace-search:focus > .input--cursor,
+#console-workspace-files-filter:focus > .input--selection,
+#console-workspace-files-filter:focus > .input--cursor {
+    background: transparent;
+    color: $ds-focus-fg;
+    text-style: reverse;
+}
+
 #console-workspace-conversation-search-clear {
     width: auto;
     min-width: $ds-size-7;
@@ -6213,7 +6263,7 @@ PersonalContextReviewModal .personal-context-review-row Input.personal-context-r
 }
 
 .console-workspace-conversation-row-finished-ok {
-    color: $ds-status-ready;
+    color: $ds-status-ready-readable;
 }
 
 .console-workspace-conversation-row-finished-failed {
@@ -6368,8 +6418,8 @@ ConsoleTerminalWorkspace#console-main-column > Button {
 }
 
 #console-terminal-danger {
-    background: $ds-status-error 20%;
-    color: $ds-status-error;
+    background: $ds-surface-raised;
+    color: $ds-status-error-readable;
     text-style: bold;
 }
 
@@ -6418,6 +6468,16 @@ ConsoleTerminalWorkspace#console-main-column > Button {
     padding: $ds-space-0;
     border: none;
     background: $ds-surface-panel;
+}
+
+.console-rail-handle:focus {
+    outline: none;
+}
+
+.console-rail-handle:focus > .console-rail-handle-button {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold underline;
 }
 
 .console-rail-handle-right {
@@ -6613,7 +6673,8 @@ Button.console-rail-focus-carrier:focus {
 #console-workspace-tree:focus {
 
     outline: none;
-    background: $ds-action-focus 12%;
+    background: $ds-action-focus 45%;
+    color: $ds-focus-fg;
 }
 
 #console-workspace-tree > .tree--cursor {
@@ -6648,7 +6709,7 @@ Button.console-rail-focus-carrier:focus {
     padding: $ds-space-0 $ds-space-1;
     border: none;
     background: $ds-surface-raised;
-    color: $ds-authority-local;
+    color: $ds-status-ready-readable;
     text-align: left;
     content-align: left middle;
 }
@@ -7009,7 +7070,12 @@ Button.console-rail-focus-carrier:focus {
     text-style: bold underline;
 }
 
-.console-session-tab-active:hover,
+.console-session-tab-active:hover {
+    background: $ds-hover-bg;
+    color: $ds-hover-fg;
+    text-style: bold underline;
+}
+
 .console-session-tab-active:hover:focus {
     background: $ds-focus-bg;
     color: $ds-focus-fg;
@@ -7299,6 +7365,29 @@ ConsoleTurnFileCard.console-turn-file-card-selected .console-turn-file-header {
     padding: $ds-space-0 $ds-space-0 $ds-space-0 $ds-size-4;
 }
 
+.console-transcript-tool-diff DiffView > .diff-view--number-removed {
+    color: $ds-status-error-readable;
+    background: $ds-status-error 12%;
+}
+
+.console-transcript-tool-diff DiffView > .diff-view--number-added {
+    color: $ds-status-ready-readable;
+    background: $ds-status-ready 12%;
+}
+
+.console-transcript-tool-diff DiffView > .diff-view--number-unmodified {
+    color: $ds-text-muted;
+    background: $ds-surface-raised;
+}
+
+.console-transcript-tool-diff DiffView > .diff-view--annotation-removed {
+    color: $ds-status-error-readable;
+}
+
+.console-transcript-tool-diff DiffView > .diff-view--annotation-added {
+    color: $ds-status-ready-readable;
+}
+
 .console-transcript-message-system {
     color: $ds-text-muted;
 }
@@ -7518,8 +7607,13 @@ ConsoleTurnFileCard.console-turn-file-card-selected .console-turn-file-header {
 }
 
 #console-workspace-files-binding-row,
-#console-workspace-files-filter-row,
 #console-workspace-files-actions {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    width: $ds-width-full;
+}
+
+#console-workspace-files-filter-row {
     height: $ds-size-3;
     min-height: $ds-size-3;
     width: $ds-width-full;
@@ -7661,13 +7755,12 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-body {
     min-height: $ds-size-0;
 }
 
-ConsoleWorkspaceFilesModal.-short #console-workspace-files-binding-row,
-ConsoleWorkspaceFilesModal.-short #console-workspace-files-filter-row,
-ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions {
+ConsoleWorkspaceFilesModal.-short #console-workspace-files-filter-row {
     height: $ds-size-1;
     min-height: $ds-size-1;
 }
 
+ConsoleWorkspaceFilesModal.-short #console-workspace-files-filter,
 ConsoleWorkspaceFilesModal.-short #console-workspace-files-filter-row Button,
 ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
     height: $ds-size-1;
@@ -8118,34 +8211,6 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
     color: $ds-text-muted;
 }
 
-#console-retrieval-scope-row {
-    width: $ds-width-full;
-    min-width: $ds-size-0;
-    height: auto;
-    min-height: $ds-size-1;
-    max-height: $ds-size-1;
-    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
-}
-
-.console-retrieval-scope-label {
-    width: $ds-width-fill;
-    min-width: $ds-size-0;
-    color: $ds-text-muted;
-    text-wrap: nowrap;
-    text-overflow: ellipsis;
-}
-
-.console-retrieval-scope-action {
-    width: auto;
-    min-width: $ds-size-0;
-    margin-left: $ds-space-1;
-}
-
-.console-compact-model-bar {
-    width: auto;
-    min-width: $ds-size-0;
-}
-
 .console-composer-menu-item {
     text-align: left;
     margin: $ds-space-0;
@@ -8171,6 +8236,12 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
 .console-generation-frame { border: round $ds-console-frame !important; }
 
 #console-control-hooks.hooks-attention{color:$ds-status-approval-required;}
+
+/* ===== MODULE: features/_console_side_chat.tcss ===== */
+
+
+/* ===== MODULE: features/_console_panels.tcss ===== */
+
 
 #console-archive-recovery, #console-archive-recovery-controls {
     height: $ds-height-auto;
@@ -8227,11 +8298,46 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
     text-style: bold underline;
 }
 
-/* ===== MODULE: features/_console_side_chat.tcss ===== */
+#console-setup-modal.-short #console-setup-modal-card {
+    padding: $ds-space-0 $ds-space-2;
+}
+#console-setup-modal.-short #console-setup-modal-title,
+#console-setup-modal.-short #console-setup-modal-subtitle {
+    margin: $ds-space-0;
+}
+#console-setup-modal.-short .console-setup-modal-action {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    border: none;
+}
 
+#console-retrieval-scope-row {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    height: auto;
+    min-height: $ds-size-1;
+    max-height: $ds-size-1;
+    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
+}
 
-/* ===== MODULE: features/_console_panels.tcss ===== */
+.console-retrieval-scope-label {
+    width: $ds-width-fill;
+    min-width: $ds-size-0;
+    color: $ds-text-muted;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
 
+.console-retrieval-scope-action {
+    width: auto;
+    min-width: $ds-size-0;
+    margin-left: $ds-space-1;
+}
+
+.console-compact-model-bar {
+    width: auto;
+    min-width: $ds-size-0;
+}
 
 #console-settings-modal {
     width: $ds-chat-settings-width;
@@ -8349,6 +8455,35 @@ ConsoleSettingsModal .console-context-action-row {
     width: $ds-size-32;
 }
 
+ConsoleSettingsModal ConsoleSettingsInput > .input--placeholder {
+    color: $ds-text-placeholder;
+    text-style: none;
+}
+
+ConsoleSettingsModal ConsoleSettingsInput:focus {
+    height: $ds-control-height-compact;
+    min-height: $ds-control-height-compact;
+    border: none;
+    border-left: thick $ds-active-fg;
+    outline: none;
+    background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
+    text-style: bold;
+}
+
+ConsoleSettingsModal ConsoleSettingsInput:focus > .input--placeholder {
+    color: $ds-focus-fg;
+    text-style: $ds-text-emphasis;
+}
+
+ConsoleSettingsModal ConsoleSettingsInput:focus > .input--selection,
+ConsoleSettingsModal ConsoleSettingsInput:focus > .input--cursor {
+    background: transparent;
+    color: $ds-focus-fg;
+    text-style: reverse;
+}
+
 .console-settings-field-label {
     width: $ds-size-18;
 }
@@ -8463,7 +8598,7 @@ ConsoleSettingsModal.-conversation-settings-compact #console-settings-actions Bu
 }
 
 .console-settings-disabled-reason {
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
     text-style: bold;
 }
 
@@ -8530,10 +8665,48 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
 }
 
 #console-prompt-picker-filter:focus {
-    border: tall $ds-input-focus-accent;
+    border: tall $ds-active-fg;
     outline: none;
-    background: $ds-input-focus-bg;
-    color: $ds-text-primary;
+    background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
+}
+
+#console-prompt-picker-filter > .input--placeholder,
+#console-system-prompt-name > .input--placeholder,
+#console-switcher-query > .input--placeholder,
+#console-character-search > .input--placeholder,
+#console-scope-picker-text-filter > .input--placeholder,
+#console-scope-picker-tag-search > .input--placeholder {
+    color: $ds-text-placeholder;
+    text-style: none;
+}
+
+#console-prompt-picker-filter:focus > .input--placeholder,
+#console-system-prompt-name:focus > .input--placeholder,
+#console-switcher-query:focus > .input--placeholder,
+#console-character-search:focus > .input--placeholder,
+#console-scope-picker-text-filter:focus > .input--placeholder,
+#console-scope-picker-tag-search:focus > .input--placeholder {
+    color: $ds-focus-fg;
+    text-style: $ds-text-emphasis;
+}
+
+#console-prompt-picker-filter:focus > .input--selection,
+#console-prompt-picker-filter:focus > .input--cursor,
+#console-system-prompt-name:focus > .input--selection,
+#console-system-prompt-name:focus > .input--cursor,
+#console-switcher-query:focus > .input--selection,
+#console-switcher-query:focus > .input--cursor,
+#console-character-search:focus > .input--selection,
+#console-character-search:focus > .input--cursor,
+#console-scope-picker-text-filter:focus > .input--selection,
+#console-scope-picker-text-filter:focus > .input--cursor,
+#console-scope-picker-tag-search:focus > .input--selection,
+#console-scope-picker-tag-search:focus > .input--cursor {
+    background: transparent;
+    color: $ds-focus-fg;
+    text-style: reverse;
 }
 
 #console-prompt-picker-results {
@@ -8918,6 +9091,9 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
 
 #console-switcher-query:focus {
     border-left: thick $ds-active-fg;
+    background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
     text-style: bold;
 }
 
@@ -8969,6 +9145,13 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
     height: $ds-size-3;
     min-height: $ds-size-3;
     max-height: $ds-size-3;
+}
+
+#console-character-search:focus,
+#console-system-prompt-name:focus {
+    background: $tldw-focus-fill;
+    background-tint: transparent;
+    color: $ds-focus-fg;
 }
 
 .console-character-group,
@@ -9060,11 +9243,11 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
 }
 
 .console-agent-section-status-done {
-    color: $ds-status-ready;
+    color: $ds-status-ready-readable;
 }
 
 .console-agent-section-status-stuck {
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
 }
 
 .console-agent-section-status-error,
@@ -9212,7 +9395,7 @@ Button.console-inspector-action:disabled {
 }
 
 .console-inspector-section-row-done .console-inspector-section-row-primary {
-    color: $ds-status-ready;
+    color: $ds-status-ready-readable;
 }
 
 .console-inspector-section-row-error .console-inspector-section-row-primary {
@@ -9224,7 +9407,7 @@ Button.console-inspector-action:disabled {
 }
 
 .console-inspector-section-row-stuck > .console-inspector-section-row-primary {
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
 }
 
 .console-inspector-section-row-cancelled > .console-inspector-section-row-primary {
@@ -9305,7 +9488,7 @@ Button.console-inspector-action:disabled {
     width: $ds-width-fill;
     min-width: $ds-size-0;
     height: $ds-size-1;
-    color: $ds-status-ready;
+    color: $ds-status-ready-readable;
     content-align: left middle;
     padding: $ds-space-0 $ds-space-1;
 }
@@ -9578,8 +9761,10 @@ ChatScreen.-focus #console-workbench-header {
     border: none;
     height: $ds-size-1;
     min-height: $ds-size-1;
-    background: $ds-surface-panel;
-    color: $ds-text-disabled;
+    background: $ds-disabled-bg;
+    color: $ds-text-disabled-readable;
+    opacity: 100%;
+    text-opacity: 100%;
     text-style: none;
 }
 
@@ -9587,8 +9772,10 @@ ChatScreen.-focus #console-workbench-header {
 .console-action-disabled:focus,
 .console-action-disabled:hover:focus {
     border: none;
-    background: $ds-surface-panel;
-    color: $ds-text-disabled;
+    background: $ds-disabled-bg;
+    color: $ds-text-disabled-readable;
+    opacity: 100%;
+    text-opacity: 100%;
     text-style: none;
     outline: none;
 }
@@ -9639,10 +9826,10 @@ ChatScreen.-focus #console-workbench-header {
     text-style: bold;
 }
 
-.console-staged-source-primary-ready { color: $ds-status-ready; }
-.console-staged-source-primary-warning { color: $ds-status-warning; }
-.console-staged-source-primary-listed { color: $ds-status-paused; }
-.console-staged-source-primary-blocked { color: $ds-status-blocked; }
+.console-staged-source-primary-ready { color: $ds-status-ready-readable; }
+.console-staged-source-primary-warning { color: $ds-status-warning-readable; }
+.console-staged-source-primary-listed { color: $ds-status-warning-readable; }
+.console-staged-source-primary-blocked { color: $ds-status-error-readable; }
 
 .console-staged-source-detail {
     width: $ds-width-full;
@@ -9691,13 +9878,13 @@ ChatScreen.-focus #console-workbench-header {
     color: $ds-text-muted;
 }
 
-.console-staged-source-status.ready { color: $ds-status-ready; }
+.console-staged-source-status.ready { color: $ds-status-ready-readable; }
 .console-staged-source-status.running { color: $ds-status-running; }
-.console-staged-source-status.blocked { color: $ds-status-blocked; }
+.console-staged-source-status.blocked { color: $ds-status-error-readable; }
 
-.console-inspector-row-ready { color: $ds-status-ready; }
+.console-inspector-row-ready { color: $ds-status-ready-readable; }
 .console-inspector-row-running { color: $ds-status-running; }
-.console-inspector-row-blocked { color: $ds-status-blocked; }
+.console-inspector-row-blocked { color: $ds-status-error-readable; }
 .console-inspector-row-muted { color: $ds-text-muted; }
 
 .console-inspector-outer-scroll-hint {
@@ -9710,7 +9897,7 @@ ChatScreen.-focus #console-workbench-header {
 .console-library-activity-error {
     height: auto;
     min-height: $ds-size-1;
-    color: $ds-status-error;
+    color: $ds-status-error-readable;
 }
 
 .console-library-activity-action,
@@ -9811,7 +9998,7 @@ ChatScreen.-focus #console-workbench-header {
     width: $ds-width-fill;
     min-width: $ds-size-0;
     height: $ds-size-1;
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
     text-style: bold;
     text-overflow: ellipsis;
     text-wrap: nowrap;
@@ -9883,10 +10070,11 @@ ChatScreen.-focus #console-workbench-header {
 }
 
 #console-scope-picker-text-filter:focus {
-    border: tall $ds-input-focus-accent;
+    border: tall $ds-active-fg;
     outline: none;
-    background: $ds-input-focus-bg;
-    color: $ds-text-primary;
+    background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
 }
 
 .console-scope-picker-tag-row {
@@ -9909,10 +10097,11 @@ ChatScreen.-focus #console-workbench-header {
 }
 
 #console-scope-picker-tag-search:focus {
-    border: tall $ds-input-focus-accent;
+    border: tall $ds-active-fg;
     outline: none;
-    background: $ds-input-focus-bg;
-    color: $ds-text-primary;
+    background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
 }
 
 .console-scope-picker-tag-chip {
@@ -10213,7 +10402,7 @@ WorktreeRecoveryDialog {
 
 .conversation-attention-info { color: $ds-status-info; }
 
-.conversation-attention-ready { color: $ds-status-ready; }
+.conversation-attention-ready { color: $ds-status-ready-readable; }
 
     ConsoleConversationActionMenu .conversation-menu-summary {
         height: $ds-control-height-compact;
@@ -10228,7 +10417,7 @@ WorktreeRecoveryDialog {
     ConsoleWorkspaceTree .conversation-attention-running { color: $ds-status-running; }
     ConsoleWorkspaceTree .conversation-attention-paused { color: $ds-status-paused; }
     ConsoleWorkspaceTree .conversation-attention-info { color: $ds-status-info; }
-    ConsoleWorkspaceTree .conversation-attention-ready { color: $ds-status-ready; }
+    ConsoleWorkspaceTree .conversation-attention-ready { color: $ds-status-ready-readable; }
 
 ConsoleInspectorDetailPane { height: $ds-height-fill; min-height: $ds-size-0; }
 .inspector-detail-body { height: $ds-height-fill; min-height: $ds-size-0; }
@@ -10255,7 +10444,7 @@ ConsoleConversationInspector #console-inspector-tabs { margin-top: $ds-space-0; 
 ConsoleConversationInspector TabPane { padding: $ds-space-0; }
 ConsoleConversationInspector #console-inspector-next-send-pane { min-height: $ds-size-0; }
 ConsoleConversationInspector #console-inspector-next-send-header { color: $ds-text-muted; }
-ConsoleConversationInspector #console-inspector-next-send-warning { color: $ds-status-warning; }
+ConsoleConversationInspector #console-inspector-next-send-warning { color: $ds-status-warning-readable; }
 ConsoleConversationInspector #console-inspector-project-recovery { height: auto; max-height: $ds-inspector-recovery-max-height; }
 ConsoleConversationInspector #console-inspector-actions,
 ConsoleConversationInspector #console-inspector-next-send-actions { height: $ds-control-height-compact; margin: $ds-space-0; }
@@ -10337,6 +10526,9 @@ ConsoleConversationActionMenu { width: $ds-conversation-menu-width; }
 
 .console-popover-value { width: $ds-size-8; height: $ds-control-height-compact; }
 .console-popover-source { width: $ds-size-18; }
+
+/* ===== MODULE: features/_console_goals_tools.tcss ===== */
+
 
     ConsoleGoalSetupModal { align: center middle; }
     ConsoleGoalSetupModal > .goal-dialog-panel { width: $ds-size-76; max-width: $ds-width-full; height: $ds-percent-90; background: $ds-surface-raised; border: solid $ds-control-edge; }
@@ -10432,10 +10624,32 @@ ConsoleWorkflowHistory > .workflow-dialog { width: $ds-size-76; height: $ds-heig
 }
 
 #console-style-picker-filter:focus {
-    border: tall $ds-input-focus-accent;
+    border: tall $ds-active-fg;
     outline: none;
-    background: $ds-input-focus-bg;
-    color: $ds-text-primary;
+    background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
+}
+
+#console-style-picker-filter > .input--placeholder,
+#console-prompts-search > .input--placeholder {
+    color: $ds-text-placeholder;
+    text-style: none;
+}
+
+#console-style-picker-filter:focus > .input--placeholder,
+#console-prompts-search:focus > .input--placeholder {
+    color: $ds-focus-fg;
+    text-style: $ds-text-emphasis;
+}
+
+#console-style-picker-filter:focus > .input--selection,
+#console-style-picker-filter:focus > .input--cursor,
+#console-prompts-search:focus > .input--selection,
+#console-prompts-search:focus > .input--cursor {
+    background: transparent;
+    color: $ds-focus-fg;
+    text-style: reverse;
 }
 
 #console-style-picker-results {
@@ -10478,288 +10692,12 @@ ConsoleWorkflowHistory > .workflow-dialog { width: $ds-size-76; height: $ds-heig
     color: $ds-text-muted;
 }
 
-#console-prompts-modal {
-    width: $ds-percent-90;
-    max-width: $ds-size-104;
-    height: $ds-percent-90;
-    max-height: $ds-size-44;
-    min-width: $ds-size-40;
-    min-height: $ds-size-18;
-    border: tall $ds-grid-line;
-    background: $ds-surface-panel;
-    padding: $ds-space-1 $ds-space-2;
-}
-
-#console-prompts-header {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-2;
-    border-bottom: solid $ds-grid-line;
-    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
-}
-
-#console-prompts-title {
-    height: $ds-size-1;
-    color: $ds-text-primary;
-    text-style: bold;
-}
-
-#console-prompts-location,
-#console-prompts-model-status,
-#console-prompts-browse-status {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-1;
-    color: $ds-text-muted;
-}
-
-#console-prompts-body,
-#console-prompts-browse {
-    width: $ds-width-full;
-    height: $ds-height-fill;
-    min-height: $ds-size-0;
-}
-
-#console-prompts-editor {
-    height: $ds-height-fill;
-    min-height: $ds-size-0;
-}
-
-.console-prompts-primary-action {
-    width: $ds-width-full;
-    height: $ds-size-3;
-    min-height: $ds-size-3;
-    border: none;
-    background: $ds-action-focus;
-    color: $ds-text-primary;
-    text-style: bold;
-}
-
-.console-prompts-primary-action:focus,
-#console-prompts-modal Button:focus {
-    outline: heavy $ds-active-fg;
-}
-
-.console-prompts-primary-action:disabled,
-#console-prompts-modal Button:disabled {
-    background: $surface-darken-1;
-    color: $ds-text-disabled;
-}
-
-#console-prompts-browse-controls {
-    width: $ds-width-full;
-    height: $ds-size-3;
-    min-height: $ds-size-3;
-    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
-}
-
-#console-prompts-source {
-    width: $ds-size-22;
-    min-width: $ds-size-18;
-    height: $ds-size-3;
-    border: none;
-    border-left: solid $ds-grid-line;
-    background: $surface-darken-1;
-}
-
-#console-prompts-search {
-    width: $ds-width-fill;
-    min-width: $ds-size-12;
-    height: $ds-size-3;
-    border: none;
-    border-left: solid $ds-grid-line;
-    background: $surface-darken-1;
-}
-
-#console-prompts-source:focus,
-#console-prompts-search:focus {
-    border-left: thick $ds-active-fg;
-    background: $ds-focus-bg;
-    text-style: bold;
-}
-
-#console-prompts-retry {
-    width: auto;
-    min-width: $ds-size-8;
-    height: $ds-size-3;
-    border: none;
-    background: $ds-surface-raised;
-}
-
-#console-prompts-results {
-    width: $ds-width-full;
-    height: $ds-height-fill;
-    min-height: $ds-size-4;
-    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
-    border-top: solid $ds-grid-line;
-    border-bottom: solid $ds-grid-line;
-    overflow-y: auto;
-    overflow-x: hidden;
-    scrollbar-size: 1 1;
-    scrollbar-background: $ds-surface-panel;
-    scrollbar-color: $ds-grid-line;
-    scrollbar-color-active: $ds-action-focus;
-}
-
-#console-prompts-result-list {
-    width: $ds-width-full;
-    height: auto;
-}
-
-.console-prompts-result {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-3;
-    border: none;
-    border-bottom: solid $ds-grid-line;
-    background: $ds-surface-panel;
-    color: $ds-text-primary;
-    text-align: left;
-    content-align: left middle;
-}
-
-.console-prompts-result:hover,
-.console-prompts-result:focus {
-    background: $ds-focus-bg;
-}
-
-#console-prompts-pagination,
-#console-prompts-footer {
-    width: $ds-width-full;
-    height: $ds-size-3;
-    min-height: $ds-size-3;
-    align: right middle;
-}
-
-#console-prompts-page {
-    width: $ds-width-fill;
-    min-width: $ds-size-12;
-    height: $ds-size-3;
-    content-align: center middle;
-    color: $ds-text-muted;
-}
-
-#console-prompts-pagination Button,
-#console-prompts-footer Button,
-#console-prompts-improve-mode Button,
-#console-prompts-convert {
-    width: auto;
-    min-width: $ds-size-8;
-    height: $ds-size-3;
-    border: none;
-    background: $ds-surface-raised;
-    color: $ds-text-primary;
-}
-
-#console-prompts-footer {
-    border-top: solid $ds-grid-line;
-}
-
-#console-prompts-dirty-guard {
-    display: none;
-    width: $ds-width-full;
-    height: auto;
-    padding: $ds-space-1;
-    border: round $ds-status-warning;
-    background: $ds-status-warning 10%;
-    color: $ds-text-primary;
-}
-
-#console-prompts-dirty-guard.visible {
-    display: block;
-}
-
-#console-prompts-compatibility {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-2;
-    color: $ds-status-warning;
-}
-
-#console-prompts-compat-system,
-#console-prompts-compat-user {
-    width: $ds-width-full;
-    height: $ds-height-fill;
-    min-height: $ds-size-3;
-    border: round $ds-grid-line;
-    background: $surface-darken-1;
-}
-
-#console-prompts-improve-mode,
-#console-prompts-recipe-mode {
-    width: $ds-width-full;
-    height: $ds-height-fill;
-    min-height: $ds-size-0;
-}
-
-#console-prompts-improve-mode Button,
-#console-prompts-recipe-mode Button {
-    width: $ds-width-full;
-    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
-}
-
-#console-prompts-recipe-outcome-description,
-#console-prompts-recipe-saved-description,
-#console-prompts-recipe-blank-description {
-    width: $ds-width-full;
-    height: auto;
-    padding: $ds-space-0 $ds-space-1;
-    color: $ds-text-muted;
-}
-
-#console-prompts-recipe-save-confirmation-panel {
-    display: none;
-    width: $ds-width-full;
-    height: auto;
-    padding: $ds-space-0 $ds-space-1 $ds-space-1 $ds-space-1;
-    border: round $ds-status-ready;
-    background: $ds-status-ready 8%;
-}
-
-#console-prompts-recipe-save-confirmation {
-    width: $ds-width-full;
-    height: auto;
-    color: $ds-text-primary;
-}
-
-#console-prompts-open-saved-recipe {
-    width: $ds-width-full;
-    height: $ds-size-3;
-}
-
-ConsolePromptsModal.-narrow #console-prompts-modal {
-    width: $ds-percent-96;
-    height: $ds-percent-96;
-    padding: $ds-space-0 $ds-space-1;
-}
-
-ConsolePromptsModal.-narrow #console-prompts-browse-controls {
-    layout: vertical;
-    height: $ds-size-6;
-    min-height: $ds-size-6;
-}
-
-ConsolePromptsModal.-narrow #console-prompts-source,
-ConsolePromptsModal.-narrow #console-prompts-search {
-    width: $ds-width-full;
-}
-
 ConsolePromptMixinsView {
     width: $ds-width-full;
     height: $ds-height-fill;
     min-height: $ds-size-0;
 }
-ConsolePromptMixinsView Static.console-mixins-copy { height: auto; }
-#console-mixins-scroll { height: $ds-height-fill; min-height: $ds-size-0; }
-.console-mixin-row { height: auto; margin-bottom: $ds-space-stack; }
-.console-mixins-actions { height: auto; min-height: $ds-control-height-compact; }
-.console-mixins-actions Button.console-mixins-action { min-width: $ds-size-0; width: auto; height: $ds-control-height-compact; min-height: $ds-control-height-compact; }
 ConsolePromptMixinsView .section-title { text-align: left; margin: $ds-space-stack $ds-space-0 $ds-space-0 $ds-space-0; }
-.console-mixin-row Checkbox.console-mixin-toggle { height: $ds-control-height-compact; min-height: $ds-control-height-compact; border: none; padding: $ds-space-0; }
-#console-mixins-library { width: $ds-height-fill; }
-#console-mixins-status { color: $ds-status-warning; }
-ConsolePromptsModal.-narrow .console-mixins-actions { layout: grid; grid-size: 2; grid-columns: 1fr 1fr; grid-rows: auto; }
-ConsolePromptsModal.-narrow .console-mixins-actions Button.console-mixins-action { width: $ds-width-full; }
 
 /* ===== MODULE: features/_console_response_rules.tcss ===== */
 

@@ -185,3 +185,56 @@ def test_modal_shell_choices_are_exactly_the_discovered_allowlist(
         (choice.label, choice.key) for choice in choices
     )
     assert all(" " not in choice.key for choice in choices)
+
+
+@pytest.mark.asyncio
+async def test_session_modal_focuses_name_on_mount_and_submits_on_enter(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    app = ConsolidatedCSSApp()
+    results: list[TerminalSessionFormResult | None] = []
+
+    async with app.run_test(size=(100, 34)) as pilot:
+        new_modal = ConsoleTerminalSessionModal(
+            mode="new",
+            name="Terminal 1",
+            shell_choices=_shell_choices(),
+            start_directory=root,
+            existing_names=(),
+        )
+        app.push_screen(new_modal, callback=results.append)
+        await pilot.pause()
+        name_input = new_modal.query_one("#console-terminal-session-name", Input)
+        assert name_input.has_focus
+
+        await pilot.press("enter")
+        await pilot.pause()
+        assert results[-1] == TerminalSessionFormResult(
+            name="Terminal 1",
+            shell="default",
+            start_directory=root,
+        )
+
+        dir_modal = ConsoleTerminalSessionModal(
+            mode="new",
+            name="Terminal 2",
+            shell_choices=_shell_choices(),
+            start_directory=root,
+            existing_names=("Terminal 1",),
+        )
+        app.push_screen(dir_modal, callback=results.append)
+        await pilot.pause()
+        directory_input = dir_modal.query_one(
+            "#console-terminal-session-directory", Input
+        )
+        directory_input.focus()
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert results[-1] == TerminalSessionFormResult(
+            name="Terminal 2",
+            shell="default",
+            start_directory=root,
+        )
