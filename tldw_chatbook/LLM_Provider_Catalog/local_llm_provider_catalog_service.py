@@ -665,6 +665,42 @@ class LocalLLMProviderCatalogService:
             )
 
         api_key: str | None = None
+        if provider_key == "tldw_server":
+            from tldw_chatbook.LLM_Calls.tldw_server_gateway import (
+                discover_gateway_models,
+                resolve_tldw_server_gateway_connection,
+            )
+            from tldw_chatbook.LLM_Provider_Catalog.server_llm_provider_catalog_service import (
+                ServerLLMProviderCatalogService,
+            )
+
+            try:
+                conn = resolve_tldw_server_gateway_connection(app_config=saved_settings)
+                server_catalog = ServerLLMProviderCatalogService.from_config(
+                    saved_settings
+                )
+                gateway_entries = await discover_gateway_models(server_catalog)
+                discovered_ids = tuple(entry.qualified_id for entry in gateway_entries)
+                return ModelDiscoveryResult(
+                    provider=provider,
+                    provider_list_key=provider_resolution.provider_list_key or provider,
+                    endpoint_fingerprint=fingerprint_endpoint(conn.base_url),
+                    status="ok",
+                    models=discovered_ids,
+                )
+            except Exception as exc:
+                return ModelDiscoveryResult(
+                    provider=provider,
+                    provider_list_key=provider_resolution.provider_list_key or provider,
+                    endpoint_fingerprint=None,
+                    status="error",
+                    error=ModelDiscoveryError(
+                        kind="discovery_failed",
+                        message=f"tldw_server gateway model discovery failed: {exc}",
+                        recovery_hint="Verify [tldw_api] connection and credentials.",
+                    ),
+                )
+
         if provider_key in _STRICT_HOSTED_PROVIDER_KEYS:
             try:
                 endpoint, api_key = self._resolve_hosted_provider(

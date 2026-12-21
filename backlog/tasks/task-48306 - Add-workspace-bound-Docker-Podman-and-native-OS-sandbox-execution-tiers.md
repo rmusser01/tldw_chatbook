@@ -11,7 +11,6 @@ labels:
   - sandbox
 dependencies:
   - TASK-48305
-  - TASK-48307
 references:
   - backlog/decisions/426-dual-posture-shell-and-cross-platform-sandboxing.md
   - tldw_chatbook/Tools/raw_cli_executor.py

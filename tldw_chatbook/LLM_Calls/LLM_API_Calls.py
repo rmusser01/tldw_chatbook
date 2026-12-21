@@ -2251,13 +2251,9 @@ def chat_with_anthropic(
                                         finish_reason = finish_reason_map.get(
                                             finish_reason_anth, finish_reason_anth
                                         )
-                                # message_stop is the final event, might contain final usage metrics.
                                 elif anthropic_event.get("type") == "message_stop":
-                                    # This event confirms the end. If no explicit finish_reason was in message_delta,
-                                    # the previous one (or lack thereof) stands.
-                                    # It's a good place to emit the [DONE] signal.
-                                    # logger.debug(f"Anthropic stream: message_stop received. Full event: {anthropic_event}")
-                                    pass  # The [DONE] is yielded in finally or after loop.
+                                    if next_tool_position > 0:
+                                        tool_calls_delta = thinking_tracker.final_tool_thinking_fragment()
 
                                 sse_choice_payload = {}
                                 if delta_content is not None:  # Can be empty string

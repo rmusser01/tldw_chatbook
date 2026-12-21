@@ -110,10 +110,10 @@ def infer_gateway_upstream_provider(
 def _default_keyring_store() -> Any | None:
     try:
         from tldw_chatbook.runtime_policy.server_credentials import (
-            KeyringServerCredentialStore,
+            build_default_server_credential_store,
         )
 
-        return KeyringServerCredentialStore()
+        return build_default_server_credential_store()
     except Exception:
         return None
 
@@ -131,6 +131,55 @@ def _read_keyring_secret(store: Any, server_id: str, purpose: str) -> str | None
     return None
 
 
+def _resolve_active_server_context(
+    app_config: Mapping[str, Any] | None,
+) -> tuple[str | None, str | None, str | None, str | None]:
+    """Best-effort resolve active server URL, auth_mode, secret, and server_id via RuntimeServerContextProvider."""
+    if app_config is None:
+        return None, None, None, None
+    try:
+        from tldw_chatbook.runtime_policy.bootstrap import (
+            build_runtime_server_context_provider_from_config,
+        )
+
+        provider = build_runtime_server_context_provider_from_config(app_config)
+        active = provider.get_active_context()
+        url = str(getattr(active, "base_url", "") or "").strip() or None
+        mode = str(getattr(active, "auth_mode", "") or "").strip().lower() or None
+        sid = str(getattr(active, "server_id", "") or "").strip() or None
+        raw_secret = getattr(active, "auth_token", None) or getattr(active, "api_key", None)
+        cleaned = without_ciphertext(raw_secret)
+        secret = cleaned.strip() if isinstance(cleaned, str) and cleaned.strip() else None
+        return url, mode, secret, sid
+    except Exception:
+        return None, None, None, None
+
+
+def _screen_placeholder_base_url(raw_base: str) -> str:
+    try:
+        from tldw_chatbook.config import TLDW_API_PLACEHOLDER_BASE_URL
+
+        if raw_base.rstrip("/") == str(TLDW_API_PLACEHOLDER_BASE_URL).rstrip("/"):
+            return ""
+    except Exception:
+        pass
+    return raw_base
+
+
+def _screen_placeholder_auth_token(value: object) -> str | None:
+    try:
+        from tldw_chatbook.config import resolve_tldw_api_auth_token
+
+        resolved = resolve_tldw_api_auth_token(value)
+        if resolved is None:
+            return None
+        cleaned = without_ciphertext(resolved)
+        return cleaned.strip() if isinstance(cleaned, str) and cleaned.strip() else None
+    except Exception:
+        cleaned = without_ciphertext(value)
+        return cleaned.strip() if isinstance(cleaned, str) and cleaned.strip() else None
+
+
 def resolve_tldw_server_gateway_connection(
     *,
     app_config: Mapping[str, Any] | None = None,
@@ -141,24 +190,51 @@ def resolve_tldw_server_gateway_connection(
     server_id: str | None = None,
 ) -> TldwServerGatewayConnection:
     """Resolve ``tldw_server`` URL and keyring/config credentials fail-closed."""
-    if app_config is not None:
-        raw_section = app_config.get("tldw_api")
-        api_cfg: Mapping[str, Any] = raw_section if isinstance(raw_section, Mapping) else {}
+    effective_app_config: Mapping[str, Any] | None = app_config
+    if effective_app_config is not None:
+        api_cfg: Mapping[str, Any] = resolve_tldw_api_config(effective_app_config)
+        if not api_cfg:
+            raw_section = effective_app_config.get("tldw_api")
+            api_cfg = raw_section if isinstance(raw_section, Mapping) else {}
     else:
         try:
             from tldw_chatbook.config import get_runtime_config_snapshot
 
-            api_cfg = resolve_tldw_api_config(get_runtime_config_snapshot().values)
+            effective_app_config = get_runtime_config_snapshot().values
+            api_cfg = resolve_tldw_api_config(effective_app_config)
         except Exception:
             api_cfg = {}
 
-    raw_base = str(
+    # Also allow explicit [api_settings.tldw_server] overrides when present.
+    provider_settings: Mapping[str, Any] = {}
+    if isinstance(effective_app_config, Mapping):
+        raw_api_settings = effective_app_config.get("api_settings")
+        if isinstance(raw_api_settings, Mapping):
+            raw_srv = raw_api_settings.get("tldw_server")
+            if isinstance(raw_srv, Mapping):
+                provider_settings = raw_srv
+
+    ctx_url, ctx_mode, ctx_secret, ctx_server_id = (
+        _resolve_active_server_context(effective_app_config)
+        if credential_store is None and server_id is None
+        else (None, None, None, None)
+    )
+
+    raw_base_candidate = str(
         api_base_url
+        or ctx_url
         or api_cfg.get("base_url")
         or api_cfg.get("api_url")
         or api_cfg.get("url")
+        or provider_settings.get("api_base_url")
+        or provider_settings.get("base_url")
         or ""
     ).strip()
+    raw_base = (
+        raw_base_candidate
+        if api_base_url
+        else _screen_placeholder_base_url(raw_base_candidate)
+    )
     if not raw_base:
         raise ChatConfigurationError(
             provider="tldw_server",
@@ -167,9 +243,15 @@ def resolve_tldw_server_gateway_connection(
     normalized_base = raw_base.rstrip("/")
 
     resolved_server_id = str(
-        server_id or api_cfg.get("server_id") or api_cfg.get("active_server_id") or ""
+        server_id
+        or ctx_server_id
+        or api_cfg.get("server_id")
+        or api_cfg.get("active_server_id")
+        or ""
     ).strip()
-    mode = str(auth_mode or api_cfg.get("auth_mode") or "").strip().lower()
+    mode = str(
+        auth_mode or ctx_mode or api_cfg.get("auth_mode") or ""
+    ).strip().lower()
 
     explicit_secret = without_ciphertext(api_key)
     secret: str | None = (
@@ -177,6 +259,9 @@ def resolve_tldw_server_gateway_connection(
         if isinstance(explicit_secret, str) and explicit_secret.strip()
         else None
     )
+
+    if secret is None and ctx_secret:
+        secret = ctx_secret
 
     store = credential_store
     if secret is None and resolved_server_id:
@@ -197,8 +282,10 @@ def resolve_tldw_server_gateway_connection(
                     mode = "bearer"
 
     if secret is None:
-        cfg_token = without_ciphertext(api_cfg.get("auth_token"))
-        cfg_key = without_ciphertext(api_cfg.get("api_key"))
+        cfg_token = _screen_placeholder_auth_token(api_cfg.get("auth_token"))
+        cfg_key = without_ciphertext(api_cfg.get("api_key")) or without_ciphertext(
+            provider_settings.get("api_key")
+        )
         cfg_bearer = without_ciphertext(api_cfg.get("bearer_token"))
         if mode in {"bearer", "custom_token"}:
             candidate = cfg_bearer or cfg_token
@@ -396,7 +483,6 @@ def chat_with_tldw_server(
             session = session_ctx.__enter__()
             response = None
             final_usage: dict[str, Any] | None = None
-            saw_done = False
             try:
                 response = session.post(
                     api_url,
@@ -449,7 +535,6 @@ def chat_with_tldw_server(
                         continue
                     data_body = line.removeprefix("data:").strip()
                     if data_body == "[DONE]":
-                        saw_done = True
                         break
                     if '"usage"' in data_body:
                         try:
@@ -482,8 +567,7 @@ def chat_with_tldw_server(
                 if response is not None:
                     response.close()
                 session_ctx.__exit__(None, None, None)
-            if saw_done or final_usage is not None or True:
-                yield "data: [DONE]\n\n"
+            yield "data: [DONE]\n\n"
 
         return _stream_generator()
 
@@ -564,7 +648,17 @@ async def discover_gateway_models(
         if allowed_providers is not None
         else _DEFAULT_ALLOWED_GATEWAY_PROVIDERS
     )
-    providers_resp = await catalog_service.list_llm_providers()
+    list_providers_fn = getattr(
+        catalog_service, "list_providers", None
+    ) or getattr(catalog_service, "list_llm_providers", None)
+    list_models_fn = getattr(catalog_service, "list_models", None) or getattr(
+        catalog_service, "list_llm_models", None
+    )
+    if not callable(list_providers_fn) or not callable(list_models_fn):
+        raise TypeError(
+            "catalog_service must expose list_providers/list_models or list_llm_providers/list_llm_models"
+        )
+    providers_resp = await list_providers_fn()
     raw_providers = (
         providers_resp.get("providers")
         if isinstance(providers_resp, Mapping)
@@ -579,7 +673,7 @@ async def discover_gateway_models(
         if name and bool(is_ready):
             configured_providers.add(name)
 
-    models_resp = await catalog_service.list_llm_models()
+    models_resp = await list_models_fn()
     raw_models = (
         models_resp.get("models")
         if isinstance(models_resp, Mapping)

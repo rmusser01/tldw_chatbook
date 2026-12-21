@@ -362,11 +362,15 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
         self._owners_dir = (
             None if self.is_memory_db else _run_leases.owners_dir_for_db(self.db_path_str)
         )
-        self._owner_lease = (
-            None
-            if self.is_memory_db
-            else (owner_lease or _run_leases.get_or_acquire_process_lease(self.db_path_str))
-        )
+        if self.is_memory_db:
+            self._owner_lease = None
+        elif owner_lease is not None:
+            self._owner_lease = owner_lease
+        else:
+            try:
+                self._owner_lease = _run_leases.get_or_acquire_process_lease(self.db_path_str)
+            except OSError:
+                self._owner_lease = None
         # Reconcile orphaned runs once per file per process (skips live sibling leases).
         if reconcile_on_init:
             try:

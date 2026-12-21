@@ -2623,7 +2623,7 @@ def _structured_local_thinking(
     protocol: str,
     native_deepseek: bool = False,
 ) -> ProviderThinkingDelta | None:
-    if not (native_deepseek and provider == "deepseek") and (
+    if provider.lower() not in {"openai", "anthropic", "tldw_server"} and not (native_deepseek and provider == "deepseek") and (
         not supports_local_reasoning(provider, model) or "kimi" in model.lower()
     ):
         return None

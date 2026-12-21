@@ -150,6 +150,7 @@ class AnthropicStreamThinkingTracker:
     def __init__(self) -> None:
         self._blocks_by_index: dict[int, dict[str, str]] = {}
         self._attached_to_tool = False
+        self._attached_snapshot: list[dict[str, str]] = []
 
     def on_block_start(self, index: int | None, block: Mapping[str, Any]) -> str:
         """Record a ``thinking`` or ``redacted_thinking`` block start.
@@ -221,4 +222,14 @@ class AnthropicStreamThinkingTracker:
         blocks = self.snapshot_blocks()
         if blocks:
             fragment[ANTHROPIC_THINKING_BLOCKS_KEY] = deepcopy(blocks)
+            self._attached_snapshot = deepcopy(blocks)
             self._attached_to_tool = True
+
+    def final_tool_thinking_fragment(self) -> list[dict[str, Any]] | None:
+        """Emit an updated index-0 fragment if interleaved thinking arrived after tool_use."""
+        blocks = self.snapshot_blocks()
+        if not blocks or blocks == self._attached_snapshot:
+            return None
+        self._attached_snapshot = deepcopy(blocks)
+        self._attached_to_tool = True
+        return [{"index": 0, ANTHROPIC_THINKING_BLOCKS_KEY: deepcopy(blocks)}]

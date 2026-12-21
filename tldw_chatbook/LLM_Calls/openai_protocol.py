@@ -99,11 +99,16 @@ def _chat_messages_to_responses_input(
     """Translate Chat Completions history into Responses API ``input`` items.
 
     Plain ``system``/``developer``/``user``/``assistant`` turns without tool
-    calls preserve their exact dict shape. Assistant ``tool_calls`` become
-    ``function_call`` items (preceded by assistant text when non-empty), and
-    ``role == "tool"`` messages become ``function_call_output`` items keyed by
-    ``call_id``.
+    calls preserve their wire fields while stripping foreign provider-private
+    extras (``anthropic_thinking_blocks``, ``reasoning_content``). Assistant
+    ``tool_calls`` become ``function_call`` items (preceded by assistant text
+    when non-empty), and ``role == "tool"`` messages become
+    ``function_call_output`` items keyed by ``call_id``.
     """
+    from tldw_chatbook.LLM_Calls.anthropic_thinking import (
+        ANTHROPIC_THINKING_BLOCKS_KEY,
+    )
+
     items: list[dict[str, Any]] = []
     for msg in api_messages:
         role = msg.get("role")
@@ -145,7 +150,12 @@ def _chat_messages_to_responses_input(
                 )
             continue
 
-        items.append(dict(msg))
+        cleaned_msg = {
+            k: v
+            for k, v in msg.items()
+            if k not in {ANTHROPIC_THINKING_BLOCKS_KEY, "reasoning_content"}
+        }
+        items.append(cleaned_msg)
     return items
 
 
@@ -481,8 +491,22 @@ def _responses_stream_to_chat_sse(response, *, model: str):
                         completed_usage, provider="openai", model=model
                     )
                 yield _chunk({}, finish_reason=finish_reason, usage=usage_payload)
-            elif event_type in {"error", "response.failed"}:
-                yield f"data: {payload_text}\n\n"
+            elif event_type in {"error", "response.failed", "response.cancelled"}:
+                resp_obj = event.get("response")
+                nested_err = (
+                    resp_obj.get("error") if isinstance(resp_obj, Mapping) else None
+                )
+                err_obj = (
+                    event.get("error")
+                    or nested_err
+                    or {
+                        "message": f"OpenAI Responses stream terminated with {event_type}",
+                        "type": event_type,
+                    }
+                )
+                if not isinstance(err_obj, Mapping):
+                    err_obj = {"message": str(err_obj), "type": event_type}
+                yield f"data: {_owner.json.dumps({'error': dict(err_obj)})}\n\n"
     except _owner.requests.exceptions.RequestException as exc:
         _owner.logger.opt(exception=True).error(
             "OpenAI Responses: stream connection error (error_type={})",

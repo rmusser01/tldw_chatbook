@@ -572,3 +572,40 @@ def test_chat_with_openai_responses_end_to_end_native_tool_loop(
             "output": "Hi from README",
         },
     ]
+
+
+def test_responses_stream_normalizes_failed_cancelled_and_error_events(monkeypatch):
+    ledger = Mock()
+    monkeypatch.setattr(api, "_session_ledger", lambda: ledger)
+
+    lines = [
+        "data: {not-valid-json",
+        'data: {"type":"response.failed","response":{"status":"failed","error":{"code":"server_error","message":"upstream boom"}}}',
+        'data: {"type":"response.cancelled","response":{"status":"cancelled"}}',
+    ]
+    response = _streaming_ok_response(lines)
+    raw_chunks = list(proto._responses_stream_to_chat_sse(response, model="o3"))
+    assert raw_chunks[-1] == "data: [DONE]\n\n"
+    events = _parse_sse_chunks(raw_chunks)
+    assert events[0]["error"]["code"] == "server_error"
+    assert "upstream boom" in events[0]["error"]["message"]
+    assert events[1]["error"]["type"] == "response.cancelled"
+
+
+def test_responses_input_strips_anthropic_thinking_and_reasoning_on_plain_turns():
+    history = [
+        {"role": "user", "content": "Compare approaches"},
+        {
+            "role": "assistant",
+            "content": "Here is my answer.",
+            "reasoning_content": "private thoughts",
+            "anthropic_thinking_blocks": [
+                {"type": "thinking", "thinking": "private thoughts", "signature": "sig_abc"}
+            ],
+        },
+        {"role": "user", "content": "Follow up"},
+    ]
+    items = proto._chat_messages_to_responses_input(history)
+    assert items[1] == {"role": "assistant", "content": "Here is my answer."}
+    assert "anthropic_thinking_blocks" not in items[1]
+    assert "reasoning_content" not in items[1]
