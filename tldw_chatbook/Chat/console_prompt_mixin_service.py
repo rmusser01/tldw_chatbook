@@ -741,21 +741,19 @@ class ConsolePromptMixinService:
 
         from loguru import logger
 
-        owner_persistence = self.persistence if persistence is None else persistence
-        repository = getattr(owner_persistence, "console_dispatch_repository", None)
+        persistence = self.persistence if persistence is None else persistence
+        repository = getattr(persistence, "console_dispatch_repository", None)
         retire = getattr(repository, "retire_pending_reply_checkpoint", None)
         try:
             if callable(retire):
                 # TASK-33621.195: its never-dispatched owner goes first, or the
                 # tombstoned row would reopen as quarantined ownership.
                 await self._run_owned_save(
-                    partial(retire, message_id), persistence=owner_persistence
+                    partial(retire, message_id), persistence=persistence
                 )
             await self._run_owned_save(
-                partial(
-                    owner_persistence.delete_message_subtree, message_id=message_id
-                ),
-                persistence=owner_persistence,
+                partial(persistence.delete_message_subtree, message_id=message_id),
+                persistence=persistence,
             )
         except Exception:  # noqa: BLE001 - best effort; the turn is refused anyway.
             logger.warning("Console refused reply row could not be discarded")
