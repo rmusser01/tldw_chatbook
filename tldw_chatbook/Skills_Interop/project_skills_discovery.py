@@ -14,7 +14,8 @@ from pathlib import Path
 
 from loguru import logger
 
-_PROJECT_SKILLS_DIRNAMES = (".SKILLS", ".skills")
+_PROJECT_SKILLS_DIRNAMES = (".SKILLS", ".skills", ".agents/skills")
+_USER_SKILLS_RELPATH = ".agents/skills"
 MAX_DISCOVERED_ENTRIES = 50
 FRONTMATTER_READ_CAP_BYTES = 65536
 #: Raw-enumeration bound (Qodo finding 8, PR #1810): a ``.SKILLS/`` full of
@@ -99,45 +100,47 @@ class ProjectSkillsDiscovery:
     fingerprint: str
 
 
+def _resolve_non_symlink_subdir(base: Path, relpath: str) -> Path | None:
+    """Return ``base / relpath`` iff every segment exists as a non-symlink directory."""
+    cur = base
+    for part in Path(relpath).parts:
+        cur = cur / part
+        try:
+            if cur.is_symlink() or not cur.is_dir():
+                return None
+        except OSError:
+            return None
+    return cur
+
+
 def find_project_skills_dir(root: Path) -> Path | None:
-    """First non-symlinked, existing .SKILLS/.skills dir in root.
-
-    ``.SKILLS`` is preferred over ``.skills`` purely by check order: the
-    names are tried in that order and the function returns on the first
-    candidate that exists, is a directory, and is not itself a symlink. If
-    a lower-priority candidate ALSO exists, that is logged (spec §5.1) --
-    a project with both is an easy-to-miss footgun (e.g. a rename that left
-    the old casing behind), so which one silently wins should be visible
-    somewhere other than "reading this function's check order".
-
-    Args:
-        root: Directory to check for a ``.SKILLS``/``.skills`` subfolder.
-
-    Returns:
-        The winning candidate's ``Path`` (unresolved, ``root / name``), or
-        ``None`` when neither name exists as a real, non-symlinked
-        directory, or checking either raises ``OSError``.
-    """
+    """First non-symlinked, existing .SKILLS / .skills / .agents/skills dir in root."""
     found: Path | None = None
     for name in _PROJECT_SKILLS_DIRNAMES:
-        candidate = root / name
-        try:
-            if candidate.is_symlink() or not candidate.is_dir():
-                continue
-        except OSError:
+        candidate = _resolve_non_symlink_subdir(root, name)
+        if candidate is None:
             continue
         if found is None:
             found = candidate
         else:
             logger.debug(
                 "project-skills: both {} and {} exist in {}; using {}, ignoring {}",
-                found.name,
-                candidate.name,
+                found.relative_to(root),
+                candidate.relative_to(root),
                 root,
-                found.name,
-                candidate.name,
+                found.relative_to(root),
+                candidate.relative_to(root),
             )
     return found
+
+
+def find_user_skills_dir(home: Path | None = None) -> Path | None:
+    """Return non-symlinked ``~/.agents/skills`` directory when present (TASK-48311, ADR-428)."""
+    try:
+        base = Path.home() if home is None else Path(home)
+    except OSError:
+        return None
+    return _resolve_non_symlink_subdir(base, _USER_SKILLS_RELPATH)
 
 
 def find_project_dir_with_skills(start: Path) -> Path | None:
@@ -280,6 +283,26 @@ def discover_project_skills(root: Path) -> ProjectSkillsDiscovery | None:
     skills_dir = find_project_skills_dir(root)
     if skills_dir is None:
         return None
+    return _scan_skills_dir(root, skills_dir)
+
+
+def discover_user_skills(home: Path | None = None) -> ProjectSkillsDiscovery | None:
+    """Discover untrusted user-level skills under ``~/.agents/skills`` (ADR-428).
+
+    Results remain discovery-only candidates and still route through ADR-009
+    SHA-256 trust review before activation.
+    """
+    try:
+        base = Path.home() if home is None else Path(home)
+    except OSError:
+        return None
+    skills_dir = find_user_skills_dir(base)
+    if skills_dir is None:
+        return None
+    return _scan_skills_dir(base, skills_dir)
+
+
+def _scan_skills_dir(root: Path, skills_dir: Path) -> ProjectSkillsDiscovery | None:
     entries: list[ProjectSkillEntry] = []
     skipped: list[tuple[str, str]] = []
     skipped_overflow = 0
