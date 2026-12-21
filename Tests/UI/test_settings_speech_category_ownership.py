@@ -18,6 +18,7 @@ from Tests.UI.test_settings_speech_tts_panel import (
     _PanelHarness,
     _open_speech_tts,
     _settle,
+    _wait_until,
 )
 from tldw_chatbook.Event_Handlers.STTS_Events.stts_events import (
     STTSSettingsSaveEvent,
@@ -71,6 +72,14 @@ async def test_speech_category_leave_outcome(request, choice, persisted):
         panel._ask_leave_choice = AsyncMock(return_value=choice)
         await pilot.pause()
         screen.query_one("#settings-category-overview", Button).press()
+        # The press reaches the screen, and starts the leave worker, a message
+        # later; a starved pump had not got there when the workers were awaited.
+        await _wait_until(
+            pilot,
+            lambda: panel._ask_leave_choice.await_count == 1
+            and not screen._speech_tts_leave_in_progress,
+            "the Speech leave decision to settle",
+        )
         await screen.workers.wait_for_complete()
         await pilot.pause()
         allowed = choice == "discard" or persisted
