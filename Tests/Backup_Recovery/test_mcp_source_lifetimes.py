@@ -266,6 +266,185 @@ def test_permission_serialization_failure_keeps_caller_timestamp(
     assert not source.path.with_suffix(".json.tmp").exists()
 
 
+def test_permission_failed_save_leaves_publication_fence_recoverable(mcp_sources):
+    """TASK-38593: a failed save is fail-closed, then a later load recovers it.
+
+    Before the fix this failure (no native effect) never paired ``begin()``
+    with ``complete()``/``fail()``, so ``pending`` stayed set and every passive
+    MCP grant on this path was refused until the process restarted.
+    """
+    source = mcp_sources[3]
+    payload = source.load()
+    source.save(payload)
+    publication = source._permission_publication
+    source.load()
+    before = publication.token
+    assert before is not None
+    payload["unserializable"] = object()
+    with pytest.raises(TypeError):
+        source.save(payload)
+    assert publication.token is None
+    assert publication.uncertain and not publication.pending
+    source.load()
+    assert not publication.uncertain and not publication.pending
+    assert publication.token is not None and publication.token is not before
+
+
+def test_permission_enospc_at_native_temp_flush_leaves_fence_recoverable(
+    mcp_sources, monkeypatch
+):
+    """TASK-38593: disk full at the temporary file's native flush.
+
+    No native effect: the temporary is removed and the live file is untouched,
+    so dev left ``pending`` set for good.
+    """
+    import errno
+
+    from tldw_chatbook.Backup_Recovery import raw_participants as raw
+
+    source = mcp_sources[3]
+    payload = source.load()
+    source.save(payload)
+    publication = source._permission_publication
+    source.load()
+    before = publication.token
+    original = source.path.read_bytes()
+    real_flush = raw.flush_file
+    failed = []
+
+    def flush_failing_once(fd):
+        if not failed:
+            failed.append(fd)
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real_flush(fd)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(raw, "flush_file", flush_failing_once)
+        payload["kill_switch"] = True
+        with pytest.raises(OSError, match="No space left"):
+            source.save(payload)
+    assert failed
+    assert source.path.read_bytes() == original
+    assert not source.path.with_suffix(".json.tmp").exists()
+    assert source._mcp_persistence_error is None
+    assert publication.token is None
+    assert publication.uncertain and not publication.pending
+    source.load()
+    assert not publication.uncertain and not publication.pending
+    assert publication.token is not None and publication.token is not before
+
+
+def test_permission_failure_after_native_publication_recovers_fence_not_instance(
+    mcp_sources, monkeypatch
+):
+    """TASK-38593 root cause (b): the save fails after its bytes were published.
+
+    The shared fence recovers on the next ``load()``, but this instance keeps
+    ``_mcp_persistence_error``, so a hook grant held through it stays refused.
+    """
+    from Tests.MCP.test_permission_publication_fence import (
+        _allow,
+        _hook_permission,
+    )
+    from tldw_chatbook.Backup_Recovery import mcp_source_participants as participants
+
+    source = mcp_sources[3]
+    _allow(source)
+    permission = _hook_permission(source)
+    permission.refresh()
+    publication = source._permission_publication
+    before = publication.token
+    assert before is not None
+
+    def stamp_failing(*args, **kwargs):
+        raise RuntimeError("injected failure after the native publication")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(participants, "stamp_payload", stamp_failing)
+        with pytest.raises(RuntimeError, match="after the native publication"):
+            source.set_tool_state("local:fixture", "other_tool", "deny")
+    # The write landed before the failure.
+    landed = json.loads(source.path.read_text(encoding="utf-8"))
+    servers = landed["profiles"]["default"]["servers"]
+    assert servers["local:fixture"]["tools"]["other_tool"]["state"] == "deny"
+
+    # 1. Fail-closed: uncertain, no token.
+    assert publication.uncertain and not publication.pending
+    assert publication.token is None
+    # 2. The instance records the incomplete native persistence.
+    assert source._mcp_persistence_error == "mcp_persistence_incomplete"
+    # 3. The next load publishes a new token for the policy on disk.
+    source.load()
+    assert not publication.uncertain
+    assert publication.token is not None and publication.token is not before
+    # 4. A hook grant held through this instance is still refused.
+    # check_memory() would refuse on the new token alone; only refresh() (which
+    # adopts the new token, then re-checks) proves _mcp_persistence_error refuses.
+    with pytest.raises(PermissionError, match="hook_mcp_original_permission_changed"):
+        permission.check_memory()
+    with pytest.raises(PermissionError, match="hook_mcp_original_permission_changed"):
+        permission.refresh()
+
+
+def test_permission_save_stays_pending_until_the_outer_native_close(mcp_sources):
+    """TASK-38593 review: a successful bound save completes at the native close.
+
+    A same-thread load later in the same outer scope publishes no token.
+    """
+    from tldw_chatbook.Backup_Recovery import mcp_source_participants as participants
+    from tldw_chatbook.Backup_Recovery import raw_participants as raw
+
+    source = mcp_sources[3]
+    payload = source.load()
+    source.save(payload)
+    publication = source._permission_publication
+    assert not publication.pending
+    source.load()
+    assert publication.token is not None
+
+    with raw.scope(source, participants.ROUTE, writing=True):
+        source.set_tool_state("local:fixture", "other_tool", "deny")
+        assert publication.pending and publication.token is None
+        source.load()
+        assert publication.pending and publication.token is None
+
+    assert not publication.pending and publication.token is None
+    assert source._mcp_persistence_error is None
+    source.load()
+    assert publication.token is not None
+
+
+def test_permission_scope_failing_after_a_bound_save_closes_the_fence(mcp_sources):
+    """TASK-38593: the outer body raises after a successful bound save.
+
+    The native close still runs, but no stamp is published; the fence ends
+    closed, not stuck pending, and the next load publishes a new token.
+    """
+    from tldw_chatbook.Backup_Recovery import mcp_source_participants as participants
+    from tldw_chatbook.Backup_Recovery import raw_participants as raw
+
+    source = mcp_sources[3]
+    payload = source.load()
+    source.save(payload)
+    publication = source._permission_publication
+    source.load()
+    before = publication.token
+    assert before is not None
+
+    with pytest.raises(RuntimeError, match="after the save"):
+        with raw.scope(source, participants.ROUTE, writing=True):
+            source.set_tool_state("local:fixture", "other_tool", "deny")
+            raise RuntimeError("the enclosing operation fails after the save")
+
+    landed = json.loads(source.path.read_text(encoding="utf-8"))
+    servers = landed["profiles"]["default"]["servers"]
+    assert servers["local:fixture"]["tools"]["other_tool"]["state"] == "deny"
+    assert not publication.pending and publication.token is None
+    source.load()
+    assert not publication.uncertain
+    assert publication.token is not None and publication.token is not before
+
+
 def test_permission_stale_temp_is_not_truncated_or_deleted(mcp_sources):
     source = mcp_sources[3]
     payload = source.load()

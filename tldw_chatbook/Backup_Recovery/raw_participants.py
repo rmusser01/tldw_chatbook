@@ -1241,6 +1241,8 @@ def scope(
                 if _retire(state):
                     if state.route == mcp_sources.ROUTE and body_completed:
                         mcp_sources.complete(state)
+                    elif state.route == mcp_sources.ROUTE:
+                        mcp_sources.abandon(state)
                     with storage._changed:
                         del _states[operation]
                         storage._raw_operations.discard(operation)
