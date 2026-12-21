@@ -331,3 +331,78 @@ def test_tldw_server_registered_in_provider_registry_and_chat_functions():
     assert RECORDS_BY_KEY["tldw_server"].native_tools is True
     assert "tldw_server" in API_CALL_HANDLERS
     assert "tldw_server" in PROVIDER_PARAM_MAP
+
+
+def test_provider_readiness_recognizes_tldw_server_via_comprehensive_config_and_screens_placeholders():
+    from tldw_chatbook.Chat.provider_readiness import get_provider_readiness
+    from tldw_chatbook.config import (
+        TLDW_API_PLACEHOLDER_AUTH_TOKEN,
+        TLDW_API_PLACEHOLDER_BASE_URL,
+    )
+
+    placeholder_cfg = {
+        "COMPREHENSIVE_CONFIG_RAW": {
+            "tldw_api": {
+                "base_url": TLDW_API_PLACEHOLDER_BASE_URL,
+                "auth_token": TLDW_API_PLACEHOLDER_AUTH_TOKEN,
+            }
+        }
+    }
+    not_ready = get_provider_readiness("tldw_server", placeholder_cfg, environ={})
+    assert not_ready.ready is False
+
+    real_cfg = {
+        "COMPREHENSIVE_CONFIG_RAW": {
+            "tldw_api": {
+                "base_url": "https://tldw.corp.internal",
+                "auth_token": TLDW_API_PLACEHOLDER_AUTH_TOKEN,
+                "api_key": "real-corp-key",
+            }
+        }
+    }
+    ready = get_provider_readiness("tldw_server", real_cfg, environ={})
+    assert ready.ready is True
+    assert ready.api_key == "real-corp-key"
+
+
+def test_local_catalog_service_discovers_tldw_server_gateway_models(monkeypatch):
+    from tldw_chatbook.LLM_Provider_Catalog.local_llm_provider_catalog_service import (
+        LocalLLMProviderCatalogService,
+    )
+    from tldw_chatbook.LLM_Provider_Catalog.server_llm_provider_catalog_service import (
+        ServerLLMProviderCatalogService,
+    )
+
+    class _FakeServerCatalog:
+        async def list_providers(self):
+            return {"providers": [{"name": "anthropic", "configured": True}]}
+
+        async def list_models(self):
+            return {
+                "models": [
+                    {"provider": "anthropic", "id": "claude-sonnet-4-6"},
+                ]
+            }
+
+    monkeypatch.setattr(
+        ServerLLMProviderCatalogService,
+        "from_config",
+        classmethod(lambda cls, _cfg: _FakeServerCatalog()),
+    )
+
+    app_cfg = {
+        "providers": {"tldw_server": []},
+        "COMPREHENSIVE_CONFIG_RAW": {
+            "tldw_api": {
+                "base_url": "https://tldw.corp.internal",
+                "api_key": "real-corp-key",
+            }
+        },
+    }
+    svc = LocalLLMProviderCatalogService(
+        settings_loader=lambda: app_cfg,
+        provider_catalog_loader=lambda: app_cfg["providers"],
+    )
+    result = asyncio.run(svc.discover_models(provider="tldw_server"))
+    assert result.status == "ok"
+    assert result.models == ("anthropic/claude-sonnet-4-6",)

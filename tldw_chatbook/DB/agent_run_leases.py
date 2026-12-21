@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 from typing import TypeVar
@@ -22,12 +23,36 @@ from tldw_chatbook.Utils.timestamps import utc_now_iso
 
 _RowT = TypeVar("_RowT")
 _SAFE_RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_SAFE_OWNER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _PROCESS_START_NS = time.time_ns()
 
 
+def _validate_owner_instance_id(owner_instance_id: str) -> str:
+    if not isinstance(owner_instance_id, str) or not _SAFE_OWNER_ID_RE.match(
+        owner_instance_id
+    ):
+        raise ValueError(f"Invalid owner_instance_id: {owner_instance_id!r}")
+    return owner_instance_id
+
+
+def _user_runtime_scope() -> str:
+    if hasattr(os, "getuid"):
+        return f"u{os.getuid()}"
+    raw_user = os.environ.get("USERNAME") or os.environ.get("USER") or "user"
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", raw_user)[:32] or "user"
+    return f"u_{safe}"
+
+
 def owners_dir_for_db(db_path: str | Path) -> Path:
-    """Return the per-profile owners directory adjacent to ``db_path``."""
-    return Path(db_path).resolve().parent / "owners"
+    """Return an OS-temp ephemeral owners directory keyed by resolved ``db_path``.
+
+    Keeping advisory lease locks and run-claim markers outside the profile DB
+    directory ensures whole-profile Backup & Restore never observes transient
+    lock files and avoids Windows ``WinError 32`` folder-rename contention.
+    """
+    resolved = str(Path(db_path).resolve())
+    digest = hashlib.sha256(resolved.encode("utf-8", errors="replace")).hexdigest()[:24]
+    return Path(tempfile.gettempdir()) / f"tldw_chatbook_run_leases_{_user_runtime_scope()}" / digest
 
 
 def _claim_filename(run_id: str) -> str:
@@ -134,7 +159,11 @@ class ProcessRunLease:
                 os.chmod(owners_dir, 0o700)
             except OSError:
                 pass
-        instance_id = owner_instance_id or uuid.uuid4().hex
+        instance_id = (
+            _validate_owner_instance_id(owner_instance_id)
+            if owner_instance_id is not None
+            else uuid.uuid4().hex
+        )
         lock_path = owners_dir / f"{instance_id}.lock"
         flags = os.O_CREAT | os.O_RDWR
         fd = os.open(str(lock_path), flags, 0o600)
@@ -292,7 +321,7 @@ def read_run_claim(owners_dir: Path, run_id: str) -> RunOwnerClaim | None:
     claimed_at = raw.get("claimed_at")
     if (
         not isinstance(owner_id, str)
-        or not owner_id.strip()
+        or not _SAFE_OWNER_ID_RE.match(owner_id)
         or not isinstance(host_pid, int)
         or not isinstance(start_ns, int)
         or not isinstance(claimed_at, str)
@@ -324,6 +353,10 @@ def is_owner_lease_live(
     cleanup_stale: bool = True,
 ) -> bool:
     """Probe whether ``owner_instance_id`` still holds its OS advisory lock file."""
+    if not isinstance(owner_instance_id, str) or not _SAFE_OWNER_ID_RE.match(
+        owner_instance_id
+    ):
+        return False
     lock_path = owners_dir / f"{owner_instance_id}.lock"
     if not lock_path.exists():
         return False

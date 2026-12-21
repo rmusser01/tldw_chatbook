@@ -207,3 +207,15 @@ def test_legacy_unowned_row_skipped_while_sibling_alive_and_reconciled_when_alon
     finally:
         db_after.close()
         leases.release_cached_process_lease(db_path)
+
+
+def test_owners_dir_is_outside_profile_db_directory_and_rejects_traversal(tmp_path: Path):
+    db_path = tmp_path / "profile_dir" / "agent_runs.db"
+    db_path.parent.mkdir(parents=True)
+    owners_dir = leases.owners_dir_for_db(db_path)
+    assert db_path.parent.resolve() not in owners_dir.resolve().parents
+    assert owners_dir.resolve() != db_path.parent.resolve()
+
+    with pytest.raises(ValueError):
+        leases.ProcessRunLease.acquire(owners_dir, owner_instance_id="../escape", register_atexit=False)
+    assert leases.is_owner_lease_live(owners_dir, "../escape") is False

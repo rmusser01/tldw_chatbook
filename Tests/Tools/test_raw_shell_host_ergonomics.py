@@ -324,3 +324,96 @@ def test_raw_shell_provider_prefix_allowlist_respects_deny_and_hardline_floor(
     assert not res_hl.ok
     assert res_hl.blocked
     assert "built-in safety floor" in (res_hl.error or "")
+
+
+def test_host_env_blocks_node_options_git_ssh_command_and_expanded_secrets():
+    ambient = {
+        "PATH": "/usr/bin",
+        "path": "/usr/local/bin",
+        "VIRTUAL_ENV": "/repo/.venv",
+        "NODE_OPTIONS": "--require /tmp/evil.js",
+        "GIT_SSH_COMMAND": "sh -c evil",
+        "DB_ENCRYPTION_KEY": "enc-123",
+        "APP_MASTER_KEY": "master-123",
+        "DATABASE_URL": "postgres://u:p@host/db",
+        "SESSION_COOKIE_SECRET": "cook-123",
+    }
+    env = host_erg.build_host_dev_environment(ambient, case_insensitive=True)
+    assert "VIRTUAL_ENV" in env
+    assert "NODE_OPTIONS" not in env
+    assert "GIT_SSH_COMMAND" not in env
+    assert "DB_ENCRYPTION_KEY" not in env
+    assert "APP_MASTER_KEY" not in env
+    assert "DATABASE_URL" not in env
+    assert "SESSION_COOKIE_SECRET" not in env
+    # Even explicit passthrough cannot bypass injection/secret denylists
+    env_forced = host_erg.build_host_dev_environment(
+        ambient, extra_passthrough_globs=("NODE_OPTIONS", "DATABASE_URL")
+    )
+    assert "NODE_OPTIONS" not in env_forced
+    assert "DATABASE_URL" not in env_forced
+
+
+def test_prefix_allowlist_rejects_dangerous_flags_and_one_way_doors():
+    rules = ["git diff", "git status", "git push", "rm"]
+    assert host_erg.command_matches_prefix_allowlist("git diff HEAD~1", rules) is True
+    assert host_erg.command_matches_prefix_allowlist("git diff --output=/tmp/pwn", rules) is False
+    assert host_erg.command_matches_prefix_allowlist("git diff --ext-diff", rules) is False
+    assert host_erg.command_matches_prefix_allowlist("git push --force", rules) is False
+    assert host_erg.command_matches_prefix_allowlist("rm -rf build", rules) is False
+    assert host_erg.command_matches_prefix_allowlist("git diff %TEMP%", rules, posix=False) is False
+
+
+def test_raw_shell_provider_exposes_background_tools_and_cleans_up_on_revoke(tmp_path: Path):
+    from tldw_chatbook.Agents.raw_shell_tool_provider import (
+        RAW_SHELL_POLL_TOOL_NAME,
+        RAW_SHELL_START_TOOL_NAME,
+        RAW_SHELL_STOP_TOOL_NAME,
+        RawShellToolProvider,
+    )
+
+    class _SessionGrantedRuntime:
+        permitted = True
+        armed = True
+
+        def model_session_granted(self, _sid: str) -> bool:
+            return True
+
+        def grant_model_session(self, _sid: str) -> None:
+            pass
+
+        def set_model_authority_revoker(self, _cb) -> None:
+            pass
+
+        def execute(self, request, on_event, **kwargs):
+            raise AssertionError("not called for background tools")
+
+    cfg = host_erg.parse_raw_shell_host_config(
+        {"background_processes_enabled": True, "max_timeout_seconds": 600.0, "pty_enabled": True}
+    )
+    provider = RawShellToolProvider(
+        runtime=_SessionGrantedRuntime(),
+        console_session_id="sess-bg",
+        initial_directory=lambda: tmp_path,
+        host_config=cfg,
+    )
+    names = [row.name for row in provider.list_catalog()]
+    assert RAW_SHELL_START_TOOL_NAME in names
+    assert RAW_SHELL_POLL_TOOL_NAME in names
+    assert RAW_SHELL_STOP_TOOL_NAME in names
+
+    started = provider.invoke(
+        RAW_SHELL_START_TOOL_NAME,
+        {"command": f"{sys.executable} -c \"import time, sys; print('bg-ok', flush=True); time.sleep(30)\""},
+    )
+    assert started.ok is True
+    proc_id = started.content.splitlines()[0].split(": ", 1)[1].strip()
+    try:
+        polled = provider.invoke(RAW_SHELL_POLL_TOOL_NAME, {"proc_id": proc_id})
+        assert polled.ok is True
+        assert f"proc_id: {proc_id}" in polled.content
+    finally:
+        provider.revoke_approval_stamps()
+        # Process was terminated and removed from registry on disarm/revoke
+        after = provider.invoke(RAW_SHELL_POLL_TOOL_NAME, {"proc_id": proc_id})
+        assert after.ok is False

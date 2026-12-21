@@ -115,6 +115,12 @@ class RawCliRequest:
     console_session_id: str
     transcript_anchor_id: str | None = None
     protected_roots: tuple[Path, ...] = field(default=(), repr=False)
+    pty: bool = False
+    env_include_dev_toolchains: bool = False
+    env_passthrough: tuple[str, ...] = field(default=(), repr=False)
+    env_denylist: tuple[str, ...] = field(default=(), repr=False)
+    max_timeout_seconds: float = MAX_RAW_TIMEOUT_SECONDS
+    direct_argv: tuple[str, ...] | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -467,7 +473,7 @@ def failure_hint(exit_code: int | None, output: str) -> str | None:
 def validate_raw_cli_request(
     request: RawCliRequest,
     *,
-    max_timeout_seconds: float = MAX_RAW_TIMEOUT_SECONDS,
+    max_timeout_seconds: float | None = None,
 ) -> RawCliRequest:
     """Validate and normalize a request crossing the executor boundary."""
     if request.caller not in ("user", "model"):
@@ -490,14 +496,19 @@ def validate_raw_cli_request(
         EXTENDED_RAW_TIMEOUT_MAX_SECONDS,
     )
 
+    effective_max = (
+        request.max_timeout_seconds
+        if max_timeout_seconds is None
+        else max_timeout_seconds
+    )
     if (
-        isinstance(max_timeout_seconds, bool)
-        or not isinstance(max_timeout_seconds, (int, float))
-        or not math.isfinite(max_timeout_seconds)
-        or max_timeout_seconds <= 0
+        isinstance(effective_max, bool)
+        or not isinstance(effective_max, (int, float))
+        or not math.isfinite(effective_max)
+        or effective_max <= 0
     ):
         raise ValueError("raw CLI max_timeout_seconds must be a finite positive number")
-    timeout_ceiling = min(float(max_timeout_seconds), EXTENDED_RAW_TIMEOUT_MAX_SECONDS)
+    timeout_ceiling = min(float(effective_max), EXTENDED_RAW_TIMEOUT_MAX_SECONDS)
 
     timeout = request.timeout_seconds
     if (
@@ -883,20 +894,26 @@ class _OutputAccumulator:
 
 
 def _launch_shell(argv: tuple[str, ...], request: RawCliRequest) -> Any:
-    """Launch the fixed outer shell as a non-interactive ordinary process."""
-    command_line = (
-        f'{subprocess.list2cmdline(list(argv[:-1]))} "{argv[-1]}"'
-        if os.name == "nt" and ntpath.basename(argv[0]).lower() == "cmd.exe"
-        else argv
+    """Launch the fixed outer shell (or direct allowlisted argv) as an ordinary process."""
+    if request.direct_argv:
+        effective_argv: Any = tuple(request.direct_argv)
+    elif os.name == "nt" and ntpath.basename(argv[0]).lower() == "cmd.exe":
+        effective_argv = f'{subprocess.list2cmdline(list(argv[:-1]))} "{argv[-1]}"'
+    else:
+        effective_argv = argv
+    env = build_scrubbed_environment(
+        include_dev_toolchains=request.env_include_dev_toolchains,
+        extra_passthrough_globs=request.env_passthrough,
+        extra_denylist_globs=request.env_denylist,
     )
     return subprocess.Popen(
-        command_line,
+        effective_argv,
         shell=False,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         cwd=str(request.initial_directory),
-        env=build_scrubbed_environment(),
+        env=env,
     )
 
 
@@ -1432,6 +1449,97 @@ class RawShellExecutor:
                 # Preserve the missing-shell outcome without letting the worker
                 # select an executable the workspace guard did not inspect.
                 checked_argv = ()
+
+        if request.pty:
+            from tldw_chatbook.Tools.raw_shell_host_ergonomics import run_pty_command
+
+            try:
+                pty_argv = (
+                    request.direct_argv
+                    or checked_argv
+                    or resolve_shell_argv(request.shell, request.command)
+                )
+            except FileNotFoundError:
+                return (
+                    RawCliResult(
+                        invocation_id=request.invocation_id,
+                        caller=request.caller,
+                        resolved_shell=request.shell,
+                        initial_directory=request.initial_directory,
+                        elapsed_seconds=0.0,
+                        stdout_preview="",
+                        stderr_preview="raw CLI shell unavailable",
+                        record_output="",
+                        exit_code=None,
+                        terminal_state="shell_unavailable",
+                        truncated=False,
+                        cleanup_proven=True,
+                    ),
+                    True,
+                )
+            if not pty_argv:
+                return (
+                    RawCliResult(
+                        invocation_id=request.invocation_id,
+                        caller=request.caller,
+                        resolved_shell=request.shell,
+                        initial_directory=request.initial_directory,
+                        elapsed_seconds=0.0,
+                        stdout_preview="",
+                        stderr_preview="raw CLI shell unavailable",
+                        record_output="",
+                        exit_code=None,
+                        terminal_state="shell_unavailable",
+                        truncated=False,
+                        cleanup_proven=True,
+                    ),
+                    True,
+                )
+            pty_env = build_scrubbed_environment(
+                include_dev_toolchains=request.env_include_dev_toolchains,
+                extra_passthrough_globs=request.env_passthrough,
+                extra_denylist_globs=request.env_denylist,
+            )
+            pty_res = run_pty_command(
+                pty_argv,
+                cwd=request.initial_directory,
+                timeout_seconds=request.timeout_seconds,
+                env=pty_env,
+                max_output_bytes=MAX_RAW_PREVIEW_BYTES,
+            )
+            if pty_res.output:
+                on_event(
+                    RawCliStreamEvent(
+                        stream="stdout",
+                        text=pty_res.output,
+                        total_bytes=len(pty_res.output.encode("utf-8")),
+                        truncated=pty_res.truncated,
+                    )
+                )
+            if required_output is not None and pty_res.output:
+                required_output.append("stdout", pty_res.output)
+            pty_state: RawCliTerminalState = (
+                "timed_out"
+                if pty_res.timed_out
+                else ("exited" if pty_res.cleanup_proven else "cleanup_unproven")
+            )
+            return (
+                RawCliResult(
+                    invocation_id=request.invocation_id,
+                    caller=request.caller,
+                    resolved_shell=str(pty_argv[0]),
+                    initial_directory=request.initial_directory,
+                    elapsed_seconds=pty_res.elapsed_seconds,
+                    stdout_preview=pty_res.output,
+                    stderr_preview="",
+                    record_output=pty_res.output,
+                    exit_code=pty_res.exit_code,
+                    terminal_state=pty_state,
+                    truncated=pty_res.truncated,
+                    cleanup_proven=pty_res.cleanup_proven,
+                ),
+                True,
+            )
 
         record_limit = configured_max_record_bytes()
         spool_owner = _open_spool(record_limit)

@@ -40,12 +40,12 @@ _BASE_USABILITY_KEYS = frozenset(
 DEV_TOOLCHAIN_ENV_KEYS = frozenset(
     {
         "VIRTUAL_ENV", "CONDA_PREFIX", "CONDA_DEFAULT_ENV",
-        "SSH_AUTH_SOCK", "GIT_SSH_COMMAND",
+        "SSH_AUTH_SOCK",
         "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
         "http_proxy", "https_proxy", "no_proxy",
         "DOCKER_HOST", "KUBECONFIG",
         "GOPATH", "GOMODCACHE", "CARGO_HOME", "RUSTUP_HOME",
-        "NVM_DIR", "NODE_OPTIONS", "JAVA_HOME",
+        "NVM_DIR", "JAVA_HOME",
         "TERM", "COLORTERM", "EDITOR", "VISUAL",
         "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
     }
@@ -54,6 +54,7 @@ DEV_TOOLCHAIN_ENV_KEYS = frozenset(
 _INJECTION_DENYLIST_KEYS = frozenset(
     {
         "PYTHONPATH", "PYTHONINSPECT", "PYTHONSTARTUP",
+        "NODE_OPTIONS",
         "BASH_ENV", "ENV", "LD_PRELOAD", "LD_LIBRARY_PATH",
         "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
     }
@@ -67,6 +68,13 @@ _SECRET_DENYLIST_GLOBS = (
     "*_PASSWORD",
     "*_PASSWD",
     "*_PRIVATE_KEY",
+    "*_ENCRYPTION_KEY",
+    "*_STORAGE_KEY",
+    "*_MASTER_KEY",
+    "*_SIGNING_KEY",
+    "*_ACCESS_KEY*",
+    "*_COOKIE*",
+    "*DATABASE_URL",
     "*_CREDENTIAL*",
     "AWS_SECRET_*",
     "AWS_SESSION_TOKEN",
@@ -77,9 +85,61 @@ _SECRET_DENYLIST_GLOBS = (
     "PYPI_TOKEN",
 )
 
-# Reject any shell chaining, redirection, command substitution, backgrounding,
-# or newline injection before matching a reviewed prefix allowlist.
-_SHELL_META_RE = re.compile(r"[;&|`$<>()\n\r]")
+# Reject any shell chaining, redirection, command substitution, glob/expansion,
+# cmd/PowerShell escape/block syntax, backgrounding, NUL, or newline injection
+# before matching a reviewed prefix allowlist.
+_SHELL_META_RE = re.compile(r"[;&|`$<>()\n\r\0%^{}*?\[\]!]")
+
+# Flags that perform arbitrary file writes, external command execution, or
+# destructive mutations even on otherwise read-only allowlisted prefixes.
+_DANGEROUS_ALLOWLIST_FLAGS = frozenset(
+    {
+        "--output",
+        "-o",
+        "--ext-diff",
+        "--exec",
+        "-exec",
+        "--eval",
+        "-e",
+        "--force",
+        "-f",
+        "--hard",
+        "--delete",
+        "--in-place",
+        "-i",
+    }
+)
+
+# Commands where `-c` executes arbitrary inline code or overrides config hooks.
+_DASH_C_EXEC_COMMANDS = frozenset(
+    {"git", "python", "python3", "py", "sh", "bash", "zsh", "dash", "node", "pwsh", "powershell", "cmd", "cmd.exe"}
+)
+
+# Irreversible one-way-door token sequences that can never bypass approval via prefix allowlist.
+_ONE_WAY_DOOR_PREFIXES: tuple[tuple[str, ...], ...] = (
+    ("rm",),
+    ("rmdir",),
+    ("del",),
+    ("erase",),
+    ("remove-item",),
+    ("chmod",),
+    ("chown",),
+    ("mkfs",),
+    ("dd",),
+    ("git", "push"),
+    ("git", "reset"),
+    ("git", "clean"),
+    ("git", "checkout"),
+    ("git", "rebase"),
+    ("git", "config"),
+    ("docker", "rm"),
+    ("docker", "rmi"),
+    ("docker", "system", "prune"),
+    ("kubectl", "delete"),
+    ("kubectl", "apply"),
+    ("terraform", "apply"),
+    ("terraform", "destroy"),
+)
 
 
 def is_scrubbed_secret_or_injection_env(
@@ -103,23 +163,36 @@ def build_host_dev_environment(
     include_dev_toolchains: bool = True,
     extra_passthrough_globs: Sequence[str] = (),
     extra_denylist_globs: Sequence[str] = (),
+    case_insensitive: bool | None = None,
 ) -> dict[str, str]:
     """Build a host-shell environment preserving dev toolchains while scrubbing secrets."""
     env_source = os.environ if source is None else source
+    ci = (os.name == "nt") if case_insensitive is None else bool(case_insensitive)
     allowed_exact = (
         _BASE_USABILITY_KEYS | DEV_TOOLCHAIN_ENV_KEYS
         if include_dev_toolchains
         else _BASE_USABILITY_KEYS
     )
+    allowed_ci = frozenset(k.upper() for k in allowed_exact) if ci else frozenset()
     out: dict[str, str] = {}
     for key, value in env_source.items():
         if is_scrubbed_secret_or_injection_env(
             key, extra_denylist_globs=extra_denylist_globs
         ):
             continue
-        if key in allowed_exact or any(
-            fnmatch.fnmatchcase(key, pat) for pat in extra_passthrough_globs
-        ):
+        matched = (key.upper() in allowed_ci) if ci else (key in allowed_exact)
+        if not matched:
+            if ci:
+                key_u = key.upper()
+                matched = any(
+                    fnmatch.fnmatchcase(key_u, pat.upper())
+                    for pat in extra_passthrough_globs
+                )
+            else:
+                matched = any(
+                    fnmatch.fnmatchcase(key, pat) for pat in extra_passthrough_globs
+                )
+        if matched:
             out[key] = value
     return out
 
@@ -149,30 +222,63 @@ def normalize_prefix_allowlist(
     return tuple(normalized)
 
 
+def _tokens_hit_one_way_door_or_dangerous_flag(tokens: Sequence[str]) -> bool:
+    if not tokens:
+        return True
+    lowered = tuple(tok.lower() for tok in tokens)
+    head_base = Path(lowered[0]).name
+    normalized_head = (head_base, *lowered[1:])
+    for blocked in _ONE_WAY_DOOR_PREFIXES:
+        if len(normalized_head) >= len(blocked) and normalized_head[: len(blocked)] == blocked:
+            return True
+    for tok in lowered[1:]:
+        if tok == "~" or tok.startswith("~/"):
+            return True
+        flag_name = tok.split("=", 1)[0]
+        if flag_name in _DANGEROUS_ALLOWLIST_FLAGS:
+            return True
+        if head_base in _DASH_C_EXEC_COMMANDS and flag_name in {"-c", "--config"}:
+            return True
+    return False
+
+
+def parse_allowlisted_argv(
+    command: str,
+    allowlist: Sequence[str | Sequence[str]] | None,
+    *,
+    posix: bool = True,
+) -> tuple[str, ...] | None:
+    """Return parsed argv iff ``command`` safely matches a reviewed prefix rule."""
+    if not isinstance(command, str) or not command.strip():
+        return None
+    prefixes = normalize_prefix_allowlist(allowlist)
+    if not prefixes:
+        return None
+    if _SHELL_META_RE.search(command):
+        return None
+    if not posix and "\\" in command:
+        # Reject ambiguous Windows/PowerShell escape differentials.
+        return None
+    try:
+        tokens = shlex.split(command, posix=posix)
+    except ValueError:
+        return None
+    if not tokens or _tokens_hit_one_way_door_or_dangerous_flag(tokens):
+        return None
+    for prefix in prefixes:
+        if len(tokens) >= len(prefix) and tuple(tokens[: len(prefix)]) == prefix:
+            return tuple(tokens)
+    return None
+
+
 def command_matches_prefix_allowlist(
     command: str,
     allowlist: Sequence[str | Sequence[str]] | None,
     *,
     posix: bool = True,
 ) -> bool:
-    """Return True iff ``command`` is a single non-chained command matching a prefix."""
-    if not isinstance(command, str) or not command.strip():
-        return False
-    prefixes = normalize_prefix_allowlist(allowlist)
-    if not prefixes:
-        return False
-    if _SHELL_META_RE.search(command):
-        return False
-    try:
-        tokens = shlex.split(command, posix=posix)
-    except ValueError:
-        return False
-    if not tokens:
-        return False
-    for prefix in prefixes:
-        if len(tokens) >= len(prefix) and tuple(tokens[: len(prefix)]) == prefix:
-            return True
-    return False
+    """Return True iff ``command`` is a single safe command matching a reviewed prefix."""
+    return parse_allowlisted_argv(command, allowlist, posix=posix) is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,6 +291,7 @@ class RawShellHostConfig:
     prefix_allowlist: tuple[tuple[str, ...], ...] = ()
     max_timeout_seconds: float = 300.0
     pty_enabled: bool = False
+    background_processes_enabled: bool = True
 
 
 def parse_raw_shell_host_config(
@@ -219,6 +326,7 @@ def parse_raw_shell_host_config(
         max_timeout = 300.0
     max_timeout = min(max_timeout, EXTENDED_RAW_TIMEOUT_MAX_SECONDS)
     pty_enabled = bool(raw_section.get("pty_enabled", False))
+    bg_enabled = bool(raw_section.get("background_processes_enabled", True))
     return RawShellHostConfig(
         include_dev_toolchains=include_dev,
         env_passthrough=passthrough,
@@ -226,7 +334,29 @@ def parse_raw_shell_host_config(
         prefix_allowlist=prefixes,
         max_timeout_seconds=max_timeout,
         pty_enabled=pty_enabled,
+        background_processes_enabled=bg_enabled,
     )
+
+
+def load_raw_shell_host_config_from_app_config(
+    app_config: Mapping[str, Any] | None,
+) -> RawShellHostConfig:
+    """Extract ``[tools.raw_shell]`` from either normalized or raw ``app_config``."""
+    if not isinstance(app_config, Mapping):
+        return RawShellHostConfig()
+    tools_section = app_config.get("tools")
+    if isinstance(tools_section, Mapping):
+        raw_shell = tools_section.get("raw_shell")
+        if isinstance(raw_shell, Mapping):
+            return parse_raw_shell_host_config(raw_shell)
+    raw_cfg = app_config.get("COMPREHENSIVE_CONFIG_RAW")
+    if isinstance(raw_cfg, Mapping):
+        raw_tools = raw_cfg.get("tools")
+        if isinstance(raw_tools, Mapping):
+            raw_shell = raw_tools.get("raw_shell")
+            if isinstance(raw_shell, Mapping):
+                return parse_raw_shell_host_config(raw_shell)
+    return RawShellHostConfig()
 
 
 class _PopenProcessAdapter:
@@ -306,6 +436,213 @@ class PtyCommandResult:
     cleanup_proven: bool
 
 
+def _run_win32_conpty_command(
+    argv: Sequence[str],
+    *,
+    cwd: Path,
+    deadline: float,
+    resolved_env: dict[str, str],
+    max_output_bytes: int,
+    started: float,
+) -> PtyCommandResult | None:
+    """Run ``argv`` attached to a Windows 10+ ConPTY via ``CreatePseudoConsole``.
+
+    Returns ``None`` if ``CreatePseudoConsole`` is unavailable on this Windows build
+    so the caller can fall back to pipe-based contained execution.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = getattr(ctypes, "windll", None)
+    kernel32 = getattr(kernel32, "kernel32", None) if kernel32 is not None else None
+    if kernel32 is None or not hasattr(kernel32, "CreatePseudoConsole"):
+        return None
+
+    class COORD(ctypes.Structure):
+        _fields_ = [("X", ctypes.c_short), ("Y", ctypes.c_short)]
+
+    class STARTUPINFOW(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("lpReserved", wintypes.LPWSTR),
+            ("lpDesktop", wintypes.LPWSTR),
+            ("lpTitle", wintypes.LPWSTR),
+            ("dwX", wintypes.DWORD),
+            ("dwY", wintypes.DWORD),
+            ("dwXSize", wintypes.DWORD),
+            ("dwYSize", wintypes.DWORD),
+            ("dwXCountChars", wintypes.DWORD),
+            ("dwYCountChars", wintypes.DWORD),
+            ("dwFillAttribute", wintypes.DWORD),
+            ("dwFlags", wintypes.DWORD),
+            ("wShowWindow", wintypes.WORD),
+            ("cbReserved2", wintypes.WORD),
+            ("lpReserved2", ctypes.c_void_p),
+            ("hStdInput", wintypes.HANDLE),
+            ("hStdOutput", wintypes.HANDLE),
+            ("hStdError", wintypes.HANDLE),
+        ]
+
+    class STARTUPINFOEXW(ctypes.Structure):
+        _fields_ = [
+            ("StartupInfo", STARTUPINFOW),
+            ("lpAttributeList", ctypes.c_void_p),
+        ]
+
+    class PROCESS_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("hProcess", wintypes.HANDLE),
+            ("hThread", wintypes.HANDLE),
+            ("dwProcessId", wintypes.DWORD),
+            ("dwThreadId", wintypes.DWORD),
+        ]
+
+    EXTENDED_STARTUPINFO_PRESENT = 0x00080000
+    CREATE_UNICODE_ENVIRONMENT = 0x00000400
+    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016
+    WAIT_TIMEOUT = 0x00000102
+
+    in_read = wintypes.HANDLE()
+    in_write = wintypes.HANDLE()
+    out_read = wintypes.HANDLE()
+    out_write = wintypes.HANDLE()
+    hpc = ctypes.c_void_p()
+    attr_buf = None
+    attr_initialized = False
+    pi = PROCESS_INFORMATION()
+
+    try:
+        if not kernel32.CreatePipe(ctypes.byref(in_read), ctypes.byref(in_write), None, 0):
+            return None
+        if not kernel32.CreatePipe(ctypes.byref(out_read), ctypes.byref(out_write), None, 0):
+            return None
+        hr = kernel32.CreatePseudoConsole(
+            COORD(120, 40), in_read, out_write, 0, ctypes.byref(hpc)
+        )
+        if hr != 0:
+            return None
+        kernel32.CloseHandle(in_read)
+        in_read = wintypes.HANDLE()
+        kernel32.CloseHandle(out_write)
+        out_write = wintypes.HANDLE()
+
+        size = ctypes.c_size_t(0)
+        kernel32.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(size))
+        attr_buf = ctypes.create_string_buffer(size.value)
+        if not kernel32.InitializeProcThreadAttributeList(
+            attr_buf, 1, 0, ctypes.byref(size)
+        ):
+            return None
+        attr_initialized = True
+        if not kernel32.UpdateProcThreadAttribute(
+            attr_buf,
+            0,
+            PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+            hpc,
+            ctypes.sizeof(ctypes.c_void_p),
+            None,
+            None,
+        ):
+            return None
+
+        si_ex = STARTUPINFOEXW()
+        si_ex.StartupInfo.cb = ctypes.sizeof(STARTUPINFOEXW)
+        si_ex.lpAttributeList = ctypes.cast(attr_buf, ctypes.c_void_p)
+        cmd_line = subprocess.list2cmdline(list(argv))
+        env_block = "\0".join(f"{k}={v}" for k, v in resolved_env.items()) + "\0\0"
+        env_buf = ctypes.create_unicode_buffer(env_block)
+        created = kernel32.CreateProcessW(
+            None,
+            ctypes.create_unicode_buffer(cmd_line),
+            None,
+            None,
+            False,
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+            env_buf,
+            str(cwd),
+            ctypes.byref(si_ex),
+            ctypes.byref(pi),
+        )
+        if not created:
+            return None
+
+        chunks: list[bytes] = []
+        total_bytes = 0
+        truncated = False
+
+        def _drain_conpty() -> None:
+            nonlocal total_bytes, truncated
+            read_buf = ctypes.create_string_buffer(4096)
+            bytes_read = wintypes.DWORD(0)
+            while True:
+                ok = kernel32.ReadFile(
+                    out_read, read_buf, 4096, ctypes.byref(bytes_read), None
+                )
+                if not ok or bytes_read.value == 0:
+                    break
+                data = read_buf.raw[: bytes_read.value]
+                if total_bytes < max_output_bytes:
+                    keep = data[: max_output_bytes - total_bytes]
+                    chunks.append(keep)
+                    if len(keep) < len(data):
+                        truncated = True
+                else:
+                    truncated = True
+                total_bytes += len(data)
+
+        reader = threading.Thread(target=_drain_conpty, daemon=True)
+        reader.start()
+
+        wait_ms = max(50, int((deadline - time.monotonic()) * 1000))
+        wait_res = kernel32.WaitForSingleObject(pi.hProcess, wait_ms)
+        timed_out = wait_res == WAIT_TIMEOUT
+        if timed_out:
+            kernel32.TerminateProcess(pi.hProcess, 1)
+            kernel32.WaitForSingleObject(pi.hProcess, 2000)
+
+        exit_code_dw = wintypes.DWORD(0)
+        kernel32.GetExitCodeProcess(pi.hProcess, ctypes.byref(exit_code_dw))
+        if hpc.value:
+            kernel32.ClosePseudoConsole(hpc)
+            hpc = ctypes.c_void_p()
+        reader.join(timeout=1.5)
+        output_text = b"".join(chunks).decode("utf-8", errors="replace")
+        return PtyCommandResult(
+            output=output_text,
+            exit_code=None if timed_out else int(exit_code_dw.value),
+            timed_out=timed_out,
+            truncated=truncated,
+            elapsed_seconds=time.monotonic() - started,
+            cleanup_proven=not reader.is_alive(),
+        )
+    except Exception:
+        return None
+    finally:
+        if hpc.value:
+            try:
+                kernel32.ClosePseudoConsole(hpc)
+            except Exception:
+                pass
+        if attr_initialized and attr_buf is not None:
+            try:
+                kernel32.DeleteProcThreadAttributeList(attr_buf)
+            except Exception:
+                pass
+        for handle in (
+            pi.hThread,
+            pi.hProcess,
+            in_read,
+            in_write,
+            out_read,
+            out_write,
+        ):
+            if handle and getattr(handle, "value", handle):
+                try:
+                    kernel32.CloseHandle(handle)
+                except Exception:
+                    pass
+
+
 def run_pty_command(
     argv: Sequence[str],
     *,
@@ -314,7 +651,7 @@ def run_pty_command(
     env: Mapping[str, str] | None = None,
     max_output_bytes: int = 64 * 1024,
 ) -> PtyCommandResult:
-    """Run ``argv`` attached to a PTY on POSIX (falling back to pipes on Win32)."""
+    """Run ``argv`` attached to a PTY on POSIX or ConPTY on Windows 10+."""
     started = time.monotonic()
     resolved_env = (
         dict(env) if env is not None else build_host_dev_environment()
@@ -322,6 +659,16 @@ def run_pty_command(
     deadline = started + max(0.05, float(timeout_seconds))
 
     if sys.platform == "win32":
+        conpty_result = _run_win32_conpty_command(
+            argv,
+            cwd=cwd,
+            deadline=deadline,
+            resolved_env=resolved_env,
+            max_output_bytes=max_output_bytes,
+            started=started,
+        )
+        if conpty_result is not None:
+            return conpty_result
         proc = subprocess.Popen(
             list(argv),
             cwd=str(cwd),
@@ -426,6 +773,21 @@ def run_pty_command(
             tree.terminate(grace_seconds=0.2)
             proc_posix.wait(timeout=1.0)
     finally:
+        if proc_posix is not None and proc_posix.poll() is None:
+            try:
+                if tree is not None:
+                    tree.terminate(grace_seconds=0.2)
+                else:
+                    proc_posix.kill()
+            except Exception:
+                try:
+                    proc_posix.kill()
+                except Exception:
+                    pass
+            try:
+                proc_posix.wait(timeout=1.0)
+            except Exception:
+                pass
         if slave_fd >= 0:
             try:
                 os.close(slave_fd)
@@ -582,6 +944,7 @@ class BackgroundShellManager:
         self._max_buffer_bytes = max(1024, int(max_buffer_bytes))
         self._lock = threading.Lock()
         self._processes: dict[str, _ManagedBackgroundProcess] = {}
+        self._reserved_slots = 0
 
     def start(
         self,
@@ -592,13 +955,23 @@ class BackgroundShellManager:
         env: Mapping[str, str] | None = None,
     ) -> str:
         with self._lock:
+            # Prune exited handles only if registry grew beyond 4x max_processes.
+            if len(self._processes) >= self._max_processes * 4:
+                stale_ids = [
+                    pid
+                    for pid, item in self._processes.items()
+                    if item.proc.poll() is not None
+                ]
+                for stale in stale_ids:
+                    self._processes.pop(stale, None)
             live = sum(
                 1 for item in self._processes.values() if item.proc.poll() is None
             )
-            if live >= self._max_processes:
+            if live + self._reserved_slots >= self._max_processes:
                 raise RuntimeError(
                     f"Maximum concurrent background shell processes ({self._max_processes}) reached."
                 )
+            self._reserved_slots += 1
         resolved_env = (
             dict(env) if env is not None else build_host_dev_environment()
         )
@@ -613,16 +986,22 @@ class BackgroundShellManager:
         }
         if sys.platform != "win32":
             popen_kwargs["start_new_session"] = True
-        proc = subprocess.Popen(list(argv), **popen_kwargs)
-        tree = _SubprocessTreeHandle(proc)
-        managed = _ManagedBackgroundProcess(
-            proc_id=proc_id,
-            command=command,
-            proc=proc,
-            tree=tree,
-            max_buffer_bytes=self._max_buffer_bytes,
-        )
+        try:
+            proc = subprocess.Popen(list(argv), **popen_kwargs)
+            tree = _SubprocessTreeHandle(proc)
+            managed = _ManagedBackgroundProcess(
+                proc_id=proc_id,
+                command=command,
+                proc=proc,
+                tree=tree,
+                max_buffer_bytes=self._max_buffer_bytes,
+            )
+        except BaseException:
+            with self._lock:
+                self._reserved_slots = max(0, self._reserved_slots - 1)
+            raise
         with self._lock:
+            self._reserved_slots = max(0, self._reserved_slots - 1)
             self._processes[proc_id] = managed
         return proc_id
 
