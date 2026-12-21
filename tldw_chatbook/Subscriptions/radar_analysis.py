@@ -337,7 +337,7 @@ class AnalysisQueue:
                 break
 
     def claim(self) -> dict | None:
-        """Reserve paid capacity before returning a job. Never refund ambiguous attempts."""
+        """Reserve the single dispatch slot without spending an attempt."""
         from .radar_execution import active
 
         now = self.now()
@@ -349,13 +349,14 @@ class AnalysisQueue:
         price = self.pricing(route.endpoint, route.model) if route.ready else None
         with self.db.transaction(immediate=True) as conn:
             if conn.execute(
-                "SELECT 1 FROM radar_jobs WHERE status='running' AND available>?",
+                "SELECT 1 FROM radar_jobs WHERE status IN ('reserved','running') AND available>?",
                 (now,),
             ).fetchone():
                 return None
             conn.execute(
-                """UPDATE radar_jobs SET status=CASE WHEN attempts>=? THEN 'failed' ELSE 'retry' END,
-                lease=NULL WHERE status='running' AND available<=?""",
+                """UPDATE radar_jobs SET status=CASE WHEN status='reserved' THEN 'pending'
+                WHEN attempts>=? THEN 'failed' ELSE 'retry' END,
+                lease=NULL WHERE status IN ('reserved','running') AND available<=?""",
                 (MAX_ATTEMPTS, now),
             )
             self._discover(conn, None)
@@ -409,27 +410,43 @@ class AnalysisQueue:
                     )
                     continue
                 conn.execute(
-                    """INSERT INTO radar_usage VALUES(?,?,?,?) ON CONFLICT(source_id,day)
-                    DO UPDATE SET tokens=tokens+excluded.tokens,usd=usd+excluded.usd""",
-                    (source, day, tokens, cost),
+                    "INSERT OR IGNORE INTO radar_usage VALUES(?,?,0,0)",
+                    (source, day),
                 )
                 job["reservation"] = (tokens, cost, source, day)
                 job["lease"] = uuid4().hex
                 conn.execute(
-                    """UPDATE radar_jobs SET status='running',attempts=attempts+1,available=?,lease=?
+                    """UPDATE radar_jobs SET status='reserved',available=?,lease=?
                     WHERE job_key=?""",
                     (now + LEASE_SECONDS, job["lease"], job["job_key"]),
                 )
                 return job
         return None
 
+    @staticmethod
+    def _charge(conn, job, now):
+        """Consume this lease once. A running job is already accounted for."""
+        if not conn.execute(
+            """UPDATE radar_jobs SET status='running',attempts=attempts+1
+            WHERE job_key=? AND lease=? AND status='reserved' AND available>?""",
+            (job["job_key"], job["lease"], now),
+        ).rowcount:
+            return False
+        conn.execute(
+            "UPDATE radar_usage SET tokens=tokens+?,usd=usd+? WHERE source_id=? AND day=?",
+            job["reservation"],
+        )
+        return True
+
     def finish(self, job, result: str | None) -> bool:
+        """Record an attempted request, including direct claim/finish callers."""
         now = self.now()
         if result is None:
             status = "failed" if job["attempts"] + 1 >= MAX_ATTEMPTS else "retry"
         else:
             status = "done" if PaperCard.valid_output(result) else "unusable"
         with self.db.transaction(immediate=True) as conn:
+            self._charge(conn, job, now)
             # A sent request consumes its reservation even if its evidence was
             # withdrawn in flight. Never publish its output or retry it as fresh.
             if notices_for(self.db, [job["item_id"]]):
@@ -452,35 +469,47 @@ class AnalysisQueue:
 
     @staticmethod
     def _release_unsent(db, job, now):
-        """Only the claiming step knows that dispatch was never attempted."""
+        """Release only this unpaid lease, without touching paid history."""
         with db.transaction(immediate=True) as conn:
             conn.execute(
-                """UPDATE radar_usage SET tokens=MAX(0,tokens-?),usd=MAX(0,usd-?)
-                   WHERE source_id=? AND day=?""",
-                job["reservation"],
-            )
-            conn.execute(
-                """UPDATE radar_jobs SET status='pending',lease=NULL,
-                   attempts=attempts-1,available=? WHERE job_key=? AND lease=?""",
+                """UPDATE radar_jobs SET status='pending',lease=NULL,available=?
+                   WHERE job_key=? AND lease=? AND status='reserved'""",
                 (now, job["job_key"], job["lease"]),
             )
 
-    def _current(self, job):
+    def _begin(self, db, policy, job):
+        """Recheck evidence and the current daily ceilings atomically with billing."""
         route = self.route()
-        current = self.db.conn.execute(
-            """SELECT j.*,i.title,i.content FROM radar_jobs j
-            JOIN subscription_items i ON i.id=j.item_id AND i.subscription_id=j.source_id
-            WHERE j.job_key=? AND j.lease=? AND j.available>? AND i.status<>'ignored'""",
-            (job["job_key"], job["lease"], self.now()),
-        ).fetchone()
-        return (
-            current is not None
-            and _key(current) == job["job_key"]
-            and route.ready
-            and (route.endpoint, route.model) == (job["endpoint"], job["model"])
-            and RadarStore(self.db).authorized(job["source_id"])
-            and not notices_for(self.db, [job["item_id"]])
-        )
+        if not route.ready or (route.endpoint, route.model) != (
+            job["endpoint"],
+            job["model"],
+        ):
+            return False
+        tokens, cost, source, day = job["reservation"]
+        with db.transaction(immediate=True) as conn:
+            now = self.now()
+            if int(now // DAY) != day:
+                return False
+            current = conn.execute(
+                """SELECT j.*,i.title,i.content FROM radar_jobs j
+                JOIN radar_analysis_settings s USING(source_id,endpoint,model)
+                JOIN radar_usage u ON u.source_id=j.source_id AND u.day=?
+                JOIN subscription_items i ON i.id=j.item_id AND i.subscription_id=j.source_id
+                WHERE j.job_key=? AND j.lease=? AND j.status='reserved' AND j.available>?
+                AND i.status<>'ignored' AND s.enabled=1
+                AND u.tokens+?<=s.tokens AND u.usd+?<=s.usd""",
+                (day, job["job_key"], job["lease"], now, tokens, cost),
+            ).fetchone()
+            return (
+                current is not None
+                and _key(current) == job["job_key"]
+                and RadarStore(db).authorized(source)
+                and not notices_for(db, [job["item_id"]])
+                and self.db is db
+                and self.policy is policy
+                and (self.owner is None or self.owner())
+                and self._charge(conn, job, now)
+            )
 
     async def step(self) -> None:
         """Run at most one model request off the collector's critical path."""
@@ -492,6 +521,12 @@ class AnalysisQueue:
             return
         result = None
         dispatched = False
+
+        def begin():
+            nonlocal dispatched
+            dispatched = self._begin(db, policy, job)
+            return dispatched
+
         try:
             from ..Chat.Chat_Functions import chat_api_call, extract_response_content
 
@@ -505,21 +540,12 @@ class AnalysisQueue:
                 streaming=False,
             )
             decision = policy.require_allowed(action_id="chat.launch.local")
-            if (
-                decision is False
-                or getattr(decision, "allowed", True) is False
-                or self.db is not db
-                or not await run_db_off_loop(db, self._current, job)
-                or self.policy is not policy
-                or self.db is not db
-                or (self.owner is not None and not self.owner())
-            ):
+            if decision is False or getattr(decision, "allowed", True) is False:
                 return
             async with asyncio.timeout(LEASE_SECONDS - 10):
-                dispatched = True
                 from .radar_execution import invoke
 
-                response = await invoke(db, call, **options)
+                response = await invoke(db, call, before_call=begin, **options)
                 result = extract_response_content(response).strip()
                 if len(result) > 4000:
                     result = ""

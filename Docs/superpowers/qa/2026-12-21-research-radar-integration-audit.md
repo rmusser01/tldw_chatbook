@@ -4,16 +4,16 @@
 
 ## Decision
 
-Keep the change in draft. Resolve the three high-priority findings before relying on paid analysis or cited Library comparisons. A lower budget can miss a reserved send, a denied request can consume a retry or budget, and a paper can show a quotation from a different version of its abstract. The other three findings cover calendar recovery and repeated database reads. All six are open. The tests for the previous closure findings exercise different boundaries.
+The [dispatch and Library fixes](#verification-for-tasks-48211-through-48213) address all three high-priority findings. The draft still tracks calendar recovery, repeated pair reads and duplicate notice resolution. The reproduction notes below describe the original behavior at `8655acd934`.
 
 | Priority | Task | Why it matters |
 | --- | --- | --- |
-| High | [TASK-48211](#task-48211) | A new spending limit must take effect before the model request. |
-| High | [TASK-48212](#task-48212) | A request stopped before the call must preserve its budget and retry allowance. |
-| High | [TASK-48213](#task-48213) | The quoted finding and the displayed source must agree. |
-| Medium | [TASK-48210](#task-48210) | A damaged upper bound can stop an entire watch. |
-| Medium | [TASK-48214](#task-48214) | Shared papers are checked again for each pair in a review. |
-| Medium | [TASK-48215](#task-48215) | Paper history evaluates the same notices twice per opening. |
+| High · fixed | [TASK-48211](#task-48211) | A new spending limit must take effect before the model request. |
+| High · fixed | [TASK-48212](#task-48212) | A request stopped before the call must preserve its budget and retry allowance. |
+| High · fixed | [TASK-48213](#task-48213) | The quoted finding and the displayed source must agree. |
+| Medium · open | [TASK-48210](#task-48210) | A damaged upper bound can stop an entire watch. |
+| Medium · open | [TASK-48214](#task-48214) | Shared papers are checked again for each pair in a review. |
+| Medium · open | [TASK-48215](#task-48215) | Paper history evaluates the same notices twice per opening. |
 
 ## Design coverage
 
@@ -21,9 +21,9 @@ Keep the change in draft. Resolve the three high-priority findings before relyin
 | --- | --- | --- |
 | Phase 1 · preview and approval | [Provider adapter](../../../tldw_chatbook/Research_Interop/radar.py) and [dialog tests](../../../Tests/Watchlists/test_radar_dialog.py) cover local routing, explicit previews, disambiguation, shared edits and keyboard navigation. | External metadata service behavior was simulated. |
 | Phase 1 · collection and delivery | [Collection](../../../tldw_chatbook/Subscriptions/radar_collection.py) uses existing source claims, overlapping windows and separate coverage. [Briefing integration](../../../tldw_chatbook/Subscriptions/briefing_service.py) validates reviewed scope before generation, groups stored evidence and rechecks at publication. | Calendar extremes remain unsafe. The application must be running to collect. |
-| Phase 2 · identity, events and analysis | [Evidence history](../../../tldw_chatbook/Subscriptions/radar_history.py), [analysis leases](../../../tldw_chatbook/Subscriptions/radar_analysis.py) and [passage validation](../../../tldw_chatbook/Subscriptions/radar_cards.py) preserve source identity, supersession and review of changed paid inputs. | The last admission step and the History view have distinct gaps below. |
+| Phase 2 · identity, events and analysis | [Evidence history](../../../tldw_chatbook/Subscriptions/radar_history.py), [analysis leases](../../../tldw_chatbook/Subscriptions/radar_analysis.py) and [passage validation](../../../tldw_chatbook/Subscriptions/radar_cards.py) preserve source identity, supersession and review of changed paid inputs. | History still evaluates the same notices twice. |
 | Phase 2 · ranking and trends | [Ranking and trend tests](../../../Tests/Subscriptions/test_radar_insights.py) cover exclusions, seeds, reversible votes, denominators, backfill and co-occurrence. | The held-out corpus is synthetic. No evidence here establishes live recall or ranking gains. |
-| Phase 3 · Library, comparisons and notes | [Review tests](../../../Tests/Subscriptions/test_radar_review.py) exercise explicit local scope, withdrawal, comparable pairs, optimistic saves, selective append and repeated acceptance. | Evidence selection can mix two commits. Resolving overlapping pairs repeats work. Wording overlap remains limited to the authorized corpus. |
+| Phase 3 · Library, comparisons and notes | [Review tests](../../../Tests/Subscriptions/test_radar_review.py) exercise explicit local scope, withdrawal, comparable pairs, optimistic saves, selective append and repeated acceptance. | Resolving overlapping pairs repeats work. Wording overlap remains limited to the authorized corpus. |
 
 ## Server comparison
 
@@ -32,7 +32,7 @@ Keep the change in draft. Resolve the three high-priority findings before relyin
 - Under the server's `tldw_Server_API/app/core`, `Watchlists/academic_monitor.py` owns remote occurrences and continuation recovery. `DB_Management/research_radar_cards.py` checks the current request and authorization in `CardStore.begin` before charging. `research_radar_briefings.py` freezes selections, ranking and trends expose their own snapshots, and `research_radar_handoff.py` checks Workspace handoff claims. Keep those server services and credentials on the server. Chatbook owns its local subscriptions, token and cost limits, private judgments and note versions under [ADR-418](../../../backlog/decisions/418-research-radar-source-ownership.md), [ADR-419](../../../backlog/decisions/419-radar-evidence-revisions.md) and [ADR-420](../../../backlog/decisions/420-radar-reviewed-evidence.md).
 - The [contract comparator](../../../scripts/compare_research_radar_contract.py) ran 24 cases against that dedicated checkout. Five DOI normalization differences and one passage difference matched the [existing fixture](../../../Tests/Subscriptions/fixtures/research_radar_contract_v1.json). Zero unexpected failures. This checks the named primitives only. Importing server Jobs, a second scheduler, a second approval ledger or a cross-owner evidence cache would duplicate existing work.
 
-## Findings and reproduction
+## Original findings and reproduction
 
 Use the real SQLite `setup` and scripted `check` in [collection tests](../../../Tests/Subscriptions/test_radar_collection.py), the recording `worker` and `usage` in [closure recovery](../../../Tests/Subscriptions/test_radar_closure_recovery.py), and the `paper` fixture helper in [review tests](../../../Tests/Subscriptions/test_radar_review.py). Each probe starts with a fresh database. No live providers or model billing were involved.
 
@@ -94,4 +94,16 @@ The integrated tree uses the existing generation review for restored subscriptio
 
 The Backlog checks accepted all task IDs, task files and ADR numbers. All 75 Radar task records have local references that resolve. All 39 added Python files passed Ruff lint and formatting. The changed existing files have the same 20 Ruff diagnostics by file, code and message as the base. The four affected database modules stayed within their mypy baselines. The existing module size ceilings were preserved. Bandit reported two B608 warnings in `RadarStore.conflict_counts` and `RadarStore.conflicts`. Both join a fixed common table expression to fixed SQL. The source, limit and offset are bound values. No warning suppression was added.
 
-Two complementary Radar runs passed 97 and 146 tests. A separate run passed 33 restore, approval, migration and briefing cases. A further 82 checks covered migrations, provider adapters, concurrent collection and Watchlists dialogs after integration. Another 16 covered scheduling, failure handling, Reports and design tokens. The five runs overlap. Collecting their combined selection with repeated files removed yielded **349 distinct tests**, all passing. Five separate diagnostic scenarios reproduced the open findings with scripted providers, a recording model and disposable SQLite databases. They are audit observations and are excluded from the regression counts.
+Two complementary Radar runs passed 97 and 146 tests. A separate run passed 33 restore, approval, migration and briefing cases. A further 82 checks covered migrations, provider adapters, concurrent collection and Watchlists dialogs after integration. Another 16 covered scheduling, failure handling, Reports and design tokens. The five runs overlap. Collecting their combined selection with repeated files removed yielded **349 distinct tests**, all passing. Five separate diagnostic scenarios reproduced the original findings with scripted providers, a recording model and disposable SQLite databases. They are audit observations and are excluded from the regression counts.
+
+## Verification for tasks 48211 through 48213
+
+The [regression tests](../../../Tests/Subscriptions/test_radar_integration.py) use disposable SQLite databases and recording models. The first run against the original code failed 11 of 15 cases. The additional cases cover cumulative spending at the exact ceiling, cancellation and retrieval.
+
+- **TASK-48211** checks today's paid usage plus one estimate against both current limits inside final admission. A reduced ceiling blocks a send on an unchanged route. Reapproval permits an affordable request. A reservation crossing midnight returns to the queue for a fresh daily check.
+- **TASK-48212** reserves the existing queue slot without spending an attempt. The recovery scope admits the call before the worker records the charge. A denied or disabled request never needs a refund. Cleanup matches the unpaid lease so a late worker cannot subtract a successor's charge. Provider exceptions and cancellation after invocation keep the original charge.
+- **TASK-48213** reads the selected cards, notices, supplier versions and paper text in one existing SQLite snapshot. A second connection commits replacement, correction or deletion during one-paper and three-paper reads. Each initial read stays coherent. The next read sees the change. A change during retrieval invalidates the comparison before display.
+
+Compared fetched [server dev at 2137ccb31ab](https://github.com/rmusser01/tldw_server/tree/2137ccb31ab20ef81b3a3b2de4e79bd8bf5f5d87) and the dedicated Radar checkout at `ccce154610a`. The server still checks authority before charging in `CardStore.begin`. Chatbook applies that ordering with its own existing leases, usage rows and restore gate. The contract comparator returned 24 cases, six expected differences and zero failures against the dedicated checkout. The ownership and evidence decisions in ADR-418 through ADR-420 still apply. No new schema, server service or remote job was added.
+
+**178 distinct targeted tests passed** across the fix runs. These include 22 new integration cases, 38 existing Phase 2, revision, review and closure recovery tests, 114 audit and recovery cases, two offline release scenarios and two restore activation cases. The last 27-case run repeated three revocation cases after moving the owner check past final route resolution. The regression for a change of owner during that lookup first reproduced one unauthorized call and now observes zero. The tests also cover in-memory accounting and UTC rollover. Ruff lint and formatting passed on all four changed Python files. Bandit found no medium or high severity issues in the three production modules. Verification used scripted providers and recording models. No live billing or full-suite run was performed.

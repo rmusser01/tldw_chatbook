@@ -61,7 +61,7 @@ def papers_for(db, source: int, items) -> tuple[Paper, ...]:
     """Resolve current works, ready excerpts and editorial state in one read."""
     if not 1 <= len(items) <= MAX_SELECTED or len(set(items)) != len(items):
         raise ValueError("Choose distinct papers")
-    with db.transaction() as conn:
+    with db.artifact_read_snapshot() as conn:
         from .radar_history import supplier
 
         cards, warnings = cards_with_notices(db, list(items))
