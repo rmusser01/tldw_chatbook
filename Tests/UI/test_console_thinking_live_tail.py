@@ -27,6 +27,12 @@ from tldw_chatbook.Widgets.Console.console_transcript import ConsoleTranscript
 LONG = "".join(f"Row {n}: ghost at ({n % 28}, {n % 31}). " for n in range(6000))
 
 
+async def _open(transcript, pilot, message) -> None:
+    transcript.toggle_tool_output(_disclosure(transcript, message).activity_message_id)
+    await pilot.pause()
+    await transcript.refresh_messages()
+
+
 def _body(transcript, message) -> str:
     disclosure = _disclosure(transcript, message)
     return str(disclosure.detail_stack.children[0].content)
@@ -39,10 +45,11 @@ async def test_a_long_live_block_paints_only_its_end_and_copies_all_of_it(reques
     app = ThinkingTranscriptHarness()
     live = _assistant(blocks=(_displayable(LONG),))
 
-    async with app.run_test(size=(235, 52)):
+    async with app.run_test(size=(235, 52)) as pilot:
         transcript = app.query_one(ConsoleTranscript)
         transcript.set_messages([live], session_id="s")
         await transcript.refresh_messages()
+        await _open(transcript, pilot, live)  # a long block starts folded
 
         painted = _body(transcript, live)
         hidden = len(LONG) - LIVE_THINKING_TAIL_CHARS
@@ -68,12 +75,11 @@ async def test_the_ended_block_paints_in_full_when_opened(request):
     app = ThinkingTranscriptHarness()
     live = _assistant(blocks=(_displayable(LONG),))
 
-    async with app.run_test(size=(235, 52)):
+    async with app.run_test(size=(235, 52)) as pilot:
         transcript = app.query_one(ConsoleTranscript)
         transcript.set_messages([live], session_id="s")
         await transcript.refresh_messages()
-        disclosure = _disclosure(transcript, live)
-        transcript._manual_thinking_disclosures.add(disclosure.activity_message_id)
+        await _open(transcript, pilot, live)
 
         ended = replace(live, content="The plan.", status="complete")
         transcript.set_messages([ended], session_id="s")

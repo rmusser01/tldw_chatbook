@@ -52,6 +52,28 @@ def live_thinking_view(text: str, status: str) -> str:
     return f"… {hidden:,} earlier characters, shown in full when thinking ends\n{tail}"
 
 
+#: TASK-47855: past this many characters a live block folds to its title,
+#: which says its size and its latest words: minutes of reasoning filled the
+#: transcript. A block the user opens or closes stays as they left it.
+LIVE_THINKING_FOLD_CHARS = 1200
+
+
+def live_thinking_label(text: str) -> str:
+    """Title a live block: its live size and a preview of its latest words."""
+    preview = " ".join(text[-160:].split())[-72:]
+    return f"Thinking · {len(text):,} chars · …{preview}"
+
+
+def thinking_is_long(assistant: ConsoleChatMessage, block_id: str) -> bool:
+    """Whether one displayable block is past ``LIVE_THINKING_FOLD_CHARS``."""
+    return any(
+        isinstance(block, DisplayableThinkingBlock)
+        and block.block_id == block_id
+        and len(block.text) > LIVE_THINKING_FOLD_CHARS
+        for block in getattr(assistant.thinking, "blocks", ())
+    )
+
+
 def project_thinking_activities(
     *,
     assistant: ConsoleChatMessage,
@@ -86,7 +108,9 @@ def project_thinking_activities(
                 ),
                 assistant_message_id=assistant.id,
                 block_id=block.block_id,
-                label="Thinking",
+                label=(
+                    live_thinking_label(block.text) if status == "live" else "Thinking"
+                ),
                 status=status,
             )
         )
