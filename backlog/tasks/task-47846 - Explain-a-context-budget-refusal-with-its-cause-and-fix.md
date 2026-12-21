@@ -54,6 +54,22 @@ Size ratchets: agent_service.py 7828/7828 (+2), console_chat_controller.py uncha
 
 Files: tldw_chatbook/Agents/{agent_models,agent_service,agent_request_execution}.py, tldw_chatbook/Chat/{console_context_budget_copy,console_agent_preparation}.py, Tests/Chat/test_console_context_budget_copy.py, Tests/Chat/test_console_agent_context_overflow_copy.py (new), Docs/User_Guide/console/chat-basics.md.
 Verified 2026-12-19 on fix/task-47846-budgetcopy (base origin/dev 64e6b4b137), scratch profile only. The 341 test files importing a changed module, plus the covering files, ran with -n 4: 395 reds. Of those, 378 are red on base too (mostly "Hooks unavailable" and Console UI tests in the scratch profile). 14 pass when re-run on the branch, and 3 fail or pass the same way on base and branch when run one at a time. The new tests and every old-sentence test are green. Architecture tests, run serially: the module size ratchet is green; the screen ratchet's only red is chat_screen.py (24,710 lines against a 24,690 budget), which is also red on base; and 10 test_persistent_diagnostic_inventory tests hit the 300 s pytest-timeout on a heavily loaded machine. preflight.sh passed in full, its diagnostic-inventory check included. ruff F found nothing, the ruff_gate ratchet passed, and check_markup_interpolation passed.
+**P0 integration review fixes (2026-12-20, `fix/console-local-reasoning-p0`):**
+
+- The budget check answered only True/False, so a request whose tokens could
+  not be counted, or a model with no usable limit, was worded "does not fit
+  the window", and the copy named the plan's window even when the model's
+  own limit was the one compared. The check moved to
+  `Agents/request_budget_fit.py` (agent_service.py was at its size budget; it
+  now delegates, 7,828 -> 7,806, pin lowered exactly) and returns a
+  `ContextBudgetExceeded` carrying `cause`, `used`, `available` and the
+  model limit when that was the smaller side. `RunOutcome.console_context_overflow`
+  carries the refusal; the Console seam names the window actually compared
+  and the numbers, and words a count failure or an unusable limit plainly.
+- Tests: each cause in `Tests/Agents/test_request_budget_fit.py`; copy per
+  cause in `test_console_context_budget_copy.py`; the seam naming the model
+  limit and not blaming the window for a count failure in
+  `test_console_agent_context_overflow_copy.py`.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

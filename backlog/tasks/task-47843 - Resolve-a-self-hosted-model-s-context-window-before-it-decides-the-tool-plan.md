@@ -46,6 +46,27 @@ Cause (base df15d46b33): `resolve_for_send` read `cache.cached(target)` and only
 - Tests: 3 in Tests/Chat/test_console_context_window.py (SWR + failed re-probe + cross-target isolation; selection/open starts the probe; pre-`_ui_ready` chat probed only after it), 1 in Tests/Agents/test_first_request_window_honest_plan.py (llama.cpp send after selection, past the TTL, carries 262,144 and plans the direct surface; 32,000 "application fallback" negative control plans compact). Negative control: with base runtime/store the 3 selection tests fail and 89 pass.
 - Verification (2026-12-20, branch fix/task-47843-ctxwin on df15d46b33): touched files 92 passed. The 227 direct importer files gave 92 failed / 7701 passed under load ~75. The 95 red ids reran to 68 red on HEAD, and all 68 are also red on base (base: 67 failed, 1 error, plus one base-only red). `test_roleplay_writer_startup_failure_releases_fork_transition[constructor]` crashes the xdist worker on base too. Architecture importers run serially: only chat_screen.py's screen budget is red (24710 > 24690, pre-existing on base), and the TASK-15103 ledger test needed a longer timeout under load. The 300 store-only importer files: 235 failed / 10026 passed under load; 222 reproduce on HEAD, and 221 of those are also red on base. The one HEAD-only red (character avatar settle budget, 55 <= 54 after two pauses) passes 6/6 alone. ruff F clean; ruff_gate RATCHET OK; markup check OK; preflight exit 0.
 - Not in scope: the Settings ▸ Providers & Models "unknown here / nothing detected" display reads only the model catalog, not this probe.
+**P0 integration review fixes (2026-12-20, `fix/console-local-reasoning-p0`):**
+
+- Major: the warm keyed on the settings' Model, so a llama.cpp chat with a
+  blank Model, or one using the configured default, warmed the `""` key and
+  its first send still planned on 4,096 tokens. The warm now builds the
+  send's own selection (`build_console_provider_selection_from_settings`)
+  and resolves it through `resolve_for_send`, which schedules the probe for
+  the send's exact target. llama.cpp/llamafile `/props` reports the server's
+  own window, so the probe no longer needs a model id (`PER_SERVER_WINDOW_FAMILIES`).
+- A kept window lasts at most `STALE_WINDOW_TTLS` (3) TTLs after the server
+  last reported it, then reads unverified (Max tokens capped). A probe that
+  answers without a window keeps the old value on its original clock rather
+  than relabelling it fresh server metadata.
+- A settings write on a worker thread's own `asyncio.run` loop warmed on that
+  loop, whose closing cancelled the probe and left a failure-TTL record. The
+  warm now goes to the app's loop with `call_soon_threadsafe`.
+- Tests: blank-model and configured-default first sends plan on the probed
+  window (`test_first_request_window_honest_plan.py`); a restart with a
+  smaller `-c`, a probe reporting no window, a model-less probe, and a
+  worker-loop write (`test_console_context_window.py`). One `logger.debug`
+  site remains, so the diagnostic inventory row is unchanged.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

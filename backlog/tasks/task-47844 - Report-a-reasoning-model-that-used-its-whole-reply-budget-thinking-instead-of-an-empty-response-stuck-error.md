@@ -81,6 +81,21 @@ A local OpenAI-compatible reply that stops on finish_reason `length` with no con
 - A model that writes its thinking as `<think>` tags inside `content` still gets the empty-turn handling on the generic route: its content is not empty on the wire.
 - On the generic non-streaming route under the sensitive provider-error policy, `chat_api_call`'s rewrite drops the class. The reply is still a non-retried 400, but the copy is the generic one.
 - Auxiliary local calls (titles, summaries) now raise this error too. Its "raise Max tokens" advice does not fit their capped budgets.
+**P0 integration review fixes (2026-12-20, `fix/console-local-reasoning-p0`):**
+
+- `length_stop_facts` counted only `content` and `tool_calls`, so a cut-off
+  reply in the legacy completions shape (`choices[0].text`) or a legacy
+  `function_call` read as a budget spent thinking and lost its partial
+  answer. Both now count as a reply (tested through the generic local route,
+  streamed and whole, in `test_local_chat_streaming.py`).
+- Copy: every hosted preset's empty length stop said the model "used its
+  whole Max tokens budget thinking" and pointed at Reasoning effort.
+  `ChatReplyBudgetExhaustedError` takes `reasoning=`; the hosted finish
+  policy passes whether the preset reasons (reasoning effort, a thinking
+  toggle, or reasoning content it keeps). Without reasoning the copy says the
+  reply hit Max tokens and to raise it (`test_hosted_provider_engine_policy.py`).
+  The local paths keep the reasoning copy: that is this task's case, and a
+  local server's model capability is unknown.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

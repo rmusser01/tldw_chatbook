@@ -60,6 +60,18 @@ The stream-level tests allow 0.3 s gaps with ~1–2 s of arguments. The generic-
 - `ruff check tldw_chatbook --select F`: clean. `Tests/lint/ruff_gate.py`: RATCHET OK (1013 ≤ 1099). `check_markup_interpolation.py`: OK (the tool name renders through `Content.assemble` and the escaped status segment). `./scripts/preflight.sh`: all derived-artifact checks passed.
 
 **Note for parallel gateway work (TASK-47843/47844):** the `console_provider_gateway.py` size row is now 8,339 (exact). Anything they add counts against that row.
+**P0 integration review fixes (2026-12-20, `fix/console-local-reasoning-p0`):**
+
+- `arguments += fragment` re-copied the whole string on every delta: 17.4 s
+  of CPU for a 4 MB call in 10-byte deltas, measured by the new test before
+  the fix. Fragments now collect in a list per call and are joined in
+  `calls()`; the progress poll keeps a running byte count.
+- A server ignoring Max tokens could stream one tool call forever, since its
+  growth feeds the stall watchdog. One call's arguments are capped at
+  `MAX_TOOL_CALL_ARGUMENT_BYTES` (8 MB); past it the stream ends with
+  "Tool call stopped: it was too large. ..." naming the cap and the likely
+  cause. Tests: linear time at 4 MB and the cap with its copy
+  (`test_console_provider_gateway.py`).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
