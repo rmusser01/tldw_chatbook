@@ -730,7 +730,11 @@ def project_console_run_feedback(screen: Any, copy: str) -> None:
 
 
 def console_send_activity_copy(
-    run_state: Any, *, snapshot: Any = None, reply_started: bool = False
+    run_state: Any,
+    *,
+    snapshot: Any = None,
+    reply_started: bool = False,
+    reply_phase: str = "",
 ) -> str:
     """Project current send feedback without implying remote receipt."""
     status = getattr(run_state.status, "value", run_state.status)
@@ -765,6 +769,8 @@ def console_send_activity_copy(
     writing = _tool_call_writing_segments(getattr(snapshot, "turn_usage", None))
     if writing:
         return CONSOLE_TURN_ACTIVITY_SEPARATOR.join(writing)
+    if reply_phase == "thinking":
+        return "Thinking…"  # TASK-47855: not "Streaming reply…" yet
     return "Streaming reply…" if reply_started else "Waiting for reply…"
 
 
@@ -1380,12 +1386,10 @@ class ConsoleAgentController:
             if callable(read)
             else None
         )
-        has_output = getattr(store, "has_live_reply_output", None)
-        reply_started = bool(
-            callable(has_output) and session_id and has_output(session_id)
-        )
+        read_phase = getattr(store, "live_reply_phase", None)
+        phase = read_phase(session_id) if callable(read_phase) and session_id else ""
         return console_send_activity_copy(
-            run_state, snapshot=snapshot, reply_started=reply_started
+            run_state, snapshot=snapshot, reply_started=bool(phase), reply_phase=phase
         )
 
     def console_turn_activity(self) -> str:

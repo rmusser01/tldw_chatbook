@@ -774,9 +774,17 @@ to hidden chain-of-thought.
   occurs, the terminal state is the fallback boundary. Expanding or collapsing
   it manually cancels that pending automatic transition. Reopened conversation
   history starts collapsed.
+- Long live thinking folds: once a live block passes 1,200 characters it
+  collapses to its title, which shows its size and its latest words, for
+  example **▸ Thinking · 48,210 chars · …so the ghost at (3, 4) moves left
+  · live**. Click it to open it, as with any Thinking row; a block you
+  open or close stays that way. When the block ends the title is
+  **Thinking** again.
+- While the model thinks, the status row reads **Run: Thinking…**; it reads
+  **Run: Streaming reply…** once the answer itself starts.
 - While thinking streams, an open disclosure shows only its last 6,000
   characters, under "… 182,320 earlier characters, shown in full when
-  thinking ends", so a long block never slows the Console down. Once the
+  thinking ends", so a long block does not slow the transcript. Once the
   block ends it shows in full, and copying it always takes the whole text.
 - Stopped and failed replies retain only evidence that actually arrived. They
   do not synthesize a completed thought. A no-event turn remains without a

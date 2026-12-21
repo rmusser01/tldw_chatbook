@@ -12185,6 +12185,10 @@ class ConsoleChatStore(
 
     def has_live_reply_output(self, session_id: str) -> bool:
         """Read current reply output without copying history or persisting chunks."""
+        return bool(self.live_reply_phase(session_id))
+
+    def live_reply_phase(self, session_id: str) -> str:
+        """``"writing"`` once answer text streams, ``"thinking"`` before, else ``""``."""
         self._session_or_raise(session_id)
         for message in reversed(self._messages_by_session[session_id]):
             if message.role is ConsoleMessageRole.ASSISTANT:
@@ -12192,23 +12196,22 @@ class ConsoleChatStore(
                     message.status not in {"pending", "streaming"}
                     or message.generation_projection_quarantined
                 ):
-                    return False
-                return bool(
-                    message.content.strip()
-                    or any(
-                        chunk.strip()
-                        for chunk in self._stream_chunks_by_message.get(message.id, ())
-                    )
-                    # TASK-34100.5.2.1: only displayable reasoning is output.
-                    # A proprietary block is content-free (no ``text``), so
-                    # reading it here crashed the status sync mid-stream.
-                    or any(
-                        isinstance(block, DisplayableThinkingBlock)
-                        and block.text.strip()
-                        for block in getattr(message.thinking, "blocks", ())
-                    )
+                    return ""
+                if message.content.strip() or any(
+                    chunk.strip()
+                    for chunk in self._stream_chunks_by_message.get(message.id, ())
+                ):
+                    return "writing"
+                # TASK-34100.5.2.1: only displayable reasoning is output.
+                # A proprietary block is content-free (no ``text``), so
+                # reading it here crashed the status sync mid-stream.
+                thought = any(
+                    isinstance(block, DisplayableThinkingBlock)
+                    and block.text.strip()
+                    for block in getattr(message.thinking, "blocks", ())
                 )
-        return False
+                return "thinking" if thought else ""
+        return ""
 
     def read_only_messages_for_session(
         self, session_id: str
