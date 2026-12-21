@@ -184,6 +184,9 @@ CODE_REVIEW_GUIDE_RESOURCE_PATHS = {
 # Built-in skills read at runtime by Skills_Interop.builtin_skills (TASK-32954).
 BUILTIN_SKILL_RESOURCE_PATHS = {
     "tldw_chatbook/assets/skills/character-creator/SKILL.md",
+    "tldw_chatbook/assets/skills/reproduce-first-bugfix/SKILL.md",
+    "tldw_chatbook/assets/skills/verify-before-done/SKILL.md",
+    "tldw_chatbook/assets/skills/independent-diff-audit/SKILL.md",
 }
 
 # Immutable templates and assets served by Web_Server.serve.

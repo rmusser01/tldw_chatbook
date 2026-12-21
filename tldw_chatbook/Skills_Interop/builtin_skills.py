@@ -19,6 +19,15 @@ BUILTIN_SKILL_DIGESTS: dict[str, dict[str, str]] = {
     "character-creator": {
         "SKILL.md": "eba841ad8d551159a069d51eceaa7d0c48d0f694cdcac05e564a823b807deb76"
     },
+    "reproduce-first-bugfix": {
+        "SKILL.md": "52449003761fd7cad1aebee9726a44af8f1b18fe5b8e9cd3634210031a19d1f2"
+    },
+    "verify-before-done": {
+        "SKILL.md": "5d164ac05b752d7fedad2f58e606d5992abe8899b3a818aee7f4f9e88e97d6a5"
+    },
+    "independent-diff-audit": {
+        "SKILL.md": "b0756fe143abcbd92d8d0ce259a4fc497995ad12ad0d10453e1bf3722cb46a74"
+    },
 }
 _SCRIPT_SUFFIXES = frozenset(
     {".py", ".sh", ".bash", ".js", ".ts", ".bat", ".ps1", ".rb", ".pl"}
