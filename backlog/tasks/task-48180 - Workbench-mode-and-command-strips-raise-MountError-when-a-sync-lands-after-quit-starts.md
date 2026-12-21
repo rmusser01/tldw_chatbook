@@ -5,6 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-21 18:20'
+updated_date: '2026-12-21 19:10'
 labels:
   - workbench
   - console
@@ -19,14 +20,15 @@ dependencies: []
 <!-- SECTION:DESCRIPTION:BEGIN -->
 `Tests/UI/test_first_run_wizard_stray_navigation.py::test_navigation_resumes_once_the_wizard_leaves_the_stack` failed once under load (`-n 4`, load average about 60) on PR 4257's rebased head. The test body passed. At `run_test` teardown a Console sync worker (`_sync_native_console_chat_ui` -> `_sync_console_workbench_state`) was still running, and `ModeStrip.sync_modes` raised `MountError: Can't mount widget(s) before ModeStrip(id='console-workbench-mode-strip') is mounted`. The error came back as a `WorkerFailed`. Run serially, the test passed.
 
-This is the shutdown window that TASK-41500 recorded in `backlog/docs/lessons-textual.md`. Once `App._exit` is set, Textual's `is_attached` is False for every node, and `Widget.mount` raises for a node that is not attached. The shared Workbench strips mount new chips and buttons without checking for that. Every destination that syncs them from a worker (Console, Lab, Research, Evals) can end on this error when quit starts during a sync.
+This is the shutdown window that TASK-41500 recorded in `backlog/docs/lessons-textual.md`. Once `App._exit` is set, Textual's `is_attached` is False for every node, and `Widget.mount` raises for a node that is not attached. Console's sync mounts new children in three widgets without checking for that: the shared Workbench `ModeStrip` and `CommandStrip`, and the top action row of `ConsoleControlBar`, which the same sync updates first. When quit starts during a sync, any of them can end the worker on this error.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 A mode strip or command strip given a new chip or button while the app is exiting mounts nothing and raises nothing.
-- [x] #2 A strip that skipped a sync that way still mounts the new chips or buttons on its next sync once the app is live.
-- [x] #3 A regression test fails on the unguarded strips with the same MountError and passes with the guard.
+- [x] #2 A strip or bar that skipped a sync this way records nothing as pushed, so a later sync of the same snapshot still applies it.
+- [x] #3 The Console control bar's top action row given a changed set of actions while the app is exiting mounts nothing, raises nothing and keeps its previous actions.
+- [x] #4 A regression test fails with the same MountError when any one of the guards is removed, and passes with all of them.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -34,16 +36,39 @@ This is the shutdown window that TASK-41500 recorded in `backlog/docs/lessons-te
 <!-- SECTION:PLAN:BEGIN -->
 1. Write a test that mounts both strips in a small app, sets `app._exit`, syncs one new chip and one new button, and asserts nothing mounted or raised. Then clear `_exit` and check that the next sync mounts them.
 2. In `ModeStrip.sync_modes` and `CommandStrip.sync_actions`, return before `mount` when the strip is not attached. The synced-state marker stays unset, so the next sync redoes the work.
+3. Review round 1: give `ConsoleControlBar.sync_actions` the same guard, move the strips' guard ahead of every child change, and lane the test file.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Both strips now return before `mount` when the strip is not attached (`tldw_chatbook/UI/Workbench/workbench_widgets.py`). The fix sits in the shared widget, not in the Console caller, so every destination that syncs these strips is covered. Returning early leaves `_synced_modes` and `_synced_actions` unset, so a later sync on a live app is not skipped by the task-15452 equality check.
+`_cannot_mount_new_children` (in `tldw_chatbook/UI/Workbench/workbench_widgets.py`) reports whether a sync would have to mount into a detached container. `ModeStrip.sync_modes`, `CommandStrip.sync_actions` and `WorkbenchFrame._sync_panes` call it before they change any child, and return when it is true.
+- A skipped sync removes nothing, writes nothing to the button-id map and records no churn.
+- `_synced_modes` and `_synced_actions` stay unset, so the task-15452 equality check does not skip a later sync of the same snapshot.
+- Nothing in production builds a `WorkbenchFrame` (only Console builds the two strips). The frame's pane region gets the guard too, for consistency.
 
-`test_strips_mount_nothing_once_the_app_is_exiting` (in `Tests/UI/test_workbench_widgets.py`) sets `app._exit` around one sync of each strip, then clears it and syncs again. Without the guard it fails with `MountError: Can't mount widget(s) before ModeStrip(id='modes', ...) is mounted`, the same error as the flake. With the guard it passes.
+`ConsoleControlBar.sync_actions` (`tldw_chatbook/Widgets/Console/console_control_bar.py`) runs earlier in the same Console sync. When the visible top actions change on a detached row, it now returns before removing anything and puts its previous actions back.
 
-Verified on dev 0c3af114d5:
-- `Tests/UI/test_workbench_widgets.py`, `test_research_mode_strip.py`, `test_console_projection_restyles.py` and the two size-ratchet files pass.
-- `Tests/UI/test_lab_mode_strip.py` has three failures (`RecoveryRequired: raw_source_selection_changed`). They fail the same way on a clean dev checkout and are not in the UI PR gate.
+`Tests/UI/test_workbench_widgets.py` is now laned whole in the UI PR gate, so the strips' test runs on PRs. The census floor goes from 3,338 to 3,339.
+
+**Tests.**
+- `test_strips_mount_nothing_once_the_app_is_exiting` (in `Tests/UI/test_workbench_widgets.py`) covers the two strips and the frame's pane region.
+- `test_top_actions_mount_nothing_once_the_app_is_exiting` (in `Tests/UI/test_console_control_bar_recovery_height.py`) covers the control bar.
+- Each test sets `app._exit` around one sync, checks that nothing changed and nothing was recorded, then clears `_exit` and checks that the same sync now applies.
+
+**Negative controls (2026-12-21, on this branch based on dev 0c3af114d5).** Removing one guard at a time fails its test with that widget's own `MountError`:
+- `ModeStrip(id='modes')`
+- `CommandStrip(id='actions')`
+- `Vertical(id='workbench-pane-region')`
+- `Horizontal(id='console-control-action-row')`
+
+**Verified (2026-12-21, dev 0c3af114d5).**
+- Both test files pass (28 passed).
+- `Tests/UI/test_console_projection_restyles.py`, `test_console_run_tick_layout_requests.py` and `test_provider_context_display_controls.py` pass, and so do the two size-ratchet files (324 passed in all with the two test files above).
+- Preflight and `ruff --select F` pass.
+- Two files fail at app bootstrap with `RecoveryRequired: raw_source_selection_changed`, the same way on a clean dev checkout, and neither is in the UI PR gate:
+  - `Tests/UI/test_lab_mode_strip.py` (three tests). Lab and Research use `DestinationModeStrip`, not these strips.
+  - `Tests/UI/test_console_draft_sync_equality_gate.py` (nine tests).
+
+**Observation, not changed here.** When the visible top actions change, `ConsoleControlBar.sync_actions` removes every action button and mounts a fresh set in the same tick. A new set that shares an id with the old one would raise `DuplicateIds`, because Textual still holds the removed button. Console always passes the same six top-action ids, so that path does not run with overlapping ids today. The new test uses an id that does not overlap.
 <!-- SECTION:NOTES:END -->
