@@ -199,10 +199,13 @@ class ContextWindowCache:
         Returns:
             True when no unexpired record exists for ``target`` and a
             background refresh would perform real work; False when the
-            cached record is still fresh.
+            cached record is still fresh, or a probe for it is in flight
+            (another refresh would only join it).
         """
         with self._lock:
             record = self._cache.get(target.key)
+            if target.key in self._pending:
+                return False
             return not (record and record[0] > monotonic())
 
     def cached(self, target: ContextWindowTarget) -> ContextWindowResolution:
