@@ -502,6 +502,9 @@ class ConsoleDispatchRecoveryActionId(str, Enum):
     RETRY_RESPONSE = "retry_response"
     RETRY_ANYWAY = "retry_anyway"
     DISCARD = "discard"
+    #: The card's Retry with the Ask hold's answer, offered once a Retry has
+    #: stopped at the compaction threshold (TASK-46522; presented only).
+    SEND_UNCOMPACTED = "send_uncompacted"
 
 
 class ConsoleDispatchRecoveryKind(str, Enum):

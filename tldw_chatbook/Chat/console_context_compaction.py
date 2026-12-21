@@ -3687,13 +3687,12 @@ class ConsoleCompactionPreflight:
         if decision is self.read_global_CompactionDecision().ASK:
             # A composer send is held before commit (TASK-34350); Continue,
             # Regenerate, Retry, Edit & resend, queued and Buddy sends stop
-            # before commit (TASK-33621.4). Left: machine turns, a failed probe.
-            result = blocked(
-                "Conversation context reached its compaction threshold. Run "
-                "/compact or Compact now in Chat settings ▸ Context and memory "
-                "(Ctrl+O), then send again."
-            )
-            return provider_messages, result
+            # before commit (TASK-33621.4). Left: machine turns, a failed probe
+            # and a recovery card's Retry; a turn that keeps its card is told
+            # so by _block_context_preflight (TASK-46522).
+            from tldw_chatbook.Chat.console_context_budget_copy import THRESHOLD_STOP_COPY
+
+            return provider_messages, blocked(THRESHOLD_STOP_COPY)
         if decision in {
             self.read_global_CompactionDecision().UNKNOWN_WINDOW,
             self.read_global_CompactionDecision().NON_COMPACTABLE,

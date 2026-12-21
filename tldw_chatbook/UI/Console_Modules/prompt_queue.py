@@ -689,18 +689,19 @@ class ConsolePromptQueueUIController:
     ) -> None:
         """Apply the shelf's state-specific primary action and repaint.
 
-        Response recovery actions (retry_response, retry_anyway, discard) come
-        only from the #console-dispatch-recovery card; the shelf never offers
-        them (TASK-33625.5).
+        Response recovery actions (retry_response, retry_anyway, discard,
+        send_uncompacted) come only from the #console-dispatch-recovery card;
+        the shelf never offers them (TASK-33625.5).
 
         Args:
             session_id: Session whose recovery or queue action is requested.
             action: Recovery action or prompt-queue mutation to apply.
             expected_revision: Queue revision used to reject stale mutations.
             on_recovery_complete: Optional synchronous callback for response
-                recovery actions (retry_response, retry_anyway, discard). Runs
-                after the action exits, including refusal, error or cancellation,
-                and before repainting. Other actions do not invoke it.
+                recovery actions (retry_response, retry_anyway, discard,
+                send_uncompacted). Runs after the action exits, including
+                refusal, error or cancellation, and before repainting. Other
+                actions do not invoke it.
 
         Raises:
             Exception: Propagates action failures. Completion or repaint failures
@@ -713,13 +714,18 @@ class ConsolePromptQueueUIController:
         if action.startswith("turn-recovery:"):
             await self._handle_turn_recovery_intent(session_id, action)
             return
-        if action in {"retry_response", "retry_anyway", "discard"}:
+        if action in {"retry_response", "retry_anyway", "discard", "send_uncompacted"}:
             action_error: BaseException | None = None
             try:
                 controller = self._chat_controller_accessor()
                 result = (
                     await controller.discard_dispatch_recovery(session_id)
                     if action == "discard"
+                    # TASK-46522: the card's Retry with the Ask hold's answer.
+                    else await controller.retry_dispatch_recovery(
+                        session_id, without_compacting=True
+                    )
+                    if action == "send_uncompacted"
                     else await controller.retry_dispatch_recovery(session_id)
                 )
                 if not result.accepted:

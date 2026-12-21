@@ -63,7 +63,10 @@ class ProviderEntryGate:
     (review round 3). ``then`` runs once it has started: a Retry's Library
     record (TASK-33621.83), armed only once the request may have gone out. A
     held Retry response's ``start`` is its move to dispatch_started, which
-    refuses itself when its own write fails.
+    refuses itself when its own write fails. ``reply``: the pressed card's
+    reply, whose Send without compacting offer ends as ``start`` begins and
+    comes back if ``start`` fails (TASK-46522); every recovery press reaches
+    the provider through a gate.
     """
 
     at_provider_entry = True
@@ -73,8 +76,9 @@ class ProviderEntryGate:
         start: Callable[[], Awaitable[None]] | None = None,
         *,
         then: Callable[[], Awaitable[None]] | None = None,
+        reply: str | None = None,
     ):
-        self._start, self._then = start, then
+        self._start, self._then, self._reply = start, then, reply
         self._loop = asyncio.get_running_loop()
         self._written = self.refused = False
 
@@ -90,8 +94,22 @@ class ProviderEntryGate:
         # refused. The press marks it on this loop, so the two never interleave.
         if self.refused:
             raise TraceCallPersistenceError(reservation_status="not_established")
-        if self._start is not None:
-            await self._start()
+        offered = False
+        if self._reply is not None:  # its request may go out from here on
+            from tldw_chatbook.Chat import console_predispatch_block as offer
+
+            offered = offer.forget_threshold_stop(self._reply)
+        try:
+            if self._start is not None:
+                await self._start()
+        except Exception:
+            # Its start failed: nothing went out, so the card keeps the offer,
+            # even when the write committed before the failure and the card
+            # now reads delivery unknown. A ``then`` that raises below (the
+            # Library record's arm) leaves it ended: conservative.
+            if offered:
+                offer.restore_threshold_stop(self._reply)
+            raise
         if self.refused:  # its press ended while it started (review round 3)
             raise TraceCallPersistenceError(reservation_status="not_established")
         self._written = True
@@ -139,7 +157,37 @@ class RetryDispatchCheckpoint(ProviderEntryGate):
                 self.refused = True
                 raise TraceCallPersistenceError(reservation_status="not_established")
 
-        super().__init__(start, then=then)
+        super().__init__(start, then=then, reply=reply_id)
+
+
+def held_entry_gate(
+    enter: Callable[[], Awaitable[None]], reply: str
+) -> ProviderEntryGate:
+    """A held Retry response's gate: its start is ``enter``, the move to
+    ``dispatch_started``, which refuses itself when its own write fails.
+
+    Moved from ``resume_durable_postcommit`` (TASK-46522); behaviour unchanged.
+
+    Args:
+        enter: The accepted turn's provider-entry checkpoint write.
+        reply: The pressed card's reply.
+
+    Returns:
+        The gate the press's request goes out through.
+    """
+
+    async def start() -> None:
+        try:
+            await enter()
+        except Exception:
+            # Its own write failed: nothing went out (review round 1).
+            gate.refused = True
+            raise TraceCallPersistenceError(
+                reservation_status="not_established"
+            ) from None
+
+    gate = ProviderEntryGate(start, reply=reply)
+    return gate
 
 
 def freeze_retry_capture(
@@ -454,6 +502,7 @@ __all__ = [
     "ProviderEntryGate",
     "RetryDispatchCheckpoint",
     "freeze_retry_capture",
+    "held_entry_gate",
     "keep_unsent_recovery_card",
     "stream_retry",
 ]

@@ -584,7 +584,10 @@ _BUDGETS: dict[str, int] = {
     "tldw_chatbook/Chat/console_interrupt_rounds.py": 6623,
     # PR3295, 2026-10-31: explicit user size waiver; measured integrated owner.
     # 2026-10-31 PR3295 R1: user-waived cap; exact remembered-prompt-delta measurement.
-    "tldw_chatbook/Chat/console_context_compaction.py": 4217,
+    # TASK-46522 (dev 4b2bd65944 to 55bb23c284 measures 4,215): the Ask stop's
+    # copy moved to console_context_budget_copy, 4,215 -> 4,214 lines; the row
+    # is set to that measurement.
+    "tldw_chatbook/Chat/console_context_compaction.py": 4214,
     # 2026-10-29 (TASK-33621.53 review follow-up, owner decision: a fix over
     # a size ratchet raises the row): 22338 -> 22346 (+8) -- the store owns
     # pause_unreserved_failed_commit, a thin method over its body in

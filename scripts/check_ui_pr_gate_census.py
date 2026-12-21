@@ -1687,6 +1687,11 @@ MINIMUM_FILES = 3332
 MINIMUM_FILES = 3334
 # TASK-45782 registers the Notes cross-device deletion control.
 MINIMUM_FILES = 3335
+# TASK-46522 (rebased onto dev d926f130a7, 2026-12-20): lane the Send without
+# compacting pins (disabled with the Retry's reason, a Discard press, three
+# buttons painted whole at 80x24) as three node ids of the node-split
+# recovery-reason file; 3335 + 3.
+MINIMUM_FILES = 3338
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
