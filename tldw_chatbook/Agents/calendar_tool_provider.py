@@ -325,26 +325,28 @@ class CalendarToolProvider:
         if (
             self._persist_approval is None
             or (hub.server_key, hub.name) in ALWAYS_ASK_TOOLS
+            or self._kill_switch_engaged()
         ):
             return
         if decision == "approve_session":
             if self._is_session_approved is None:
                 return
-        elif decision == "always_allow":
-            resolved = state
-            if resolved is None:
-                try:
-                    resolved = self._effective_state(hub)
-                except Exception as exc:  # noqa: BLE001 — fail closed on unresolved policy
-                    logger.warning(
-                        "CalendarToolProvider: resolve_state failed before persist for {} ({})",
-                        hub.name,
-                        type(exc).__name__,
-                    )
-                    return
-            if resolved.origin == "persona_policy":
+        elif decision != "always_allow":
+            return
+        resolved = state
+        if resolved is None:
+            try:
+                resolved = self._effective_state(hub)
+            except Exception as exc:  # noqa: BLE001 — fail closed on unresolved policy
+                logger.warning(
+                    "CalendarToolProvider: resolve_state failed before persist for {} ({})",
+                    hub.name,
+                    type(exc).__name__,
+                )
                 return
-        else:
+        if resolved.state != "ask":
+            return
+        if decision == "always_allow" and resolved.origin == "persona_policy":
             return
         try:
             self._persist_approval(hub, decision)
@@ -373,28 +375,25 @@ class CalendarToolProvider:
     # -- build_local_review_hook protocol -----------------------------------
 
     def apply_batch_decisions(self, run_id: str, stamps: Mapping[str, str]) -> None:
-        """Replace ``run_id``'s stamps atomically (clear-first per-turn discipline)."""
+        """Replace ``run_id``'s stamps atomically (clear-first per-turn discipline).
+
+        Standing grants (``approve_session`` / ``always_allow``) are deferred
+        to ``invoke()`` -> ``_check_ask_gate()`` so a stale approval card can
+        never overwrite a freshly toggled ``deny`` or kill-switch state.
+        """
         key_run = str(run_id or "")
-        to_persist: list[tuple[HubTool, str]] = []
         with self._stamps_lock:
             self._stamps = {
                 key: value for key, value in self._stamps.items() if key[0] != key_run
             }
             for name, verdict in (stamps or {}).items():
-                hub = self._hub_tools.get(self._bare_name(name))
+                bare_name = self._bare_name(name)
+                hub = self._hub_tools.get(bare_name)
                 effective = _every_call_decision(hub, verdict) if hub is not None else verdict
-                self._stamps[(key_run, name)] = approval_stamp(
+                self._stamps[(key_run, bare_name)] = approval_stamp(
                     effective,
                     unanswered=approval_key_unanswered(stamps, name),
                 )
-                if (
-                    hub is not None
-                    and isinstance(effective, str)
-                    and effective in ("approve_session", "always_allow")
-                ):
-                    to_persist.append((hub, effective))
-        for hub, effective in to_persist:
-            self._persist_approval_safe(hub, effective)
 
     def apply_index_read_decisions(
         self, run_id: str, pending: Any, decisions: Any
@@ -535,9 +534,16 @@ class CalendarToolProvider:
                 isinstance(detail.decision, str)
                 and detail.decision in _APPROVING_DECISIONS
             ):
+                if detail.decision in ("approve_session", "always_allow"):
+                    self._persist_approval_safe(hub, detail.decision, state=state)
                 return None
             if detail.decision == "deny":
-                self._record_decision_safe(hub, "denied")
+                audit_decision = (
+                    "denied"
+                    if detail.approval_decision == "denied"
+                    else UNRESOLVED_DENIED_DECISION
+                )
+                self._record_decision_safe(hub, audit_decision)
                 return ToolResult.blocked(
                     CALENDAR_USER_DENY_REFUSAL,
                     approval_decision=detail.approval_decision,
@@ -579,7 +585,12 @@ class CalendarToolProvider:
                 decision,
                 unanswered=approval_key_unanswered(decisions, key),
             )
-            self._record_decision_safe(hub, "denied")
+            audit_decision = (
+                "denied"
+                if stamp.approval_decision == "denied"
+                else UNRESOLVED_DENIED_DECISION
+            )
+            self._record_decision_safe(hub, audit_decision)
             return ToolResult.blocked(
                 CALENDAR_USER_DENY_REFUSAL,
                 approval_decision=stamp.approval_decision,

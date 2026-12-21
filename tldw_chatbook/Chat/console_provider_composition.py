@@ -1028,12 +1028,7 @@ def _compose_calendar_provider(
         ordinary.check_local_sources()
     if ephemeral:
         return None, None
-
-    from tldw_chatbook.Calendar_Interop.calendar_tool_service import (
-        get_calendar_tools_enabled,
-    )
-
-    if not get_calendar_tools_enabled():
+    if ordinary is not None and ordinary.light_surface:
         return None, None
     service = getattr(self.app, "unified_mcp_service", None)
     if service is None:
@@ -1042,6 +1037,19 @@ def _compose_calendar_provider(
     from .console_run_start_tools import local_tools_kill_switch
 
     if local_tools_kill_switch(service, local_kill_switch):
+        return None, None
+
+    from tldw_chatbook.config import coerce_bool_setting, get_cli_setting
+
+    raw_cfg = get_cli_setting("tools", "calendar_tools_enabled", True)
+    cfg_enabled = coerce_bool_setting(raw_cfg, True)
+    raw_env = native_host.os.getenv("TLDW_TOOLS_CALENDAR_TOOLS_ENABLED")
+    enabled = (
+        coerce_bool_setting(raw_env, cfg_enabled)
+        if raw_env is not None and raw_env.strip() != ""
+        else cfg_enabled
+    )
+    if not enabled:
         return None, None
 
     profile_id = (

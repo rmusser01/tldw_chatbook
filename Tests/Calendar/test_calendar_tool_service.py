@@ -838,3 +838,47 @@ def test_encode_bounded_json_fallback_preserves_entity_ids() -> None:
     )
     assert rem_out["truncated"] is True
     assert rem_out["calendar_item_id"] == 77
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"item_id": 1, "title": "Missing run_at", "schedule_kind": "one_time"},
+        {
+            "item_id": 1,
+            "title": "Date-only run_at",
+            "schedule_kind": "one_time",
+            "run_at": "2026-12-21",
+        },
+        {
+            "item_id": 1,
+            "title": "Cron on one_time",
+            "schedule_kind": "one_time",
+            "run_at": "2026-12-21T09:00:00Z",
+            "cron": "0 9 * * *",
+        },
+        {"item_id": 1, "title": "Missing cron", "schedule_kind": "recurring", "timezone": "UTC"},
+        {
+            "item_id": 1,
+            "title": "Missing tz",
+            "schedule_kind": "recurring",
+            "cron": "0 9 * * *",
+        },
+        {
+            "item_id": 1,
+            "title": "run_at on recurring",
+            "schedule_kind": "recurring",
+            "cron": "0 9 * * *",
+            "timezone": "UTC",
+            "run_at": "2026-12-21T09:00:00Z",
+        },
+    ],
+)
+async def test_create_reminder_prevalidates_schedule_fields_before_backend(
+    args: dict[str, Any],
+) -> None:
+    svc = CalendarToolService()
+    res = await svc.execute("calendar_create_reminder", args, scope_service=None)
+    assert res.ok is False and res.error_json is not None
+    assert json.loads(res.error_json)["code"] == "validation_error"

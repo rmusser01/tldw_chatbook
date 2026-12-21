@@ -356,6 +356,25 @@ class CalendarCreateReminderArgs(_CalendarToolArgs):
     def _check_cron(cls, value: str | None) -> str | None:
         return _validate_optional_cron(value)
 
+    @model_validator(mode="after")
+    def _validate_schedule_fields(self) -> CalendarCreateReminderArgs:
+        if self.schedule_kind == "one_time":
+            if not self.run_at:
+                raise ValueError("run_at is required for one_time schedules")
+            if self.cron is not None:
+                raise ValueError("cron is not allowed for one_time schedules")
+            _, is_date_only = parse_temporal_value(self.run_at)
+            if is_date_only:
+                raise ValueError("run_at must include a time component for one_time schedules")
+            return self
+        if self.run_at is not None:
+            raise ValueError("run_at is not allowed for recurring schedules")
+        if not self.cron:
+            raise ValueError("cron is required for recurring schedules")
+        if not self.timezone:
+            raise ValueError("timezone is required for recurring schedules")
+        return self
+
 
 _TOOL_MODELS: dict[str, type[_CalendarToolArgs]] = {
     "calendar_list_calendars": CalendarListCalendarsArgs,

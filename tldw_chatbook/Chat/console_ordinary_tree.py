@@ -948,11 +948,21 @@ def _capture_other_providers(tree):
         if calendar_source is None:
             calendar_native = True
         else:
-            from tldw_chatbook import app_service_wiring as _app_wiring
+            import sys as _sys
 
+            cal_mod = _sys.modules.get("tldw_chatbook.app_calendar_wiring")
+            mixin_cls = (
+                getattr(cal_mod, "CalendarServiceWiringMixin", None)
+                if cal_mod is not None
+                else None
+            )
+            native_prop = (
+                getattr(mixin_cls, "calendar_scope_service", None)
+                if mixin_cls is not None
+                else None
+            )
             calendar_native = (
-                calendar_source
-                is _app_wiring._calendar_wiring.CalendarServiceWiringMixin.calendar_scope_service
+                native_prop is not None and calendar_source is native_prop
             )
         tree.calendar_source = calendar_source
         tree.calendar_native = calendar_native

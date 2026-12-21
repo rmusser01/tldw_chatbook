@@ -1791,6 +1791,7 @@ _ALLOWED_NON_MCP_SOURCES: frozenset[str] = frozenset(
         "local",
         "raw_shell",
         "virtual_cli",
+        "calendar",
         "canvas",
         "library",
         "library_rag",

@@ -552,10 +552,15 @@ def test_compose_calendar_provider_applies_profile_persona_and_review_hook(
         "always_allow",
         "deny",
     )
+    from tldw_chatbook.Agents.run_context import use_run_id
+
     g_hook(
         [ToolCall(name="calendar_list_calendars", args={}, call_id="call-s")],
         "run-g",
     )
+    assert ("local:__local__", "calendar_list_calendars", "work") not in grant_service.session_grants
+    with use_run_id("run-g"):
+        g_provider.invoke("calendar_list_calendars", {}, "call-s")
     assert ("local:__local__", "calendar_list_calendars", "work") in grant_service.session_grants
     assert g_provider.pending_gate_for("calendar_list_calendars", {}, "call-s2") is None
 
@@ -573,6 +578,8 @@ def test_compose_calendar_provider_applies_profile_persona_and_review_hook(
         [ToolCall(name="calendar_list_calendars", args={}, call_id="call-a")],
         "run-a",
     )
+    with use_run_id("run-a"):
+        a_provider.invoke("calendar_list_calendars", {}, "call-a")
     assert (
         "local:__local__",
         "calendar_list_calendars",
@@ -692,6 +699,69 @@ def test_calendar_provider_import_hygiene_subprocess() -> None:
         capture_output=True,
         text=True,
         env={**os.environ},
+        check=False,
+    )
+    assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+
+
+def test_session_disabled_tools_narrow_calendar_tools() -> None:
+    """Canonical calendar:<name> IDs are valid session tool overrides and narrow allowed_tools."""
+    from tldw_chatbook.Agents.plain_chat_tool_surface import _normalize_disabled_tools
+    from tldw_chatbook.Agents.tool_catalog import ToolCatalogRegistry
+    from tldw_chatbook.Chat.console_chat_models import is_valid_canonical_tool_id
+    from tldw_chatbook.Chat.console_tool_override_enforcement import (
+        narrow_composed_run_catalog,
+    )
+
+    assert is_valid_canonical_tool_id("calendar:calendar_create_item") is True
+    assert _normalize_disabled_tools({"calendar:calendar_create_item"}) == frozenset(
+        {"calendar:calendar_create_item"}
+    )
+
+    provider = CalendarToolProvider(
+        scope_service_provider=lambda: None,
+        resolve_state=lambda _hub: EffectiveToolState(state="allow", origin="default"),
+    )
+    registry = ToolCatalogRegistry()
+    registry.register_provider(provider)
+    allowed_tools = tuple(entry.name for entry in provider.list_catalog())
+    narrowed_allowed, _, _ = narrow_composed_run_catalog(
+        registry,
+        allowed_tools,
+        (),
+        (),
+        (),
+        frozenset({"calendar:calendar_create_item"}),
+    )
+    assert "calendar_create_item" not in narrowed_allowed
+    assert "calendar_list_calendars" in narrowed_allowed
+
+
+def test_compose_calendar_provider_skips_imports_when_disabled_or_light_surface() -> None:
+    """Disabled, killed, no-service, or light-surface turns must not import Calendar tool modules."""
+    script = (
+        "import sys\n"
+        "from types import SimpleNamespace\n"
+        "from tldw_chatbook.Chat import console_provider_composition\n"
+        "from tldw_chatbook import config as cfg\n"
+        "cfg.get_cli_setting = lambda _s, _k, default=None: False if (_s, _k) == ('tools', 'calendar_tools_enabled') else default\n"
+        "ctrl = SimpleNamespace(app=SimpleNamespace(unified_mcp_service=SimpleNamespace(get_kill_switch=lambda: False)))\n"
+        "assert console_provider_composition._compose_calendar_provider(ctrl, 's1', None) == (None, None)\n"
+        "ctrl_none = SimpleNamespace(app=SimpleNamespace(unified_mcp_service=None))\n"
+        "assert console_provider_composition._compose_calendar_provider(ctrl_none, 's1', None) == (None, None)\n"
+        "forbidden = [\n"
+        "    m for m in (\n"
+        "        'tldw_chatbook.Agents.calendar_tool_provider',\n"
+        "        'tldw_chatbook.Calendar_Interop.calendar_tool_service',\n"
+        "    ) if m in sys.modules\n"
+        "]\n"
+        "assert not forbidden, f'Eagerly imported when disabled/no-service: {forbidden}'\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        env={k: v for k, v in os.environ.items() if k != "TLDW_TOOLS_CALENDAR_TOOLS_ENABLED"},
         check=False,
     )
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"

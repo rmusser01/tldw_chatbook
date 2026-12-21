@@ -754,6 +754,14 @@ def test_truthful_approval_options_session_grants_persistence_and_audit() -> Non
                 ],
                 "run-grants",
             )
+            # Standing grants are deferred until invoke() verifies kill-switch & deny gates.
+            assert (CALENDAR_TOOL_SERVER_KEY, "calendar_create_item") not in session_grants
+            first_res = provider.invoke(
+                "calendar_create_item",
+                {"title": "First", "start_at": "2026-12-21T10:00:00Z"},
+                "g1",
+            )
+            assert first_res.ok is True
             assert (CALENDAR_TOOL_SERVER_KEY, "calendar_create_item") in session_grants
             assert len(prompted_rows) == 1
 
@@ -806,7 +814,7 @@ def test_truthful_approval_options_session_grants_persistence_and_audit() -> Non
             assert p_gate is not None
             assert p_gate.options == ("approve_once", "approve_session", "deny")
 
-            # 5. persist_approval exception is logged safely and does not crash apply_batch_decisions.
+            # 5. persist_approval exception is logged safely and does not crash invoke().
             def exploding_persist(_hub: HubTool, _decision: str) -> None:
                 raise RuntimeError("disk full")
 
@@ -820,6 +828,13 @@ def test_truthful_approval_options_session_grants_persistence_and_audit() -> Non
             resilient_provider.apply_batch_decisions(
                 "run-err", {"calendar_create_item": "always_allow"}
             )
+            with use_run_id("run-err"):
+                resilient_res = resilient_provider.invoke(
+                    "calendar_create_item",
+                    {"title": "Resilient", "start_at": "2026-12-21T13:00:00Z"},
+                    "r1",
+                )
+            assert resilient_res.ok is True
 
             # 6. record_user_denial and record_hook_refusal invoke record_decision.
             provider.record_user_denial("calendar_create_item")
@@ -936,3 +951,108 @@ def test_loop_precheck_skips_scope_provider_and_running_loop_without_warning() -
     assert json.loads(no_loop_res.error)["code"] == "backend_unavailable"
     assert scope_calls == 0
     assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
+
+
+def test_stale_always_allow_card_cannot_overwrite_deny_or_bypass_kill_switch() -> None:
+    """Critical regression: stale always_allow / approve_session cards cannot overwrite deny or kill-switch."""
+    db, scope = _make_local_scope()
+    persisted: list[tuple[str, str]] = []
+    tool_state = "ask"
+    killed = False
+
+    def resolve_state(_hub: HubTool) -> EffectiveToolState:
+        return EffectiveToolState(
+            state=tool_state,
+            origin="tool_override" if tool_state == "deny" else "risk_default",
+        )
+
+    def persist_approval(hub: HubTool, decision: str) -> None:
+        nonlocal tool_state
+        persisted.append((hub.name, decision))
+        if decision == "always_allow":
+            tool_state = "allow"
+
+    try:
+        provider = CalendarToolProvider(
+            scope_service_provider=lambda: scope,
+            resolve_state=resolve_state,
+            is_session_approved=lambda _hub: False,
+            persist_approval=persist_approval,
+            kill_switch=lambda: killed,
+        )
+
+        # Case 1: User changes tool to explicit deny while approval card is open.
+        tool_state = "deny"
+        provider.apply_batch_decisions(
+            "run-stale-deny", {"calendar_create_item": "always_allow"}
+        )
+        assert persisted == []
+        with use_run_id("run-stale-deny"):
+            res_denied = provider.invoke(
+                "calendar_create_item",
+                {"title": "Blocked", "start_at": "2026-12-21T10:00:00Z"},
+                "sd1",
+            )
+        assert res_denied.ok is False
+        assert persisted == []
+        assert tool_state == "deny"
+
+        # Case 2: Kill switch flipped ON while approval card is open.
+        tool_state = "ask"
+        killed = True
+        provider.apply_batch_decisions(
+            "run-stale-kill", {"calendar_create_item": "always_allow"}
+        )
+        assert persisted == []
+        with use_run_id("run-stale-kill"):
+            res_killed = provider.invoke(
+                "calendar_create_item",
+                {"title": "Killed", "start_at": "2026-12-21T10:00:00Z"},
+                "sk1",
+            )
+        assert res_killed.ok is False
+        assert persisted == []
+        assert tool_state == "ask"
+    finally:
+        db.close()
+
+
+def test_prefixed_batch_stamp_and_unanswered_deny_audit() -> None:
+    """Prefixed calendar:<name> stamps match invoke() and unanswered deny audits as unresolved."""
+    from tldw_chatbook.Agents.approval_provenance import ApprovalDecisions
+
+    db, scope = _make_local_scope()
+    recorded: list[tuple[str, str]] = []
+    try:
+        provider = CalendarToolProvider(
+            scope_service_provider=lambda: scope,
+            resolve_state=_allow_reads_ask_writes,
+            record_decision=lambda hub, decision: recorded.append((hub.name, decision)),
+        )
+
+        # Prefixed stamp key matches bare invoke() name.
+        provider.apply_batch_decisions(
+            "run-prefixed", {"calendar:calendar_create_item": "approve_once"}
+        )
+        with use_run_id("run-prefixed"):
+            res_ok = provider.invoke(
+                "calendar_create_item",
+                {"title": "Prefixed OK", "start_at": "2026-12-21T10:00:00Z"},
+                "pf1",
+            )
+        assert res_ok.ok is True
+        assert recorded == []
+
+        # Unanswered deny (Stop mid-card) records denied-unresolved, not user denied.
+        unanswered_stamps = ApprovalDecisions({"calendar_update_tags": "deny"})
+        unanswered_stamps.unresolved_keys = frozenset({"calendar_update_tags"})
+        provider.apply_batch_decisions("run-unanswered", unanswered_stamps)
+        with use_run_id("run-unanswered"):
+            res_blocked = provider.invoke(
+                "calendar_update_tags", {"item_id": 1, "tags": ["x"]}, "ua1"
+            )
+        assert res_blocked.ok is False
+        assert res_blocked.approval_decision is None
+        assert recorded == [("calendar_update_tags", "denied-unresolved")]
+    finally:
+        db.close()
