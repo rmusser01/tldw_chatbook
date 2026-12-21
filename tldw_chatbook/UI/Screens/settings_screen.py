@@ -329,7 +329,9 @@ from .settings_context_memory import (
     load_context_memory_values,
     load_show_model_thinking,
     load_thinking_history_policy_default,
+    endpoint_edit_override,
     model_context_window_state,
+    override_saved_elsewhere,
     normalize_context_memory_values,
     ratio_from_percent,
     resolve_model_context_window,
@@ -3900,6 +3902,7 @@ class SettingsScreen(BaseAppScreen):
         # Add to model list is serialised, never cancelled (TASK-19559's rule).
         self._discovered_models_save_lock = asyncio.Lock()
         self._discovered_pick: tuple[str, str] | None = None  # TASK-35011
+        self._endpoint_override: tuple[str, str, int] | None = None  # TASK-47853
         self._model_catalog_form_values: dict[str, dict[str, object]] | None = None
         self._model_catalog_save_status = ""
         self._model_catalog_save_failed = False
@@ -13568,10 +13571,11 @@ class SettingsScreen(BaseAppScreen):
         edited = tokens != (state.effective_tokens or 0) or bool(
             self._provider_draft_value("model_context_window_reset")
         )
+        note = override_saved_elsewhere(self._endpoint_override, provider, model_id)
         if tokens <= 0 and not edited and state.server_reported:
-            return "not set", state.unknown_copy  # no assumed size is true
+            return "not set", state.unknown_copy + note  # no assumed size is true
         if tokens <= 0 and not edited and state.assumed_tokens:
-            return "not set", f"{state.unknown_copy} · budgets use it until set"
+            return "not set", f"{state.unknown_copy} · budgets use it until set{note}"
         if tokens <= 0:
             return ("edited *" if edited else "not set"), CONTEXT_WINDOW_REQUIRED_HELP
         detected = (
@@ -30579,6 +30583,9 @@ class SettingsScreen(BaseAppScreen):
             ).strip()
         ):
             return
+        self._endpoint_override = endpoint_edit_override(  # TASK-47853
+            self._app_config_mapping(), self._provider_display_setting_values(), self._endpoint_override
+        )
         self._stage_provider_value("endpoint", event.value.strip())
         self._reset_provider_model_discovery_state(forget_pick=True)
         self._update_provider_dynamic_widgets()

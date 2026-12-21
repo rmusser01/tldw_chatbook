@@ -428,3 +428,44 @@ def _friendly_policy_error(message: str) -> str:
         ),
     }
     return replacements.get(message, message)
+
+
+def endpoint_edit_override(
+    app_config: Mapping[str, object] | None,
+    values: Mapping[str, object],
+    previous: tuple[str, str, int] | None,
+) -> tuple[str, str, int] | None:
+    """Remember the override the card showed when its Endpoint was edited.
+
+    TASK-47853: an override is saved per model
+    (``model_capabilities.models.<model>.context_window``), never per
+    endpoint. Another server usually serves a model under another name, and
+    its row then read "unknown here" with nothing saying the 262,144 typed
+    earlier is still saved, for the old name.
+
+    Args:
+        app_config: The configuration the card reads.
+        values: The card's shown provider and model.
+        previous: What an earlier edit in this card remembered.
+
+    Returns:
+        ``(provider, model, tokens)`` of the shown override, else ``previous``.
+    """
+    provider = str(values.get("provider") or "").strip()
+    model = str(values.get("model") or "").strip()
+    tokens = model_context_window_state(app_config, provider, model)
+    if tokens.configured_override_tokens is None:
+        return previous
+    return provider, model, tokens.configured_override_tokens
+
+
+def override_saved_elsewhere(
+    remembered: tuple[str, str, int] | None, provider: str, model: str
+) -> str:
+    """Say an override from before an Endpoint edit is saved for another model."""
+    if remembered is None or remembered[0] != provider or remembered[1] == model:
+        return ""
+    from ...Utils.input_validation import escape_markup  # the row parses markup
+
+    name = escape_markup(remembered[1])
+    return f" · the {remembered[2]:,} override is saved for {name}, not this model"
