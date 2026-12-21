@@ -132,6 +132,10 @@ async def read_local_reasoning_metadata(
             metadata.get("build_info"), template, metadata.get("model_path")
         )
     caps = metadata.get("chat_template_caps", {})
+    if url.endswith("/props"):
+        from .console_provider_support import record_server_reasoning_caps
+
+        record_server_reasoning_caps(url, caps)
     tools = (
         isinstance(caps, Mapping)
         and caps.get("supports_tool_calls") is True
@@ -406,6 +410,9 @@ class ContextWindowCache:
                 context_per_slot_from_props,
             )
 
+            from .console_provider_support import record_server_reasoning_caps
+
+            record_server_reasoning_caps(url, payload.get("chat_template_caps"))
             return context_per_slot_from_props(payload)
         records = payload.get("models" if url.endswith("/api/ps") else "data", [])
         if not isinstance(records, list):

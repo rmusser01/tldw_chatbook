@@ -996,8 +996,16 @@ class ConsoleSettingsFieldRowsMixin:
         domain = _PROVIDER_CHOICE_VALUES[control_id]
         offered = domain
         if control_id == field_control_id("reasoning_effort"):
+            provider = self._active_provider
+            try:  # TASK-47850: the levels this endpoint's server accepts
+                endpoint = self._discovery_endpoint_value(provider)
+            except (NoMatches, QueryError):  # composing: the field is not mounted
+                endpoint = None
             offered = reasoning_effort_values_sent(
-                self._active_provider, domain, self._app_config
+                provider,
+                domain,
+                self._app_config,
+                endpoint=endpoint or self._base_url_for_provider(provider),
             )
         options = [(_choice_label(choice), choice) for choice in offered]
         if value in domain and value not in offered:

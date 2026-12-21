@@ -427,10 +427,80 @@ def _registry_family_provider(
     return provider or ""
 
 
+#: TASK-47850: what a local server's chat template reports about reasoning
+#: (llama.cpp ``/props`` ``chat_template_caps``), by ``_server_root``: the
+#: reasoning-effort levels it accepts (None when it lists none) and whether it
+#: reports reasoning support. Written by the Console's ``/props`` reads (the
+#: chat-open window probe and the send-time reasoning metadata read).
+_SERVER_REASONING: dict[str, tuple[frozenset[str] | None, bool]] = {}
+_SERVER_REASONING_MAX_ENTRIES = 64
+
+
+def _server_root(endpoint: object) -> str:
+    """One spelling per server: no chat or ``/props`` route, ``/v1`` or slash."""
+    text = str(endpoint or "").strip().lower().rstrip("/")
+    for suffix in ("/props", "/chat/completions", "/v1"):
+        text = text.removesuffix(suffix).rstrip("/")
+    return text
+
+
+def record_server_reasoning_caps(endpoint: object, caps: object) -> None:
+    """Keep what one ``/props`` read said about the server's reasoning.
+
+    A report without levels forgets earlier ones: the server may now run
+    another model and template.
+
+    Args:
+        endpoint: The URL that was read.
+        caps: Its ``chat_template_caps`` object, or anything else.
+    """
+    root = _server_root(endpoint)
+    if not root:
+        return
+    caps = caps if isinstance(caps, Mapping) else {}
+    raw = caps.get("reasoning_effort_levels")
+    levels = (
+        frozenset(level.strip().lower() for level in raw)
+        if isinstance(raw, list) and raw and all(isinstance(level, str) for level in raw)
+        else None
+    )
+    reasons = caps.get("supports_reasoning_effort") is True or levels is not None
+    _SERVER_REASONING.pop(root, None)
+    if reasons:
+        _SERVER_REASONING[root] = (levels, reasons)
+        while len(_SERVER_REASONING) > _SERVER_REASONING_MAX_ENTRIES:
+            _SERVER_REASONING.pop(next(iter(_SERVER_REASONING)))
+
+
+def server_reasoning_report(endpoint: object) -> tuple[frozenset[str] | None, bool]:
+    """Return ``(accepted levels or None, reports reasoning)`` for a server."""
+    return _SERVER_REASONING.get(_server_root(endpoint), (None, False))
+
+
+def _server_rejects_effort(effort: str | None, endpoint: object) -> bool:
+    """Whether the endpoint's server reported that it rejects ``effort``.
+
+    "none" is the thinking switch (sent with ``enable_thinking`` false, which
+    skips the template's level check), not a level, so it is never rejected.
+    """
+    levels = server_reasoning_report(endpoint)[0]
+    return effort not in (None, "none") and levels is not None and effort not in levels
+
+
+def server_accepted_effort(effort: str | None, endpoint: object) -> str | None:
+    """Return ``effort``, or None when the endpoint's server rejects it."""
+    if not _server_rejects_effort(effort, endpoint):
+        return effort
+    logger.debug("reasoning effort '{}' is not accepted by the server; dropped", effort)
+    return None
+
+
 def reasoning_effort_values_sent(
     provider: str | None,
     values: tuple[str, ...],
     app_config: Mapping[str, object] | None = None,
+    *,
+    endpoint: object = None,
 ) -> tuple[str, ...]:
     """Return the reasoning-effort ``values`` a request for ``provider`` carries.
 
@@ -439,12 +509,14 @@ def reasoning_effort_values_sent(
     would save a value that is never sent (TASK-33002.1). An engine preset
     with ``reasoning_effort_values`` (Fireworks) keeps the levels it sends,
     after its ``reasoning_effort_map`` (Fireworks sends "minimal" as "low").
-    Every other provider keeps ``values`` unchanged.
+    A server that reported the levels it accepts keeps only those
+    (TASK-47850). Every other provider keeps ``values`` unchanged.
 
     Args:
         provider: Provider identity, config key or ``custom-ep`` id.
         values: Candidate levels, in display order.
         app_config: Config holding the ADR-343 endpoint registry.
+        endpoint: The endpoint a request would use, when the caller knows it.
 
     Returns:
         The subset of ``values`` the request builder forwards, in order.
@@ -455,16 +527,18 @@ def reasoning_effort_values_sent(
     engine_record = RECORDS_BY_KEY.get(execution_key or "")
     if engine_record is not None and engine_record.reasoning_effort_values is not None:
         mapped = engine_record.reasoning_effort_map
-        return tuple(
+        values = tuple(
             value for value in values
             if mapped.get(value, value) in engine_record.reasoning_effort_values
         )
-    if not build_local_thinking_payload_fields(execution_key, "low", None):
-        return values
+    elif build_local_thinking_payload_fields(execution_key, "low", None):
+        values = tuple(
+            value
+            for value in values
+            if build_local_thinking_payload_fields(execution_key, value, None)
+        )
     return tuple(
-        value
-        for value in values
-        if build_local_thinking_payload_fields(execution_key, value, None)
+        value for value in values if not _server_rejects_effort(value, endpoint)
     )
 
 
