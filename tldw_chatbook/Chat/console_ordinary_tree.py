@@ -940,6 +940,12 @@ def _capture_other_providers(tree):
             for name in tool_catalog.PROFILE_RESERVED_TOOL_NAMES
             if tree.catalog_permits("personal-context", name)
         )
+    if not tree.session.ephemeral:
+        tree.other_maximum["calendar"] = frozenset(
+            name
+            for name in tool_catalog.CALENDAR_RESERVED_TOOL_NAMES
+            if tree.catalog_permits("calendar", name)
+        )
     if (
         tree.configuration.tool_configuration.get("local_tools_enabled")
         and not tree.configuration.mcp_capture_pending

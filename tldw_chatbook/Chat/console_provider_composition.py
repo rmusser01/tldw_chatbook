@@ -1001,3 +1001,111 @@ def _compose_raw_shell_provider(
     if not provider.catalog_enabled():
         return None, None
     return provider, native_host.build_raw_shell_review_hook(provider, bound_request)
+
+
+def _compose_calendar_provider(
+    self,
+    session_id: str | None = None,
+    turn_context: native_host.ConsoleTurnExecutionContext | None = None,
+    *,
+    ephemeral: bool = False,
+    local_kill_switch: "native_host.LocalKillSwitchRead | None" = None,
+) -> tuple[
+    native_host.Any | None,
+    native_host.Callable[[list["native_host.ToolCall"], str], dict[str, str]] | None,
+]:
+    """Compose this run's ``CalendarToolProvider`` + review hook, or ``(None, None)``.
+
+    All Calendar imports are function-local so boot and first-send warmup load
+    neither ``Agents.calendar_tool_provider`` nor
+    ``Calendar_Interop.calendar_tool_service``. ``app.calendar_scope_service`` is
+    captured only inside a lazy callable and is never touched here.
+    """
+    from .console_ordinary_tree import current_ordinary_tree
+
+    ordinary = current_ordinary_tree(self)
+    if ordinary is not None:
+        ordinary.check_local_sources()
+    if ephemeral:
+        return None, None
+
+    from tldw_chatbook.Calendar_Interop.calendar_tool_service import (
+        get_calendar_tools_enabled,
+    )
+
+    if not get_calendar_tools_enabled():
+        return None, None
+    service = getattr(self.app, "unified_mcp_service", None)
+    if service is None:
+        return None, None
+
+    from .console_run_start_tools import local_tools_kill_switch
+
+    if local_tools_kill_switch(service, local_kill_switch):
+        return None, None
+
+    profile_id = (
+        turn_context.tool_policy_profile_id if turn_context is not None else "default"
+    )
+    from tldw_chatbook.Agents.calendar_tool_provider import CalendarToolProvider
+    from tldw_chatbook.Agents.persona_policy import (
+        evaluate_tool_policy,
+        parse_persona_policy_from_rules,
+        persona_floor_state,
+    )
+    from tldw_chatbook.Chat.approval_presentation import profile_authority
+    from tldw_chatbook.MCP.permission_store import EffectiveToolState
+
+    persona_policy = parse_persona_policy_from_rules(
+        turn_context.persona_policy_rules if turn_context is not None else None
+    )
+
+    def _resolve_state(hub: "native_host.HubTool") -> EffectiveToolState:
+        verdict = evaluate_tool_policy(
+            persona_policy, rule_kind="mcp_tool", tool_name=hub.name
+        )
+        if not verdict.advertised:
+            return EffectiveToolState(state="deny", origin="persona_policy")
+        if profile_id == "default":
+            state = service.gate_tool_test(hub)
+        else:
+            state = service.gate_tool_test_for_profile(hub, profile_id)
+        return persona_floor_state(state, persona_policy, hub.name)
+
+    def _kill_switch() -> bool:
+        try:
+            return bool(service.get_kill_switch())
+        except Exception:  # noqa: BLE001 -- fail closed when kill switch cannot be read
+            native_host.logger.warning(
+                "ConsoleChatController: get_kill_switch failed during calendar invoke; failing closed"
+            )
+            return True
+
+    try:
+        main_loop = native_host.asyncio.get_running_loop()
+    except RuntimeError:
+        main_loop = None
+
+    bound_request_approvals = native_host.functools.partial(
+        self.request_mcp_approvals, session_id=session_id
+    )
+    provider = CalendarToolProvider(
+        scope_service_provider=lambda: getattr(
+            self.app, "calendar_scope_service", None
+        ),
+        resolve_state=_resolve_state,
+        main_loop=main_loop,
+        approval_callback=bound_request_approvals,
+        kill_switch=_kill_switch,
+        runtime_source_provider=(
+            None
+            if session_id is None
+            else native_host.functools.partial(self._session_runtime_source, session_id)
+        ),
+        presentation_authority=profile_authority("local", profile_id, "calendar", "call"),
+    )
+    if not provider.list_catalog():
+        return None, None
+    return provider, native_host.build_local_review_hook(
+        provider, bound_request_approvals
+    )

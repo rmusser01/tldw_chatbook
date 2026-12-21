@@ -91,6 +91,7 @@ def _prepare_native_reply(
     library_authority: native_host.Any | None = None,
     managed_skill_promotion_gate: native_host.Any | None = None,
     profile_provider: native_host.Any | None = None,
+    calendar_provider: native_host.Any | None = None,
     canvas_provider: native_host.Any | None = None,
     canvas_authority: native_host.Any | None = None,
     skills_context: native_host.Mapping[str, native_host.Any] | None = None,
@@ -436,6 +437,7 @@ def _prepare_native_reply(
                 raw_shell_provider,
                 library_provider,
                 profile_provider,
+                calendar_provider,
                 canvas_provider,
             )
             if provider is not None
@@ -561,6 +563,7 @@ def _prepare_native_reply(
             library_provider=library_provider,
             library_authority=library_authority,
             profile_provider=profile_provider,
+            calendar_provider=calendar_provider,
             workspace_id=run_workspace_id,
             workspace_read_binding_ids=workspace_read_binding_ids,
             workspace_write_binding_ids=workspace_write_binding_ids,
@@ -596,6 +599,7 @@ def _prepare_native_reply(
         library_provider=library_provider,
         library_authority=library_authority,
         profile_provider=profile_provider,
+        calendar_provider=calendar_provider,
         code_review_provider=code_review_provider,
         canvas_provider=canvas_provider,
         canvas_authority=canvas_authority,
@@ -1668,6 +1672,9 @@ def _prepare_native_reply(
             getattr(raw_shell_provider, "stamp_scope", None)
             if raw_shell_provider is not None
             else None,
+            getattr(calendar_provider, "stamp_scope", None)
+            if calendar_provider is not None
+            else None,
         )
         if scope is not None
     ]
@@ -2385,6 +2392,8 @@ def _prepare_native_reply(
             f"skill:{name}": plugin_names.get(name, name)
             for name in first_request_plan.skill_names
         }
+        from tldw_chatbook.Agents.tool_catalog import CALENDAR_RESERVED_TOOL_NAMES
+
         non_colliding = (
             {
                 str(item["name"])
@@ -2394,6 +2403,7 @@ def _prepare_native_reply(
                     local_names=first_request_plan.local_names,
                     library_names=native_host.LIBRARY_RESERVED_TOOL_NAMES,
                     profile_names=native_host.PROFILE_RESERVED_TOOL_NAMES,
+                    calendar_names=CALENDAR_RESERVED_TOOL_NAMES,
                     canvas_names=(
                         native_host.CANVAS_RESERVED_TOOL_NAMES
                         | native_host.CODE_REVIEW_RESERVED_TOOL_NAMES

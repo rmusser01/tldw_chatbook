@@ -116,6 +116,19 @@ PROFILE_RESERVED_TOOL_NAMES: frozenset[str] = frozenset(
         "profile_promote",
     }
 )
+CALENDAR_RESERVED_TOOL_NAMES: frozenset[str] = frozenset(
+    {
+        "calendar_list_calendars",
+        "calendar_get_agenda",
+        "calendar_get_week",
+        "calendar_get_item",
+        "calendar_create_item",
+        "calendar_update_item",
+        "calendar_annotate_item",
+        "calendar_update_tags",
+        "calendar_create_reminder",
+    }
+)
 CANVAS_RESERVED_TOOL_NAMES: frozenset[str] = frozenset(
     {"canvas_list", "canvas_read", "canvas_create", "canvas_update", "canvas_guide"}
 )

@@ -475,6 +475,12 @@ async def _run_agent_reply(
                 project_selection.root if project_selection is not None else None
             ),
         )
+        from . import console_provider_composition
+
+        calendar_provider, calendar_review_hook = console_provider_composition._compose_calendar_provider(
+            self, session_id=session_id, turn_context=turn_context,
+            ephemeral=bool(frozen_workspace_ephemeral or (session is not None and session.ephemeral)),
+        )
         self._mcp_provider = mcp_provider
 
         # Resolve the direct Library provider before building the shared
@@ -552,18 +558,12 @@ async def _run_agent_reply(
         # Local tools (ADR-300): same per-run composition point. Both
         # hooks see every batch; each gates only what its provider owns,
         # so the combined hook is a collision-free merge.
-        if local_review_hook is not None:
-            review_hook = host.build_combined_review_hook(
-                [review_hook, local_review_hook]
-            )
-        if virtual_cli_review_hook is not None:
-            review_hook = host.build_combined_review_hook(
-                [review_hook, virtual_cli_review_hook]
-            )
-        if raw_shell_review_hook is not None:
-            review_hook = host.build_combined_review_hook(
-                [review_hook, raw_shell_review_hook]
-            )
+        extra_hooks = [
+            h for h in (local_review_hook, virtual_cli_review_hook, raw_shell_review_hook, calendar_review_hook)
+            if h is not None
+        ]
+        if extra_hooks:
+            review_hook = host.build_combined_review_hook([review_hook, *extra_hooks])
         managed_skill_promotion_gate = None
         if library_provider is not None:
             from tldw_chatbook.Agents.agent_lesson_promotion import (
@@ -854,6 +854,7 @@ async def _run_agent_reply(
             session_disabled_tools=turn_context.disabled_tools,
             code_review_provider=code_review_provider,
             profile_provider=profile_provider,
+            calendar_provider=calendar_provider,
             canvas_provider=canvas_provider,
             canvas_authority=canvas_authority,
             native_tools_enabled=bool(
