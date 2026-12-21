@@ -612,6 +612,8 @@ def chat_call_impl(
 
         if isinstance(self._gateway, bridge.ConsoleProviderGateway):
             stream_kwargs["emission_observer"] = observe_emission
+            # TASK-47849: the loop answers a call to a tool it never offered.
+            stream_kwargs["accept_tool_calls"] = True
             observer = getattr(self, "_first_skill_cost_observer", None)
             if (
                 route is bridge.ConsoleRequestRoute.AGENT_FIRST

@@ -2087,7 +2087,11 @@ _BUDGETS: dict[str, int] = {
     # context-window warm's two public seams, in place of four privates.
     # 2026-12-27, PR #4319 review round 2 (owner rule 2026-10-04): +15, exact.
     # Google-style Args/Returns sections on those two seams.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8399,
+    # 2026-12-21, TASK-47849 (same rule): +28, exact. The agent
+    # seam's accept_tool_calls flag reaches both llama.cpp paths and the
+    # generic route, so a call to a tool the request never offered is yielded
+    # instead of dropped.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8427,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,
@@ -2475,7 +2479,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-21, TASK-47848 (owner rule: raise by the change's own lines):
     # measured 4,207 on cea07dab0e; the load_tools batch refusal now says
     # what to resend (+4) -> 4,211, exact measurement.
-    "tldw_chatbook/Agents/agent_runtime.py": 4211,
+    # 2026-12-21, TASK-47849 (same rule): 4211 -> 4248 (+37), exact. A call on
+    # a request that offered no tools is answered as unavailable, and a second
+    # such turn ends the run with copy that names the tool.
+    "tldw_chatbook/Agents/agent_runtime.py": 4248,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.

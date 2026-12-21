@@ -2797,6 +2797,80 @@ def test_load_tools_beside_another_call_says_what_to_resend(db):
     assert expected in sent["c1"] and "Nothing was loaded" not in sent["c2"]
 
 
+def _no_tools_plan() -> FirstRequestSchemaPlan:
+    """The plan a send gets when no tool fits: nothing is offered."""
+    return FirstRequestSchemaPlan(
+        active_schemas=(),
+        runtime_schemas=(),
+        offer_find_load=False,
+        log_active=False,
+        system_prompt="s",
+    )
+
+
+_UNOFFERED_T0 = (
+    "Tool not available: t0. This request offered no tools, so nothing ran. "
+    "Answer in plain text."
+)
+
+
+def _run_no_tools(db, replies, native):
+    registry = ToolCatalogRegistry()
+    registry.register_provider(FakeBigProvider())
+    config = AgentConfig(
+        model="m",
+        system_prompt="s",
+        allowed_tools=("t0",),
+        budget=RunBudget(max_steps=10),
+        native_tools=native,
+    )
+    chat = ScriptedChat(replies)
+    service = AgentService(db=db, registry=registry, chat_call=chat)
+    run_id, outcome = service.run_turn(
+        conversation_id="c",
+        messages=[{"role": "user", "content": "q"}],
+        config=config,
+        api_endpoint="groq",
+        first_request_schema_plan=_no_tools_plan(),
+    )
+    return db.get_run(run_id), outcome, chat
+
+
+def _hallucinated_t0(native):
+    if native:
+        return {"content": "", "tool_calls": [native_call("t0", {}, "c1")]}
+    return fence("t0", {})
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_a_call_to_a_tool_the_request_never_offered_is_answered(db, native):
+    """TASK-47849: a model called fs_write on a request with no tools. The
+    call is answered as unavailable, so the model can reply in text."""
+    run, outcome, chat = _run_no_tools(db, [_hallucinated_t0(native), "in text"], native)
+
+    assert outcome.status == RUN_DONE and outcome.final_text == "in text"
+    assert "tools" not in chat.calls[0]
+    (result,) = [s for s in run["steps"] if s["kind"] == "tool_result"]
+    assert result["result"] == _UNOFFERED_T0
+    assert result["tool_outcome"] == "blocked"
+    assert _UNOFFERED_T0 in json.dumps(chat.calls[1]["messages_payload"])
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_a_second_turn_of_unoffered_calls_stops_and_names_the_tool(db, native):
+    """TASK-47849 AC#2: the stop names the tool and why it was unavailable."""
+    replies = [_hallucinated_t0(native), _hallucinated_t0(native), "unused"]
+    run, outcome, chat = _run_no_tools(db, replies, native)
+
+    assert outcome.status == RUN_STUCK
+    assert len(chat.calls) == 2
+    (error,) = [s for s in run["steps"] if s["kind"] == "error"]
+    assert error["summary"] == (
+        "Agent stopped: the model called t0 2 turns in a row, but this request "
+        "offered no tools, so nothing ran."
+    )
+
+
 # --- Q7: disclosure (initial active set, find_tools, load_tools) must
 # respect config.allowed_tools; the permission gate is a backstop, not
 # the only checkpoint. ---
@@ -3654,7 +3728,14 @@ def test_service_native_turn_reaches_batch_barrier_only_with_exact_raw_arguments
             ),
         ),
     )
-    turn = dataclasses.replace(turn, provider_continuation=checkpoint)
+    # The call model was built with no schemas; this batch's call is meant to
+    # run, so the turn says calculator was offered (TASK-47849 answers a call
+    # on a request that offered none).
+    turn = dataclasses.replace(
+        turn,
+        provider_continuation=checkpoint,
+        offered_tool_names=frozenset({"calculator"}),
+    )
     events = []
     deps = LoopDeps(
         call_model=lambda messages, active: turn,

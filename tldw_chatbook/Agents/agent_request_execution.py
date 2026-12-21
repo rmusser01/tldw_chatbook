@@ -623,12 +623,14 @@ def make_call_model(
                 "content": text,
                 CALL_THINKING_KEY: thinking_envelope,
             }
+        offered = frozenset(schema.name for schema in schemas)
         if not native:
             return runtime.ModelTurn(
                 text=text,
                 assistant_message=thinking_echo,
                 tokens=tokens,
                 provider_continuation=provider_continuation,
+                offered_tool_names=offered,
             )
         message = runtime._response_message(resp)
         # Id-less entries get synthesized ids BEFORE parsing, and the
@@ -663,6 +665,7 @@ def make_call_model(
             assistant_message=assistant_message,
             tokens=tokens,
             provider_continuation=provider_continuation,
+            offered_tool_names=offered,
         )
 
     return call_model

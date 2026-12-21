@@ -2,12 +2,15 @@
 id: TASK-47849
 title: Answer a call to a tool the request did not offer instead of counting an empty
   turn
-status: To Do
+status: Done
 created_date: 2026-12-19 21:09
 labels:
 - agents
 - ux
 priority: high
+assignee:
+- '@claude'
+updated_date: 2026-12-21 17:23
 ---
 
 ## Description
@@ -18,17 +21,44 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A tool call naming a tool the request did not offer is answered to the model as unavailable (or reported to the user as such), not counted as an empty turn
-- [ ] #2 The user-facing message, if the run stops, names the tool and why it was unavailable
-- [ ] #3 Regression test covers an unoffered tool call
+- [x] #1 A tool call naming a tool the request did not offer is answered to the model as unavailable (or reported to the user as such), not counted as an empty turn
+- [x] #2 The user-facing message, if the run stops, names the tool and why it was unavailable
+- [x] #3 Regression test covers an unoffered tool call
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Trace the cause on the live shape (tool-less llama.cpp request, model returns an fs_write call) and record file:line.
+2. Gateway: let the agent seam ask for tool calls even when the request offered none, on both llama.cpp paths and the generic route; plain callers keep the old shape.
+3. Agent loop: record which tools each request offered; answer a call on a request that offered none as unavailable, and end the run on a second such turn with copy naming the tool and why.
+4. Tests: gateway (generic + direct llama.cpp, streaming and not), the adapter seam, and AgentService (native + fenced, answered + stopped).
+5. User guide line; raise size pins by the fix's lines.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+**Cause (traced at cea07dab0e).** A tool-less llama.cpp request takes the direct path: Chat/console_provider_gateway.py:6270-6272 routes llama.cpp there when `not prepared.tools`. That path built a tool-call accumulator only when the payload carried tools (:4988), so the streamed fs_write call was dropped. The stream delivered no content, so it retried without streaming (:5209), and complete_llamacpp_chat dropped `message.tool_calls` again (:5484, same condition). The generic route has the same gate (:7194) for other self-hosted servers. The loop then saw no text and no calls: Agents/agent_runtime.py:3036 counted an empty turn, and :3038 stopped the run at the second ('2 consecutive empty responses').
 
+**Fix.**
+- Gateway: `stream_chat(..., accept_tool_calls=False)` reaches both llama.cpp paths and the generic route. With it set, a call the request never offered is collected and yielded as ProviderToolCalls. Everything else about a tool-less request is unchanged: fallback copy, the no-content error, turn metadata. Callers that pass nothing keep the old shape (test_no_tools_requested_is_byte_identical and the raw-dict baseline test stay green).
+- Agent seam: chat_call_impl (Chat/console_streaming_request.py) sets the flag only for the real ConsoleProviderGateway, following the emission_observer precedent, so pre-native test fakes keep working.
+- Loop: ModelTurn.offered_tool_names records the names each request offered (agent_request_execution.call_model, both protocols; None for a restored batch). On a request that offered none, _phase_prepare answers each call with 'Tool not available: <name>. This request offered no tools, so nothing ran. Answer in plain text.', for both native and fenced calls. _phase_unoffered_tool_breaker ends the run on a second such turn in a row, with 'Agent stopped: the model called <name> 2 turns in a row, but this request offered no tools, so nothing ran.' The 'Agent stopped:' copy is shown as is by _agent_failure_visible_copy.
+
+**Decisions.**
+- The check covers only a request that offered no tools. When some tools were offered, the existing refusals already answer the model by name ('Tool not permitted', or 'schema not loaded, call load_tools'), and their load_tools hint is still useful.
+- The second-turn stop reuses EMERGENCY_STOP_HELD_TURN_LIMIT (2), mirroring the emergency-stop breaker. The first refusal is the model's chance to answer in text, and the old behaviour also ended after two turns.
+- Known ceiling: a fenced (native-off) run still ignores a structured tool call, because call_model reads tool_calls only on the native protocol.
+
+**Tests (red at cea07dab0e or by mutation).**
+- Gateway: generic route; direct llama.cpp streaming and non-streaming (Tests/Chat/test_console_provider_gateway.py).
+- Adapter seam: Tests/Chat/test_console_agent_bridge.py::test_a_tool_call_the_request_never_offered_reaches_the_agent.
+- AgentService: answered and stopped, native and fenced (Tests/Agents/test_agent_service.py).
+- One fixture updated deliberately: test_service_native_turn_reaches_batch_barrier_only_with_exact_raw_arguments built its call model with no schemas yet meant its calculator call to run, so its turn now names calculator as offered.
+
+**Size and docs.** console_provider_gateway.py is +28 (8,380) and agent_runtime.py +37 (4,248); both pins were raised with dated comments. User guide: Docs/User_Guide/console/agent-runs-and-tools.md.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
-
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->

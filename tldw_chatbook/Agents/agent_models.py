@@ -854,7 +854,9 @@ class ModelTurn:
     echoed verbatim into history so the follow-up ``role="tool"`` results
     pair with their calls by id). Either protocol may attach an ephemeral
     canonical thinking envelope; final assistant echoes retain that ownership
-    for in-memory child continuation.
+    for in-memory child continuation. ``offered_tool_names`` names every tool
+    the request offered (``None`` when unknown, as for a restored batch); the
+    loop answers a call on a request that offered none (TASK-47849).
     """
 
     text: str = ""
@@ -862,6 +864,7 @@ class ModelTurn:
     assistant_message: dict | None = None
     tokens: int = 0
     provider_continuation: ProviderContinuationCheckpoint | None = None
+    offered_tool_names: frozenset[str] | None = None
 
 
 DEFAULT_DENIAL_CIRCUIT_BREAKER_LIMIT = 3
