@@ -805,10 +805,11 @@ async def _census(
         # which restores the cadence and bills the actual callback once.
         screen._console_draft_spend_refresh.delay_seconds = 3600.0
 
-        # TASK-48230: keep this after the credential poll stops. A tick that
-        # changed a credential or evidence value runs a full sync, which can
-        # re-ask the covered TTL re-reads, and a tick between this settle
-        # and the stop would start work that lands in the burst.
+        # TASK-48230: keep this after the credential poll stops. A tick whose
+        # readiness snapshot moved runs the settings-summary and control-bar
+        # syncs, which can re-ask the covered TTL re-reads; if the settle ran
+        # first, such a tick before the stop would start work that lands in
+        # the burst.
         await _settle_console_workers(pilot, screen)
         assert full_syncs_seen[0] > 0, "no full sync seen: the counted seam moved"
         _TYPING_BURST_CALLERS.clear()

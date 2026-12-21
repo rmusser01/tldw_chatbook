@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-21 19:42'
-updated_date: '2026-12-21 22:15'
+updated_date: '2026-12-21 22:25'
 labels:
   - performance
   - console
@@ -44,7 +44,7 @@ Each failure blocks an unrelated PR until its job is re-run.
 3. Widen the recorded stack so the next sighting names its caller.
 4. Review round 1: settle on the Console's finite worker groups, not one more name; correct the notes.
 5. Review round 2: module-level import, an ordering comment, and notes that claim only what the evidence shows.
-6. Review round 3: give the ordering comment its real reason, rename the settle, and repeat the delayed control on the final head.
+6. Review round 3: give the ordering comment its real reason, rename the settle, and repeat the delayed control on the last code change.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -83,7 +83,7 @@ Before typing, the census now waits until no worker in the Console's finite grou
   - the census stops the credential poll and parks the draft refresh, and the transcript poll runs only during a run;
   - the intervals that keep running (the environment poll, the cost-TTL repaint, the 0.5 s progress sweeps) start none of these groups.
 - Reads that expire on a TTL are started only by syncs, and they publish only on a change, so each chain ends.
-- So the settle must stay after the credential poll stops. A tick that changed a credential or evidence value runs a full sync, which can re-ask those re-reads, and a tick between the settle and the stop would start work that lands in the burst. A comment at the call says so.
+- So the settle must stay after the credential poll stops. At rest a tick returns at its pre-gate. A tick whose readiness snapshot moved runs the settings-summary and control-bar syncs, which can re-ask those re-reads, and a cold-config tick starts a `console-readiness-config` worker. If the settle ran first, such a tick before the stop would start work that lands in the burst. A comment at the call says so.
 - Observed: four timed settles (scratch print, polled every 0.05 s) took 0.30-3.02 s. The only busy entries seen were `console-context-publication` and an in-progress sync, which the old five already covered.
 
 **Verified (macOS, load average 60-87).**
@@ -100,7 +100,7 @@ Before typing, the census now waits until no worker in the Console's finite grou
 
 **What the wider settle can move.** The pre-typing settle runs with counting off, so it can only move uncounted setup work earlier. The phases that go through `phase()` (pause, idle, visit, trace, cleanup and the canary) drain their own workers; the GC pass bills one call window. None of them calls this settle.
 
-The one settle that runs with counting on is in `test_typing_census_excludes_elapsed_draft_pause_work`, after its `spend_refresh.refresh()`. That refresh's settings-summary sync can start the 1 s workspace-availability, 10 s persisted-browser-cache and sub-agent-count re-reads, all newly covered, so this settle now waits for them while counting. That test asserts its readiness-build, snapshot and row counters, which those reads do not touch, and it passed.
+The one settle that runs with counting on is in `test_typing_census_excludes_elapsed_draft_pause_work`, after its `spend_refresh.refresh()`. That refresh's settings-summary sync can start the 1 s workspace-availability, 10 s persisted-browser-cache and 2 s sub-agent-count re-reads, all newly covered, so this settle now waits for them while counting. That test asserts its readiness-build, snapshot and row counters, which those reads do not touch, and it passed.
 
-**Observation, not changed here.** Under load averages above 60 the visit phase can bill one more helper spawn than its pin (`10 > 9`), with either form and on unchanged dev. Trace maintenance went over once, with the round-0 form only; it was not seen with the final form or on dev. CI has not shown either.
+**Observation, not changed here.** Under load averages above 60 the visit phase can bill one more helper spawn than its pin (`10 > 9`), with either form and on unchanged dev. Trace maintenance went over once, with the round-0 form only; it was not seen with the round-1 form, its last code change (9087af1087), or on dev. CI has not shown either.
 <!-- SECTION:NOTES:END -->
