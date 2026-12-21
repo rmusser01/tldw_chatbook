@@ -108,33 +108,27 @@ async def _settle(
             return
 
 
-#: Worker groups through which a cold projection read publishes. Each ends in a
-#: full Console sync, and a full sync snapshots the transcript.
-_PUBLICATION_GROUPS = frozenset(
-    {
-        "console-sync",
-        "console-readiness-config",
-        "console-readiness-publication",
-        "console-context-presentation",
-        "console-context-publication",
-        # TASK-48230: every full sync starts this character-scope read. On a
-        # starved runner it outlived the settle and ran inside the typing
-        # burst, on an executor thread with no ChaChaNotes connection yet, so
-        # typing was billed its helper spawn ("helper_spawns: 1 > ceiling 0").
-        "console-character-context-refresh",
-    }
-)
-
-
 async def _settle_publications(pilot: Any, screen: Any, timeout: float = 60.0) -> None:
-    """Wait until no cold projection read or the full sync it publishes is running.
+    """Wait until no finite Console worker, or a full sync one publishes, is running.
 
     TASK-36390: the fixture's own cold reads finish on workers. On a loaded
     machine a fixed settle window could end before one of them published a
     full sync. That sync then ran inside the typing burst and took three
     transcript snapshots in the 400-message run. It is setup work, not
     keystroke work.
+
+    TASK-48230: waiting on only those publication groups let a character-scope
+    read that setup had started run into the burst on a starved runner. It ran
+    on an executor thread with no ChaChaNotes connection yet, so typing was
+    billed its helper spawn ("helper_spawns: 1 > ceiling 0"). The wait now
+    covers every group the Console itself counts as finite work.
     """
+    # Imported here, like every app import in this file: the private profile
+    # must be in place before the package loads.
+    from tldw_chatbook.UI.Console_Modules.view_workers import (
+        _GROUPS as console_worker_groups,
+    )
+
     deadline = asyncio.get_running_loop().time() + timeout
     quiet = 0
     while quiet < 3:
@@ -143,7 +137,7 @@ async def _settle_publications(pilot: Any, screen: Any, timeout: float = 60.0) -
         busy = sorted(
             worker.group
             for worker in pilot.app.workers
-            if worker.group in _PUBLICATION_GROUPS and not worker.is_finished
+            if worker.group in console_worker_groups and not worker.is_finished
         )
         if screen._console_sync_in_progress:
             busy.append("sync_in_progress")
@@ -151,7 +145,7 @@ async def _settle_publications(pilot: Any, screen: Any, timeout: float = 60.0) -
             busy.append("control_bar_sync_scheduled")
         quiet = 0 if busy else quiet + 1
         assert quiet or asyncio.get_running_loop().time() < deadline, (
-            f"Console publications never settled before typing: {busy}"
+            f"Console workers never settled before typing: {busy}"
         )
 
 
@@ -211,6 +205,11 @@ _GC_PASS_FAILURES: list[str] = []
 _APP_PACKAGE = str(Path(__file__).resolve().parents[2] / "tldw_chatbook") + os.sep
 
 
+#: TASK-48230: six frames showed only the DB layer, never the code that asked
+#: for the connection; twelve reach it.
+_CALLER_FRAMES = 12
+
+
 def _caller(unit: str) -> str:
     """One line per unit: the unit, the thread and the innermost app frames.
 
@@ -218,15 +217,14 @@ def _caller(unit: str) -> str:
         unit: The storage unit being billed.
 
     Returns:
-        ``"<unit> on <thread>: file:line fn <- ..."`` for the last twelve
-        ``tldw_chatbook`` frames, innermost first. Six showed only the DB
-        layer, never the code that asked for the connection (TASK-48230).
+        ``"<unit> on <thread>: file:line fn <- ..."`` for the last
+        ``_CALLER_FRAMES`` ``tldw_chatbook`` frames, innermost first.
     """
     frames = [
         frame
         for frame in traceback.extract_stack()[:-3]
         if frame.filename.startswith(_APP_PACKAGE)
-    ][-12:]
+    ][-_CALLER_FRAMES:]
     where = " <- ".join(
         f"{frame.filename[len(_APP_PACKAGE) :]}:{frame.lineno} {frame.name}"
         for frame in reversed(frames)
