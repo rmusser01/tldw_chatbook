@@ -173,3 +173,21 @@ async def test_media_inventory_and_versioned_transfers_use_the_enrolled_scope():
         assert page["items"] == [head]
         assert await api.capture_sync_media_original(head) == head
         assert await api.put_sync_media_original(uid, mutation) == {"head": "next"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("index", [-1, True, "1/complete", 1.5])
+async def test_invalid_chunk_index_never_reaches_transport(index):
+    def unexpected_request(request):
+        pytest.fail("invalid index reached the transport")
+
+    async with _home(unexpected_request) as api:
+        with pytest.raises(ValueError, match="chunk index"):
+            await api.put_sync_blob_chunk(
+                "upload",
+                index,
+                b"x",
+                dataset_id="personal",
+                offset_bytes=0,
+                chunk_hash="hash",
+            )

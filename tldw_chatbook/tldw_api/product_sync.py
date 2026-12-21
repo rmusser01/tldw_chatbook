@@ -340,6 +340,8 @@ class ProductSyncAPI:
         chunk_hash: str,
     ) -> dict[str, Any]:
         """Send a single missing chunk at the declared offset."""
+        if type(index) is not int or index < 0:
+            raise ValueError("Invalid chunk index")
         return await self._request(
             "PUT",
             f"{_UPLOADS}/{quote(upload_id, safe='')}/chunks/{index}",
