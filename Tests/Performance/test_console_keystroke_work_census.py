@@ -117,6 +117,11 @@ _PUBLICATION_GROUPS = frozenset(
         "console-readiness-publication",
         "console-context-presentation",
         "console-context-publication",
+        # TASK-48230: every full sync starts this character-scope read. On a
+        # starved runner it outlived the settle and ran inside the typing
+        # burst, on an executor thread with no ChaChaNotes connection yet, so
+        # typing was billed its helper spawn ("helper_spawns: 1 > ceiling 0").
+        "console-character-context-refresh",
     }
 )
 
@@ -213,14 +218,15 @@ def _caller(unit: str) -> str:
         unit: The storage unit being billed.
 
     Returns:
-        ``"<unit> on <thread>: file:line fn <- ..."`` for the last six
-        ``tldw_chatbook`` frames, innermost first.
+        ``"<unit> on <thread>: file:line fn <- ..."`` for the last twelve
+        ``tldw_chatbook`` frames, innermost first. Six showed only the DB
+        layer, never the code that asked for the connection (TASK-48230).
     """
     frames = [
         frame
         for frame in traceback.extract_stack()[:-3]
         if frame.filename.startswith(_APP_PACKAGE)
-    ][-6:]
+    ][-12:]
     where = " <- ".join(
         f"{frame.filename[len(_APP_PACKAGE) :]}:{frame.lineno} {frame.name}"
         for frame in reversed(frames)
