@@ -5560,8 +5560,19 @@ def test_hidden_db_legacy_cas_miss_with_unavailable_reader_marks_live_stale(
         assert "reload" in transcript.content.lower()
 
         from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+        from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
+        from tldw_chatbook.Chat.console_turn_context import ConsoleTurnConfigurationSnapshot
 
-        controller = ConsoleChatController(store=store, provider_gateway=object())
+        # The estimate captures settings before it reads the quarantined history.
+        # Supply the turn directly so config admission cannot mask the reload guard.
+        controller = ConsoleChatController(
+            store=store,
+            provider_gateway=object(),
+            turn_context_provider=lambda session_id: ConsoleTurnConfigurationSnapshot.capture(
+                session_id=session_id,
+                provider_selection=ConsoleProviderSelection(provider="openai"),
+            ),
+        )
         with pytest.raises(RuntimeError, match="reload"):
             controller._provider_messages_for_session(
                 store.session_id_for_message(assistant.id)
