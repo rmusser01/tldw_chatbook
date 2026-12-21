@@ -762,7 +762,7 @@ class SpeechTTSSettingsPanel(Vertical):
             published: bool = False,
         ) -> None:
             self.owner = owner
-            self.published = published  # the shell already holds `snapshot`
+            self.published = published  # the announce already offered `snapshot` to the shell
             self.is_modified = is_modified
             self.state = deepcopy(state)
             self.original_state = deepcopy(original_state)
