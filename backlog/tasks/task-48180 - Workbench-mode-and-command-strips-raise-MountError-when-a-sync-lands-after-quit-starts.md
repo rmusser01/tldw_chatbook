@@ -69,7 +69,7 @@ This is the shutdown window that TASK-41500 recorded in `backlog/docs/lessons-te
 
 Three late placements fail the no-pruning check: the mode strip's guard just before `mount`, the command strip's after `_build_button` writes the id map, and the bar's after its removal loop.
 
-**Verified (2026-12-21, dev 0c3af114d5).**
+**Verified (2026-12-21, dev 0c3af114d5).** The branch was then rebased onto dev 87eb18e611, whose two commits touch none of these files. Review round 4 re-ran the three test files on the rebased head (47 passed).
 - Both test files and `Tests/UI/test_console_projection_restyles.py` pass after round 3 (47 passed).
 - `Tests/UI/test_console_projection_restyles.py`, `test_console_run_tick_layout_requests.py` and `test_provider_context_display_controls.py` pass, and so do `Tests/Architecture/test_module_size_ratchet.py` and `test_screen_size_ratchet.py`. With the two test files above that is 324 passed, run after round 1.
 - Preflight passes on the round-2 head; round 3 changed no census or derived file (3,339 entries against the 3,339 floor, mypy ratchet OK). So do `ruff --select F` and `Tests/lint/ruff_gate.py`, the selection CI's lint job runs (993 findings, all at or under baseline).

@@ -3,7 +3,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from textual.widgets import Button
+from textual.app import App
+from textual.widgets import Button, Static
 
 from tldw_chatbook.UI.Workbench.workbench_state import (
     RecoveryState,
@@ -405,9 +406,6 @@ async def test_mode_strip_rewrites_only_a_chip_whose_label_changed(monkeypatch):
     ``Static.update`` asks for a whole-screen layout even for the copy a chip
     already shows. Classes still follow every change; only new copy is written.
     """
-    from textual.app import App
-    from textual.widgets import Static
-
     modes = (
         WorkbenchMode(id="chat", label="Chat", active=True, status="ready"),
         WorkbenchMode(id="rag", label="RAG", status="empty"),
@@ -460,8 +458,6 @@ async def test_strips_mount_nothing_once_the_app_is_exiting():
     another must then change nothing: no removal, no mount, no id-map write,
     and nothing recorded as pushed, so the same snapshot still applies later.
     """
-    from textual.app import App
-
     modes = (
         WorkbenchMode(id="chat", label="Chat", active=True),
         WorkbenchMode(id="rag", label="RAG"),
