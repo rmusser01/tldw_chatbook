@@ -42,6 +42,9 @@ import pytest
 
 from Tests.private_profile import private_profile_test
 from Tests.UI.console_controller_stubs import context_spend_for_test
+from tldw_chatbook.UI.Console_Modules.view_workers import (
+    _GROUPS as CONSOLE_FINITE_WORKER_GROUPS,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -109,7 +112,7 @@ async def _settle(
 
 
 async def _settle_publications(pilot: Any, screen: Any, timeout: float = 60.0) -> None:
-    """Wait until no finite Console worker, or a full sync one publishes, is running.
+    """Wait until no worker in the Console's finite groups, or a full sync, is running.
 
     TASK-36390: the fixture's own cold reads finish on workers. On a loaded
     machine a fixed settle window could end before one of them published a
@@ -123,12 +126,6 @@ async def _settle_publications(pilot: Any, screen: Any, timeout: float = 60.0) -
     billed its helper spawn ("helper_spawns: 1 > ceiling 0"). The wait now
     covers every group the Console itself counts as finite work.
     """
-    # Imported here, like every app import in this file: the private profile
-    # must be in place before the package loads.
-    from tldw_chatbook.UI.Console_Modules.view_workers import (
-        _GROUPS as console_worker_groups,
-    )
-
     deadline = asyncio.get_running_loop().time() + timeout
     quiet = 0
     while quiet < 3:
@@ -137,7 +134,7 @@ async def _settle_publications(pilot: Any, screen: Any, timeout: float = 60.0) -
         busy = sorted(
             worker.group
             for worker in pilot.app.workers
-            if worker.group in console_worker_groups and not worker.is_finished
+            if worker.group in CONSOLE_FINITE_WORKER_GROUPS and not worker.is_finished
         )
         if screen._console_sync_in_progress:
             busy.append("sync_in_progress")
@@ -806,6 +803,9 @@ async def _census(
         # which restores the cadence and bills the actual callback once.
         screen._console_draft_spend_refresh.delay_seconds = 3600.0
 
+        # TASK-48230: keep this after the credential poll stops. Its idle syncs
+        # re-ask the 1 s workspace-availability read, so the settle could not
+        # go quiet while the poll runs.
         await _settle_publications(pilot, screen)
         assert full_syncs_seen[0] > 0, "no full sync seen: the counted seam moved"
         _TYPING_BURST_CALLERS.clear()
