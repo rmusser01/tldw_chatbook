@@ -2497,16 +2497,24 @@ def pending_dispatch_branch_refusal(
     )
 
 
-def branches_held(store: Any, session_id: str) -> bool:
-    """Whether a dispatch checkpoint in the chat makes the store's branch guard
-    refuse any branch change (another window's reply, or this one's)."""
+#: The store's refusal to move the cursor off a dispatch checkpoint's reply.
+CURSOR_REFUSAL = "Conversation cursor change was refused."
+
+
+def branch_move_refused(move: Callable[..., Any], *args: Any) -> bool:
+    """Run one branch change; True when a dispatch checkpoint's guard refused it.
+
+    The branch guard and the cursor guard refuse while a checkpoint lives in
+    the chat (another window's reply, or this one's), in the same transaction
+    as the change. Any other error is raised.
+    """
     try:
-        with store._dispatch_branch_mutation(session_id):
-            return False
-    except ValueError as error:
-        if str(error) != PENDING_BRANCH_REFUSAL:
+        move(*args)
+    except (ValueError, RuntimeError) as error:
+        if str(error) not in {PENDING_BRANCH_REFUSAL, CURSOR_REFUSAL}:
             raise
         return True
+    return False
 
 
 def pending_dispatch_refusal_copy(controller: Any, session_id: str) -> str:

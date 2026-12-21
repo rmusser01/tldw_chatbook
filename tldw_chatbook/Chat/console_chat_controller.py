@@ -19369,34 +19369,29 @@ class ConsoleChatController:
             persisted_sibling = self.store.get_message(new_message.id)
         except KeyError:
             persisted_sibling = None
-        from .console_dispatch_repository import branches_held
+        if persisted_sibling is not None and persisted_sibling.status == "failed":
+            from .console_dispatch_repository import branch_move_refused
 
-        if (
-            persisted_sibling is not None
-            and persisted_sibling.status == "failed"
-            # TASK-33621.195: another reply's checkpoint refuses any branch move,
-            # so this one stays on its failed sibling, as an Edit & resend does.
-            and not branches_held(self.store, session_id)
-        ):
             active_messages = self.store.messages_for_session(session_id)
             failure_row = active_messages[-1] if active_messages else None
-            if (
+            if not (
                 failure_row is not None
                 and failure_row.role is ConsoleMessageRole.SYSTEM
                 and failure_row.id not in existing_message_ids
             ):
-                # Provider failure rows are transcript-only. Re-home the row
-                # from beneath the failed sibling onto the restored original
-                # branch so the failure remains visible without keeping the
-                # failed replacement in model history.
-                self.store.delete_message(failure_row.id)
-            self.store.set_active_leaf(session_id, message_id)
-            if (
-                failure_row is not None
-                and failure_row.role is ConsoleMessageRole.SYSTEM
-                and failure_row.id not in existing_message_ids
+                failure_row = None
+            # Provider failure rows are transcript-only. Re-home the row
+            # from beneath the failed sibling onto the restored original
+            # branch so the failure remains visible without keeping the
+            # failed replacement in model history. TASK-33621.195: a dispatch
+            # checkpoint's guards refuse these moves; the failed sibling then
+            # stays, with its reason beneath it, as an Edit & resend's does.
+            if failure_row is None or not branch_move_refused(
+                self.store.delete_message, failure_row.id
             ):
-                self._append_failure_system_row(session_id, failure_row.content)
+                branch_move_refused(self.store.set_active_leaf, session_id, message_id)
+                if failure_row is not None:
+                    self._append_failure_system_row(session_id, failure_row.content)
         replacement_event_id = (
             f"message:{persisted_sibling.persisted_message_id}"
             if persisted_sibling is not None

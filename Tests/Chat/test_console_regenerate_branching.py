@@ -151,6 +151,82 @@ async def test_regenerate_stream_failure_retains_failed_sibling_and_restores_anc
     )
 
 
+def _refusing_rehome(monkeypatch, store, anchor_id, refused):
+    """Make one re-home move fail as a dispatch checkpoint's guard, or not."""
+    from tldw_chatbook.Chat.console_dispatch_repository import (
+        CURSOR_REFUSAL,
+        PENDING_BRANCH_REFUSAL,
+    )
+
+    real_delete, real_leaf = store.delete_message, store.set_active_leaf
+
+    def delete(message_id, **kwargs):
+        if refused in {"delete", "other"}:
+            raise ValueError(PENDING_BRANCH_REFUSAL if refused == "delete" else "other")
+        return real_delete(message_id, **kwargs)
+
+    def set_leaf(session_id, message_id):
+        if refused == "cursor" and message_id == anchor_id:
+            raise RuntimeError(CURSOR_REFUSAL)
+        return real_leaf(session_id, message_id)
+
+    monkeypatch.setattr(store, "delete_message", delete)
+    monkeypatch.setattr(store, "set_active_leaf", set_leaf)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refused", ["delete", "cursor"])
+async def test_a_failed_regenerate_keeps_its_sibling_when_a_dispatch_guard_refuses(
+    monkeypatch, refused
+):
+    """TASK-33621.195: another window's reply can commit its checkpoint after
+    this reply failed and before its re-home. The branch guard then refuses the
+    failure row's delete, or the cursor guard the move back; the failed sibling
+    stays, with its reason beneath it. Red before review r3: the guard's error
+    escaped regenerate_message."""
+    store = ConsoleChatStore()
+    controller = ConsoleChatController(
+        store=store, provider_gateway=FailingBeforeAnyChunkGateway()
+    )
+    session = store.ensure_session()
+    u1 = store.append_message(session.id, role=ConsoleMessageRole.USER, content="Hi")
+    a1 = store.append_message(
+        session.id, role=ConsoleMessageRole.ASSISTANT, content="seed"
+    )
+    _refusing_rehome(monkeypatch, store, a1.id, refused)
+
+    result = await controller.regenerate_message(a1.id)
+
+    assert result.accepted is True
+    assert "Provider stream failed:" in result.visible_copy
+    path = store.messages_for_session(session.id)
+    assert [row.id for row in path][0] == u1.id and len(path) == 3
+    failed, reason = path[1:]
+    assert (failed.status, failed.id != a1.id) == ("failed", True)
+    assert (reason.role, reason.content) == (
+        ConsoleMessageRole.SYSTEM,
+        result.visible_copy,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_failed_regenerate_raises_any_other_rehome_error(monkeypatch):
+    """Only the dispatch guards' own refusals are tolerated (TASK-33621.195)."""
+    store = ConsoleChatStore()
+    controller = ConsoleChatController(
+        store=store, provider_gateway=FailingBeforeAnyChunkGateway()
+    )
+    session = store.ensure_session()
+    store.append_message(session.id, role=ConsoleMessageRole.USER, content="Hi")
+    a1 = store.append_message(
+        session.id, role=ConsoleMessageRole.ASSISTANT, content="seed"
+    )
+    _refusing_rehome(monkeypatch, store, a1.id, "other")
+
+    with pytest.raises(ValueError, match="other"):
+        await controller.regenerate_message(a1.id)
+
+
 @pytest.mark.asyncio
 async def test_regenerate_mid_conversation_failure_restores_selected_anchor_not_former_tail():
     store = ConsoleChatStore()

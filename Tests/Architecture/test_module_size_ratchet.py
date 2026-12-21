@@ -576,7 +576,9 @@ _BUDGETS: dict[str, int] = {
     # import and its except clause): 29,300, exact.
     # 2026-12-20, PR #3839 review r2 (same rule): +8, a failed Regenerate stays on
     # its sibling while a dispatch checkpoint holds the chat: 29,308, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29308,
+    # 2026-12-21, PR #3839 review r3: -5, that re-home now tolerates the guards'
+    # refusals instead of predicting them: 29,303, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29303,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
