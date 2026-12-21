@@ -177,6 +177,30 @@ class ChatReplyBudgetExhaustedError(ChatProviderError):
         self.gateway_sentence = True
 
 
+class ChatToolCallTooLargeError(ChatProviderError):
+    """A streamed reply's tool-call arguments passed their size cap.
+
+    TASK-47845 review: a server ignoring Max tokens could stream one tool
+    call, or call after call, forever, its growth feeding the stall
+    watchdog. A 413 that ``Agents/model_retry`` never retries (a retry can
+    stream the cap again); ``message`` is the finished sentence on every
+    route.
+    """
+
+    def __init__(self, limit_bytes: int, *, total: bool = False) -> None:
+        what = "This reply's tool calls" if total else "Its arguments"
+        together = " together" if total else ""
+        message = (
+            f"Tool call stopped: it was too large. {what} passed "
+            f"{limit_bytes / 1_048_576:g} MB{together}, more than any tool "
+            "accepts, which usually means the server is ignoring Max tokens. "
+            "Lower Max tokens or ask for a smaller change."
+        )
+        super().__init__(message, status_code=413)
+        self.console_copy = message
+        self.gateway_sentence = True
+
+
 def length_stop_facts(payload: object) -> tuple[bool, bool]:
     """Read one OpenAI-shaped completion or stream chunk (TASK-47844).
 

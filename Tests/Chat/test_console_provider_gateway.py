@@ -7889,6 +7889,86 @@ def test_a_tool_call_past_the_size_cap_is_stopped_with_plain_copy(monkeypatch):
     assert "Max tokens" in copy and "[" not in copy, copy
 
 
+_TOO_LARGE_COPY = (
+    "Tool call stopped: it was too large. Its arguments passed 1 MB, more "
+    "than any tool accepts, which usually means the server is ignoring Max "
+    "tokens. Lower Max tokens or ask for a smaller change."
+)
+
+
+def _oversized_tool_call_stream(calls):
+    def chat_api_call(**_kwargs):
+        calls.append(1)
+        yield _sse(_delta_fragment(0, call_id="w1", name="fs_write"))
+        for _ in range(3):
+            yield _sse(_delta_fragment(0, arguments="x" * 400_000))
+        yield "data: [DONE]"
+
+    return chat_api_call
+
+
+@pytest.mark.asyncio
+async def test_an_oversized_tool_call_is_terminal_and_keeps_its_copy(monkeypatch):
+    """P0 review round 2: the cap was a bare ChatProviderError, a 502, so an
+    agent run re-generated the reply (each retry could stream the cap again)
+    and the copy read "provider unavailable. Status: 502"."""
+    from tldw_chatbook.Agents.model_retry import is_transient_model_error
+    from tldw_chatbook.Chat import console_tool_call_stream as stream_module
+    from tldw_chatbook.Chat.provider_failures import describe_stream_failure
+
+    monkeypatch.setattr(stream_module, "MAX_TOOL_CALL_ARGUMENT_BYTES", 1_048_576)
+    calls = []
+    gateway = ConsoleProviderGateway(
+        config_provider=lambda: {"api_settings": {"groq": {"api_key": "sk-test"}}},
+        chat_api_call_fn=_oversized_tool_call_stream(calls),
+    )
+    resolution = await gateway.resolve_for_send(
+        ConsoleProviderSelection(
+            provider="groq", explicit_model="llama3-groq", streaming=True
+        )
+    )
+
+    with pytest.raises(ChatProviderError) as refused:
+        await _collect(gateway, resolution, tools=TOOLS)
+
+    error = refused.value
+    assert error.status_code == 413
+    assert not is_transient_model_error(error)
+    assert error.console_copy == _TOO_LARGE_COPY
+    assert describe_stream_failure(error) == _TOO_LARGE_COPY
+    assert calls == [1]  # not re-sent without streaming either
+
+
+def test_tool_calls_past_the_stream_total_are_stopped_too(monkeypatch):
+    """P0 review round 2: the cap was per call index, so a server could open
+    index after index at 8 MB each. One stream's calls share a 16 MB total."""
+    from tldw_chatbook.Agents.model_retry import is_transient_model_error
+    from tldw_chatbook.Chat import console_tool_call_stream
+    from tldw_chatbook.Chat.console_provider_gateway import _ToolCallAccumulator
+
+    assert console_tool_call_stream.MAX_TOOL_CALL_STREAM_BYTES == 16 * 1024 * 1024
+    monkeypatch.setattr(console_tool_call_stream, "MAX_TOOL_CALL_ARGUMENT_BYTES", 1_048_576)
+    monkeypatch.setattr(console_tool_call_stream, "MAX_TOOL_CALL_STREAM_BYTES", 2_097_152)
+    accumulator = _ToolCallAccumulator()
+    for index in range(2):
+        accumulator.feed_payload(
+            _delta_fragment(index, call_id=f"w{index}", name="fs_write", arguments="x" * 1_000_000)
+        )
+    with pytest.raises(ChatProviderError) as refused:
+        accumulator.feed_payload(
+            _delta_fragment(2, call_id="w2", name="fs_write", arguments="x" * 200_000)
+        )
+
+    assert refused.value.status_code == 413
+    assert not is_transient_model_error(refused.value)
+    assert refused.value.console_copy == (
+        "Tool call stopped: it was too large. This reply's tool calls passed "
+        "2 MB together, more than any tool accepts, which usually means the "
+        "server is ignoring Max tokens. Lower Max tokens or ask for a smaller "
+        "change."
+    )
+
+
 @pytest.mark.asyncio
 async def test_tools_run_with_neither_content_nor_calls_raises_instead_of_silent_empty() -> (
     None

@@ -38,6 +38,7 @@ from tldw_chatbook.Provider_Contract import (
     ChatConfigurationError,
     ChatProviderError,
     ChatReplyBudgetExhaustedError,
+    ChatToolCallTooLargeError,
     length_stop_facts,
 )
 from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
@@ -1570,7 +1571,7 @@ def safe_provider_error_copy(
     )
     if provider_copy == _PROVIDER_REQUEST_FAILED_COPY:
         return provider_copy
-    if isinstance(exc, ChatReplyBudgetExhaustedError):  # its own finished sentence
+    if isinstance(exc, (ChatReplyBudgetExhaustedError, ChatToolCallTooLargeError)):
         return _sanitized_provider_diagnostic(exc.console_copy, known_credentials=known_credentials)
     status_code = getattr(exc, "status_code", None)
     field = getattr(exc, "field", None)
