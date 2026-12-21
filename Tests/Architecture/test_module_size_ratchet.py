@@ -180,6 +180,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-24 rebase onto dev 9fa2bf1b1d: exact measurement.
     # 2026-12-08, PR #3839 (TASK-33621.195 rebased onto dev): 2926 -> 2933 (+7), exact.
     # 2026-12-20, rebased onto dev d926f130a7 (2,926 measured): the same +7, 2,933, exact.
+    # 2026-12-21, PR #3839 rebased onto dev e5e4419746 (same rule): 2,926 measured, +7: 2,933.
     "tldw_chatbook/Chat/console_display_state.py": 2933,
     "tldw_chatbook/Widgets/Console/console_selection.py": 379,
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
@@ -578,6 +579,8 @@ _BUDGETS: dict[str, int] = {
     # its sibling while a dispatch checkpoint holds the chat: 29,308, exact.
     # 2026-12-21, PR #3839 review r3: -5, that re-home now tolerates the guards'
     # refusals instead of predicting them: 29,303, exact.
+    # 2026-12-21, PR #3839 rebased onto dev e5e4419746 (same rule): 29,248 measured,
+    # +55 (47 + 5 + 8 - 5): 29,303.
     "tldw_chatbook/Chat/console_chat_controller.py": 29303,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
@@ -688,6 +691,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-20, PR #3839 (TASK-33621.195) rebased onto dev d926f130a7 (owner rule:
     # raise by the change's own lines): dev measures 22,428; the held-elsewhere
     # read, the liveness refresh and the lock release at each settlement add 54: 22,482, exact.
+    # 2026-12-21, PR #3839 rebased onto dev e5e4419746 (same rule): 22,428 measured, +54: 22,482.
     "tldw_chatbook/Chat/console_chat_store.py": 22411,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
@@ -1201,7 +1205,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-20, PR #3839 (TASK-33621.195) rebased onto dev d926f130a7 (owner rule:
     # raise by the change's own lines): dev measures 8,536; the
     # checkpoint-free row reads its card's first sentence (+4): 8,540, exact.
-    "tldw_chatbook/Widgets/Console/console_transcript.py": 8540,
+    # 2026-12-21, PR #3839 rebased onto dev e5e4419746 (same rule): dev measures 8,529
+    # (7 under its row), +4: 8,533, exact.
+    "tldw_chatbook/Widgets/Console/console_transcript.py": 8533,
     # TASK-33003 (Phase 3) ends at 7,764 measured, down from 7,802: .2 moved
     # the control-height rules to app CSS, .4/.5/.8 spent part of that.
     # TASK-33006.1 lowers it to 7,516: the Model view's field rows, Source
@@ -2002,6 +2008,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-20, PR #3839 (TASK-33621.195) rebased onto dev d926f130a7 (owner rule:
     # raise by the change's own lines): dev measures 7,269; the other-window
     # send-blocked copy adds 13: 7,282, exact.
+    # 2026-12-21, PR #3839 rebased onto dev e5e4419746 (same rule): 7,269 measured, +13: 7,282.
     "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7282,
     # TASK-33628.1 moves tab-close loss projection/copy into shared loss_inventory.
     # PR3303, 2026-10-31: explicit user size waiver; exact integrated measurement.
@@ -2532,6 +2539,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-20, PR #3839 (TASK-33621.195) rebased onto dev d926f130a7 (owner rule:
     # raise by the change's own lines): dev measures 4,229; the pending
     # reply row's checkpoint save adds 19: 4,248, exact.
+    # 2026-12-21, PR #3839 rebased onto dev e5e4419746 (same rule): 4,229 measured, +19: 4,248.
     "tldw_chatbook/Chat/chat_persistence_service.py": 4227,
     "tldw_chatbook/UI/Screens/evals_screen.py": 4211,
     # 2026-11-02, TASK-37655 review (owner rule: a fix over a size ratchet
