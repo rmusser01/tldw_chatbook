@@ -172,3 +172,47 @@ def test_a_mid_run_refusal_on_a_verified_window_is_not_called_assumed() -> None:
         "/compact to summarize older turns, start a new chat, or lower Max "
         "tokens in Chat settings ▸ Model and generation (Ctrl+O)."
     )
+
+
+def test_a_mid_run_refusal_gives_what_the_request_needs_and_what_was_left() -> None:
+    """TASK-47846 review: the refusal carries the numbers it compared."""
+    copy = agent_context_overflow_copy(
+        model="gpt-test",
+        window_tokens=32_768,
+        window_estimated=False,
+        used_tokens=31_000,
+        available_tokens=28_672,
+    )
+
+    assert copy.startswith(
+        "Agent run stopped: its next request needs 31,000 tokens, but "
+        "gpt-test's 32,768-token context window leaves 28,672 with room kept "
+        "for the reply. Run /compact"
+    )
+
+
+def test_a_request_that_could_not_be_counted_does_not_blame_the_window() -> None:
+    copy = agent_context_overflow_copy(
+        model="gpt-test",
+        window_tokens=32_768,
+        window_estimated=True,
+        cause="count_failed",
+    )
+
+    assert copy == (
+        "Agent run stopped: the size of its next request could not be "
+        "counted, so it was not sent. Try again, or start a new chat."
+    )
+
+
+def test_a_model_with_no_usable_limit_says_where_to_set_one() -> None:
+    copy = agent_context_overflow_copy(
+        model="gpt-test", window_tokens=None, window_estimated=False, cause="invalid_limit"
+    )
+
+    assert copy == (
+        "Agent run stopped: there is no usable context window or Max tokens "
+        "to check gpt-test's next request against, so it was not sent. Set "
+        f"the model's context window in {MODEL_WINDOW_SETTING}, or check "
+        f"{MAX_TOKENS_SETTING}."
+    )
