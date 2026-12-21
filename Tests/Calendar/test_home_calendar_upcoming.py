@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -369,6 +370,170 @@ async def test_western_timezone_all_day_and_in_progress_boundaries(tmp_path: Pat
         assert state.rows[3].anchor_date_iso == "2026-12-23"
     finally:
         local_svc.close()
+
+
+@pytest.mark.asyncio
+async def test_western_timezone_utc_all_day_timestamp_and_civil_midnight_query_window() -> None:
+    from tldw_chatbook.Home.calendar_upcoming import load_home_calendar_upcoming
+
+    pst = timezone(timedelta(hours=-8))
+    now_pst = datetime(2026, 12, 21, 18, 0, 0, tzinfo=pst)
+    captured_windows: list[tuple[str, str]] = []
+
+    class _CapturingScope:
+        async def peek_agenda(
+            self,
+            start_at: str,
+            end_at: str,
+            *,
+            include_scheduled_tasks: bool = True,
+            mode: str | None = None,
+        ) -> Any:
+            captured_windows.append((start_at, end_at))
+            return SimpleNamespace(
+                start_at=start_at,
+                end_at=end_at,
+                items=[
+                    CalendarViewItemResponse(
+                        id="calendar_item:utc-all-day",
+                        title="UTC midnight all-day",
+                        kind="event",
+                        source_owner="tldw",
+                        start_at="2026-12-21T00:00:00Z",
+                        end_at=None,
+                        calendar_id=1,
+                        calendar_item_id=101,
+                        all_day=True,
+                        status="confirmed",
+                    ),
+                    SimpleNamespace(
+                        id="calendar_item:weird-id",
+                        title="Malformed ID item",
+                        kind="event",
+                        source_owner="tldw",
+                        start_at="2026-12-21T19:00:00-08:00",
+                        end_at=None,
+                        due_at=None,
+                        calendar_item_id="not-an-int",
+                        all_day=False,
+                    ),
+                    SimpleNamespace(
+                        id="calendar_item:bool-id",
+                        title="Bool ID item",
+                        kind="event",
+                        source_owner="tldw",
+                        start_at="2026-12-21T19:30:00-08:00",
+                        end_at=None,
+                        due_at=None,
+                        calendar_item_id=True,
+                        all_day=False,
+                    ),
+                ],
+                partial=False,
+                warnings=[],
+            )
+
+    scope = _CapturingScope()
+    app_stub = SimpleNamespace(
+        get_calendar_active_source=lambda: "server",
+        get_existing_calendar_scope_service=lambda: scope,
+        has_local_calendar_db=lambda: False,
+        calendar_scope_service=scope,
+    )
+
+    state = await load_home_calendar_upcoming(app_stub, now=now_pst, limit=5, days=7)
+
+    assert len(captured_windows) == 1
+    assert captured_windows[0][0] == "2026-12-21T00:00:00+00:00"
+    assert state.status == "ready"
+    assert state.total_count == 3
+    assert state.rows[0].title == "UTC midnight all-day"
+    assert state.rows[0].when_label == "Today (All day)"
+    assert state.rows[0].anchor_date_iso == "2026-12-21"
+    assert state.rows[0].calendar_item_id == 101
+    assert state.rows[1].calendar_item_id is None
+    assert state.rows[2].calendar_item_id is None
+
+
+@pytest.mark.asyncio
+async def test_peek_agenda_runs_file_backed_off_loop_and_memory_inline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tldw_chatbook.Calendar_Interop.view_service import CalendarViewService
+
+    now = datetime(2026, 12, 21, 10, 0, 0, tzinfo=timezone.utc)
+    main_tid = threading.get_ident()
+    observed_tids: list[int] = []
+    closed_tids: list[int] = []
+    original_agenda = CalendarViewService.agenda
+    original_close = LocalCalendarDB.close
+
+    async def _recording_agenda(self, *args, **kwargs):
+        observed_tids.append(threading.get_ident())
+        return await original_agenda(self, *args, **kwargs)
+
+    def _recording_close(self) -> None:
+        closed_tids.append(threading.get_ident())
+        original_close(self)
+
+    monkeypatch.setattr(CalendarViewService, "agenda", _recording_agenda)
+    monkeypatch.setattr(LocalCalendarDB, "close", _recording_close)
+
+    # 1. File-backed DB runs expansion on a worker thread, closes worker handle, and keeps main thread usable.
+    file_svc = LocalCalendarService(
+        db_path=tmp_path / "threaded.db",
+        scheduling_service_provider=lambda: _StubSchedulingService([]),
+    )
+    try:
+        cal = file_svc.db.create_calendar(name="Work", timezone="UTC")
+        file_svc.db.create_item(
+            calendar_id=cal.id,
+            kind="event",
+            title="Threaded item",
+            start_at="2026-12-21T12:00:00Z",
+        )
+        observed_tids.clear()
+        closed_tids.clear()
+        resp = await file_svc.peek_agenda(
+            now.isoformat(),
+            (now + timedelta(days=7)).isoformat(),
+            include_scheduled_tasks=False,
+        )
+        assert len(resp.items) == 1
+        assert len(observed_tids) == 1
+        assert observed_tids[0] != main_tid
+        assert closed_tids == [observed_tids[0]]
+        # Main thread DB handle must remain intact after worker-thread cleanup.
+        assert len(file_svc.db.list_calendars()) == 1
+    finally:
+        file_svc.close()
+
+    # 2. In-memory DB runs expansion inline on the owning thread without closing the in-memory DB.
+    mem_svc = LocalCalendarService(
+        db_path=":memory:",
+        scheduling_service_provider=lambda: _StubSchedulingService([]),
+    )
+    try:
+        cal = mem_svc.db.create_calendar(name="Mem", timezone="UTC")
+        mem_svc.db.create_item(
+            calendar_id=cal.id,
+            kind="event",
+            title="Memory item",
+            start_at="2026-12-21T12:00:00Z",
+        )
+        observed_tids.clear()
+        closed_tids.clear()
+        resp = await mem_svc.peek_agenda(
+            now.isoformat(),
+            (now + timedelta(days=7)).isoformat(),
+            include_scheduled_tasks=False,
+        )
+        assert len(resp.items) == 1
+        assert len(observed_tids) == 1
+        assert observed_tids[0] == main_tid
+        assert closed_tids == []
+    finally:
+        mem_svc.close()
 
 
 @pytest.mark.asyncio

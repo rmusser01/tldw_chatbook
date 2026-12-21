@@ -834,18 +834,22 @@ class LocalCalendarService:
             )
         else:
             def _read_db_agenda() -> CalendarViewResponse:
-                view_svc = CalendarViewService(
-                    db=self.db,
-                    scheduled_tasks_loader=None,
-                    author_user_id=self.author_user_id,
-                )
-                return asyncio.run(
-                    view_svc.agenda(
-                        win_start_dt,
-                        win_end_dt,
-                        filters=db_filters,
+                db = self.db
+                try:
+                    view_svc = CalendarViewService(
+                        db=db,
+                        scheduled_tasks_loader=None,
+                        author_user_id=self.author_user_id,
                     )
-                )
+                    return asyncio.run(
+                        view_svc.agenda(
+                            win_start_dt,
+                            win_end_dt,
+                            filters=db_filters,
+                        )
+                    )
+                finally:
+                    db.close()
 
             response = await asyncio.to_thread(_read_db_agenda)
 

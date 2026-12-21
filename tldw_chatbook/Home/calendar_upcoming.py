@@ -94,10 +94,9 @@ def _parse_temporal(value: Any) -> tuple[date | datetime | None, bool]:
         return (None, False)
 
 
-def _extract_civil_date(parsed: date | datetime, local_tz: tzinfo) -> date:
+def _extract_civil_date(parsed: date | datetime) -> date:
+    """Extract the civil calendar date without shifting all-day timestamps across timezones."""
     if isinstance(parsed, datetime):
-        if parsed.tzinfo is not None:
-            return parsed.astimezone(local_tz).date()
         return parsed.date()
     return parsed
 
@@ -128,7 +127,7 @@ def _format_when_label(item: Any, now_local: datetime) -> tuple[str, str]:
         return ("Upcoming", today.isoformat())
 
     if is_all_day or is_date_only:
-        target_date = _extract_civil_date(parsed, local_tz)
+        target_date = _extract_civil_date(parsed)
         day_prefix = _format_day_prefix(target_date, today)
         return (f"{day_prefix} (All day)", target_date.isoformat())
 
@@ -156,12 +155,12 @@ def _item_is_upcoming(
         return False
 
     if is_all_day or start_is_date_only:
-        start_date = _extract_civil_date(start_parsed, local_tz)
+        start_date = _extract_civil_date(start_parsed)
         end_date: date | None = None
         if raw_end is not None:
             end_parsed, _ = _parse_temporal(raw_end)
             if end_parsed is not None:
-                end_date = _extract_civil_date(end_parsed, local_tz)
+                end_date = _extract_civil_date(end_parsed)
         eff_end = (
             end_date
             if (end_date is not None and end_date > start_date)
@@ -208,7 +207,7 @@ def _sort_key_for_upcoming_item(item: Any, local_tz: tzinfo) -> tuple[datetime, 
     if parsed is None:
         return (datetime.max.replace(tzinfo=timezone.utc), item_id)
     if is_all_day or is_date_only:
-        civil_date = _extract_civil_date(parsed, local_tz)
+        civil_date = _extract_civil_date(parsed)
         dt_utc = datetime.combine(civil_date, time.min, tzinfo=local_tz).astimezone(
             timezone.utc
         )
@@ -435,7 +434,10 @@ async def load_home_calendar_upcoming(
     local_day_start_utc = datetime.combine(
         now_local.date(), time.min, tzinfo=local_tz
     ).astimezone(timezone.utc)
-    query_start_utc = min(now_utc, local_day_start_utc)
+    civil_day_start_utc = datetime.combine(
+        now_local.date(), time.min, tzinfo=timezone.utc
+    )
+    query_start_utc = min(now_utc, local_day_start_utc, civil_day_start_utc)
     window_end_local = now_local + timedelta(days=safe_days)
     query_end_utc = now_utc + timedelta(days=safe_days)
 
@@ -485,9 +487,13 @@ async def load_home_calendar_upcoming(
     for idx, item in enumerate(filtered_items[:safe_limit]):
         when_label, anchor_date_iso = _format_when_label(item, now_local)
         raw_cal_item_id = getattr(item, "calendar_item_id", None)
-        calendar_item_id = (
-            int(raw_cal_item_id) if raw_cal_item_id is not None else None
-        )
+        if raw_cal_item_id is None or isinstance(raw_cal_item_id, bool):
+            calendar_item_id = None
+        else:
+            try:
+                calendar_item_id = int(raw_cal_item_id)
+            except (TypeError, ValueError):
+                calendar_item_id = None
         rows.append(
             HomeCalendarUpcomingRow(
                 row_id=f"cal-row-{idx}",
