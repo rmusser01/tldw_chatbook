@@ -6411,7 +6411,7 @@ class ConsoleAgentBridge:
         turn_skill_bindings: tuple[str, ...] = (),
         on_request_tools: Callable[[tuple[str, ...], tuple[str, ...]], None]
         | None = None,
-        on_tool_surface_selected: Callable[[int], None] | None = None,
+        on_tool_surface_selected: Callable[[Any], None] | None = None,
         turn_bundle_block: str = "",
         request_skill_install_confirm: Callable[[str], bool] | None = None,
         request_skill_script_confirm: Callable[[dict], dict] | None = None,
@@ -6680,7 +6680,7 @@ class ConsoleAgentBridge:
         code_review_provider: Any | None = None,
         on_request_tools: Callable[[tuple[str, ...], tuple[str, ...]], None]
         | None = None,
-        on_tool_surface_selected: Callable[[int], None] | None = None,
+        on_tool_surface_selected: Callable[[Any], None] | None = None,
         session_disabled_tools: Collection[str] = (),
         _workflow_preparation: Any | None = None,
         native_provider_dispatched: Callable[[], None] | None = None,

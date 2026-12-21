@@ -24,6 +24,7 @@ from Tests.Chat.test_console_light_tool_surface import (
 )
 from tldw_chatbook.Chat.console_agent_bridge import build_console_first_request_plan
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatSession
+from tldw_chatbook.Chat.cost_display import format_token_count
 from tldw_chatbook.Chat.console_context_compaction import ConsoleCompactionPreflight
 from tldw_chatbook.config import save_setting_to_cli_config
 from tldw_chatbook.Utils.token_counter import ContextWindowResolution
@@ -1443,11 +1444,83 @@ def test_review_tools_chip_uses_selected_request_count(tmp_path, window, expecte
         local_provider=_AskUserProvider(),
         on_tool_surface_selected=selected.append,
     )
-    assert selected == [expected]
+    # TASK-47904: four tools are configured (read_file on), so both windows
+    # send fewer, and the chip says how many, why, and their size.
+    (selection,) = selected
+    assert selection.sent == expected
+    assert selection.shortfall == "context window too small"
+    assert (selection.schema_tokens > 0) is (expected > 0)
     chip = ConsoleControlState.from_values(
-        tool_count=4, selected_tool_count=selected[0], tools_estimate=True
+        tool_count=4, selected_tool_count=selection, tools_estimate=True
     )
-    assert chip.tools_label == ("Tools: —" if expected == 0 else "Tools: 3 offered")
+    assert chip.tools_active
+    assert chip.tools_label == (
+        "Tools: none sent (context window too small)"
+        if expected == 0
+        else f"Tools: 3 sent (context window too small) · "
+        f"{format_token_count(selection.schema_tokens)} tokens"
+    )
+
+
+@pytest.mark.parametrize("verified", [True, False], ids=["too-small", "unknown"])
+def test_tools_chip_names_a_tool_less_send_and_why(tmp_path, verified):
+    """TASK-47904, zero-planned: the chip read 'Tools: 3 available' while the
+    request carried no tools; now it says none were sent and why."""
+    from Tests.Chat.test_console_agent_bridge import _test_resolution
+    from tldw_chatbook.Chat.console_display_state import ConsoleControlState
+
+    bridge, gateway, session, assistant = _production_bridge(tmp_path, [["hi"]])
+    bridge._native_tools_enabled = lambda: False
+    selected = []
+    resolution = _test_resolution(
+        max_tokens=1024,
+        context_window=ContextWindowResolution(
+            4096 if verified else 1536, "server metadata", verified
+        ),
+    )
+    _send(
+        bridge,
+        session,
+        assistant,
+        resolution,
+        local_provider=_AskUserProvider(),
+        on_tool_surface_selected=selected.append,
+    )
+
+    assert (gateway.tools_seen[-1] or []) == []
+    why = "context window too small" if verified else "context window not yet known"
+    chip = ConsoleControlState.from_values(
+        tool_count=3, selected_tool_count=selected[0], tools_estimate=True
+    )
+    assert chip.tools_active
+    assert chip.tools_label == f"Tools: none sent ({why})"
+
+
+@pytest.mark.parametrize("plan", ["full", "compact"])
+def test_tools_chip_shows_what_a_full_agent_send_carries(tmp_path, plan):
+    """TASK-47904: a full-tools send carried 68 tools (~13.8k tokens of
+    schema) with no size shown; a compact one looked the same as a full one."""
+    from tldw_chatbook.Chat.console_display_state import ConsoleControlState
+
+    assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
+    bridge, gateway, session, assistant = _production_bridge(tmp_path, [["hi"]])
+    selected = []
+    resolution = _roomy_native() if plan == "full" else _llama_fenced_8k()
+    _send(bridge, session, assistant, resolution, on_tool_surface_selected=selected.append)
+
+    (selection,) = selected
+    chip = ConsoleControlState.from_values(selected_tool_count=selection, tools_estimate=True)
+    size = f"{format_token_count(selection.schema_tokens)} tokens"
+    assert selection.schema_tokens > 0
+    if plan == "full":
+        assert selection.sent == len(_native_names(gateway))
+        assert selection.shortfall == ""
+        assert chip.tools_label == f"Tools: {selection.sent} offered · {size}"
+    else:
+        assert selection.shortfall == "context window too small"
+        assert chip.tools_label == (
+            f"Tools: {selection.sent} sent (context window too small) · {size}"
+        )
 
 
 def test_review_catalog_only_chip_names_availability():

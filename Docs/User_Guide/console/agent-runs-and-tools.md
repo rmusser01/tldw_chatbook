@@ -500,7 +500,12 @@ cancel a child, and how its token spend shows up.
 
 **In the status chips** (above the composer) — "Tools: N ready" counts the
 tools available to the agent (the chip stays hidden until tools are counted,
-which happens after your first send), and
+which happens after your first send). Once a send is planned, the chip reads
+what that send carries and the size of its tool schemas, for example
+"Tools: 68 offered · 13.8k tokens". When the send carries fewer tools than
+the chat has, it says how many and why: "Tools: 3 sent (context window too
+small) · 412 tokens", or "Tools: none sent (context window not yet known)"
+for a local server whose window the app has not read yet. And
 "Approvals: N pending" counts outstanding tool-approval rounds in the viewed
 conversation; a round may contain several calls. Chat-creation confirmations
 use "Waiting for your confirmation" and do not count as tool approvals.

@@ -10626,7 +10626,7 @@ class ChatScreen(BaseAppScreen):
             emergency_stop_held=bool(self._console_emergency_stop_copy),
         )
 
-    def _console_selected_tool_count(self, session: Any) -> int | None:
+    def _console_selected_tool_count(self, session: Any) -> Any:
         """Read the current session's selected-tool projection from its app owner."""
         app = self.app_instance
         try:

@@ -26,6 +26,7 @@ from tldw_chatbook.Chat.console_library_policy import (
 from tldw_chatbook.Chat.console_project_instructions import (
     ProjectInstructionControlState,
 )
+from tldw_chatbook.Chat.console_tool_chip import ToolSurfaceSelection, selected_tools_text
 from tldw_chatbook.Chat.provider_catalog import provider_display_name
 from tldw_chatbook.Chat.rag_scope import EffectiveScope, RagScope
 from tldw_chatbook.RAG_Search.local_citation_capture import (
@@ -1031,7 +1032,7 @@ class ConsoleControlState:
         approval_count: int = 0,
         system_prompt_set: bool = False,
         app_config: Mapping[str, object] | None = None,
-        selected_tool_count: int | None = None,
+        selected_tool_count: ToolSurfaceSelection | None = None,
         tools_estimate: bool = False,
         emergency_stop_held: bool = False,
     ) -> "ConsoleControlState":
@@ -1058,6 +1059,8 @@ class ConsoleControlState:
                 the chip then reads ``System Prompt: set``.
             app_config: Config holding the ADR-343 endpoint registry, so a
                 ``custom-ep`` provider shows its entry's name.
+            selected_tool_count: What the session's last planned send carries
+                (TASK-47904); it replaces the configured estimate.
             emergency_stop_held: Whether the global emergency stop is active
                 (TASK-33620.1); the header and status strip show the hold.
 
@@ -1096,11 +1099,10 @@ class ConsoleControlState:
         # count > 0`. TASK-2154.12 (TX-04): the placeholder is now an inert
         # dash and the chip HIDES at zero, so the lazy-loading detail
         # ("not loaded") no longer renders at all.
-        if selected_tool_count is not None:
-            effective_tool_count = selected_tool_count
-            tool_text = (
-                f"{effective_tool_count} offered" if effective_tool_count else "—"
-            )
+        tools_active = effective_tool_count > 0
+        if selected_tool_count is not None:  # TASK-47904: what the send carries, and why
+            tool_text = selected_tools_text(selected_tool_count)
+            tools_active = tool_text != "—"
         elif tools_estimate and effective_tool_count:
             tool_text = f"{effective_tool_count} available"
         else:
@@ -1129,7 +1131,7 @@ class ConsoleControlState:
                 else CONSOLE_SYSTEM_PROMPT_LABEL_UNSET
             ),
             sources_active=staged_source_count > 0,
-            tools_active=effective_tool_count > 0,
+            tools_active=tools_active,
             approvals_active=approval_count > 0,
             emergency_stop_held=bool(emergency_stop_held),
         )

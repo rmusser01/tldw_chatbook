@@ -1,13 +1,16 @@
 ---
 id: TASK-47904
 title: 'Say why a send carried no tools instead of ''Tools: N available'''
-status: To Do
+status: Done
 created_date: 2026-12-19 21:08
 labels:
 - console
 - agents
 - ux
 priority: high
+assignee:
+- '@claude'
+updated_date: 2026-12-21 17:41
 ---
 
 ## Description
@@ -18,17 +21,46 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 When the planned send carries fewer tools than configured, the chip says how many were sent and why (e.g. context window unknown or too small), reusing the existing small-window note
-- [ ] #2 The chip or its tooltip shows the tool-schema size that will be sent
-- [ ] #3 Regression tests cover zero-planned, compact-planned and full-planned sends
+- [x] #1 When the planned send carries fewer tools than configured, the chip says how many were sent and why (e.g. context window unknown or too small), reusing the existing small-window note
+- [x] #2 The chip or its tooltip shows the tool-schema size that will be sent
+- [x] #3 Regression tests cover zero-planned, compact-planned and full-planned sends
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Have the first-request planning callback publish a ToolSurfaceSelection (tools sent, their schema tokens, why fewer than the chat has) instead of a bare count; the logic lives in a new Chat/console_tool_chip.py.
+2. Shortfall: a catalog tool the run allows that the request leaves out; reason from the send's context window (verified -> too small, else not yet known), the two cases the small-window note names.
+3. The chip text: 'N offered · T tokens', 'N sent (why) · T tokens', 'none sent (why)'; the chip stays visible for a zero-tool send.
+4. Tests through the real bridge: zero-planned (verified and unknown window), light safe-set, compact and full full-agent sends.
+5. User guide; raise the console_display_state pin by its lines.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+**Approach.** The planning callback (console_agent_preparation, on_tool_surface_selected) used to publish a bare count. It now publishes a ToolSurfaceSelection built by the new Chat/console_tool_chip.py, which records three things:
+- sent: the runtime and active schemas the request carries.
+- schema_tokens: their size, measured with the same catalog_schema_tokens the planner uses.
+- shortfall: set when a catalog tool the run allows is not among those sent. Its value comes from the send's context window: 'context window too small' when the window is verified, 'context window not yet known' otherwise.
 
+ConsoleControlState.from_values renders the selection through selected_tools_text. Examples: 'Tools: 68 offered · 13.8k tokens', 'Tools: 3 sent (context window too small) · 412 tokens', 'Tools: none sent (context window not yet known)'. The chip now stays visible when a send carries no tools; it used to hide at 0. Only a chat with no tools at all still shows '—' and hides.
+
+**Decisions.**
+- AC#1 'reuse the small-window note': the status strip has no tooltip, since StatusSegment carries no tooltip field. So the chip uses the note's two cases, small and not-yet-known, as short phrases. It does not use the whole sentence.
+- AC#2: the size is in the chip label itself, for the same reason.
+- Reason when the window is unverified: an unverified window is planned at no more than 4,096 tokens, so 'not yet known' is the honest cause even when that small window is what dropped the tools.
+- Size budget: chat_screen.py, at its budget, changed only one annotation. console_chat_controller.py also changed only an annotation. console_display_state.py grew by 4, and its pin went from 2,926 to 2,930 with a dated comment. The new logic sits in an unpinned module.
+
+**Tests.** Tests/Chat/test_console_light_surface_context_meter.py:
+- Zero-planned: test_tools_chip_names_a_tool_less_send_and_why, with a verified window and an unknown one.
+- The light rung, three tools sent while four are configured: the updated test_review_tools_chip_uses_selected_request_count, which also covers zero sent.
+- Compact and full full-agent sends: test_tools_chip_shows_what_a_full_agent_send_carries.
+
+All failed before the change (an int has no sent attribute, and the chip was hidden). 197 passed across the meter, display-state, light-surface, status-chip and run-status files.
+
+**Docs.** Docs/User_Guide/console/agent-runs-and-tools.md and Docs/User_Guide/console.md.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
-
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->

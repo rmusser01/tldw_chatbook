@@ -16438,7 +16438,7 @@ class ConsoleChatController:
         self.app.console_mcp_tool_count = tool_count
         self.app.console_mcp_not_connected_count = not_connected_count
 
-    def _publish_selected_tool_count(self, session_id: str, count: int) -> None:
+    def _publish_selected_tool_count(self, session_id: str, count: object) -> None:
         """Publish the selected first request on the controller loop."""
         if self.app is not None:
             app = self.app
