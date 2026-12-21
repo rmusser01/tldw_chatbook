@@ -58,14 +58,22 @@ class Comparison:
 
 
 def papers_for(db, source: int, items) -> tuple[Paper, ...]:
-    """Resolve current works, ready excerpts and editorial state in one read."""
+    """Require every selected paper to be available for interactive review."""
+    papers = paper_batch(db, source, items)
+    if len(papers) != len(items):
+        raise PermissionError("Paper unavailable")
+    return tuple(papers.values())
+
+
+def paper_batch(db, source: int, items) -> dict[int, Paper]:
+    """Resolve available papers in input order, omitting unavailable pair members."""
     if not 1 <= len(items) <= MAX_SELECTED or len(set(items)) != len(items):
         raise ValueError("Choose distinct papers")
     with db.artifact_read_snapshot() as conn:
         from .radar_history import supplier
 
         cards, warnings = cards_with_notices(db, list(items))
-        result = []
+        result = {}
         for item in items:
             row = conn.execute(
                 """SELECT i.title,i.url,i.content,a.work_id,i.extracted_data,o.provider,o.version
@@ -76,24 +84,22 @@ def papers_for(db, source: int, items) -> tuple[Paper, ...]:
                 (source, item),
             ).fetchone()
             if row is None:
-                raise PermissionError("Paper unavailable")
+                continue
             notices = warnings.get(item, ())
             bound = supplier(row["extracted_data"])
-            result.append(
-                Paper(
-                    item,
-                    row["work_id"],
-                    row["title"],
-                    row["url"] or "",
-                    (row["content"] or "")[:ABSTRACT_LIMIT],
-                    cards.get(item),
-                    notices,
-                    bound.get("provider", row["provider"]),
-                    bound.get("version", row["version"]),
-                    len(row["content"] or "") > ABSTRACT_LIMIT,
-                )
+            result[item] = Paper(
+                item,
+                row["work_id"],
+                row["title"],
+                row["url"] or "",
+                (row["content"] or "")[:ABSTRACT_LIMIT],
+                cards.get(item),
+                notices,
+                bound.get("provider", row["provider"]),
+                bound.get("version", row["version"]),
+                len(row["content"] or "") > ABSTRACT_LIMIT,
             )
-        return tuple(result)
+        return result
 
 
 def _terms(text):

@@ -141,6 +141,12 @@ page one. Coverage stays incomplete until the replay succeeds. Earlier dates
 outside that window remain unverified. The recovery day counts as a backfill
 for trends, and existing reader items keep their history.
 
+If your clock moves back across UTC midnight, Radar preserves the saved
+position and waits for that date before checking the provider again. The
+watch shows incomplete coverage while it waits. Radar treats progress as
+unreadable if the window ends after its own check date, extends more than
+one UTC day ahead, or cannot support the configured overlap and lookback.
+
 **Checked** is when Radar checked the provider. **First seen** marks new
 items collected in that check. Provider dates refer to arXiv submissions,
 OpenAlex publication dates or Crossref deposits and revisions. Increasing
@@ -248,7 +254,10 @@ evidence scope when you edit a watch. Older items can show unknown criteria.
 **Escape** returns to the selected paper. Choose a record and **Open original**
 to visit its URL. The history shows provider records, arXiv versions and explicit
 links such as Crossref preprints, corrections and retractions. Reported
-retractions stay visible above saved analysis. Similar titles alone never link
+retractions stay visible above saved analysis. Each opening checks the
+warning and the current card together. Reopen History to see later notices.
+A correction or retraction hides the current card. Any earlier model output
+is labeled unverified. Similar titles alone never link
 papers. Radar can only report changes returned by the selected searches.
 Older papers outside the date window may have newer notices that a query misses.
 

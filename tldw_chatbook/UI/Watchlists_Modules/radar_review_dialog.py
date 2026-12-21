@@ -24,7 +24,7 @@ class ReviewDialog(DetailDialog):
         self.comparison = None
         self.draft = None
         self.pair = None
-        self.busy = False
+        self._review_worker = None
         self.generation = 0
 
     def compose(self) -> ComposeResult:
@@ -98,8 +98,17 @@ class ReviewDialog(DetailDialog):
         self._start("load")
         self.set_interval(5, self._recheck)
 
+    @property
+    def _active_action(self) -> str | None:
+        worker = self._review_worker
+        return worker.name if worker and not worker.is_finished else None
+
     def _recheck(self):
-        if not self.busy and (self.comparison or self.pair) and self.app.screen is self:
+        if (
+            not self._active_action
+            and (self.comparison or self.pair)
+            and self.app.screen is self
+        ):
             self._start("validate")
 
     @on(Select.Changed, "#review-workspace")
@@ -132,12 +141,15 @@ class ReviewDialog(DetailDialog):
             self.generation += 1
             self._clear_draft()
             self._message("Draft discarded.")
-        elif not self.busy:
+        elif self._active_action in (None, "validate"):
+            # Explicit actions recheck their own inputs. They may supersede
+            # a periodic read, but never interrupt another foreground action.
             self._start(action)
 
     def _start(self, action):
-        self.busy = True
-        self.run_worker(self._run_action(action), group="review-action", exclusive=True)
+        self._review_worker = self.run_worker(
+            self._run_action(action), name=action, group="review-action", exclusive=True
+        )
 
     async def _run_action(self, action):
         session = self.session
@@ -277,5 +289,3 @@ class ReviewDialog(DetailDialog):
                 self._message(
                     "Local evidence unavailable or access changed. Reopen review."
                 )
-        finally:
-            self.busy = False

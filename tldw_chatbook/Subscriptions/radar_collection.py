@@ -166,7 +166,7 @@ def authorize(policy: Any) -> None:
         raise PermissionError("Local academic search denied")
 
 
-def _read_window(cursor: str) -> Window | None:
+def _read_window(cursor: str, profile: RadarProfile, now: datetime) -> Window | None:
     """Validate stored coverage before using it for display or continuation."""
     try:
         window = Window.model_validate_json(cursor)
@@ -176,10 +176,25 @@ def _read_window(cursor: str) -> Window | None:
         return None
     if window.state == "complete" and window.through != window.end:
         return None
+    # Allow a clock rollback across UTC midnight, but never extend or
+    # overwrite that receipt until the local date catches up.
+    if (window.end - now.date()).days > 1:
+        return None
+    if window.checked_at is not None:
+        # A frozen search cannot have covered dates beyond its check.
+        end_day = datetime.combine(window.end, datetime.min.time(), tzinfo=UTC)
+        if window.checked_at < end_day or window.checked_at - now > timedelta(days=1):
+            return None
+    # Both the last proven date and the eventual end of a pending page
+    # must support the next overlap and lookback without date overflow.
+    if (window.through or window.end) - date.min < timedelta(days=profile.overlap_days):
+        return None
+    if date.max - window.end < timedelta(days=profile.lookback_days):
+        return None
     return window
 
 
-def _load(db, source: int):
+def _load(db, source: int, now: datetime):
     with db.transaction() as conn:
         store = RadarStore(db)
         saved = store.get(source)
@@ -192,7 +207,7 @@ def _load(db, source: int):
         ):
             if provider not in saved.profile.providers:
                 continue
-            window = _read_window(cursor)
+            window = _read_window(cursor, saved.profile, now)
             if window is None:
                 damaged.add(provider)
             else:
@@ -408,7 +423,7 @@ def _commit(
     with db.transaction(immediate=True) as conn:
         _check_owner(service, db, policy)
         authorize(policy)
-        current, stored, damaged = _load(db, source)
+        current, stored, damaged = _load(db, source, now)
         if (
             current != saved
             or stored != previous
@@ -482,7 +497,7 @@ def _commit(
                 conflicts=conflicts,
             )
         incomplete = bool(conflicts) or any(
-            w.state != "complete" for w in progress.values()
+            w.state != "complete" or w.end > now.date() for w in progress.values()
         )
         # A check during cooldown has incomplete coverage but no new failure.
         failed = bool(pages) and all(p.status == "failed" for _, _, p in pages)
@@ -512,12 +527,14 @@ def _commit(
 async def collect(service, db, source: int, run: int):
     """Retry outstanding providers first. Fresh checks use the saved overlap."""
     policy = service.radar_policy
-    saved, previous, damaged = await run_db_off_loop(db, _load, db, source)
     now = now_utc()
+    saved, previous, damaged = await run_db_off_loop(db, _load, db, source, now)
     pending = damaged | {k for k, w in previous.items() if w.state != "complete"}
 
     async def fetch(provider):
         prior = previous.get(provider)
+        if prior and prior.end > now.date():
+            return None
         # Never reuse a publication-date offset for update-date results.
         if prior and provider == "crossref" and prior.basis != "update":
             prior = Window(
@@ -669,11 +686,11 @@ class Coverage:
         return f"Source {source} · {run} · " + ", ".join(self.details)
 
 
-def _provider_state(cursor, now, frequency):
+def _provider_state(cursor, now, frequency, profile):
     if cursor is None:
         return "unchecked"
-    window = _read_window(cursor)
-    if window is None:
+    window = _read_window(cursor, profile, now)
+    if window is None or window.end > now.date():
         return "incomplete"
     if window.state != "complete":
         return window.state
@@ -705,13 +722,16 @@ def coverage_by_source(db, watchlist_id: int | None = None) -> dict[int, Coverag
         row = records[0]
         windows = {r["provider"]: r["cursor"] for r in records}
         try:
-            providers = RadarProfile.model_validate_json(row["settings"]).providers
+            profile = RadarProfile.model_validate_json(row["settings"])
         except ValueError:
-            providers = ()
-        lanes = {
-            name: _provider_state(windows.get(name), now, row["check_frequency"])
-            for name in providers
-        }
+            lanes = {}
+        else:
+            lanes = {
+                name: _provider_state(
+                    windows.get(name), now, row["check_frequency"], profile
+                )
+                for name in profile.providers
+            }
         details = [f"{name} {state}" for name, state in lanes.items()] or [
             "invalid profile"
         ]

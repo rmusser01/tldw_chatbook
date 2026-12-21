@@ -21,7 +21,7 @@ This document describes how sources are polled, how items and briefings are prod
 
 [ADR-418](../../backlog/decisions/418-research-radar-source-ownership.md) covers TASK-47559 and TASK-47562 through TASK-47579. See the [user workflow](../User_Guide/watchlists.md#follow-papers-with-research-radar).
 
-The [integration audit](../superpowers/qa/2026-12-21-research-radar-integration-audit.md) tracks three resolved findings, three open issues and the comparison with the dedicated server implementation.
+The [integration audit](../superpowers/qa/2026-12-21-research-radar-integration-audit.md) records the six resolved findings and the comparison with the dedicated server implementation.
 
 The [audit](../superpowers/qa/2026-12-20-research-radar-audit.md) captured pre-fix behavior. TASK-48006 through TASK-48020 keep ADR-418's private subscription and execution boundaries.
 
@@ -95,6 +95,12 @@ The [audit](../superpowers/qa/2026-12-20-research-radar-audit.md) captured pre-f
 
 - TASK-48211 and TASK-48212 separate the exclusive `reserved` lease from a paid `running` attempt. Inside recovery admission, `AnalysisQueue._begin` checks the current source, input, notices, route, UTC day and daily totals in the same write transaction that charges the lease. That transaction ends before provider I/O. Unsent cleanup matches only its own reserved lease. Expiry returns unpaid work to pending and keeps charges for ambiguous running work.
 - TASK-48213 uses `SubscriptionsDB.artifact_read_snapshot` in `radar_review.papers_for`. One read covers the entire selection, including verified passages, supplier versions and notices. Library retrieval runs after the snapshot closes. Display, pair decisions and note acceptance still require fresh evidence.
+
+#### [Calendar, pair and History fixes](../superpowers/qa/2026-12-21-research-radar-integration-audit.md#verification-for-tasks-48210-48214-and-48215)
+
+- TASK-48210 uses the same frozen UTC time and profile for cursor validation at load and commit. Coverage checks the same rules. A one-day clock rollback pauses the affected provider. Unsafe dates enter the existing isolated page-one recovery. The original claim, activation checks and trend backfill rules still apply.
+- TASK-48214 resolves distinct pair members in batches of at most 12 per source inside one read snapshot. `radar_review.paper_batch` omits unavailable items so unrelated pairs survive. Interactive `papers_for` still requires a full selection. The review dialog uses the current Textual worker to distinguish a periodic read from an explicit request. A foreground action can replace a periodic check and must validate its own evidence. A second press cannot replace a running foreground action. `radar_pairs.current_pairs` reuses the stored decision only when the freshly computed fingerprint matches.
+- TASK-48215 reads publication history, current warnings and card, historical results and discovery details under one `artifact_read_snapshot`. The snapshot ends before the dialog opens. No results are shared across openings.
 
 ## Poll → items → briefing (dataflow)
 

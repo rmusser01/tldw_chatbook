@@ -33,6 +33,16 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
     [
         "{}",
         "private-broken-cursor",
+        *[
+            collection.Window(
+                start=bound,
+                end=bound,
+                through=bound,
+                checked_at="2026-12-10T00:00:00Z",
+                seen=["private-continuation"],
+            ).model_dump_json()
+            for bound in ("0001-01-01", "9999-12-31", "2030-01-01")
+        ],
         '{"start":"2026-12-10","end":"2026-12-04","through":"2026-12-10"}',
     ],
 )
@@ -62,6 +72,10 @@ async def test_damage_isolated_until_bounded_replay_after_restart(
         conn.execute(
             "UPDATE radar_progress SET cursor=? WHERE provider='arxiv'", (damage,)
         )
+    coverage = collection.coverage_by_source(db)[sid]
+    assert coverage.state == "incomplete"
+    assert "arxiv incomplete" in coverage.details
+    assert "private-" not in coverage.describe(sid)
     calls.clear()
     clock[0] += timedelta(days=1)
     today = clock[0].date()
@@ -76,6 +90,7 @@ async def test_damage_isolated_until_bounded_replay_after_restart(
     detail = collection.run_detail(stats)
     assert "page one" in detail and "unreadable" in detail and damage not in detail
     assert "private-broken-cursor" not in str(stats)
+    assert "private-continuation" not in str(stats)
     assert collection.read_coverage(db)[sid] == "incomplete"
     assert "Radar coverage incomplete" in briefing.empty_coverage(db, wid, "auto")
     items = [dict(item_id=1, title="Agent memory", content="Study")]

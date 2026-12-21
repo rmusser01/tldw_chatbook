@@ -6,9 +6,10 @@ import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass
+from itertools import batched
 
 from .radar_cards import Passage
-from .radar_review import Paper, papers_for
+from .radar_review import MAX_SELECTED, Paper, paper_batch, papers_for
 
 
 @dataclass(frozen=True)
@@ -153,6 +154,15 @@ def classify(left: Paper, right: Paper) -> str:
 
 def _resolve(db, source, a, b):
     left, right = papers_for(db, source, (a, b))
+    row = db.conn.execute(
+        """SELECT fingerprint,decision FROM radar_pairs
+        WHERE source_id=? AND first_item=? AND second_item=?""",
+        (source, a, b),
+    ).fetchone()
+    return _pair(source, left, right, row)
+
+
+def _pair(source: int, left: Paper, right: Paper, row) -> Pair:
     if left.work == right.work:
         raise ValueError("Choose two distinct works")
     kind, reason = _assessment(left, right)
@@ -161,12 +171,7 @@ def _resolve(db, source, a, b):
             [CLASSIFIER_VERSION, kind, asdict(left), asdict(right)], sort_keys=True
         ).encode()
     ).hexdigest()
-    row = db.conn.execute(
-        """SELECT decision FROM radar_pairs
-        WHERE source_id=? AND first_item=? AND second_item=? AND fingerprint=?""",
-        (source, a, b, key),
-    ).fetchone()
-    status = row[0] if row else "candidate"
+    status = row["decision"] if row and row["fingerprint"] == key else "candidate"
     lines = [f"{status.title()} · {kind} · {reason}"]
     for paper in (left, right):
         version = f"v{paper.version}" if paper.version else "version unknown"
@@ -181,7 +186,7 @@ def _resolve(db, source, a, b):
                 lines.append("Source abstract · " + paper.abstract)
         else:
             lines.append("No ready card.")
-    return Pair(source, a, b, key, kind, status, "\n".join(lines))
+    return Pair(source, left.item, right.item, key, kind, status, "\n".join(lines))
 
 
 def validate_pair(db, pair: Pair) -> None:
@@ -236,24 +241,36 @@ def current_pairs(db, items: list[int]) -> list[Pair]:
     if len(items) < 2:
         return []
     pairs = []
-    with db.transaction() as conn:
-        for row in conn.execute(
+    with db.artifact_read_snapshot() as conn:
+        rows = conn.execute(
             """WITH chosen AS (SELECT value FROM json_each(?))
             SELECT * FROM radar_pairs WHERE first_item IN chosen AND second_item IN chosen
             ORDER BY first_item,second_item""",
             (json.dumps(items),),
-        ):
-            a, b = row["first_item"], row["second_item"]
-            try:
-                pair = _resolve(db, row["source_id"], a, b)
-            except (PermissionError, ValueError):
+        ).fetchall()
+        selected: dict[int, set[int]] = {}
+        for row in rows:
+            selected.setdefault(row["source_id"], set()).update(
+                (row["first_item"], row["second_item"])
+            )
+        papers: dict[int, dict[int, Paper]] = {}
+        for source, members in selected.items():
+            papers[source] = {}
+            for batch in batched(sorted(members), MAX_SELECTED):
+                papers[source].update(paper_batch(db, source, batch))
+
+        for row in rows:
+            source = row["source_id"]
+            left = papers[source].get(row["first_item"])
+            right = papers[source].get(row["second_item"])
+            if not left or not right or left.work == right.work:
                 continue
-            if pair.fingerprint != row["fingerprint"] or pair.kind not in (
+            pair = _pair(source, left, right, row)
+            if pair.fingerprint == row["fingerprint"] and pair.kind in (
                 "contradiction",
                 "replication",
             ):
-                continue
-            pairs.append(pair)
+                pairs.append(pair)
     return pairs
 
 

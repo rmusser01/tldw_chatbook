@@ -307,8 +307,10 @@ async def test_selective_synthesis_is_append_only_versioned_and_repeatable(
 
 
 async def test_review_dialog_gates_scope_revisits_pairs_and_discards_changes(
-    setup, library
+    setup, library, monkeypatch
 ):
+    import asyncio
+
     from textual.app import App
     from textual.widgets import SelectionList, Select, Static
     from tldw_chatbook.UI.Watchlists_Modules.radar_details import AnalysisDialog
@@ -357,7 +359,45 @@ async def test_review_dialog_gates_scope_revisits_pairs_and_discards_changes(
         assert "Overlap" in str(screen.query_one("#review-result", Static).content)
         screen.query_one("#review-target", Select).value = note.note_id
         await pilot.pause()
-        await press("#review-draft")
+
+        async def press_during_recheck(selector):
+            # Hold the periodic check across the keypress. The foreground
+            # action must still verify the current inputs for itself.
+            await host.workers.wait_for_complete()
+            started = asyncio.Event()
+            release = asyncio.Event()
+            validate = screen.session.validate
+            verified = []
+
+            async def gated(result):
+                if not started.is_set():
+                    started.set()
+                else:
+                    verified.append(result)
+                await release.wait()
+                return await validate(result)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(screen.session, "validate", gated)
+                screen._recheck()
+                try:
+                    await asyncio.wait_for(started.wait(), 10)
+                    screen.query_one(selector, Button).focus()
+                    await pilot.press("enter")
+                    await pilot.pause()
+                    # A repeated input while the foreground check is blocked
+                    # cannot restart it or trigger a second append.
+                    screen.on_button_pressed(
+                        Button.Pressed(screen.query_one(selector, Button))
+                    )
+                    await pilot.pause()
+                    assert len(verified) == 1
+                finally:
+                    release.set()
+                await host.workers.wait_for_complete()
+                await pilot.pause()
+
+        await press_during_recheck("#review-draft")
         assert "Does sleep help?" in str(
             screen.query_one("#review-diff", Static).content
         )
@@ -367,7 +407,7 @@ async def test_review_dialog_gates_scope_revisits_pairs_and_discards_changes(
         screen.query_one("#review-additions", SelectionList).focus()
         await pilot.press("home", "space")
         assert screen.query_one("#review-additions", SelectionList).selected == [0]
-        await press("#review-accept")
+        await press_during_recheck("#review-accept")
         saved = await port.get_note(REF, note.note_id)
         assert (
             saved.version == note.version + 1
