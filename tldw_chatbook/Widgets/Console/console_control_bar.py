@@ -239,6 +239,7 @@ class ConsoleControlBar(Vertical):
         actions = tuple(actions)
         if actions == self.actions:
             return
+        previous = self.actions
         self.actions = actions
         try:
             row = self.query_one("#console-control-action-row", Horizontal)
@@ -253,6 +254,12 @@ class ConsoleControlBar(Vertical):
             if getattr(child, "_workbench_action_id", "")
         )
         if current_ids != desired_ids:
+            # TASK-48180: a detached row (the app is exiting, or the bar was
+            # removed) cannot mount, and `mount` raises. Change nothing and
+            # forget these actions, so a later sync on a live bar redoes it.
+            if not row.is_attached:
+                self.actions = previous
+                return
             for child in list(row.children):
                 if getattr(child, "_workbench_action_id", ""):
                     child.remove()

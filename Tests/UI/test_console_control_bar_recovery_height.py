@@ -183,3 +183,42 @@ async def test_a_bar_pruned_while_a_compact_select_composes_never_exits_the_app(
         await pilot.pause()
         assert not app.query(ConsoleControlBar)
         assert app.is_running
+
+
+@pytest.mark.asyncio
+async def test_top_actions_mount_nothing_once_the_app_is_exiting() -> None:
+    """TASK-48180: once ``App._exit`` is set Textual reports every node as
+    detached and ``mount`` raises MountError. A sync that changes the visible
+    top actions then must change nothing and raise nothing, and must not
+    record the actions, so the same sync on a live bar still applies them.
+    """
+    from tldw_chatbook.UI.Workbench.workbench_state import WorkbenchAction
+
+    app = ControlBarHarness()
+    async with app.run_test(size=(120, 10)) as pilot:
+        await pilot.pause()
+        row = app.bar.query_one("#console-control-action-row", Horizontal)
+
+        def top_ids() -> list[str]:
+            return [
+                getattr(child, "_workbench_action_id", "")
+                for child in row.children
+                if getattr(child, "_workbench_action_id", "")
+            ]
+
+        before_ids, before_actions = top_ids(), app.bar.actions
+        # No id in common with the fallback row: sync_actions removes and
+        # remounts the whole row, and a shared id would collide in that tick.
+        only_new_tab = (WorkbenchAction(id="new-tab", label="New tab"),)
+        assert "new-tab" not in before_ids
+        app._exit = True
+        try:
+            app.bar.sync_actions(only_new_tab)
+        finally:
+            app._exit = False
+        assert top_ids() == before_ids
+        assert app.bar.actions == before_actions
+
+        app.bar.sync_actions(only_new_tab)
+        await pilot.pause()
+        assert top_ids() == ["new-tab"]

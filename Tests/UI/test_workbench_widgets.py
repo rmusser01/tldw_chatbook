@@ -452,41 +452,63 @@ async def test_strips_mount_nothing_once_the_app_is_exiting():
     """TASK-48180: a Console sync worker still running at shutdown ended a
     run on ``MountError: Can't mount widget(s) before ModeStrip(...) is
     mounted``. Once ``App._exit`` is set Textual reports every node as
-    detached and ``mount`` raises, so a strip handed a new chip then must
-    mount nothing and raise nothing. The same holds for the command strip.
+    detached and ``mount`` raises. A mode strip, a command strip or a
+    frame's pane region handed a new child then must mount nothing, raise
+    nothing, and record nothing as pushed, so the next live sync mounts it.
     """
+    from dataclasses import replace
+
     from textual.app import App
 
+    from tldw_chatbook.UI.Workbench.workbench_state import WorkbenchPaneState
+
     modes = (WorkbenchMode(id="chat", label="Chat", active=True),)
+    more_modes = modes + (WorkbenchMode(id="rag", label="RAG"),)
     actions = (WorkbenchAction(id="send", label="Send"),)
+    more_actions = actions + (WorkbenchAction(id="stop", label="Stop"),)
+    panes = (WorkbenchPaneState(id="transcript", title="Transcript"),)
+    more_panes = panes + (WorkbenchPaneState(id="sources", title="Sources"),)
     mode_strip = ModeStrip(modes, id="modes")
     command_strip = CommandStrip(actions, id="actions")
+    frame = WorkbenchFrame(replace(_state(), panes=panes), id="frame")
 
     class Host(App):
         def compose(self):
             yield mode_strip
             yield command_strip
+            yield frame
+
+    def ids(widget) -> set[str]:
+        return {child.id for child in widget.children}
 
     app = Host()
     async with app.run_test() as pilot:
         await pilot.pause()
+        region = frame.query_one("#workbench-pane-region")
         app._exit = True
         try:
-            mode_strip.sync_modes(modes + (WorkbenchMode(id="rag", label="RAG"),))
-            command_strip.sync_actions(actions + (WorkbenchAction(id="stop", label="Stop"),))
+            mode_strip.sync_modes(more_modes)
+            command_strip.sync_actions(more_actions)
+            frame._sync_panes(more_panes)
         finally:
             app._exit = False
-        assert [child.id for child in mode_strip.children] == ["workbench-mode-chat"]
-        assert [child.id for child in command_strip.children] == ["workbench-action-send"]
-        # Nothing was pushed, so the next sync on a live app still mounts them.
-        mode_strip.sync_modes(modes + (WorkbenchMode(id="rag", label="RAG"),))
-        command_strip.sync_actions(actions + (WorkbenchAction(id="stop", label="Stop"),))
+        assert ids(mode_strip) == {"workbench-mode-chat"}
+        assert ids(command_strip) == {"workbench-action-send"}
+        assert ids(region) == {"workbench-pane-transcript"}
+        assert mode_strip._synced_modes != more_modes
+        assert command_strip._synced_actions != more_actions
+
+        # Nothing was recorded as pushed, so equal snapshots still mount.
+        mode_strip.sync_modes(more_modes)
+        command_strip.sync_actions(more_actions)
+        frame._sync_panes(more_panes)
         await pilot.pause()
-        assert {child.id for child in mode_strip.children} == {
-            "workbench-mode-chat",
-            "workbench-mode-rag",
-        }
-        assert {child.id for child in command_strip.children} == {
+        assert ids(mode_strip) == {"workbench-mode-chat", "workbench-mode-rag"}
+        assert ids(command_strip) == {
             "workbench-action-send",
             "workbench-action-stop",
+        }
+        assert ids(region) == {
+            "workbench-pane-transcript",
+            "workbench-pane-sources",
         }

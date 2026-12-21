@@ -156,6 +156,22 @@ def _sort_state_children(
     )
 
 
+def _cannot_mount_new_children(
+    container: Widget, desired_ids: Iterable[str], id_attr: str
+) -> bool:
+    """Whether a sync would have to mount into a detached container.
+
+    TASK-48180: once the app starts exiting, Textual reports every node as
+    detached, and so is a node that was removed or never mounted. `mount`
+    then raises MountError, which ended a Console sync worker still running
+    at shutdown. A sync that would mount must change nothing in that case and
+    must not record its state as pushed, so a later sync on a live strip
+    still does the work.
+    """
+    existing = {getattr(child, id_attr, "") for child in container.children}
+    return any(item not in existing for item in desired_ids) and not container.is_attached
+
+
 def _schedule_sort_state_children(
     widget: Widget,
     desired_order: dict[str, int],
@@ -427,11 +443,17 @@ class CommandStrip(Horizontal):
         `WorkbenchAction` is a frozen dataclass, so tuple equality covers
         every attribute the button sync writes -- label, disabled, tooltip,
         primary -- and the button IDs are derived from the same IDs, so the
-        `_button_ids_by_action_id` map is already correct too.
+        `_button_ids_by_action_id` map is already correct too. Also a no-op,
+        with nothing recorded as pushed, when a new button would have to
+        mount into a detached strip (TASK-48180).
         """
         actions = tuple(actions)
         self.actions = actions
         if actions == self._synced_actions:
+            return
+        if _cannot_mount_new_children(
+            self, (action.id for action in actions), "_workbench_action_id"
+        ):
             return
         actions_by_id = {action.id: action for action in actions}
         desired_button_ids = {action.id: self._button_id(action) for action in actions}
@@ -456,9 +478,6 @@ class CommandStrip(Horizontal):
             if action.id not in existing_action_ids
         )
         if new_buttons:
-            # TASK-48180: as in ModeStrip.sync_modes, nothing mounts on exit.
-            if not self.is_attached:
-                return
             self.mount(*new_buttons)
             mounted += len(new_buttons)
         desired_order = {action.id: index for index, action in enumerate(actions)}
@@ -545,11 +564,17 @@ class ModeStrip(Horizontal):
 
         A no-op once the same modes have already been pushed (task-15452):
         `WorkbenchMode` is frozen, so tuple equality covers label, active
-        and status -- everything `_sync_mode_label` writes.
+        and status -- everything `_sync_mode_label` writes. Also a no-op,
+        with nothing recorded as pushed, when a new chip would have to mount
+        into a detached strip (TASK-48180).
         """
         modes = tuple(modes)
         self.modes = modes
         if modes == self._synced_modes:
+            return
+        if _cannot_mount_new_children(
+            self, (mode.id for mode in modes), "_workbench_mode_id"
+        ):
             return
         modes_by_id = {mode.id: mode for mode in modes}
         mounted = 0
@@ -571,10 +596,6 @@ class ModeStrip(Horizontal):
             self._build_mode(mode) for mode in modes if mode.id not in existing_mode_ids
         )
         if new_modes:
-            # TASK-48180: once the app is exiting, every node reports detached
-            # and `mount` raises. A sync still in flight then mounts nothing.
-            if not self.is_attached:
-                return
             self.mount(*new_modes)
             mounted += len(new_modes)
         _schedule_sort_state_children(
@@ -797,6 +818,10 @@ class WorkbenchFrame(Vertical):
 
     def _sync_panes(self, panes: tuple[WorkbenchPaneState, ...]) -> None:
         region = self.query_one("#workbench-pane-region", Vertical)
+        if _cannot_mount_new_children(
+            region, (pane.id for pane in panes), "_workbench_pane_id"
+        ):
+            return
         panes_by_id = {pane.id: pane for pane in panes}
         mounted = 0
         removed = 0
