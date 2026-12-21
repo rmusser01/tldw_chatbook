@@ -39,6 +39,7 @@ from rich.text import Text
 from loguru import logger
 from textual import events, on
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import Container, Horizontal, Vertical
 from textual.css.query import NoMatches, QueryError
 from textual.events import Resize, Key
@@ -57,6 +58,7 @@ if TYPE_CHECKING:
         ApprovalRowView,
     )
 
+from tldw_chatbook.MCP.redaction import REVEAL_KEY
 from tldw_chatbook.Tools.raw_cli_executor import MAX_RAW_COMMAND_BYTES
 from tldw_chatbook.Utils.input_validation import (
     MAX_APPROVAL_DENIAL_REASON_CHARS,
@@ -267,24 +269,42 @@ def _captured_row_ids(row: ApprovalRowView | None) -> str | None:
     return "\n".join(lines) or None
 
 
-def _write_preview_children(entry: Mapping[str, Any]) -> list[Any]:
+def _write_preview_children(
+    entry: Mapping[str, Any], generation: int, reveal: bool
+) -> list[Any]:
     """Size, create-or-overwrite, and a scrollable preview of one fs_write.
 
-    TASK-47887: the run's worker built both texts (``_write_preview``), so
-    the card only places them.
+    TASK-47887: the run's worker built the texts (``_write_preview``), so
+    the card only places them. A preview with something hidden or cut gets
+    a "Show hidden" button that swaps in the raw text (security re-review).
     """
     preview = entry.get("write_preview")
     if not isinstance(preview, Mapping):
         return []
-    return [
+    area = TextArea(
+        str(preview.get("raw" if reveal and "raw" in preview else "text", "")),
+        read_only=True,
+        show_line_numbers=False,
+        classes="approval-row-write-preview",
+    )
+    area.approval_preview = (generation, preview)
+    children = [
         Static(str(preview.get("facts", "")), markup=False, classes="approval-row-write-facts"),
-        TextArea(
-            str(preview.get("text", "")),
-            read_only=True,
-            show_line_numbers=False,
-            classes="approval-row-write-preview",
-        ),
+        area,
     ]
+    if "raw" in preview:
+        children.append(
+            ApprovalActionButton(
+                _REVEAL_LABELS[reveal],
+                generation=generation,
+                compact=True,
+                classes="approval-reveal-hidden",
+            )
+        )
+    return children
+
+
+_REVEAL_LABELS = {False: "Show hidden", True: "Hide again"}
 
 
 def _raw_shell_metadata(entry: Mapping[str, Any]) -> str:
@@ -556,6 +576,8 @@ class ChatApprovalCard(Container):
     #: rendered as ordinary body text. This is the surface's whole visual
     #: identity; it belongs on the class, not on each mount site.
     DEFAULT_CLASSES = "ds-approval-card"
+    #: TASK-47887 security re-review: the raw view of a write preview.
+    BINDINGS = [Binding(REVEAL_KEY, "toggle_hidden", "Show hidden", show=False)]
 
     def first_focus_widget_id(self) -> str:
         """Return a neutral Details or summary target for keyboard review."""
@@ -633,6 +655,7 @@ class ChatApprovalCard(Container):
         self._rows_area: Vertical | None = None
         self._details_opener: ApprovalActionButton | None = None
         self._details: ApprovalDetailsController | None = None
+        self._reveal_hidden = False  # local to one round: never logged or kept
         self._information_ready = False
         self._view_retired = False
         self._presentation_state: dict[str, Any] | None = None
@@ -842,6 +865,7 @@ class ChatApprovalCard(Container):
                 paint_loading=lambda: self._paint_details_loading(),
             )
         row = self._details_buttons[opener]
+        self._details.reveal = self._reveal_hidden
         self._details_opener = opener
         self._details_area = self.query_one("#approval-details-page", TextArea)
         self._details_page_index = 0
@@ -865,6 +889,30 @@ class ChatApprovalCard(Container):
             revision=self._details_identity[1],
             generation=self._details_identity[2],
         )
+
+    def action_toggle_hidden(self) -> None:
+        """Swap this round's write previews and Details to the raw content.
+
+        TASK-47887 security re-review: seeing what a write does outranks
+        hiding a secret. The state is local; nothing here is logged.
+        """
+        if self._batch_submitted or self._batch_phase == "finishing":
+            return
+        areas = [
+            area
+            for area in self.query(".approval-row-write-preview")
+            if getattr(area, "approval_preview", (None,))[0] == self._batch_generation
+            and "raw" in area.approval_preview[1]
+        ]
+        if not areas:
+            return
+        self._reveal_hidden = not self._reveal_hidden
+        for area in areas:
+            area.load_text(str(area.approval_preview[1]["raw" if self._reveal_hidden else "text"]))
+        for button in self.query(".approval-reveal-hidden"):
+            button.label = _REVEAL_LABELS[self._reveal_hidden]
+        if self._details is not None and self._current_details_identity() is not None:
+            self._details.set_reveal(self._reveal_hidden)
 
     def _paint_details_loading(self) -> None:
         self.query_one("#approval-details-status", Static).update("Preparing details")
@@ -1253,12 +1301,16 @@ class ChatApprovalCard(Container):
     def _deny_unshowable(self, calls: list[dict[str, Any]], options: Mapping[str, Any]) -> None:
         """Deny a round whose rows could not be built, with a reason the model reads."""
         self._disable_batch_submit_controls()
+        round_id = options.get("round_id")
+        posts = round_id is not None and options.get("phase") != "finishing"
         with suppress(NoMatches):
             self.query_one("#approval-title", Static).update(
                 "Couldn't show this request, so it was denied. Ask again."
+                if posts
+                else "Couldn't show this request. Deny it or ask again."
             )
-        round_id = options.get("round_id")
-        if round_id is None or options.get("phase") == "finishing":
+        self._batch_round_id = round_id  # a re-sync of this round keeps the notice
+        if not posts:
             return
         view = options.get("view")
         keys = (
@@ -1267,7 +1319,6 @@ class ChatApprovalCard(Container):
             else [str(call.get("call_id") or call.get("llm_name") or "") for call in calls]
         )
         reason = "The approval card could not show this request."
-        self._batch_round_id = round_id  # a re-sync of this round keeps the notice
         self.post_message(
             self.ApprovalDecided(
                 dict.fromkeys(keys, "deny"),
@@ -1365,6 +1416,8 @@ class ChatApprovalCard(Container):
         self._batch_generation += 1
         generation = self._batch_generation
         self._batch_submitted = False
+        if round_id != self._batch_round_id:
+            self._reveal_hidden = False
         self._batch_round_id = round_id
         self._batch_phase = normalized_phase
         self._batch_calls_snapshot = [] if view is not None else deepcopy(calls)
@@ -1623,7 +1676,10 @@ class ChatApprovalCard(Container):
                 # Captured headers already show safe request facts. Originals are
                 # serialized only by the Details worker; keep the reuse slot empty.
                 args_preview.display = names[-1] not in captured
-                detail_children = [args_preview, *_write_preview_children(entry)]
+                detail_children = [
+                    args_preview,
+                    *_write_preview_children(entry, generation, self._reveal_hidden),
+                ]
             effect_copy = format_approval_effects(entry)
             if effect_copy:
                 detail_children.append(
@@ -2044,7 +2100,9 @@ class ChatApprovalCard(Container):
             or not self._batch_names
         ):
             return
-        if button_id.startswith("approval-details-open-"):
+        if event.button.has_class("approval-reveal-hidden"):
+            self.action_toggle_hidden()
+        elif button_id.startswith("approval-details-open-"):
             if event.button in self._details_buttons:
                 self._open_details(event.button)
         elif button_id.startswith("approval-details-"):

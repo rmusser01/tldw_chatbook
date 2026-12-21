@@ -37,7 +37,13 @@ def test_paged_arguments_reconstruct_complete_redacted_capture():
     assert not pages[-1].has_more
     reconstructed = json.loads("".join(page.text for page in pages))
     assert reconstructed[0]["password"] == "***"
-    assert reconstructed[0]["content"] == "x" * 1048576
+    # TASK-47887 security re-review: redacted text is capped like the preview;
+    # the raw view the approver asks for has every character.
+    assert reconstructed[0]["content"] == (
+        "x" * 65536 + "…[983,040 more characters; press ctrl+r to show them]"
+    )
+    raw = json.loads("".join(page.text for page in details.iter_redacted_details(originals, reveal=True)))
+    assert raw[0]["content"] == "x" * 1048576
     assert reconstructed[0]["path"] == originals[0]["path"]
     assert reconstructed[0]["paths"] == [f"target-{index}.md" for index in range(1000)]
     assert originals[0]["password"] == "synthetic-secret"

@@ -13,7 +13,12 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
 from unicodedata import category
 
-from tldw_chatbook.MCP.redaction import redact_args, redact_mapping, redact_text_spans
+from tldw_chatbook.MCP.redaction import (
+    REVEAL_KEY,
+    redact_args,
+    redact_mapping,
+    redact_text_spans,
+)
 
 if TYPE_CHECKING:
     from tldw_chatbook.Agents.mcp_tool_provider import MCPPendingCall
@@ -99,11 +104,10 @@ def display_literal(value: str) -> str:
     return "".join(_literal(char) for char in value)
 
 
-#: TASK-47887: how much of a file write the card shows; Details has it all.
+#: TASK-47887: how much of a file write the card shows. Only the output of
+#: this many original characters is shown, so a hidden span's shrink cannot
+#: pull part of a later secret into view (security re-review).
 WRITE_PREVIEW_BYTES = 64 * 1024
-#: Only this much of the content is redacted for the preview: it covers the
-#: 64 KB shown plus room for a key block that crosses the cut (security review).
-WRITE_PREVIEW_REDACT_CHARS = WRITE_PREVIEW_BYTES + 16 * 1024
 _WRITE_ACTIONS = {
     "create": "Creates a new file",
     "overwrite": "Overwrites the existing file",
@@ -114,38 +118,49 @@ _WRITE_ACTIONS = {
 }
 
 
+def _escaped_prefix(text: str) -> tuple[str, bool]:
+    """Escaped preview text within 64 KB, and whether it was cut there.
+
+    CRLF reads as one line break; every other control, bidi and zero-width
+    character shows as an escape, and the cut never splits one.
+    """
+    pieces, used = [], 0
+    for char in text.replace("\r\n", "\n"):
+        piece = _literal(char, keep="\n\t")
+        used += len(piece.encode("utf-8"))
+        if used > WRITE_PREVIEW_BYTES:
+            return "".join(pieces), True
+        pieces.append(piece)
+    return "".join(pieces), False
+
+
 def _write_preview(call: MCPPendingCall, disposition: str) -> dict[str, str] | None:
     """The fs_write card's facts line and preview, built on the run's worker.
 
     TASK-47887 reviews: counts survive a lone surrogate. Each secret span of
-    a bounded prefix is hidden (as in Details) before the cut, and counted
-    with the lines it covers. CRLF reads as one line break; every other
-    control, bidi and zero-width character shows as an escape, and the
-    64 KB cut never splits one.
+    the first 64 K characters is hidden (as in Details) and counted with the
+    lines it covers. When something is hidden or cut, ``raw`` carries the
+    same prefix unredacted, escaped the same way, for the card's reveal.
     """
     content = (call.arguments or {}).get("content")
     if call.tool_name != "fs_write" or not isinstance(content, str):
         return None
     lines = content.count("\n") + (not content.endswith("\n") and bool(content))
     size = len(content.encode("utf-8", "surrogatepass"))
-    redacted = redact_text_spans(content[:WRITE_PREVIEW_REDACT_CHARS])
-    pieces, used, cut = [], 0, len(content) > WRITE_PREVIEW_REDACT_CHARS
-    for char in redacted.text.replace("\r\n", "\n"):
-        piece = _literal(char, keep="\n\t")
-        used += len(piece.encode("utf-8"))
-        if used > WRITE_PREVIEW_BYTES:
-            cut = True
-            break
-        pieces.append(piece)
+    redacted = redact_text_spans(content, limit=WRITE_PREVIEW_BYTES)
+    text, cut = _escaped_prefix(redacted.text)
+    cut = cut or len(content) > WRITE_PREVIEW_BYTES
     action = _WRITE_ACTIONS.get(disposition, "Writes the file")
     facts = f"{action} · {lines:,} lines · {size:,} bytes"
     if cut:
-        facts += " · preview cut at 64 KB; Details has it all"
+        facts += " · preview cut at 64 KB"
     if redacted.secrets:
-        count = redacted.secrets
-        facts += f" · {count} secret{'s' if count != 1 else ''} hidden"
+        facts += f" · {redacted.secrets} hidden"
         facts += f" ({redacted.lines:,} lines)" if redacted.lines else ""
-    return {"facts": facts, "text": "".join(pieces)}
+    if not (cut or redacted.secrets):
+        return {"facts": facts, "text": text}
+    facts += f" · press {REVEAL_KEY} to show"
+    return {"facts": facts, "text": text, "raw": _escaped_prefix(content[:WRITE_PREVIEW_BYTES])[0]}
 
 
 def _write_previews(pending: Sequence[MCPPendingCall]) -> list[dict[str, str] | None]:

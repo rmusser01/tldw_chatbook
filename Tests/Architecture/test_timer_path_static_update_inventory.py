@@ -1008,10 +1008,10 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
     ),
     (
         "tldw_chatbook/Widgets/Chat_Widgets/chat_approval_card.py",
-        "ChatApprovalCard.set_batch",
+        "ChatApprovalCard._render_batch",
         "title",
     ): (
-        "NOT-PER-TICK: two fixed strings behind set_batch's own "
+        "NOT-PER-TICK: two fixed strings behind _render_batch's own "
         "unchanged-round early return (round id + phase + calls equality); "
         "an unchanged poll tick returns before the write."
     ),
@@ -1052,11 +1052,27 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
     ),
     (
         "tldw_chatbook/Widgets/Chat_Widgets/chat_approval_card.py",
-        "ChatApprovalCard.set_batch",
+        "ChatApprovalCard._render_batch",
         "self.query_one('#approval-request-summary', Static)",
     ): (
-        "NOT-PER-TICK: after set_batch's own unchanged-round early return, "
+        "NOT-PER-TICK: after _render_batch's own unchanged-round early return, "
         "as title above."
+    ),
+    # TASK-47887: set_batch denies a round whose rows fail to build. That
+    # runs once per round: it pins the round id, so the next sync of the
+    # same round returns early in _render_batch.
+    (
+        "tldw_chatbook/Widgets/Chat_Widgets/chat_approval_card.py",
+        "ChatApprovalCard._deny_unshowable",
+        "self.query_one('#approval-title', Static)",
+    ): ("NOT-PER-TICK: once per failed round; the round id it pins ends re-renders."),
+    (
+        "tldw_chatbook/Widgets/Chat_Widgets/chat_approval_card.py",
+        "ChatApprovalCard._disable_batch_submit_controls",
+        "self.query_one('#approval-title', Static)",
+    ): (
+        "NOT-PER-TICK: a submit press, or once per failed round through "
+        "_deny_unshowable, as above."
     ),
     # -- Widgets/Chat_Widgets/chat_question_card.py
     (

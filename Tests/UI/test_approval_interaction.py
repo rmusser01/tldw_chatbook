@@ -891,7 +891,7 @@ async def test_write_card_shows_size_disposition_and_content(disposition, facts)
         assert list(card.query(".approval-details-open"))
 
 
-def _write_round(content: str) -> tuple[Any, dict]:
+def _write_round(content: str, round_id: str = "w") -> tuple[Any, dict]:
     """One local fs_write round, captured as the run's worker captures it."""
     from tldw_chatbook.Agents.mcp_tool_provider import MCPPendingCall
     from tldw_chatbook.Chat.approval_presentation import profile_authority
@@ -909,7 +909,7 @@ def _write_round(content: str) -> tuple[Any, dict]:
         presentation_authority=profile_authority("local", "default", "pac", "call"),
         write_disposition="create",
     )
-    payload = _build_approval_payload("w", "chat", "run", [pending], 0, None)
+    payload = _build_approval_payload(round_id, "chat", "run", [pending], 0, None)
     return payload["view"], payload["calls"][0]
 
 
@@ -962,7 +962,7 @@ async def test_a_row_that_fails_to_build_denies_the_round_with_a_reason(monkeypa
         }
     )
 
-    def broken(entry):
+    def broken(*_args, **_kwargs):
         raise RuntimeError("private row text")
 
     monkeypatch.setattr(module, "_write_preview_children", broken)
@@ -986,3 +986,104 @@ async def test_a_row_that_fails_to_build_denies_the_round_with_a_reason(monkeypa
         title = str(card.query_one("#approval-title", Static).content)
         assert title == "Couldn't show this request, so it was denied. Ask again."
         assert card.query_one("#approval-deny-all", Button).disabled
+
+
+_REVEAL_SECRET = "sk-ant-api03-" + "B" * 32
+
+
+@pytest.mark.asyncio
+async def test_show_hidden_reveals_every_hidden_span_and_logs_nothing():
+    """TASK-47887 security re-review: the approver's sight of what a write
+    does outranks hiding a secret, so one key or button swaps the preview
+    and Details to the raw content, and back. Nothing of it is logged."""
+    from loguru import logger
+    from textual.widgets import TextArea
+
+    content = f"DB_PASSWORD='S3cr3t&More'\nkey = '{_REVEAL_SECRET}'\nok\n"
+    view, call = _write_round(content)
+    logged: list[str] = []
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        sink = logger.add(lambda line: logged.append(str(line)), level="TRACE")
+        try:
+            card = app.query_one(ChatApprovalCard)
+            card.set_batch([call], timeout_seconds=0, round_id="w", view=view)
+            await pilot.pause()
+            preview = card.query_one(".approval-row-write-preview", TextArea)
+            facts = str(card.query_one(".approval-row-write-facts", Static).render())
+            assert facts.endswith(" · 2 hidden · press ctrl+r to show")
+            assert preview.text == "DB_PASSWORD='***'\nkey = '***'\nok\n"
+            button = card.query_one(".approval-reveal-hidden", Button)
+            assert str(button.label) == "Show hidden"
+
+            card.query(".approval-details-open").first().focus()
+            await pilot.press("ctrl+r")
+            assert preview.text == content and str(button.label) == "Hide again"
+            card.query(".approval-details-open").first().press()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            page = card.query_one("#approval-details-page", TextArea)
+            assert "S3cr3t&More" in page.text and _REVEAL_SECRET in page.text
+
+            button.press()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert preview.text == "DB_PASSWORD='***'\nkey = '***'\nok\n"
+            assert "S3cr3t" not in page.text and _REVEAL_SECRET not in page.text
+            assert str(button.label) == "Show hidden"
+        finally:
+            logger.remove(sink)
+    assert [line for line in logged if "S3cr3t" in line or _REVEAL_SECRET in line] == []
+
+
+@pytest.mark.asyncio
+async def test_hidden_content_hides_again_when_the_round_changes():
+    """TASK-47887 security re-review: the raw view is local to one round."""
+    from textual.widgets import TextArea
+
+    content = "DB_PASSWORD='S3cr3t&More'\n"
+    view, call = _write_round(content)
+    next_view, next_call = _write_round(content, round_id="w2")
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        card.set_batch([call], timeout_seconds=0, round_id="w", view=view)
+        await pilot.pause()
+        card.query_one(".approval-reveal-hidden", Button).press()
+        await pilot.pause()
+        assert card.query_one(".approval-row-write-preview", TextArea).text == content
+        card.set_batch([next_call], timeout_seconds=0, round_id="w2", view=next_view)
+        await pilot.pause()
+        preview = card.query_one(".approval-row-write-preview", TextArea)
+        assert preview.text == "DB_PASSWORD='***'\n"
+        assert str(card.query_one(".approval-reveal-hidden", Button).label) == "Show hidden"
+
+
+@pytest.mark.asyncio
+async def test_an_unshowable_round_that_posts_no_deny_does_not_claim_one(monkeypatch):
+    """TASK-47887 security re-review (Minor): the title said the round was
+    denied when no deny had been sent (no round id to send it for)."""
+    from textual import on
+
+    from tldw_chatbook.Widgets.Chat_Widgets import chat_approval_card as module
+
+    decided: list[Any] = []
+
+    class App(_PaintedCardHarness):
+        @on(ChatApprovalCard.ApprovalDecided)
+        def _record(self, event: ChatApprovalCard.ApprovalDecided) -> None:
+            decided.append(event)
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("private row text")
+
+    monkeypatch.setattr(module, "_write_preview_children", broken)
+    view, call = _write_round("x\n")
+    app = App()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        card.set_batch([call], timeout_seconds=0, round_id=None, view=view)
+        await pilot.pause()
+        title = str(card.query_one("#approval-title", Static).content)
+        assert title == "Couldn't show this request. Deny it or ask again."
+        assert decided == []

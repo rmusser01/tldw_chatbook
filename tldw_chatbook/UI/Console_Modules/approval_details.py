@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from unicodedata import category
 
 from tldw_chatbook.MCP.redaction import (
+    REVEAL_KEY,
     is_secret_key,
     redact_args,
     redact_mapping,
@@ -23,6 +24,9 @@ if TYPE_CHECKING:
 DetailsIdentity = tuple[str, int, int, str]
 _UNAVAILABLE = "Arguments unavailable"
 _CACHE_PAGES = 2
+#: TASK-47887 security re-review: Details redacts what the write preview
+#: does, the first 64 K characters of a text value; the raw view has it all.
+_REDACTED_TEXT_CHARS = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -39,6 +43,7 @@ def iter_redacted_details(
     *,
     page_chars: int = 4096,
     targets: Sequence[str] = (),
+    reveal: bool = False,
 ) -> Iterator[ApprovalDetailsPage]:
     """Encode all captured sets incrementally after display-only redaction.
 
@@ -47,6 +52,7 @@ def iter_redacted_details(
         page_chars: Maximum characters in each displayed page.
         targets: Complete already-redacted captured display targets; when supplied,
             prepend a target record without changing the default argument-list shape.
+        reveal: The approver asked for the raw arguments: no redaction, no cap.
 
     Yields:
         Complete consecutive pages of one JSON array, or a safe error page.
@@ -62,18 +68,29 @@ def iter_redacted_details(
         for index, arguments in enumerate(argument_sets):
             if index or targets:
                 yield ","
-            display_arguments = dict(arguments)
+            if reveal:
+                yield from encoder.iterencode(dict(arguments))
+                continue
+            # Top-level text hides each secret span, not the whole value, as
+            # the write preview does, over the same bounded prefix (TASK-47887
+            # reviews): it is redacted below, not by the whole-value pass.
+            texts = {
+                key: value
+                for key, value in arguments.items()
+                if isinstance(value, str) and not is_secret_key(key)
+            }
+            display_arguments = {**arguments, **dict.fromkeys(texts, "")}
             argv = display_arguments.get("argv")
             if isinstance(argv, (list, tuple)) and all(
                 isinstance(arg, str) for arg in argv
             ):
                 display_arguments["argv"] = redact_args(argv)
             safe = redact_mapping(display_arguments)
-            # Top-level text hides each secret span, not the whole value, as
-            # the write preview does (TASK-47887 reviews).
-            for key, value in arguments.items():
-                if isinstance(value, str) and not is_secret_key(key):
-                    safe[key] = redact_text_spans(value).text
+            for key, value in texts.items():
+                safe[key] = redact_text_spans(value, limit=_REDACTED_TEXT_CHARS).text
+                if len(value) > _REDACTED_TEXT_CHARS:
+                    more = len(value) - _REDACTED_TEXT_CHARS
+                    safe[key] += f"…[{more:,} more characters; press {REVEAL_KEY} to show them]"
             yield from encoder.iterencode(safe)
         yield "]"
 
@@ -126,6 +143,7 @@ class ApprovalDetailsController:
         self._requested = 0
         self._cancel = Event()
         self._pages: OrderedDict[int, ApprovalDetailsPage] = OrderedDict()
+        self.reveal = False  # the card's raw view: local, never logged or kept
 
     def open(
         self, row: ApprovalRowView, *, round_id: str, revision: int, generation: int
@@ -161,13 +179,14 @@ class ApprovalDetailsController:
         arguments = self._arguments
         targets = self._targets
         post_page = self._post_page
+        reveal = self.reveal
 
         # shortcut: replay from the capture after two-page cache eviction; retain a
         # worker-owned iterator if measured navigation cost warrants more state.
         def prepare() -> None:
             if cancel.is_set():
                 return
-            for page in iter_redacted_details(arguments, targets=targets):
+            for page in iter_redacted_details(arguments, targets=targets, reveal=reveal):
                 if cancel.is_set():
                     return
                 if page.index == index:
@@ -198,6 +217,12 @@ class ApprovalDetailsController:
             self._pages.popitem(last=False)
         self._paint_page(page)
         return True
+
+    def set_reveal(self, reveal: bool) -> None:
+        """Swap between redacted and raw pages; repaint the current page."""
+        self.reveal = reveal
+        self._pages.clear()
+        self.request_page(self._requested)
 
     def close(self) -> None:
         """Cancel cooperatively and release every prepared page/capture reference."""

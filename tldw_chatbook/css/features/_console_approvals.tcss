@@ -228,7 +228,7 @@ ChatApprovalCard.ds-approval-card {
   height: $ds-size-3;
   width: $ds-width-fill;
 }
-#approval-details-navigation ApprovalActionButton, .approval-details-open {
+#approval-details-navigation ApprovalActionButton, .approval-details-open, .approval-reveal-hidden {
   width: auto;
   min-width: $ds-size-0;
   padding: $ds-space-0;

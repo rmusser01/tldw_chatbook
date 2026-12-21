@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
 from bisect import bisect_left
 from collections.abc import Mapping, Sequence
@@ -9,7 +11,13 @@ from typing import Any, NamedTuple
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 REDACTED = "***"
+#: TASK-47887 security re-review: the key that swaps the approval preview and
+#: Details to the raw content. Local UI state; never logged or persisted.
+REVEAL_KEY = "ctrl+r"
 _MAX_URL_NESTING = 8
+#: Span mode reads this far past its limit, so a secret that crosses the
+#: limit is still found whole and hidden whole.
+_SPAN_MARGIN = 16 * 1024
 
 _SECRET_KEY_RE = re.compile(
     r"(?i)(token|secret|passwd|password|api[-_]?key|private[-_]?key"
@@ -96,40 +104,45 @@ _SECRET_VALUE_PATTERNS = (
 )
 
 # -- Span mode: the approval write preview and Details (TASK-47887) -----------
-#: A private key block is hidden whole only when every line between BEGIN and
-#: END is key body: base64 in whole quads, a PGP checksum, an RFC 1421 or
-#: armor header with a plain value, or a blank line. Anything else (code)
-#: ends the block, and then only the header itself is hidden: a planted
-#: header must never hide the code after it (security review, Critical).
-_PEM_EOL = r"(?=[ \t]*+(?:\r?\n|\\n))"
-_PEM_SEP = r"[ \t]*+(?:\r?\n|\\n)[ \t]*+"
-_PEM_LINE = (
-    r"(?>(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)"
-    + _PEM_EOL
-    + r"|=[A-Za-z0-9+/]{4}"
-    + _PEM_EOL
-    + r"|(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset): [A-Za-z0-9 .,:/+_-]{0,100}"
-    + _PEM_EOL
-    + r"|"
-    + _PEM_EOL
-    + r")"
+#: A private key block is hidden whole only when its body decodes to exactly
+#: a key (security re-review, Critical): DER whose SEQUENCE length is the
+#: decoded length, ``openssh-key-v1`` whose fields parse to the end, OpenPGP
+#: packets that parse to the end, or ciphertext in whole blocks under strict
+#: RFC 1421 headers. Otherwise only the markers and long base64 runs are
+#: hidden, so code planted between markers stays readable.
+_KEY_BEGIN_RE = re.compile(r"-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?)(-----)?")
+_KEY_BREAK_RE = re.compile(r"\r?\n|\\n")
+_KEY_RUN_RE = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{40,}+={0,2}+(?![A-Za-z0-9+/=])")
+_KEY_LINE_RE = re.compile(r"[A-Za-z0-9+/]++={0,2}")
+_PEM_HEADER_RE = re.compile(
+    r"Proc-Type: 4,ENCRYPTED|DEK-Info: [A-Z0-9-]{1,32},(?P<iv>(?:[0-9A-F]{16}){1,2})"
 )
-_PEM_LABEL = r"(?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
+_ARMOR_HEADER_RE = re.compile(r"[A-Za-z][A-Za-z-]{0,31}: [^\r\n]{0,200}")
+_ARMOR_CHECKSUM_RE = re.compile(r"=[A-Za-z0-9+/]{4}")
 #: Secret-looking assignments in free text, where the value has no known
-#: shape (``aws_secret_access_key = ...``, ``DB_PASSWORD=hunter2``,
-#: ``"api_key": "..."``). The key must hold a secret word and the value must
-#: be one plain token: a call, substitution or subscript stays readable.
+#: shape (``aws_secret_access_key = ...``, ``DB_PASSWORD='S3cr3t&More'``,
+#: ``"api_key": "..."``). Only a literal value is hidden (``_literal_span``):
+#: the attacker must not choose what a secret name hides (re-review, Major).
+#: Keys and values are bounded and a bare value holds no ``=``, so every
+#: start is cheap (``"token=" * N + "("`` took 4.3 s on 64 KB).
 _ASSIGNMENT_RE = re.compile(
     r"(?i)(?<![a-z0-9_.-])(?<!//)"
-    r"(?=[a-z0-9_.-]*?(?:token(?!s|iz)|secret|passw(?:or)?d|api[-_]?key|private[-_]?key"
-    r"|access[-_]?key|authorization|bearer|credential))"
-    r"[a-z0-9_.-]++[\"']?[ \t]*+[:=][ \t]*+"
-    r"(?:\"(?P<dq>[^\"\s$`();|&<>{}\\]++)\"|'(?P<sq>[^'\s$`();|&<>{}\\]++)'"
-    r"|(?P<bare>[^\s\"'$`();|&<>{}\\,\[\]]++)(?=[\s,;})\]&]|\Z))"
+    r"(?=[a-z0-9_.-]{0,256}?(?:token(?!s|iz)|secret|passw(?:or)?d"
+    r"|(?<![a-z])p(?:ass|wd)(?![a-z])|api[-_]?key|private[-_]?key|access[-_]?key"
+    r"|authorization|bearer|credential))"
+    r"[a-z0-9_.-]{1,256}+[\"']?[ \t]*+[:=][ \t]*+"
+    r"(?:\"(?P<dq>[^\"\r\n]{1,256}+)\"|'(?P<sq>[^'\r\n]{1,256}+)'"
+    r"|(?P<bare>[^\s\"'`;|&<>()\[\],=:][^\s\"'`;|&<>()\[\],=]{0,255}+={0,2})"
+    r"(?=[\s,;)\]}&|<>]|\Z))"
 )
+#: A bare value that reads as code, not a literal: an identifier or dotted
+#: name (``None``, ``self.token``), a hostname, or a number.
+_CODE_VALUE_RE = re.compile(
+    r"(?i)[a-z_]\w*(?:\.[a-z_]\w*)*|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?"
+    r"|[+-]?\d[\d_]*(?:\.\d+)?(?:e[+-]?\d+)?|0x[0-9a-f]+"
+)
+_URL_VALUE_RE = re.compile(r"(?i)[a-z][a-z0-9+.-]*:/|//")
 _SPAN_PATTERNS = (  # token patterns are run separately: they extend
-    re.compile(rf"-----BEGIN {_PEM_LABEL}(?:{_PEM_SEP}{_PEM_LINE})*+{_PEM_SEP}-----END {_PEM_LABEL}"),
-    re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?(?:-----)?"),
     # Userinfo up to the LAST @ before the host: a password may hold an @.
     re.compile(r"(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://[^\s/@:]*+:[^\s/]*@"),
     _ASSIGNMENT_RE,
@@ -170,25 +183,181 @@ def _extend_to_token_end(text: str, spans: list[tuple[int, int]]) -> list[tuple[
     return out[::-1]
 
 
-def redact_text_spans(text: str) -> SpanRedaction:
+def _literal_span(match: re.Match[str]) -> tuple[int, int] | None:
+    """The span a pattern hides; for an assignment, only a literal value.
+
+    Never a URL (the URL pass hides its userinfo and secret query values), a
+    shell substitution, a call, or a bare value that reads as code.
+    """
+    kind = match.lastgroup
+    if kind is None:
+        return match.span()
+    value = match.group(kind)
+    start, end = match.span(kind)
+    if _URL_VALUE_RE.match(value):
+        return None
+    if kind == "sq":
+        return start, end
+    if "$(" in value or "${" in value or "`" in value:
+        return None
+    if kind == "dq":
+        return start, end
+    if match.start() and match.string[match.start() - 1] in "?&":
+        return start, end  # a URL query value is a literal, whatever it reads as
+    while value.endswith("}") and value.count("}") > value.count("{"):
+        value, end = value[:-1], end - 1  # the brace closes code around it
+    if not value or value.startswith("$") or _CODE_VALUE_RE.fullmatch(value):
+        return None
+    return start, end
+
+
+def _ssh_strings(data: bytes, pos: int, count: int) -> int:
+    """The offset after ``count`` length-prefixed SSH strings."""
+    for _ in range(count):
+        pos += 4 + int.from_bytes(data[pos : pos + 4])
+    return pos
+
+
+def _pgp_packets_end(data: bytes) -> bool:
+    """Whether OpenPGP packet headers account for every byte, exactly."""
+    pos = 0
+    try:
+        while pos < len(data):
+            tag, first = data[pos], data[pos + 1]
+            if tag & 0xC0 == 0x80 and tag & 3 != 3:  # old format: 1, 2 or 4 octets
+                octets = 1 << (tag & 3)
+                pos += 1 + octets + int.from_bytes(data[pos + 1 : pos + 1 + octets])
+            elif tag & 0xC0 != 0xC0 or 224 <= first < 255:
+                return False  # not a packet, or partial body lengths
+            elif first < 192:
+                pos += 2 + first
+            elif first < 224:
+                pos += 3 + ((first - 192) << 8) + data[pos + 2] + 192
+            else:
+                pos += 6 + int.from_bytes(data[pos + 2 : pos + 6])
+    except IndexError:
+        return False
+    return pos == len(data)
+
+
+def _is_key(data: bytes, label: str, iv: str | None) -> bool:
+    """Whether decoded key-block bytes are exactly one key of ``label``."""
+    if label == "OPENSSH PRIVATE KEY":
+        magic = b"openssh-key-v1\0"
+        pos = _ssh_strings(data, len(magic), 3)  # cipher, KDF, KDF options
+        count = int.from_bytes(data[pos : pos + 4])
+        return (
+            data.startswith(magic)
+            and 1 <= count <= 16
+            and _ssh_strings(data, pos + 4, count + 1) == len(data)
+        )
+    if label.startswith("PGP "):
+        return _pgp_packets_end(data)
+    if iv:  # RFC 1421 ciphertext: whole cipher blocks
+        return bool(data) and len(data) % (len(iv) // 2) == 0
+    if len(data) < 2 or data[0] != 0x30:  # DER SEQUENCE
+        return False
+    size, head = data[1], 2
+    if size & 0x80:
+        head += size & 0x7F
+        size = int.from_bytes(data[2:head]) if 3 <= head <= 6 else -1
+    return head + size == len(data)
+
+
+def _key_body_spans(
+    text: str, begin: re.Match[str], body_end: int, block_end: int
+) -> list[tuple[int, int]] | None:
+    """Spans that hide a BEGIN..END block whose body is exactly a key.
+
+    Lines may carry string-literal quotes (a key pasted into code); base64
+    lines are any one width, as ssh-keygen's 70 is not whole quads. PGP
+    armor headers stay visible: they are free text.
+    """
+    rows, start = [], begin.end()
+    for brk in _KEY_BREAK_RE.finditer(text, start, body_end):
+        rows.append((start, text[start : brk.start()].strip(" \t\"'")))
+        start = brk.end()
+    rows.append((start, text[start:body_end].strip(" \t\"'")))
+    lines = [row for row in rows if row[1]]
+    label = begin.group(1)
+    pgp = label.startswith("PGP ")
+    header_re = _ARMOR_HEADER_RE if pgp else _PEM_HEADER_RE
+    index, iv = 0, None
+    while index < len(lines) and (header := header_re.fullmatch(lines[index][1])):
+        iv = iv or header.groupdict().get("iv")
+        index += 1
+    body = [line for _start, line in lines[index:]]
+    if pgp and body and _ARMOR_CHECKSUM_RE.fullmatch(body[-1]):
+        body.pop()
+    if (
+        not body
+        or not all(_KEY_LINE_RE.fullmatch(line) for line in body)
+        or any(len(line) != len(body[0]) for line in body[:-1])
+        or len(body[-1]) > len(body[0])
+    ):
+        return None
+    try:
+        data = base64.b64decode("".join(body), validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    if not _is_key(data, label, iv):
+        return None
+    if pgp and index:
+        return [begin.span(), (lines[index][0], block_end)]
+    return [(begin.start(), block_end)]
+
+
+def _key_block_spans(text: str) -> list[tuple[int, int]]:
+    """Hidden spans for each private key block, verified or not.
+
+    A block runs from a BEGIN marker to its END marker, else to the next
+    BEGIN or the end of the text, so every stretch is read about once.
+    """
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    while (begin := _KEY_BEGIN_RE.search(text, pos)) is not None:
+        following = _KEY_BEGIN_RE.search(text, begin.end())
+        limit = following.start() if following else len(text)
+        label = begin.group(1) if begin.group(2) else None
+        marker = f"-----END {label}-----"
+        end = text.find(marker, begin.end(), limit) if label else -1
+        block_end = limit if end < 0 else end + len(marker)
+        verified = _key_body_spans(text, begin, end, block_end) if end >= 0 else None
+        if verified is not None:
+            spans += verified
+        else:  # markers and long base64 runs only; the rest stays readable
+            spans.append(begin.span())
+            runs = _KEY_RUN_RE.finditer(text, begin.end(), end if end >= 0 else limit)
+            spans += (run.span() for run in runs)
+            if end >= 0:
+                spans.append((end, block_end))
+        pos = block_end
+    return spans
+
+
+def redact_text_spans(text: str, *, limit: int | None = None) -> SpanRedaction:
     """Hide each credential-shaped span of free text, and count them.
 
     For file content shown before a write: one key in a comment hides that
     key, not the file, so the rest stays reviewable (TASK-47887 review).
-    Every pattern is linear, but callers bound what they pass: this runs on
-    the run's worker before the card shows.
+    Every pattern is linear. With ``limit``, only output that comes from the
+    first ``limit`` characters is returned, cut on original offsets, and
+    only ``_SPAN_MARGIN`` more is read so a secret across the cut is found
+    whole (security re-review: hidden spans shrink the text, so a cut on the
+    output could show part of a secret).
     """
+    if limit is not None:
+        text = text[: limit + _SPAN_MARGIN]
+    stop = len(text) if limit is None else limit
     tokens = [m.span() for pattern in _TOKEN_PATTERNS for m in pattern.finditer(text)]
-    spans = _merge(
-        [
-            *_extend_to_token_end(text, _merge(tokens)),
-            *(
-                match.span(match.lastgroup) if match.lastgroup else match.span()
-                for pattern in _SPAN_PATTERNS
-                for match in pattern.finditer(text)
-            ),
-        ]
-    )
+    found = (_literal_span(m) for pattern in _SPAN_PATTERNS for m in pattern.finditer(text))
+    spans = [
+        span
+        for span in _merge(
+            [*_extend_to_token_end(text, _merge(tokens)), *_key_block_spans(text), *filter(None, found)]
+        )
+        if span[0] < stop
+    ]
     out: list[str] = []
     marks: list[int] = []  # output offset of each hidden span's start
     size = pos = lines = 0
@@ -200,7 +369,7 @@ def redact_text_spans(text: str) -> SpanRedaction:
         breaks = text.count("\n", start, end)
         lines += breaks + 1 if breaks else 0
         pos = end
-    out.append(text[pos:])
+    out.append(text[pos : max(pos, stop)])
     shown, secrets = "".join(out), len(spans)
     # Secret query values and userinfo the URL parser finds, on the text with
     # spans already hidden; a URL that holds a hidden span counts with it.

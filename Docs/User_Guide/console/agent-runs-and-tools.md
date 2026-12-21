@@ -649,9 +649,8 @@ and danger warnings.
 A **Write file** card also says what the write does: it creates a new file,
 overwrites an existing one, is a dry run that writes nothing, or will be refused
 because it requires the file to be absent. It also gives the size in lines and
-bytes, and shows the content in a scrollable read-only preview (the first 64 KB;
-**Details** keeps the complete arguments). This is checked when the request is
-captured, including a request made while a tool runs. When an earlier call in
+bytes, and shows the content in a scrollable read-only preview (the first 64 KB).
+This is checked when the request is captured, including a request made while a tool runs. When an earlier call in
 the same card writes the same path, the later one says it creates the file or
 overwrites what that call wrote; if it requires the file to be absent, it says
 it is refused if the earlier call creates the file first. A dry run does not
@@ -661,18 +660,32 @@ and tabs, and shows every other control, bidi and zero-width character as a
 visible escape (`\x1b`, `\u202e`), so file content cannot move the cursor or
 set the clipboard. Each credential in the content is hidden as `***` in the
 preview and in **Details**. That covers API keys and tokens to their last
-character, a URL's password or secret query value, and the value of an
-assignment such as `DB_PASSWORD=...` or `"api_key": "..."`. The rest of the
-file stays readable, and the size line says how many were hidden ("2 secrets
-hidden"). A private-key block is hidden whole only when every line between its
-BEGIN and END lines is key data, and the size line then gives the lines hidden
-("1 secret hidden (28 lines)"). A BEGIN line followed by anything else hides
-only itself, so a planted marker cannot hide the code after it. For very large
-content, only the start is checked and previewed.
+character, a URL's password or secret query value, and the literal value of an
+assignment to a secret-named key, such as `DB_PASSWORD='...'` or
+`"api_key": "..."`. Only literal values are hidden: a quoted string (unless a
+double-quoted one runs a `$(...)`, `${...}` or backtick substitution), or a
+bare value with characters an identifier cannot hold, such as `Pa$$w0rd!`. A
+URL, a call, a variable or dotted name (`self.token`, `None`), a hostname or a
+number stays readable, so code next to a secret word cannot be hidden. A value
+written over several lines (a YAML block or a TOML multi-line string) also
+stays readable. A private-key block is hidden whole only when its body decodes
+to exactly one key, and the size line then gives the lines hidden ("1 hidden
+(28 lines)"). Otherwise only its BEGIN and END lines and any long base64 runs
+are hidden, so a planted marker cannot hide the code next to it. The rest of
+the file stays readable, and the size line says how many spans were hidden:
+"2 hidden · press ctrl+r to show".
+
+Press **ctrl+r**, or **Show hidden** under the preview, to see the raw content
+in the preview and in **Details**; press it again (**Hide again**) to hide it.
+It applies only to the card on screen and hides again when the next request
+arrives; nothing it shows is logged or saved. For content over 64 KB, the
+preview and **Details** check and show only the first 64 K characters, and say
+so; the raw view in **Details** has the rest.
 
 If the card cannot show a request at all, it denies the round at once and says
 so ("Couldn't show this request, so it was denied. Ask again."). The agent is
-told why, and can make the request again.
+told why, and can make the request again. If no denial could be sent, the card
+says "Couldn't show this request. Deny it or ask again."
 
 Identifying fields show line breaks and terminal formatting as visible escapes,
 such as `\n`. **Agent stated reason** labels the agent's advisory explanation.
