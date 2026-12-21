@@ -1858,7 +1858,7 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: 33658/1318 (#4059, ec92d12f8e, grew it +18 lines / +1 method without a
     #: re-pin). The TASK-34000.36 / TASK-32910 blocks below were measured on
     #: base 5f89b829c1 (33648/1318); the row is dev's measured size plus this
-    #: branch's measured growth (+278 lines, +6 methods at 5b48846f45).
+    #: branch's measured growth (+278 lines, +6 methods at a44248e447).
     #: 2026-12-13, TASK-34000.36 L-34 (owner decision: expand limits, don't
     #: contort code): the Sets picker is handed the read-later count
     #: (``_review_set_picker_worker`` and ``_push_review_set_picker``):

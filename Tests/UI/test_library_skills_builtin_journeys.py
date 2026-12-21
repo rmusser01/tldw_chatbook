@@ -695,7 +695,7 @@ async def _type_into_the_copy(screen, pilot) -> str:
 async def test_reset_survives_a_save_of_the_copy(tmp_path):
     """Fix round 1 (I1): saving the copy keeps "Replaces the built-in." and
     Reset in its pane, after the post-save refresh lands too, and Reset then
-    deletes the saved copy. RED on 3ddc54cf6f: the save response carries no
+    deletes the saved copy. RED on 7515068caa: the save response carries no
     ``overrides_builtin``, so the refreshed pane drops Reset."""
     host, _app, local = _skills_app(tmp_path)
     await local.seed_builtin_skills(names=[NAME])
@@ -742,7 +742,7 @@ async def test_save_is_refused_while_reset_is_armed_and_escape_still_cancels(tmp
     """Fix round 1 (I1): with Reset armed, Save is held the way Delete's
     confirm holds it -- the Save button is hidden and Ctrl+S says why -- and
     Escape still withdraws the confirm, keeping the edit. Once withdrawn,
-    Ctrl+S saves. RED on 3ddc54cf6f: Ctrl+S saved the copy under the armed
+    Ctrl+S saves. RED on 7515068caa: Ctrl+S saved the copy under the armed
     confirm."""
     refused = "Save unavailable — finish or cancel the reset first."
     host, _app, local = _skills_app(tmp_path)
@@ -793,7 +793,7 @@ async def test_save_is_refused_while_reset_is_armed_and_escape_still_cancels(tmp
 async def test_reset_confirm_names_a_file_you_added_and_deletes_it(tmp_path):
     """Fix round 1 (I2): a copy with ``notes.md`` added says Reset deletes
     that file and cannot be undone; Reset then deletes it with the copy.
-    RED on 3ddc54cf6f: the confirm named no files and said nothing about
+    RED on 7515068caa: the confirm named no files and said nothing about
     undo."""
     host, _app, local = _skills_app(tmp_path)
     await local.seed_builtin_skills(names=[NAME])
@@ -836,7 +836,7 @@ async def test_reset_confirm_names_a_file_you_added_and_deletes_it(tmp_path):
 async def test_reset_of_a_copy_of_a_turned_off_builtin_says_it_stays_off(tmp_path):
     """Fix round 1 (M2): a copy of a built-in that is turned off warns, in
     the confirm and in the notice, that the built-in stays off until turned
-    on; the built-in then opens reading off. RED on 3ddc54cf6f: neither says
+    on; the built-in then opens reading off. RED on 7515068caa: neither says
     so."""
     host, _app, local = _skills_app(tmp_path, disabled=True)
     await local.seed_builtin_skills(names=[NAME])
@@ -887,7 +887,7 @@ async def test_reset_when_the_copy_changed_or_went_elsewhere(tmp_path, elsewhere
     optimistic lock refuses, the copy stays open and the notice says it
     changed elsewhere. The copy was deleted elsewhere -> an honest success:
     the built-in opens, the notice says the copy was already deleted, and no
-    row still claims a copy. RED on 3ddc54cf6f: both said "Couldn't reset"
+    row still claims a copy. RED on 7515068caa: both said "Couldn't reset"
     and kept a copy open."""
     host, _app, local = _skills_app(tmp_path)
     await local.seed_builtin_skills(names=[NAME])
@@ -994,7 +994,7 @@ async def test_customize_warns_first_then_opens_the_copy_in_edit(tmp_path, monke
     after Customize the copy is open in Edit, its row says it replaces the
     built-in and is the only "›" row, and Reset is on screen.
 
-    RED on 2a89c75dc5: no warning line; after Customize the work pane reads
+    RED on 8e28b172af: no warning line; after Customize the work pane reads
     "Select a skill to inspect it here." with view "list".
     """
     from tldw_chatbook.Widgets.Library.library_skills_canvas import (
@@ -1054,7 +1054,7 @@ async def test_customize_with_skill_trust_ready_says_review_and_opens_trust(
     two-sentence line is painted whole down to 64x24 (Minor 3), and focus
     lands on Review (Minor 2).
 
-    RED on 2a89c75dc5: no warning line; the pane returns to the list.
+    RED on 8e28b172af: no warning line; the pane returns to the list.
     """
     from tldw_chatbook.Widgets.Library.library_skills_canvas import (
         skill_builtin_customize_consequence,
@@ -1115,7 +1115,7 @@ async def test_customize_that_copies_nothing_keeps_the_builtin_open(tmp_path, mo
     - integrity: the shipped built-in fails its integrity check;
     - write-error: the copy's write fails.
 
-    RED on 2a89c75dc5 only for the warning line (the old preview has none);
+    RED on 8e28b172af only for the warning line (the old preview has none);
     the rest of it is a guard.
     """
     from tldw_chatbook.Skills_Interop import builtin_skills
@@ -1195,7 +1195,7 @@ async def test_customize_never_overwrites_an_unindexed_folder_of_the_same_name(t
     skill with this name may already exist, and the built-in stays selected
     and open.
 
-    RED on c856926507: the seed reports success, replaces the user's
+    RED on f2138a1026: the seed reports success, replaces the user's
     ``SKILL.md`` with the built-in's, and opens it as a trusted copy.
     """
     host, _app, local = _skills_app(tmp_path)
@@ -1422,7 +1422,7 @@ async def test_an_open_copys_row_paints_that_it_replaces_the_builtin(tmp_path, s
     it replaces the built-in, painted whole. The copy needs review (a real,
     bootstrapped trust service, as in the shipped app), the longest row.
 
-    RED on 99c5722e84: the trust words come first, so the badge is cut --
+    RED on bb4305ac9a: the trust words come first, so the badge is cut --
     "· replaces b…" at 120x36 and "· repl…" at 160x45 (live close-out).
     """
     trust = _ready_trust(tmp_path)
@@ -1465,7 +1465,7 @@ async def test_back_from_a_copy_leaves_no_row_marked(tmp_path):
     row may keep "›" -- once the list has refreshed too. Opening the copy
     again marks its row again.
 
-    RED on 99c5722e84: the copy's row keeps "› ✓ character-creator ·
+    RED on bb4305ac9a: the copy's row keeps "› ✓ character-creator ·
     replaces built-in · trusted" beside the empty pane (live close-out,
     capture 17).
     """
