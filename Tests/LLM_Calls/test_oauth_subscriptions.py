@@ -205,3 +205,37 @@ def test_oauth_to_tldw_server_gateway_failover_with_cooldown_and_notice():
     # After cooldown expires, OAuth is tried again:
     d3 = ctrl.select_execution_route("claude", gateway_configured=True, now=150.0)
     assert d3.route == "oauth"
+
+
+def test_oauth_exchange_rejects_csrf_state_mismatch_and_chunks_large_jwt_bundles():
+    with pytest.raises(oauth.OAuthError, match="CSRF"):
+        oauth.exchange_authorization_code(
+            "anthropic",
+            code="code-1",
+            code_verifier="ver-1",
+            redirect_uri="http://127.0.0.1:8765/cb",
+            expected_state="expected-state",
+            received_state="tampered-state",
+            http_post=lambda _u, _p: (200, {"access_token": "never"}),
+        )
+
+    class _ChunkCheckingKeyring(InMemoryProviderKeyring):
+        def set_password(self, svc, acct, pw):
+            assert len(pw) <= 1024
+            super().set_password(svc, acct, pw)
+
+    kr = _ChunkCheckingKeyring()
+    store = oauth.OAuthKeyringStore(keyring_backend=kr)
+    big_bundle = oauth.OAuthTokenBundle(
+        provider="chatgpt",
+        access_token="eyJ" + ("a" * 2400),
+        refresh_token="rt_" + ("b" * 400),
+        expires_at=time.time() + 3600,
+    )
+    store.save(big_bundle)
+    loaded = store.load("openai")
+    assert loaded is not None
+    assert loaded.access_token == big_bundle.access_token
+    assert loaded.refresh_token == big_bundle.refresh_token
+    assert store.delete("openai") is True
+    assert store.load("openai") is None

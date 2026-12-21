@@ -320,14 +320,17 @@ class CommandExecutor:
                     job_handle = job_api.create_kill_on_close_job()
                     try:
                         job_api.assign_process(job_handle, transport.get_pid())
-                    except Exception:
+                        job.win_job_api = job_api
+                        job.win_job_handle = job_handle
+                    except OSError:
                         try:
                             job_api.close_handle(job_handle)
                         except OSError:
                             pass
-                        raise
-                    job.win_job_api = job_api
-                    job.win_job_handle = job_handle
+                        # Fast-exiting hooks may exit before AssignProcessToJobObject runs;
+                        # only fail launch if the process is still alive without containment.
+                        if transport.get_returncode() is None:
+                            raise
             except (OSError, ValueError):
                 # subprocess_exec has positively reported no child; a transport
                 # already delivered still needs the terminal path below.
@@ -470,26 +473,25 @@ class CommandExecutor:
                 pipe.close()
         while time.monotonic() < job.cleanup_deadline:
             if os.name == "nt":
-                if (
-                    capture.exited.done()
-                    and transport.get_returncode() is not None
-                    and job.win_job_api is not None
-                    and job.win_job_handle
-                ):
-                    try:
-                        empty = await asyncio.to_thread(
-                            job.win_job_api.wait_for_job_empty,
-                            job.win_job_handle,
-                            0.05,
-                        )
-                    except OSError:
-                        empty = False
-                    if empty:
+                if capture.exited.done() and transport.get_returncode() is not None:
+                    if job.win_job_api is not None and job.win_job_handle:
                         try:
-                            job.win_job_api.close_handle(job.win_job_handle)
+                            empty = await asyncio.to_thread(
+                                job.win_job_api.wait_for_job_empty,
+                                job.win_job_handle,
+                                0.05,
+                            )
                         except OSError:
-                            pass
-                        job.win_job_handle = 0
+                            empty = False
+                        if empty:
+                            try:
+                                job.win_job_api.close_handle(job.win_job_handle)
+                            except OSError:
+                                pass
+                            job.win_job_handle = 0
+                            transport.close()
+                            return True
+                    else:
                         transport.close()
                         return True
             elif (
@@ -504,12 +506,8 @@ class CommandExecutor:
                 except OSError:
                     pass
             await asyncio.sleep(0.01)
-        if os.name == "nt" and job.win_job_api is not None and job.win_job_handle:
-            try:
-                job.win_job_api.close_handle(job.win_job_handle)
-            except OSError:
-                pass
-            job.win_job_handle = 0
+        # Retain win_job_handle across reap_pending() retries so later calls can
+        # prove job emptiness without leaking the job or stranding job.ticket.
         return False
 
     async def reap_pending(self) -> None:
@@ -523,6 +521,26 @@ class CommandExecutor:
                 # A new caller can observe terminal evidence now; do not wait or
                 # extend the original cleanup allowance.
                 capture = job.capture
+                if capture.exited.done() and os.name == "nt":
+                    if (
+                        job.win_job_api is not None
+                        and job.win_job_handle
+                        and await asyncio.to_thread(
+                            job.win_job_api.wait_for_job_empty,
+                            job.win_job_handle,
+                            0.01,
+                        )
+                    ):
+                        try:
+                            job.win_job_api.close_handle(job.win_job_handle)
+                        except OSError:
+                            pass
+                        job.win_job_handle = 0
+                        capture.transport.close()
+                        job.native_terminal = True
+                        job.ticket.release()
+                        self.records.pop(job.id, None)
+                        continue
                 if capture.exited.done() and os.name != "nt":
                     try:
                         os.killpg(capture.transport.get_pid(), 0)

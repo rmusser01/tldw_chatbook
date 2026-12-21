@@ -11,10 +11,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
-from typing import Literal
+from typing import Any, Literal
 
-from tldw_chatbook.Tools.raw_cli_executor import RawCliRequest, RawCliResult
+from tldw_chatbook.Tools.raw_cli_executor import (
+    RawCliRequest,
+    RawCliResult,
+    RawCliStreamEvent,
+)
 from tldw_chatbook.Utils.process_tree import (
     JobResourceLimits,
     spawn_contained_subprocess,
@@ -131,18 +136,24 @@ def build_container_run_argv(
         workdir,
     ]
     for mount in policy.mounts:
-        host_abs = str(Path(mount.host_path).resolve())
+        host_resolved = Path(mount.host_path).resolve()
+        host_abs = str(host_resolved)
         mode = "ro" if mount.read_only else "rw"
         argv.extend(["-v", f"{host_abs}:{mount.container_path}:{mode}"])
         for rel in mount.excluded_relpaths:
             safe_rel = _sanitize_relpath(rel)
             dest = f"{mount.container_path.rstrip('/')}/{safe_rel}"
-            argv.extend(
-                [
-                    "--mount",
-                    f"type=tmpfs,destination={dest},readonly,tmpfs-size=1m",
-                ]
-            )
+            excluded_host = host_resolved / safe_rel
+            if excluded_host.is_dir():
+                argv.extend(
+                    [
+                        "--mount",
+                        f"type=tmpfs,destination={dest},readonly,tmpfs-size=1m",
+                    ]
+                )
+            else:
+                # Regular files (e.g. .env) cannot host a tmpfs mount; bind-mask /dev/null.
+                argv.extend(["-v", f"/dev/null:{dest}:ro"])
     if policy.scratch_dir is not None:
         argv.extend(["-v", f"{Path(policy.scratch_dir).resolve()}:/scratch:rw"])
     if policy.egress_proxy:
@@ -162,8 +173,14 @@ def build_container_run_argv(
     return tuple(argv)
 
 
+def _sb_escape_raw(path_str: str) -> str:
+    if any(ch in path_str for ch in ("\n", "\r", "\0")):
+        raise ValueError(f"Seatbelt path contains control characters: {path_str!r}")
+    return path_str.replace("\\", "\\\\").replace('"', '\\"')
+
+
 def _sb_escape(path: Path) -> str:
-    return str(path.resolve()).replace("\\", "\\\\").replace('"', '\\"')
+    return _sb_escape_raw(str(path.resolve()))
 
 
 def build_seatbelt_profile(policy: SandboxPolicy) -> str:
@@ -178,15 +195,25 @@ def build_seatbelt_profile(policy: SandboxPolicy) -> str:
         "(deny file-write*)",
         '(allow file-write* (subpath "/dev/null") (subpath "/private/tmp") (subpath "/tmp"))',
     ]
+    # Deny reads of sensitive host credential directories in $HOME.
+    try:
+        home_resolved = Path.home().resolve()
+        for sensitive_rel in (".ssh", ".aws", ".gnupg", ".kube", ".config/tldw_cli"):
+            sens = _sb_escape_raw(str(home_resolved / sensitive_rel))
+            lines.append(f'(deny file-read* file-write* (subpath "{sens}"))')
+    except OSError:
+        pass
     for mount in policy.mounts:
-        escaped_root = _sb_escape(mount.host_path)
+        root_resolved = Path(mount.host_path).resolve()
+        escaped_root = _sb_escape_raw(str(root_resolved))
         if not mount.read_only:
             lines.append(f'(allow file-write* (subpath "{escaped_root}"))')
         for rel in mount.excluded_relpaths:
             safe_rel = _sanitize_relpath(rel)
-            excluded_abs = _sb_escape(mount.host_path / safe_rel)
+            # Do NOT resolve leaf symlinks so symlinked exclusions remain denied at their repo path.
+            excluded_lexical = _sb_escape_raw(str(root_resolved / safe_rel))
             lines.append(
-                f'(deny file-read* file-write* (subpath "{excluded_abs}"))'
+                f'(deny file-read* file-write* (subpath "{excluded_lexical}"))'
             )
     if policy.scratch_dir is not None:
         lines.append(f'(allow file-write* (subpath "{_sb_escape(policy.scratch_dir)}"))')
@@ -231,6 +258,7 @@ def build_bwrap_argv(
         "--ro-bind",
         "/lib",
         "/lib",
+        *(("--ro-bind", "/lib64", "/lib64") if Path("/lib64").exists() else ()),
         "--proc",
         "/proc",
         "--dev",
@@ -241,13 +269,18 @@ def build_bwrap_argv(
     if (policy.network_mode or "none") != "none":
         argv.append("--share-net")
     for mount in policy.mounts:
-        host_abs = str(Path(mount.host_path).resolve())
+        host_resolved = Path(mount.host_path).resolve()
+        host_abs = str(host_resolved)
         flag = "--ro-bind" if mount.read_only else "--bind"
         argv.extend([flag, host_abs, host_abs])
         for rel in mount.excluded_relpaths:
             safe_rel = _sanitize_relpath(rel)
-            excluded_abs = str((Path(mount.host_path).resolve() / safe_rel))
-            argv.extend(["--tmpfs", excluded_abs])
+            excluded_path = host_resolved / safe_rel
+            excluded_abs = str(excluded_path)
+            if excluded_path.is_dir():
+                argv.extend(["--tmpfs", excluded_abs])
+            else:
+                argv.extend(["--ro-bind", "/dev/null", excluded_abs])
     if policy.scratch_dir is not None:
         scratch_abs = str(Path(policy.scratch_dir).resolve())
         argv.extend(["--bind", scratch_abs, scratch_abs])
@@ -379,10 +412,17 @@ def preflight_sandbox(
                 badge_label="Sandbox unavailable (Win32)",
                 reason="Win32 Job Object containment probe failed",
             )
+        # Fail closed per ADR-426: Job Objects alone limit CPU/RAM/PIDs but do not
+        # enforce AppContainer filesystem/network isolation; never claim verified
+        # sandbox confinement or unlock sandbox_auto_allow until AppContainer DACLs land.
         return SandboxPreflightResult(
-            available=True,
+            available=False,
             backend="windows_restricted",
-            badge_label="Sandbox: Win32 Restricted Job",
+            badge_label="Sandbox unavailable (use Docker/Podman on Windows)",
+            reason=(
+                "windows_restricted lacks AppContainer filesystem/network confinement; "
+                "configure docker or podman for verified Windows sandboxing"
+            ),
         )
 
     return SandboxPreflightResult(
@@ -396,8 +436,12 @@ def preflight_sandbox(
 def allows_auto_approval(
     preflight: SandboxPreflightResult, policy: SandboxPolicy
 ) -> bool:
-    """Return True only when sandbox_auto_allow is opted in AND sandbox preflight passed."""
-    return bool(policy.sandbox_auto_allow and preflight.available)
+    """Return True only when sandbox_auto_allow is opted in AND verified FS/net sandbox passed."""
+    return bool(
+        policy.sandbox_auto_allow
+        and preflight.available
+        and preflight.backend != "windows_restricted"
+    )
 
 
 class SandboxExecutor:
@@ -527,8 +571,9 @@ class SandboxExecutor:
         command_argv: Sequence[str],
         *,
         max_output_bytes: int = 64 * 1024,
+        on_event: Callable[[RawCliStreamEvent], None] | None = None,
     ) -> RawCliResult:
-        """Run one sandboxed command under ``spawn_contained_subprocess`` with fail-closed preflight."""
+        """Run one sandboxed command under ``spawn_contained_subprocess`` with bounded stream readers."""
         started = time.monotonic()
         _pf, sandbox_argv = self.build_argv(command_argv)
         limits = (
@@ -541,21 +586,73 @@ class SandboxExecutor:
             cwd=request.initial_directory,
             resource_limits=limits,
         )
+
+        out_buf = bytearray()
+        err_buf = bytearray()
+        out_trunc = [False]
+        err_trunc = [False]
+
+        def _drain(stream: Any, buf: bytearray, trunc_flag: list[bool], label: Literal["stdout", "stderr"]) -> None:
+            if stream is None:
+                return
+            read_fn = getattr(stream, "read1", stream.read)
+            total = 0
+            try:
+                while True:
+                    chunk = read_fn(4096)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if len(buf) < max_output_bytes:
+                        keep = chunk[: max_output_bytes - len(buf)]
+                        buf.extend(keep)
+                        if len(keep) < len(chunk):
+                            trunc_flag[0] = True
+                        if on_event is not None and keep:
+                            on_event(
+                                RawCliStreamEvent(
+                                    stream=label,
+                                    text=keep.decode("utf-8", errors="replace"),
+                                    total_bytes=total,
+                                    truncated=trunc_flag[0],
+                                )
+                            )
+                    else:
+                        trunc_flag[0] = True
+            except Exception:
+                pass
+            finally:
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+
+        t_out = threading.Thread(
+            target=_drain,
+            args=(contained.process.stdout, out_buf, out_trunc, "stdout"),
+            daemon=True,
+        )
+        t_err = threading.Thread(
+            target=_drain,
+            args=(contained.process.stderr, err_buf, err_trunc, "stderr"),
+            daemon=True,
+        )
+        t_out.start()
+        t_err.start()
+
         timed_out = False
         try:
-            out_bytes, err_bytes = contained.process.communicate(
-                timeout=request.timeout_seconds
-            )
+            contained.process.wait(timeout=request.timeout_seconds)
         except subprocess.TimeoutExpired:
             timed_out = True
             contained.terminate_and_prove_dead(term_timeout=0.5, kill_timeout=2.0)
-            out_bytes, err_bytes = contained.process.communicate(timeout=2.0)
         cleanup = contained.terminate_and_prove_dead(term_timeout=0.2, kill_timeout=1.0)
-        raw_out = out_bytes or b""
-        raw_err = err_bytes or b""
-        truncated = len(raw_out) > max_output_bytes or len(raw_err) > max_output_bytes
-        out_text = raw_out[:max_output_bytes].decode("utf-8", errors="replace")
-        err_text = raw_err[:max_output_bytes].decode("utf-8", errors="replace")
+        t_out.join(timeout=1.5)
+        t_err.join(timeout=1.5)
+
+        truncated = bool(out_trunc[0] or err_trunc[0])
+        out_text = bytes(out_buf).decode("utf-8", errors="replace")
+        err_text = bytes(err_buf).decode("utf-8", errors="replace")
         return RawCliResult(
             invocation_id=request.invocation_id,
             caller=request.caller,
@@ -570,6 +667,32 @@ class SandboxExecutor:
             truncated=truncated,
             cleanup_proven=cleanup,
         )
+
+    def execute(
+        self,
+        request: RawCliRequest,
+        *,
+        cancel_event: Any = None,
+        on_event: Callable[[RawCliStreamEvent], None] | None = None,
+        admit_worker: Any = None,
+        required_output: Any = None,
+        **kwargs: Any,
+    ) -> RawCliResult:
+        """``RawShellExecutor.execute``-compatible adapter routing through ``execute_command``."""
+        del cancel_event, admit_worker, kwargs
+        from tldw_chatbook.Tools.raw_cli_executor import resolve_shell_argv
+
+        command_argv = request.direct_argv or resolve_shell_argv(
+            request.shell, request.command
+        )
+        result = self.execute_command(request, command_argv, on_event=on_event)
+        if required_output is not None:
+            if result.stdout_preview:
+                required_output.append("stdout", result.stdout_preview)
+            if result.stderr_preview:
+                required_output.append("stderr", result.stderr_preview)
+            required_output.sealed = result.cleanup_proven
+        return result
 
 
 __all__ = [

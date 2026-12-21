@@ -233,6 +233,54 @@ class _WindowsJobApi:
         if res == 0xFFFFFFFF:
             raise self._last_error("ResumeThread")
 
+    def resume_process_threads(self, pid: int) -> int:
+        """Enumerate and resume suspended threads belonging to ``pid`` via Toolhelp32."""
+        import ctypes as _ct
+        from ctypes import wintypes
+
+        TH32CS_SNAPTHREAD = 0x00000004
+        THREAD_SUSPEND_RESUME = 0x0002
+        INVALID_HANDLE_VALUE = _ct.c_void_p(-1).value
+
+        class THREADENTRY32(_ct.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD),
+                ("cntUsage", wintypes.DWORD),
+                ("th32ThreadID", wintypes.DWORD),
+                ("th32OwnerProcessID", wintypes.DWORD),
+                ("tpBasePri", wintypes.LONG),
+                ("tpDeltaPri", wintypes.LONG),
+                ("dwFlags", wintypes.DWORD),
+            ]
+
+        snap = self._handle_value(
+            self._kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)
+        )
+        if not snap or snap == INVALID_HANDLE_VALUE:
+            raise self._last_error("CreateToolhelp32Snapshot")
+        resumed = 0
+        try:
+            entry = THREADENTRY32()
+            entry.dwSize = _ct.sizeof(THREADENTRY32)
+            ok = bool(self._kernel32.Thread32First(snap, _ct.byref(entry)))
+            while ok:
+                if int(entry.th32OwnerProcessID) == int(pid):
+                    t_handle = self._handle_value(
+                        self._kernel32.OpenThread(
+                            THREAD_SUSPEND_RESUME, False, int(entry.th32ThreadID)
+                        )
+                    )
+                    if t_handle:
+                        try:
+                            self.resume_thread(t_handle)
+                            resumed += 1
+                        finally:
+                            self._kernel32.CloseHandle(t_handle)
+                ok = bool(self._kernel32.Thread32Next(snap, _ct.byref(entry)))
+        finally:
+            self._kernel32.CloseHandle(snap)
+        return resumed
+
     def terminate_job(self, job_handle: int) -> None:
         """Terminate every process currently assigned to the job."""
 
@@ -663,9 +711,23 @@ def spawn_contained_subprocess(
             tree.admit()
         if suspended and plat == "nt":
             api = tree._windows_api or windows_api
+            if api is None:
+                raise ProcessContainmentError(
+                    "Windows Job Object API unavailable to resume suspended child"
+                )
             thread_handle = getattr(proc, "_thread_handle", None)
-            if api is not None and thread_handle:
+            if thread_handle:
                 api.resume_thread(int(thread_handle))
+            elif hasattr(api, "resume_process_threads"):
+                resumed = int(api.resume_process_threads(int(proc.pid)))
+                if resumed <= 0 and proc.poll() is None:
+                    raise ProcessContainmentError(
+                        f"Failed to resume suspended Windows child threads for pid={proc.pid}"
+                    )
+            else:
+                raise ProcessContainmentError(
+                    "Windows Job API cannot resume suspended child process threads"
+                )
     except BaseException:
         tree.terminate_tree(term_timeout=0.2, kill_timeout=1.0)
         raise

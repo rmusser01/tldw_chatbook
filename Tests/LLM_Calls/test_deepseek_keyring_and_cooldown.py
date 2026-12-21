@@ -141,3 +141,55 @@ def test_route_cooldown_registry_rotates_on_429_and_quota_exhaustion():
     assert reg.select_ready_route(routes, now=131.0) == "anthropic:oauth"
     reg.record_success("anthropic:oauth")
     assert reg.remaining_cooldown_seconds("anthropic:oauth", now=131.0) == 0.0
+
+
+def test_deepseek_base_url_discovery_supported_and_cache_miss_only_usage_normalized():
+    from tldw_chatbook.LLM_Provider_Catalog.openai_compatible_model_discovery import (
+        supports_openai_compatible_model_discovery,
+    )
+    from tldw_chatbook.Chat.provider_usage import ProviderUsage
+
+    assert supports_openai_compatible_model_discovery(
+        "deepseek", "https://api.deepseek.com"
+    ) is True
+
+    miss_only = ProviderUsage.from_provider_payload(
+        {"prompt_cache_miss_tokens": 250, "completion_tokens": 40},
+        provider="deepseek",
+        model="deepseek-chat",
+    )
+    assert miss_only is not None
+    assert miss_only.uncached_input == 250
+    assert miss_only.cache_read == 0
+    assert miss_only.output == 40
+
+
+def test_provider_readiness_resolves_keyring_sentinel_and_fallback_respects_cooldown(monkeypatch):
+    from tldw_chatbook.Agents.fallback_chain import resolve_fallback_chain
+    from tldw_chatbook.Chat.provider_readiness import resolve_provider_credential
+    from tldw_chatbook.LLM_Calls import provider_credentials_and_cooldown as pcc
+
+    kr = pcc.InMemoryProviderKeyring()
+    pcc.save_provider_api_key("deepseek", "sk-ds-keyring-real", keyring_backend=kr)
+    monkeypatch.setattr(pcc, "_resolve_backend", lambda _b=None: kr)
+
+    key, source, _env_var = resolve_provider_credential(
+        "deepseek", {"api_key": "keyring:deepseek"}, environ={}
+    )
+    assert key == "sk-ds-keyring-real"
+    assert key != "keyring:deepseek"
+    assert source == "config:api_settings.deepseek.api_key"
+
+    reg = pcc.RouteCooldownRegistry()
+    reg.record_rate_limit("deepseek", retry_after_seconds=120.0)
+    candidates = resolve_fallback_chain(
+        ["deepseek", "openai"],
+        primary="anthropic",
+        is_ready=lambda _p: True,
+        cooldown_registry=reg,
+    )
+    assert candidates[0].provider == "deepseek"
+    assert candidates[0].ready is False
+    assert "cooling down" in candidates[0].skip_reason
+    assert candidates[1].provider == "openai"
+    assert candidates[1].ready is True

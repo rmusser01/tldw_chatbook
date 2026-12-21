@@ -196,7 +196,7 @@ def _default_http_post(
     with httpx.Client(timeout=20.0, follow_redirects=False) as client:
         resp = client.post(
             url,
-            json=dict(payload),
+            data=dict(payload),
             headers={"Accept": "application/json"},
         )
         try:
@@ -275,10 +275,17 @@ def exchange_authorization_code(
     code: str,
     code_verifier: str,
     redirect_uri: str,
+    expected_state: str | None = None,
+    received_state: str | None = None,
     http_post: HttpPostFn = _default_http_post,
     now: float | None = None,
 ) -> OAuthTokenBundle:
     """Exchange a PKCE authorization code for an OAuth token bundle."""
+    if expected_state is not None:
+        if not isinstance(received_state, str) or not secrets.compare_digest(
+            expected_state, received_state
+        ):
+            raise OAuthError("OAuth callback state mismatch (CSRF check failed)")
     cfg = get_oauth_provider_config(provider)
     status, body = http_post(
         cfg.token_url,
@@ -364,17 +371,32 @@ class OAuthKeyringStore:
             )
         return backend
 
+    _CHUNK_SIZE = 1024  # Safe under Windows Credential Manager's 2,560-byte UTF-16 limit
+
     @staticmethod
     def _account(provider: OAuthProviderId) -> str:
         return f"oauth:{provider}"
 
     def save(self, bundle: OAuthTokenBundle) -> None:
         backend = self._require_backend()
+        payload = bundle.to_storage_json()
+        base_acct = self._account(bundle.provider)
         try:
+            if len(payload) <= self._CHUNK_SIZE:
+                backend.set_password(OAUTH_KEYRING_SERVICE, base_acct, payload)
+                return
+            chunks = [
+                payload[i : i + self._CHUNK_SIZE]
+                for i in range(0, len(payload), self._CHUNK_SIZE)
+            ]
+            for idx, chunk in enumerate(chunks):
+                backend.set_password(
+                    OAUTH_KEYRING_SERVICE, f"{base_acct}::chunk:{idx}", chunk
+                )
             backend.set_password(
                 OAUTH_KEYRING_SERVICE,
-                self._account(bundle.provider),
-                bundle.to_storage_json(),
+                base_acct,
+                json.dumps({"chunked": True, "count": len(chunks)}),
             )
         except Exception as exc:
             raise OAuthKeyringUnavailableError(
@@ -384,21 +406,51 @@ class OAuthKeyringStore:
     def load(self, provider: str) -> OAuthTokenBundle | None:
         cfg = get_oauth_provider_config(provider)
         backend = self._require_backend()
+        base_acct = self._account(cfg.provider)
         try:
-            raw = backend.get_password(OAUTH_KEYRING_SERVICE, self._account(cfg.provider))
+            raw = backend.get_password(OAUTH_KEYRING_SERVICE, base_acct)
         except Exception as exc:
             raise OAuthKeyringUnavailableError(
                 f"Failed to read {cfg.provider} OAuth bundle from OS keyring."
             ) from exc
         if not isinstance(raw, str) or not raw.strip():
             return None
+        try:
+            meta = json.loads(raw)
+        except json.JSONDecodeError:
+            meta = None
+        if isinstance(meta, dict) and meta.get("chunked") is True and isinstance(meta.get("count"), int):
+            parts: list[str] = []
+            for idx in range(meta["count"]):
+                piece = backend.get_password(
+                    OAUTH_KEYRING_SERVICE, f"{base_acct}::chunk:{idx}"
+                )
+                if not isinstance(piece, str):
+                    return None
+                parts.append(piece)
+            raw = "".join(parts)
         return OAuthTokenBundle.from_storage_json(raw)
 
     def delete(self, provider: str) -> bool:
         cfg = get_oauth_provider_config(provider)
         backend = self._require_backend()
+        base_acct = self._account(cfg.provider)
         try:
-            backend.delete_password(OAUTH_KEYRING_SERVICE, self._account(cfg.provider))
+            raw = backend.get_password(OAUTH_KEYRING_SERVICE, base_acct)
+            if isinstance(raw, str) and '"chunked"' in raw:
+                try:
+                    meta = json.loads(raw)
+                    if isinstance(meta, dict) and isinstance(meta.get("count"), int):
+                        for idx in range(meta["count"]):
+                            try:
+                                backend.delete_password(
+                                    OAUTH_KEYRING_SERVICE, f"{base_acct}::chunk:{idx}"
+                                )
+                            except Exception:
+                                pass
+                except Exception:
+                    pass
+            backend.delete_password(OAUTH_KEYRING_SERVICE, base_acct)
             return True
         except Exception:
             return False

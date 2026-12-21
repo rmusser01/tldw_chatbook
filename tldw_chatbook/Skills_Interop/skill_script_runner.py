@@ -50,9 +50,16 @@ from loguru import logger
 SCRUBBED_PATH = "/usr/bin:/bin"
 
 _SANDBOX_UNSUPPORTED_MESSAGE = (
-    "Skill script execution is POSIX-only (macOS/Linux) and is not "
-    "available on this platform."
+    "Skill script execution requires POSIX process-group containment (macOS/Linux) "
+    "or Win32 Job Object containment (Windows), which is unavailable on this host."
 )
+
+
+def _scrubbed_path_for_platform() -> str:
+    if os.name == "nt":
+        sysroot = os.environ.get("SYSTEMROOT") or os.environ.get("WINDIR") or r"C:\Windows"
+        return f"{sysroot}\\System32;{sysroot}"
+    return SCRUBBED_PATH
 
 #: How long teardown may spend reaping the SIGKILLed child.
 _REAP_TIMEOUT_SECONDS = 2.0
@@ -197,7 +204,7 @@ def resolve_interpreter(name: str) -> str | None:
         return None
     if os.sep in name or (os.altsep and os.altsep in name):
         return None
-    return shutil.which(name, path=SCRUBBED_PATH)
+    return shutil.which(name, path=_scrubbed_path_for_platform())
 
 
 def _scrubbed_env(cwd: Path, home: Path | None = None) -> dict[str, str]:
@@ -220,12 +227,13 @@ def _scrubbed_env(cwd: Path, home: Path | None = None) -> dict[str, str]:
     home_dir = home or cwd
     if os.name == "nt":
         env = {
+            "PATH": _scrubbed_path_for_platform(),
             "HOME": str(home_dir),
             "USERPROFILE": str(home_dir),
             "TEMP": str(home_dir),
             "TMP": str(home_dir),
         }
-        for key in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PATH"):
+        for key in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT"):
             value = os.environ.get(key)
             if value:
                 env[key] = value
@@ -459,6 +467,7 @@ def run_script_subprocess(
                 resource_limits=JobResourceLimits(
                     max_memory_bytes=limits.address_space_bytes,
                     max_cpu_seconds=float(limits.cpu_seconds),
+                    max_active_processes=32,
                 ),
             )
             process = contained.process

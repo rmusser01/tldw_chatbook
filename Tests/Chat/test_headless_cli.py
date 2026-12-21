@@ -235,3 +235,104 @@ def test_headless_cli_module_never_imports_textual():
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
+
+
+def test_default_headless_turn_runner_executes_real_fs_read_tool_loop_and_extracts_dict_text(
+    tmp_path: Path, monkeypatch
+):
+    from tldw_chatbook.Chat import Chat_Functions
+
+    (tmp_path / "hello.txt").write_text("from-workspace-file", encoding="utf-8")
+    calls = []
+
+    def fake_chat_api_call(**kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [
+                                {
+                                    "id": "call_1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "fs_read",
+                                        "arguments": '{"path": "hello.txt"}',
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                ],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 10},
+            }
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "File contains from-workspace-file.",
+                    }
+                }
+            ],
+            "usage": {"prompt_tokens": 90, "completion_tokens": 12},
+        }
+
+    monkeypatch.setattr(Chat_Functions, "chat_api_call", fake_chat_api_call)
+    monkeypatch.setattr(hc, "_resolve_headless_api_key", lambda _p: "sk-test")
+
+    events: list[hc.HeadlessEvent] = []
+    outcome = hc.default_headless_turn_runner(
+        hc.HeadlessTurnRequest(
+            prompt="Read hello.txt",
+            provider="openai",
+            model="gpt-5.6-sol",
+            cwd=tmp_path,
+            approval_mode="fail-closed",
+        ),
+        hc.HeadlessApprovalPolicy(mode="fail-closed"),
+        events.append,
+        threading.Event(),
+        lambda: [],
+    )
+    assert outcome.status == "done"
+    assert outcome.final_text == "File contains from-workspace-file."
+    assert any(e.kind == "tool_call" and e.data["name"] == "fs_read" for e in events)
+    assert any(e.kind == "tool_result" and "from-workspace-file" in e.data["result"] for e in events)
+    assert outcome.usage["prompt_tokens"] == 90
+
+
+def test_headless_rpc_rejects_notifications_reply_and_out_of_root_cwd(tmp_path: Path):
+    allowed = tmp_path / "repo"
+    allowed.mkdir()
+    outside = tmp_path / "other"
+    outside.mkdir()
+    rpc_in = io.StringIO(
+        "\n".join(
+            [
+                json.dumps({"jsonrpc": "2.0", "method": "turn.steer", "params": {"message": "note"}}),
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "method": "turn.submit",
+                        "params": {"prompt": "hi", "cwd": str(outside)},
+                    }
+                ),
+                json.dumps({"jsonrpc": "2.0", "id": 3, "method": "shutdown"}),
+            ]
+        )
+        + "\n"
+    )
+    rpc_out = io.StringIO()
+    server = hc.HeadlessRpcServer(stdin=rpc_in, stdout=rpc_out, cwd=allowed)
+    assert server.serve_forever() == hc.EXIT_OK
+    frames = [json.loads(line) for line in rpc_out.getvalue().splitlines() if line.strip()]
+    # Notification (no id) produced NO reply; id=2 returned -32602 outside root error
+    ids = [f.get("id") for f in frames]
+    assert None not in ids
+    err_frame = next(f for f in frames if f.get("id") == 2)
+    assert err_frame["error"]["code"] == -32602
