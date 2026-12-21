@@ -881,7 +881,10 @@ _BUDGETS: dict[str, int] = {
     # persona.": 17,715 -> 17,634 (exact measurement).
     # The footer push skips a leave mid-guard (#4256's leave-mid-switch case):
     # +2 (17,634 -> 17,636, exact measurement).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17636,
+    # 2026-12-21, rebased onto dev 6bfa12293a with #4294 (TASK-47842, the
+    # first-row auto-select skips a dialog on top): +4 (17,636 -> 17,640,
+    # exact measurement).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17640,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
