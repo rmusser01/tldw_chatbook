@@ -362,7 +362,11 @@ def chat_with_deepseek(
     api_messages = []
     if system_message:
         api_messages.append({"role": "system", "content": system_message})
-    api_messages.extend(input_data)
+    from tldw_chatbook.LLM_Calls.anthropic_thinking import (
+        strip_anthropic_thinking_extras,
+    )
+
+    api_messages.extend(strip_anthropic_thinking_extras(input_data))
 
     data: dict[str, Any] = {
         "model": current_model,
