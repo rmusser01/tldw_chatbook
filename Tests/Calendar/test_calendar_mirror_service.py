@@ -1356,3 +1356,318 @@ def test_calendar_mirror_service_wiring_is_lazy_and_creates_no_boot_dbs(
     # Clean up fallback repo if opened
     if getattr(host, "_calendar_mirror_sync_repo", None) is not None:
         host._calendar_mirror_sync_repo.close()
+
+
+# ---------------------------------------------------------------------------
+# 8. Review regression tests (Fix Round 1)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_calendar_crash_resume_does_not_adopt_preexisting_unmapped_calendar_by_name():
+    local_svc, server_svc, sync_repo, mirror = _make_harness()
+    try:
+        local_personal = local_svc.db.create_calendar(name="Personal", timezone="UTC")
+        local_svc.db.create_item(
+            calendar_id=local_personal.id,
+            kind="event",
+            title="Local Personal Event",
+            start_at="2026-12-22T10:00:00Z",
+            end_at="2026-12-22T11:00:00Z",
+        )
+        remote_personal = server_svc.db.create_calendar(name="Personal", timezone="UTC")
+
+        plan = await mirror.preview(now=FIXED_NOW)
+        assert any(op.op_kind == "push_calendar_create" for op in plan.operations)
+        assert any(op.op_kind == "pull_calendar_create" for op in plan.operations)
+
+        # Fail BEFORE create_calendar persists a new server calendar
+        def _fail_before_create(_req: CalendarCreateRequest) -> None:
+            raise RuntimeError("transient 503 before POST /calendars")
+
+        server_svc.before_create_calendar = _fail_before_create
+        with pytest.raises(RuntimeError, match="transient 503"):
+            await mirror.apply(plan)
+
+        # Resume must create a NEW server calendar, NOT adopt pre-existing remote_personal!
+        server_svc.before_create_calendar = None
+        resumed = await mirror.resume_pending_journal()
+        assert resumed.resumed is True
+        assert resumed.errors == ()
+
+        srv_cals = server_svc.db.list_calendars()
+        assert len(srv_cals) == 2
+        store = CalendarMirrorStore(sync_repo)
+        l2r, r2l = store.load_identity_maps(plan.scope)
+        assert l2r["calendar"][local_personal.id] != remote_personal.id
+        assert r2l["calendar"][remote_personal.id] != local_personal.id
+        assert (await mirror.preview(now=FIXED_NOW)).operations == ()
+    finally:
+        _close_harness(local_svc, server_svc, sync_repo)
+
+
+@pytest.mark.asyncio
+async def test_local_deleted_and_remote_missing_guarded_against_partial_and_out_of_window():
+    local_svc, server_svc, sync_repo, mirror = _make_harness()
+    try:
+        local_id, remote_id = await _seed_synced_pair(local_svc, server_svc, mirror)
+        assert local_svc.db.soft_delete_item(local_id) is True
+
+        # Case A: remote_partial=True with remote absent must NOT tombstone baseline
+        assert server_svc.db.soft_delete_item(remote_id) is True
+        server_svc.partial_override = True
+        plan_partial = await mirror.preview(now=FIXED_NOW)
+        assert not any(op.op_kind == "advance_baseline" for op in plan_partial.operations)
+        assert any("partial" in w.lower() for w in plan_partial.warnings)
+
+        # Case B: out-of-window anchor with local deleted & remote absent must NOT tombstone
+        server_svc.partial_override = False
+        far_future = FIXED_NOW + timedelta(days=200)
+        plan_oow = await mirror.preview(window_days=30, now=far_future)
+        assert not any(op.op_kind == "advance_baseline" for op in plan_oow.operations)
+        assert any("outside" in w.lower() or "window" in w.lower() for w in plan_oow.warnings)
+    finally:
+        _close_harness(local_svc, server_svc, sync_repo)
+
+
+@pytest.mark.asyncio
+async def test_all_day_item_on_window_boundary_suppresses_pull_item_delete():
+    local_svc, server_svc, sync_repo, mirror = _make_harness()
+    try:
+        # For window_days=30 at FIXED_NOW (2026-12-21):
+        # lookback = 15 -> win_start_d = 2026-12-06, win_end_d = 2027-01-05
+        cal = local_svc.db.create_calendar(name="AllDay Cal", timezone="UTC")
+        start_boundary = local_svc.db.create_item(
+            calendar_id=cal.id,
+            kind="event",
+            title="Start Boundary AllDay",
+            start_at="2026-12-06",
+            end_at="2026-12-06",
+            all_day=True,
+        )
+        end_boundary = local_svc.db.create_item(
+            calendar_id=cal.id,
+            kind="event",
+            title="End Boundary AllDay",
+            start_at="2027-01-05",
+            end_at="2027-01-05",
+            all_day=True,
+        )
+
+        # Initial sync over a wide window so both items are synced & baselined
+        plan_init = await mirror.preview(window_days=365, now=FIXED_NOW)
+        await mirror.apply(plan_init)
+        store = CalendarMirrorStore(sync_repo)
+        l2r, _ = store.load_identity_maps(plan_init.scope)
+        rem_start_id = l2r["item"][start_boundary.id]
+        rem_end_id = l2r["item"][end_boundary.id]
+
+        # Delete both on server, then preview over the 30-day window where they sit on exact boundaries
+        assert server_svc.db.soft_delete_item(rem_start_id) is True
+        assert server_svc.db.soft_delete_item(rem_end_id) is True
+
+        plan_boundary = await mirror.preview(window_days=30, now=FIXED_NOW)
+        assert not any(op.op_kind == "pull_item_delete" for op in plan_boundary.operations)
+        assert len(plan_boundary.warnings) >= 2
+        assert local_svc.db.get_item(start_boundary.id).deleted_at is None
+        assert local_svc.db.get_item(end_boundary.id).deleted_at is None
+    finally:
+        _close_harness(local_svc, server_svc, sync_repo)
+
+
+def test_wiring_resolves_active_server_context_and_workspace_registry_lazily(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from contextlib import nullcontext
+
+    from tldw_chatbook import app_service_wiring as _source_wiring
+    from tldw_chatbook.app_calendar_wiring import CalendarServiceWiringMixin
+    from tldw_chatbook.DB import base_db as _base_db
+
+    monkeypatch.setattr(_source_wiring, "get_user_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        _base_db,
+        "operation_owned_connection",
+        lambda _db, read_only=True: nullcontext(),
+    )
+
+    class _FakeWorkspaceRegistry:
+        db = object()
+
+        def get_active_workspace(self) -> Any:
+            return SimpleNamespace(workspace_id="ws-registry-42")
+
+    class _FakeContextProvider:
+        def get_active_context(self) -> Any:
+            return SimpleNamespace(
+                active_server_id="srv-ctx-9",
+                auth_token="secret-token-value",
+                credential_source="credential_store:bearer_token",
+            )
+
+    class _Host(CalendarServiceWiringMixin):
+        def __init__(self) -> None:
+            self.app_config: dict[str, Any] = {}
+            self.service_policy_enforcer = None
+            self.scheduling_service = None
+            self.server_context_provider = _FakeContextProvider()
+            self.workspace_registry_service = _FakeWorkspaceRegistry()
+            self._calendar_services_lock = threading.Lock()
+
+    host = _Host()
+    cal_db = tmp_path / "tldw_chatbook_calendar.db"
+    sync_db = tmp_path / "tldw_chatbook_sync_state.db"
+    assert not cal_db.exists()
+    assert not sync_db.exists()
+
+    svc = host.calendar_mirror_service
+    scope = svc._resolve_scope()
+    assert scope.server_profile_id == "srv-ctx-9"
+    assert scope.workspace_scope == "ws-registry-42"
+    assert scope.authenticated_principal_id is not None
+    assert "secret-token-value" not in scope.authenticated_principal_id
+    assert not cal_db.exists()
+
+    if getattr(host, "_calendar_mirror_sync_repo", None) is not None:
+        host._calendar_mirror_sync_repo.close()
+
+
+@pytest.mark.asyncio
+async def test_unmapped_remote_item_with_missing_or_archived_calendar_is_skipped():
+    local_svc, server_svc, sync_repo, mirror = _make_harness()
+    try:
+        archived_cal = server_svc.db.create_calendar(
+            name="Old Archived Cal",
+            timezone="UTC",
+            archived_at="2026-01-01T00:00:00Z",
+        )
+        # Inject remote agenda items referencing an archived/unknown calendar and calendar_id=None
+        server_svc.extra_projections.append(
+            CalendarViewItemResponse(
+                id="archived:888",
+                title="Archived Cal Event",
+                kind="event",
+                source_owner="tldw",
+                calendar_id=archived_cal.id,
+                calendar_item_id=888,
+                start_at="2026-12-22T12:00:00Z",
+                end_at="2026-12-22T13:00:00Z",
+            )
+        )
+        server_svc.extra_projections.append(
+            CalendarViewItemResponse(
+                id="orphan:999",
+                title="Orphan No-Calendar Event",
+                kind="event",
+                source_owner="tldw",
+                calendar_id=None,
+                calendar_item_id=999,
+                start_at="2026-12-22T14:00:00Z",
+            )
+        )
+
+        plan = await mirror.preview(now=FIXED_NOW)
+        assert not any(op.op_kind == "pull_item_create" for op in plan.operations)
+        skipped_by_title = {s.title: s.reason for s in plan.skipped}
+        assert skipped_by_title.get("Archived Cal Event") == "archived_or_unknown_calendar"
+        assert skipped_by_title.get("Orphan No-Calendar Event") == "archived_or_unknown_calendar"
+
+        # apply() succeeds cleanly without jamming on missing parent calendar
+        res = await mirror.apply(plan)
+        assert res.errors == ()
+    finally:
+        _close_harness(local_svc, server_svc, sync_repo)
+
+
+@pytest.mark.asyncio
+async def test_superseded_ids_preserved_across_alternating_local_and_remote_recreates():
+    local_svc, server_svc, sync_repo, mirror = _make_harness()
+    try:
+        l1, r1 = await _seed_synced_pair(local_svc, server_svc, mirror)
+
+        # Round 1: delete local L1, edit remote R1 -> accept-remote creates L2 superseding L1
+        assert local_svc.db.soft_delete_item(l1) is True
+        server_svc.db.update_item(r1, {"title": "Round 1 Remote"})
+        plan1 = await mirror.preview(now=FIXED_NOW)
+        assert len(plan1.conflicts) == 1
+        await mirror.apply(plan1, {plan1.conflicts[0].conflict_key: "accept-remote"})
+
+        store = CalendarMirrorStore(sync_repo)
+        l2r_1, r2l_1 = store.load_identity_maps(plan1.scope)
+        l2 = r2l_1["item"][r1]
+        assert l2 != l1
+        assert l1 not in l2r_1["item"]
+
+        # Round 2: delete remote R1, edit local L2 -> keep-local creates R2 superseding R1
+        # AND must preserve superseded_local_ids=[L1]!
+        assert server_svc.db.soft_delete_item(r1) is True
+        local_svc.db.update_item(l2, {"title": "Round 2 Local"})
+        plan2 = await mirror.preview(now=FIXED_NOW)
+        assert len(plan2.conflicts) == 1
+        await mirror.apply(plan2, {plan2.conflicts[0].conflict_key: "keep-local"})
+
+        l2r_2, r2l_2 = store.load_identity_maps(plan2.scope)
+        r2 = l2r_2["item"][l2]
+        assert r2 != r1
+        assert l1 not in l2r_2["item"]
+        assert r1 not in r2l_2["item"]
+        assert l2r_2["item"] == {l2: r2}
+        assert r2l_2["item"] == {r2: l2}
+
+        baselines = store.load_baselines(plan2.scope)
+        entry = baselines[f"item:{l2}"]
+        assert l1 in entry.get("superseded_local_ids", [])
+        assert r1 in entry.get("superseded_remote_ids", [])
+    finally:
+        _close_harness(local_svc, server_svc, sync_repo)
+
+
+@pytest.mark.asyncio
+async def test_push_item_update_preserves_remote_metadata_and_mirror_uuid():
+    local_svc, server_svc, sync_repo, mirror = _make_harness()
+    try:
+        local_id, remote_id = await _seed_synced_pair(local_svc, server_svc, mirror)
+
+        # Remote has tldw_mirror_uuid from initial push; add a server-only metadata key too
+        rem_row = server_svc.db.get_item(remote_id)
+        orig_uuid = rem_row.metadata.get(MIRROR_UUID_METADATA_KEY)
+        assert orig_uuid
+        server_svc.db.update_item(
+            remote_id,
+            {"metadata": {**rem_row.metadata, "server_only_key": "keep-me-remote"}},
+        )
+
+        # Case A: one-sided local update (push_item_update)
+        local_svc.db.update_item(
+            local_id,
+            {
+                "title": "Updated Locally",
+                "metadata": {"origin": "seed", "local_added": True},
+            },
+        )
+        plan1 = await mirror.preview(now=FIXED_NOW)
+        assert [op.op_kind for op in plan1.operations] == ["push_item_update"]
+        await mirror.apply(plan1)
+
+        rem_after = server_svc.db.get_item(remote_id)
+        assert rem_after.title == "Updated Locally"
+        assert rem_after.metadata.get(MIRROR_UUID_METADATA_KEY) == orig_uuid
+        assert rem_after.metadata.get("server_only_key") == "keep-me-remote"
+        assert rem_after.metadata.get("local_added") is True
+        assert "item_start_at" not in rem_after.metadata
+        assert "timezone" not in rem_after.metadata
+
+        # Case B: both_modified resolved with keep-local also preserves remote metadata
+        local_svc.db.update_item(local_id, {"title": "Conflict Local Winner"})
+        server_svc.db.update_item(remote_id, {"title": "Conflict Remote Loser"})
+        plan2 = await mirror.preview(now=FIXED_NOW)
+        assert len(plan2.conflicts) == 1
+        await mirror.apply(plan2, {plan2.conflicts[0].conflict_key: "keep-local"})
+
+        rem_after_conflict = server_svc.db.get_item(remote_id)
+        assert rem_after_conflict.title == "Conflict Local Winner"
+        assert rem_after_conflict.metadata.get(MIRROR_UUID_METADATA_KEY) == orig_uuid
+        assert rem_after_conflict.metadata.get("server_only_key") == "keep-me-remote"
+        assert "item_start_at" not in rem_after_conflict.metadata
+    finally:
+        _close_harness(local_svc, server_svc, sync_repo)

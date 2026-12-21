@@ -151,8 +151,10 @@ class CalendarServiceWiringMixin:
                 active_ctx = None
             if active_ctx is not None:
                 if not profile_id:
-                    ctx_server_id = getattr(active_ctx, "server_id", None) or getattr(
-                        active_ctx, "server_profile_id", None
+                    ctx_server_id = (
+                        getattr(active_ctx, "active_server_id", None)
+                        or getattr(active_ctx, "server_id", None)
+                        or getattr(active_ctx, "server_profile_id", None)
                     )
                     if ctx_server_id:
                         profile_id = str(ctx_server_id).strip() or None
@@ -173,10 +175,30 @@ class CalendarServiceWiringMixin:
                     profile_id = str(raw_cfg_server).strip() or None
 
         workspace_scope: str | None = None
-        workspace_manager = getattr(self, "workspace_manager", None)
-        active_ws = getattr(workspace_manager, "active_workspace_id", None)
-        if active_ws:
-            workspace_scope = str(active_ws).strip() or None
+        workspace_registry = getattr(self, "workspace_registry_service", None)
+        if workspace_registry is not None:
+            try:
+                from tldw_chatbook.DB.base_db import (  # noqa: PLC0415
+                    operation_owned_connection,
+                )
+
+                registry_db = getattr(workspace_registry, "db", None)
+                if registry_db is not None:
+                    with operation_owned_connection(registry_db, read_only=True):
+                        workspace = workspace_registry.get_active_workspace()
+                else:
+                    workspace = workspace_registry.get_active_workspace()
+                active_ws = getattr(workspace, "workspace_id", None)
+                if active_ws:
+                    workspace_scope = str(active_ws).strip() or None
+            except Exception:  # noqa: BLE001 - non-fatal workspace scope fallback
+                workspace_scope = None
+
+        if workspace_scope is None:
+            workspace_manager = getattr(self, "workspace_manager", None)
+            active_ws = getattr(workspace_manager, "active_workspace_id", None)
+            if active_ws:
+                workspace_scope = str(active_ws).strip() or None
 
         return CalendarMirrorScope(
             server_profile_id=profile_id or "default",

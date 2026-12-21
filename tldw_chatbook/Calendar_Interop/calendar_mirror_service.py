@@ -55,10 +55,22 @@ POLICY_ACTION_PUSH = "sync.v2.push.server"
 _VALID_RESOLUTIONS = frozenset(
     {"keep-local", "accept-remote", "duplicate-fork", "defer-later"}
 )
+_VIEW_SYNTHESIZED_METADATA_KEYS = frozenset({"timezone", "item_start_at", "item_due_at"})
 _SECRET_REDACTION_RE = re.compile(
     r"(?i)(bearer\s+[A-Za-z0-9\-._~+/]+=*|"
     r"(?:api[_-]?key|token|password|secret)\s*[:=]\s*\S+)"
 )
+
+
+def _strip_view_synthesized_metadata(metadata: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Return metadata without keys synthesized on-the-fly by CalendarViewService."""
+    if not isinstance(metadata, Mapping):
+        return {}
+    return {
+        str(k): v
+        for k, v in metadata.items()
+        if str(k) not in _VIEW_SYNTHESIZED_METADATA_KEYS
+    }
 
 
 def _redact_error(exc: Exception) -> str:
@@ -158,7 +170,9 @@ def _anchor_in_window(
         end_d = end_dt.date()
         win_start_d = win_start_dt.date()
         win_end_d = win_end_dt.date()
-        return start_d <= win_end_d and end_d >= win_start_d
+        # Require strict interior dates for civil/all-day items so timezone offsets
+        # around the half-open [win_start, win_end) boundary never cause false deletes.
+        return start_d > win_start_d and end_d < win_end_d
 
     if end_dt <= start_dt:
         return win_start_dt <= start_dt < win_end_dt
@@ -526,6 +540,9 @@ class CalendarMirrorService:
         skipped: list[CalendarMirrorSkipped] = []
 
         # 1. Classify calendars (no rename/delete ops due to PR #3019 contract)
+        known_remote_cal_ids = sorted(remote_cal_by_id.keys())
+        known_local_cal_ids = sorted(local_cal_by_id.keys())
+
         for cal in local_calendars:
             if cal.archived_at is not None:
                 continue
@@ -547,6 +564,7 @@ class CalendarMirrorService:
                             "color": cal.color,
                             "timezone": cal.timezone,
                             "visibility": cal.visibility,
+                            "known_remote_calendar_ids": known_remote_cal_ids,
                             "calendar_digest": canonical_calendar_digest(
                                 {
                                     "name": cal.name,
@@ -582,6 +600,7 @@ class CalendarMirrorService:
                             "color": rcal.color,
                             "timezone": rcal.timezone,
                             "visibility": rcal.visibility,
+                            "known_local_calendar_ids": known_local_cal_ids,
                             "calendar_digest": canonical_calendar_digest(
                                 {
                                     "name": rcal.name,
@@ -742,6 +761,13 @@ class CalendarMirrorService:
 
         # Load overlays (links + non-empty annotations) for candidate remote items
         for remote_id, r_item in remote_tldw_items.items():
+            if remote_id not in item_r2l:
+                raw_rcal = getattr(r_item, "calendar_id", None)
+                rcal_id_check = int(raw_rcal) if raw_rcal is not None else None
+                if rcal_id_check is None or (
+                    rcal_id_check not in cal_r2l and rcal_id_check not in remote_cal_by_id
+                ):
+                    continue
             raw_links = list(getattr(r_item, "links", None) or [])
             if not raw_links:
                 links_resp = await self._server_service.list_links(remote_id)
@@ -790,6 +816,64 @@ class CalendarMirrorService:
             base_combined = _combined_digest(base_item_digest, base_overlay_digest)
 
             if local_deleted and not remote_present:
+                item_label = local_item.title if local_item is not None else (
+                    str((baseline or {}).get("title") or f"Item {local_id}")
+                )
+                if remote_partial:
+                    warnings.append(
+                        f"Skipped delete-baseline check for '{item_label}' (local #{local_id}) "
+                        "because server agenda response was partial."
+                    )
+                    continue
+
+                anchor_start = (
+                    baseline.get("anchor_start")
+                    if baseline and baseline.get("anchor_start")
+                    else (
+                        (local_item.start_at or local_item.due_at)
+                        if local_item is not None
+                        else None
+                    )
+                )
+                anchor_end = (
+                    baseline.get("anchor_end")
+                    if baseline and baseline.get("anchor_end")
+                    else (local_item.end_at if local_item is not None else None)
+                )
+                item_all_day = (
+                    bool(baseline["all_day"])
+                    if baseline and "all_day" in baseline
+                    else (bool(local_item.all_day) if local_item is not None else False)
+                )
+                if not _anchor_in_window(
+                    anchor_start,
+                    anchor_end,
+                    win_start_dt,
+                    win_end_dt,
+                    all_day=item_all_day,
+                ):
+                    warnings.append(
+                        f"Skipped delete-baseline check for '{item_label}' (local #{local_id}) "
+                        "because its anchor falls outside the scanned mirror window."
+                    )
+                    continue
+
+                mapped_remote_cal = (
+                    cal_l2r.get(local_item.calendar_id)
+                    if local_item is not None
+                    else (
+                        int(baseline["remote_calendar_id"])
+                        if baseline and baseline.get("remote_calendar_id") is not None
+                        else None
+                    )
+                )
+                if mapped_remote_cal is not None and mapped_remote_cal not in remote_cal_by_id:
+                    warnings.append(
+                        f"Skipped delete-baseline check for '{item_label}' (local #{local_id}) "
+                        "because its server calendar is not active."
+                    )
+                    continue
+
                 operations.append(
                     CalendarMirrorOperation(
                         op_id=f"op:advance_baseline:item:{local_id}",
@@ -798,12 +882,8 @@ class CalendarMirrorService:
                         local_id=local_id,
                         remote_id=remote_id,
                         local_calendar_id=local_item.calendar_id if local_item else None,
-                        remote_calendar_id=None,
-                        title=(
-                            local_item.title
-                            if local_item is not None
-                            else f"Item {local_id}"
-                        ),
+                        remote_calendar_id=mapped_remote_cal,
+                        title=item_label,
                         summary="Mark deleted calendar item pair tombstoned in baseline",
                         payload={"deleted": True, "local_id": local_id, "remote_id": remote_id},
                     )
@@ -1001,6 +1081,9 @@ class CalendarMirrorService:
                         summary=f"Push local updates for '{local_item.title}' to server",
                         payload={
                             "snapshot": local_snap,
+                            "remote_metadata": _strip_view_synthesized_metadata(
+                                remote_snap.get("metadata")
+                            ),
                             "item_digest": loc_item_d,
                             "overlay_digest": loc_overlay_d,
                         },
@@ -1093,11 +1176,24 @@ class CalendarMirrorService:
         for remote_id, r_item in sorted(remote_tldw_items.items()):
             if remote_id in item_r2l:
                 continue
-            remote_snap = remote_snapshots[remote_id]
-            rem_item_d, rem_overlay_d = _snapshot_digests(remote_snap)
             remote_cal_id = (
                 int(r_item.calendar_id) if getattr(r_item, "calendar_id", None) is not None else None
             )
+            if remote_cal_id is None or (
+                remote_cal_id not in cal_r2l and remote_cal_id not in remote_cal_by_id
+            ):
+                skipped.append(
+                    CalendarMirrorSkipped(
+                        entity_type="item",
+                        side="remote",
+                        entity_id=str(remote_id),
+                        title=str(getattr(r_item, "title", "") or ""),
+                        reason="archived_or_unknown_calendar",
+                    )
+                )
+                continue
+            remote_snap = remote_snapshots[remote_id]
+            rem_item_d, rem_overlay_d = _snapshot_digests(remote_snap)
             operations.append(
                 CalendarMirrorOperation(
                     op_id=f"op:pull_item_create:remote:{remote_id}",
@@ -1105,9 +1201,7 @@ class CalendarMirrorService:
                     entity_type="item",
                     local_id=None,
                     remote_id=remote_id,
-                    local_calendar_id=(
-                        cal_r2l.get(remote_cal_id) if remote_cal_id is not None else None
-                    ),
+                    local_calendar_id=cal_r2l.get(remote_cal_id),
                     remote_calendar_id=remote_cal_id,
                     title=remote_snap["title"],
                     summary=f"Pull item '{remote_snap['title']}' from server",
@@ -1299,6 +1393,9 @@ class CalendarMirrorService:
             if resolution == "keep-local":
                 snap = dict(conflict.local_payload or {})
                 item_d, ov_d = _snapshot_digests(snap)
+                remote_meta = _strip_view_synthesized_metadata(
+                    (conflict.remote_payload or {}).get("metadata")
+                )
                 return CalendarMirrorJournalStep(
                     step_id=step_id,
                     op_kind="push_item_update",
@@ -1313,6 +1410,7 @@ class CalendarMirrorService:
                     resolution="keep-local",
                     payload={
                         "snapshot": snap,
+                        "remote_metadata": remote_meta,
                         "item_digest": item_d,
                         "overlay_digest": ov_d,
                         "conflict": conflict_meta,
@@ -1662,20 +1760,24 @@ class CalendarMirrorService:
 
         remote_id: int | None = cal_l2r.get(local_id)
         if remote_id is None and was_in_progress:
-            # Crash-resume check: avoid duplicating calendar if POST already succeeded
-            listed = await self._server_service.list_calendars(include_archived=False)
-            for cand in getattr(listed, "items", None) or ():
-                cid = int(cand.id)
-                if cid in cal_r2l:
-                    continue
-                if (
-                    cand.name == payload.get("name")
-                    and cand.timezone == payload.get("timezone", "UTC")
-                    and (cand.description or "") == (payload.get("description") or "")
-                    and (cand.color or "") == (payload.get("color") or "")
-                ):
-                    remote_id = cid
-                    break
+            # Crash-resume check: only match a calendar newly created after preview(),
+            # never adopting pre-existing unmapped server calendars by name.
+            raw_known = payload.get("known_remote_calendar_ids")
+            if isinstance(raw_known, (list, tuple, set)):
+                known_remote_ids = {int(cid) for cid in raw_known}
+                listed = await self._server_service.list_calendars(include_archived=False)
+                for cand in getattr(listed, "items", None) or ():
+                    cid = int(cand.id)
+                    if cid in cal_r2l or cid in known_remote_ids:
+                        continue
+                    if (
+                        cand.name == payload.get("name")
+                        and cand.timezone == payload.get("timezone", "UTC")
+                        and (cand.description or "") == (payload.get("description") or "")
+                        and (cand.color or "") == (payload.get("color") or "")
+                    ):
+                        remote_id = cid
+                        break
 
         if remote_id is None:
             create_req: dict[str, Any] = {
@@ -1717,17 +1819,22 @@ class CalendarMirrorService:
 
         local_id: int | None = cal_r2l.get(remote_id)
         if local_id is None and was_in_progress:
-            for cand in db.list_calendars(include_archived=False):
-                if cand.id in cal_l2r:
-                    continue
-                if (
-                    cand.name == payload.get("name")
-                    and cand.timezone == payload.get("timezone", "UTC")
-                    and (cand.description or "") == (payload.get("description") or "")
-                    and (cand.color or "") == (payload.get("color") or "")
-                ):
-                    local_id = cand.id
-                    break
+            # Crash-resume check: only match a calendar newly created after preview(),
+            # never adopting pre-existing unmapped local calendars by name.
+            raw_known = payload.get("known_local_calendar_ids")
+            if isinstance(raw_known, (list, tuple, set)):
+                known_local_ids = {int(cid) for cid in raw_known}
+                for cand in db.list_calendars(include_archived=False):
+                    if cand.id in cal_l2r or cand.id in known_local_ids:
+                        continue
+                    if (
+                        cand.name == payload.get("name")
+                        and cand.timezone == payload.get("timezone", "UTC")
+                        and (cand.description or "") == (payload.get("description") or "")
+                        and (cand.color or "") == (payload.get("color") or "")
+                    ):
+                        local_id = cand.id
+                        break
 
         if local_id is None:
             created = db.create_calendar(
@@ -1864,6 +1971,11 @@ class CalendarMirrorService:
             "superseded_remote_ids",
             extra_id=int(superseded_remote_id) if superseded_remote_id is not None else None,
         )
+        superseded_locals = _collect_superseded_ids(
+            prev_entry,
+            "superseded_local_id",
+            "superseded_local_ids",
+        )
         if superseded_remote_id is not None:
             item_r2l.pop(int(superseded_remote_id), None)
 
@@ -1871,14 +1983,19 @@ class CalendarMirrorService:
             "entity_type": "item",
             "local_id": local_id,
             "remote_id": remote_id,
+            "remote_calendar_id": int(target_remote_cal),
             "title": snapshot.get("title") or step.title,
             "item_digest": payload.get("item_digest") or item_d,
             "overlay_digest": payload.get("overlay_digest") or ov_d,
             "anchor_start": snapshot.get("start_at") or snapshot.get("due_at"),
             "anchor_end": snapshot.get("end_at"),
+            "all_day": bool(snapshot.get("all_day", False)),
             "recurring_push_only": recurring_push_only,
             "deleted": False,
         }
+        if superseded_locals:
+            new_baseline["superseded_local_id"] = superseded_locals[-1]
+            new_baseline["superseded_local_ids"] = superseded_locals
         if superseded_remotes:
             new_baseline["superseded_remote_id"] = superseded_remotes[-1]
             new_baseline["superseded_remote_ids"] = superseded_remotes
@@ -1962,13 +2079,18 @@ class CalendarMirrorService:
         prev_entry = (
             baselines.pop(_baseline_key("item", int(superseded_local_id)), None)
             if superseded_local_id is not None
-            else None
+            else baselines.get(_baseline_key("item", local_id))
         )
         superseded_locals = _collect_superseded_ids(
             prev_entry,
             "superseded_local_id",
             "superseded_local_ids",
             extra_id=int(superseded_local_id) if superseded_local_id is not None else None,
+        )
+        superseded_remotes = _collect_superseded_ids(
+            prev_entry,
+            "superseded_remote_id",
+            "superseded_remote_ids",
         )
         if superseded_local_id is not None:
             item_l2r.pop(int(superseded_local_id), None)
@@ -1977,17 +2099,24 @@ class CalendarMirrorService:
             "entity_type": "item",
             "local_id": local_id,
             "remote_id": remote_id,
+            "remote_calendar_id": (
+                int(source_remote_cal) if source_remote_cal is not None else None
+            ),
             "title": snapshot.get("title") or step.title,
             "item_digest": payload.get("item_digest") or item_d,
             "overlay_digest": payload.get("overlay_digest") or ov_d,
             "anchor_start": snapshot.get("start_at") or snapshot.get("due_at"),
             "anchor_end": snapshot.get("end_at"),
+            "all_day": bool(snapshot.get("all_day", False)),
             "recurring_push_only": False,
             "deleted": False,
         }
         if superseded_locals:
             new_baseline["superseded_local_id"] = superseded_locals[-1]
             new_baseline["superseded_local_ids"] = superseded_locals
+        if superseded_remotes:
+            new_baseline["superseded_remote_id"] = superseded_remotes[-1]
+            new_baseline["superseded_remote_ids"] = superseded_remotes
 
         baselines[_baseline_key("item", local_id)] = new_baseline
         self._store.save_baselines(scope, baselines)
@@ -2011,6 +2140,10 @@ class CalendarMirrorService:
         payload = step.payload
         snapshot = dict(payload.get("snapshot") or {})
 
+        remote_meta = _strip_view_synthesized_metadata(payload.get("remote_metadata"))
+        local_meta = dict(snapshot.get("metadata") or {})
+        merged_metadata = {**remote_meta, **local_meta}
+
         update_req: dict[str, Any] = {
             "kind": snapshot["kind"],
             "title": snapshot["title"],
@@ -2022,7 +2155,7 @@ class CalendarMirrorService:
             "all_day": bool(snapshot.get("all_day", False)),
             "status": snapshot.get("status") or "confirmed",
             "local_tags": _normalize_tags(snapshot.get("local_tags")),
-            "metadata": dict(snapshot.get("metadata") or {}),
+            "metadata": merged_metadata,
         }
         if snapshot.get("timezone"):
             update_req["timezone"] = snapshot["timezone"]
