@@ -2,7 +2,7 @@
 
 - **Task:** `TASK-47973` (Calendar: Sync v2 local-server mirroring)
 - **Date:** 2026-12-21
-- **Status:** Draft for user review
+- **Status:** Approved
 - **Governing ADR:** `backlog/decisions/417-calendar-local-server-sync-mirroring.md` (extends `backlog/decisions/386-calendar-local-server-interop-and-screen.md`)
 
 ```text
@@ -68,8 +68,8 @@ Stdlib-only module defining immutable dataclasses and deterministic SHA-256 dige
   - `run_id: str`, `applied_count: int`, `skipped_count: int`, `resolved_conflicts: int`, `deferred_conflicts: int`, `warnings: tuple[str, ...]`, `errors: tuple[str, ...]`, `resumed: bool`.
 - **Canonical digest helpers:**
   - `MIRROR_UUID_METADATA_KEY = "tldw_mirror_uuid"`
-  - `canonical_item_digest(fields: Mapping[str, Any]) -> str`: deterministic SHA-256 over normalized `(kind, title, description or "", location or "", normalized_start_at, normalized_end_at, normalized_due_at, bool(all_day), status)` (normalizing ISO timestamps to UTC when tz-aware and stripping volatile/client metadata).
-  - `canonical_overlay_digest(*, local_tags, links, annotations) -> str`: deterministic SHA-256 over sorted unique trimmed `local_tags`, sorted canonical link tuples `(target_type, target_id, label or "", url or "")`, and sorted canonical annotation tuples `(body.strip(), tuple(sorted(tags)))`.
+  - `canonical_item_digest(fields: Mapping[str, Any]) -> str`: deterministic SHA-256 over normalized `(kind, title, description or "", location or "", normalized_start_at, normalized_end_at, normalized_due_at, bool(all_day), status)` (normalizing ISO timestamps to UTC when tz-aware and explicitly stripping `MIRROR_UUID_METADATA_KEY` and volatile fields).
+  - `canonical_overlay_digest(*, local_tags, links, annotations) -> str`: deterministic SHA-256 over sorted unique trimmed `local_tags`, sorted canonical link tuples `(target_type, target_id, label or "", url or "")`, and sorted canonical annotation tuples `(body.strip(), tuple(sorted(tags)))` **ignoring any empty-body (`not (body or "").strip()`) actor-local tag-overlay rows**.
   - `canonical_calendar_digest(fields: Mapping[str, Any]) -> str`: deterministic SHA-256 over `(name, description or "", color or "", timezone, visibility)`.
 
 ### 2.2 Persistence Adapter (`tldw_chatbook/Calendar_Interop/calendar_mirror_store.py`)
@@ -92,10 +92,15 @@ Wraps `SyncStateRepository` (never modifying `sync_state_repository.py`):
 
 `CalendarMirrorService(local_service, server_service, sync_state_repo, *, scope_provider, policy_enforcer=None)`:
 
+0. **Runtime policy boundary (`ServicePolicyEnforcer`, matching `Sync_Interop` / ADR-377):**
+   - `preview()` enforces `sync.v2.dry_run.server`; `apply()` and `resume_pending_journal()` enforce `sync.v2.push.server` (requiring `active_source == "server"` + configured/reachable/authenticated server — never bypassing `ServicePolicyEnforcer`).
+   - All local reads/writes operate directly on `local_service.db` (`LocalCalendarDB`, the owner store) so `*.local` policy checks never deadlock with `active_source == "server"`, while remote `/api/v1/calendar/*` calls go through `server_service` (which passes `calendar.*.server`).
+   - Add a read-only `LocalCalendarDB.list_items_for_mirror(window_start, window_end, include_item_ids=()) -> list[CalendarItemRow]` query (zero schema changes) returning both active items in window AND all mapped `include_item_ids` (even when `deleted_at IS NOT NULL` or shifted outside the window).
+
 1. **`async def preview(self, *, window_days: int = 365, now: datetime | None = None) -> CalendarMirrorPlan`:**
-   - Resolves `CalendarMirrorScope`; verifies server is configured.
+   - Enforces `sync.v2.dry_run.server` (when `policy_enforcer` is wired); resolves `CalendarMirrorScope`; verifies server is configured.
    - Clamps `window_days` to `[1, 365]` (strictly within server's 370-day ceiling), computing `window_start = now_utc - timedelta(days=min(30, window_days // 2))` and `window_end = window_start + timedelta(days=window_days)`.
-   - Loads local calendars (`include_archived=True`) & local raw items (including soft-deleted rows `include_deleted=True` via a read-only `LocalCalendarDB` query helper or `local_service` method — no schema change!) + local overlays (tags, links, annotations) and recurrences.
+   - Loads local calendars (`include_archived=True`) & local raw items via `LocalCalendarDB.list_items_for_mirror(window_start, window_end, include_item_ids=mapped_local_item_ids)` + local overlays (tags, links, non-empty annotations) and recurrences.
    - Loads remote calendars (`list_calendars(include_archived=False)`) & remote agenda (`get_agenda(window_start, window_end, include_scheduled_tasks=False)`), capturing `remote_partial = bool(agenda.partial)`. For non-recurring remote `tldw` items (`source_owner == "tldw"`, `recurrence_id is None`, `calendar_item_id is not None`), loads remote annotations & links (reusing `item.links` when present or `list_links` / `list_annotations`).
    - Filters out `provider`-owned (`source_owner == "provider"` or `provider_owned=True`) and `linked_projection` items on both sides, recording them in `skipped`.
    - Classifies calendars (new local → `push_calendar_create`, new remote → `pull_calendar_create`, already mapped → matched; no rename/delete ops because server lacks `PATCH`/`DELETE /calendars/{id}`).
@@ -118,11 +123,15 @@ Wraps `SyncStateRepository` (never modifying `sync_state_repository.py`):
 2. **`async def apply(self, plan: CalendarMirrorPlan, resolutions: Mapping[str, CalendarMirrorResolution] | None = None) -> CalendarMirrorApplyResult`:**
    - Refuses to start a new run if an incomplete journal already exists (caller should invoke `resume_pending_journal()` first).
    - Converts `plan.operations` + resolved `plan.conflicts` into ordered `CalendarMirrorJournalStep`s:
-     - Calendar creates execute BEFORE item creates/updates (so newly created calendar IDs resolve into dependent item ops via an in-run & persisted calendar ID map!).
-     - Conflict resolutions:
-       - `"keep-local"`: pushes local state (or deletes remote on `local_deleted_remote_modified`, or re-creates remote on `remote_deleted_local_modified`).
-       - `"accept-remote"`: pulls remote state (or restores local copy on `local_deleted_remote_modified`, or soft-deletes local on `remote_deleted_local_modified`).
-       - `"duplicate-fork"`: keeps both by creating an unmapped local duplicate (title suffixed `" (Local copy)"`) and pulling remote into the mapped item (or pushing local + creating remote copy on delete/modify).
+     - Calendar creates execute BEFORE item creates/updates; `_execute_journal()` resolves parent `remote_calendar_id` / `local_calendar_id` dynamically from the live calendar ID map after each calendar create step (failing dependent item steps cleanly if parent calendar creation failed).
+     - Metadata preservation: when stamping `metadata["tldw_mirror_uuid"] = correlation_uuid` on `push_item_create` / `pull_item_create`, merge into existing user metadata (`{**(existing_metadata or {}), MIRROR_UUID_METADATA_KEY: correlation_uuid}`).
+     - Conflict resolutions (explicit across all 3 conflict kinds):
+       - `"keep-local"`: pushes local state (`both_modified`), deletes remote (`local_deleted_remote_modified`), or re-creates local on server and supersedes old `remote_id` in baselines (`remote_deleted_local_modified`).
+       - `"accept-remote"`: pulls remote state (`both_modified`), restores remote as a fresh local item and supersedes old `local_id` in baselines (`local_deleted_remote_modified`), or soft-deletes local (`remote_deleted_local_modified`).
+       - `"duplicate-fork"`:
+         - `both_modified`: creates an unmapped local duplicate (`title + " (Local copy)"`) with its own `fork_correlation_uuid`, then pulls remote into the mapped local item and advances baseline.
+         - `local_deleted_remote_modified`: pulls remote as a fresh unmapped local item (`title + " (Remote copy)"`) and marks the old mapping deleted in baselines.
+         - `remote_deleted_local_modified`: re-creates local on server (identical to `"keep-local"` since only local survives).
        - `"defer-later"` (or omitted): keeps conflict row `"open"` / `"defer-later"` in `sync_v2_conflict_reviews` and emits zero mutations for that item.
    - Writes durable journal (`status="running"`) via `store.save_journal(...)` BEFORE executing step 1.
    - Executes `_execute_journal(journal)` step-by-step (marking `in_progress` → executing with `tldw_mirror_uuid` dedup check on resumed creates → binding identity mapping + updating baselines + updating conflict review status → marking `done`).
@@ -136,7 +145,7 @@ Wraps `SyncStateRepository` (never modifying `sync_state_repository.py`):
 4. **Overlay synchronization rules (deterministic, idempotent):**
    - `local_tags`: `PUT /items/{id}/local-tags` / `local.update_local_tags(item_id, ...)` with exact canonical tag set of the winning side.
    - `links`: diff by canonical tuple `(target_type, target_id, label or "", url or "")` — create missing links and delete removed links on the destination side.
-   - `annotations` (append-only on server, no server `DELETE /annotations`): diff by canonical `(body.strip(), tuple(sorted(tags)))` — append only missing annotations to the destination side (never duplicates existing annotations on re-runs!).
+   - `annotations` (append-only on server, no server `DELETE /annotations`): filter out any empty-body (`not (body or "").strip()`) tag-overlay rows, diff by canonical `(body.strip(), tuple(sorted(tags)))`, and append only missing non-empty annotations to the destination side (never duplicates existing annotations or triggers 422 on empty bodies!).
 
 ### 2.4 Lazy App Wiring (`tldw_chatbook/app_calendar_wiring.py`)
 

@@ -46,10 +46,11 @@ Calendar local-server mirroring lives in `tldw_chatbook/Calendar_Interop/` (`cal
 - Each step transitions `pending` → `in_progress` (flushed to `sync_state.db`) → execute mutation → bind identity mapping + update baseline digest + resolve conflict row → `done` (flushed to `sync_state.db`).
 - On `resume_pending_journal()`, completed steps are skipped. For an interrupted `in_progress` create step, the executor first scans the destination for an item carrying `metadata["tldw_mirror_uuid"] == step.correlation_uuid` and binds that existing ID instead of issuing a duplicate create.
 
-### 4. Lazy Wiring & Review-First UI Surface
+### 4. Runtime Policy Boundary, Lazy Wiring & Review-First UI Surface
 
+- **Runtime policy boundary (matching `Sync_Interop` / ADR-377):** Because `ServicePolicyEnforcer` requires `active_source == required_source`, calling both `LocalCalendarService` (`*.local`) and `ServerCalendarService` (`*.server`) through the live enforcer deadlocks with `wrong_source`. `CalendarMirrorService` therefore enforces `sync.v2.dry_run.server` on `preview()` and `sync.v2.push.server` on `apply()` / `resume_pending_journal()` (requiring `active_source == "server"` + configured/reachable/authenticated server — never bypassing `ServicePolicyEnforcer`), accesses the local replica directly through `LocalCalendarDB` (the owner store, including a read-only `list_items_for_mirror` query that surfaces soft-deleted mapped rows), and performs remote `/api/v1/calendar/*` calls through `ServerCalendarService`.
 - `CalendarServiceWiringMixin` (`app_calendar_wiring.py`) exposes a lazy `calendar_mirror_service` property; cold boot creates neither `tldw_chatbook_calendar.db` nor `tldw_chatbook_sync_state.db`.
-- F11 Calendar exposes an explicit `M` ("Mirror") action gated via `check_action` when a companion server is configured, opening a lazily-imported `CalendarMirrorModal` showing preview counts, warnings, crash-resume prompts, per-conflict resolution selectors, and an explicit `Apply` button.
+- F11 Calendar exposes an explicit `M` (`shift+m`, `"Mirror"`) action gated via `check_action` when a companion server is configured, opening a lazily-imported `CalendarMirrorModal` showing preview counts, warnings, crash-resume prompts, per-conflict resolution selectors (defaulting to `"defer-later"`), an honest local-mode notice if opened before switching to Server mode (`s`), and an explicit `Apply` button.
 
 ## Alternatives Considered
 
