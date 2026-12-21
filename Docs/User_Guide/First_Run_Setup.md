@@ -431,7 +431,7 @@ files ask before they run." — and is the place in setup to turn more on:
   hint under the file rows says where to add a local folder (Settings ▸
   Workspaces). The ones that write are
   marked with ⚠, and each name ends with when a change takes effect
-  ("(next chat)"), the same label the Tool gates pane shows.
+  ("(next send)", open chats included), the same label the Tool gates pane shows.
 
 The Summary's **Tools** row then names exactly what chat is offered. With
 nothing switched on it reads "on: date and time, calculator and ask you a
