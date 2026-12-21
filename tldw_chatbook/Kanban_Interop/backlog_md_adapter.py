@@ -1,4 +1,4 @@
-"""In-tree Backlog.md Kanban adapter implementing ``KanbanBoardSource`` (ADR-415).
+"""In-tree Backlog.md Kanban adapter implementing ``KanbanBoardSource`` (ADR-418).
 
 Reads and mutates ``backlog/config.yml`` and ``backlog/tasks/*.md`` directly
 using only stdlib + Chatbook's existing base dependencies (``PyYAML``,

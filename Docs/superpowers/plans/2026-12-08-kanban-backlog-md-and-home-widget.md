@@ -11,7 +11,7 @@
 **Spec:** `Docs/superpowers/specs/2026-12-08-kanban-backlog-md-and-home-widget-design.md`
 **ADR:**
 - ADR required: yes
-- ADR path: `backlog/decisions/415-kanban-multi-source-and-backlog-md-adapter.md`
+- ADR path: `backlog/decisions/418-kanban-multi-source-and-backlog-md-adapter.md`
 - Reason: Amends ADR-237 to widen Kanban data ownership to multi-source (`local` + in-tree `backlog.md` read/write adapter) and adds a Home dashboard Kanban panel with lazy-DB and boot-budget invariants.
 
 ## Global Constraints
@@ -466,7 +466,7 @@ Document:
 - Full keyboard table (`b`, `c`, `n`, `e`, `m`, `x`, `a`, `d`, `Shift+H/L/J/K`, `/`, `r`, `Enter`, `Escape`).
 - Adding & reviewing `backlog.md` / `backlog-md-py` projects (both explicit paths and automatic Workspace folder binding discovery, read-only behavior, git-clean surgical writes).
 - Configuring the Home screen Kanban column widget and deep-linking to `F9`.
-- Reference ADR-415 alongside ADR-237.
+- Reference ADR-418 alongside ADR-237.
 
 - [ ] **Step 2: Execute Live UAT in tmux against real `tldw_chatbook.app`**
 

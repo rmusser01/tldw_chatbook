@@ -1,4 +1,4 @@
-"""Tests for KanbanBoardCatalog and lazy app wiring (Task 4, ADR-415)."""
+"""Tests for KanbanBoardCatalog and lazy app wiring (Task 4, ADR-418)."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Kanban domain view-models (TASK-18934, ADR-237, ADR-415).
+"""Kanban domain view-models (TASK-18934, ADR-237, ADR-418).
 
 Pure dataclasses with zero Textual and zero store imports. Source adapters
 under ``Kanban_Interop`` map backend rows/files onto these models, and

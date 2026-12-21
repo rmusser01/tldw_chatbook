@@ -1,4 +1,4 @@
-"""Unified Kanban board catalog aggregating Local SQLite and Backlog.md boards (ADR-415).
+"""Unified Kanban board catalog aggregating Local SQLite and Backlog.md boards (ADR-418).
 
 Kept intentionally lightweight for boot-budget compliance (ADR-097 / TASK-21107):
 never imports ``Kanban_Interop`` package exports, ``ServerKanbanService``,

@@ -1,7 +1,7 @@
-# ADR-415: Multi-source Kanban board architecture, in-tree Backlog.md adapter, and Home column widget
+# ADR-418: Multi-source Kanban board architecture, in-tree Backlog.md adapter, and Home column widget
 
 Date: 2026-12-08
-Renumbered: From ADR-383 to ADR-386 on 2026-12-16 (PR #4012 landed ADR-383, PR #4120 landed ADR-385), then from ADR-386 to ADR-414 on 2026-12-20 during latest-dev integration (PR #4193 landed 386-calendar-local-server-interop-and-screen.md; next free ADR number is 414), then from ADR-414 to ADR-415 on 2026-12-21 after PR #4209 landed 414-static-typecheck-gate.md.
+Renumbered: From ADR-383 to ADR-386 on 2026-12-16 (PR #4012 landed ADR-383, PR #4120 landed ADR-385), then from ADR-386 to ADR-414 on 2026-12-20 during latest-dev integration (PR #4193 landed 386-calendar-local-server-interop-and-screen.md; next free ADR number is 414), then from ADR-414 to ADR-415 on 2026-12-21 after PR #4209 landed 414-static-typecheck-gate.md, then from ADR-415 to ADR-418 on 2026-12-21 after PR #4315 landed 415-calendar-local-caldav-import.md (leaving 416-417 free for earlier queued PRs).
 Status: Accepted (amends ADR-237)
 Amends: [ADR-237](237-kanban-board-port-and-data-ownership.md)
 

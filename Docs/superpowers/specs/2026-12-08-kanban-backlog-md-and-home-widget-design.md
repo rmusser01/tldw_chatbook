@@ -4,7 +4,7 @@ Date: 2026-12-08
 Status: Proposed (pending user review)
 Governance:
 - ADR required: yes
-- ADR path: `backlog/decisions/415-kanban-multi-source-and-backlog-md-adapter.md` (amends `backlog/decisions/237-kanban-board-port-and-data-ownership.md`)
+- ADR path: `backlog/decisions/418-kanban-multi-source-and-backlog-md-adapter.md` (amends `backlog/decisions/237-kanban-board-port-and-data-ownership.md`)
 - Reason: Widens Kanban data ownership beyond `LocalKanbanService` to include direct read/write filesystem access for `backlog-md-py` projects, defines the multi-source adapter contract, and adds a persistent Home screen dashboard panel with boot-budget/lazy-DB invariants.
 
 ---

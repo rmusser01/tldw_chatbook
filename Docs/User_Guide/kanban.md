@@ -147,6 +147,6 @@ column is pinned):
 
 - [ADR-237](../../backlog/decisions/237-kanban-board-port-and-data-ownership.md) —
   original keyboard-first board UI port and local service data ownership.
-- [ADR-415](../../backlog/decisions/415-kanban-multi-source-and-backlog-md-adapter.md) —
+- [ADR-418](../../backlog/decisions/418-kanban-multi-source-and-backlog-md-adapter.md) —
   multi-source `KanbanBoardSource` / `KanbanBoardCatalog`, in-tree
   `BacklogMdBoardAdapter`, and Home Kanban column widget.
