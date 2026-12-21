@@ -456,6 +456,9 @@ class CommandStrip(Horizontal):
             if action.id not in existing_action_ids
         )
         if new_buttons:
+            # TASK-48180: as in ModeStrip.sync_modes, nothing mounts on exit.
+            if not self.is_attached:
+                return
             self.mount(*new_buttons)
             mounted += len(new_buttons)
         desired_order = {action.id: index for index, action in enumerate(actions)}
@@ -568,6 +571,10 @@ class ModeStrip(Horizontal):
             self._build_mode(mode) for mode in modes if mode.id not in existing_mode_ids
         )
         if new_modes:
+            # TASK-48180: once the app is exiting, every node reports detached
+            # and `mount` raises. A sync still in flight then mounts nothing.
+            if not self.is_attached:
+                return
             self.mount(*new_modes)
             mounted += len(new_modes)
         _schedule_sort_state_children(

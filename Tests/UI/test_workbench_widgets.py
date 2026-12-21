@@ -445,3 +445,48 @@ async def test_mode_strip_rewrites_only_a_chip_whose_label_changed(monkeypatch):
         )
         assert updated == [rag]
         assert rag.content == "RAG (2)"
+
+
+@pytest.mark.asyncio
+async def test_strips_mount_nothing_once_the_app_is_exiting():
+    """TASK-48180: a Console sync worker still running at shutdown ended a
+    run on ``MountError: Can't mount widget(s) before ModeStrip(...) is
+    mounted``. Once ``App._exit`` is set Textual reports every node as
+    detached and ``mount`` raises, so a strip handed a new chip then must
+    mount nothing and raise nothing. The same holds for the command strip.
+    """
+    from textual.app import App
+
+    modes = (WorkbenchMode(id="chat", label="Chat", active=True),)
+    actions = (WorkbenchAction(id="send", label="Send"),)
+    mode_strip = ModeStrip(modes, id="modes")
+    command_strip = CommandStrip(actions, id="actions")
+
+    class Host(App):
+        def compose(self):
+            yield mode_strip
+            yield command_strip
+
+    app = Host()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._exit = True
+        try:
+            mode_strip.sync_modes(modes + (WorkbenchMode(id="rag", label="RAG"),))
+            command_strip.sync_actions(actions + (WorkbenchAction(id="stop", label="Stop"),))
+        finally:
+            app._exit = False
+        assert [child.id for child in mode_strip.children] == ["workbench-mode-chat"]
+        assert [child.id for child in command_strip.children] == ["workbench-action-send"]
+        # Nothing was pushed, so the next sync on a live app still mounts them.
+        mode_strip.sync_modes(modes + (WorkbenchMode(id="rag", label="RAG"),))
+        command_strip.sync_actions(actions + (WorkbenchAction(id="stop", label="Stop"),))
+        await pilot.pause()
+        assert {child.id for child in mode_strip.children} == {
+            "workbench-mode-chat",
+            "workbench-mode-rag",
+        }
+        assert {child.id for child in command_strip.children} == {
+            "workbench-action-send",
+            "workbench-action-stop",
+        }
