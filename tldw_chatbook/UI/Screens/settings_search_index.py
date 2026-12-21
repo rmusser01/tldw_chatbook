@@ -362,6 +362,7 @@ def build_field_search_index() -> None:
                 ("settings-console-paste-collapse-threshold", "Threshold (chars)"),
                 ("settings-console-max-parallel-runs", "Max parallel agent runs"),
                 ("settings-console-tool-result-display-chars", "Display cap (chars)"),
+                ("settings-console-stream-stall-timeout", "Stream stall timeout"),
                 ("settings-console-sidechat-model", "Side chat model"),
                 (
                     "settings-console-sidechat-prompt-template",

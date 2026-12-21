@@ -144,8 +144,8 @@ def describe_stream_failure(exc: BaseException) -> str:
             )
         return (
             f"no reply for {stall_seconds:g} s — the provider stopped sending. "
-            "Retry, or wait longer by raising "
-            "chat_defaults.stream_stall_timeout_seconds in config.toml."
+            "Retry, or wait longer by raising Stream stall timeout "
+            "(Settings ▸ Console Behavior)."
         )
     if (
         isinstance(exc, (asyncio.TimeoutError, TimeoutError))

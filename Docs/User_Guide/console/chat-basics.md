@@ -254,8 +254,8 @@ conversation holds one, the row adds how to switch to a vision-capable model
 or **/rewind** past the image. A 401 never gets either hint. Only the provider's one-line
 message is shown, capped at 200 characters and with anything shaped like a
 key hidden. A provider that stops sending mid-reply reads "no reply for 90 s
-— the provider stopped sending. Retry, or wait longer by raising
-chat_defaults.stream_stall_timeout_seconds in config.toml."
+— the provider stopped sending. Retry, or wait longer by raising Stream
+stall timeout (Settings ▸ Console Behavior)."
 When OpenRouter, Groq, Mistral, Moonshot or Z.ai answers but chatbook cannot
 read the reply, the row reads "Provider error from OpenRouter: the app could
 not read the reply." with no status, and the run does not send it again on

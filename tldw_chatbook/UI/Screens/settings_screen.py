@@ -1652,6 +1652,7 @@ CONSOLE_BEHAVIOR_CHAT_DEFAULT_KEYS = frozenset(
         "verbosity",
         "thinking_effort",
         "thinking_budget_tokens",
+        "stream_stall_timeout_seconds",  # TASK-47852
     }
 )
 CONSOLE_BEHAVIOR_SAVE_ORDER = (
@@ -1686,6 +1687,7 @@ CONSOLE_BEHAVIOR_SAVE_ORDER = (
     "verbosity",
     "thinking_effort",
     "thinking_budget_tokens",
+    "stream_stall_timeout_seconds",
     *CONSOLE_BACKGROUND_EFFECT_SAVE_ORDER,
     "os_notifications.enabled",
     "os_notifications.run_finished",
@@ -20307,7 +20309,9 @@ class SettingsScreen(BaseAppScreen):
             from ..Settings_Modules.console_audio_notifications import (
                 compose_console_audio_notifications,
             )
+            from ..Settings_Modules.console_stream_stall import compose_console_stream_stall
 
+            yield from compose_console_stream_stall(self)  # TASK-47852
             yield from compose_console_os_notifications(self)
             yield from compose_console_audio_notifications(self)
             yield SettingsResultLine(
@@ -28872,6 +28876,12 @@ class SettingsScreen(BaseAppScreen):
 
         handle_os_notifications_checkbox_changed(self, event)
 
+    @on(Input.Changed, "#settings-console-stream-stall-timeout")
+    def handle_console_stream_stall_changed(self, event: Input.Changed) -> None:
+        from ..Settings_Modules.console_stream_stall import handle_stream_stall_changed
+
+        handle_stream_stall_changed(self, event)  # TASK-47852
+
     @on(
         Checkbox.Changed,
         "#settings-console-audio-notifications-enabled, #settings-console-audio-notifications-suppress-speech, "
@@ -33058,6 +33068,9 @@ class SettingsScreen(BaseAppScreen):
                             dirty_values["tool_result_display_chars"]
                         )
                     )
+                if (stall := dirty_values.get("stream_stall_timeout_seconds")) is not None:
+                    from ..Settings_Modules.console_stream_stall import normalise_stream_stall_seconds
+                    dirty_values["stream_stall_timeout_seconds"] = normalise_stream_stall_seconds(stall)
                 if "sidechat_model" in dirty_values:
                     # Plain strings: strip only, mirroring the loader's
                     # presence-validation coercion (config.py). An empty model
@@ -34634,7 +34647,9 @@ class SettingsScreen(BaseAppScreen):
         from ..Settings_Modules.console_audio_notifications import (
             sync_console_audio_notifications,
         )
+        from ..Settings_Modules.console_stream_stall import sync_console_stream_stall
 
+        sync_console_stream_stall(self)
         sync_console_os_notifications(self)
         sync_console_audio_notifications(self)
         self._set_static_text(
