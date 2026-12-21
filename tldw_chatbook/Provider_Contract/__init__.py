@@ -184,7 +184,8 @@ def length_stop_facts(payload: object) -> tuple[bool, bool]:
 
     Returns:
         Whether it stopped on the token limit (finish_reason ``length``), and
-        whether it carried reply content or a tool call. Reasoning is neither.
+        whether it carried reply content or a tool call, including the legacy
+        ``choices[0].text`` and ``function_call`` shapes. Reasoning is neither.
     """
     choices = payload.get("choices") if isinstance(payload, dict) else None
     choice = choices[0] if isinstance(choices, list) and choices else None
@@ -192,7 +193,12 @@ def length_stop_facts(payload: object) -> tuple[bool, bool]:
         return False, False
     part = choice.get("delta") or choice.get("message")
     part = part if isinstance(part, dict) else {}
-    replied = bool(part.get("content") or part.get("tool_calls"))
+    replied = bool(
+        part.get("content")
+        or part.get("tool_calls")
+        or part.get("function_call")
+        or choice.get("text")
+    )
     return choice.get("finish_reason") == "length", replied
 
 
