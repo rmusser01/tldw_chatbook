@@ -129,6 +129,17 @@ run_check "markup interpolation census" \
   "$PYTHON" scripts/check_markup_interpolation.py
 run_check "gated Tests/UI census" \
   "$PYTHON" scripts/check_ui_pr_gate_census.py
+if [ "${PREFLIGHT_REQUIRE_MYPY:-0}" = "1" ] || "$PYTHON" -c \
+  "import sys; from pathlib import Path; sys.path.insert(0, '.'); from Tests.lint.mypy_gate import find_mypy; sys.exit(0 if find_mypy(Path('.')) else 1)" \
+  >/dev/null 2>&1
+then
+  run_check "mypy per-file typecheck ratchet" \
+    "$PYTHON" Tests/lint/mypy_gate.py
+else
+  echo
+  echo "=== mypy per-file typecheck ratchet ==="
+  echo "SKIP: mypy not found locally (install pinned version: pip install mypy==2.3.0; set PREFLIGHT_REQUIRE_MYPY=1 to require it). CI always runs this gate."
+fi
 
 echo
 if [ ${#failed[@]} -eq 0 ]; then

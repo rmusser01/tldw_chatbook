@@ -1,20 +1,26 @@
 name: Lint
 
-# Ruff lint gate (TASK-38600; ADR 355 backlog/decisions/355-ruff-lint-gate.md).
+# Ruff lint and static typecheck gates (TASK-38600 / TASK-45706;
+# ADR-355 backlog/decisions/355-ruff-lint-gate.md,
+# ADR-414 backlog/decisions/414-static-typecheck-gate.md).
 #
-# Two ratchets over tldw_chatbook with selection F,B,ASYNC,PLE:
-#   gate-new      -- F must stay at ZERO (F-class findings are fixed for real,
-#                    never baselined; TASK-38600). The one exemption is
-#                    library_screen.py's F401 re-export surface, pinned by
-#                    an Architecture test (pyproject per-file-ignores).
-#   gate-ratchet  -- per-rule counts for the remaining debt must never exceed
-#                    Tests/lint/ruff_baseline.txt. Shrinking is allowed and
-#                    printed; regrow only by lowering the baseline first.
+# Three gates over tldw_chatbook:
+#   gate-new       -- F must stay at ZERO (F-class findings are fixed for real,
+#                     never baselined; TASK-38600). The one exemption is
+#                     library_screen.py's F401 re-export surface, pinned by
+#                     an Architecture test (pyproject per-file-ignores).
+#   gate-ratchet   -- per-rule counts for the remaining debt must never exceed
+#                     Tests/lint/ruff_baseline.txt. Shrinking is allowed and
+#                     printed; regrow only by lowering the baseline first.
+#   gate-typecheck -- per-(file, code) mypy ratchet over [tool.mypy].files
+#                     (Tests/lint/mypy_baseline.tsv) with zero syntax/uncoded
+#                     errors under pinned mypy, plus stdlib gate unit tests.
 #
-# The ruff version is PINNED so rule behavior matches the baseline file (the
-# version that generated it is recorded in the baseline header). Bump the pin
-# and regenerate the baseline together:
+# Tool versions are PINNED so rule/typecheck behavior matches the baseline files
+# (the version that generated each is recorded in its baseline header). Bump a
+# pin and regenerate the baseline together:
 #   pip install ruff==<new> && python Tests/lint/ruff_gate.py --update-baseline
+#   pip install mypy==<new> && python Tests/lint/mypy_gate.py --update-baseline --allow-version-change
 
 on:
   pull_request:
@@ -59,3 +65,19 @@ jobs:
         run: pip install ruff==0.16.6
       - name: Compare per-rule counts against baseline
         run: python Tests/lint/ruff_gate.py
+
+  gate-typecheck:
+    name: Typecheck ratchet (pinned mypy)
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_CONTROL_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned mypy
+        run: pip install mypy==2.3.0
+      - name: Compare per-file mypy errors against baseline
+        run: python Tests/lint/mypy_gate.py
+      - name: Run mypy gate unit tests
+        run: python -m unittest Tests/lint/test_mypy_gate.py -v

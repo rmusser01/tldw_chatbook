@@ -725,13 +725,31 @@ markers = [
     "emergency_stop_unavailable: the test expects an agent run's emergency-stop check to fail closed because the stop's state could not be read; without it the autouse _redirect_emergency_stop_path fixture fails such a test",
 ]
 
+# Typecheck gate (TASK-45706, ADR-414): syntax/uncoded errors must stay at zero;
+# remaining errors in gated layers are ratcheted per file via
+# Tests/lint/mypy_baseline.tsv. CI pins mypy==2.3.0 (see .github/workflows/lint.yml).
 [tool.mypy]
 python_version = "3.12"
+platform = "linux"
+no_site_packages = true
 ignore_missing_imports = true
 warn_return_any = false
 warn_unused_configs = true
 follow_imports = "skip"
 disable_error_code = ["annotation-unchecked"]
+files = [
+    "tldw_chatbook/__init__.py",
+    "tldw_chatbook/config.py",
+    "tldw_chatbook/Constants.py",
+    "tldw_chatbook/Logging_Config.py",
+    "tldw_chatbook/app_services.py",
+    "tldw_chatbook/Utils",
+    "tldw_chatbook/Metrics",
+    "tldw_chatbook/state",
+    "tldw_chatbook/runtime_policy",
+    "tldw_chatbook/DB",
+    "tldw_chatbook/Agents",
+]
 exclude = [
     "tldw_chatbook/Local_Ingestion/API_Endpoint_Sample.py",
 ]

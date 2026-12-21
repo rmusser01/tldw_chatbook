@@ -273,7 +273,7 @@ jobs:
 
       - name: Install preflight test tools
         if: ${{ !cancelled() }}
-        run: python -m pip install pytest PyYAML ruff==0.16.6
+        run: python -m pip install pytest PyYAML ruff==0.16.6 mypy==2.3.0
 
       - name: Require zero Ruff F-rule findings
         if: ${{ !cancelled() }}
@@ -282,6 +282,14 @@ jobs:
       - name: Require the Ruff debt ratchet
         if: ${{ !cancelled() }}
         run: python Tests/lint/ruff_gate.py
+
+      - name: Require the mypy per-file typecheck ratchet
+        if: ${{ !cancelled() }}
+        run: python Tests/lint/mypy_gate.py
+
+      - name: Run mypy gate unit tests
+        if: ${{ !cancelled() }}
+        run: python -m unittest Tests/lint/test_mypy_gate.py -v
 
       - name: PR lane test targets resolve without overlaps
         if: ${{ !cancelled() }}
