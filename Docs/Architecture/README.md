@@ -17,6 +17,7 @@ It complements the other doc families:
 ### Cross-cutting rules
 
 - [layer-map.md](./layer-map.md) — the four layers (kernel, DB, domain, presentation), the import-direction rule, and the shrink-only allowlist its architecture test enforces
+- [protocol-invariants.md](./protocol-invariants.md) — explicit state spaces, fault surfaces, numbered safety/recovery invariants, and stateful Hypothesis model-checking suites for Console workflows, Notes sync, and Backup & Recovery
 
 ### Shell and surfaces
 
@@ -77,4 +78,4 @@ It complements the other doc families:
 
 ## Coverage
 
-The set now covers every subsystem tracked by this index (34 subsystem docs plus this README). New subsystems — or material changes to an existing one — should add or update a doc here in the same change; that is the convention that keeps this reference living rather than historical.
+The set now covers every subsystem tracked by this index (37 subsystem docs plus this README). New subsystems — or material changes to an existing one — should add or update a doc here in the same change; that is the convention that keeps this reference living rather than historical.
