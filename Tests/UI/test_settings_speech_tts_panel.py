@@ -174,6 +174,16 @@ async def _open_speech_tts(host, pilot):
     await pilot.pause()
     await pilot.click("#settings-category-speech-tts")
     await _wait_for_selector(screen, pilot, "#settings-speech-tts-panel", timeout=8.0)
+    # The panel mounts inside the category swap's `batch()`, so it exists
+    # before it is laid out, and a scroll asked for then is dropped (0x0
+    # region). Return only once the swap has finished (review r5 I1).
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 30.0
+    while screen._category_pane_swap_pending:
+        if loop.time() > deadline:
+            raise AssertionError("the Speech category's pane swap did not finish in 30 s")
+        await pilot.pause(0.01)
+    await pilot.pause()
     return screen
 
 
