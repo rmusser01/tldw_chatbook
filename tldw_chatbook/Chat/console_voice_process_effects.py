@@ -723,7 +723,7 @@ class ProcessVoiceEffects:
                         or outcome.session_id != state.claim.session_id
                     ):
                         raise ProtocolError()
-                    disposition = outcome.status.value
+                    disposition = outcome.terminal_disposition.value
         except Exception:
             disposition = "failed"
         finally:

@@ -261,6 +261,14 @@ file-descriptor protection with a small session-owned spawn worker.
    and rebranch retain that acknowledgement. Explicit discard releases the
    local recovery lease and leaves the saved conversation intact.
 
+   On both Console paths, project a confirmed but unpublished save as
+   `saved_recovery` in the terminal disposition. Only `promoted` permits
+   normal continuation. Retain the category in the coordinator snapshot
+   and protect buffered speech as a separate draft. A generic `recovery`
+   carries no confirmation. Keep receipt IDs, commits and citations in the
+   parent. A distinct category in the existing terminal record avoids
+   disclosing those values or granting the child publication authority.
+
    Speech after the terminal render boundary is a new turn and buffers while
    `PROMOTING`; it cannot dispatch until the promoted assistant becomes the active
    leaf. A persistence failure preserves both the exact user text and already-heard

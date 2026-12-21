@@ -342,6 +342,7 @@ class SpeculativeVoiceSnapshot:
     pending_next_frame_count: int
     pending_next_turn_id: str | None
     pending_next_transcript_text: str = field(repr=False)
+    last_promotion_disposition: VoiceTerminalDisposition | None = None
 
 
 class _ScheduledHandle(Protocol):
@@ -514,7 +515,7 @@ class _TerminalSealTimedOut:
 @dataclass(frozen=True, slots=True)
 class _PromotionFinished:
     token: int
-    succeeded: bool
+    disposition: VoiceTerminalDisposition
 
 
 @dataclass(frozen=True, slots=True)
@@ -654,6 +655,7 @@ class SpeculativeTurnCoordinator:
         self._pending_next_revision_id = 0
         self._pending_next_covered_through_ns = 0
         self._pending_next_failure_code: str | None = None
+        self._last_promotion_disposition: VoiceTerminalDisposition | None = None
         self._promotion_token = 0
         self._promotion_task: asyncio.Task[None] | None = None
         self._pending_route_change: DeviceRouteChanged | None = None
@@ -694,6 +696,7 @@ class SpeculativeTurnCoordinator:
             pending_next_frame_count=len(self._pending_next_frames),
             pending_next_turn_id=self._pending_next_turn_id,
             pending_next_transcript_text=self._pending_next_transcript_text,
+            last_promotion_disposition=self._last_promotion_disposition,
         )
 
     async def start(self) -> None:
@@ -1981,11 +1984,13 @@ class SpeculativeTurnCoordinator:
                 terminal_boundary_ns=terminal_boundary_ns,
             )
         except BaseException:
-            await self._on_promotion_finished(_PromotionFinished(token, False))
+            await self._on_promotion_finished(
+                _PromotionFinished(token, VoiceTerminalDisposition.FAILED)
+            )
             return
         if not inspect.isawaitable(result):
             await self._on_promotion_finished(
-                _PromotionFinished(token, _promotion_succeeded(result))
+                _PromotionFinished(token, _checked_disposition(result))
             )
             return
         task = asyncio.ensure_future(self._wait_for_promotion(token, result))
@@ -1998,10 +2003,8 @@ class SpeculativeTurnCoordinator:
         except asyncio.CancelledError:
             return
         except BaseException:
-            succeeded = False
-        else:
-            succeeded = _promotion_succeeded(outcome)
-        self._post(_PromotionFinished(token, succeeded))
+            outcome = VoiceTerminalDisposition.FAILED
+        self._post(_PromotionFinished(token, _checked_disposition(outcome)))
 
     async def _on_promotion_finished(self, event: _PromotionFinished) -> None:
         if (
@@ -2010,6 +2013,8 @@ class SpeculativeTurnCoordinator:
         ):
             return
         self._promotion_task = None
+        self._last_promotion_disposition = event.disposition
+        published = event.disposition is VoiceTerminalDisposition.PROMOTED
         pending = tuple(self._pending_next_frames)
         self._pending_next_frames.clear()
         pending_turn_id = self._pending_next_turn_id
@@ -2027,7 +2032,7 @@ class SpeculativeTurnCoordinator:
             revision_id=pending_revision_id,
             covered_through_ns=pending_covered_through_ns,
         )
-        if not event.succeeded and pending:
+        if not published and pending:
             self._cancel_eagerness()
             self._speculation_suspended = True
             self._failure_class = "promotion_failed"
@@ -2039,7 +2044,7 @@ class SpeculativeTurnCoordinator:
                     transcript=self._transcript_text,
                     reason="promotion_failed_pending_next_turn",
                 )
-        elif event.succeeded and pending_failure_code is not None and pending:
+        elif published and pending_failure_code is not None and pending:
             self._cancel_eagerness()
             self._speculation_suspended = True
             self._failure_class = pending_failure_code
@@ -2227,10 +2232,11 @@ def _bounded_eagerness(value: object) -> int:
     return RESPONSE_EAGERNESS_DEFAULT_MS
 
 
-def _promotion_succeeded(result: object) -> bool:
-    """Accept only the parent's categorical successful disposition."""
-
-    return result is VoiceTerminalDisposition.PROMOTED
+def _checked_disposition(result: object) -> VoiceTerminalDisposition:
+    """Keep the parent category without admitting string lookalikes."""
+    if type(result) is VoiceTerminalDisposition:
+        return result
+    return VoiceTerminalDisposition.FAILED
 
 
 def _validate_drain_receipt(

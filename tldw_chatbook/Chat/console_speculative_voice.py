@@ -53,10 +53,7 @@ from tldw_chatbook.Chat.console_voice_attempts import (
     VoiceAttemptToolRequest,
 )
 from tldw_chatbook.Chat.console_voice_eligibility import classify_voice_speculation
-from tldw_chatbook.Chat.console_voice_promotion import (
-    VoicePromotionOutcome,
-    VoicePromotionOutcomeStatus,
-)
+from tldw_chatbook.Chat.console_voice_promotion import VoicePromotionOutcome
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,10 +98,7 @@ def _promotion_disposition(result: object) -> VoiceTerminalDisposition:
     if result is None:
         return VoiceTerminalDisposition.PROMOTED
     if type(result) is VoicePromotionOutcome:
-        if result.status is VoicePromotionOutcomeStatus.PROMOTED:
-            return VoiceTerminalDisposition.PROMOTED
-        if result.status is VoicePromotionOutcomeStatus.RECOVERY:
-            return VoiceTerminalDisposition.RECOVERY
+        return result.terminal_disposition
     return VoiceTerminalDisposition.FAILED
 
 

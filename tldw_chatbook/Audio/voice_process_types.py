@@ -48,6 +48,7 @@ class VoiceTerminalDisposition(str, Enum):
 
     PROMOTED = "promoted"
     RECOVERY = "recovery"
+    SAVED_RECOVERY = "saved_recovery"
     FAILED = "failed"
 
 

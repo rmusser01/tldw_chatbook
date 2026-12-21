@@ -219,6 +219,7 @@ async def test_promotion_adapter_projects_exact_outcomes_without_hidden_commit()
     from tldw_chatbook.Chat.console_voice_promotion import (
         VoicePromotionOutcome,
         VoicePromotionOutcomeStatus,
+        derive_voice_promotion_identities,
     )
 
     types = _types()
@@ -244,6 +245,17 @@ async def test_promotion_adapter_projects_exact_outcomes_without_hidden_commit()
                 VoicePromotionOutcomeStatus.RECOVERY, "promotion", "session"
             ),
             types.VoiceTerminalDisposition.RECOVERY,
+        ),
+        (
+            VoicePromotionOutcome(
+                VoicePromotionOutcomeStatus.RECOVERY,
+                "promotion",
+                "session",
+                _cited_receipt_id=derive_voice_promotion_identities(
+                    "promotion"
+                ).terminal_receipt_id,
+            ),
+            types.VoiceTerminalDisposition.SAVED_RECOVERY,
         ),
         (
             SimpleNamespace(status=VoicePromotionOutcomeStatus.PROMOTED),

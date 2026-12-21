@@ -11,6 +11,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 from uuid import UUID, uuid4, uuid5
 
+from tldw_chatbook.Audio.voice_process_types import VoiceTerminalDisposition
 from tldw_chatbook.Chat.provider_usage import ProviderUsage
 from tldw_chatbook.Chat.console_voice_trace_gateway import (
     ProvisionalTraceEnvelope,
@@ -454,6 +455,15 @@ class VoicePromotionOutcome:
     )
 
     _cited_receipt_id: str | None = field(default=None, repr=False)
+
+    @property
+    def terminal_disposition(self) -> VoiceTerminalDisposition:
+        """Tell the audio coordinator whether recovery has a confirmed save."""
+        if self.status is VoicePromotionOutcomeStatus.PROMOTED:
+            return VoiceTerminalDisposition.PROMOTED
+        if self.saved_receipt_id is not None:
+            return VoiceTerminalDisposition.SAVED_RECOVERY
+        return VoiceTerminalDisposition.RECOVERY
 
     @property
     def saved_receipt_id(self) -> str | None:

@@ -8,7 +8,7 @@ assignee:
 labels:
 - console
 - voice
-updated_date: 2026-12-20 23:07
+updated_date: 2026-12-21 00:29
 ---
 
 ## Description
@@ -22,6 +22,7 @@ CodeRabbit on #4307 identified a lost acknowledgement on dev after #4250. A subs
 - [x] #1 An exact durable pair with only later assistant citations is reported as saved in protected recovery after a lost acknowledgement.
 - [x] #2 No stale publication, trace import, duplicate writes or changes to the citation occur on recovery or retry.
 - [x] #3 Unchanged retries still reconcile and incomplete or conflicting records still fail closed. Cover these boundaries with targeted tests.
+- [x] #4 Both Console voice handoffs distinguish saved recovery from unconfirmed recovery, with no receipt data crossing into audio and no publication authority.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -34,6 +35,14 @@ CodeRabbit on #4307 identified a lost acknowledgement on dev after #4250. A subs
 ADR required: no
 ADR path: backlog/decisions/338-low-latency-speculative-duplex-voice-pipeline.md
 Reason: Apply ADR-338 exact retry and protected recovery alongside ADR-400 passive citation ownership. Clarify the existing decision without changing storage, the child protocol or publication rights.
+Review follow-up on #4316
+1. Exercise the in-process adapter, isolated terminal record and coordinator with a confirmed save in recovery and an unconfirmed control.
+2. Project a single saved_recovery category in both paths. Keep the receipt parent-local and retain the existing publication and pending-draft rules.
+3. Check both handoffs, the protocol and persistence boundaries, then rerun lint, preflight and PR checks.
+
+ADR required: yes
+ADR path: backlog/decisions/338-low-latency-speculative-duplex-voice-pipeline.md
+Reason: Amend the existing voice isolation contract for one additional terminal category. No new owner or data payload.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -44,6 +53,9 @@ ChatPersistenceService verifies both original messages, semantic revisions, term
 Clarified ADR-338 alongside ADR-400. No new ADR, storage format or voice transport change. The service size ceiling dropped from 4,229 to 4,227 lines.
 
 A real workspace citation written after a successful SQLite commit reproduced the generic error on dev. All 64 focused promotion, race, citation, locator and size checks and nine persistence checks passed after the fix. The latter include five controls for conflicting data. Both repository Ruff gates passed.
+PR #4316 review follow-up. Both Console adapters now read the same terminal disposition from VoicePromotionOutcome. The coordinator retains saved_recovery in its snapshot and only promoted authorizes normal continuation. The isolated terminal record carries a category without a receipt, promotion ID or content. This amends the terminal categories in ADR-338 while retaining its parent authority and protected draft rules.
+
+The new isolated test initially received generic recovery for a confirmed save. All 436 targeted tests passed with the local voice AEC component built in an isolated directory. These cover the synchronous and asynchronous adapter, the encoded terminal record, pending speech, promotion races, process imports and the SQLite citation regression. Both Ruff gates, formatting and repository preflight passed.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
