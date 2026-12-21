@@ -781,6 +781,8 @@ async def _capture_hook(
     spec = target.spec
     protocol = _HookProtocol()
     transport = None
+    win_job_api: Any = None
+    win_job_handle = 0
     timed_out = False
     cleanup_deadline = None
     from .legacy_hook_ownership import current_target
@@ -815,7 +817,19 @@ async def _capture_hook(
                     cwd=cwd,
                     start_new_session=(sys.platform != "win32"),
                 )
+                if sys.platform == "win32":
+                    from tldw_chatbook.Utils.process_tree import _WindowsJobApi
+
+                    win_job_api = _WindowsJobApi()
+                    win_job_handle = win_job_api.create_kill_on_close_job()
+                    win_job_api.assign_process(win_job_handle, transport.get_pid())
             except (OSError, ValueError):
+                if win_job_api is not None and win_job_handle:
+                    try:
+                        win_job_api.close_handle(win_job_handle)
+                    except OSError:
+                        pass
+                    win_job_handle = 0
                 if native is not None and protocol.transport is None:
                     native.process_terminal(True)
                 raise
@@ -845,7 +859,13 @@ async def _capture_hook(
         transport = transport or protocol.transport
         if native is not None and transport is not None:
             # EOF/connection_lost and a bounded reap are never exit/group proof.
-            _kill_process_group(transport.get_pid())
+            if sys.platform == "win32" and win_job_api is not None and win_job_handle:
+                try:
+                    win_job_api.terminate_job(win_job_handle)
+                except OSError:
+                    pass
+            else:
+                _kill_process_group(transport.get_pid())
             for fd in (0, 1, 2):
                 pipe = transport.get_pipe_transport(fd)
                 if pipe is not None:
@@ -856,16 +876,34 @@ async def _capture_hook(
             proven = False
             while True:
                 if protocol.exited.done() and transport.get_returncode() is not None:
-                    try:
-                        os.killpg(transport.get_pid(), 0)
-                    except ProcessLookupError:
-                        proven = True
-                        break
-                    except OSError:
-                        pass
+                    if (
+                        sys.platform == "win32"
+                        and win_job_api is not None
+                        and win_job_handle
+                    ):
+                        try:
+                            if win_job_api.wait_for_job_empty(win_job_handle, 0.05):
+                                proven = True
+                                break
+                        except OSError:
+                            pass
+                    else:
+                        try:
+                            os.killpg(transport.get_pid(), 0)
+                        except ProcessLookupError:
+                            proven = True
+                            break
+                        except OSError:
+                            pass
                 if time.monotonic() >= deadline:
                     break
                 await asyncio.sleep(min(0.01, max(0, deadline - time.monotonic())))
+            if win_job_api is not None and win_job_handle:
+                try:
+                    win_job_api.close_handle(win_job_handle)
+                except OSError:
+                    proven = False
+                win_job_handle = 0
             native.process_terminal(proven)
             transport.close()
             if not proven:
@@ -875,7 +913,17 @@ async def _capture_hook(
                 raise RuntimeError("native hook cleanup unproven")
         elif transport is not None:
             if not protocol.done.done():
-                _kill_process_group(transport.get_pid())
+                if (
+                    sys.platform == "win32"
+                    and win_job_api is not None
+                    and win_job_handle
+                ):
+                    try:
+                        win_job_api.terminate_job(win_job_handle)
+                    except OSError:
+                        pass
+                else:
+                    _kill_process_group(transport.get_pid())
             transport.close()
             if not protocol.done.done():
                 try:
@@ -884,6 +932,12 @@ async def _capture_hook(
                     )
                 except TimeoutError:
                     logger.warning("run-hooks: bounded process reap expired")
+            if win_job_api is not None and win_job_handle:
+                try:
+                    win_job_api.close_handle(win_job_handle)
+                except OSError:
+                    pass
+                win_job_handle = 0
 
 
 def _emergency_stop_hold() -> tuple[str, bool] | None:
