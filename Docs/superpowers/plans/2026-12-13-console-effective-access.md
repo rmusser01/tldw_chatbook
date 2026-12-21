@@ -7,7 +7,7 @@
 **Tech stack** — Python, Textual and pytest.
 
 ADR required: yes
-ADR path: backlog/decisions/414-console-effective-access.md
+ADR path: backlog/decisions/417-console-effective-access.md
 Reason: The Console displays security boundaries across runtime and workspace services.
 
 ## Global constraints
