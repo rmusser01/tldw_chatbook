@@ -1336,6 +1336,49 @@ class LocalCalendarDB(SQLiteStoreKernel):
                 results.append(item)
         return results
 
+    def list_items_for_mirror(
+        self,
+        window_start: str,
+        window_end: str,
+        include_item_ids: Sequence[int] = (),
+    ) -> list[CalendarItemRow]:
+        """Return active items inside ``[window_start, window_end)`` plus explicit IDs.
+
+        Items listed in ``include_item_ids`` are returned even when soft-deleted
+        (``deleted_at IS NOT NULL``) or shifted outside the scan window so
+        three-way mirror reconciliation can detect local deletions and moves.
+        Rows are deduplicated by ``item.id``.
+        """
+        window_items = self.list_items_in_window(None, window_start, window_end)
+        by_id: dict[int, CalendarItemRow] = {item.id: item for item in window_items}
+
+        missing_ids = [
+            item_id
+            for item_id in dict.fromkeys(int(raw_id) for raw_id in include_item_ids)
+            if item_id not in by_id
+        ]
+        if missing_ids:
+            with self.connection() as conn:
+                for chunk in _chunked(missing_ids):
+                    placeholders = ", ".join("?" for _ in chunk)
+                    extra_rows = conn.execute(
+                        f"""
+                        SELECT *
+                        FROM calendar_items
+                        WHERE id IN ({placeholders})
+                        ORDER BY id ASC
+                        """,  # noqa: S608 - placeholders are '?' only
+                        tuple(chunk),
+                    ).fetchall()
+                    for row in extra_rows:
+                        item = _row_to_item(row)
+                        by_id[item.id] = item
+
+        return sorted(
+            by_id.values(),
+            key=lambda item: (item.start_at or item.due_at or "", item.id),
+        )
+
     @staticmethod
     def _item_matches_window_candidate(
         item: CalendarItemRow,
