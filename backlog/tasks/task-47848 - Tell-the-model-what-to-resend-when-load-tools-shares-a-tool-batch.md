@@ -1,11 +1,14 @@
 ---
 id: TASK-47848
 title: Tell the model what to resend when load_tools shares a tool batch
-status: To Do
+status: Done
 created_date: 2026-12-19 21:09
 labels:
 - agents
 priority: medium
+assignee:
+- '@claude'
+updated_date: 2026-12-21 16:41
 ---
 
 ## Description
@@ -16,16 +19,28 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The refusal states that nothing was loaded, that the other calls in the batch ran, and to call load_tools alone next with the requested ids listed
-- [ ] #2 The pinned test is updated deliberately and still enforces the alone-in-batch rule
+- [x] #1 The refusal states that nothing was loaded, that the other calls in the batch ran, and to call load_tools alone next with the requested ids listed
+- [x] #2 The pinned test is updated deliberately and still enforces the alone-in-batch rule
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Parse the requested ids before the alone-in-batch refusal in _dispatch_load_tools.
+2. Reword the refusal: nothing loaded, the other calls in the batch still ran, call load_tools alone next with the listed ids.
+3. Update the pinned test deliberately (assert the new copy and that the working set is unchanged), keep the alone-in-batch rule enforced.
+4. Update the Console user guide where it describes load_tools.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+The alone-in-batch rule is unchanged (Agents/agent_runtime.py _phase_prepare sets load_batch_exclusive only for a one-call batch). _dispatch_load_tools now parses the requested ids before refusing, and the refusal reads: 'Nothing was loaded: call load_tools alone in its own tool batch. The other N call(s) in this batch still ran; see their own results. Next turn, call load_tools alone with ids [...]'. The 'other calls ran' sentence counts only non-load_tools calls, so a batch of two load_tools calls (both refused) does not claim anything ran; with no ids it says 'with the ids you need'.
 
+Tests: the pinned test_load_tools_replaces_the_working_set_only_when_alone_in_its_batch now asserts the new copy for a mixed batch and a two-load batch, that the working set and the committed names stay unchanged, and that a lone call still loads. A new loop-level test (Tests/Agents/test_agent_service.py::test_load_tools_beside_another_call_says_what_to_resend) runs a native two-call batch through AgentService and checks the find_tools call ran and the refusal text reached the next request; it is red on cea07dab0e. Fenced text tool calls carry one call per reply, so the batch case is native-only.
+
+agent_runtime.py measured 4,207; +4 -> 4,211, pin raised with a dated comment (owner rule). User guide: Docs/User_Guide/console/agent-runs-and-tools.md (compact fallback paragraph).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
-
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
