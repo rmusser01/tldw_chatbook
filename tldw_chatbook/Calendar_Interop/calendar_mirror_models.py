@@ -120,6 +120,20 @@ class CalendarMirrorScope:
             raise ValueError("server_profile_id must be a non-empty string")
         if self.source_authority not in _VALID_SOURCE_AUTHORITIES:
             raise ValueError("source_authority must be one of: local, server")
+        if self.authenticated_principal_id is not None:
+            stripped_principal = str(self.authenticated_principal_id).strip()
+            object.__setattr__(
+                self,
+                "authenticated_principal_id",
+                stripped_principal or None,
+            )
+        if self.workspace_scope is not None:
+            stripped_workspace = str(self.workspace_scope).strip()
+            object.__setattr__(
+                self,
+                "workspace_scope",
+                stripped_workspace or None,
+            )
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize scope into a JSON-compatible mapping."""
@@ -394,7 +408,15 @@ def _canonical_annotation_tuple(annotation: Any) -> tuple[str, tuple[str, ...]] 
     body = str(raw_body or "").strip()
     if not body:
         return None
-    tags = tuple(sorted({str(tag).strip() for tag in raw_tags if str(tag).strip()}))
+    tags = tuple(
+        sorted(
+            {
+                str(tag).strip()
+                for tag in raw_tags
+                if tag is not None and str(tag).strip()
+            }
+        )
+    )
     return (body, tags)
 
 
@@ -410,7 +432,11 @@ def canonical_overlay_digest(
     ignores empty-body actor-local tag-overlay annotation rows.
     """
     normalized_tags = sorted(
-        {str(tag).strip() for tag in (local_tags or ()) if str(tag).strip()}
+        {
+            str(tag).strip()
+            for tag in (local_tags or ())
+            if tag is not None and str(tag).strip()
+        }
     )
     normalized_links = sorted(_canonical_link_tuple(link) for link in (links or ()))
     normalized_annotations: list[tuple[str, tuple[str, ...]]] = []

@@ -650,3 +650,121 @@ def test_store_conflicts_and_reports_persist_cleanly():
         assert reports[1]["report"]["run_id"] == "run-1"
     finally:
         repo.close()
+
+
+def test_store_load_identity_maps_preserves_tombstoned_superseded_pair_and_prefers_active_replacement():
+    repo = SyncStateRepository(":memory:")
+    try:
+        store = CalendarMirrorStore(repo)
+        scope = CalendarMirrorScope(
+            server_profile_id="srv-1",
+            authenticated_principal_id="u-1",
+            workspace_scope=None,
+        )
+
+        # Initial immutable bindings: (1, 100) and (2, 200)
+        assert store.bind_identity_once(scope, "item", 1, 100) is True
+        assert store.bind_identity_once(scope, "item", 2, 200) is True
+
+        # (a) Local 1 was previously superseded to remote 101, then later marked deleted=True.
+        #     Dead remote 100 must NOT resurrect and latest tombstoned remote 101 must remain bound.
+        # (b) Tombstoned (2, 200) coexists with an active replacement (22, 200) listed BEFORE it;
+        #     the active replacement must cleanly win and evict tombstoned local 2.
+        store.save_baselines(
+            scope,
+            {
+                "item:22": {
+                    "entity_type": "item",
+                    "local_id": 22,
+                    "remote_id": 200,
+                    "deleted": False,
+                    "item_digest": "d-22",
+                },
+                "item:2": {
+                    "entity_type": "item",
+                    "local_id": 2,
+                    "remote_id": 200,
+                    "deleted": True,
+                    "item_digest": "d-2",
+                },
+                "item:1": {
+                    "entity_type": "item",
+                    "local_id": 1,
+                    "remote_id": 101,
+                    "deleted": True,
+                    "item_digest": "d-1",
+                },
+            },
+        )
+
+        local_to_remote, remote_to_local = store.load_identity_maps(scope)
+        assert local_to_remote["item"] == {1: 101, 22: 200}
+        assert remote_to_local["item"] == {101: 1, 200: 22}
+        assert 100 not in remote_to_local["item"]
+        assert 2 not in local_to_remote["item"]
+    finally:
+        repo.close()
+
+
+def test_scope_normalizes_blank_optional_fields_to_none():
+    blank_scope = CalendarMirrorScope(
+        server_profile_id="srv-1",
+        authenticated_principal_id="",
+        workspace_scope="   ",
+    )
+    none_scope = CalendarMirrorScope(
+        server_profile_id="srv-1",
+        authenticated_principal_id=None,
+        workspace_scope=None,
+    )
+
+    assert blank_scope.authenticated_principal_id is None
+    assert blank_scope.workspace_scope is None
+    assert blank_scope == none_scope
+
+
+def test_canonical_overlay_digest_ignores_none_entries_in_tags():
+    with_nones = canonical_overlay_digest(
+        local_tags=["team", None, "  "],  # type: ignore[list-item]
+        links=[],
+        annotations=[{"body": "Check notes", "tags": ["q4", None, ""]}],
+    )
+    clean = canonical_overlay_digest(
+        local_tags=["team"],
+        links=[],
+        annotations=[{"body": "Check notes", "tags": ["q4"]}],
+    )
+    literal_none = canonical_overlay_digest(
+        local_tags=["team", "None"],
+        links=[],
+        annotations=[{"body": "Check notes", "tags": ["q4", "None"]}],
+    )
+
+    assert with_nones == clean
+    assert with_nones != literal_none
+
+
+def test_store_record_report_forces_write_enabled_false_on_dry_run():
+    repo = SyncStateRepository(":memory:")
+    try:
+        store = CalendarMirrorStore(repo)
+        scope = CalendarMirrorScope(server_profile_id="srv-1")
+
+        dry = store.record_report(
+            scope,
+            dry_run=True,
+            payload={"plan_id": "p-1", "write_enabled": True},
+        )
+        assert dry["dry_run"] is True
+        assert dry["write_enabled"] is False
+        assert dry["report"]["write_enabled"] is False
+
+        applied_false = store.record_report(
+            scope,
+            dry_run=False,
+            payload={"run_id": "r-1", "write_enabled": False},
+        )
+        assert applied_false["dry_run"] is False
+        assert applied_false["write_enabled"] is False
+    finally:
+        repo.close()

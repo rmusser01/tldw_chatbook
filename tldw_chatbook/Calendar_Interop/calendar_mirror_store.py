@@ -82,6 +82,59 @@ def _iter_superseded_ids(entry: Mapping[str, Any], singular_key: str, plural_key
     return result
 
 
+def _bind_pair(
+    l2r: dict[int, int],
+    r2l: dict[int, int],
+    local_id: int,
+    remote_id: int,
+) -> None:
+    """Insert a strict 1:1 pair, evicting any prior partner from both dicts."""
+    prev_remote = l2r.pop(local_id, None)
+    if prev_remote is not None and r2l.get(prev_remote) == local_id:
+        r2l.pop(prev_remote, None)
+
+    prev_local = r2l.pop(remote_id, None)
+    if prev_local is not None and l2r.get(prev_local) == remote_id:
+        l2r.pop(prev_local, None)
+
+    l2r[local_id] = remote_id
+    r2l[remote_id] = local_id
+
+
+def _apply_baseline_entry(
+    local_to_remote: dict[str, dict[int, int]],
+    remote_to_local: dict[str, dict[int, int]],
+    key: str,
+    entry: Mapping[str, Any],
+) -> None:
+    entity_type = _baseline_entity_type(key, entry)
+    if not entity_type:
+        return
+    local_id = _parse_optional_int(entry.get("local_id"))
+    remote_id = _parse_optional_int(entry.get("remote_id"))
+    if local_id is None or remote_id is None:
+        return
+
+    l2r = local_to_remote.setdefault(entity_type, {})
+    r2l = remote_to_local.setdefault(entity_type, {})
+
+    for dead_local in _iter_superseded_ids(
+        entry, "superseded_local_id", "superseded_local_ids"
+    ):
+        dead_partner = l2r.pop(dead_local, None)
+        if dead_partner is not None and r2l.get(dead_partner) == dead_local:
+            r2l.pop(dead_partner, None)
+
+    for dead_remote in _iter_superseded_ids(
+        entry, "superseded_remote_id", "superseded_remote_ids"
+    ):
+        dead_partner = r2l.pop(dead_remote, None)
+        if dead_partner is not None and l2r.get(dead_partner) == dead_remote:
+            l2r.pop(dead_partner, None)
+
+    _bind_pair(l2r, r2l, local_id, remote_id)
+
+
 class CalendarMirrorStore:
     """Persistence adapter backed exclusively by ``SyncStateRepository`` public APIs."""
 
@@ -99,9 +152,10 @@ class CalendarMirrorStore:
     ) -> tuple[dict[str, dict[int, int]], dict[str, dict[int, int]]]:
         """Load active bidirectional ID maps merging immutable mappings with live baselines.
 
-        Active live pairs persisted in ``calendar_mirror_baselines`` supersede
-        earlier deleted remote/local IDs recorded in ``sync_identity_mappings``
-        so dead IDs are never returned as active mappings.
+        Tombstoned baseline entries are applied first (so superseded tombstones
+        still evict dead IDs from ``sync_identity_mappings`` without dropping the
+        latest tombstoned pair), followed by active baseline entries so any live
+        replacement always wins cleanly over an older tombstone.
         """
         source_authority = _resolve_source_authority(scope)
         local_to_remote: dict[str, dict[int, int]] = {"calendar": {}, "item": {}}
@@ -125,49 +179,16 @@ class CalendarMirrorStore:
                 continue
             l2r = local_to_remote.setdefault(rec.entity_type, {})
             r2l = remote_to_local.setdefault(rec.entity_type, {})
-            l2r[local_id] = remote_id
-            r2l[remote_id] = local_id
+            _bind_pair(l2r, r2l, local_id, remote_id)
 
         baselines = self.load_baselines(scope)
         for key, entry in baselines.items():
             if bool(entry.get("deleted")):
-                continue
-            entity_type = _baseline_entity_type(key, entry)
-            if not entity_type:
-                continue
-            local_id = _parse_optional_int(entry.get("local_id"))
-            remote_id = _parse_optional_int(entry.get("remote_id"))
-            if local_id is None or remote_id is None:
-                continue
+                _apply_baseline_entry(local_to_remote, remote_to_local, key, entry)
 
-            l2r = local_to_remote.setdefault(entity_type, {})
-            r2l = remote_to_local.setdefault(entity_type, {})
-
-            # Evict any dead partner ID previously bound to either side.
-            prev_remote = l2r.pop(local_id, None)
-            if prev_remote is not None and r2l.get(prev_remote) == local_id:
-                r2l.pop(prev_remote, None)
-
-            prev_local = r2l.pop(remote_id, None)
-            if prev_local is not None and l2r.get(prev_local) == remote_id:
-                l2r.pop(prev_local, None)
-
-            for dead_local in _iter_superseded_ids(
-                entry, "superseded_local_id", "superseded_local_ids"
-            ):
-                dead_partner = l2r.pop(dead_local, None)
-                if dead_partner is not None and r2l.get(dead_partner) == dead_local:
-                    r2l.pop(dead_partner, None)
-
-            for dead_remote in _iter_superseded_ids(
-                entry, "superseded_remote_id", "superseded_remote_ids"
-            ):
-                dead_partner = r2l.pop(dead_remote, None)
-                if dead_partner is not None and l2r.get(dead_partner) == dead_remote:
-                    l2r.pop(dead_partner, None)
-
-            l2r[local_id] = remote_id
-            r2l[remote_id] = local_id
+        for key, entry in baselines.items():
+            if not bool(entry.get("deleted")):
+                _apply_baseline_entry(local_to_remote, remote_to_local, key, entry)
 
         return local_to_remote, remote_to_local
 
@@ -362,7 +383,9 @@ class CalendarMirrorStore:
         """Persist a preview or apply summary in ``mirror_reports``."""
         report_payload = dict(payload)
         report_payload["dry_run"] = bool(dry_run)
-        report_payload.setdefault("write_enabled", not bool(dry_run))
+        report_payload["write_enabled"] = (
+            False if dry_run else bool(report_payload.get("write_enabled", True))
+        )
         return self._repo.record_mirror_report(
             source_authority=_resolve_source_authority(scope),
             server_profile_id=scope.server_profile_id,
