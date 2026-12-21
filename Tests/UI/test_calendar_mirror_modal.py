@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ from typing import Any
 import httpx
 import pytest
 from textual.app import App
+from textual.screen import ModalScreen
 from textual.widgets import Button, Static
 
 from Tests.UI.consolidated_css import CSS_DIR, ConsolidatedCSSApp
@@ -651,6 +653,19 @@ async def test_calendar_mirror_modal_crash_resume_banner_and_action():
             "resume_pending_journal completed and banner hidden",
         )
 
+        # Verify resume status is shown right after resume and cleared on manual refresh
+        status_widget = modal.query_one("#calendar-mirror-status", Static)
+        assert not status_widget.has_class("calendar-pane-hidden")
+        assert "Resumed interrupted sync" in str(status_widget.content)
+
+        await pilot.click("#calendar-mirror-refresh")
+        await _wait_for(
+            pilot,
+            lambda: svc.preview_calls >= 3
+            and status_widget.has_class("calendar-pane-hidden"),
+            "manual Refresh Preview cleared stale status message",
+        )
+
         # Closing modal after successful resume reports True so parent screen refreshes
         await pilot.click("#calendar-mirror-close")
         await _wait_for(
@@ -659,6 +674,122 @@ async def test_calendar_mirror_modal_crash_resume_banner_and_action():
             "modal closed after resume",
         )
         assert app.dismiss_results == [True]
+
+
+@pytest.mark.asyncio
+async def test_calendar_mirror_modal_covered_apply_dismisses_on_resume_and_disables_conflict_buttons():
+    """Covering modal during async apply defers dismissal via dismiss_safe_once_when_on_top(True); conflict buttons disable while busy."""
+    apply_started = asyncio.Event()
+    release_apply = asyncio.Event()
+
+    class _CoveringModal(ModalScreen[None]):
+        def compose(self):
+            yield Static("Covering confirmation prompt", markup=False)
+
+    class _BlockingApplyMirrorService(_FakeMirrorService):
+        async def apply(
+            self,
+            plan: CalendarMirrorPlan,
+            resolutions: dict[str, CalendarMirrorResolution] | None = None,
+        ) -> CalendarMirrorApplyResult:
+            self.apply_calls.append((plan, dict(resolutions or {})))
+            apply_started.set()
+            await release_apply.wait()
+            return self.apply_result
+
+    conflict = CalendarMirrorConflict(
+        conflict_key="item:1:101",
+        kind="both_modified",
+        entity_type="item",
+        local_id=1,
+        remote_id=101,
+        item_label="Sync Item",
+        cause="Both modified.",
+        local_summary="Local v1",
+        remote_summary="Remote v2",
+    )
+    plan = CalendarMirrorPlan(
+        plan_id="plan-covered-1",
+        scope=_sample_scope(),
+        window_start="2026-11-21T00:00:00Z",
+        window_end="2027-11-21T00:00:00Z",
+        remote_partial=False,
+        operations=(
+            CalendarMirrorOperation(
+                op_id="op-1",
+                op_kind="push_item_create",
+                entity_type="item",
+                local_id=5,
+                remote_id=None,
+                local_calendar_id=1,
+                remote_calendar_id=2,
+                title="Queued Event",
+                summary="Push 'Queued Event'",
+            ),
+        ),
+        conflicts=(conflict,),
+        skipped=(),
+        warnings=(),
+        has_pending_journal=False,
+    )
+    svc = _BlockingApplyMirrorService(plan=plan)
+    app = _MirrorModalHostApp(svc)
+
+    async with app.run_test(size=(110, 36)) as pilot:
+        await _wait_for(
+            pilot,
+            lambda: isinstance(app.screen, CalendarMirrorModal),
+            "CalendarMirrorModal mounted",
+        )
+        modal = app.screen
+        assert isinstance(modal, CalendarMirrorModal)
+        await _wait_for(
+            pilot,
+            lambda: len(modal.query(".calendar-mirror-conflict-btn")) == 1
+            and not modal.query_one("#calendar-mirror-apply", Button).disabled,
+            "preview rendered with conflict button and Apply enabled",
+        )
+
+        conflict_btn = modal.query_one("#calendar-mirror-conflict-btn-0", Button)
+        assert conflict_btn.disabled is False
+
+        # Trigger async apply and wait until it is actively in flight
+        await pilot.click("#calendar-mirror-apply")
+        await _wait_for(
+            pilot,
+            apply_started.is_set,
+            "apply() coroutine started",
+        )
+        await pilot.pause()
+
+        # Conflict button must be visually disabled while apply is busy
+        assert conflict_btn.disabled is True
+
+        # Push a covering modal (simulating Ctrl+Q quit confirmation) while apply finishes
+        covering = _CoveringModal()
+        app.push_screen(covering)
+        await _wait_for(
+            pilot,
+            lambda: app.screen is covering,
+            "covering modal on top",
+        )
+
+        # Let apply() finish while CalendarMirrorModal is covered
+        release_apply.set()
+        await pilot.pause(0.05)
+
+        # Covering modal stays on top and CalendarMirrorModal has NOT popped it or dismissed yet
+        assert app.screen is covering
+        assert app.dismiss_results == []
+
+        # Dismiss covering modal -> CalendarMirrorModal resumes and closes automatically with True
+        covering.dismiss(None)
+        await _wait_for(
+            pilot,
+            lambda: app.dismiss_results == [True],
+            "CalendarMirrorModal deferred dismissal completed on ScreenResume",
+        )
+        assert not isinstance(app.screen, CalendarMirrorModal)
 
 
 @pytest.mark.asyncio

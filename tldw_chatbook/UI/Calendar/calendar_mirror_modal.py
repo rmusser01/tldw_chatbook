@@ -304,6 +304,9 @@ class CalendarMirrorModal(SafeModalDismissMixin, ModalScreen[bool]):
             or self._pending_journal is not None
             or not self._has_actionable_changes()
         )
+        for btn in self.query(".calendar-mirror-conflict-btn"):
+            if isinstance(btn, Button):
+                btn.disabled = self._busy
         self._sync_resume_banner()
 
     def _conflict_button_label(
@@ -398,6 +401,7 @@ class CalendarMirrorModal(SafeModalDismissMixin, ModalScreen[bool]):
                             self._conflict_button_label(choice, conflict.item_label),
                             id=btn_id,
                             compact=True,
+                            disabled=self._busy,
                             classes="calendar-mirror-conflict-btn",
                         ),
                         classes="calendar-mirror-conflict",
@@ -435,9 +439,11 @@ class CalendarMirrorModal(SafeModalDismissMixin, ModalScreen[bool]):
         if self.is_mounted:
             self._sync_buttons()
 
-    async def _run_preview(self) -> None:
+    async def _run_preview(self, *, clear_status: bool = True) -> None:
         self._busy = True
         self._set_static_visibility("#calendar-mirror-error", "")
+        if clear_status:
+            self._set_static_visibility("#calendar-mirror-status", "")
         self._pending_journal = self._safe_pending_journal()
         self._sync_buttons()
 
@@ -448,12 +454,15 @@ class CalendarMirrorModal(SafeModalDismissMixin, ModalScreen[bool]):
                 return
             self._plan = None
             self._resolutions = {}
-            self._busy = False
+            self._set_static_visibility("#calendar-mirror-status", "")
             self._set_static_visibility(
                 "#calendar-mirror-error",
                 format_mirror_error_message(exc),
             )
             await self._render_plan(None)
+            if self.is_mounted:
+                self._busy = False
+                self._sync_buttons()
             return
 
         if not self.is_mounted:
@@ -464,8 +473,10 @@ class CalendarMirrorModal(SafeModalDismissMixin, ModalScreen[bool]):
         }
         if plan.has_pending_journal and self._pending_journal is None:
             self._pending_journal = self._safe_pending_journal()
-        self._busy = False
         await self._render_plan(plan)
+        if self.is_mounted:
+            self._busy = False
+            self._sync_buttons()
 
     @work(exclusive=True, group="calendar-mirror-modal")
     async def _load_preview_worker(self) -> None:
@@ -512,7 +523,7 @@ class CalendarMirrorModal(SafeModalDismissMixin, ModalScreen[bool]):
             self._sync_buttons()
             return
         self._applied_any = True
-        self.dismiss_safe_once(True)
+        self.dismiss_safe_once_when_on_top(True)
 
     @work(exclusive=True, group="calendar-mirror-modal")
     async def _resume_worker(self) -> None:
@@ -558,7 +569,7 @@ class CalendarMirrorModal(SafeModalDismissMixin, ModalScreen[bool]):
             "#calendar-mirror-status",
             f"Resumed interrupted sync ({result.applied_count} step(s) applied).",
         )
-        await self._run_preview()
+        await self._run_preview(clear_status=False)
 
     def set_conflict_resolution(
         self,
