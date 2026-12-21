@@ -1,4 +1,4 @@
-"""Pilot & unit tests for local-mode CalDAV Sync workbench, re-auth modal, and auto-sync-on-open (ADR-414)."""
+"""Pilot & unit tests for local-mode CalDAV Sync workbench, re-auth modal, and auto-sync-on-open (ADR-415)."""
 
 from __future__ import annotations
 

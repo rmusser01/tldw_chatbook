@@ -1,4 +1,4 @@
-"""Lazy-safe configuration helpers for local Calendar preferences (ADR-414)."""
+"""Lazy-safe configuration helpers for local Calendar preferences (ADR-415)."""
 
 from __future__ import annotations
 

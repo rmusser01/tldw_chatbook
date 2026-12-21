@@ -13,7 +13,7 @@
 **ADR:**
 ```text
 ADR required: yes
-ADR path: backlog/decisions/414-calendar-local-caldav-import.md
+ADR path: backlog/decisions/415-calendar-local-caldav-import.md
 Reason: Schema migration v1→v2 on calendar.local, fail-closed OS keyring credential storage and ADR-126 Backup/Recovery include/exclude policy, CalDAV SSRF/egress policy, and runtime_policy calendar_external_sync transition from REMOTE_ONLY_SOURCES to SEPARATED_SOURCES.
 ```
 
@@ -415,8 +415,8 @@ git commit -m "feat(calendar): enable local-mode CalDAV sync workbench, re-auth 
 ### Task 8: Final Verification, Governance Gates, & Backlog Task Update
 
 **Files:**
-- Modify: `backlog/tasks/task-47970 - Calendar local-mode read-only CalDAV import.md` (link spec, ADR-414, plan, check off ACs, add concise implementation notes)
-- Modify: `backlog/decisions/414-calendar-local-caldav-import.md` (update status to `Accepted ... (implemented)`)
+- Modify: `backlog/tasks/task-47970 - Calendar local-mode read-only CalDAV import.md` (link spec, ADR-415, plan, check off ACs, add concise implementation notes)
+- Modify: `backlog/decisions/415-calendar-local-caldav-import.md` (update status to `Accepted ... (implemented)`)
 
 - [ ] **Step 1: Run targeted test suite + governance checks**
 
@@ -430,9 +430,9 @@ Run:
 ```
 Also run the ADR-097 pre-import payload test and `Tests/UI/test_design_token_governance.py`.
 
-- [ ] **Step 2: Update `TASK-47970` and `ADR-414` status & commit**
+- [ ] **Step 2: Update `TASK-47970` and `ADR-415` status & commit**
 
 ```bash
-git add "backlog/tasks/task-47970 - Calendar local-mode read-only CalDAV import.md" backlog/decisions/414-calendar-local-caldav-import.md
-git commit -m "docs(calendar): mark TASK-47970 complete and finalize ADR-414"
+git add "backlog/tasks/task-47970 - Calendar local-mode read-only CalDAV import.md" backlog/decisions/415-calendar-local-caldav-import.md
+git commit -m "docs(calendar): mark TASK-47970 complete and finalize ADR-415"
 ```

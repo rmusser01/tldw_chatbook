@@ -1,7 +1,8 @@
-# ADR-414: Calendar Local-Mode Read-Only CalDAV Import
+# ADR-415: Calendar Local-Mode Read-Only CalDAV Import
 
 Status: Accepted 2026-12-20 (implemented)
 Date: 2026-12-20
+Renumbering-Provenance: Originally drafted as ADR-414; renumbered to ADR-415 under the 2026-10-25 oldest-Date ownership rule because `414-static-typecheck-gate.md` (2026-12-14) owns ADR-414.
 Task: `TASK-47970`
 Spec: [Calendar Local-Mode Read-Only CalDAV Import Design](../../Docs/superpowers/specs/2026-12-20-calendar-local-caldav-design.md)
 Plan: [Calendar Local-Mode Read-Only CalDAV Import Plan](../../Docs/superpowers/plans/2026-12-20-calendar-local-caldav.md)

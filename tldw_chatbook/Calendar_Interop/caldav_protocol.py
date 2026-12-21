@@ -1,4 +1,4 @@
-"""Pure stateless WebDAV/CalDAV client and bounded RFC 5545 VEVENT parser (ADR-414).
+"""Pure stateless WebDAV/CalDAV client and bounded RFC 5545 VEVENT parser (ADR-415).
 
 All outbound HTTP requests flow through :func:`caldav_egress.caldav_request`
 (read-only verbs only: ``OPTIONS``, ``PROPFIND``, ``REPORT``, ``GET``). All

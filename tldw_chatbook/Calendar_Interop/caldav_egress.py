@@ -1,4 +1,4 @@
-"""Guarded CalDAV HTTP egress and SSRF enforcement (ADR-414).
+"""Guarded CalDAV HTTP egress and SSRF enforcement (ADR-415).
 
 This module is the single outbound HTTP choke point for local-mode read-only
 CalDAV operations. It layers CalDAV-specific rules over

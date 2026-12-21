@@ -1,4 +1,4 @@
-"""End-to-end tests for local-mode CalDAV sync, scope routing, and config defaults (ADR-414)."""
+"""End-to-end tests for local-mode CalDAV sync, scope routing, and config defaults (ADR-415)."""
 
 from __future__ import annotations
 

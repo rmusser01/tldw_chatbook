@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-20
 - **Task:** `TASK-47970` (`backlog/tasks/task-47970 - Calendar local-mode read-only CalDAV import.md`)
-- **ADR:** `backlog/decisions/414-calendar-local-caldav-import.md` (amends `ADR-386`)
+- **ADR:** `backlog/decisions/415-calendar-local-caldav-import.md` (amends `ADR-386`)
 - **Status:** Approved (Approach A)
 - **Compatibility Target:** `rmusser01/tldw_server#3019` (`feat(calendar): add local calendar and guarded CalDAV import`)
 

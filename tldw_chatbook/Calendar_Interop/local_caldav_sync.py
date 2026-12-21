@@ -1,4 +1,4 @@
-"""Local-mode read-only CalDAV account, binding, and sync orchestration (ADR-414)."""
+"""Local-mode read-only CalDAV account, binding, and sync orchestration (ADR-415)."""
 
 from __future__ import annotations
 

@@ -13,7 +13,7 @@ dependencies: []
 priority: high
 references:
   - backlog/decisions/386-calendar-local-server-interop-and-screen.md
-  - backlog/decisions/414-calendar-local-caldav-import.md
+  - backlog/decisions/415-calendar-local-caldav-import.md
   - Docs/superpowers/specs/2026-12-20-calendar-local-caldav-design.md
   - Docs/superpowers/plans/2026-12-20-calendar-local-caldav.md
   - tldw_chatbook/Calendar_Interop/caldav_egress.py
@@ -46,7 +46,7 @@ PR #4193 shipped Calendar v1 (ADR-386) with full server-mode CalDAV management a
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-- Implemented per ADR-414 (`backlog/decisions/414-calendar-local-caldav-import.md`) and design spec (`Docs/superpowers/specs/2026-12-20-calendar-local-caldav-design.md`) on branch `feat/calendar-local-caldav` with zero new third-party dependencies.
+- Implemented per ADR-415 (`backlog/decisions/415-calendar-local-caldav-import.md`) and design spec (`Docs/superpowers/specs/2026-12-20-calendar-local-caldav-design.md`) on branch `feat/calendar-local-caldav` with zero new third-party dependencies.
 - Guarded CalDAV SSRF/egress (`caldav_egress.py`), fail-closed OS keyring credential store (`caldav_credentials.py`), pure WebDAV/CalDAV + bounded RFC 5545 `VEVENT`/`VTIMEZONE` parser (`caldav_protocol.py`), and `LocalCalDavSyncService` (`local_caldav_sync.py`) + `calendar_config.py`.
 - Migrated `LocalCalendarDB` (`SCHEMA_VERSION = 2`) with `external_calendar_accounts`, `external_calendar_bindings`, and `calendar_sync_events`, retaining v1/v2 validation in `Calendar_Interop/recovery.py`.
 - Wired full ADR-126 `Backup_Recovery` `include`/`exclude`, `replace`, and `rollback` credential handling for `calendar.local` (`credential_policies.py`, `credentials.py`, `journal.py`, `rollback_credentials.py`).

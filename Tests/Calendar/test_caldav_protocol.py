@@ -1,4 +1,4 @@
-"""Tests for pure WebDAV/CalDAV client and bounded iCalendar parser (ADR-414)."""
+"""Tests for pure WebDAV/CalDAV client and bounded iCalendar parser (ADR-415)."""
 
 from __future__ import annotations
 

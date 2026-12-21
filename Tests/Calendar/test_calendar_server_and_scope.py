@@ -533,7 +533,7 @@ async def test_scope_service_server_routing_policy_and_health_probe_no_negative_
         assert (await scope.list_calendars()).total == 1
         assert (await scope.list_external_calendar_accounts()).total == 1
 
-        # Flip active source to local: external CalDAV sync is now supported locally (ADR-414)
+        # Flip active source to local: external CalDAV sync is now supported locally (ADR-415)
         active = "local"
         assert (await scope.list_calendars()).total == 0
         assert (await scope.list_external_calendar_accounts()).total == 0
