@@ -41,6 +41,7 @@ same way: two in the semantic mutation census and one in the concurrent-reposito
 - [x] #6 The four semantic mutation inventory nodes #4140 turned red have a fix that classifies the replica's attachment write and builds every KeywordStore from a literal spec with unchanged behaviour: armed PR #4250 carries it (verified on #4250's head), so this PR carries no copy
 - [x] #7 The concurrent-repository transaction test #4140 turned red passes without loosening the installed-catalog check or its own assertions
 - [x] #8 The stale generation test reaches the reload guard for both send and estimate without reading redirected settings.
+- [x] #9 The concurrent test closes both repositories on the creating thread and releases each worker connection.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -60,6 +61,7 @@ ADR required: no (tests follow contracts #4140 already shipped; the census fix k
    KeywordStoreSpec through one builder; negative controls for both.
 6. Transaction test: find why the second constructor refuses the database and fix the test's order, not the check.
 Supply an explicit turn snapshot in the quarantine test to isolate the real history projection from unrelated settings admission.
+Register main-thread finalizers and close each worker connection in its own thread, then inspect the remaining SQLite handles.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -147,4 +149,5 @@ Verification after review r1 (head rebuilt on dev `a67d951e7c`, 2026-12-20):
 
 Files: `Tests/Chat/test_console_chat_store.py`, `Tests/Chat/test_console_transaction_contribution.py`.
 The first #4312 run failed on the quarantined estimate before reading history. Capturing a test turn explicitly avoids the unrelated local_tools_enabled read. The three focused cases passed, then both Chat files passed 475 tests with a session file descriptor warning.
+The three changed tests retained 11 descriptors, including the concurrent SQLite handles. With both worker handles closed before thread exit and fixture finalizers for both repositories, the same three passed with no growth at a zero threshold.
 <!-- SECTION:NOTES:END -->

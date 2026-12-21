@@ -546,13 +546,16 @@ def test_trajectory_allocator_cannot_request_another_conversation(
 
 def test_concurrent_repositories_serialize_and_reject_second_active_owner(
     tmp_path: Path,
+    request: pytest.FixtureRequest,
 ) -> None:
     database_path = tmp_path / "trajectory-concurrent.sqlite"
     # Open the second repository before _service adds its test-only probe
     # tables: since #4140 a repeated open refuses a catalog that is not an
     # exact installed history (ADR-401).
     second_db = CharactersRAGDB(database_path, client_id="contribution-test-2")
+    request.addfinalizer(second_db.close_connection)
     first_service, conversation_id = _service(database_path)
+    request.addfinalizer(first_service.db.close_connection)
     _seed_trajectory_sequence(first_service, conversation_id, 30)
     second_service = ChatPersistenceService(second_db)
     barrier = threading.Barrier(2)
@@ -585,6 +588,8 @@ def test_concurrent_repositories_serialize_and_reject_second_active_owner(
                 )
         except BaseException as exc:
             errors.append(exc)
+        finally:
+            service.db.close_connection(checkpoint=False)
 
     first_contribution = TrajectoryContributionFixture(("library_activity_a",))
     second_contribution = TrajectoryContributionFixture(("library_activity_b",))
