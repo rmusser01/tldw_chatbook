@@ -149,7 +149,12 @@ tools its reviewed launch selected — including the trusted skill-script
 executor that runs a command-backed check — and the agent operating prompt,
 whether or not Full agent tools is on.
 A small local model whose context window cannot hold even the light set gets
-a plain request with no tools. The app asks a local server (llama.cpp,
+a plain request with no tools. If the model calls a tool anyway (models do
+invent calls), nothing runs: the call is answered "Tool not available: … This
+request offered no tools", so the model can answer in text. If it calls one
+again on the next turn, the run stops with "Agent stopped: the model called
+<tool> 2 turns in a row, but this request offered no tools, so nothing ran."
+The app asks a local server (llama.cpp,
 Ollama, vLLM and similar) for its context window when you open a chat or
 choose its model (including a blank Model, which uses the model the server
 has loaded), and keeps the last answer that server gave for later sends while

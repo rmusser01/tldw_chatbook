@@ -1187,6 +1187,7 @@ class LoopState:
     #: TASK-33620.1.12: consecutive tool turns whose every call the emergency
     #: stop held (``_phase_emergency_stop_breaker``).
     consecutive_stop_held_turns: int = 0
+    consecutive_unoffered_turns: int = 0  # TASK-47849
     context_trace_reserved: bool = False
     # --- This turn. ---
     turn: ModelTurn | None = None
@@ -1713,6 +1714,7 @@ def run_agent_loop(
             _phase_dispatch,
             _phase_denial_breaker,
             _phase_emergency_stop_breaker,
+            _phase_unoffered_tool_breaker,
         ):
             result = phase(state)
             if result is NEXT_TURN:
@@ -3182,6 +3184,12 @@ def _phase_prepare(state: LoopState) -> RunOutcome | object | None:
         if held is not None:
             scope_refusals[id(call)] = held
             continue
+        if _request_offered_no_tools(state):
+            scope_refusals[id(call)] = (
+                f"Tool not available: {call.name}. This request offered no tools, "
+                "so nothing ran. Answer in plain text."
+            )
+            continue
         try:
             deps.validate_tool_call(call)
             scoped_calls.append(call)
@@ -4184,6 +4192,35 @@ def _phase_emergency_stop_breaker(state: LoopState) -> RunOutcome | None:
     return _loop_outcome(
         state, RUN_STUCK, termination_reason=RunTerminationReason.EMERGENCY_STOP
     )
+
+
+def _request_offered_no_tools(state: LoopState) -> bool:
+    """TASK-47849: the model called a tool on a request that offered none."""
+    return state.turn is not None and state.turn.offered_tool_names == frozenset()
+
+
+def _phase_unoffered_tool_breaker(state: LoopState) -> RunOutcome | None:
+    """After the batch: a second turn of calls no request offered ends the run.
+
+    The first such turn hands the refusal to the model, its chance to answer
+    in text; a second one shows it will keep calling (TASK-47849).
+    """
+    if not _request_offered_no_tools(state) or state.stop_held:
+        state.consecutive_unoffered_turns = 0
+        return None
+    state.consecutive_unoffered_turns += 1
+    if state.consecutive_unoffered_turns < EMERGENCY_STOP_HELD_TURN_LIMIT:
+        return None
+    state.coherent_len = len(state.messages)
+    names = ", ".join(dict.fromkeys(call.name for call in state.calls))
+    summary = (
+        f"Agent stopped: the model called {names} "
+        f"{state.consecutive_unoffered_turns} turns in a row, but this request "
+        "offered no tools, so nothing ran."
+    )
+    state.add(STEP_ERROR, summary=summary)
+    _emit_record(state.deps, "error", content=summary, status=RUN_STUCK)
+    return _loop_outcome(state, RUN_STUCK)
 
 
 def _phase_denial_breaker(state: LoopState) -> RunOutcome | None:

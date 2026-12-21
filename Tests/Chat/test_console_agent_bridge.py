@@ -11331,7 +11331,7 @@ def test_live_usage_tool_call_progress_publishes_the_tool_and_its_growth():
     )
 
 
-def _progress_adapter_run(gateway, monkeypatch):
+def _progress_adapter_run(gateway, monkeypatch, resolution=None):
     """One primary chat_call against ``gateway`` under a 0.1 s stall window."""
     monkeypatch.setattr(console_agent_bridge, "_stall_timeout_seconds", lambda: 0.1)
     store = ConsoleChatStore()
@@ -11346,7 +11346,7 @@ def _progress_adapter_run(gateway, monkeypatch):
     adapter = _StreamingModelAdapter(
         store=store,
         provider_gateway=gateway,
-        resolution=_test_resolution(),
+        resolution=resolution or _test_resolution(),
         assistant_message_id=assistant.id,
         should_cancel=lambda: False,
         loop=loop,
@@ -11396,6 +11396,37 @@ def test_streamed_tool_call_progress_keeps_the_turn_alive_past_the_stall_window(
         step * 1024 for step in range(1, 21)
     ]
     assert {event.text for event in progress} == {"fs_write"}
+
+
+@pytest.mark.bootstrap_profile
+def test_a_tool_call_the_request_never_offered_reaches_the_agent(monkeypatch):
+    """TASK-47849: the agent seam asks the real gateway for every call, so a
+    model's fs_write on a request with no tools comes back as a tool call
+    instead of an empty reply the loop counts as an empty turn."""
+
+    def chat_api_call(**kwargs):
+        assert "tools" not in kwargs
+        opening = {"index": 0, "id": "w1", "type": "function"}
+        yield {"choices": [{"delta": {"tool_calls": [
+            {**opening, "function": {"name": "fs_write", "arguments": "{}"}}
+        ]}}]}
+
+    gateway = ConsoleProviderGateway(chat_api_call_fn=chat_api_call)
+    resolution = _test_resolution(
+        provider="vllm",
+        execution_key="vllm",
+        readiness_key="vllm",
+        base_url="http://127.0.0.1:9188/v1",
+        model="m",
+        streaming=True,
+    )
+    response, _events, content = _progress_adapter_run(
+        gateway, monkeypatch, resolution=resolution
+    )
+
+    (call,) = response["choices"][0]["message"]["tool_calls"]
+    assert call["function"] == {"name": "fs_write", "arguments": "{}"}
+    assert content == ""
 
 
 @pytest.mark.bootstrap_profile

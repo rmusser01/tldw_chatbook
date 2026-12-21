@@ -7649,6 +7649,97 @@ async def test_no_tools_requested_is_byte_identical() -> None:
 
 
 @pytest.mark.asyncio
+async def test_agent_seam_hears_a_tool_call_the_request_never_offered() -> None:
+    """TASK-47849: a self-hosted model called fs_write on a request with no
+    tools. The gateway built no accumulator, so the call was dropped and the
+    agent counted an empty turn. With ``accept_tool_calls`` (the agent seam)
+    the call is yielded; a plain caller still gets the old shape."""
+
+    def script():
+        yield _sse(_delta_fragment(0, call_id="w1", name="fs_write"))
+        yield _sse(_delta_fragment(0, arguments='{"path": "a.txt"}'))
+        yield "data: [DONE]"
+
+    gateway = ConsoleProviderGateway(
+        config_provider=lambda: {"api_settings": {"vllm": {"api_url": "http://127.0.0.1:9188/v1"}}},
+        environ={},
+        chat_api_call_fn=lambda **_kwargs: script(),
+    )
+    resolution = await gateway.resolve_for_send(
+        ConsoleProviderSelection(
+            provider="vllm",
+            explicit_model="m",
+            base_url="http://127.0.0.1:9188/v1",
+            configured_endpoint_fallback_allowed=False,
+            streaming=True,
+        )
+    )
+    messages = [{"role": "user", "content": "q"}]
+
+    items = [
+        i async for i in gateway.stream_chat(resolution, messages, accept_tool_calls=True)
+    ]
+
+    assert isinstance(items[-1], ProviderToolCalls)
+    assert items[-1].tool_calls[0]["function"] == {
+        "name": "fs_write",
+        "arguments": '{"path": "a.txt"}',
+    }
+    assert not any(isinstance(i, str) and i for i in items)
+    plain = [i async for i in gateway.stream_chat(resolution, messages)]
+    assert not any(isinstance(i, ProviderToolCalls) for i in plain)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [True, False])
+async def test_direct_llama_path_hears_a_tool_call_the_request_never_offered(
+    streaming,
+) -> None:
+    """TASK-47849, the live case: a tool-less llama.cpp request takes the
+    direct path, which dropped the streamed fs_write call, then retried
+    without streaming and dropped ``message.tool_calls`` again."""
+    call = {
+        "id": "w1",
+        "type": "function",
+        "function": {"name": "fs_write", "arguments": '{"path": "a.txt"}'},
+    }
+    posts = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        posts.append(body)
+        if body["stream"]:
+            delta = {"tool_calls": [{"index": 0, **call}]}
+            frame = "data: " + json.dumps({"choices": [{"delta": delta}]})
+            return httpx.Response(200, text=frame + "\n\ndata: [DONE]\n\n")
+        message = {"content": "", "tool_calls": [call]}
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    resolution = ConsoleProviderResolution(
+        provider="llama_cpp",
+        base_url="http://localhost:8080",
+        model="local-model",
+        ready=True,
+        execution_key="llama_cpp",
+        streaming=streaming,
+    )
+    messages = [{"role": "user", "content": "q"}]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        gateway = ConsoleProviderGateway(http_client=client)
+        items = [
+            i
+            async for i in gateway.stream_chat(
+                resolution, messages, accept_tool_calls=True
+            )
+        ]
+
+    assert all("tools" not in body for body in posts)
+    assert [body["stream"] for body in posts] == [streaming]
+    assert isinstance(items[-1], ProviderToolCalls)
+    assert items[-1].tool_calls[0]["function"] == call["function"]
+
+
+@pytest.mark.asyncio
 async def test_tools_none_raw_dict_tool_call_chunk_keeps_baseline_copy() -> None:
     """Regression (task-243 review): a raw DICT streaming chunk (not an SSE
     string, unlike ``test_no_tools_requested_is_byte_identical`` above) that
