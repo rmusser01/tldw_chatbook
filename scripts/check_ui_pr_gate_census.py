@@ -1692,6 +1692,9 @@ MINIMUM_FILES = 3335
 # buttons painted whole at 80x24) as three node ids of the node-split
 # recovery-reason file; 3335 + 3.
 MINIMUM_FILES = 3338
+# TASK-45708 (rebased onto dev 542503f972, 2026-12-21): eight Feature Map proof
+# unit node ids (runtime invariants and CLI isolation); 3338 + 8.
+MINIMUM_FILES = 3346
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
