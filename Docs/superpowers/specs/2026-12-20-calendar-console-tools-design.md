@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-20
 - **Task:** `TASK-47971` (`Calendar: Console agent tools (calendar_*)`)
-- **ADR:** `backlog/decisions/415-calendar-console-agent-tools.md` (extends `ADR-386`)
+- **ADR:** `backlog/decisions/416-calendar-console-agent-tools.md` (extends `ADR-386`)
 - **Status:** Approved (Approach A with 6 codebase-verified refinements)
 
 ---

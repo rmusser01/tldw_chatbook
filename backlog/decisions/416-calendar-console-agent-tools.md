@@ -1,6 +1,6 @@
-# ADR-415: Calendar Console Agent Tools (`calendar_*`)
+# ADR-416: Calendar Console Agent Tools (`calendar_*`)
 
-Status: Accepted 2026-12-20 (user-approved design; implementation in progress)
+Status: Accepted 2026-12-20 (implemented)
 Date: 2026-12-20
 Task: `TASK-47971`
 Spec: [Calendar Console Agent Tools Design](../../Docs/superpowers/specs/2026-12-20-calendar-console-tools-design.md)
@@ -12,7 +12,7 @@ Preserves: [ADR-032](032-local-agent-tools-and-approval-boundaries.md), [ADR-097
 
 ADR-386 shipped Chatbook's Calendar subsystem (`CalendarScopeService`, `LocalCalendarService`, `ServerCalendarService`) and F11 Calendar screen, deferring Console agent tool integration (`TASK-47971`). Console users need assistants to inspect agendas/weeks/items and safely create, update, annotate, tag, or set reminders on calendar items across both `local` and `server` backends while respecting Chatbook's permission store, workspace/persona narrowing, ephemeral session isolation, zero-startup-DB guarantee, and ADR-097 boot/warmup budgets.
 
-*(Numbering note: ADR-414 is owned by PR #4315 `feat(calendar): add guarded local-mode read-only CalDAV import`; this decision takes ADR-415 to keep both PRs collision-free regardless of merge order.)*
+*(Numbering note: ADR-415 is owned by PR #4315 (ADR-414 is owned by static-typecheck-gate) `feat(calendar): add guarded local-mode read-only CalDAV import`; this decision takes ADR-416 to keep both PRs collision-free regardless of merge order.)*
 
 ## Decision
 

@@ -308,9 +308,9 @@ class CalendarToolProvider:
             return bool(self._is_session_approved(hub))
         except Exception as exc:  # noqa: BLE001 — failed grant read re-prompts safely
             logger.warning(
-                "CalendarToolProvider: is_session_approved failed for {}: {}",
+                "CalendarToolProvider: is_session_approved failed for {} ({})",
                 hub.name,
-                exc,
+                type(exc).__name__,
             )
             return False
 
@@ -337,9 +337,9 @@ class CalendarToolProvider:
                     resolved = self._effective_state(hub)
                 except Exception as exc:  # noqa: BLE001 — fail closed on unresolved policy
                     logger.warning(
-                        "CalendarToolProvider: resolve_state failed before persist for {}: {}",
+                        "CalendarToolProvider: resolve_state failed before persist for {} ({})",
                         hub.name,
-                        exc,
+                        type(exc).__name__,
                     )
                     return
             if resolved.origin == "persona_policy":
@@ -350,10 +350,10 @@ class CalendarToolProvider:
             self._persist_approval(hub, decision)
         except Exception as exc:  # noqa: BLE001 — grant write failure must not crash turn
             logger.warning(
-                "CalendarToolProvider: persist_approval ({}) failed for {}: {}",
+                "CalendarToolProvider: persist_approval ({}) failed for {} ({})",
                 decision,
                 hub.name,
-                exc,
+                type(exc).__name__,
             )
 
     def _record_decision_safe(self, hub: HubTool, decision: str) -> None:
@@ -364,10 +364,10 @@ class CalendarToolProvider:
             self._record_decision(hub, decision)
         except Exception as exc:  # noqa: BLE001 — best-effort audit trail only
             logger.warning(
-                "CalendarToolProvider: record_decision ({}) failed for {}: {}",
+                "CalendarToolProvider: record_decision ({}) failed for {} ({})",
                 decision,
                 hub.name,
-                exc,
+                type(exc).__name__,
             )
 
     # -- build_local_review_hook protocol -----------------------------------

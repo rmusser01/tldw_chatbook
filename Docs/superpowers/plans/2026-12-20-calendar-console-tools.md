@@ -13,7 +13,7 @@
 **ADR:**
 ```text
 ADR required: yes
-ADR path: backlog/decisions/415-calendar-console-agent-tools.md
+ADR path: backlog/decisions/416-calendar-console-agent-tools.md
 Reason: New Console ToolProvider boundary (calendar_*), local:__local__ read/mutates approval policy, ephemeral suppression, server-mode calendar_get_item contract, and lazy composition preserving ADR-097 boot/warmup budgets.
 ```
 
@@ -185,10 +185,10 @@ git commit -m "feat(calendar): wire CalendarToolProvider into Console compositio
 
 ---
 
-### Task 4: Final Verification, Governance Gates, & ADR-415 Finalization
+### Task 4: Final Verification, Governance Gates, & ADR-416 Finalization
 
 **Files:**
-- Modify: `backlog/decisions/415-calendar-console-agent-tools.md` (update status to `Accepted 2026-12-20 (implemented)`)
+- Modify: `backlog/decisions/416-calendar-console-agent-tools.md` (update status to `Accepted 2026-12-20 (implemented)`)
 - Modify: `Docs/security/production-diagnostic-inventory.json` (only if `check_persistent_diagnostic_inventory.py` flags any reviewed new diagnostic logger calls)
 
 - [ ] **Step 1: Run targeted test suites and all CI preflight gates**
@@ -203,9 +203,9 @@ Run:
 PATH="/Users/macbook-dev/Documents/GitHub/tldw_chatbook/.venv/bin:$PATH" /Users/macbook-dev/Documents/GitHub/tldw_chatbook/.venv/bin/python Tests/lint/ruff_gate.py
 ```
 
-- [ ] **Step 2: Finalize ADR-415 status & commit**
+- [ ] **Step 2: Finalize ADR-416 status & commit**
 
 ```bash
-git add backlog/decisions/415-calendar-console-agent-tools.md
-git commit -m "docs(calendar): finalize ADR-415 for Calendar Console agent tools"
+git add backlog/decisions/416-calendar-console-agent-tools.md
+git commit -m "docs(calendar): finalize ADR-416 for Calendar Console agent tools"
 ```
