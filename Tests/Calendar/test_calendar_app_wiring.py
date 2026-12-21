@@ -251,3 +251,371 @@ def test_calendar_selected_css_lives_only_in_calendar_feature_sheet() -> None:
     assert ".calendar-week-column.selected" not in boot_css
     assert ".calendar-agenda-item.selected" not in boot_css
     assert ".calendar-week-card.selected" not in boot_css
+
+
+def _make_nav_test_snapshot(
+    screen,
+    items,
+):
+    from datetime import timedelta
+
+    from tldw_chatbook.UI.Calendar.calendar_models import CalendarSnapshot
+    from tldw_chatbook.tldw_api.calendar_schemas import CalendarResponse
+
+    week_start = screen._week_start()
+    return CalendarSnapshot(
+        source_mode=screen._effective_source_mode(),
+        view_mode=screen._view_mode,
+        window_start=week_start,
+        window_end=week_start + timedelta(days=13),
+        timezone="UTC",
+        calendars=[
+            CalendarResponse(
+                id=1,
+                tenant_id="local",
+                owner_user_id=1,
+                name="Default",
+                timezone="UTC",
+                color=None,
+                visibility="private",
+                created_at="2026-12-01T00:00:00+00:00",
+                updated_at="2026-12-01T00:00:00+00:00",
+            ),
+            CalendarResponse(
+                id=2,
+                tenant_id="local",
+                owner_user_id=1,
+                name="Work",
+                timezone="UTC",
+                color=None,
+                visibility="private",
+                created_at="2026-12-01T00:00:00+00:00",
+                updated_at="2026-12-01T00:00:00+00:00",
+            ),
+        ],
+        items=items,
+    )
+
+
+@pytest.mark.bootstrap_profile
+def test_calendar_navigation_context_pre_mount_after_restore_state() -> None:
+    from datetime import date
+
+    from tldw_chatbook.Constants import (
+        CALENDAR_NAV_CONTEXT_ANCHOR_DATE,
+        CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID,
+        CALENDAR_NAV_CONTEXT_ITEM_ID,
+        CALENDAR_NAV_CONTEXT_SOURCE_MODE,
+        CALENDAR_NAV_CONTEXT_VIEW_MODE,
+    )
+    from tldw_chatbook.UI.Calendar.calendar_models import CalendarFilterState
+    from tldw_chatbook.UI.Calendar.calendar_screen import CalendarScreen
+
+    screen = CalendarScreen(initial_date=date(2026, 12, 1))
+    screen.restore_state(
+        {
+            "view_mode": "week",
+            "anchor_date": "2026-12-01",
+            "selected_item_id": "stale-item",
+        }
+    )
+    screen._filter_state = CalendarFilterState(
+        calendar_ids=frozenset({99}),
+        show_local=False,
+        show_provider=False,
+        show_scheduled=False,
+        show_events=False,
+        show_todos=True,
+        query="unrelated",
+    )
+
+    refresh_calls: list[bool] = []
+    screen.refresh_calendar = lambda: refresh_calls.append(True)  # type: ignore[method-assign]
+
+    screen.apply_navigation_context(
+        {
+            CALENDAR_NAV_CONTEXT_ITEM_ID: "calendar_item:7",
+            CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID: 7,
+            CALENDAR_NAV_CONTEXT_ANCHOR_DATE: "2026-12-23",
+            CALENDAR_NAV_CONTEXT_SOURCE_MODE: "local",
+        }
+    )
+
+    assert screen._view_mode == "agenda"
+    assert screen._anchor_date == date(2026, 12, 23)
+    assert screen._filter_state == CalendarFilterState()
+    assert screen._filter_state.query == ""
+    assert screen._filter_state.calendar_ids is None
+    assert screen._filter_state.show_scheduled is True
+    assert screen._filter_state.show_events is True
+    assert screen._filter_state.show_todos is True
+    assert screen._reselect_item_id == "calendar_item:7"
+    assert screen._reselect_calendar_item_id == 7
+    assert screen._source_mode_override is None
+    assert refresh_calls == []
+
+    # Explicit source_mode override differs from active "local" mode, and explicit view_mode applies.
+    screen.apply_navigation_context(
+        {
+            CALENDAR_NAV_CONTEXT_VIEW_MODE: "week",
+            CALENDAR_NAV_CONTEXT_SOURCE_MODE: "server",
+        }
+    )
+    assert screen._view_mode == "week"
+    assert screen._source_mode_override == "server"
+    assert refresh_calls == []
+
+    # Matching active "local" clears override back to None.
+    screen.apply_navigation_context({CALENDAR_NAV_CONTEXT_SOURCE_MODE: "local"})
+    assert screen._source_mode_override is None
+    assert refresh_calls == []
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_calendar_navigation_context_mounted_focuses_scheduled_task_projection() -> None:
+    from datetime import date
+
+    from textual.widgets import Input
+
+    from tldw_chatbook.Constants import (
+        CALENDAR_NAV_CONTEXT_ANCHOR_DATE,
+        CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID,
+        CALENDAR_NAV_CONTEXT_ITEM_ID,
+    )
+    from tldw_chatbook.UI.Calendar.calendar_models import CalendarFilterState
+    from tldw_chatbook.UI.Calendar.calendar_screen import CalendarScreen
+    from tldw_chatbook.UI.Calendar.calendar_widgets import CalendarFilterRail
+    from tldw_chatbook.tldw_api.calendar_schemas import CalendarViewItemResponse
+
+    items = [
+        CalendarViewItemResponse(
+            id="calendar_item:1",
+            title="Morning Standup",
+            kind="event",
+            source_owner="tldw",
+            start_at="2026-12-22T09:00:00+00:00",
+            end_at="2026-12-22T09:30:00+00:00",
+            calendar_id=1,
+            calendar_item_id=1,
+        ),
+        CalendarViewItemResponse(
+            id="projection:scheduled_task:42",
+            title="Weekly Briefing Digest",
+            kind="event",
+            source_owner="linked_projection",
+            start_at="2026-12-23T15:00:00+00:00",
+            calendar_id=None,
+            calendar_item_id=None,
+        ),
+    ]
+
+    app = ConsolidatedCSSApp()
+    async with app.run_test(size=(160, 48)) as pilot:
+        screen: CalendarScreen
+
+        async def _load_snapshot():
+            return _make_nav_test_snapshot(screen, items)
+
+        screen = CalendarScreen(
+            app_instance=pilot.app,
+            snapshot_loader=_load_snapshot,
+            initial_date=date(2026, 12, 8),
+        )
+        await pilot.app.push_screen(screen)
+        await pilot.pause()
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+
+        # Hide scheduled projections and apply an unrelated query + calendar restriction.
+        restrictive = CalendarFilterState(
+            calendar_ids=frozenset({1}),
+            show_scheduled=False,
+            query="unrelated-query",
+        )
+        screen._filter_state = restrictive
+        screen.query_one("#calendar-filter-rail", CalendarFilterRail).update_state(
+            screen._calendars, restrictive
+        )
+        screen._apply_snapshot(_make_nav_test_snapshot(screen, items))
+        await pilot.pause()
+        assert screen._visible_items == []
+        assert screen.query_one("#calendar-filter-query", Input).value == "unrelated-query"
+
+        screen.apply_navigation_context(
+            {
+                CALENDAR_NAV_CONTEXT_ITEM_ID: "projection:scheduled_task:42",
+                CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID: None,
+                CALENDAR_NAV_CONTEXT_ANCHOR_DATE: "2026-12-23",
+            }
+        )
+        await pilot.pause()
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert screen._view_mode == "agenda"
+        assert screen._anchor_date == date(2026, 12, 23)
+        assert screen._filter_state == CalendarFilterState()
+        assert screen._filter_state.show_scheduled is True
+        assert screen.query_one("#calendar-filter-query", Input).value == ""
+        assert screen._selected_item_id == "projection:scheduled_task:42"
+        selected = screen._selected_item()
+        assert selected is not None
+        assert selected.id == "projection:scheduled_task:42"
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_calendar_navigation_context_mounted_focuses_regular_event_clearing_filters() -> None:
+    from datetime import date
+
+    from textual.widgets import Input
+
+    from tldw_chatbook.Constants import (
+        CALENDAR_NAV_CONTEXT_ANCHOR_DATE,
+        CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID,
+        CALENDAR_NAV_CONTEXT_ITEM_ID,
+    )
+    from tldw_chatbook.UI.Calendar.calendar_models import CalendarFilterState
+    from tldw_chatbook.UI.Calendar.calendar_screen import CalendarScreen
+    from tldw_chatbook.UI.Calendar.calendar_widgets import CalendarFilterRail
+    from tldw_chatbook.tldw_api.calendar_schemas import CalendarViewItemResponse
+
+    items = [
+        CalendarViewItemResponse(
+            id="calendar_item:3",
+            title="Submit Expense Report",
+            kind="todo",
+            source_owner="tldw",
+            due_at="2026-12-22T10:00:00+00:00",
+            calendar_id=1,
+            calendar_item_id=3,
+        ),
+        CalendarViewItemResponse(
+            id="calendar_item:7",
+            title="Design Review",
+            kind="event",
+            source_owner="tldw",
+            start_at="2026-12-22T14:00:00+00:00",
+            end_at="2026-12-22T15:00:00+00:00",
+            calendar_id=2,
+            calendar_item_id=7,
+        ),
+    ]
+
+    app = ConsolidatedCSSApp()
+    async with app.run_test(size=(160, 48)) as pilot:
+        screen: CalendarScreen
+
+        async def _load_snapshot():
+            return _make_nav_test_snapshot(screen, items)
+
+        screen = CalendarScreen(
+            app_instance=pilot.app,
+            snapshot_loader=_load_snapshot,
+            initial_date=date(2026, 12, 8),
+        )
+        await pilot.app.push_screen(screen)
+        await pilot.pause()
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+
+        # Restrict to todos-only, calendar 1 only, and unrelated search query.
+        restrictive = CalendarFilterState(
+            calendar_ids=frozenset({1}),
+            show_events=False,
+            show_todos=True,
+            query="unrelated",
+        )
+        screen._filter_state = restrictive
+        screen.query_one("#calendar-filter-rail", CalendarFilterRail).update_state(
+            screen._calendars, restrictive
+        )
+        screen._apply_snapshot(_make_nav_test_snapshot(screen, items))
+        await pilot.pause()
+        assert screen._visible_items == []
+
+        screen.apply_navigation_context(
+            {
+                CALENDAR_NAV_CONTEXT_ITEM_ID: "calendar_item:7",
+                CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID: 7,
+                CALENDAR_NAV_CONTEXT_ANCHOR_DATE: "2026-12-22",
+            }
+        )
+        await pilot.pause()
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert screen._view_mode == "agenda"
+        assert screen._anchor_date == date(2026, 12, 22)
+        assert screen._filter_state == CalendarFilterState()
+        assert screen.query_one("#calendar-filter-query", Input).value == ""
+        assert screen._selected_item_id == "calendar_item:7"
+        selected = screen._selected_item()
+        assert selected is not None
+        assert selected.calendar_item_id == 7
+
+
+@pytest.mark.bootstrap_profile
+def test_calendar_navigation_context_ignores_malformed_values_safely() -> None:
+    from datetime import date
+
+    from tldw_chatbook.Constants import (
+        CALENDAR_NAV_CONTEXT_ANCHOR_DATE,
+        CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID,
+        CALENDAR_NAV_CONTEXT_ITEM_ID,
+        CALENDAR_NAV_CONTEXT_SOURCE_MODE,
+        CALENDAR_NAV_CONTEXT_VIEW_MODE,
+    )
+    from tldw_chatbook.UI.Calendar.calendar_models import CalendarFilterState
+    from tldw_chatbook.UI.Calendar.calendar_screen import CalendarScreen
+
+    initial_filters = CalendarFilterState(query="keep-me", show_events=False)
+    screen = CalendarScreen(initial_date=date(2026, 12, 10))
+    screen._view_mode = "week"
+    screen._filter_state = initial_filters
+    screen._source_mode_override = None
+
+    malformed_payloads = [
+        {
+            CALENDAR_NAV_CONTEXT_ANCHOR_DATE: "not-a-date",
+            CALENDAR_NAV_CONTEXT_VIEW_MODE: "invalid-mode",
+            CALENDAR_NAV_CONTEXT_SOURCE_MODE: "cloud",
+            CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID: True,
+            CALENDAR_NAV_CONTEXT_ITEM_ID: "   ",
+        },
+        {
+            CALENDAR_NAV_CONTEXT_ANCHOR_DATE: "2026-13-45",
+            CALENDAR_NAV_CONTEXT_VIEW_MODE: "sync",
+            CALENDAR_NAV_CONTEXT_SOURCE_MODE: 123,
+            CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID: False,
+            CALENDAR_NAV_CONTEXT_ITEM_ID: "",
+        },
+        {
+            CALENDAR_NAV_CONTEXT_ANCHOR_DATE: 20261223,
+            CALENDAR_NAV_CONTEXT_VIEW_MODE: None,
+            CALENDAR_NAV_CONTEXT_SOURCE_MODE: "",
+            CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID: "7",
+            CALENDAR_NAV_CONTEXT_ITEM_ID: 42,
+        },
+        {
+            CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID: 0,
+        },
+        {
+            CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID: -5,
+        },
+    ]
+
+    for payload in malformed_payloads:
+        screen.apply_navigation_context(payload)
+        assert screen._anchor_date == date(2026, 12, 10)
+        assert screen._view_mode == "week"
+        assert screen._source_mode_override is None
+        assert screen._reselect_item_id is None
+        assert screen._reselect_calendar_item_id is None
+        assert screen._filter_state == initial_filters
+
+    # Non-mapping payload is safely ignored.
+    screen.apply_navigation_context(None)  # type: ignore[arg-type]
+    assert screen._anchor_date == date(2026, 12, 10)
+    assert screen._view_mode == "week"

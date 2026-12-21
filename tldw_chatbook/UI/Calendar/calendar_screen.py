@@ -241,6 +241,10 @@ class CalendarScreen(BaseAppScreen):
     def restore_state(self, state: Mapping[str, Any]) -> None:
         _runtime().restore_state(self, state)
 
+    def apply_navigation_context(self, context: Mapping[str, Any]) -> None:
+        """Apply incoming navigation context (pre-mount or live)."""
+        _runtime().apply_navigation_context(self, context)
+
     # -- service & runtime helpers -------------------------------------------
 
     def _safe_app(self) -> Any | None:
