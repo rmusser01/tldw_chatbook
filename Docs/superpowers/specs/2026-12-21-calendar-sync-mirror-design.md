@@ -42,7 +42,7 @@ Stdlib-only module defining immutable dataclasses and deterministic SHA-256 dige
   - `server_profile_id: str` (non-empty)
   - `authenticated_principal_id: str | None`
   - `workspace_scope: str | None = None`
-  - `source_authority: str = "server_api"` (maps to `SourceAuthority.SERVER_API`)
+  - `source_authority: SourceAuthority = "server"` (`Literal["local", "server"]`)
 - **`CalendarMirrorOpKind` (Literal):**
   - `"push_calendar_create"`, `"pull_calendar_create"`
   - `"push_item_create"`, `"pull_item_create"`

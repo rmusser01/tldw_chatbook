@@ -753,8 +753,11 @@ async def test_calendar_mirror_modal_covered_apply_dismisses_on_resume_and_disab
         conflict_btn = modal.query_one("#calendar-mirror-conflict-btn-0", Button)
         assert conflict_btn.disabled is False
 
+        # Let post-mount modal layout settle before clicking Apply
+        await pilot.pause()
         # Trigger async apply and wait until it is actively in flight
-        await pilot.click("#calendar-mirror-apply")
+        hit = await pilot.click("#calendar-mirror-apply")
+        assert hit is True
         await _wait_for(
             pilot,
             apply_started.is_set,
@@ -839,6 +842,212 @@ async def test_calendar_mirror_modal_policy_denied_wrong_source_and_redacted_err
         msg = format_mirror_error_message(exc)
         assert msg
         assert secret_marker not in msg
+
+
+@pytest.mark.asyncio
+async def test_calendar_mirror_modal_policy_blocked_disables_resume_and_partial_error_sets_applied_any():
+    """PolicyDeniedError disables Resume button while blocked; error with done steps dismisses True."""
+    pending_blocked = CalendarMirrorJournal(
+        run_id="cal-run-policy-blocked",
+        scope=_sample_scope(),
+        window_start="2026-11-21T00:00:00Z",
+        window_end="2027-11-21T00:00:00Z",
+        status="running",
+        started_at="2026-12-21T10:00:00Z",
+        updated_at="2026-12-21T10:00:05Z",
+        steps=(
+            CalendarMirrorJournalStep(
+                step_id="step-0001",
+                op_kind="push_item_create",
+                entity_type="item",
+                status="in_progress",
+                local_id=1,
+                title="Pending Event",
+            ),
+        ),
+    )
+    clean_plan = CalendarMirrorPlan(
+        plan_id="plan-policy-recovered",
+        scope=_sample_scope(),
+        window_start="2026-11-21T00:00:00Z",
+        window_end="2027-11-21T00:00:00Z",
+        remote_partial=False,
+        operations=(),
+        conflicts=(),
+        skipped=(),
+        warnings=(),
+        has_pending_journal=True,
+    )
+    svc = _FakeMirrorService(
+        plan=clean_plan,
+        pending=pending_blocked,
+        preview_error=PolicyDeniedError(
+            action_id="sync.v2.dry_run.server",
+            reason_code="wrong_source",
+            user_message="Switch to server",
+            effective_source="local",
+            authority_owner="server",
+        ),
+    )
+    app = _MirrorModalHostApp(svc)
+
+    async with app.run_test(size=(110, 36)) as pilot:
+        await _wait_for(
+            pilot,
+            lambda: isinstance(app.screen, CalendarMirrorModal),
+            "CalendarMirrorModal mounted",
+        )
+        modal = app.screen
+        assert isinstance(modal, CalendarMirrorModal)
+        await _wait_for(
+            pilot,
+            lambda: not modal.query_one("#calendar-mirror-error", Static).has_class(
+                "calendar-pane-hidden"
+            ),
+            "policy error shown",
+        )
+        # Resume banner is visible, but Resume button MUST be disabled while policy-blocked
+        assert not modal.query_one("#calendar-mirror-resume-banner").has_class("calendar-pane-hidden")
+        assert modal.query_one("#calendar-mirror-resume-btn", Button).disabled is True
+
+        # Recover from policy block and refresh -> Resume button becomes enabled again
+        svc.preview_error = None
+        await pilot.click("#calendar-mirror-refresh")
+        await _wait_for(
+            pilot,
+            lambda: svc.preview_calls >= 2
+            and not modal.query_one("#calendar-mirror-resume-btn", Button).disabled,
+            "Resume button re-enabled after policy recovery",
+        )
+
+    # Part 2: apply() raises after completing step-1 (refreshed pending journal has status=="done")
+    # -> closing modal must report True so parent CalendarScreen refreshes!
+    partial_done_journal = CalendarMirrorJournal(
+        run_id="cal-run-partial-err",
+        scope=_sample_scope(),
+        window_start="2026-11-21T00:00:00Z",
+        window_end="2027-11-21T00:00:00Z",
+        status="failed",
+        started_at="2026-12-21T10:00:00Z",
+        updated_at="2026-12-21T10:00:05Z",
+        steps=(
+            CalendarMirrorJournalStep(
+                step_id="step-0001",
+                op_kind="push_calendar_create",
+                entity_type="calendar",
+                status="done",
+                local_id=1,
+                remote_id=10,
+                title="Work",
+            ),
+            CalendarMirrorJournalStep(
+                step_id="step-0002",
+                op_kind="push_item_create",
+                entity_type="item",
+                status="failed",
+                local_id=2,
+                title="Broken Item",
+            ),
+        ),
+    )
+
+    class _PartialCrashMirrorService(_FakeMirrorService):
+        async def apply(
+            self,
+            plan: CalendarMirrorPlan,
+            resolutions: dict[str, CalendarMirrorResolution] | None = None,
+        ) -> CalendarMirrorApplyResult:
+            self.apply_calls.append((plan, dict(resolutions or {})))
+            self.pending = partial_done_journal
+            raise RuntimeError("network drop on step 2")
+
+        async def resume_pending_journal(self) -> CalendarMirrorApplyResult:
+            self.resume_calls += 1
+            self.pending = partial_done_journal
+            raise RuntimeError("still failing on step 2")
+
+    apply_plan = CalendarMirrorPlan(
+        plan_id="plan-partial-err",
+        scope=_sample_scope(),
+        window_start="2026-11-21T00:00:00Z",
+        window_end="2027-11-21T00:00:00Z",
+        remote_partial=False,
+        operations=(
+            CalendarMirrorOperation(
+                op_id="op-1",
+                op_kind="push_calendar_create",
+                entity_type="calendar",
+                local_id=1,
+                remote_id=None,
+                local_calendar_id=1,
+                remote_calendar_id=None,
+                title="Work",
+                summary="Create Work",
+            ),
+        ),
+    )
+    crash_svc = _PartialCrashMirrorService(plan=apply_plan)
+    app2 = _MirrorModalHostApp(crash_svc)
+    async with app2.run_test(size=(110, 36)) as pilot:
+        await _wait_for(
+            pilot,
+            lambda: isinstance(app2.screen, CalendarMirrorModal),
+            "CalendarMirrorModal mounted for apply crash test",
+        )
+        modal2 = app2.screen
+        assert isinstance(modal2, CalendarMirrorModal)
+        await _wait_for(
+            pilot,
+            lambda: not modal2.query_one("#calendar-mirror-apply", Button).disabled,
+            "Apply enabled",
+        )
+        await pilot.click("#calendar-mirror-apply")
+        await _wait_for(
+            pilot,
+            lambda: not modal2.query_one("#calendar-mirror-error", Static).has_class(
+                "calendar-pane-hidden"
+            ),
+            "apply error banner displayed",
+        )
+        await pilot.click("#calendar-mirror-close")
+        await _wait_for(
+            pilot,
+            lambda: len(app2.dismiss_results) == 1,
+            "modal closed after partial apply error",
+        )
+        assert app2.dismiss_results == [True]
+
+    # Part 3: resume_pending_journal() raises with refreshed journal having a done step -> dismisses True
+    resume_crash_svc = _PartialCrashMirrorService(plan=clean_plan, pending=partial_done_journal)
+    app3 = _MirrorModalHostApp(resume_crash_svc)
+    async with app3.run_test(size=(110, 36)) as pilot:
+        await _wait_for(
+            pilot,
+            lambda: isinstance(app3.screen, CalendarMirrorModal),
+            "CalendarMirrorModal mounted for resume crash test",
+        )
+        modal3 = app3.screen
+        assert isinstance(modal3, CalendarMirrorModal)
+        await _wait_for(
+            pilot,
+            lambda: not modal3.query_one("#calendar-mirror-resume-btn", Button).disabled,
+            "Resume enabled",
+        )
+        await pilot.click("#calendar-mirror-resume-btn")
+        await _wait_for(
+            pilot,
+            lambda: not modal3.query_one("#calendar-mirror-error", Static).has_class(
+                "calendar-pane-hidden"
+            ),
+            "resume error banner displayed",
+        )
+        await pilot.click("#calendar-mirror-close")
+        await _wait_for(
+            pilot,
+            lambda: len(app3.dismiss_results) == 1,
+            "modal closed after partial resume error",
+        )
+        assert app3.dismiss_results == [True]
 
 
 def test_calendar_mirror_modules_ast_no_set_interval_and_no_app_string_lookups():

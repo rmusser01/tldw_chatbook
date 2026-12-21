@@ -58,7 +58,8 @@ _VALID_RESOLUTIONS = frozenset(
 _VIEW_SYNTHESIZED_METADATA_KEYS = frozenset({"timezone", "item_start_at", "item_due_at"})
 _SECRET_REDACTION_RE = re.compile(
     r"(?i)(bearer\s+[A-Za-z0-9\-._~+/]+=*|"
-    r"(?:api[_-]?key|token|password|secret)\s*[:=]\s*\S+)"
+    r"basic\s+\S+|"
+    r"(?:(?:x-)?api[_-]?key|token|password|secret)\s*[:=]\s*\S+)"
 )
 
 
@@ -369,17 +370,30 @@ def _scan_window_for_item(
     """Return a server-safe <=365d scan window covering ``snapshot``'s anchor."""
     anchor = snapshot.get("start_at") or snapshot.get("due_at")
     anchor_dt, _ = _parse_temporal_utc(anchor)
-    win_start_dt, _ = _parse_temporal_utc(journal.window_start)
-    win_end_dt, _ = _parse_temporal_utc(journal.window_end)
-    if (
-        anchor_dt is not None
-        and win_start_dt is not None
-        and win_end_dt is not None
-        and not (win_start_dt <= anchor_dt < win_end_dt)
-    ):
-        alt_start = (anchor_dt - timedelta(days=7)).isoformat().replace("+00:00", "Z")
-        alt_end = (anchor_dt + timedelta(days=7)).isoformat().replace("+00:00", "Z")
-        return alt_start, alt_end
+    end_dt, _ = _parse_temporal_utc(snapshot.get("end_at"))
+    upper_dt = max(anchor_dt, end_dt) if (anchor_dt is not None and end_dt is not None) else anchor_dt
+
+    def _bounded_anchor_window(start_anchor: datetime, end_anchor: datetime) -> tuple[str, str]:
+        start_bound = start_anchor - timedelta(days=7)
+        end_bound = end_anchor + timedelta(days=7)
+        if end_bound - start_bound > timedelta(days=365):
+            end_bound = start_bound + timedelta(days=365)
+        return (
+            start_bound.isoformat().replace("+00:00", "Z"),
+            end_bound.isoformat().replace("+00:00", "Z"),
+        )
+
+    if anchor_dt is not None and upper_dt is not None:
+        if snapshot.get("recurrence") is None:
+            return _bounded_anchor_window(anchor_dt, upper_dt)
+        win_start_dt, _ = _parse_temporal_utc(journal.window_start)
+        win_end_dt, _ = _parse_temporal_utc(journal.window_end)
+        if (
+            win_start_dt is not None
+            and win_end_dt is not None
+            and not (win_start_dt <= anchor_dt < win_end_dt)
+        ):
+            return _bounded_anchor_window(anchor_dt, upper_dt)
     return journal.window_start, journal.window_end
 
 
@@ -617,8 +631,10 @@ class CalendarMirrorService:
         # 2. Filter local items by ownership
         eligible_local_items: dict[int, CalendarItemRow] = {}
         local_snapshots: dict[int, dict[str, Any]] = {}
+        skipped_local_item_ids: set[int] = set()
         for item in local_items:
             if item.provider_owned or item.source_owner == CALENDAR_SOURCE_OWNER_PROVIDER:
+                skipped_local_item_ids.add(item.id)
                 skipped.append(
                     CalendarMirrorSkipped(
                         entity_type="item",
@@ -630,6 +646,7 @@ class CalendarMirrorService:
                 )
                 continue
             if item.source_owner == CALENDAR_SOURCE_OWNER_LINKED_PROJECTION:
+                skipped_local_item_ids.add(item.id)
                 skipped.append(
                     CalendarMirrorSkipped(
                         entity_type="item",
@@ -641,6 +658,7 @@ class CalendarMirrorService:
                 )
                 continue
             if item.source_owner != CALENDAR_SOURCE_OWNER_TLDW:
+                skipped_local_item_ids.add(item.id)
                 skipped.append(
                     CalendarMirrorSkipped(
                         entity_type="item",
@@ -667,6 +685,7 @@ class CalendarMirrorService:
         remote_tldw_items: dict[int, Any] = {}
         remote_snapshots: dict[int, dict[str, Any]] = {}
         seen_remote_skip_keys: set[str] = set()
+        skipped_remote_item_ids: set[int] = set()
         recurring_push_only_remote_ids: set[int] = set()
         for local_id, remote_id in item_l2r.items():
             entry = baselines.get(_baseline_key("item", local_id))
@@ -686,6 +705,8 @@ class CalendarMirrorService:
                 or source_owner == CALENDAR_SOURCE_OWNER_PROVIDER
                 or read_only_reason == "provider"
             ):
+                if raw_item_id is not None:
+                    skipped_remote_item_ids.add(int(raw_item_id))
                 dedup_key = f"provider:{entity_key}"
                 if dedup_key not in seen_remote_skip_keys:
                     seen_remote_skip_keys.add(dedup_key)
@@ -704,6 +725,8 @@ class CalendarMirrorService:
                 source_owner == CALENDAR_SOURCE_OWNER_LINKED_PROJECTION
                 or read_only_reason == "linked_projection"
             ):
+                if raw_item_id is not None:
+                    skipped_remote_item_ids.add(int(raw_item_id))
                 dedup_key = f"projection:{entity_key}"
                 if dedup_key not in seen_remote_skip_keys:
                     seen_remote_skip_keys.add(dedup_key)
@@ -719,6 +742,8 @@ class CalendarMirrorService:
                 continue
 
             if source_owner != CALENDAR_SOURCE_OWNER_TLDW:
+                if raw_item_id is not None:
+                    skipped_remote_item_ids.add(int(raw_item_id))
                 dedup_key = f"other:{entity_key}"
                 if dedup_key not in seen_remote_skip_keys:
                     seen_remote_skip_keys.add(dedup_key)
@@ -736,6 +761,8 @@ class CalendarMirrorService:
             if getattr(r_item, "recurrence_id", None) is not None:
                 if raw_item_id is not None and int(raw_item_id) in recurring_push_only_remote_ids:
                     continue
+                if raw_item_id is not None:
+                    skipped_remote_item_ids.add(int(raw_item_id))
                 dedup_key = f"rec:{raw_item_id if raw_item_id is not None else getattr(r_item, 'recurrence_id', entity_key)}"
                 if dedup_key not in seen_remote_skip_keys:
                     seen_remote_skip_keys.add(dedup_key)
@@ -790,6 +817,10 @@ class CalendarMirrorService:
             if baseline and bool(baseline.get("deleted")):
                 continue
 
+            # Ownership or recurrence transitions on mapped items are skipped, never deleted
+            if local_id in skipped_local_item_ids or remote_id in skipped_remote_item_ids:
+                continue
+
             # Recurring push-only series are never pulled or overwritten
             if (baseline and bool(baseline.get("recurring_push_only"))) or (
                 local_id in local_recurrences
@@ -841,9 +872,13 @@ class CalendarMirrorService:
                     else (local_item.end_at if local_item is not None else None)
                 )
                 item_all_day = (
-                    bool(baseline["all_day"])
-                    if baseline and "all_day" in baseline
-                    else (bool(local_item.all_day) if local_item is not None else False)
+                    bool(local_item.all_day)
+                    if local_item is not None
+                    else (
+                        bool(baseline["all_day"])
+                        if baseline and "all_day" in baseline
+                        else False
+                    )
                 )
                 if not _anchor_in_window(
                     anchor_start,
@@ -1063,6 +1098,7 @@ class CalendarMirrorService:
                             "overlay_digest": loc_overlay_d,
                             "anchor_start": local_item.start_at or local_item.due_at,
                             "anchor_end": local_item.end_at,
+                            "all_day": bool(local_item.all_day),
                             "deleted": False,
                         },
                     )
@@ -1259,6 +1295,12 @@ class CalendarMirrorService:
     ) -> CalendarMirrorApplyResult:
         """Execute a previewed mirror plan with durable journaled crash-resume support."""
         self._enforce(POLICY_ACTION_PUSH)
+        active_scope = self._resolve_scope()
+        if active_scope != plan.scope:
+            raise CalendarSyncError(
+                "Active server or workspace scope changed since preview; "
+                "refresh preview before applying."
+            )
         scope = plan.scope
 
         if self._pending_journal_for_scope(scope) is not None:
@@ -1771,10 +1813,12 @@ class CalendarMirrorService:
                     if cid in cal_r2l or cid in known_remote_ids:
                         continue
                     if (
-                        cand.name == payload.get("name")
-                        and cand.timezone == payload.get("timezone", "UTC")
+                        (cand.name or "").strip() == str(payload.get("name") or "").strip()
+                        and (cand.timezone or "UTC") == (payload.get("timezone") or "UTC")
                         and (cand.description or "") == (payload.get("description") or "")
                         and (cand.color or "") == (payload.get("color") or "")
+                        and (cand.visibility or "private")
+                        == (payload.get("visibility") or "private")
                     ):
                         remote_id = cid
                         break
@@ -1828,10 +1872,12 @@ class CalendarMirrorService:
                     if cand.id in cal_l2r or cand.id in known_local_ids:
                         continue
                     if (
-                        cand.name == payload.get("name")
-                        and cand.timezone == payload.get("timezone", "UTC")
+                        (cand.name or "").strip() == str(payload.get("name") or "").strip()
+                        and (cand.timezone or "UTC") == (payload.get("timezone") or "UTC")
                         and (cand.description or "") == (payload.get("description") or "")
                         and (cand.color or "") == (payload.get("color") or "")
+                        and (cand.visibility or "private")
+                        == (payload.get("visibility") or "private")
                     ):
                         local_id = cand.id
                         break
@@ -1877,6 +1923,11 @@ class CalendarMirrorService:
                 raw_id = getattr(cand, "calendar_item_id", None)
                 if raw_id is not None:
                     return int(raw_id)
+        if bool(getattr(agenda, "partial", False)):
+            raise CalendarSyncError(
+                "Cannot safely verify server item deduplication during resume because "
+                "the server agenda response was partial."
+            )
         return None
 
     def _find_local_by_mirror_uuid(
@@ -2042,7 +2093,7 @@ class CalendarMirrorService:
             )
 
         correlation_uuid = step.correlation_uuid or str(uuid.uuid4())
-        merged_metadata = dict(snapshot.get("metadata") or {})
+        merged_metadata = _strip_view_synthesized_metadata(snapshot.get("metadata"))
         merged_metadata[MIRROR_UUID_METADATA_KEY] = correlation_uuid
 
         local_id: int | None = None
@@ -2176,6 +2227,7 @@ class CalendarMirrorService:
                 "overlay_digest": payload.get("overlay_digest") or ov_d,
                 "anchor_start": snapshot.get("start_at") or snapshot.get("due_at"),
                 "anchor_end": snapshot.get("end_at"),
+                "all_day": bool(snapshot.get("all_day", False)),
                 "deleted": False,
             }
         )
@@ -2201,7 +2253,10 @@ class CalendarMirrorService:
         db = self._local_db()
 
         existing_local = db.get_item(int(local_id))
-        merged_metadata = {**existing_local.metadata, **dict(snapshot.get("metadata") or {})}
+        merged_metadata = {
+            **existing_local.metadata,
+            **_strip_view_synthesized_metadata(snapshot.get("metadata")),
+        }
         updates: dict[str, Any] = {
             "kind": snapshot["kind"],
             "title": snapshot["title"],
@@ -2230,6 +2285,7 @@ class CalendarMirrorService:
                 "overlay_digest": payload.get("overlay_digest") or ov_d,
                 "anchor_start": snapshot.get("start_at") or snapshot.get("due_at"),
                 "anchor_end": snapshot.get("end_at"),
+                "all_day": bool(snapshot.get("all_day", False)),
                 "deleted": False,
             }
         )
@@ -2327,6 +2383,8 @@ class CalendarMirrorService:
             existing["anchor_start"] = payload["anchor_start"]
         if "anchor_end" in payload:
             existing["anchor_end"] = payload["anchor_end"]
+        if "all_day" in payload:
+            existing["all_day"] = bool(payload["all_day"])
         baselines[key] = existing
         self._store.save_baselines(scope, baselines)
         return step
@@ -2386,7 +2444,10 @@ class CalendarMirrorService:
 
             # 2. Pull remote into the mapped local item and advance baseline
             existing_local = db.get_item(local_id)
-            merged_meta = {**existing_local.metadata, **dict(remote_snap.get("metadata") or {})}
+            merged_meta = {
+                **existing_local.metadata,
+                **_strip_view_synthesized_metadata(remote_snap.get("metadata")),
+            }
             db.update_item(
                 local_id,
                 {
@@ -2417,6 +2478,7 @@ class CalendarMirrorService:
                     "overlay_digest": rem_ov_d,
                     "anchor_start": remote_snap.get("start_at") or remote_snap.get("due_at"),
                     "anchor_end": remote_snap.get("end_at"),
+                    "all_day": bool(remote_snap.get("all_day", False)),
                     "deleted": False,
                 }
             )
@@ -2451,7 +2513,7 @@ class CalendarMirrorService:
             if was_in_progress:
                 fork_id = self._find_local_by_mirror_uuid(journal, remote_snap, fork_uuid)
             if fork_id is None:
-                fork_meta = dict(remote_snap.get("metadata") or {})
+                fork_meta = _strip_view_synthesized_metadata(remote_snap.get("metadata"))
                 fork_meta[MIRROR_UUID_METADATA_KEY] = fork_uuid
                 created_fork = db.create_item(
                     calendar_id=int(target_local_cal),

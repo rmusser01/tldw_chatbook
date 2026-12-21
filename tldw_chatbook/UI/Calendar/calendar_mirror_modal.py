@@ -144,6 +144,7 @@ class CalendarMirrorModal(SafeModalDismissMixin, ModalScreen[bool]):
         self._conflict_button_keys: dict[str, str] = {}
         self._busy = False
         self._applied_any = False
+        self._policy_blocked = False
 
     @property
     def selected_resolutions(self) -> dict[str, CalendarMirrorResolution]:
@@ -239,6 +240,10 @@ class CalendarMirrorModal(SafeModalDismissMixin, ModalScreen[bool]):
         del source
         self.dismiss_safe_once(self._applied_any)
 
+    @staticmethod
+    def _journal_has_completed_steps(journal: CalendarMirrorJournal | None) -> bool:
+        return journal is not None and any(step.status == "done" for step in journal.steps)
+
     def _safe_pending_journal(self) -> CalendarMirrorJournal | None:
         try:
             journal = self._mirror_service.pending_journal()
@@ -279,7 +284,7 @@ class CalendarMirrorModal(SafeModalDismissMixin, ModalScreen[bool]):
             f"Interrupted sync detected (run {journal.run_id}, {remaining} step(s) remaining). "
             "Resume Interrupted Sync before starting a new apply."
         )
-        resume_btn.disabled = self._busy
+        resume_btn.disabled = self._busy or self._policy_blocked
         banner.remove_class("calendar-pane-hidden")
 
     def _has_actionable_changes(self) -> bool:
@@ -454,6 +459,7 @@ class CalendarMirrorModal(SafeModalDismissMixin, ModalScreen[bool]):
                 return
             self._plan = None
             self._resolutions = {}
+            self._policy_blocked = isinstance(exc, PolicyDeniedError)
             self._set_static_visibility("#calendar-mirror-status", "")
             self._set_static_visibility(
                 "#calendar-mirror-error",
@@ -467,6 +473,7 @@ class CalendarMirrorModal(SafeModalDismissMixin, ModalScreen[bool]):
 
         if not self.is_mounted:
             return
+        self._policy_blocked = False
         self._plan = plan
         self._resolutions = {
             conflict.conflict_key: "defer-later" for conflict in plan.conflicts
@@ -499,6 +506,10 @@ class CalendarMirrorModal(SafeModalDismissMixin, ModalScreen[bool]):
                 return
             self._busy = False
             self._pending_journal = self._safe_pending_journal()
+            if self._journal_has_completed_steps(self._pending_journal):
+                self._applied_any = True
+            if isinstance(exc, PolicyDeniedError):
+                self._policy_blocked = True
             self._set_static_visibility("#calendar-mirror-status", "")
             self._set_static_visibility(
                 "#calendar-mirror-error",
@@ -514,6 +525,8 @@ class CalendarMirrorModal(SafeModalDismissMixin, ModalScreen[bool]):
             self._applied_any = True
         if result.errors:
             self._pending_journal = self._safe_pending_journal()
+            if self._journal_has_completed_steps(self._pending_journal):
+                self._applied_any = True
             self._set_static_visibility("#calendar-mirror-status", "")
             self._set_static_visibility(
                 "#calendar-mirror-error",
@@ -541,6 +554,10 @@ class CalendarMirrorModal(SafeModalDismissMixin, ModalScreen[bool]):
                 return
             self._busy = False
             self._pending_journal = self._safe_pending_journal()
+            if self._journal_has_completed_steps(self._pending_journal):
+                self._applied_any = True
+            if isinstance(exc, PolicyDeniedError):
+                self._policy_blocked = True
             self._set_static_visibility("#calendar-mirror-status", "")
             self._set_static_visibility(
                 "#calendar-mirror-error",
@@ -553,7 +570,7 @@ class CalendarMirrorModal(SafeModalDismissMixin, ModalScreen[bool]):
             return
         self._pending_journal = self._safe_pending_journal()
         if result.errors:
-            if result.applied_count > 0:
+            if result.applied_count > 0 or self._journal_has_completed_steps(self._pending_journal):
                 self._applied_any = True
             self._busy = False
             self._set_static_visibility("#calendar-mirror-status", "")
@@ -623,7 +640,7 @@ class CalendarMirrorModal(SafeModalDismissMixin, ModalScreen[bool]):
                 self._apply_worker()
         elif btn_id == "calendar-mirror-resume-btn":
             event.stop()
-            if not self._busy:
+            if not self._busy and not self._policy_blocked:
                 self._resume_worker()
         elif btn_id in self._conflict_button_keys:
             event.stop()

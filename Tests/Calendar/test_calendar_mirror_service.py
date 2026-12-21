@@ -1671,3 +1671,453 @@ async def test_push_item_update_preserves_remote_metadata_and_mirror_uuid():
         assert "item_start_at" not in rem_after_conflict.metadata
     finally:
         _close_harness(local_svc, server_svc, sync_repo)
+
+
+# ---------------------------------------------------------------------------
+# Final Review Fix Wave regressions
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_mapped_item_ownership_and_recurrence_transitions_are_not_deletions():
+    """Mapped tldw items transitioning to provider_owned or recurring never emit deletes/conflicts."""
+    # Case 1: Mapped item transitions to provider_owned=True locally
+    local_svc, server_svc, sync_repo, mirror = _make_harness()
+    try:
+        l1, r1 = await _seed_synced_pair(local_svc, server_svc, mirror)
+        with local_svc.db.transaction() as conn:
+            conn.execute(
+                "UPDATE calendar_items SET provider_owned = 1, source_owner = ? WHERE id = ?",
+                (CALENDAR_SOURCE_OWNER_PROVIDER, l1),
+            )
+        plan_local_prov = await mirror.preview(now=FIXED_NOW)
+        assert not any(
+            op.op_kind in {"push_item_delete", "pull_item_delete"}
+            for op in plan_local_prov.operations
+        )
+        assert plan_local_prov.conflicts == ()
+        assert any(s.side == "local" and s.reason == "provider_owned" for s in plan_local_prov.skipped)
+
+        # Even if server also edited r1, still no delete-vs-modify conflict
+        server_svc.db.update_item(r1, {"title": "Edited on Server"})
+        plan_local_prov_edited = await mirror.preview(now=FIXED_NOW)
+        assert not any(
+            op.op_kind in {"push_item_delete", "pull_item_delete"}
+            for op in plan_local_prov_edited.operations
+        )
+        assert plan_local_prov_edited.conflicts == ()
+    finally:
+        _close_harness(local_svc, server_svc, sync_repo)
+
+    # Case 2: Mapped item transitions to provider remotely
+    local_svc, server_svc, sync_repo, mirror = _make_harness()
+    try:
+        l2, r2 = await _seed_synced_pair(local_svc, server_svc, mirror)
+        with server_svc.db.transaction() as conn:
+            conn.execute(
+                "UPDATE calendar_items SET provider_owned = 1, source_owner = ? WHERE id = ?",
+                (CALENDAR_SOURCE_OWNER_PROVIDER, r2),
+            )
+        plan_rem_prov = await mirror.preview(now=FIXED_NOW)
+        assert not any(
+            op.op_kind in {"push_item_delete", "pull_item_delete"}
+            for op in plan_rem_prov.operations
+        )
+        assert plan_rem_prov.conflicts == ()
+        assert any(s.side == "remote" and s.reason == "provider_owned" for s in plan_rem_prov.skipped)
+
+        # Even if local also edited l2, still no delete-vs-modify conflict
+        local_svc.db.update_item(l2, {"title": "Edited Locally"})
+        plan_rem_prov_edited = await mirror.preview(now=FIXED_NOW)
+        assert not any(
+            op.op_kind in {"push_item_delete", "pull_item_delete"}
+            for op in plan_rem_prov_edited.operations
+        )
+        assert plan_rem_prov_edited.conflicts == ()
+    finally:
+        _close_harness(local_svc, server_svc, sync_repo)
+
+    # Case 3: Mapped non-recurring item transitions to recurring (recurrence_id is not None) remotely
+    local_svc, server_svc, sync_repo, mirror = _make_harness()
+    try:
+        l3, r3 = await _seed_synced_pair(local_svc, server_svc, mirror)
+        with server_svc.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO calendar_recurrences (calendar_item_id, rrule, timezone, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    r3,
+                    "FREQ=WEEKLY;COUNT=3",
+                    "UTC",
+                    "2026-12-21T12:00:00Z",
+                    "2026-12-21T12:00:00Z",
+                ),
+            )
+        plan_rem_rec = await mirror.preview(now=FIXED_NOW)
+        assert not any(
+            op.op_kind in {"push_item_delete", "pull_item_delete"}
+            for op in plan_rem_rec.operations
+        )
+        assert plan_rem_rec.conflicts == ()
+        assert any(
+            s.side == "remote" and "recurring" in s.reason.lower()
+            for s in plan_rem_rec.skipped
+        )
+
+        # Even if local also edited l3, still no delete-vs-modify conflict
+        local_svc.db.update_item(l3, {"title": "Local Edit After Remote Recurrence"})
+        plan_rem_rec_edited = await mirror.preview(now=FIXED_NOW)
+        assert not any(
+            op.op_kind in {"push_item_delete", "pull_item_delete"}
+            for op in plan_rem_rec_edited.operations
+        )
+        assert plan_rem_rec_edited.conflicts == ()
+    finally:
+        _close_harness(local_svc, server_svc, sync_repo)
+
+
+@pytest.mark.asyncio
+async def test_apply_rejects_live_scope_drift_since_preview():
+    """apply() must verify live scope matches plan.scope and fail closed with zero mutations."""
+    local_svc = LocalCalendarService(db_path=":memory:")
+    server_svc = FakeServerCalendarService()
+    sync_repo = SyncStateRepository(":memory:")
+    current_scope = CalendarMirrorScope(
+        server_profile_id="srv-alpha",
+        authenticated_principal_id="user-1",
+        workspace_scope="ws-1",
+    )
+    mirror = CalendarMirrorService(
+        local_service=local_svc,
+        server_service=server_svc,
+        sync_state_repo=sync_repo,
+        scope_provider=lambda: current_scope,
+    )
+    try:
+        local_cal = local_svc.db.create_calendar(name="Scope Drift Cal", timezone="UTC")
+        local_svc.db.create_item(
+            calendar_id=local_cal.id,
+            kind="event",
+            title="Should Not Push After Drift",
+            start_at="2026-12-22T10:00:00Z",
+            end_at="2026-12-22T11:00:00Z",
+        )
+        plan = await mirror.preview(now=FIXED_NOW)
+        assert len(plan.operations) == 2
+
+        # Active workspace/server changes between preview() and apply()
+        current_scope = CalendarMirrorScope(
+            server_profile_id="srv-beta",
+            authenticated_principal_id="user-1",
+            workspace_scope="ws-2",
+        )
+        with pytest.raises(
+            CalendarSyncError,
+            match="Active server or workspace scope changed since preview; refresh preview before applying.",
+        ):
+            await mirror.apply(plan)
+
+        # Zero mutations occurred on the server
+        assert server_svc.create_item_calls == 0
+        assert server_svc.db.list_calendars() == []
+    finally:
+        _close_harness(local_svc, server_svc, sync_repo)
+
+
+@pytest.mark.asyncio
+async def test_pull_and_fork_strip_view_synthesized_metadata_keys():
+    """timezone, item_start_at, and item_due_at are stripped on pull create/update and both forks."""
+    local_svc, server_svc, sync_repo, mirror = _make_harness()
+    try:
+        # 1. pull_item_create: server has a dated event (view injects timezone & item_start_at)
+        #    and a dated todo (view injects timezone & item_due_at)
+        rem_cal = server_svc.db.create_calendar(name="Remote Meta Cal", timezone="UTC")
+        rem_event = server_svc.db.create_item(
+            calendar_id=rem_cal.id,
+            kind="event",
+            title="Remote Pulled Event",
+            start_at="2026-12-22T10:00:00Z",
+            end_at="2026-12-22T11:00:00Z",
+            timezone="America/New_York",
+            metadata={"server_custom": "v1"},
+        )
+        rem_todo = server_svc.db.create_item(
+            calendar_id=rem_cal.id,
+            kind="todo",
+            title="Remote Pulled Todo",
+            due_at="2026-12-23T18:00:00Z",
+            timezone="America/New_York",
+            metadata={"todo_key": "t1"},
+        )
+
+        plan_pull = await mirror.preview(now=FIXED_NOW)
+        await mirror.apply(plan_pull)
+        store = CalendarMirrorStore(sync_repo)
+        _, r2l = store.load_identity_maps(plan_pull.scope)
+        loc_event_id = r2l["item"][rem_event.id]
+        loc_todo_id = r2l["item"][rem_todo.id]
+
+        for lid in (loc_event_id, loc_todo_id):
+            row = local_svc.db.get_item(lid)
+            assert "timezone" not in row.metadata
+            assert "item_start_at" not in row.metadata
+            assert "item_due_at" not in row.metadata
+        assert local_svc.db.get_item(loc_event_id).metadata.get("server_custom") == "v1"
+        assert local_svc.db.get_item(loc_todo_id).metadata.get("todo_key") == "t1"
+
+        # 2. pull_item_update
+        server_svc.db.update_item(
+            rem_event.id,
+            {"title": "Remote Updated Event", "metadata": {"server_custom": "v2"}},
+        )
+        plan_upd = await mirror.preview(now=FIXED_NOW)
+        assert [op.op_kind for op in plan_upd.operations] == ["pull_item_update"]
+        await mirror.apply(plan_upd)
+        loc_after_upd = local_svc.db.get_item(loc_event_id)
+        assert loc_after_upd.metadata.get("server_custom") == "v2"
+        assert "timezone" not in loc_after_upd.metadata
+        assert "item_start_at" not in loc_after_upd.metadata
+        assert "item_due_at" not in loc_after_upd.metadata
+
+        # 3. duplicate-fork on both_modified
+        local_svc.db.update_item(loc_event_id, {"title": "Local Fork Edit"})
+        server_svc.db.update_item(
+            rem_event.id,
+            {"title": "Remote Fork Edit", "metadata": {"server_custom": "v3"}},
+        )
+        plan_both = await mirror.preview(now=FIXED_NOW)
+        assert len(plan_both.conflicts) == 1
+        assert plan_both.conflicts[0].kind == "both_modified"
+        await mirror.apply(plan_both, {plan_both.conflicts[0].conflict_key: "duplicate-fork"})
+
+        loc_after_both = local_svc.db.get_item(loc_event_id)
+        assert loc_after_both.title == "Remote Fork Edit"
+        assert "timezone" not in loc_after_both.metadata
+        assert "item_start_at" not in loc_after_both.metadata
+        assert "item_due_at" not in loc_after_both.metadata
+
+        # 4. duplicate-fork on local_deleted_remote_modified
+        assert local_svc.db.soft_delete_item(loc_todo_id) is True
+        server_svc.db.update_item(
+            rem_todo.id,
+            {"title": "Remote Todo Modified After Local Delete", "metadata": {"todo_key": "t2"}},
+        )
+        plan_del_mod = await mirror.preview(now=FIXED_NOW)
+        assert len(plan_del_mod.conflicts) == 1
+        assert plan_del_mod.conflicts[0].kind == "local_deleted_remote_modified"
+        await mirror.apply(plan_del_mod, {plan_del_mod.conflicts[0].conflict_key: "duplicate-fork"})
+
+        forked_rows = [
+            row
+            for row in local_svc.db.list_items_for_mirror(plan_del_mod.window_start, plan_del_mod.window_end)
+            if row.title.endswith("(Remote copy)")
+        ]
+        assert len(forked_rows) == 1
+        assert forked_rows[0].metadata.get("todo_key") == "t2"
+        assert "timezone" not in forked_rows[0].metadata
+        assert "item_start_at" not in forked_rows[0].metadata
+        assert "item_due_at" not in forked_rows[0].metadata
+    finally:
+        _close_harness(local_svc, server_svc, sync_repo)
+
+
+@pytest.mark.asyncio
+async def test_baseline_all_day_kept_fresh_across_updates_advance_and_fork():
+    """all_day stays fresh in baselines after push/pull update, advance_baseline, and both_modified fork."""
+    local_svc, server_svc, sync_repo, mirror = _make_harness()
+    try:
+        l1, r1 = await _seed_synced_pair(local_svc, server_svc, mirror)
+        store = CalendarMirrorStore(sync_repo)
+
+        # 1. push_item_update flips all_day False -> True
+        local_svc.db.update_item(
+            l1,
+            {"start_at": "2026-12-22", "end_at": "2026-12-22", "all_day": True},
+        )
+        plan1 = await mirror.preview(now=FIXED_NOW)
+        assert [op.op_kind for op in plan1.operations] == ["push_item_update"]
+        await mirror.apply(plan1)
+        assert store.load_baselines(plan1.scope)[f"item:{l1}"]["all_day"] is True
+
+        # 2. pull_item_update flips all_day True -> False
+        server_svc.db.update_item(
+            r1,
+            {
+                "start_at": "2026-12-22T10:00:00Z",
+                "end_at": "2026-12-22T11:00:00Z",
+                "all_day": False,
+            },
+        )
+        plan2 = await mirror.preview(now=FIXED_NOW)
+        assert [op.op_kind for op in plan2.operations] == ["pull_item_update"]
+        await mirror.apply(plan2)
+        assert store.load_baselines(plan2.scope)[f"item:{l1}"]["all_day"] is False
+
+        # 3. advance_baseline (both sides converge to all_day=True)
+        local_svc.db.update_item(
+            l1,
+            {"start_at": "2026-12-23", "end_at": "2026-12-23", "all_day": True},
+        )
+        server_svc.db.update_item(
+            r1,
+            {"start_at": "2026-12-23", "end_at": "2026-12-23", "all_day": True},
+        )
+        plan3 = await mirror.preview(now=FIXED_NOW)
+        assert [op.op_kind for op in plan3.operations] == ["advance_baseline"]
+        await mirror.apply(plan3)
+        assert store.load_baselines(plan3.scope)[f"item:{l1}"]["all_day"] is True
+
+        # 4. both_modified duplicate-fork updates baseline all_day to remote's False
+        local_svc.db.update_item(l1, {"title": "Local AllDay"})
+        server_svc.db.update_item(
+            r1,
+            {
+                "title": "Remote Timed",
+                "start_at": "2026-12-23T14:00:00Z",
+                "end_at": "2026-12-23T15:00:00Z",
+                "all_day": False,
+            },
+        )
+        plan4 = await mirror.preview(now=FIXED_NOW)
+        assert len(plan4.conflicts) == 1
+        await mirror.apply(plan4, {plan4.conflicts[0].conflict_key: "duplicate-fork"})
+        assert store.load_baselines(plan4.scope)[f"item:{l1}"]["all_day"] is False
+    finally:
+        _close_harness(local_svc, server_svc, sync_repo)
+
+
+@pytest.mark.asyncio
+async def test_resume_dedup_tightens_scan_window_and_fails_closed_on_partial():
+    """_find_remote_by_mirror_uuid scans [anchor-7d, max(anchor,end)+7d] and fails closed if partial=True."""
+    local_svc, server_svc, sync_repo, mirror = _make_harness()
+    try:
+        local_cal = local_svc.db.create_calendar(name="Partial Resume Cal", timezone="UTC")
+        local_svc.db.create_item(
+            calendar_id=local_cal.id,
+            kind="event",
+            title="Crash Partial Event",
+            start_at="2026-12-22T10:00:00Z",
+            end_at="2026-12-24T12:00:00Z",
+        )
+        plan = await mirror.preview(now=FIXED_NOW)
+
+        # Crash before create_item completes (item NOT on server yet, step is in_progress)
+        crashed = False
+
+        def _fail_before_create(_req: CalendarItemCreateRequest) -> None:
+            nonlocal crashed
+            if not crashed:
+                crashed = True
+                raise RuntimeError("transient drop before server write")
+
+        server_svc.before_create_item = _fail_before_create
+        with pytest.raises(RuntimeError, match="transient drop"):
+            await mirror.apply(plan)
+
+        # Capture the exact agenda scan window used during resume
+        scanned_windows: list[tuple[str, str]] = []
+        orig_get_agenda = server_svc.get_agenda
+
+        async def _recording_get_agenda(
+            start_at: str,
+            end_at: str,
+            calendar_ids: list[int] | None = None,
+            include_scheduled_tasks: bool = True,
+        ) -> CalendarViewResponse:
+            scanned_windows.append((start_at, end_at))
+            return await orig_get_agenda(
+                start_at,
+                end_at,
+                calendar_ids=calendar_ids,
+                include_scheduled_tasks=include_scheduled_tasks,
+            )
+
+        server_svc.before_create_item = None
+        server_svc.get_agenda = _recording_get_agenda  # type: ignore[method-assign]
+        server_svc.partial_override = True
+
+        # With partial=True and no match, resume MUST fail closed and NOT duplicate
+        with pytest.raises(CalendarSyncError, match="partial"):
+            await mirror.resume_pending_journal()
+        assert server_svc.create_item_calls == 0
+        assert len(scanned_windows) == 1
+        assert scanned_windows[0] == ("2026-12-15T10:00:00Z", "2026-12-31T12:00:00Z")
+
+        # Once partial clears, resume succeeds cleanly
+        server_svc.partial_override = False
+        resumed = await mirror.resume_pending_journal()
+        assert resumed.resumed is True
+        assert resumed.errors == ()
+        assert server_svc.create_item_calls == 1
+    finally:
+        _close_harness(local_svc, server_svc, sync_repo)
+
+
+@pytest.mark.asyncio
+async def test_calendar_resume_dedup_checks_trimmed_name_and_visibility():
+    """Calendar crash-resume dedup trims name and requires matching visibility."""
+    local_svc, server_svc, sync_repo, mirror = _make_harness()
+    try:
+        local_svc.db.create_calendar(
+            name="  Team Cal  ",
+            timezone="UTC",
+            visibility="shared",
+        )
+        plan = await mirror.preview(now=FIXED_NOW)
+        assert [op.op_kind for op in plan.operations] == ["push_calendar_create"]
+
+        # Crash before calendar creation, then simulate a new server calendar with different visibility
+        def _fail_cal(_req: CalendarCreateRequest) -> None:
+            raise RuntimeError("drop during calendar create")
+
+        server_svc.before_create_calendar = _fail_cal
+        with pytest.raises(RuntimeError, match="drop during calendar create"):
+            await mirror.apply(plan)
+
+        # Unrelated calendar created with same trimmed name but visibility="private" must NOT be adopted
+        wrong_vis = server_svc.db.create_calendar(
+            name="Team Cal",
+            timezone="UTC",
+            visibility="private",
+        )
+        # Matching calendar created with trimmed name and matching visibility="shared" MUST be adopted
+        right_vis = server_svc.db.create_calendar(
+            name="Team Cal",
+            timezone="UTC",
+            visibility="shared",
+        )
+
+        server_svc.before_create_calendar = None
+        resumed = await mirror.resume_pending_journal()
+        assert resumed.resumed is True
+        assert resumed.errors == ()
+
+        store = CalendarMirrorStore(sync_repo)
+        l2r, _ = store.load_identity_maps(plan.scope)
+        mapped_remote_cal = next(iter(l2r["calendar"].values()))
+        assert mapped_remote_cal == right_vis.id
+        assert mapped_remote_cal != wrong_vis.id
+    finally:
+        _close_harness(local_svc, server_svc, sync_repo)
+
+
+def test_secret_redaction_covers_x_api_key_and_basic_auth():
+    """_redact_error redacts X-API-KEY / x-api-key and Basic auth credentials."""
+    from tldw_chatbook.Calendar_Interop.calendar_mirror_service import _redact_error
+
+    err1 = RuntimeError("Header X-API-KEY: super-secret-key-99 failed")
+    red1 = _redact_error(err1)
+    assert "super-secret-key-99" not in red1
+    assert "[REDACTED]" in red1
+
+    err2 = RuntimeError("Authorization: Basic dXNlcjpwYXNzMTIz rejected")
+    red2 = _redact_error(err2)
+    assert "dXNlcjpwYXNzMTIz" not in red2
+    assert "[REDACTED]" in red2
+
+    err3 = RuntimeError("query x-api-key=another-secret-val")
+    red3 = _redact_error(err3)
+    assert "another-secret-val" not in red3
+    assert "[REDACTED]" in red3
