@@ -728,6 +728,35 @@ class TldwMCPServer:
                 logger.error(f"Error in chat_with_llm: {e}")
                 return {"error": str(e)}
 
+        # Opt-in bounded agentic delegation tool (TASK-48312, ADR-428)
+        @self.mcp.tool()
+        async def delegate_agent_turn(
+            prompt: str,
+            provider: str = "tldw_server",
+            model: Optional[str] = None,
+            cwd: Optional[str] = None,
+            mode: str = "read_only",
+            timeout_s: float = 120.0,
+        ) -> Dict[str, Any]:
+            """Delegate a bounded agentic turn to Claude, DeepSeek, or ChatGPT via Chatbook."""
+            from .agent_delegation import (
+                DelegationRequest,
+                delegation_policy_from_env,
+                execute_delegated_agent_turn,
+            )
+
+            policy = delegation_policy_from_env()
+            req = DelegationRequest(
+                prompt=prompt,
+                provider=provider,
+                model=model,
+                cwd=cwd,
+                mode="sandboxed" if mode == "sandboxed" else "read_only",
+                timeout_s=timeout_s,
+            )
+            result = await asyncio.to_thread(execute_delegated_agent_turn, req, policy)
+            return result.to_mcp_dict()
+
         # Character chat tool
         @self.mcp.tool()
         async def chat_with_character(

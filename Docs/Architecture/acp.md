@@ -4,7 +4,9 @@ This document describes the ACP destination: what it actually is (a local Agent-
 
 ## What ACP is here
 
-ACP in this app is a 3-pane destination workbench for launching and inspecting one ACP-compatible local runtime process, creating Console-followable session payloads, and exposing runtime readiness to the Console and Home. `ACPRuntimeProcessManager` spawns the configured command with `shell=False` and stdio redirected to DEVNULL, then **synthesizes** a session payload — there is no JSON-RPC/ACP protocol handling in the codebase. An empty `command` in config keeps the destination "honestly blocked".
+ACP in this app has two complementary surfaces:
+1. The TUI 3-pane destination workbench (`UI/Screens/acp_screen.py`, `ACP_Interop/runtime_process.py`) for launching and inspecting one ACP-compatible local runtime process and handing off session state to Console/Home.
+2. The real **ACP JSON-RPC 2.0 stdio server** (`ACP_Interop/acp_server.py`, `python -m tldw_chatbook.ACP`, `tldw-cli acp serve`; TASK-48312, ADR-428) running over the viewless headless runtime seam (zero Textual import), exposing `initialize`, `session/new`, `session/load`, `session/set_model`, `session/prompt`, `session/permission_response`, `session/cancel`, and `shutdown` so external IDEs/harnesses such as Antigravity can drive multi-turn Chatbook sessions across Claude, DeepSeek, and ChatGPT.
 
 ## Authoritative files
 
