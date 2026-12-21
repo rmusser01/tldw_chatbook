@@ -72,7 +72,7 @@ Before typing, the census now waits until no worker in the Console's finite grou
 - Unchanged dev fails with CI's exact message, `typing (whole burst) helper_spawns: 1 > ceiling 0`, and the same DB-only caller stack.
 - With the round-0 fix (one more group) and the same delay, it passes.
 - With the round-1 form and the same delay, typing passed. That run then failed the census's `credential poll (per tick)` `storage_admissions == 0` check (0.5 per tick, 4 admissions over 8 ticks), a check dev passed in its delayed run. I did not trace which worker paid them.
-- I repeated the delayed run twice on 9087af1087, the last code change (load average about 80-88):
+- I repeated the delayed run twice on the last code change (run as 9087af1087; bcc267f8cc after the rebase onto dev a7ab512ee3, which touched no file under `Tests/Performance/` or `scripts/`), at load average about 80-88:
   - run 1 passed;
   - run 2 failed only `visit helper_spawns: 10 > ceiling 9`, the overshoot unchanged dev also shows under load.
   In both runs typing billed 0 helper spawns and the credential-poll check passed, so that earlier failure did not recur.
