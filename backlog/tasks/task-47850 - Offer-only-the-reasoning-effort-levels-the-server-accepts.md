@@ -49,6 +49,8 @@ Cause: the offered list is `reasoning_effort_values_sent` (Chat/console_provider
 - Docs: Docs/User_Guide/settings.md (the Model defaults row).
 - Tests: Tests/Chat/test_server_reasoning_effort_levels.py (13): the chat-open probe and the send-time read narrow the list; five "nothing reported" shapes keep it; a later report without levels forgets; the send selection drops "high", keeps "xhigh"/"none", and another server is untouched; Settings' model-default selector. Before the fix: 9 failed (TypeError on `endpoint=`, and `'high' == None` on the send).
 - Verification (2026-12-21, fix/console-ux-A2-reasoning on cea07dab0e): with test_strata_providers, test_console_settings_hidden_fields, test_model_config_field_labels, test_settings_kimi_zai, test_console_context_window, test_deepseek_explicit_mode and test_local_reasoning_gateway at -n 3: 270 passed, 8 failed. The 6 test_settings_kimi_zai reds raise RecoveryRequired raw_source_selection_changed and fail identically on base; the 2 context-window reds pass serially.
+
+Diagnostic inventory (reviewed 2026-12-21): the one changed row is Chat/console_provider_support.py, 6 -> 7 calls. It is the new logger.debug in server_accepted_effort, which logs only the dropped effort level (a setting value such as "high"), with no prompt, key or model output. Docs/security/production-diagnostic-inventory.json was regenerated with --write.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
