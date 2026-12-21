@@ -27,6 +27,16 @@ def main_cli_runner() -> Any:
     import sys
     from pathlib import Path
 
+    # TASK-48314 (ADR-428): --version / -V prints semver cleanly without
+    # importing Textual or triggering recovery/storage startup.
+    if len(sys.argv) == 2 and sys.argv[1] in ("--version", "-V"):
+        from tldw_chatbook.Utils.fleet_version_and_updates import format_version_line
+        from tldw_chatbook.Utils.startup_logging import release_startup_hold
+
+        release_startup_hold()
+        print(format_version_line())
+        raise SystemExit(0)
+
     if sys.argv[1:2] == ["recovery"]:
         from tldw_chatbook.Backup_Recovery.launcher import recovery_main
         from tldw_chatbook.Utils.startup_logging import release_startup_hold
