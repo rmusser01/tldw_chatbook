@@ -168,7 +168,9 @@ class RadarDialog(SafeModalDismissMixin, ModalScreen[int | None]):
                         id=f"radar-{kind}-name",
                         compact=True,
                     )
-                    yield Button(f"Find {kind}", id=f"radar-find-{kind}", compact=True)
+                    yield Button(
+                        Text(f"Find {kind}"), id=f"radar-find-{kind}", compact=True
+                    )
                     options = [("Any " + kind, "")]
                     if key:
                         options.append((key, key))
