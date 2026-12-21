@@ -5,7 +5,6 @@ from __future__ import annotations
 import atexit
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
 import errno
 import hashlib
 import json
@@ -19,13 +18,11 @@ import time
 from typing import TypeVar
 import uuid
 
+from tldw_chatbook.Utils.timestamps import utc_now_iso
+
 _RowT = TypeVar("_RowT")
 _SAFE_RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _PROCESS_START_NS = time.time_ns()
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def owners_dir_for_db(db_path: str | Path) -> Path:
@@ -157,7 +154,7 @@ class ProcessRunLease:
                     "owner_instance_id": instance_id,
                     "host_pid": host_pid,
                     "process_start_time_ns": _PROCESS_START_NS,
-                    "started_at": _now_iso(),
+                    "started_at": utc_now_iso(),
                 },
                 sort_keys=True,
             ).encode("utf-8")
@@ -257,7 +254,7 @@ def claim_run(
         owner_instance_id=lease.owner_instance_id,
         host_pid=lease.host_pid,
         process_start_time_ns=lease.process_start_time_ns,
-        claimed_at=_now_iso(),
+        claimed_at=utc_now_iso(),
     )
     target = _claim_path(owners_dir, run_id)
     tmp_path = runs_dir / f".{target.name}.{uuid.uuid4().hex[:8]}.tmp"
