@@ -130,6 +130,15 @@ class TestKokoroValidation:
             progress_updates.append(progress_info)
 
         backend_onnx.progress_callback = progress_callback
+        mock_audio_service = Mock()
+
+        async def mock_convert(
+            audio_array, format, source_format="pcm", sample_rate=24000
+        ):
+            return b"converted_audio_chunk"
+
+        mock_audio_service.convert_audio = mock_convert
+        backend_onnx.audio_service = mock_audio_service
 
         request = OpenAISpeechRequest(
             input="This is a test for progress tracking",

@@ -1762,6 +1762,7 @@ _T45911_FILES = frozenset(
         "TTS/test_kokoro_encoded_audio_limits.py",  # 8 -> 0 of 8
         "TTS/test_kokoro_onnx_lifecycle.py",  # 34 -> 0 of 35
         "TTS/test_kokoro_pytorch_runtime.py",  # 87 -> 0 of 87 (1 skipped)
+        "TTS/test_kokoro_validation.py",  # 13 -> 0 of 14 (1 skipped)
         "TTS/test_legacy_backend_registry.py",  # 1 -> 0 of 15
         "TTS/test_legacy_bridge.py",  # 1 -> 0 of 82
         "TTS/test_local_provider_contracts.py",  # 21 -> 4 of 25
