@@ -2754,7 +2754,7 @@ _PRESERVED_FRAGMENT_EXTRAS = frozenset(
         "google_thought_signature",
         # Cohere v2 tool_plan text, echoed back on the request's assistant
         # tool_calls turn (task-267).
-        "cohere_tool_plan",
+        "cohere_tool_plan", "anthropic_thinking_blocks",
     }
 )
 
