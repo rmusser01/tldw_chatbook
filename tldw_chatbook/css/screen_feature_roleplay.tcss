@@ -75,6 +75,8 @@ $ds-home-dashboard-grid-height: 18;
 $ds-home-control-button-height: 1;
 $ds-home-compact-row-height: 1;
 $ds-home-followup-row-height: 6;
+$ds-home-calendar-max-height: 8;
+$ds-home-calendar-body-max-height: 5;
 $ds-console-workspace-grid-height: 1fr;
 $ds-console-composer-height: 1;
 $ds-library-mode-chip-height: 1;
