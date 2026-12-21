@@ -106,6 +106,18 @@ def _config_file(value: str) -> str:
     return str(path)
 
 
+def _existing_dir(value: str) -> str:
+    """Validate ``--cwd`` and return it as a resolved absolute directory path."""
+    if not value.strip():
+        raise argparse.ArgumentTypeError("needs the path of an existing directory")
+    path = lexical_path(value)
+    if not os.path.isdir(path):
+        raise argparse.ArgumentTypeError(
+            f"{path} is not an existing directory"
+        )
+    return str(path.resolve())
+
+
 def build_launch_parser(*, add_help: bool = True) -> argparse.ArgumentParser:
     """Build the one ``tldw-cli`` argument parser (both entry points use it).
 
@@ -161,7 +173,57 @@ def build_launch_parser(*, add_help: bool = True) -> argparse.ArgumentParser:
             "session); [splash_screen] in config is not changed"
         ),
     )
+    parser.add_argument(
+        "--cwd",
+        metavar="DIR",
+        type=_existing_dir,
+        help="Bind this directory immediately into a scoped Console workspace session",
+    )
+    parser.add_argument(
+        "--workspace",
+        metavar="NAME",
+        type=str,
+        help="Optional workspace name override for this launch",
+    )
+    parser.add_argument(
+        "-p",
+        "--print",
+        dest="print_prompt",
+        metavar="PROMPT",
+        type=str,
+        help="Run one non-interactive headless agent turn and print the final reply",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=("tui", "print", "json", "rpc"),
+        default=None,
+        help="Execution mode: interactive tui (default), print, json (NDJSON), or rpc (stdio JSON-RPC)",
+    )
+    parser.add_argument(
+        "--provider",
+        type=str,
+        help="Provider override for this headless or Console launch",
+    )
+    parser.add_argument(
+        "--model",
+        type=str,
+        help="Model override for this headless or Console launch",
+    )
+    parser.add_argument(
+        "--approval-mode",
+        choices=("fail-closed", "sandbox-auto", "policy-only"),
+        default="fail-closed",
+        help="Non-interactive tool approval posture (default: fail-closed)",
+    )
     return parser
+
+
+def is_headless_launch(args: argparse.Namespace) -> bool:
+    """Return True when CLI flags select a viewless non-TUI execution mode."""
+    mode = getattr(args, "mode", None)
+    if mode in ("print", "json", "rpc"):
+        return True
+    return getattr(args, "print_prompt", None) is not None
 
 
 def config_flag(argv: Sequence[str] | None = None) -> str | None:
@@ -215,3 +277,5 @@ def apply_launch_options(app: Any, args: argparse.Namespace) -> None:
     """
     app._cli_focus_override = bool(args.focus)
     app._cli_no_splash = bool(args.no_splash)
+    app._cli_cwd = getattr(args, "cwd", None)
+    app._cli_workspace = getattr(args, "workspace", None)
