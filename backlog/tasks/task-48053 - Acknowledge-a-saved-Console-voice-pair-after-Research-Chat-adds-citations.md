@@ -23,6 +23,7 @@ CodeRabbit on #4307 identified a lost acknowledgement on dev after #4250. A subs
 - [x] #2 No stale publication, trace import, duplicate writes or changes to the citation occur on recovery or retry.
 - [x] #3 Unchanged retries still reconcile and incomplete or conflicting records still fail closed. Cover these boundaries with targeted tests.
 - [x] #4 Both Console voice handoffs distinguish saved recovery from unconfirmed recovery, with no receipt data crossing into audio and no publication authority.
+- [x] #5 Mismatched persistence results cannot confirm a save, publish a pair or authorize trace import.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -43,6 +44,7 @@ Review follow-up on #4316
 ADR required: yes
 ADR path: backlog/decisions/338-low-latency-speculative-duplex-voice-pipeline.md
 Reason: Amend the existing voice isolation contract for one additional terminal category. No new owner or data payload.
+4. Verify the returned destination, leaf and promotion identities before retaining the receipt. Test immediate and retried results.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -56,6 +58,7 @@ A real workspace citation written after a successful SQLite commit reproduced th
 PR #4316 review follow-up. Both Console adapters now read the same terminal disposition from VoicePromotionOutcome. The coordinator retains saved_recovery in its snapshot and only promoted authorizes normal continuation. The isolated terminal record carries a category without a receipt, promotion ID or content. This amends the terminal categories in ADR-338 while retaining its parent authority and protected draft rules.
 
 The new isolated test initially received generic recovery for a confirmed save. All 436 targeted tests passed with the local voice AEC component built in an isolated directory. These cover the synchronous and asynchronous adapter, the encoded terminal record, pending speech, promotion races, process imports and the SQLite citation regression. Both Ruff gates, formatting and repository preflight passed.
+Both immediate and retried foreign receipt results incorrectly reported saved recovery in ten cases. The owner and store now share destination and identity validation. A mismatched receipt can no longer authorize acknowledgement or trace import. All 68 promotion and race tests passed.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

@@ -843,3 +843,48 @@ async def test_lost_voice_acknowledgement_after_research_citation(tmp_path):
             )
         finally:
             db.close_connection()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost_ack", [False, True])
+@pytest.mark.parametrize(
+    "field",
+    [
+        "conversation_id",
+        "user_message_id",
+        "assistant_message_id",
+        "active_leaf_message_id",
+        "terminal_receipt_id",
+    ],
+)
+async def test_foreign_voice_commit_is_never_acknowledged_or_imported(field, lost_ack):
+    from tldw_chatbook.Audio.voice_process_types import VoiceTerminalDisposition
+
+    store, session_id, context, commit, registry, snapshot, events = _winning_case()
+    foreign = replace(commit, **{field: str(uuid4())})
+
+    def persist(**kwargs):
+        events.append("pair")
+        if lost_ack and len(events) == 1:
+            raise RuntimeError("lost acknowledgement")
+        return foreign
+
+    store.persistence.commit_completed_voice_pair = persist
+    owner = VoicePromotionOwner(lambda: store, sync_runner=_inline)
+    outcome = await VoiceWinningPromotion(
+        owner,
+        trace_registry=registry,
+        trace_context_factory=lambda *_: events.append("trace context"),
+        trace_importer=lambda *_: events.append("import"),
+        sync_runner=_inline,
+    ).promote(context, snapshot)
+
+    assert outcome.terminal_disposition is VoiceTerminalDisposition.RECOVERY
+    assert outcome.saved_receipt_id is None
+    assert outcome._commit is None
+    assert events == ["pair"] * (2 if lost_ack else 1)
+    assert registry.retained_bytes == 0
+    assert store.active_leaf(session_id) is None
+    handle = owner.recovery_for_session(session_id)
+    assert handle is not None
+    assert owner.discard_recovery(handle)

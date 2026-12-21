@@ -16369,7 +16369,6 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             CompletedVoicePairCommit,
             ConsoleVoicePromotionLease,
             VoicePromotionContext,
-            derive_voice_promotion_identities,
         )
 
         if (
@@ -16380,23 +16379,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             raise TypeError("lease, commit, and context must be voice-promotion values")
         with self._voice_promotion_lock:
             try:
-                if (
-                    lease.destination.persisted_conversation_id
-                    != commit.conversation_id
-                    or commit.active_leaf_message_id != commit.assistant_message_id
-                ):
-                    raise RuntimeError(
-                        "Durable voice commit does not match its claimed destination."
-                    )
-                identities = derive_voice_promotion_identities(context.promotion_id)
-                if (
-                    commit.user_message_id != identities.user_message_id
-                    or commit.assistant_message_id != identities.assistant_message_id
-                    or commit.terminal_receipt_id != identities.terminal_receipt_id
-                ):
-                    raise RuntimeError(
-                        "Durable voice commit does not match its promotion identity."
-                    )
+                commit.validate_destination(lease.destination, context.promotion_id)
                 return self._publish_voice_pair(
                     lease=lease,
                     context=context,

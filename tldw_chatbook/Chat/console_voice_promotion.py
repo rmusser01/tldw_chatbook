@@ -349,6 +349,27 @@ class CompletedVoicePairCommit:
         if (self.user_revision_id is None) is not (self.assistant_revision_id is None):
             raise ValueError("voice revision identities must be supplied together")
 
+    def validate_destination(
+        self, destination: ResolvedVoicePromotionDestination, promotion_id: str
+    ) -> None:
+        """Reject a receipt for any other conversation, leaf or promotion."""
+        if (
+            destination.persisted_conversation_id != self.conversation_id
+            or self.active_leaf_message_id != self.assistant_message_id
+        ):
+            raise RuntimeError(
+                "Durable voice commit does not match its claimed destination."
+            )
+        identities = derive_voice_promotion_identities(promotion_id)
+        if (
+            self.user_message_id != identities.user_message_id
+            or self.assistant_message_id != identities.assistant_message_id
+            or self.terminal_receipt_id != identities.terminal_receipt_id
+        ):
+            raise RuntimeError(
+                "Durable voice commit does not match its promotion identity."
+            )
+
 
 class VoicePairSavedWithCitations(RuntimeError):
     """The original save is confirmed, but the frozen pair is stale."""
@@ -763,13 +784,18 @@ class VoicePromotionOwner:
                     )
 
                 try:
-                    committed = await self._sync_runner(commit)
+                    candidate = await self._sync_runner(commit)
                 except VoicePairSavedWithCitations:
                     raise
                 except Exception:
                     # The first call may have committed before reporting failure.
                     # The persistence seam is idempotent and reconciles by promotion ID.
-                    committed = await self._sync_runner(commit)
+                    candidate = await self._sync_runner(commit)
+                # Only a matching receipt can prove a save if publication fails.
+                if type(candidate) is not CompletedVoicePairCommit:
+                    raise TypeError("Expected a durable voice commit.")
+                candidate.validate_destination(claim.lease.destination, claim.promotion_id)
+                committed = candidate
                 store.publish_durable_voice_pair(
                     claim.lease,
                     committed,
