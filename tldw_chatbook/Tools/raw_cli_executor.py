@@ -464,7 +464,11 @@ def failure_hint(exit_code: int | None, output: str) -> str | None:
     return None
 
 
-def validate_raw_cli_request(request: RawCliRequest) -> RawCliRequest:
+def validate_raw_cli_request(
+    request: RawCliRequest,
+    *,
+    max_timeout_seconds: float = MAX_RAW_TIMEOUT_SECONDS,
+) -> RawCliRequest:
     """Validate and normalize a request crossing the executor boundary."""
     if request.caller not in ("user", "model"):
         raise ValueError("raw CLI caller must be user or model")
@@ -482,16 +486,34 @@ def validate_raw_cli_request(request: RawCliRequest) -> RawCliRequest:
     if violation is not None:
         raise RawCliHardlineViolation(violation)
 
+    from tldw_chatbook.Tools.raw_shell_host_ergonomics import (
+        EXTENDED_RAW_TIMEOUT_MAX_SECONDS,
+    )
+
+    if (
+        isinstance(max_timeout_seconds, bool)
+        or not isinstance(max_timeout_seconds, (int, float))
+        or not math.isfinite(max_timeout_seconds)
+        or max_timeout_seconds <= 0
+    ):
+        raise ValueError("raw CLI max_timeout_seconds must be a finite positive number")
+    timeout_ceiling = min(float(max_timeout_seconds), EXTENDED_RAW_TIMEOUT_MAX_SECONDS)
+
     timeout = request.timeout_seconds
     if (
         isinstance(timeout, bool)
         or not isinstance(timeout, (int, float))
         or not math.isfinite(timeout)
         or timeout <= 0
-        or timeout > MAX_RAW_TIMEOUT_SECONDS
+        or timeout > timeout_ceiling
     ):
+        ceiling_display = (
+            int(timeout_ceiling)
+            if timeout_ceiling.is_integer()
+            else timeout_ceiling
+        )
         raise ValueError(
-            "raw CLI timeout must be greater than 0 and at most 300 seconds"
+            f"raw CLI timeout must be greater than 0 and at most {ceiling_display} seconds"
         )
 
     try:
@@ -609,10 +631,25 @@ def resolve_checked_workspace_shell_argv(request: RawCliRequest) -> tuple[str, .
 
 def build_scrubbed_environment(
     source: Mapping[str, str] | None = None,
+    *,
+    include_dev_toolchains: bool = False,
+    extra_passthrough_globs: tuple[str, ...] = (),
+    extra_denylist_globs: tuple[str, ...] = (),
 ) -> dict[str, str]:
-    """Copy only shell usability variables into a new empty environment."""
+    """Copy shell usability (and optional dev-toolchain) variables into a new environment."""
     source = os.environ if source is None else source
-    return {key: source[key] for key in _SHELL_ENVIRONMENT_KEYS if key in source}
+    if not include_dev_toolchains and not extra_passthrough_globs and not extra_denylist_globs:
+        return {key: source[key] for key in _SHELL_ENVIRONMENT_KEYS if key in source}
+    from tldw_chatbook.Tools.raw_shell_host_ergonomics import (
+        build_host_dev_environment,
+    )
+
+    return build_host_dev_environment(
+        source,
+        include_dev_toolchains=include_dev_toolchains,
+        extra_passthrough_globs=extra_passthrough_globs,
+        extra_denylist_globs=extra_denylist_globs,
+    )
 
 
 def _stream_fileno(stream: Any) -> int:
