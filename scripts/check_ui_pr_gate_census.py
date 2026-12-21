@@ -1692,6 +1692,9 @@ MINIMUM_FILES = 3335
 # buttons painted whole at 80x24) as three node ids of the node-split
 # recovery-reason file; 3335 + 3.
 MINIMUM_FILES = 3338
+# TASK-45711 (2026-12-21): six mounted ConsoleWorkflowStatus verification
+# receipt & handoff UI pins added to scripts/ui_pr_gate_census.txt; 3338 + 6.
+MINIMUM_FILES = 3344
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
