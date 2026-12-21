@@ -447,3 +447,38 @@ def test_local_reply_with_content_or_ordinary_stop_is_unchanged(
         payload = _completion(finish_reason, reasoning_content="x", **reply)
         _wire_response(monkeypatch, json.dumps(payload))
         assert _local_completion() == payload
+
+
+@pytest.mark.parametrize(
+    "choice",
+    [
+        {"text": "A truncated rep", "finish_reason": "length"},
+        {
+            "message": {
+                "role": "assistant",
+                "content": None,
+                "function_call": {"name": "calculator", "arguments": "{}"},
+            },
+            "finish_reason": "length",
+        },
+    ],
+    ids=["legacy-text", "legacy-function-call"],
+)
+@pytest.mark.parametrize("streaming", [True, False])
+def test_local_legacy_reply_shapes_keep_a_cut_off_answer(
+    monkeypatch, choice, streaming
+):
+    """TASK-47844 review: only ``content`` and ``tool_calls`` counted as a
+    reply, so a cut-off reply in the legacy completions shape
+    (``choices[0].text``) or a legacy ``function_call`` read as a budget spent
+    thinking and lost its partial answer."""
+    if streaming:
+        chunk = dict(choice)
+        if "message" in chunk:
+            chunk["delta"] = chunk.pop("message")
+        _wire_response(monkeypatch, _sse(_THOUGHT, {"choices": [chunk]}))
+        assert list(_local_stream())[-1] == "data: [DONE]\n\n"
+    else:
+        payload = {"choices": [choice]}
+        _wire_response(monkeypatch, json.dumps(payload))
+        assert _local_completion() == payload
