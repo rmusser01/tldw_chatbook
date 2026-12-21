@@ -105,6 +105,25 @@ WIDGET_TESTS = [
 # TASK-78214: the mounted reply tests run for their owners and nightly.
 # A generic UI or Widgets change already fills a nine-file smoke shard.
 CONSOLE_REPLY_PUBLICATION = "Tests/UI/test_console_reply_publication.py"
+FIRST_SEND_GUARDS = {
+    "Tests/Chat/test_console_first_send_review_imports.py": (
+        "tldw_chatbook/Chat/console_agent_",
+        "tldw_chatbook/Chat/console_code_review",
+        "tldw_chatbook/Chat/console_review_",
+        "tldw_chatbook/Agents/code_review",
+        "tldw_chatbook/Agents/agent_lesson_promotion.py",
+        "tldw_chatbook/Chat/console_received_dispatch.py",
+        "tldw_chatbook/Chat/console_first_send_modules.py",
+    ),
+    "Tests/Performance/test_first_send_warmup_gc_overlap.py": (
+        "tldw_chatbook/Utils/ui_responsiveness.py",
+        "tldw_chatbook/Utils/text_selection_crash_guard.py",
+        "tldw_chatbook/Chat/console_first_send_modules.py",
+        "tldw_chatbook/UI/Console_Modules/transcript.py",
+        "tldw_chatbook/Widgets/Console/console_transcript.py",
+        "tldw_chatbook/app_idle_warmup.py",
+    ),
+}
 SUBSYSTEM_TESTS = {
     # List modules before their folder: `select_changes` takes the first key.
     "tldw_chatbook/Chat/console_launch_wake.py": [*CHAT_TESTS, MOVED_HISTORY_APP],
@@ -984,6 +1003,9 @@ def select_changes(
         # importers still load (TASK-43230; it used to go broad).
         if subsystem and Path(path).suffix in {".py", ".tcss"}:
             targets.update(SUBSYSTEM_TESTS[subsystem])
+            targets.update(
+                guard for guard, inputs in FIRST_SEND_GUARDS.items() if path.startswith(inputs)
+            )
         if status != "D":
             targets.update(HARNESS_SUITES.get(path, ()))
         first = None
