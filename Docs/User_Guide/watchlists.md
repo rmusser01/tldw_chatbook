@@ -94,6 +94,416 @@ are, compare **Last successful check** in the briefing review with
 old items. Select the feed and use **Check now** to fetch it manually.
 [See how to restart automatic checks](#stop-or-pause).
 
+## Follow papers with Research Radar
+
+1. Open **Ctrl+5 → Sources → New radar** with Local selected. From a local
+   Research session, **Watch question** copies the current question into the
+   same form. Server questions stay on the server.
+2. Edit the query, choose any combination of arXiv, OpenAlex and Crossref, and set an initial lookback
+   (1–3650 days), overlap (0–30 days, default 1), page size (1–100) and check interval. Required terms must
+   all appear in the title or abstract. Any excluded term removes the match.
+   These comma-separated filters run locally and ignore case.
+3. Pick a source label that can appear in schedules. Choose a Watchlist or
+   name a new one. **Preview** sends the query and dates to each selected
+   provider. Compare the provider query and date basis with the local reasons
+   for including or excluding examples. A ranked snapshot has unknown completeness. Editing the form requires
+   another preview. **Escape** cancels without creating a subscription.
+4. **Save watch** enables repeated requests while the app and Watchlist
+   scheduler are running. Use **Sources → Check now** to collect immediately.
+   In **Sources**, select the watch and choose **Edit radar** to change the
+   query, **Pause** or **Resume**. Pausing keeps history. Changes affect all
+   lists that share the source. A changed search or overlap restarts the lookback.
+   Changing just the interval preserves progress.
+5. To try a different search on a shared watch, choose **Create independent copy**.
+   Select or name a destination list, preview the impact, then choose **Save copy**.
+   The original stays in every linked list. The copy starts with no papers, progress,
+   or feedback. Analysis stays off until you enable it for that copy.
+
+Removing a Radar source from its last list pauses collection and turns off
+analysis. Reattaching it keeps the earlier papers and decisions. Use **Resume**
+to collect again, then enable analysis separately if you want model requests.
+Removing one membership from a shared watch leaves the other lists running.
+
+**Read** distinguishes a quiet check from incomplete coverage. Check **Runs**
+for counts, provider errors, last completed date and next check. Each check
+fetches at most one page per outstanding provider. **Check now** continues
+unfinished pages or missed windows. Runs shows the earliest retry time when
+a provider asks for a delay. Without a usable hint, the first delay is 15
+minutes for rate limits and one minute for temporary failures. Repeated
+failures increase that delay up to one hour. Other providers can still
+collect new dates. A rejected continuation gets one replay from page one.
+At a permanent page limit, narrow the search or shorten the lookback.
+
+If **Runs** reports unreadable progress, Radar sets aside only that provider's
+saved position. Other providers can still collect new dates. Use **Check now**
+or wait for the next scheduled check to replay the displayed lookback from
+page one. Coverage stays incomplete until the replay succeeds. Earlier dates
+outside that window remain unverified. The recovery day counts as a backfill
+for trends, and existing reader items keep their history.
+
+**Checked** is when Radar checked the provider. **First seen** marks new
+items collected in that check. Provider dates refer to arXiv submissions,
+OpenAlex publication dates or Crossref deposits and revisions. Increasing
+overlap revisits more days before the last completed date and can catch
+late indexing. Older arXiv and OpenAlex revisions can still be missed.
+
+Preview and collection check dates against both ends of the requested window.
+Timestamps count on their UTC day. A year or month alone is eligible if it
+overlaps the window. When the date is missing, Radar relies on the provider's
+date filter. Neither case supplies an exact day for Runs. Malformed dates and
+dates entirely outside the window leave that provider incomplete. Review
+**Runs** and use **Check now** to retry. An old paper can qualify when its
+Crossref deposit falls inside the window. Radar uses the deposit date and
+time when available, then the deposit timestamp or supplied date parts.
+
+Preview and collection check the same paper links and identifiers. A malformed
+DOI, journal DOI or unsafe link leaves the whole provider page pending with
+no examples. Other providers can finish. Resolver tracking parameters and
+fragments do not change a DOI. A punctuation mark can belong to the DOI
+itself, so check a trailing period if two papers look alike.
+
+A short OpenAlex work ID and its full OpenAlex URL identify the same paper,
+even without a DOI. If older records already point to different works, Radar
+flags a conflict and keeps both reading histories. Dated arXiv results need
+a versioned record link without a query or fragment.
+Two versions of one arXiv paper count as a repeated work within one search
+window. A later check can still collect a new version. Inconsistent totals or repeated records restart the affected
+date window at page one. The last complete date stays unchanged until a
+consistent replay finishes. Previously collected papers remain available.
+
+For an identifier conflict, select the source's run and open **Radar analysis**.
+Compare the stored and candidate DOIs, provider ID and version. This includes
+older arXiv IDs that were shortened to the archive name. Verify the original
+paper before relying on it. Review is read-only. Radar keeps the original
+reader decisions and flags incomplete coverage while the conflict remains.
+
+Collection uses no model. Optional **Briefings** use stored items on their
+own schedule and can send source labels, queries, titles, links and abstracts
+to the configured model. The research evidence section links each search
+match to its items and flags incomplete coverage. A citation identifies
+a selected item. Check the paper itself before relying on a claim.
+
+When two watches find the same revision of the same work and version,
+the briefing sends one excerpt of the revised abstract. A queued item leads
+the group. The report keeps the individual item references and provider
+links. Different revisions and notices remain separate. Each list keeps
+its own briefing history.
+
+When several numbered versions appear together, a paper without a version
+number joins one of them only if its abstract matches that version alone.
+Distinct abstracts keep their own excerpts. A title-only item can still
+lead a group when the supplier of the abstract is unambiguous.
+
+An empty briefing still records coverage in **Reports**. Look for the run
+number beside an unchecked, late, failed or truncated provider. A quiet
+check found no records. An empty curated queue can also mean that papers
+are available but none were selected. Empty briefings use no model and
+leave the previous selection watermark in place. Read and both kinds of
+report check every provider in the saved watch. A missing provider receipt
+counts as unchecked, even if the other providers finished. A missing check
+time counts as late. Look in **Runs** for the last check and any gaps.
+
+### Resume after recovery
+
+Restoring a profile keeps its papers, watches and pending analysis jobs. Automatic
+Radar checks, paper analysis and Radar briefings wait for local review. A normal
+restart of an authorized installation needs no extra approval.
+
+Both approvals apply even when the only new item is a revision or an editorial
+notice. A mixed briefing waits as a whole. Your selection stays pending. You can
+still generate a briefing from a selection containing only ordinary feeds.
+
+1. In **Watchlists → Sources**, inspect each academic watch and its provider
+   queries. Pause any watch you want to keep offline. **Preview** is a separate,
+   explicit network request.
+2. In **Runs → Radar analysis**, check the provider, model, daily limits and
+   outstanding jobs. Disable analysis if you do not want paid calls. Review each
+   list's briefing schedule and model separately.
+3. In **Backup and restore → Restored profiles**, review the displayed recovery
+   generation. Use **Approve settings** and **Approve subscriptions** only when
+   ready. Each applies across the profiles in that recovery. Neither approves
+   server sync. A changed analysis route still needs review in Radar analysis.
+4. Use **Check now** or wait for a scheduled check. If the recovery generation
+   changes, reopen Restored profiles and review it again.
+
+### Follow an author, journal or institution
+
+Choose **OpenAlex** alone, enter a topic, then type a name and use **Find author**,
+**Find journal** or **Find institution**. Find sends the name to OpenAlex. Check
+the returned ID against available affiliations, ORCID, ISSN, publisher or country.
+Select the intended ID even if there is only one candidate. Clear the name and
+selection to remove a restriction. You can also choose a publication type.
+
+Preview checks the candidate IDs against each work. With both an author and an
+institution selected, the affiliation must belong to that author. Leave the
+institution empty to keep following a researcher who changes employers. Other
+providers cannot apply those restrictions. The dialog explains which searches
+are available only interactively and blocks incompatible combinations.
+
+### Inspect versions and notices
+
+Open a paper in **Read** and press **v** to see the discovery run and
+its coverage. Read and Reports preserve the original match reasons and
+evidence scope when you edit a watch. Older items can show unknown criteria.
+**Escape** returns to the selected paper. Choose a record and **Open original**
+to visit its URL. The history shows provider records, arXiv versions and explicit
+links such as Crossref preprints, corrections and retractions. Reported
+retractions stay visible above saved analysis. Similar titles alone never link
+papers. Radar can only report changes returned by the selected searches.
+Older papers outside the date window may have newer notices that a query misses.
+
+If a returned record no longer matches the watch, an explicit correction or
+retraction can still warn about a known paper in that watch. Radar skips
+ambiguous links and keeps excluded paper text out of the reading list.
+**Current input** identifies the record supplying the title and abstract.
+It can differ from the discovery record when another provider fills in an
+abstract. Review the changed input before authorizing fresh analysis.
+
+**Abstract unavailable** means a provider omitted the text. History keeps
+the last observed abstract and its original source. When the supplying
+record loses its abstract, Radar withholds its findings and pauses analysis
+of that input. The gap and the return of unchanged text create no revision
+alert. An unchanged completed analysis becomes available again without a
+new charge. A different abstract produces a revision, and explicit
+corrections and retractions still apply.
+
+### Enable optional analysis
+
+**Known limits in this draft** · Lowering the limits on the same model can
+leave a previously reserved request eligible to run. A request blocked by
+the final restore check can also reduce the displayed allowance. Leave
+analysis off if you need a strict spending limit. See the
+[analysis audit](../superpowers/qa/2026-12-21-research-radar-integration-audit.md#task-48211).
+
+Select a local academic run in **Runs → Radar analysis**. Review the configured
+model and daily limits. **Enable / update** authorizes sending stored and future
+paper titles and available abstracts from that source to this model. The choice
+applies across Watchlists sharing the source. Review a changed model before
+enabling it. Collection and scheduled briefings have independent controls.
+
+While Chatbook runs, the worker checks for work once a minute, one request at
+a time. It reserves a conservative token estimate and projected USD cost before
+each attempt. Unknown pricing blocks the call. The daily allowance resets at
+midnight UTC. These limits use catalog estimates and cannot guarantee a provider's
+final invoice. Sent requests consume their reservation. After three transport
+failures, **Retry** authorizes a new attempt cycle within the remaining allowance.
+
+Automatic analysis skips papers with blocking notices, including corrections,
+retractions and superseded versions. A notice found before dispatch releases
+the unused reservation. If it arrives while the model is running, the request
+still counts against the allowance and Radar discards its result. Earlier
+completed analysis remains in history. The usual approval rules still apply
+to changed inputs.
+
+**Unusable** means the model returned malformed output. It produces no card
+and does not count as a completion. Choose **Retry** for another paid attempt
+on the same input, up to three attempts in total. The queue shows how many
+are eligible and how many reached that limit. A valid answer with missing
+fields still shows **Unknown**. If only some quotations match, only those
+passages appear. Discovery and briefings can continue without a card.
+
+If the title, abstract or analysis prompt changes, the previous result can
+become **stale**. In **Runs → Radar analysis**, check the route, daily limits
+and stale count. **Approve revisions** enables that route and admits up to 50
+new or revised inputs. A new revision can incur a charge. **Retry** retries
+unsuccessful jobs. Removing and reattaching the last list leaves an unusable
+response blocked until you choose **Retry**. Earlier attempts still count
+toward the limit and daily budget. An unchanged completed input keeps its
+original result.
+
+**Pending** includes eligible papers beyond the 50-job admission batch.
+**Unadmitted** counts papers still waiting for a slot in the queue. The oldest
+age covers admitted jobs. Arrivals and completions cover the last 60 minutes.
+Retries keep their original arrival time. For example, with six completions,
+two arrivals and eight remaining jobs, the estimate is two hours. Drain time
+stays unknown without an hour of history, when the queue is blocked, or when
+arrivals equal or exceed completions. **Disable** cancels pending work and discards
+late responses. A request already sent may still be billed. Previous results
+remain available under **Read → v**. Verify model output against the original.
+
+### Read an evidence card
+
+Select a paper in **Read** and press **v**. A finished card shows the input
+scope, then passages for the question, method, sample, findings and limitations.
+The numbers in brackets give the start and end character positions in the
+named section, counting from zero and excluding the end. **Open cited paper**
+opens the selected record, even when its history also lists another version
+or a retraction. Check any warning before using the paper.
+
+The model sees up to 500 title characters and 5,000 abstract characters.
+A finding needs a complete sentence that can be located only once in the
+available body text. Radar withholds title matches, cropped quotations,
+repeated passages and findings that touch the cutoff of a longer abstract.
+Other verified fields remain available. The same check applies when you
+reopen or export a report and when you draft a note. Previously accepted
+notes stay unchanged.
+
+A matching quotation establishes where the text occurs. The model can still
+misclassify it. Missing or unverifiable fields show **Unknown**. Inference and
+opportunity are model suggestions. Older unstructured results are labeled
+unverified. Briefings can include ready passages with their item references.
+They skip missing cards and never start analysis.
+
+In **Reports**, read model interpretation separately from **Exact quotations**.
+Each quotation shows the item, provider version when known, input fingerprint
+prefix, section and character range. Match the item in **Read** and press **v**
+to inspect its history. An item reference alone does not verify a sentence.
+Changing models leaves earlier quotations linked to their original analysis
+while the input and access remain valid. If a paper changes, is removed,
+or leaves the list, the original reference can
+show **Verification unavailable**. Older reports have no retroactive bindings.
+
+Lines marked **Model |** are literal text. A heading or link on those lines
+is part of the model response. Older reports with mixed prose and evidence
+show the original body as unverified text. Radar checks passage access again
+when you save a Markdown export.
+
+At 80 columns, use **Tab** to reach **New radar** in Sources. In Read,
+if the list is collapsed, focus the Feed Items grip and press **Enter** to
+open it. Select the paper and press **v** for discovery coverage and evidence.
+**Escape** returns to the selected row.
+
+**Read → v** also shows provider retrieval times, links and fingerprints.
+Records predating the upgrade can have unknown fingerprints. A revised
+abstract generates one reader event per watch even when two providers
+report the same change under different titles. Both records remain in history.
+Whitespace, link and title cleanup leave
+your reading decision intact. Check the earlier and later text in history.
+
+A correction, retraction or newer numbered version can disqualify a finding
+even if the notice falls outside the briefing window. If evidence changes
+during generation, Radar withholds the generated conclusions. Opening an
+older report shows current warnings above its original text.
+This includes changes to any source behind a shared revision excerpt.
+Reopening or exporting a report identifies the affected item even if the
+provider changed its abstract without changing the version number.
+
+### Explore and rank a watch
+
+1. Choose a local academic run in **Runs → Radar analysis → Explore papers
+   and trends**. This works with analysis disabled. The question starts with
+   your saved query. Edit it and choose **Rank by terms** to try another
+   question locally. **Previous** from the first result jumps to the bottom.
+2. Use **Toggle seed** on an example paper. Scores explain matching terms and
+   the closest selected example. **Use local semantics** optionally fits a
+   local text model for this view. If scikit-learn or enough usable text is
+   unavailable, term ranking stays active. No hosted embedding service is used.
+3. Choose **Relevant**, **Irrelevant** or **Already known**. The paper stays
+   selected as its position changes. Relevant and irrelevant votes also
+   influence unrated papers with shared terms. **Undo vote** removes the
+   current judgment. Confirm **Clear all votes for this source** to reset
+   feedback while keeping seeds. Toggle seeds off for a pure keyword baseline.
+   Choices persist locally across lists sharing this watch. They leave read
+   status, briefing selection and other watches alone.
+4. Review suggested terms or choose an available OpenAlex reference and use
+   **Open citation**. Only references collected with the updated watch are
+   available, up to 25 per record. To change collection, open **Sources →
+   Edit radar**, preview the revised search and save it. Exclusions apply
+   before scoring. All remaining discoveries are available regardless of score.
+
+### Compare topics
+
+Enter up to five comma-separated words or phrases and choose **Compare weeks**.
+The report compares three seven-day periods through yesterday UTC. Each
+fraction counts distinct papers first discovered by this watch that match the
+topic in the original title or abstract, over all distinct discoveries in that
+period. Later revisions leave those matches and examples unchanged. Papers
+without a discovery receipt still count toward the total. The report labels
+the topic counts as partial and withholds comparisons when evidence is missing.
+The dates describe when this watch discovered each work. Select a matching paper by topic and day to open it.
+
+The report shows the latest change in paper count and each period's share.
+It withholds comparisons for missing checks, backfills, scope changes or fewer
+than five works in any period. Relative change requires at least three hits in
+the previous period. A topic emerging from zero can still show raw counts and
+corpus shares. Convergence requires both rising joint share and a rising
+fraction of either topic's papers that contain both. The app records daily
+coverage from the upgrade onward. A new watch may need three full weeks after
+its initial backfill before comparisons are available.
+
+### Review papers with Library
+
+If collection updates a paper while you open a comparison, the quoted
+finding and displayed abstract can come from different revisions. Reopen
+the comparison and check the original before accepting a note addition.
+
+Select an academic run in **Runs → Radar analysis → Review papers with Library**.
+Use **Space** to select up to 12 papers. You can compare stored titles and
+abstracts even when automatic analysis is disabled.
+
+1. Choose a named **Local** Research workspace. The list includes attached
+   notes and media allowed by local policy and the workspace's retrieval
+   scope. An explicitly empty scope gives no results. If the list is empty,
+   check membership and retrieval selection in Research.
+2. Select up to 12 Library items, review the displayed processing destination
+   and choose **Allow and compare locally**. Closing the dialog without that
+   action leaves the Library bodies unread. This comparison uses on-device
+   term matching (TF-IDF) over the first 12,000 characters of each selection.
+   It makes no cloud or chat request.
+3. Check the cited excerpts. **Overlap** means shared wording. **Possible
+   novelty** identifies abstract sentences without matching terms in the
+   selected excerpts. **Missing evidence** describes the limits. A missing
+   match cannot establish that a finding is new. If local retrieval fails,
+   the dialog reports that novelty is unknown.
+
+Radar searches the whole authorized chunk before choosing the text to
+show. Each excerpt gives character offsets in the selected source. Long
+paper sentences retain their qualifiers. If the 5,000-character abstract
+limit cuts off the last statement, Radar withholds it. Open the original
+from **Read** to check the missing context.
+
+Changing selections clears the comparison. While it is visible, the dialog
+rechecks access and evidence every five seconds and before reuse. Reopen
+review after a workspace, account or permission change. Library excerpts
+stay out of paper judgments, briefing prompts and proposed additions.
+
+#### Review a candidate contradiction or replication
+
+Choose exactly two distinct papers in the same watch and select **Review
+pair**. This step needs no Library selection. Read the cited method, sample
+and outcome on each card. Compare the intervention in the quoted questions.
+A sample of 40 adults can be comparable to 80 adults. Two samples of 40
+without a population description are insufficient. Radar requires matching
+methods, population descriptions, intervention context and endpoint before
+it compares directions such as “Recall improved” and “Recall declined”.
+The automatic check recognizes a limited set of English question and outcome
+forms. Ambiguous or negated results stay uncertain. Different endpoints or
+missing intervention context make a pair incomparable.
+
+Check the full descriptions of the method, population and intervention.
+For example, “adults” alone could hide a difference between young and older
+adults, and “randomized trial” could be part of “nonrandomized trial”.
+Incomplete or ambiguous labels prevent a comparison suggestion.
+
+A finding must identify a single complete sentence in the abstract. If the
+model omitted a qualification or the sentence occurs more than once, inspect
+the source context in **Review pair**. Earlier decisions require fresh review
+under the updated comparison rules.
+
+Choose **Confirm** or **Dismiss** after inspecting the evidence. Select the
+same two papers in either order to revisit your decision. A new briefing
+that includes both papers labels the candidate or reviewed judgment. An
+editorial correction, changed evidence or revised comparison rule invalidates the earlier judgment.
+Published briefings remain historical snapshots.
+
+#### Update a synthesis note
+
+After a local comparison, choose an existing destination note in the same
+workspace and select **Preview additions**. Review the additions grouped by
+question, original links and hypotheses. A correction proposes a warning
+instead of repeating the earlier finding. Gap prompts count readable selected
+excerpts sharing words with the finding. Shared wording does not imply
+agreement, and a missing match cannot establish novelty. Human-confirmed
+comparisons appear as separate selectable judgments when both papers are
+current and selected. The preview omits private excerpts. Only approved
+additions, including any overlap counts they show, enter the destination note.
+
+Use **Space** to choose individual additions and **Append selected** to save
+them. **Discard draft** leaves the note unchanged. If another edit intervenes,
+compare again and review the new draft. Existing note text stays in place.
+Keep the short Radar reference on each addition so subsequent drafts can
+skip it. Removing a watched paper leaves previously accepted note text intact.
+
 ## Checking a source while a check is already running
 
 One check of a given page runs at a time. If you press **Check now** for a
