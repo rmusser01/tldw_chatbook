@@ -11,8 +11,12 @@ from textual.widgets import Button, Input, Select, Static
 
 from ...DB.research_radar import RadarStore
 from ...Subscriptions.db_offload import run_db_off_loop
-from ...Subscriptions.radar_analysis import AnalysisQueue, default_route, ready_cards
-from ...Subscriptions.radar_history import history, notices_for
+from ...Subscriptions.radar_analysis import (
+    AnalysisQueue,
+    cards_with_notices,
+    default_route,
+)
+from ...Subscriptions.radar_history import history
 from ...Subscriptions.radar_collection import run_detail
 from ...Subscriptions.radar_briefing import discovery_note
 from .radar_explore import DetailDialog, ExploreDialog
@@ -36,14 +40,19 @@ def _conflict_page(db, source, offset):
 
 def _read(queue, source, item):
     if item:
-        records = history(queue.db, item)
-        card = ready_cards(queue.db, [item]).get(item)
-        row = queue.db.conn.execute(
-            """SELECT i.url,i.extracted_data,i.run_id,r.stats_json FROM subscription_items i
-            LEFT JOIN local_watchlist_runs r ON r.id=i.run_id AND r.source_id=i.subscription_id
-            WHERE i.id=?""",
-            (item,),
-        ).fetchone()
+        db = queue.db
+        with db.artifact_read_snapshot() as conn:
+            records = history(db, item)
+            cards, notices = cards_with_notices(db, [item])
+            card = cards.get(item)
+            warnings = notices.get(item, ())
+            results = "" if card else queue.results(item)
+            row = conn.execute(
+                """SELECT i.url,i.extracted_data,i.run_id,r.stats_json FROM subscription_items i
+                LEFT JOIN local_watchlist_runs r ON r.id=i.run_id AND r.source_id=i.subscription_id
+                WHERE i.id=?""",
+                (item,),
+            ).fetchone()
         receipt = ""
         if row:
             term, note = discovery_note(row[1], url=row[0])
@@ -57,8 +66,6 @@ def _read(queue, source, item):
                 if coverage
                 else "Discovery coverage unavailable"
             )
-        warnings = notices_for(queue.db, [item]).get(item, ())
-        results = "" if card else queue.results(item)
         if warnings:
             reasons = ", ".join(sorted({r[0] for r in warnings}))
             receipt = (
