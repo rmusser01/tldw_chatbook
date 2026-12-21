@@ -39,6 +39,13 @@ _LIBRARY_OPERATIONS = {
 }
 
 
+def _upload_segment(value: str) -> str:
+    """Keep the server's upload ID within a single non-navigation path segment."""
+    if not isinstance(value, str) or value in ("", ".", "..") or "/" in value or "\\" in value:
+        raise ValueError("Invalid upload ID")
+    return quote(value, safe="")
+
+
 class ProductSyncAPI:
     """Native product sync operations on an authenticated home connection."""
 
@@ -344,7 +351,7 @@ class ProductSyncAPI:
             raise ValueError("Invalid chunk index")
         return await self._request(
             "PUT",
-            f"{_UPLOADS}/{quote(upload_id, safe='')}/chunks/{index}",
+            f"{_UPLOADS}/{_upload_segment(upload_id)}/chunks/{index}",
             raw_content=content,
             headers={"Content-Type": "application/octet-stream"},
             params={
@@ -363,7 +370,7 @@ class ProductSyncAPI:
         """Finalize a resumable upload in its enrolled dataset."""
         return await self._request(
             "POST",
-            f"{_UPLOADS}/{quote(upload_id, safe='')}/complete",
+            f"{_UPLOADS}/{_upload_segment(upload_id)}/complete",
             params={"dataset_id": dataset_id},
         )
 

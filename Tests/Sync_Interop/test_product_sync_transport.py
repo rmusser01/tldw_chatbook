@@ -191,3 +191,18 @@ async def test_invalid_chunk_index_never_reaches_transport(index):
                 offset_bytes=0,
                 chunk_hash="hash",
             )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("upload_id", ["", ".", "..", "a/b", "a\\b"])
+async def test_invalid_upload_id_never_reaches_transport(upload_id):
+    def unexpected_request(request):
+        pytest.fail("invalid upload ID reached the transport")
+
+    async with _home(unexpected_request) as api:
+        with pytest.raises(ValueError, match="upload ID"):
+            await api.put_sync_blob_chunk(
+                upload_id, 0, b"x", dataset_id="personal", offset_bytes=0, chunk_hash="hash"
+            )
+        with pytest.raises(ValueError, match="upload ID"):
+            await api.complete_sync_blob_upload(upload_id, dataset_id="personal")

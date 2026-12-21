@@ -36,8 +36,8 @@ Avoid paying for profile interviews, recovery catalogs and SSH execution in ordi
 - [x] #18 Historical bootstrap, migration and restore checks cover the integrated sync schema.
 - [x] #19 Sync API, application service, SQL ownership, modal and review boundary checks account for current routes.
 - [x] #20 Console send recovery, roleplay, trace index and media duplicate behavior pass targeted regressions. Voice retries reject unexpected attachment names for either role. The voice benchmark samples all forbidden locators at the original volumes.
-- [ ] #21 Native transfers use scoped SDK methods with HTTP coverage and retain current companion isolation.
-- [ ] #22 Verify original file names and bytes, replica inventory counts and unrelated voice owners.
+- [x] #21 Native transfers use scoped SDK methods with HTTP coverage and retain current companion isolation.
+- [x] #22 Verify original file names and bytes, replica inventory counts and unrelated voice owners.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -95,4 +95,6 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 - Local review reproduced adoption of unexpected attachment names on both voice roles. Require absent names on retry. All 459 voice, SQL inventory and module size checks passed. Both worker-retirement cases passed locally after a CI timeout.
 - The holding turn and queued turn now prepare trust independently. The combined rerun passed 713 tests with one opt-in skip, including 187 ordinary and 193 SSH imports under 203. The final local Superpowers review found no blockers.
 - Perf Guard exposed a stale voice benchmark split. Adapted the ownership and benchmark changes from #4307 (a6170cca8a). Reproduced a false retry conflict with independent note links and frozen uploads. Preserve those records and reject undo and research detail owners. Verified 33 references, 1,000 and 100,000 observations, and zero scans. 485 checks passed with one existing strict xfail retained per TASK-42659.
+- #4321 consolidates the remaining changes from #4304–#4307. Native file transfers use scoped SDK operations. The companion remains isolated. Preserved original names and bytes, exact replica inventory coverage and unrelated voice ownership controls.
+- All 25 HTTP/blob checks and 20 focused inventory, Library and voice cases passed. The upload index and identity tests reproduced dispatch before validation. Local review confirmed both fixes. ADR check covered by the existing Sync boundaries, with the SDK migration documented in Docs/Architecture/server-sync.md.
 <!-- SECTION:NOTES:END -->
