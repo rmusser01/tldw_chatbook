@@ -14,8 +14,10 @@ from typing import TYPE_CHECKING, Any, Literal
 from unicodedata import category
 
 from tldw_chatbook.MCP.redaction import (
+    is_config_path,
+    is_secret_name,
     redact_args,
-    redact_mapping,
+    redact_for_review,
     redact_text_spans,
 )
 
@@ -146,7 +148,8 @@ def _write_preview(call: MCPPendingCall, disposition: str) -> dict[str, str] | N
         return None
     lines = content.count("\n") + (not content.endswith("\n") and bool(content))
     size = len(content.encode("utf-8", "surrogatepass"))
-    redacted = redact_text_spans(content, limit=WRITE_PREVIEW_BYTES)
+    config = is_config_path((call.arguments or {}).get("path"))  # round 7: .env, .ini, ...
+    redacted = redact_text_spans(content, limit=WRITE_PREVIEW_BYTES, config=config)
     text, cut = _escaped_prefix(redacted.text)
     cut = cut or len(content) > WRITE_PREVIEW_BYTES
     action = _WRITE_ACTIONS.get(disposition, "Writes the file")
@@ -245,13 +248,13 @@ def _capture_arguments(call: MCPPendingCall) -> Mapping[str, object]:
 
 def _display_target(arguments: Mapping[str, object], provider_kind: str) -> str:
     """Keep identifying targets complete and label bounded parameter excerpts."""
-    safe = redact_mapping(dict(arguments or {}))
-    if provider_kind == "virtual_cli" and isinstance(safe.get("argv"), (list, tuple)):
-        tokens = [str(safe.get("command", "")), *(str(value) for value in safe["argv"])]
-        return shlex.join(redact_args(tokens))
-    argv = safe.get("argv")  # round 6: `--token VALUE` showed in the target
-    if isinstance(argv, (list, tuple)) and all(isinstance(arg, str) for arg in argv):
-        safe["argv"] = redact_args(argv)
+    # Round 7: Rules A and B, as in Details, on only what is shown; a token
+    # in a path hides the token, not the traversal after it.
+    arguments = dict(arguments or {})
+    argv = arguments.get("argv")
+    if provider_kind == "virtual_cli" and isinstance(argv, (list, tuple)):
+        tokens = [str(arguments.get("command", "")), *(str(value) for value in argv)]
+        return shlex.join(redact_args(tokens, secret_name=is_secret_name))
     for key in (
         "path",
         "file_path",
@@ -263,8 +266,11 @@ def _display_target(arguments: Mapping[str, object], provider_kind: str) -> str:
         "destination",
         "filename",
     ):
-        if key in safe:
-            return str(safe[key])
+        if key in arguments:
+            return str(redact_for_review({key: arguments[key]})[key])
+    safe = redact_for_review(arguments)
+    if isinstance(argv, (list, tuple)) and all(isinstance(arg, str) for arg in argv):
+        safe["argv"] = redact_args(argv, secret_name=is_secret_name)  # round 6
     text = display_literal(json.dumps(safe, ensure_ascii=False, default=str))
     encoded = text.encode("utf-8")
     if len(encoded) > _PARAMETER_PREVIEW_BYTES:

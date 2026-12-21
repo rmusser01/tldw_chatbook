@@ -11,10 +11,10 @@ from typing import TYPE_CHECKING
 from unicodedata import category
 
 from tldw_chatbook.MCP.redaction import (
-    is_secret_key,
+    is_config_path,
+    is_secret_name,
     redact_args,
-    redact_mapping,
-    redact_text_spans,
+    redact_for_review,
 )
 
 if TYPE_CHECKING:
@@ -23,9 +23,6 @@ if TYPE_CHECKING:
 DetailsIdentity = tuple[str, int, int, str]
 _UNAVAILABLE = "Arguments unavailable"
 _CACHE_PAGES = 2
-#: TASK-47887 security re-review: Details redacts what the write preview
-#: does, the first 64 K characters of a text value; the raw view has it all.
-_REDACTED_TEXT_CHARS = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -70,33 +67,20 @@ def iter_redacted_details(
         for index, arguments in enumerate(argument_sets):
             if index or targets:
                 yield ","
-            # Top-level text hides each secret span, not the whole value, as
-            # the write preview does, over the same bounded prefix (TASK-47887
-            # reviews): it is redacted below, not by the whole-value pass.
-            texts = {
-                key: value
-                for key, value in arguments.items()
-                if isinstance(value, str) and not is_secret_key(key)
-            }
-            display_arguments = {**arguments, **dict.fromkeys(texts, "")}
-            argv = display_arguments.get("argv")
-            if isinstance(argv, (list, tuple)) and all(
-                isinstance(arg, str) for arg in argv
-            ):
-                display_arguments["argv"] = redact_args(argv)
-            safe = redact_mapping(display_arguments)
-            for key, value in texts.items():
-                if reveal and key == raw_text:
-                    safe[key] = value
-                    continue
-                safe[key] = redact_text_spans(value, limit=_REDACTED_TEXT_CHARS).text
-                if len(value) > _REDACTED_TEXT_CHARS:
-                    more = len(value) - _REDACTED_TEXT_CHARS
-                    safe[key] += (
-                        f"…[{more:,} more characters; Show hidden to see them]"
-                        if key == raw_text
-                        else f"…[first 64 KB shown; {more:,} more characters]"
-                    )
+            # Text hides each secret span, as the write preview does
+            # (TASK-47887 reviews), and all of it: the page view reaches every
+            # character. Rules A and B apply at every level (round 7).
+            raw = arguments.get(raw_text) if reveal and raw_text else None
+            safe = redact_for_review(
+                {key: "" if key == raw_text and isinstance(raw, str) else value
+                 for key, value in arguments.items()},
+                config=is_config_path(arguments.get("path")),
+            )
+            if isinstance(raw, str):
+                safe[raw_text] = raw
+            argv = arguments.get("argv")
+            if isinstance(argv, (list, tuple)) and all(isinstance(arg, str) for arg in argv):
+                safe["argv"] = redact_args(argv, secret_name=is_secret_name)
             yield from encoder.iterencode(safe)
         yield "]"
 

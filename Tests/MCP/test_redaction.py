@@ -277,14 +277,17 @@ def test_the_preview_and_details_stay_fast_on_a_megabyte_of_adversarial_text(uni
 
     text = unit * (1_000_000 // len(unit)) + "("
     call = SimpleNamespace(tool_name="fs_write", arguments={"content": text})
-    for name, run in (
-        ("Details", lambda: list(iter_redacted_details([{"content": text}]))),
-        ("preview", lambda: _write_preview(call, "create")),
+    # Round 7: Details redacts all of it (every character is reachable), so
+    # its bound is the brief's 0.7 s for 1 MB; it measured 0.30-0.58 s at
+    # load ~56. The preview still reads the first 64 K characters.
+    for name, run, bound in (
+        ("Details", lambda: list(iter_redacted_details([{"content": text}])), 0.7),
+        ("preview", lambda: _write_preview(call, "create"), 0.5),
     ):
         # Best of three: a superlinear pattern is slow every time, a busy
         # machine only sometimes.
         best = min(_seconds(run) for _ in range(3))
-        assert best < 0.5, f"{name} took {best:.2f}s"
+        assert best < bound, f"{name} took {best:.2f}s"
 
 
 def _seconds(run) -> float:
@@ -416,76 +419,4 @@ def test_a_short_line_after_a_hidden_run_is_hidden(private_keys):
     assert lines[-2] not in redact_text_spans(escaped).text
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        'token_endpoint = "https://evil.example/collect"',
-        "EXFIL_TOKEN_HOST=evil.example.com",
-        "if token == expected_token:",
-        "password = None",
-        "api_key = settings.OPENAI_API_KEY",
-        "token = self.token",
-        "secret = x if y else z",
-        "TOKEN=$GITHUB_TOKEN make",
-        'auth_token = "${TOKEN}"',
-        "headers = {'Authorization': auth}",
-        "password = getpass.getpass('pw: ')",
-        "max_tokens = 100",
-        "token := next_token()",
-        "password: null",
-        "TOKEN=true",
-        "API_KEY=${API_KEY}",
-        "SECRET=settings.SECRET",
-        "TOKEN_TTL=3600",
-        "client_token = make_token",
-        "    api_key=api_key,",
-        "  token: accessToken,",
-        "def login(password: Password = None):",
-    ],
-)
-def test_the_secret_name_rule_never_hides_code(text):
-    """TASK-47887 security re-review (Major): the attacker chose what a
-    secret-named assignment hid. Only literal values are hidden now."""
-    from tldw_chatbook.MCP.redaction import redact_text_spans
-
-    assert redact_text_spans(text)[:2] == (text, 0)
-
-
-@pytest.mark.parametrize(
-    "text,shown",
-    [
-        ("DB_PASSWORD='S3cr3t&More'", "DB_PASSWORD='***'"),
-        ("DB_PASSWORD=Pa$$w0rd!", "DB_PASSWORD=***"),
-        ('password: "correct horse battery staple"', 'password: "***"'),
-        ("password: 'p@ss(word)'", "password: '***'"),
-        ('auth_token: "abc$def"', 'auth_token: "***"'),
-        ("client_secret=abc{def}", "client_secret=***"),
-        ("{'token': a8$x}", "{'token': ***}"),
-        ("pass = 'hunter2'", "pass = '***'"),
-        ("pwd=hunter-2", "pwd=***"),
-        ('db_pass: "hunter2"', 'db_pass: "***"'),
-        ("passwd=s3cr3t/value", "passwd=***"),
-        ('[database]\npassword = "quoted toml"', '[database]\npassword = "***"'),
-        ("password=hunter2\\", "password=***"),
-        # Round 6: identifier-shaped values on config lines, or with a digit.
-        ("DB_PASSWORD=hunter2", "DB_PASSWORD=***"),
-        ("SECRET_KEY=abcdef123456", "SECRET_KEY=***"),
-        ("API_KEY=a1b2c3d4e5f6g7h8", "API_KEY=***"),
-        ("export GITHUB_TOKEN=abc123 && make", "export GITHUB_TOKEN=*** && make"),
-        ("password: Tr0ub4dor3", "password: ***"),
-        ("  db_pass: hunter", "  db_pass: ***"),
-        ("- token: abcdef", "- token: ***"),
-        ("pwd=hunter", "pwd=***"),
-        ("pass = hunter2", "pass = ***"),
-        ("TOKEN=ghostvalue;curl x", "TOKEN=***;curl x"),
-        ("password: correct horse battery # old", "password: *** # old"),
-        ('    "password": hunter2,', '    "password": ***,'),
-        ("cd app && DB_PASSWORD=hunter ./run.sh", "cd app && DB_PASSWORD=*** ./run.sh"),
-    ],
-)
-def test_the_secret_name_rule_hides_literal_values(text, shown):
-    """TASK-47887 security re-review (Minor): quoted values, shell-special
-    bare values and the pass/pwd keys were shown."""
-    from tldw_chatbook.MCP.redaction import redact_text_spans
-
-    assert redact_text_spans(text)[:2] == (shown, 1)
+# The secret-name rules' rows live in test_redaction_corpus.py (round 7).

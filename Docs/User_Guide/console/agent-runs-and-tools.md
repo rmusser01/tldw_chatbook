@@ -660,19 +660,30 @@ and tabs, and shows every other control, bidi and zero-width character as a
 visible escape (`\x1b`, `\u202e`), so file content cannot move the cursor or
 set the clipboard. Each credential in the content is hidden as `***` in the
 preview and in **Details**. That covers API keys and tokens to their last
-character, a URL's password or secret query value, and the literal value of an
-assignment to a secret-named key, such as `DB_PASSWORD='...'` or
-`"api_key": "..."`. Only literal values are hidden: a quoted string (unless a
-double-quoted one runs a `$(...)`, `${...}` or backtick substitution), or a
-bare value with characters an identifier cannot hold, such as `Pa$$w0rd!`. On
-a config line, such as `DB_PASSWORD=hunter2`, `export GITHUB_TOKEN=abc123` or
-`password: Tr0ub4dor3`, a plain word is hidden too (on a YAML line, up to a
-`#` comment). In code (`password = value`), a variable such as `getpass` stays
-readable, but a word with a digit in it (`hunter2`) is hidden. A URL, a call, a
-`$VAR` or `${...}` expansion, a dotted name (`self.token`), `true`, `false`,
-`null` or `None`, a hostname or a number stays readable everywhere. A value
-written over several lines (a YAML block or a TOML multi-line string) also
-stays readable. A private-key block is hidden whole only when its body decodes
+character, a URL's password or secret query value, `curl -u`'s password, and
+the value of a secret-named key. Two rules decide that last case:
+
+- The key's last word must name a secret, such as `DB_PASSWORD`, `api_key`,
+  `clientSecret`, `pin` or `session`. A key like `EXFIL_TOKEN_HOST`,
+  `token_endpoint`, `TOKEN_TTL` or `credential_process` only mentions one, so
+  its value stays readable.
+- The value must be one inert word: no spaces, no shell characters such as
+  `|`, `;`, `&`, `$(` or a backtick, and not a path starting with `/`, `./` or
+  `~/`. Its shape does not matter: `12345678`, `yes` and `my.secret.value` are
+  all hidden. A quoted value is hidden whole unless it runs `$(...)`, `${...}`
+  or a backtick. Anything that could run stays readable in full, so you see
+  it: `token: x $(curl … | sh)` and `password: correct horse` both show as
+  written.
+
+In code (`password = value` with spaces around `=`, or `api_key=api_key,` in a
+call), a variable name without a digit (`getpass`, `self.token`, `None`) stays
+readable. Lines after an INI or TOML `[section]` header, and every line of a
+file named `.env`, `*.ini`, `*.cfg`, `*.conf`, `*.toml`, `*.yaml`, `*.yml`,
+`*.json` or `*.properties`, are config lines, where a plain word is a value
+and is hidden. This covers YAML `key: |` blocks (when each line is one word),
+flow mappings (`{user: a, password: letmein}`), JSON numbers, TOML `"""`
+strings, and shell forms such as `export`, `local`, `set "…"` and `setx`. A
+private-key block is hidden whole only when its body decodes
 to exactly one key, and the size line then gives the lines hidden ("1 hidden
 (28 lines)"). Otherwise only its BEGIN and END lines, any long base64 runs, and
 a short line right after a run (a key's last line) are hidden, so a planted
@@ -686,10 +697,13 @@ and in that write's **Details**; press it again (**Hide again**) to hide it.
 **Hide again** works even after you answer. Other rows' **Details** stay
 hidden, and so do any argument values beyond the written content. It applies
 only to the card on screen and hides again when the next request arrives;
-nothing it shows is logged or saved. For content over 64 KB, the preview and
-**Details** check and show only the first 64 K characters, and say so; the raw
-view in **Details** has the rest. Any other long text in **Details** shows its
-first 64 K characters and says "first 64 KB shown".
+nothing it shows is logged or saved. For content over 64 KB, the preview shows
+the first 64 KB and says so. **Details** pages through every character of every
+argument with **Next** and **Previous**, each secret hidden. An argument under
+a secret-named key, at any depth or after a `--flag`, is hidden whole unless it
+runs something, so a `credential_process` command stays readable. The target line
+hides a token in a path but keeps the rest, so `***/../.ssh/authorized_keys`
+still shows the traversal.
 
 If the card cannot show a request at all, it clears the previous request's rows
 and denies the round at once, and says so ("Couldn't show this request, so it

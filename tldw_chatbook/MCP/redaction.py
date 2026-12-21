@@ -6,7 +6,7 @@ import base64
 import binascii
 import re
 from bisect import bisect_left
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, NamedTuple
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -124,36 +124,55 @@ _PEM_HEADER_RE = re.compile(
 )
 _ARMOR_HEADER_RE = re.compile(r"[A-Za-z][A-Za-z-]{0,31}: [^\r\n]{0,200}")
 _ARMOR_CHECKSUM_RE = re.compile(r"=[A-Za-z0-9+/]{4}")
-#: Secret-looking assignments in free text, where the value has no known
-#: shape (``aws_secret_access_key = ...``, ``DB_PASSWORD='S3cr3t&More'``,
-#: ``"api_key": "..."``). Only a literal value is hidden (``_literal_span``):
-#: the attacker must not choose what a secret name hides (re-review, Major).
-#: Keys and values are bounded and a bare value holds no ``=``, so every
-#: start is cheap (``"token=" * N + "("`` took 4.3 s on 64 KB).
+#: Secret-named assignments in free text: ``DB_PASSWORD=x``, ``"api_key":
+#: "x"``, ``password: |`` blocks, ``--password x``, ``setx TOKEN x``.
+#: ``_literal_span`` applies the two round-7 rules (security re-review):
+#: Rule A, the key's last word names a secret (``is_secret_name``); Rule B,
+#: the value is one inert token, or a quoted string that runs nothing.
+#: The lookahead is a cheap superset of Rule A. Keys and values are bounded
+#: and a bare value holds no ``=``, so every start is cheap.
 _ASSIGNMENT_RE = re.compile(
-    r"(?i)(?<![a-z0-9_.-])(?<!//)"
-    r"(?=[a-z0-9_.-]{0,256}?(?:token(?!s|iz)|secret|passw(?:or)?d"
-    r"|(?<![a-z])p(?:ass|wd)(?![a-z])|api[-_]?key|private[-_]?key|access[-_]?key"
-    r"|authorization|bearer|credential))"
-    r"(?P<key>[a-z0-9_.-]{1,256}+)[\"']?(?P<pad>[ \t]*+)(?P<op>[:=])[ \t]*+"
-    r"(?:\"(?P<dq>[^\"\r\n]{1,256}+)\"|'(?P<sq>[^'\r\n]{1,256}+)'"
+    r"(?i)(?:(?<=setx[ \t])(?P<setx>)|(?<![a-z0-9_.-])(?<!//))"
+    r"(?=[a-z0-9_.-]{0,256}?(?:pass|pwd|secret|token|key|pin|credential|auth|cookie|session|bearer))"
+    r"(?P<key>(?P<flag>--?)?[a-z0-9_.-]{1,256}+)"
+    r"(?:[\"']?(?P<pad>[ \t]*+)(?P<op>[:=])[ \t]*+|(?(setx)[ \t]++|(?(flag)[ \t]++|(?!))))"
+    r"(?:\"\"\"(?P<tq>(?:[^\"]++|\"(?!\"\"))*+)\"\"\"|\"(?P<dq>[^\"\r\n]{1,256}+)\""
+    r"|'(?P<sq>[^'\r\n]{1,256}+)'|(?P<block>[|>][+-]?[0-9]?[ \t]*+(?:#[^\r\n]*+)?)(?=\r?\n)"
     r"|(?P<bare>[^\s\"'`;|&<>()\[\],=:][^\s\"'`;|&<>()\[\],=]{0,255}+={0,2})"
-    r"(?=[\s,;)\]}&|<>]|\Z))"
+    r"(?=[\s,;)\]}&|<>\"']|\Z))"
 )
-#: A bare value that is never a secret: a dotted name (``self.token``), a
-#: hostname, a number, or a keyword literal.
-_SHOWN_VALUE_RE = re.compile(
-    r"(?i)[a-z_]\w*(?:\.[a-z_]\w*)++|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?"
-    r"|[+-]?\d[\d_]*(?:\.\d+)?(?:e[+-]?\d+)?|0x[0-9a-f]+|true|false|null|none|yes|no|on|off"
+#: Rule A: split a key on ``_ - .`` and camelCase; its last word decides.
+#: A key that ends in a command word (``credential_process``, ``token_cmd``)
+#: is never a secret, so the command it holds stays visible.
+_KEY_WORD_RE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
+_SECRET_WORDS = frozenset(
+    {"pass", "pwd", "key", "pin", "auth", "cookie", "session", "credential", "credentials", "bearer"}
 )
-_IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z_]*")  # no digit: reads as a variable
-#: What starts a config line before its key: ``export``, a YAML list dash.
-_LINE_HEAD_RE = re.compile(r"[ \t]*+(?:export[ \t]++|-[ \t]++)?[\"']?")
-_YAML_REST_RE = re.compile(r"(?:[ \t]++[^\s#]\S*+)*+")  # to the line's end or comment
-_URL_VALUE_RE = re.compile(r"(?i)[a-z][a-z0-9+.-]*:/|//")
+_SECRET_WORD_ENDINGS = (
+    "password", "passwd", "passphrase", "secret", "token", "apikey", "secretkey",
+    "privatekey", "accesskey", "authorization",
+)
+_COMMAND_WORDS = frozenset({"process", "command", "cmd", "helper", "exec", "script", "hook", "run"})
+#: Rule B: one inert token has no whitespace, no shell metacharacter and no
+#: leading path; ``$`` counts only where it expands (``$X``, ``$(``, ``${``).
+_INERT_RE = re.compile(r"(?![$/]|\./|~/)(?:[^\s`|;&<>()$]|\$(?![({]))++")
+_RUNS_RE = re.compile(r"\$[({]|`")  # a quoted value that runs or expands
+#: In code (``password = getpass``), a name without a digit is a variable.
+_REFERENCE_RE = re.compile(r"[A-Za-z_]++(?:\.[A-Za-z_]++)*+")
+#: After a ``key: value`` (or a config ``key = value``), the value is one
+#: token only when the line, a flow mapping or a comment ends next.
+_VALUE_END_RE = re.compile(r"[ \t]*+(?:[,}\]#;\r\n]|\Z)")
+#: An INI/TOML section header: every line after it is a config line.
+_SECTION_RE = re.compile(r"(?m)^[ \t]*+\[\[?[A-Za-z0-9_.\"'][^\]\r\n]{0,127}\]\]?[ \t]*+\r?$")
+_CONFIG_SUFFIXES = (".env", ".ini", ".cfg", ".conf", ".toml", ".yaml", ".yml", ".json", ".properties")
 _SPAN_PATTERNS = (  # token patterns are run separately: they extend
     # Userinfo up to the LAST @ before the host: a password may hold an @.
     re.compile(r"(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://[^\s/@:]*+:[^\s/]*@"),
+    # curl's ``-u user:password`` (round 7); never an expansion.
+    re.compile(
+        r"(?:(?<=\s-u )|(?<=\s-u=)|(?<=\s--user )|(?<=\s--user=))"
+        r"[^\s\"'`$|;&<>():]{1,256}+:[^\s\"'`$|;&<>()]{1,256}+(?=[\s\"']|\Z)"
+    ),
     _ASSIGNMENT_RE,
 )
 _TOKEN_TAIL_RE = re.compile(r"[A-Za-z0-9_-]*+")
@@ -192,54 +211,76 @@ def _extend_to_token_end(text: str, spans: list[tuple[int, int]]) -> list[tuple[
     return out[::-1]
 
 
-def _literal_span(match: re.Match[str]) -> tuple[int, int] | None:
-    """The span a pattern hides; for an assignment, only a literal value.
+def is_secret_name(key: object) -> bool:
+    """Rule A: whether a key's last word names a secret (``DB_PASSWORD``,
+    ``clientSecret``), not merely mentions one (``EXFIL_TOKEN_HOST``)."""
+    last = _last_key_word(key)
+    return last in _SECRET_WORDS or last.endswith(_SECRET_WORD_ENDINGS)
 
-    Never a URL (the URL pass hides its userinfo and secret query values), a
-    shell substitution, a call, or a bare value that reads as code.
+
+def _last_key_word(key: object) -> str:
+    words = _KEY_WORD_RE.findall(str(key))
+    return words[-1].lower() if words else ""
+
+
+def is_config_path(path: object) -> bool:
+    """Whether a written file's name makes every line a config line."""
+    name = str(path or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return name.startswith(".env") or name.endswith(_CONFIG_SUFFIXES)
+
+
+def _literal_span(match: re.Match[str], config: bool) -> tuple[int, int] | None:
+    """The span a pattern hides; for an assignment, per Rules A and B.
+
+    ``config`` says the line is a config line (a ``[section]`` came before,
+    or the file's name says so), where a bare name is a value, not code.
     """
     kind = match.lastgroup
     if kind is None:
         return match.span()
+    if not is_secret_name(match.group("key")):
+        return None
     value = match.group(kind)
     start, end = match.span(kind)
-    if _URL_VALUE_RE.match(value):
-        return None
-    if kind == "sq":
-        return start, end
-    if "$(" in value or "${" in value or "`" in value:
-        return None
-    if kind == "dq":
-        return start, end
-    if match.start() and match.string[match.start() - 1] in "?&":
-        return start, end  # a URL query value is a literal, whatever it reads as
+    if kind in ("dq", "sq", "tq"):
+        return None if _RUNS_RE.search(value) else (start, end)
+    if kind == "block":  # a YAML block scalar follows a colon only
+        return _block_body(match) if match.group("op") == ":" else None
     while value.endswith("}") and value.count("}") > value.count("{"):
         value, end = value[:-1], end - 1  # the brace closes code around it
-    if not value or value.startswith("$") or _SHOWN_VALUE_RE.fullmatch(value):
-        return None
-    config = _config_line(match, end)
-    if config is None and _IDENTIFIER_RE.fullmatch(value):
-        return None  # code reads a variable: ``password = getpass``
-    if config == ":":
-        end = _YAML_REST_RE.match(match.string, end).end()  # a passphrase has spaces
+    op = match.group("op")
+    if not _INERT_RE.fullmatch(value) or (op is None and value.startswith("-")):
+        return None  # what could run stays visible; so does a flag after a flag
+    if op == ":" or (op == "=" and config):
+        return (start, end) if _VALUE_END_RE.match(match.string, end) else None
+    following = match.string[end : end + 1]
+    if op == "=" and (match.group("pad") or following in (",", ")")):
+        if _REFERENCE_RE.fullmatch(value):
+            return None  # code reads a variable: ``password = getpass``
     return start, end
 
 
-def _config_line(match: re.Match[str], end: int) -> str | None:
-    """The operator of a config or env line (``DB_PASSWORD=x``, ``pass: x``),
-    or None for code (``password = value``, ``token=value,``). Round 6: there
-    an identifier-shaped value is a secret, not a variable."""
-    text, start, op = match.string, match.start(), match.group("op")
-    if text[end : end + 1] and text[end] in ",)]}":
-        return None  # an argument or a dict entry
-    head = text[max(0, start - 64) : start]
-    cut = max(head.rfind("\n"), head.rfind("\r"))
-    at_line_start = (cut >= 0 or start <= 64) and _LINE_HEAD_RE.fullmatch(head[cut + 1 :])
-    if op == ":":
-        return op if at_line_start else None
-    if match.group("pad") or not (at_line_start or match.group("key").isupper()):
-        return None
-    return op
+def _block_body(match: re.Match[str]) -> tuple[int, int] | None:
+    """The indented body of a ``key: |`` block scalar, when every line of it
+    is one inert token; otherwise nothing, so code in it stays visible."""
+    text = match.string
+    column = match.start() - max(text.rfind("\n", 0, match.start()), text.rfind("\r", 0, match.start())) - 1
+    first = last = None
+    pos = match.end()
+    while (line_start := text.find("\n", pos) + 1) > 0:
+        pos = text.find("\n", line_start)
+        pos = len(text) if pos < 0 else pos
+        line = text[line_start:pos].rstrip()
+        content = line.lstrip(" \t")
+        if not content:
+            continue
+        if len(line) - len(content) <= column:
+            break
+        if not _INERT_RE.fullmatch(content):
+            return None
+        first = line_start + len(line) - len(content) if first is None else first
+        last = line_start + len(line)
+    return None if first is None else (first, last)
 
 
 def _ssh_strings(data: bytes, pos: int, count: int) -> int:
@@ -369,7 +410,7 @@ def _key_block_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def redact_text_spans(text: str, *, limit: int | None = None) -> SpanRedaction:
+def redact_text_spans(text: str, *, limit: int | None = None, config: bool = False) -> SpanRedaction:
     """Hide each credential-shaped span of free text, and count them.
 
     For file content shown before a write: one key in a comment hides that
@@ -378,13 +419,20 @@ def redact_text_spans(text: str, *, limit: int | None = None) -> SpanRedaction:
     first ``limit`` characters is returned, cut on original offsets, and
     only ``_SPAN_MARGIN`` more is read so a secret across the cut is found
     whole (security re-review: hidden spans shrink the text, so a cut on the
-    output could show part of a secret).
+    output could show part of a secret). ``config`` reads every line as a
+    config line (a written file's name says so: ``is_config_path``).
     """
     if limit is not None:
         text = text[: limit + _SPAN_MARGIN]
     stop = len(text) if limit is None else limit
     tokens = [m.span() for pattern in _TOKEN_PATTERNS for m in pattern.finditer(text)]
-    found = (_literal_span(m) for pattern in _SPAN_PATTERNS for m in pattern.finditer(text))
+    section = None if config else _SECTION_RE.search(text)
+    config_from = 0 if config else section.start() if section else len(text) + 1
+    found = (
+        _literal_span(m, m.start() >= config_from)
+        for pattern in _SPAN_PATTERNS
+        for m in pattern.finditer(text)
+    )
     spans = [
         span
         for span in _merge(
@@ -526,7 +574,34 @@ def redact_mapping(data: Mapping[str, Any]) -> dict[str, Any]:
     return result
 
 
-def redact_args(args: Sequence[str]) -> list[str]:
+def redact_for_review(value: Any, *, config: bool = False, secret: bool = False) -> Any:
+    """A deep copy of tool-call arguments for the approval card, by Rules A
+    and B at every level (round 7): a string is hidden whole only under a key
+    that names a secret, and never when it runs something; other text hides
+    each secret span. A secret-named container passes its secrecy to its
+    members, except a member whose key names a command (``credential_process``).
+    """
+    if isinstance(value, Mapping):
+        return {
+            key: redact_for_review(
+                item,
+                config=config,
+                secret=is_secret_name(key)
+                or (secret and _last_key_word(key) not in _COMMAND_WORDS),
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        items = [redact_for_review(item, config=config, secret=secret) for item in value]
+        return tuple(items) if isinstance(value, tuple) else items
+    if isinstance(value, str):
+        if secret and not _RUNS_RE.search(value):
+            return REDACTED
+        return redact_text_spans(value, config=config).text
+    return REDACTED if secret and _is_present(value) else _redact_value(value)
+
+
+def redact_args(args: Sequence[str], *, secret_name: Callable[[str], bool] = is_secret_key) -> list[str]:
     """Redact CLI arg values: `--api-key VALUE` pairs and `key=value` forms.
 
     A value following a secret flag is redacted even when it starts with "-"
@@ -563,7 +638,7 @@ def redact_args(args: Sequence[str]) -> list[str]:
             # name another flag) - fall through and re-evaluate `text` so it
             # isn't silently swallowed as a secret value.
         inline = _INLINE_ARG_RE.fullmatch(text)
-        if inline and is_secret_key(inline.group("key")):
+        if inline and secret_name(inline.group("key")):
             redacted.append(f"{inline.group('key')}={REDACTED}")
             continue
         # Check the whole token first so credential-shaped names stay masked.
@@ -577,7 +652,7 @@ def redact_args(args: Sequence[str]) -> list[str]:
                 value = _redact_value(value)
             safe = f"{key}={value}"
         redacted.append(safe)
-        if not inline and text.startswith("-") and is_secret_key(text.lstrip("-")):
+        if not inline and text.startswith("-") and secret_name(text.lstrip("-")):
             previous_was_secret_flag = True
     return redacted
 
