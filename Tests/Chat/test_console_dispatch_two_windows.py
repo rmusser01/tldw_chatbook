@@ -322,6 +322,91 @@ async def test_a_window_opened_before_the_other_reply_started_is_refused_too(
     assert checkpoints(console.db) == [] and lock_files(console.db) == []
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("press", ["discard", "retry", "finished"])
+@pytest.mark.parametrize("route", ["send", "regenerate"])
+async def test_a_window_opened_before_a_reply_recovers_it_when_its_writer_dies(
+    tmp_path, databases, route, press
+) -> None:
+    """Review r3, finding 1: B opened the chat before A's reply began, so A's
+    reply row is not in B's tree. A dies (its OS locks go with it; its
+    checkpoint stays). B's poll offers the reply for recovery, and the offer
+    works: Discard discards it, Retry anyway sends it once.
+
+    Red before the fix: both actions said "That response recovery action is
+    unavailable." and Send stayed blocked, because the claim looks the reply up
+    in B's own tree and the poll reloaded only the owner. ``finished``: A lives
+    and settles, and B's poll shows the saved reply (it showed nothing).
+    """
+    from tldw_chatbook.Chat.console_chat_models import CONSOLE_DISPATCH_UNKNOWN_COPY
+    from tldw_chatbook.Chat.console_dispatch_repository import dispatch_locks_for
+    from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
+        poll_dispatch_liveness,
+    )
+
+    console = window(tmp_path, databases)
+    _user_id, reply_id = await first_turn(console)
+    other = await relaunch(second_window(console, databases), conversation_of(console))
+    task, reply = await start_hanging(
+        console,
+        (lambda: console.controller.submit_draft("second question"))
+        if route == "send"
+        else (lambda: console.controller.regenerate_message(reply_id)),
+    )
+    refused = await other.controller.regenerate_message(_path(other)[1].id)
+    assert refused.visible_copy == STILL_WRITING
+    assert reply not in other.store._nodes_by_session[other.session_id]
+
+    if press == "finished":
+        assert (await finish(console, task)).accepted
+    else:
+        dispatch_locks_for(console.store).release_all()  # A is killed
+    screen = SimpleNamespace(
+        _console_chat_controller=SimpleNamespace(store=other.store),
+        repaints=[],
+    )
+    screen._sync_native_console_chat_ui = object()
+    screen.call_after_refresh = screen.repaints.append
+    try:
+        assert poll_dispatch_liveness(screen) is True
+        if press == "finished":
+            saved = next(m for m in _path(other) if m.persisted_message_id == reply)
+            assert (saved.content, saved.assistant_generation_state) == (
+                REPLY,
+                "complete",
+            )
+            assert other.store.dispatch_recovery_for_session(other.session_id) is None
+            return
+        shown = other.store.dispatch_recovery_for_presentation(other.session_id)
+        assert (shown.assistant_message_id, shown.visible_copy) == (
+            reply,
+            CONSOLE_DISPATCH_UNKNOWN_COPY,
+        )
+        assert [(a.label, a.enabled) for a in shown.actions] == [
+            ("Retry anyway", True),
+            ("Discard", True),
+        ]
+
+        if press == "discard":
+            result = await other.controller.discard_dispatch_recovery(other.session_id)
+            assert result.accepted, result.visible_copy
+            assert row(console.db, reply)["assistant_generation_state"] == "discarded"
+            assert other.gateway.calls == 0
+        else:
+            result = await other.controller.retry_dispatch_recovery(other.session_id)
+            assert result.accepted, result.visible_copy
+            assert other.gateway.calls == 1
+            assert other.gateway.seen[-1] == console.gateway.seen[-1]  # same request
+            assert row(console.db, reply)["content"] == REPLY
+            assert row(console.db, reply)["assistant_generation_state"] == "complete"
+        assert checkpoints(console.db) == []
+        assert other.store.dispatch_recovery_for_session(other.session_id) is None
+        assert not other.store.dispatch_recovery_blocks_submission(other.session_id)
+    finally:
+        task.cancel()  # the killed window's coroutine never runs again
+        await asyncio.gather(task, return_exceptions=True)
+
+
 def hold_before_the_save(other, monkeypatch) -> tuple[asyncio.Event, asyncio.Event]:
     """Hold window B's reply after its branch guard passed, just before its save."""
     from tldw_chatbook.Chat.console_prompt_mixin_service import (

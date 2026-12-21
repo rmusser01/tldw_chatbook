@@ -2554,6 +2554,55 @@ def unconfirmed_row_copy(
     return {recovery.assistant_message_id: copy}
 
 
+def adopt_rows_saved_elsewhere(
+    store: Any, session_id: str, conversation_id: str, database: Any
+) -> None:
+    """Add to this window's tree the rows another window saved after it opened.
+
+    A window that opened the chat before another window's reply began has no
+    node for that reply, so its Retry anyway and Discard could not find it
+    (PR #3839 review r3). The rows this tree lacks join it, parents first, as
+    a chat open builds them: the recovery owner's rows keep their persisted
+    ids (TASK-33662), and the active path follows the saved cursor.
+    """
+    from .chat_conversation_service import ChatConversationService
+    from .console_conversation_hydration import console_messages_from_conversation_tree
+
+    # ponytail: one whole-tree read on the UI thread, once per writer that let
+    # go; move it to a worker if a long chat's read measures over 100 ms.
+    tree = ChatConversationService(database).get_conversation_tree(
+        conversation_id, root_limit=10_000, depth_cap=10_000
+    )
+    nodes = store._nodes_by_session.get(session_id, {})
+    native = {
+        n.persisted_message_id: n.id for n in nodes.values() if n.persisted_message_id
+    }
+    recovery = store.dispatch_recovery_for_session(session_id)
+    owners = {
+        getattr(recovery, "assistant_message_id", None),
+        getattr(getattr(recovery, "checkpoint", None), "user_message_id", None),
+    } - store._message_session_index.keys()
+    row_copy = unconfirmed_row_copy(recovery)
+    for node in console_messages_from_conversation_tree(tree, db=database):
+        saved_id = node.persisted_message_id
+        if saved_id in native or node.role.value == "tool":
+            continue
+        added = dataclasses.replace(
+            node,
+            id=saved_id if saved_id in owners else node.id,
+            dispatch_row_copy=row_copy.get(saved_id),
+        )
+        parent = native.get(node.parent_message_id)
+        store._register_tree_node(session_id, added, parent_native_id=parent)
+        store._restored_tree_message_ids.add(added.id)
+        native[saved_id] = added.id
+    leaf = database.get_conversation_active_cursor(conversation_id)[0]
+    if leaf in native:
+        store._active_leaf_by_session[session_id] = native[leaf]
+    store._recompute_active_path(session_id)
+    store._bump_payload_revision(session_id)
+
+
 def refresh_dispatch_liveness(store: Any, session_id: str) -> bool:
     """Re-read an owner another window was writing, once that window lets go.
 
@@ -2574,6 +2623,8 @@ def refresh_dispatch_liveness(store: Any, session_id: str) -> bool:
         return False
     store._hydrate_dispatch_recovery(session_id, conversation_id)
     database = getattr(store.persistence, "db", None)
+    if recovery.assistant_message_id not in store._nodes_by_session.get(session_id, {}):
+        adopt_rows_saved_elsewhere(store, session_id, conversation_id, database)
     try:
         message = store._message_or_raise(recovery.assistant_message_id)
         row = database.get_message_by_id(
