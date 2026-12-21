@@ -14158,6 +14158,30 @@ class TestCharactersEmptyStateGuidance:
             search = screen.query_one("#personas-library-search", Input)
             assert not search.has_focus
 
+    async def test_first_paint_auto_select_leaves_a_dialog_on_top_alone(
+        self, mock_app_instance, stub_characters, stub_conversations
+    ):
+        """TASK-47842: the initial load can finish after the user opened a
+        dialog from Personas (Import's buddy review). The first row is then
+        not selected behind it; with nothing on top it still is."""
+        from textual.screen import ModalScreen
+
+        app = PersonasTestApp(mock_app_instance)
+        async with app.run_test(size=(160, 50)) as pilot:
+            screen = await _mounted(pilot)
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            screen.state.clear_selection()
+            await app.push_screen(ModalScreen())
+            await pilot.pause()
+            await screen._auto_select_first_library_row()
+            assert screen.state.selected_entity_id is None
+            app.pop_screen()
+            await pilot.pause()
+            # Control: the same call with Personas on top selects the row.
+            await screen._auto_select_first_library_row()
+            assert screen.state.selected_entity_id == "1"
+
     async def test_first_paint_auto_select_keeps_unsaved_guards_quiet(
         self, mock_app_instance, stub_characters, stub_conversations
     ):

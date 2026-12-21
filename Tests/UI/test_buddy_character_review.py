@@ -1,5 +1,6 @@
 """Mounted Buddy conversion review and cancellation contracts."""
 
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -218,10 +219,18 @@ async def test_stale_destination_after_preview_cannot_publish(tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "archive_source,stale_picker", [(True, False), (False, False), (True, True)]
+    "archive_source,stale_picker,late_first_paint",
+    [
+        (True, False, False),
+        (False, False, False),
+        (True, True, False),
+        # TASK-47842: the initial load finishes once the review is open.
+        (True, False, True),
+    ],
 )
 async def test_entry_opens_created_character_through_personas_console_action(
-    tmp_path, monkeypatch, mock_app_instance, archive_source, stale_picker
+    tmp_path, monkeypatch, mock_app_instance, archive_source, stale_picker,
+    late_first_paint,
 ):
     from unittest.mock import AsyncMock, Mock
 
@@ -310,12 +319,38 @@ async def test_entry_opens_created_character_through_personas_console_action(
             authority_guard=lambda: True,
         )
         monkeypatch.setattr(personas_module, "get_user_data_dir", lambda: root)
+    held: list[asyncio.Task] = []
+    if late_first_paint:
+        # Run the first-paint auto-select only once the review dialog is open,
+        # the order CI hit by chance (shard 13 of #4282 and #4283). It runs from
+        # its own task, so the initial-load worker itself still finishes.
+        import tldw_chatbook.UI.Screens.personas_screen as personas_module
+
+        release, finished = asyncio.Event(), asyncio.Event()
+        first_paint = personas_module.PersonasScreen._auto_select_first_library_row
+
+        async def first_paint_once_the_review_is_open(self):
+            async def run_once_released():
+                await release.wait()
+                try:
+                    await first_paint(self)
+                finally:
+                    finished.set()
+
+            held.append(asyncio.create_task(run_once_released()))
+
+        monkeypatch.setattr(
+            personas_module.PersonasScreen,
+            "_auto_select_first_library_row",
+            first_paint_once_the_review_is_open,
+        )
     app = PersonasTestApp(mock_app_instance)
     try:
         async with app.run_test(size=(100, 40)) as pilot:
             screen = await _mounted(pilot)
             # The initial load ends by selecting the first library row (F-031,
-            # the seeded Default Assistant). Read the selection only after it:
+            # the seeded Default Assistant), unless the auto-select is held
+            # (late_first_paint, below). Read the selection only after it:
             # on a slow runner one pause returned first, the test kept None,
             # and the load's '1' failed the check below (CI run 50191282766).
             load_running = False
@@ -325,8 +360,9 @@ async def test_entry_opens_created_character_through_personas_console_action(
                     await worker.wait()
             # Fail loudly if the group is renamed: then no worker matches and
             # the race comes back. A finished load leaves no worker either, so
-            # accept its effect instead: the first library row is selected.
-            assert load_running or screen.state.selected_entity_id is not None, (
+            # accept its effect instead: the first library row is selected, or,
+            # with the auto-select held (TASK-47842), the held call is pending.
+            assert load_running or held or screen.state.selected_entity_id is not None, (
                 "the Personas initial load was neither running nor done"
             )
             if not archive_source:
@@ -359,6 +395,13 @@ async def test_entry_opens_created_character_through_personas_console_action(
             assert isinstance(app.screen, BuddyCharacterReviewDialog)
             dialog = app.screen
             await pilot.pause()
+            if late_first_paint:
+                assert original_selection is None
+                assert held, "the initial load never reached the auto-select"
+                release.set()
+                await asyncio.wait_for(finished.wait(), 10)
+                # Nothing was selected behind the open review.
+                assert screen.state.selected_entity_id is None
             dialog.query_one("#buddy-name", Input).value = "Archive character"
             assert await pilot.click("#buddy-prepare")
             while dialog._busy or dialog._conversion is None:
@@ -387,6 +430,8 @@ async def test_entry_opens_created_character_through_personas_console_action(
             payload = mock_app_instance.open_chat_with_handoff.call_args.args[0]
             assert payload.source_id == created_id
     finally:
+        for task in held:
+            task.cancel()
         db.close_connection()
 
 
