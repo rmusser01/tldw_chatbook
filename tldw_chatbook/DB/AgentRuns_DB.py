@@ -31,6 +31,7 @@ from tldw_chatbook.Agents.agent_models import (
 )
 from tldw_chatbook.Agents.run_log import DEFAULT_MAX_RECORD_BYTES
 from tldw_chatbook.Provider_Contract.sampling_params import params_to_dict
+from . import agent_run_leases as _run_leases
 from . import store_kernel as _store_kernel
 from .base_db import BaseDB
 from .store_kernel import SQLiteStoreKernel
@@ -352,22 +353,21 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
         client_id: str = "default",
         *,
         reconcile_on_init: bool = True,
+        owner_lease: _run_leases.ProcessRunLease | None = None,
     ) -> None:
         self._init_store_kernel()
         self._join_connection_registry(db_path)  # owner's idle close (TASK-39117)
         self.receipt_capability_available = False
         super().__init__(db_path, client_id)
-        # After super().__init__: the agent_runs table exists (base_db ran
-        # _initialize_schema) and self.is_memory_db is set. Reconcile once per
-        # file per process so a crash mid-run doesn't leave a 'running' row
-        # orphaned forever. reconcile_orphaned_runs() itself guards against
-        # memory DBs and against re-sweeping a path already swept this
-        # process, so a later explicit call is also a no-op (see its
-        # docstring).
-        # TASK-32804.10 AC#3: a compose-path construction (the Agents
-        # settings panel) passes reconcile_on_init=False and runs the
-        # (idempotent) sweep on a worker thread, so the BEGIN IMMEDIATE
-        # scan never blocks the Textual event loop.
+        self._owners_dir = (
+            None if self.is_memory_db else _run_leases.owners_dir_for_db(self.db_path_str)
+        )
+        self._owner_lease = (
+            None
+            if self.is_memory_db
+            else (owner_lease or _run_leases.get_or_acquire_process_lease(self.db_path_str))
+        )
+        # Reconcile orphaned runs once per file per process (skips live sibling leases).
         if reconcile_on_init:
             try:
                 self.reconcile_orphaned_runs()
@@ -1578,7 +1578,7 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
                 "DELETE FROM change_notes WHERE id = ? AND delivered_at IS NULL",
                 (note_id,),
             )
-            return cursor.rowcount > 0
+        return cursor.rowcount > 0
 
     def notes_for_run(self, run_id: str) -> list[dict]:
         """Return a run's change notes, oldest first.
@@ -1977,39 +1977,39 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
                 chain = self.automatic_work._chain(conn, work_chain_id)
                 if chain["conversation_id"] != conversation_id:
                     raise ValueError("run chain scope mismatch")
-            conn.execute(
-                """INSERT INTO agent_runs
-                   (id, conversation_id, parent_run_id, agent_kind, task,
-                    status, steps, result, budget, created_at, updated_at,
-                    assistant_message_id, agent_definition, definition_fingerprint,
-                    resumed_from_run_id, spawn_event_id, work_chain_id,
-                    resolved_provider, resolved_model,
-                    resolved_base_url, resolved_params_json, fallback_targets_json, active_fallback_index)
-                   VALUES (?, ?, ?, ?, ?, 'running', '[]', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    run_id,
-                    conversation_id,
-                    parent_run_id,
-                    agent_kind,
-                    task,
-                    json.dumps(budget) if budget is not None else None,
-                    now,
-                    now,
-                    assistant_message_id,
-                    agent_definition,
-                    definition_fingerprint,
-                    resumed_from_run_id,
-                    spawn_event_id,
-                    work_chain_id,
-                    resolved_provider,
-                    resolved_model,
-                    resolved_base_url,
-                    resolved_params_json,
-                    fallback_targets_json,
-                    active_fallback_index,
-                ),
-            )
+            if self._owners_dir is not None and self._owner_lease is not None:
+                _run_leases.claim_run(self._owners_dir, run_id, self._owner_lease)
+            try:
+                conn.execute(
+                    """INSERT INTO agent_runs
+                       (id, conversation_id, parent_run_id, agent_kind, task,
+                        status, steps, result, budget, created_at, updated_at,
+                        assistant_message_id, agent_definition, definition_fingerprint,
+                        resumed_from_run_id, spawn_event_id, work_chain_id,
+                        resolved_provider, resolved_model,
+                        resolved_base_url, resolved_params_json, fallback_targets_json, active_fallback_index)
+                       VALUES (?, ?, ?, ?, ?, 'running', '[]', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        run_id, conversation_id, parent_run_id, agent_kind, task,
+                        json.dumps(budget) if budget is not None else None,
+                        now, now, assistant_message_id, agent_definition,
+                        definition_fingerprint, resumed_from_run_id, spawn_event_id,
+                        work_chain_id, resolved_provider, resolved_model,
+                        resolved_base_url, resolved_params_json,
+                        fallback_targets_json, active_fallback_index,
+                    ),
+                )
+            except BaseException:
+                if self._owners_dir is not None:
+                    _run_leases.release_run_claim(self._owners_dir, run_id)
+                raise
         return run_id
+
+    def get_run_owner(self, run_id: str) -> _run_leases.RunOwnerClaim | None:
+        """Return the recorded process-lease owner claim for ``run_id``, if any."""
+        if self._owners_dir is None:
+            return None
+        return _run_leases.read_run_claim(self._owners_dir, run_id)
 
     def create_agent_definition(self, defn: AgentDefinition) -> str:
         """Insert a definition; returns its id.
@@ -2325,6 +2325,8 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
                 f"WHERE id = ? AND status NOT IN ({placeholders})",
                 (status, result, _now_iso(), run_id, *sorted(TERMINAL_RUN_STATUSES)),
             )
+        if status in TERMINAL_RUN_STATUSES and self._owners_dir is not None:
+            _run_leases.release_run_claim(self._owners_dir, run_id)
         return cursor.rowcount > 0
 
     def set_terminal_with_step(
@@ -2389,6 +2391,8 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
             )
             if cursor.rowcount != 1:
                 raise RuntimeError("terminal status changed during transaction")
+        if self._owners_dir is not None:
+            _run_leases.release_run_claim(self._owners_dir, run_id)
         return True
 
     def continuation_budget(self, conversation_id: str, run_id: str) -> dict | None:
@@ -2437,57 +2441,17 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
             ),
         }
 
-    def reconcile_orphaned_runs(self) -> int:
+    def reconcile_orphaned_runs(self, *, force: bool = False) -> int:
         """Mark runs left ``running`` by a crashed process as ``error``.
 
-        A hard crash between run start (``create_run`` -> ``running``) and run
-        end (``set_status`` at finalize) leaves a row stuck ``running``
-        forever. On open, flip all such rows to ``error`` with a default
-        ``result`` (preserving any partial result via COALESCE). Assumes a
-        single app instance per data dir: a second instance sharing the file
-        would flip the first's actively-running run — an accepted edge case,
-        matching Library_Ingest_Jobs' "Interrupted by app restart" behavior.
-
-        No-ops (returns ``0`` without touching the database) for in-memory
-        databases and for any file path already reconciled once in this
-        process (tracked via ``_swept_paths``). The guard lives here, not
-        just in ``__init__``'s auto-call, so a later *explicit* call to this
-        method within the same process is also a no-op -- it must not sweep
-        up a run that legitimately started running after the first sweep
-        (e.g. one created by this same still-live process).
-
-        The path is registered in ``_swept_paths`` only *after* the sweep's
-        transaction has committed successfully (i.e. after the ``with
-        self.transaction()`` block below exits normally). ``transaction()``
-        rolls back and re-raises on any error -- e.g. a transient
-        ``sqlite3.OperationalError: database is locked`` -- so registering
-        beforehand would leave the path permanently marked "swept" even
-        though nothing was actually reconciled, silently defeating AC#2's
-        crash-recovery guarantee for the rest of the process. A clean sweep
-        that finds zero orphaned rows still registers the path (it commits
-        successfully; it just has nothing to update).
-
-        Timing note: despite this being framed as an "on app start" sweep
-        (see the backlog AC), it actually fires lazily -- the first time
-        something constructs an ``AgentRunsDB`` on this path, which today is
-        ``ChatScreen._ensure_console_agent_bridge()``'s first call, not app
-        boot. No surface can currently observe a stale ``running`` row
-        before that: the only readers of ``agent_runs.db`` are that bridge
-        itself and the chat-screen rail's sub-agent-count summary, which
-        also routes through ``_ensure_console_agent_bridge()`` first. A
-        future entry point that opens this DB file WITHOUT going through
-        that bridge construction path would not inherit this guarantee and
-        could observe a not-yet-reconciled orphaned row.
-
-        Returns:
-            The number of rows reconciled (``0`` if skipped by a guard).
-
-        Raises:
-            Exception: Re-raised (from ``transaction()``) on any error
-                while sweeping; the path is left unregistered so a later
-                call in this process retries the sweep.
+        Multi-instance safe (ADR-428, TASK-48309): skips any running row whose
+        owning process still holds a live advisory lock under ``owners/`` (and
+        skips legacy unowned rows whenever another sibling holds a live lock).
+        No-ops for in-memory DBs and paths already swept this process unless
+        ``force=True`` (which also protects this process's own live runs).
+        Registers the path in ``_swept_paths`` only after commit succeeds.
         """
-        if self.is_memory_db or self.db_path_str in self._swept_paths:
+        if self.is_memory_db or (not force and self.db_path_str in self._swept_paths):
             return 0
         with self.transaction() as conn:
             # TASK-32804.10: step payloads for the terminal-row scan are
@@ -2550,18 +2514,41 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
                     (run_id, index, canonical, observed_at),
                 )
 
-            orphan_rows = conn.execute(
+            raw_orphans = conn.execute(
                 "SELECT id, conversation_id, assistant_message_id "
                 "FROM agent_runs WHERE status = 'running' "
                 "AND agent_kind IN ('primary', 'subagent')"
             ).fetchall()
+            raw_local_orphans = conn.execute(
+                "SELECT id FROM agent_runs WHERE status = 'running' "
+                "AND agent_kind = 'local_command'"
+            ).fetchall()
+            self_owner_id = (
+                self._owner_lease.owner_instance_id if self._owner_lease else None
+            )
+            orphan_rows = (
+                _run_leases.filter_reconcilable_orphan_rows(
+                    raw_orphans,
+                    owners_dir=self._owners_dir,
+                    self_owner_id=self_owner_id,
+                    protect_self=force,
+                )
+                if self._owners_dir is not None
+                else raw_orphans
+            )
             orphan_ids = [row["id"] for row in orphan_rows]
             local_orphan_ids = [
                 row["id"]
-                for row in conn.execute(
-                    "SELECT id FROM agent_runs WHERE status = 'running' "
-                    "AND agent_kind = 'local_command'"
-                ).fetchall()
+                for row in (
+                    _run_leases.filter_reconcilable_orphan_rows(
+                        raw_local_orphans,
+                        owners_dir=self._owners_dir,
+                        self_owner_id=self_owner_id,
+                        protect_self=force,
+                    )
+                    if self._owners_dir is not None
+                    else raw_local_orphans
+                )
             ]
             observed_at = _now_iso()
             diagnostic_index = AGENT_LIFECYCLE_INDEX_BASE + 500
@@ -2638,6 +2625,9 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
                 )
                 split_rows += 1
             rowcount = len(orphan_ids) + len(local_orphan_ids) + split_rows
+        if self._owners_dir is not None:
+            for reconciled_id in (*orphan_ids, *local_orphan_ids):
+                _run_leases.release_run_claim(self._owners_dir, str(reconciled_id))
         self._swept_paths.add(self.db_path_str)
         return rowcount
 
