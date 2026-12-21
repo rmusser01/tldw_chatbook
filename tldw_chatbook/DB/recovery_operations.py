@@ -33,7 +33,9 @@ from tldw_chatbook.DB.recovery_workflow_schema import (
     workflow_catalog,
 )
 
-_WORKSPACES_BASE_SCHEMA = (
+_VersionedSchemas = tuple[tuple[int, tuple[str, ...]], ...]
+
+_WORKSPACES_BASE_SCHEMA: _VersionedSchemas = (
     (
         8,
         (
@@ -135,7 +137,7 @@ def _workspace_catalog():
     return schemas, steps
 
 
-_AGENT_RUNS_SCHEMA = (
+_AGENT_RUNS_SCHEMA: _VersionedSchemas = (
     (
         18,
         (
@@ -229,7 +231,7 @@ _AGENT_RUNS_MIGRATION_18_21 = (
 )
 
 
-_SUBSCRIPTIONS_SCHEMA = (
+_SUBSCRIPTIONS_SCHEMA: _VersionedSchemas = (
     (
         2,
         (

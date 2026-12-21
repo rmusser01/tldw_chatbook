@@ -67,6 +67,8 @@ from typing import (
 )
 
 if TYPE_CHECKING:
+    from typing import NotRequired, TypedDict
+
     from tldw_chatbook.DB.learning_repository import LearningRepository
     from tldw_chatbook.Character_Chat.portrait_compositing import (
         PortraitCompositionRecipe,
@@ -85,6 +87,16 @@ if TYPE_CHECKING:
         ArtifactSummary,
         ReadDirection,
     )
+
+    class _ConnectionOptions(TypedDict):
+        read_only: bool
+        must_exist: bool
+        detect_types: int
+        check_same_thread: bool
+        timeout: float
+        operation_deadline: NotRequired[float]
+        factory: type[sqlite3.Connection]
+
 from loguru import logger
 
 from tldw_chatbook.DB import declare_store
@@ -3098,7 +3110,7 @@ DELETE FROM keywords
 
             if not conn:
                 try:
-                    connect_options = dict(
+                    connect_options: _ConnectionOptions = dict(
                         read_only=self._read_only,
                         must_exist=self._read_only,
                         detect_types=sqlite3.PARSE_DECLTYPES | sqlite3.PARSE_COLNAMES,
@@ -3106,13 +3118,10 @@ DELETE FROM keywords
                         timeout=15
                         if operation_deadline is None
                         else max(0.0, operation_deadline - time.monotonic()),
-                        **(
-                            {"operation_deadline": operation_deadline}
-                            if operation_deadline is not None
-                            else {}
-                        ),
                         factory=_QuiescentSQLiteConnection,
                     )
+                    if operation_deadline is not None:
+                        connect_options["operation_deadline"] = operation_deadline
                     if self._read_only:
                         conn = connect_private_sqlite(
                             "db.chachanotes.read", self.db_path_str, **connect_options

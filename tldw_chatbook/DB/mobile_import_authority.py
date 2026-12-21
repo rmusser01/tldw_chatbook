@@ -3,6 +3,13 @@
 import sqlite3
 from collections.abc import Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    # __getattr__ resolves these through _migration only on first use.
+    CHAT_MIGRATION: tuple[str, ...]
+    WORKSPACE_MIGRATION: tuple[str, ...]
+    AGENT_RUNS_MIGRATION: tuple[str, ...]
 
 _MIGRATION_FILES = {
     "CHAT_MIGRATION": "chachanotes_v100_to_v101_mobile_consolidation.sql",

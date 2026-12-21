@@ -139,6 +139,10 @@ class ConsoleCommandReceiptRepository:
     def _decode(row) -> ConsoleCommandReceipt | None:
         if row is None:
             return None
+        return ConsoleCommandReceiptRepository._decode_row(row)
+
+    @staticmethod
+    def _decode_row(row) -> ConsoleCommandReceipt:
         values = dict(row)
         server_epoch, console_id = json.loads(values.pop("owner_epoch"))
         if console_id != values["console_id"]:
@@ -301,7 +305,7 @@ class ConsoleCommandReceiptRepository:
                 "AND command_id>? ORDER BY command_id LIMIT ?",
                 (cursor or "", limit + 1),
             ).fetchall()
-        items = tuple(self._decode(row) for row in rows[:limit])
+        items = tuple(self._decode_row(row) for row in rows[:limit])
         return ConsoleReceiptPage(
             items, items[-1].command_id if len(rows) > limit else None
         )

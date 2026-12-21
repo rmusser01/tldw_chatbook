@@ -1305,7 +1305,7 @@ class RunHooksEngine:
         self, event: str, tool_name: str | None, authority_read: Any = None
     ) -> tuple[HookTarget, ...]:
         try:
-            targets = (
+            targets: tuple[HookTarget, ...] | None = (
                 self._attempt_targets(authority_read, event, tool_name)
                 if authority_read is not None
                 else None

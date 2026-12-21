@@ -4,7 +4,7 @@ import json
 import sqlite3
 from pathlib import Path
 from threading import Event
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 
 def prepare_imported_rules(cursor: sqlite3.Cursor) -> None:
@@ -37,7 +37,12 @@ def prepare_imported_candidate(candidate: Path, cancel: Event) -> None:
     """Revalidate the selected disposable payload before narrowly disabling it."""
     from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate
     from tldw_chatbook.DB.private_sqlite import open_recovery_validation
-    from tldw_chatbook.DB.recovery_core import core_adapters
+
+    # DB.recovery_core aliases the implementation in sys.modules at runtime.
+    if TYPE_CHECKING:
+        from tldw_chatbook.Backup_Recovery.core_adapters import core_adapters
+    else:
+        from tldw_chatbook.DB.recovery_core import core_adapters
 
     owner = next(a for a in core_adapters() if a.owner_id == "db.chachanotes.primary")
     issues = validate_candidate(owner, candidate, cancel, migrate=False)

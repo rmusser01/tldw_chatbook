@@ -153,7 +153,7 @@ class HookSessionLifecycle:
         self._host_executions = {}
         self.turn_scope = None
         self._pending = set()
-        self._installation_admissions = {}
+        self._installation_admissions: dict[Future[Any], Future[None]] = {}
         self._handoff = None
         self.diagnostics = {"late_context": 0}
         self.terminal_budgets = {}
@@ -409,8 +409,8 @@ class HookSessionLifecycle:
         )
 
         scope = self._executions[token][1]
-        started = Future()
-        admitted = Future()
+        started: Future[None] = Future()
+        admitted: Future[None] = Future()
         admitted.set_running_or_notify_cancel()
 
         async def complete():

@@ -8,7 +8,9 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 from enum import StrEnum
+from os import PathLike
 from pathlib import Path, PureWindowsPath
+from typing import cast
 from urllib.parse import quote
 
 from tldw_chatbook.DB.private_sqlite_process import (
@@ -46,8 +48,8 @@ class SQLiteRestoreIndeterminateError(sqlite3.OperationalError):
 
     def __init__(
         self,
-        destination_path: str | os.PathLike[str],
-        pre_restore_path: str | os.PathLike[str],
+        destination_path: str | PathLike[str],
+        pre_restore_path: str | PathLike[str],
     ) -> None:
         self.destination_path = Path(destination_path)
         self.pre_restore_path = Path(pre_restore_path)
@@ -118,7 +120,7 @@ def _failure(
 
 
 def _build_read_only_uri(
-    database: str | os.PathLike[str],
+    database: str | PathLike[str],
     *,
     windows: bool | None = None,
     immutable: bool = False,
@@ -148,7 +150,7 @@ def _build_read_only_uri(
 
 
 def _build_existing_writable_uri(
-    database: str | os.PathLike[str],
+    database: str | PathLike[str],
     *,
     windows: bool | None = None,
 ) -> str:
@@ -162,7 +164,7 @@ def _build_existing_writable_uri(
 
 
 def _classify_target(
-    database: str | os.PathLike[str],
+    database: str | PathLike[str],
     *,
     read_only: bool,
 ) -> tuple[str, SQLiteTargetKind]:
@@ -186,9 +188,11 @@ def _helper_result(selected: Path, response: dict[str, object]) -> PrepareResult
     """Translate validated, source-free helper refusals at the parent boundary."""
     status = response["status"]
     if status == "private_path_error":
+        # The closed helper protocol already verified this field as a string.
+        privacy_status = cast(str, response["privacy_status"])
         raise _failure(
             selected,
-            PrivatePathStatus(response["privacy_status"]),
+            PrivatePathStatus(privacy_status),
             str(response["reason"]),
         )
     if status == "timeout":

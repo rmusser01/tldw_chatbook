@@ -2286,6 +2286,8 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
         ):
             raise ValueError("budget_tokens must be a nonnegative SQLite integer")
         index = terminal_step.get("index")
+        if type(index) is not int:
+            raise TypeError("step index must be an int")
         canonical = _canonical_step_payload(index, terminal_step)
         placeholders = ",".join("?" for _ in TERMINAL_RUN_STATUSES)
         stamp = _now_iso()
@@ -3977,26 +3979,24 @@ def _upgrade_workflow_schema(conn: sqlite3.Connection) -> None:
 
 def _upgrade_mobile_schema(conn: sqlite3.Connection) -> None:
     # Native workflow versions 26–31 retain their installed meanings (ADR-356).
-    installed = {
-        row[0] for row in conn.execute(
-            "SELECT version FROM schema_version WHERE version BETWEEN 32 AND 33"
-        )
-    }
-    for version in (32, 33):
-        if version in installed:
-            continue
+    query = "SELECT version FROM schema_version WHERE version BETWEEN 32 AND 33"
+    installed = {row[0] for row in conn.execute(query)}
+    for version in sorted({32, 33} - installed):
         with _schema_upgrade_transaction(conn):
             if conn.execute(
                 "SELECT 1 FROM schema_version WHERE version=?", (version,)
             ).fetchone():
                 continue
             if version == 32:
-                from .console_command_receipts import COMMAND_RECEIPT_MIGRATION as migration
+                from .console_command_receipts import COMMAND_RECEIPT_MIGRATION
+
+                migration = COMMAND_RECEIPT_MIGRATION
             else:
-                from .mobile_import_authority import AGENT_RUNS_MIGRATION as migration
+                from .mobile_import_authority import AGENT_RUNS_MIGRATION
+
+                migration = AGENT_RUNS_MIGRATION
             for statement in migration:
                 conn.execute(statement)
-
 
 
 def reject_incompatible_preview(db_path: str | Path) -> None:

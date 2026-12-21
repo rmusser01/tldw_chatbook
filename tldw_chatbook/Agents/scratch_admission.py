@@ -24,8 +24,8 @@ from tldw_chatbook.Backup_Recovery.storage_admission import (
 )
 
 _current = ContextVar("native_console_scratch_admission", default=None)
-_issued = WeakSet()
-_workers = WeakSet()
+_issued: WeakSet["_Frame"] = WeakSet()
+_workers: WeakSet["_Worker"] = WeakSet()
 _incoming = ContextVar("native_console_scratch_worker", default=None)
 
 
