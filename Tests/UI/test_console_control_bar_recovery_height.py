@@ -203,10 +203,11 @@ async def test_top_actions_mount_nothing_once_the_app_is_exiting() -> None:
         row = app.bar.query_one("#console-control-action-row", Horizontal)
 
         def top_ids() -> list[str]:
+            # A removed button leaves `children` only once its prune ends.
             return [
                 getattr(child, "_workbench_action_id", "")
                 for child in row.children
-                if getattr(child, "_workbench_action_id", "")
+                if getattr(child, "_workbench_action_id", "") and not child._pruning
             ]
 
         before_ids, before_actions = top_ids(), app.bar.actions

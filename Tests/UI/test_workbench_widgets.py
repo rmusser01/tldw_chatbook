@@ -1,3 +1,4 @@
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -9,6 +10,7 @@ from tldw_chatbook.UI.Workbench.workbench_state import (
     WorkbenchAction,
     WorkbenchHeaderState,
     WorkbenchMode,
+    WorkbenchPaneState,
     WorkbenchState,
 )
 from tldw_chatbook.UI.Workbench.workbench_widgets import (
@@ -336,6 +338,7 @@ def test_command_strip_still_pushes_a_changed_action():
         _button_ids_by_action_id={},
         _button_id=CommandStrip._button_id,
         _sync_button=Mock(),
+        is_attached=True,
     )
 
     CommandStrip.sync_actions(strip, changed)
@@ -457,11 +460,7 @@ async def test_strips_mount_nothing_once_the_app_is_exiting():
     another must then change nothing: no removal, no mount, no id-map write,
     and nothing recorded as pushed, so the same snapshot still applies later.
     """
-    from dataclasses import replace
-
     from textual.app import App
-
-    from tldw_chatbook.UI.Workbench.workbench_state import WorkbenchPaneState
 
     modes = (
         WorkbenchMode(id="chat", label="Chat", active=True),

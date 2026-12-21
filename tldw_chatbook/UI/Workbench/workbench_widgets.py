@@ -156,35 +156,6 @@ def _sort_state_children(
     )
 
 
-def _cannot_mount_new_children(
-    container: Widget, desired_ids: Iterable[str], id_attr: str
-) -> bool:
-    """Return True when a sync would have to mount into a detached container.
-
-    TASK-48180: once the app starts exiting, Textual's ``is_attached`` is
-    False for every node, and ``mount`` raises MountError for a node that is
-    not attached and not being pruned; a container that was never mounted
-    raises too. That error ended a Console sync worker still running at
-    shutdown. A sync that would mount must then change nothing and must not
-    record its state as pushed, so a later sync on a live strip still does
-    the work.
-
-    Args:
-        container: The widget whose children the sync would mount.
-        desired_ids: The ids of the children the sync wants present.
-        id_attr: The child attribute that carries each child's id.
-
-    Returns:
-        True when at least one desired id has no child yet and the container
-        is not attached. Attachment is read only then, so a test double
-        without ``is_attached`` works whenever nothing new would mount.
-    """
-    existing = {getattr(child, id_attr, "") for child in container.children}
-    return (
-        any(item not in existing for item in desired_ids) and not container.is_attached
-    )
-
-
 def _schedule_sort_state_children(
     widget: Widget,
     desired_order: dict[str, int],
@@ -457,16 +428,15 @@ class CommandStrip(Horizontal):
         every attribute the button sync writes -- label, disabled, tooltip,
         primary -- and the button IDs are derived from the same IDs, so the
         `_button_ids_by_action_id` map is already correct too. Also a no-op,
-        with nothing recorded as pushed, when a new button would have to
-        mount into a detached strip (TASK-48180).
+        with nothing recorded as pushed, on a detached strip (TASK-48180).
         """
         actions = tuple(actions)
         self.actions = actions
         if actions == self._synced_actions:
             return
-        if _cannot_mount_new_children(
-            self, (action.id for action in actions), "_workbench_action_id"
-        ):
+        # TASK-48180: once the app is exiting every node is detached and `mount`
+        # raises. Change nothing and record nothing, so a later sync redoes it.
+        if not self.is_attached:
             return
         actions_by_id = {action.id: action for action in actions}
         desired_button_ids = {action.id: self._button_id(action) for action in actions}
@@ -578,16 +548,15 @@ class ModeStrip(Horizontal):
         A no-op once the same modes have already been pushed (task-15452):
         `WorkbenchMode` is frozen, so tuple equality covers label, active
         and status -- everything `_sync_mode_label` writes. Also a no-op,
-        with nothing recorded as pushed, when a new chip would have to mount
-        into a detached strip (TASK-48180).
+        with nothing recorded as pushed, on a detached strip (TASK-48180).
         """
         modes = tuple(modes)
         self.modes = modes
         if modes == self._synced_modes:
             return
-        if _cannot_mount_new_children(
-            self, (mode.id for mode in modes), "_workbench_mode_id"
-        ):
+        # TASK-48180: once the app is exiting every node is detached and `mount`
+        # raises. Change nothing and record nothing, so a later sync redoes it.
+        if not self.is_attached:
             return
         modes_by_id = {mode.id: mode for mode in modes}
         mounted = 0
@@ -831,9 +800,9 @@ class WorkbenchFrame(Vertical):
 
     def _sync_panes(self, panes: tuple[WorkbenchPaneState, ...]) -> None:
         region = self.query_one("#workbench-pane-region", Vertical)
-        if _cannot_mount_new_children(
-            region, (pane.id for pane in panes), "_workbench_pane_id"
-        ):
+        # TASK-48180: once the app is exiting every node is detached and `mount`
+        # raises. Change nothing and record nothing, so a later sync redoes it.
+        if not region.is_attached:
             return
         panes_by_id = {pane.id: pane for pane in panes}
         mounted = 0
