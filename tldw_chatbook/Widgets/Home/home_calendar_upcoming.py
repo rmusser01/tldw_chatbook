@@ -63,6 +63,7 @@ class HomeCalendarUpcomingWidget(RecomposeCaptureGuard, Vertical):
     ) -> None:
         super().__init__(**kwargs)
         self._state: HomeCalendarUpcomingState = state or _DEFAULT_LOADING_STATE
+        self._sync_gen: int = 0
 
     @property
     def state(self) -> HomeCalendarUpcomingState:
@@ -119,6 +120,8 @@ class HomeCalendarUpcomingWidget(RecomposeCaptureGuard, Vertical):
         """Reconcile header and body in place without recomposing HomeScreen."""
         if state == self._state:
             return
+        self._sync_gen += 1
+        sync_gen = self._sync_gen
         self._state = state
         if not self.is_mounted:
             return
@@ -128,7 +131,7 @@ class HomeCalendarUpcomingWidget(RecomposeCaptureGuard, Vertical):
         )
         body = self.query_one("#home-calendar-body", Vertical)
         await body.remove_children()
-        if not self.is_mounted or self._state != state:
+        if not self.is_mounted or sync_gen != self._sync_gen:
             return
         widgets = self._build_body_widgets(state)
         await body.mount(*widgets)

@@ -1070,6 +1070,7 @@ class HomeScreen(BaseAppScreen):
         )
 
         yield HomeCalendarUpcomingWidget(
+            state=self._home_calendar_state,
             id="home-calendar-upcoming",
             classes="ds-panel",
         )

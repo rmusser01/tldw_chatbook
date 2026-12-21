@@ -198,6 +198,7 @@ def apply_navigation_context(
         target_item_id is not None or target_calendar_item_id is not None
     )
     changed = False
+    source_changed = False
 
     raw_view_mode = context.get(CALENDAR_NAV_CONTEXT_VIEW_MODE)
     normalized_view = (
@@ -221,14 +222,19 @@ def apply_navigation_context(
     raw_source = context.get(CALENDAR_NAV_CONTEXT_SOURCE_MODE)
     if isinstance(raw_source, str):
         normalized_source = raw_source.strip().lower()
-        if normalized_source in {"local", "server"}:
+        if normalized_source in {"local", "server"} and (
+            normalized_source != "server" or screen._is_server_configured()
+        ):
             prev_mode = screen._effective_source_mode()
             active_source = screen._current_runtime_identity_key()[0]
-            screen._source_mode_override = (
+            desired_override = (
                 None if normalized_source == active_source else normalized_source
             )
-            if screen._effective_source_mode() != prev_mode:
-                screen._route_disabled = False
+            screen._source_mode_override = desired_override
+            source_changed = screen._effective_source_mode() != prev_mode
+            if source_changed:
+                screen._reset_for_source_change(normalized_source)
+                screen._source_mode_override = desired_override
             changed = True
 
     if targeting_item:
@@ -240,7 +246,7 @@ def apply_navigation_context(
     if not changed or not screen.is_mounted:
         return
 
-    if targeting_item:
+    if targeting_item or source_changed:
         try:
             from tldw_chatbook.UI.Calendar.calendar_widgets import (
                 CalendarFilterRail,

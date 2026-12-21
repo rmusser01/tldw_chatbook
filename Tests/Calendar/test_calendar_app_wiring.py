@@ -354,7 +354,23 @@ def test_calendar_navigation_context_pre_mount_after_restore_state() -> None:
     assert screen._source_mode_override is None
     assert refresh_calls == []
 
-    # Explicit source_mode override differs from active "local" mode, and explicit view_mode applies.
+    # Unconfigured server ignores explicit "server" source_mode override while applying view_mode.
+    screen.apply_navigation_context(
+        {
+            CALENDAR_NAV_CONTEXT_VIEW_MODE: "week",
+            CALENDAR_NAV_CONTEXT_SOURCE_MODE: "server",
+        }
+    )
+    assert screen._view_mode == "week"
+    assert screen._source_mode_override is None
+    assert refresh_calls == []
+
+    # When server is configured, explicit "server" override differs from active "local" mode.
+    screen._injected_scope_service = SimpleNamespace(
+        local_service=object(),
+        server_service=SimpleNamespace(client=object()),
+        active_source_provider=lambda: "local",
+    )
     screen.apply_navigation_context(
         {
             CALENDAR_NAV_CONTEXT_VIEW_MODE: "week",
@@ -619,3 +635,237 @@ def test_calendar_navigation_context_ignores_malformed_values_safely() -> None:
     screen.apply_navigation_context(None)  # type: ignore[arg-type]
     assert screen._anchor_date == date(2026, 12, 10)
     assert screen._view_mode == "week"
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_calendar_navigation_context_mounted_focuses_exact_recurring_occurrence() -> None:
+    from datetime import date
+
+    from tldw_chatbook.Constants import (
+        CALENDAR_NAV_CONTEXT_ANCHOR_DATE,
+        CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID,
+        CALENDAR_NAV_CONTEXT_ITEM_ID,
+    )
+    from tldw_chatbook.UI.Calendar.calendar_screen import CalendarScreen
+    from tldw_chatbook.tldw_api.calendar_schemas import CalendarViewItemResponse
+
+    occ0_id = "calendar_item:10:occurrence:0:2026-12-22T09:00:00+00:00"
+    occ1_id = "calendar_item:10:occurrence:1:2026-12-23T09:00:00+00:00"
+    occ2_id = "calendar_item:10:occurrence:2:2026-12-24T09:00:00+00:00"
+    items = [
+        CalendarViewItemResponse(
+            id=occ0_id,
+            title="Daily Standup",
+            kind="event",
+            source_owner="tldw",
+            start_at="2026-12-22T09:00:00+00:00",
+            end_at="2026-12-22T09:30:00+00:00",
+            calendar_id=1,
+            calendar_item_id=10,
+        ),
+        CalendarViewItemResponse(
+            id=occ1_id,
+            title="Daily Standup",
+            kind="event",
+            source_owner="tldw",
+            start_at="2026-12-23T09:00:00+00:00",
+            end_at="2026-12-23T09:30:00+00:00",
+            calendar_id=1,
+            calendar_item_id=10,
+        ),
+        CalendarViewItemResponse(
+            id=occ2_id,
+            title="Daily Standup",
+            kind="event",
+            source_owner="tldw",
+            start_at="2026-12-24T09:00:00+00:00",
+            end_at="2026-12-24T09:30:00+00:00",
+            calendar_id=1,
+            calendar_item_id=10,
+        ),
+    ]
+
+    app = ConsolidatedCSSApp()
+    async with app.run_test(size=(160, 48)) as pilot:
+        screen: CalendarScreen
+
+        async def _load_snapshot():
+            return _make_nav_test_snapshot(screen, items)
+
+        screen = CalendarScreen(
+            app_instance=pilot.app,
+            snapshot_loader=_load_snapshot,
+            initial_date=date(2026, 12, 22),
+        )
+        await pilot.app.push_screen(screen)
+        await pilot.pause()
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert screen._selected_item_id == occ0_id
+
+        screen.apply_navigation_context(
+            {
+                CALENDAR_NAV_CONTEXT_ITEM_ID: occ2_id,
+                CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID: 10,
+                CALENDAR_NAV_CONTEXT_ANCHOR_DATE: "2026-12-24",
+            }
+        )
+        await pilot.pause()
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert screen._selected_item_id == occ2_id
+        selected = screen._selected_item()
+        assert selected is not None
+        assert selected.id == occ2_id
+        assert selected.calendar_item_id == 10
+
+        # When item_id is absent from visible items, fall back to calendar_item_id.
+        screen.apply_navigation_context(
+            {
+                CALENDAR_NAV_CONTEXT_ITEM_ID: "calendar_item:10:occurrence:99:missing",
+                CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID: 10,
+            }
+        )
+        await pilot.pause()
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert screen._selected_item_id == occ0_id
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_calendar_navigation_context_mounted_source_switch_clears_stale_state() -> None:
+    from datetime import date
+
+    from textual.widgets import Input
+
+    from tldw_chatbook.Constants import CALENDAR_NAV_CONTEXT_SOURCE_MODE
+    from tldw_chatbook.UI.Calendar.calendar_models import CalendarFilterState
+    from tldw_chatbook.UI.Calendar.calendar_screen import CalendarScreen
+    from tldw_chatbook.UI.Calendar.calendar_widgets import CalendarFilterRail
+    from tldw_chatbook.tldw_api.calendar_schemas import (
+        CalendarAnnotationResponse,
+        CalendarViewItemResponse,
+    )
+
+    local_items = [
+        CalendarViewItemResponse(
+            id="calendar_item:1",
+            title="Local Standup",
+            kind="event",
+            source_owner="tldw",
+            start_at="2026-12-22T09:00:00+00:00",
+            end_at="2026-12-22T09:30:00+00:00",
+            calendar_id=1,
+            calendar_item_id=1,
+        ),
+    ]
+    server_items = [
+        CalendarViewItemResponse(
+            id="calendar_item:55",
+            title="Server Planning",
+            kind="event",
+            source_owner="tldw",
+            start_at="2026-12-22T11:00:00+00:00",
+            end_at="2026-12-22T12:00:00+00:00",
+            calendar_id=2,
+            calendar_item_id=55,
+        ),
+    ]
+
+    scope_stub = SimpleNamespace(
+        local_service=object(),
+        server_service=SimpleNamespace(client=object()),
+        active_source_provider=lambda: "local",
+    )
+
+    observed_pre_refresh_state: list[dict[str, object]] = []
+    app = ConsolidatedCSSApp()
+    async with app.run_test(size=(160, 48)) as pilot:
+        screen: CalendarScreen
+
+        async def _load_snapshot():
+            mode = screen._effective_source_mode()
+            observed_pre_refresh_state.append(
+                {
+                    "mode": mode,
+                    "selected_item_id": screen._selected_item_id,
+                    "selected_annotations": list(screen._selected_annotations),
+                    "calendars": list(screen._calendars),
+                    "visible_items": list(screen._visible_items),
+                    "last_error": screen._last_error,
+                    "filter_state": screen._filter_state,
+                }
+            )
+            return _make_nav_test_snapshot(
+                screen, server_items if mode == "server" else local_items
+            )
+
+        screen = CalendarScreen(
+            app_instance=pilot.app,
+            scope_service=scope_stub,
+            snapshot_loader=_load_snapshot,
+            initial_date=date(2026, 12, 22),
+        )
+        await pilot.app.push_screen(screen)
+        await pilot.pause()
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+
+        # Populate stale local state, annotations, error, and active filter before switching source.
+        stale_filter = CalendarFilterState(
+            calendar_ids=frozenset({1}),
+            show_todos=False,
+            query="stale-local",
+        )
+        screen._filter_state = stale_filter
+        screen.query_one("#calendar-filter-rail", CalendarFilterRail).update_state(
+            screen._calendars, stale_filter
+        )
+        screen._selected_annotations = [
+            CalendarAnnotationResponse(
+                id=1,
+                calendar_item_id=1,
+                author_user_id=1,
+                body="Local private note",
+                created_at="2026-12-22T09:00:00+00:00",
+                updated_at="2026-12-22T09:00:00+00:00",
+            )
+        ]
+        screen._last_error = "stale local error"
+        assert screen._calendars
+        assert screen._visible_items
+        assert screen.query_one("#calendar-filter-query", Input).value == "stale-local"
+
+        observed_pre_refresh_state.clear()
+        screen.apply_navigation_context({CALENDAR_NAV_CONTEXT_SOURCE_MODE: "server"})
+
+        # Synchronously cleared before the server refresh worker runs.
+        assert screen._effective_source_mode() == "server"
+        assert screen._source_mode_override == "server"
+        assert screen._selected_item_id is None
+        assert screen._selected_annotations == []
+        assert screen._calendars == []
+        assert screen._visible_items == []
+        assert screen._last_error is None
+        assert screen._filter_state == CalendarFilterState()
+        assert screen.query_one("#calendar-filter-query", Input).value == ""
+
+        await pilot.pause()
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert len(observed_pre_refresh_state) == 1
+        pre = observed_pre_refresh_state[0]
+        assert pre["mode"] == "server"
+        assert pre["selected_item_id"] is None
+        assert pre["selected_annotations"] == []
+        assert pre["calendars"] == []
+        assert pre["visible_items"] == []
+        assert pre["last_error"] is None
+        assert pre["filter_state"] == CalendarFilterState()
+        assert screen._selected_item_id == "calendar_item:55"

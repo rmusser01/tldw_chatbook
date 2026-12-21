@@ -125,7 +125,7 @@ async def test_home_screen_layout_preserves_triage_budget_and_rail_sections(
             triage_grid = home.query_one("#home-triage-grid")
             assert triage_grid.region.height >= 12, f"clipped at size={size}"
             assert widget.region.y >= triage_grid.region.y + triage_grid.region.height
-            assert widget.region.height <= 8
+            assert 0 < widget.region.height <= 8
 
             for section_id in HOME_RAIL_SECTION_IDS:
                 assert home.query_one(f"#home-rail-section-header-{section_id}")
@@ -264,18 +264,18 @@ async def test_unavailable_server_state_renders_redacted_message_without_modals_
 
     app = _build_test_app()
     notifications: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        app,
-        "notify",
-        lambda msg, severity="information", **_kw: notifications.append(
-            (str(msg), str(severity))
-        ),
-    )
+
+    def _record_notify(msg: Any, severity: str = "information", **_kw: Any) -> None:
+        notifications.append((str(msg), str(severity)))
+
+    monkeypatch.setattr(app, "notify", _record_notify)
 
     seen_routes: list[str] = []
     host = HomeHarness(app, seen_routes)
+    monkeypatch.setattr(host, "notify", _record_notify)
     async with host.run_test(size=(120, 40)) as pilot:
         home = _active_home_screen(host)
+        monkeypatch.setattr(home, "notify", _record_notify)
         widget = home.query_one("#home-calendar-upcoming", HomeCalendarUpcomingWidget)
         await _wait_for_widget_state(pilot, widget, "unavailable")
         await pilot.pause(0.05)
@@ -414,6 +414,108 @@ async def test_runtime_source_change_refreshes_and_stale_or_hidden_completions_a
         await asyncio.wait_for(hidden_task, timeout=2.0)
         assert widget.state == server_state
         assert home._home_calendar_state == server_state
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_widget_sync_state_drops_stale_aba_call_without_duplicate_mount() -> None:
+    """Concurrent A->B->A->B sync_state calls must not duplicate mounted children."""
+    from textual.containers import Vertical
+
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp
+
+    state_a = HomeCalendarUpcomingState(
+        status="empty",
+        source_mode="local",
+        rows=(),
+        total_count=0,
+        message=EMPTY_CALENDAR_UPCOMING_MESSAGE,
+    )
+    state_b = HomeCalendarUpcomingState(
+        status="ready",
+        source_mode="local",
+        rows=_sample_rows(2),
+        total_count=2,
+        message="",
+    )
+
+    class _WidgetApp(ConsolidatedCSSApp):
+        def compose(self):
+            yield HomeCalendarUpcomingWidget(state=state_a, id="home-calendar-upcoming")
+
+    app = _WidgetApp()
+    async with app.run_test(size=(120, 24)) as pilot:
+        widget = app.query_one("#home-calendar-upcoming", HomeCalendarUpcomingWidget)
+        body = widget.query_one("#home-calendar-body", Vertical)
+        real_remove = body.remove_children
+
+        first_remove_entered = asyncio.Event()
+        release_first_remove = asyncio.Event()
+        remove_calls = 0
+
+        async def _gated_remove():
+            nonlocal remove_calls
+            remove_calls += 1
+            call_num = remove_calls
+            await real_remove()
+            if call_num == 1:
+                first_remove_entered.set()
+                await release_first_remove.wait()
+
+        body.remove_children = _gated_remove  # type: ignore[method-assign]
+
+        task_1 = asyncio.create_task(widget.sync_state(state_b))
+        await asyncio.wait_for(first_remove_entered.wait(), timeout=2.0)
+
+        # Complete B -> A -> B while task_1 is paused after remove_children().
+        await widget.sync_state(state_a)
+        await widget.sync_state(state_b)
+        assert len(list(widget.query("Button.home-calendar-row"))) == 2
+
+        release_first_remove.set()
+        await asyncio.wait_for(task_1, timeout=2.0)
+        await pilot.pause()
+
+        assert widget.state == state_b
+        assert len(list(widget.query("Button.home-calendar-row"))) == 2
+
+
+@private_profile_test
+@pytest.mark.asyncio
+async def test_home_screen_compose_content_preserves_cached_calendar_state(
+    request,
+    monkeypatch,
+) -> None:
+    """HomeScreen.compose_content passes cached _home_calendar_state to the widget."""
+    import tldw_chatbook.Home.calendar_upcoming as loader_mod
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.test_home_screen import HomeHarness, _active_home_screen
+
+    cached = HomeCalendarUpcomingState(
+        status="ready",
+        source_mode="local",
+        rows=_sample_rows(2),
+        total_count=2,
+        message="",
+    )
+
+    async def _slow_load(app: Any, **_kwargs: Any) -> HomeCalendarUpcomingState:
+        await asyncio.sleep(5)
+        return cached
+
+    monkeypatch.setattr(loader_mod, "load_home_calendar_upcoming", _slow_load)
+
+    app = _build_test_app()
+    host = HomeHarness(app)
+    async with host.run_test(size=(120, 40)) as pilot:
+        home = _active_home_screen(host)
+        home._home_calendar_state = cached
+        await home.recompose()
+        await pilot.pause(0.05)
+        cal_widget = home.query_one(
+            "#home-calendar-upcoming", HomeCalendarUpcomingWidget
+        )
+        assert cal_widget.state == cached
 
 
 def test_widget_and_home_screen_ast_guardrails() -> None:
