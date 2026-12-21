@@ -2,7 +2,7 @@
 
 - **Task:** `TASK-47972` (Calendar: Home dashboard upcoming widget)
 - **Date:** 2026-12-21
-- **Status:** Draft for user review
+- **Status:** Approved
 - **Governing ADR:** `backlog/decisions/386-calendar-local-server-interop-and-screen.md`
 
 ```text
@@ -53,18 +53,23 @@ New Textual-free module containing immutable view models and the async data load
   - `message: str` (non-empty concise status copy for `"loading"`, `"empty"`, or `"unavailable"`; never raw exception text)
 
 - **`async def load_home_calendar_upcoming(app: Any, *, now: datetime | None = None, limit: int = 5, days: int = 7) -> HomeCalendarUpcomingState`:**
-  1. **Minimal stub tolerance:** If `app` is `None` or exposes none of `get_calendar_active_source`, `calendar_scope_service`, or `scheduling_service`, return `status="empty", source_mode="local"` cleanly (preserving full compatibility with `HomeHarness` test doubles).
-  2. **Source resolution:** Read active source via `app.get_calendar_active_source()` (falling back to `"local"` if absent).
-  3. **Fresh-profile local fast path (zero DB creation, zero `Calendar_Interop` import):**
+  1. **Zero `getattr`/`hasattr` on app-like receivers (`test_app_string_lookup_census.py`):** All attribute access on `app` uses direct attribute access inside `try ... except AttributeError:` (never `getattr(app, ...)` / `hasattr(app, ...)`).
+  2. **Minimal stub tolerance:** If `app` is `None` or exposes none of `get_calendar_active_source`, `calendar_scope_service`, or `scheduling_service`, return `status="empty", source_mode="local"` cleanly (preserving full compatibility with `HomeHarness` test doubles).
+  3. **Source resolution:** Read active source via `app.get_calendar_active_source()` (falling back to `"local"` if absent).
+  4. **Fresh-profile local fast path (zero DB creation, zero `Calendar_Interop` import):**
      - When `source_mode == "local"`, `app.get_existing_calendar_scope_service() is None`, and `not app.has_local_calendar_db()`:
-       - Inspect `app.scheduling_service` (if present) via a lightweight read-only check `_has_any_local_scheduled_items(scheduling_service)` covering local tasks, local watchlist/briefing/dreams projections, and local automation definitions.
+       - Inspect `app.scheduling_service` (via `try ... except AttributeError`) via a lightweight read-only check `_has_any_local_scheduled_items(scheduling_service)` covering local tasks, local watchlist/briefing/dreams projections, and local automation definitions.
        - If no local scheduled items exist, return `HomeCalendarUpcomingState(status="empty", source_mode="local", rows=(), total_count=0, message="No upcoming calendar items in the next 7 days.")` immediately — **never creating `tldw_chatbook_calendar.db`, leaving `app._calendar_scope_service` as `None`, and importing zero `Calendar_Interop` modules**.
        - If local scheduled items *do* exist, obtain `scope = app.calendar_scope_service` and call `await scope.peek_agenda(...)` so projections use `LocalCalendarService._load_local_scheduled_projections()` directly without creating `tldw_chatbook_calendar.db`.
-  4. **Populated local / injected / server path:**
-     - Call `await scope.peek_agenda(start_iso, end_iso, include_scheduled_tasks=True, mode=source_mode)`.
-     - Filter/slice the chronologically ordered `response.items` to items overlapping `[now_utc, now_utc + 7 days)` (up to `limit = 5`, tracking `total_count = len(items)`).
+  5. **Populated local / injected / server path & western-timezone all-day window:**
+     - Compute local wall-clock `now_local` (`now.astimezone()` if provided else `datetime.now().astimezone()`) and `now_utc = now_local.astimezone(timezone.utc)`.
+     - Query `[min(now_utc, local_day_start_utc), now_utc + timedelta(days=days))` (where `local_day_start_utc` is `00:00:00` of `now_local.date()` in UTC — ensuring today's all-day events are never dropped after UTC midnight in negative-offset timezones like `America/Los_Angeles`).
+     - Post-filter chronologically sorted `response.items`:
+       - Keep **all-day** items whose local end/anchor date is `>= now_local.date()` and start/anchor date `< (now_local + timedelta(days=days)).date()`.
+       - Keep **timed** items whose `end_at` (or `start_at`/`due_at` when instantaneous) is `>= now_utc` (retaining in-progress events while dropping already-finished meetings earlier today).
+     - Slice to `limit = 5`, preserving `total_count = len(filtered_items)`.
      - Return `status="ready"` when rows exist, or `status="empty"` when zero items match.
-  5. **Redacted error mapping (`server` & policy resilience):**
+  6. **Redacted error mapping (`server` & policy resilience):**
      - Never interpolate raw exception messages (which may contain URLs, tokens, or file paths) into UI copy.
      - Map exceptions by type to fixed user-facing strings:
        - `CalendarRouteDisabledError` → `"Calendar is not enabled on the server."`
@@ -111,7 +116,7 @@ New Textual-free module containing immutable view models and the async data load
 ### 2.4 Home Screen Integration (`tldw_chatbook/UI/Screens/home_screen.py`)
 
 - **`compose_content()`:** Yields `HomeCalendarUpcomingWidget(id="home-calendar-upcoming", classes="ds-panel")` directly below `#home-triage-grid`.
-- **Per-visit refresh:** `on_screen_resume()` schedules `self._refresh_home_calendar_upcoming()` (`@work(exclusive=True, group="home-calendar-upcoming")`).
+- **Per-visit refresh (`_CompletionReceiver`-safe):** `on_screen_resume()` calls `self._refresh_home_calendar_upcoming()`, a plain method that checks `run_worker = getattr(self, "run_worker", None); if not callable(run_worker): return` before dispatching `run_worker(self._run_home_calendar_upcoming_refresh, exclusive=True, group="home-calendar-upcoming")`. This preserves `Tests/Performance/test_home_hidden_completion.py`'s `_CompletionReceiver` contract (which invokes `HomeScreen.on_screen_resume(receiver)` on a non-Textual stub without `run_worker`).
 - **Source-flip refresh:** Adds `on_runtime_source_changed()` and `async def handle_runtime_backend_changed(runtime_backend)` on `HomeScreen` to re-run `self._refresh_home_calendar_upcoming()` when the global runtime source switches while Home is mounted.
 - **No timer coupling:** `_home_auto_refresh_tick()` and `_sync_home_triage()` **never** touch `#home-calendar-upcoming` or schedule `_refresh_home_calendar_upcoming()`.
 - **Stale-completion guard:** Increments `self._home_calendar_refresh_gen: int` on every dispatch; before applying a result, verifies `gen == self._home_calendar_refresh_gen and self.is_mounted and self.is_attached and self.app.screen is self`.
@@ -149,7 +154,7 @@ New Textual-free module containing immutable view models and the async data load
   4. When `item_id` or `calendar_item_id` is supplied:
      - Clears conflicting filters (`search_query=""`, `kind=None`, `calendar_ids=frozenset()`, `include_scheduled_tasks=True`) so the target item (including Scheduled Task projections) is never hidden from `resolve_reselection()`.
      - Sets `screen._reselect_item_id` and `screen._reselect_calendar_item_id`.
-  5. If `screen.is_mounted`, syncs header/filter widgets and calls `screen.refresh_calendar()`.
+  5. **Pre-mount lifecycle safety (`app_navigation.py:986-1050`):** Because `CalendarScreen` is non-reusable and `app_navigation.py` invokes `restore_state()` → `apply_navigation_context()` *before* `push_screen()` mounts the screen, steps 1–4 safely mutate in-memory screen state pre-mount (overriding any restored filters/date). Only when `screen.is_mounted` is `True` does `apply_navigation_context()` touch DOM filter widgets, sync the header, and call `screen.refresh_calendar()` (avoiding pre-mount `QueryError` and double-refresh on initial push).
 
 ---
 
