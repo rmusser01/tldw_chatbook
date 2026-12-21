@@ -21,8 +21,8 @@ from tldw_chatbook.tldw_api import TLDWAPIClient
 )
 async def test_product_sync_rejects_unrelated_operations_before_transport(method, endpoint):
     api = TLDWAPIClient("https://home.test")
-    with pytest.raises(ValueError, match="Invalid product sync operation"):
-        await api.request_product_sync(method, endpoint)
+    with pytest.raises(ValueError, match="Unknown library sync operation"):
+        await api.exchange_sync_library(method, endpoint)
 
 
 def digest(data):

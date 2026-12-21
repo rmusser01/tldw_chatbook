@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterable
-from typing import Any, Literal
+import re
+from collections.abc import AsyncIterable, Callable
+from typing import Any
 from urllib.parse import quote
 
 import httpx
@@ -22,26 +23,24 @@ from .sync_schemas import (
 )
 
 
+_ORIGINALS = "/api/v1/sync/media/originals"
+_UPLOADS = "/api/v1/sync/blob-uploads"
+_LIBRARY_ROUTE = (
+    r"/api/v1/sync/(?:reading(?:/content)?|personal-collections|prompts|owned-workspaces"
+    r"|research-workspace-(?:sources|quick-notes|chat|chat-details|studio|studio-files))"
+)
+_LIBRARY_OPERATIONS = {
+    "GET": _LIBRARY_ROUTE + r"/readiness",
+    "PUT": _LIBRARY_ROUTE + r"/items/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",
+    "POST": (
+        _LIBRARY_ROUTE + r"/(?:enable|scan|ancestry)"
+        r"|/api/v1/sync/research-workspace-(?:studio-files|chat-details)/(?:upload|download)"
+    ),
+}
+
+
 class ProductSyncAPI:
     """Native product sync operations on an authenticated home connection."""
-
-    async def request_product_sync(
-        self,
-        method: Literal["GET", "POST", "PUT"],
-        endpoint: str,
-        *,
-        params: dict[str, Any] | None = None,
-        json_data: dict[str, Any] | None = None,
-        raw_content: bytes | AsyncIterable[bytes] | None = None,
-        headers: dict[str, str] | None = None,
-    ) -> dict[str, Any]:
-        """Exchange product metadata or upload bytes within the Sync API."""
-        if method not in ("GET", "POST", "PUT") or not endpoint.startswith("/api/v1/sync/"):
-            raise ValueError("Invalid product sync operation")
-        return await self._request(
-            method, endpoint, params=params, json_data=json_data,
-            raw_content=raw_content, headers=headers,
-        )
 
     async def get_sync_v2_notes_first_link_inventory(
         self, *, dataset_id: str, device_id: str, offset: int = 0, limit: int = 100
@@ -239,6 +238,146 @@ class ProductSyncAPI:
             params={"dataset_id": dataset_ids, "domain": domains},
         )
         return SyncV2RestoreManifestResponse.model_validate(response)
+
+    async def exchange_sync_library(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json_data: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Exchange JSON on the shared personal-library protocol only."""
+        operation = _LIBRARY_OPERATIONS.get(method)
+        if operation is None or not re.fullmatch(operation, path):
+            raise ValueError("Unknown library sync operation")
+        return await self._request(method, path, params=params, json_data=json_data)
+
+    async def upload_sync_reading_copy(
+        self,
+        item_id: str,
+        *,
+        params: dict[str, Any],
+        content: AsyncIterable[bytes],
+        size: int,
+    ) -> dict[str, Any]:
+        """Stream a retained copy against the selected bookmark revision."""
+        return await self._request(
+            "PUT",
+            f"/api/v1/sync/reading/content/items/{quote(item_id, safe='')}/bytes",
+            params=params,
+            raw_content=content,
+            headers={
+                "Content-Type": "application/octet-stream",
+                "Content-Length": str(size),
+            },
+        )
+
+    async def read_sync_reading_copy(
+        self,
+        item_id: str,
+        *,
+        params: dict[str, Any],
+        size: int,
+        check: Callable[[], None],
+    ) -> bytes:
+        """Bound a kept-copy download by the accepted descriptor's byte length."""
+        return await self._read_sync_bytes(
+            f"/api/v1/sync/reading/content/items/{quote(item_id, safe='')}/bytes",
+            params=params,
+            size=size,
+            check=check,
+        )
+
+    async def get_sync_media_readiness(self, scope: dict[str, str]) -> dict[str, Any]:
+        """Check the device selection and transfer limit without enabling sync."""
+        return await self._request("GET", _ORIGINALS + "/readiness", params=scope)
+
+    async def enable_sync_media_originals(
+        self, scope: dict[str, str]
+    ) -> dict[str, Any]:
+        """Record the device's explicit consent to sync managed originals."""
+        return await self._request("POST", _ORIGINALS + "/enable", json_data=scope)
+
+    async def list_sync_media_originals(
+        self,
+        scope: dict[str, str],
+        *,
+        after: int,
+        limit: int,
+    ) -> dict[str, Any]:
+        """Fetch one page of the managed media inventory."""
+        return await self._request(
+            "GET", _ORIGINALS, params={**scope, "after": after, "limit": limit}
+        )
+
+    async def put_sync_media_original(
+        self,
+        media_uuid: str,
+        body: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Publish a conditional update to one managed original."""
+        return await self._request(
+            "PUT", f"{_ORIGINALS}/{quote(media_uuid, safe='')}", json_data=body
+        )
+
+    async def capture_sync_media_original(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Capture the selected version of a managed original."""
+        return await self._request("POST", _ORIGINALS + "/capture", json_data=body)
+
+    async def start_sync_blob_upload(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Open or resume a product-owned blob upload."""
+        return await self._request("POST", _UPLOADS, json_data=body)
+
+    async def put_sync_blob_chunk(
+        self,
+        upload_id: str,
+        index: int,
+        content: bytes,
+        *,
+        dataset_id: str,
+        offset_bytes: int,
+        chunk_hash: str,
+    ) -> dict[str, Any]:
+        """Send a single missing chunk at the declared offset."""
+        return await self._request(
+            "PUT",
+            f"{_UPLOADS}/{quote(upload_id, safe='')}/chunks/{index}",
+            raw_content=content,
+            headers={"Content-Type": "application/octet-stream"},
+            params={
+                "dataset_id": dataset_id,
+                "offset_bytes": offset_bytes,
+                "chunk_hash": chunk_hash,
+            },
+        )
+
+    async def complete_sync_blob_upload(
+        self,
+        upload_id: str,
+        *,
+        dataset_id: str,
+    ) -> dict[str, Any]:
+        """Finalize a resumable upload in its enrolled dataset."""
+        return await self._request(
+            "POST",
+            f"{_UPLOADS}/{quote(upload_id, safe='')}/complete",
+            params={"dataset_id": dataset_id},
+        )
+
+    async def get_sync_blob_manifest(
+        self,
+        attachment_id: str,
+        *,
+        dataset_id: str,
+        chunk_size: int,
+    ) -> dict[str, Any]:
+        """Request the chunk manifest for a product-owned file."""
+        return await self._request(
+            "GET",
+            f"/api/v1/sync/attachments/{quote(attachment_id, safe='')}/manifest",
+            params={"dataset_id": dataset_id, "chunk_size": chunk_size},
+        )
 
     async def read_sync_blob_chunk(
         self, attachment_id: str, *, dataset_id: str, offset: int, size: int
