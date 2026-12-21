@@ -43,6 +43,7 @@ Model ids that are file paths now display as the file's stem; requests still sen
 - Tests: `Tests/Chat/test_console_display_state.py::test_a_model_path_reads_as_its_file_stem_and_other_ids_stay`, `::test_the_inspector_recipe_keeps_the_exact_model_id`.
 - Docs: `Docs/User_Guide/console.md` (Switch model section).
 - Review r1: a generic stem (`model`, `ggml-model`, `main`) keeps its folder (`Q4/model`). No surface shows two readable names side by side (Switch model and the Inspector show whole ids), so there is no second listed id for a collision check to compare against; the generic-stem rule covers the reported Q4/Q8 case. Cases added to `test_a_model_path_reads_as_its_file_stem_and_other_ids_stay`.
+- Review r2: any stem starting `ggml-model` is generic too, so llama.cpp quantize output `models/7B/ggml-model-q4_0.gguf` reads `7B/ggml-model-q4_0` (case-insensitive).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

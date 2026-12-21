@@ -159,8 +159,10 @@ def provider_display_name(
 
 #: TASK-47873: model files a local server may name its model by.
 _MODEL_FILE_SUFFIXES = frozenset({".gguf", ".ggml", ".bin", ".safetensors", ".llamafile"})
-#: Review r1: stems that tell no two model files apart ("Q4/model", "Q8/model").
-_GENERIC_MODEL_STEMS = frozenset({"model", "ggml-model", "main"})
+#: Review r1: stems that tell no two model files apart ("Q4/model", "Q8/model");
+#: r2: llama.cpp's quantize writes ggml-model-<type> ("7B/ggml-model-q4_0").
+_GENERIC_MODEL_STEMS = frozenset({"model", "main"})
+_GENERIC_MODEL_STEM_PREFIX = "ggml-model"
 
 
 def readable_model_name(model: Any) -> str:
@@ -171,7 +173,7 @@ def readable_model_name(model: Any) -> str:
     pushed context and cost off the status strip. Display only: requests
     send the exact id, and Switch model and the Inspector show it whole.
     A repository id ('meta-llama/Llama-3.1-8B') is no path and stays. A
-    generic stem ('model', 'ggml-model', 'main') keeps its folder: 'Q4/model'.
+    generic stem ('model', 'main', 'ggml-model*') keeps its folder: 'Q4/model'.
 
     Args:
         model: The model id, or None.
@@ -187,6 +189,8 @@ def readable_model_name(model: Any) -> str:
         or re.match(r"[A-Za-z]:[\\/]", text) is not None
     )
     name = path.stem if path.suffix.lower() in _MODEL_FILE_SUFFIXES else path.name
-    if name.casefold() in _GENERIC_MODEL_STEMS and path.parent.name:
+    stem = name.casefold()
+    generic = stem in _GENERIC_MODEL_STEMS or stem.startswith(_GENERIC_MODEL_STEM_PREFIX)
+    if generic and path.parent.name:
         name = f"{path.parent.name}/{name}"
     return (name or text) if path_like else text

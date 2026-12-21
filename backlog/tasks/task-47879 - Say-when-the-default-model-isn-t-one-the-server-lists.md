@@ -44,6 +44,7 @@ Fix: a reached local listing that names other models, read whole, now says so wi
 - `Tests/Chat/test_console_session_settings.py::test_settings_active_compaction_close_anyway_keeps_provider_work_running_and_reopens_fresh` fails the same way on base sources ("Local chat dictionary backend is unavailable.").
 - Docs: `Docs/User_Guide/console.md` readiness-word table.
 - Review r1: `model_facet` takes the connection's provider and matches through `model_listed` (Ollama: untagged id == `<id>:latest`), passed from provider_readiness, `model_readiness_words` (evidence identity) and Settings (one `facet`, reused for its `unlisted` line; net-zero lines). Test `test_ollama_lists_an_untagged_model_under_its_latest_tag[ollama-latest-tag|llama-cpp-literal]` covers the readiness note and the Chat settings Model row.
+- Review r2: `model_listed` drops the Ollama-only gate: for any provider an untagged id is listed when `<id>:latest` is (Custom OpenAI on `127.0.0.1:11434/v1`); a tagged id stays exact. `model_facet` and its three callers lose the provider argument again (net-zero in the budgeted files). The Ollama key set now has one copy, `local_server_discovery.OLLAMA_PROVIDER_KEYS`, imported by the endpoint template modal (domain to presentation, downward); the evidence module no longer needs it. Test: `test_an_untagged_model_is_listed_under_its_latest_tag[custom-endpoint-latest-tag|tagged-id-exact]`.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

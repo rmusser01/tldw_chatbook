@@ -190,32 +190,33 @@ def test_a_local_server_listing_other_models_says_so_without_blocking(listed, wo
         )
 
 
-@pytest.mark.parametrize(
-    ("provider", "endpoint", "word", "row"),
-    [
-        (
-            "ollama",
-            "http://127.0.0.1:11434",
-            "Ready · reachable 09:07",
-            "Model · Confirmed",
-        ),
-        # The tag rule is Ollama's: llama.cpp serves only the literal name.
-        (
-            "llama_cpp",
-            "http://127.0.0.1:9099",
-            "Ready · reachable 09:07 · model not listed",
-            "Model · Selected — not in this server's model list",
-        ),
-    ],
-    ids=["ollama-latest-tag", "llama-cpp-literal"],
+_LISTED = ("Ready · reachable 09:07", "Model · Confirmed")
+_NOT_LISTED = (
+    "Ready · reachable 09:07 · model not listed",
+    "Model · Selected — not in this server's model list",
 )
-def test_ollama_lists_an_untagged_model_under_its_latest_tag(
-    provider, endpoint, word, row
+
+
+@pytest.mark.parametrize(
+    ("provider", "endpoint", "model", "expected"),
+    [
+        ("ollama", "http://127.0.0.1:11434", "llama3.2", _LISTED),
+        # Review r2: any provider; Custom OpenAI on Ollama's /v1 lists the tag.
+        ("custom", "http://127.0.0.1:11434/v1", "llama3.2", _LISTED),
+        # A tagged id stays exact: llama3.2:1b is not llama3.2:latest.
+        ("ollama", "http://127.0.0.1:11434", "llama3.2:1b", _NOT_LISTED),
+    ],
+    ids=["ollama-latest-tag", "custom-endpoint-latest-tag", "tagged-id-exact"],
+)
+def test_an_untagged_model_is_listed_under_its_latest_tag(
+    provider, endpoint, model, expected
 ):
-    """TASK-47879 review r1: first-run saves ``llama3.2`` and Ollama's
+    """TASK-47879 review r1/r2: first-run saves ``llama3.2`` and Ollama's
     listing names ``llama3.2:latest``. Readiness read 'model not listed' and
-    Chat settings 'not in this server's model list', though sends work: for
-    Ollama an untagged id is its ``:latest`` tag."""
+    Chat settings 'not in this server's model list', though sends work: an
+    untagged id is its ``:latest`` tag, whichever provider reached the
+    server."""
+    word, row = expected
     from tldw_chatbook.Widgets.Console.console_settings_summary import (
         build_console_readiness_presentation,
     )
@@ -229,7 +230,7 @@ def test_ollama_lists_an_untagged_model_under_its_latest_tag(
         order=1,
     )
     readiness = build_console_settings_readiness(
-        ConsoleSessionSettings(provider=provider, model="llama3.2"),
+        ConsoleSessionSettings(provider=provider, model=model),
         app_config={"api_settings": {provider: {"api_url": endpoint}}},
         environ={},
         connection_evidence=owner,
@@ -237,7 +238,7 @@ def test_ollama_lists_an_untagged_model_under_its_latest_tag(
 
     assert readiness.connection == identity  # The build HIT the record.
     assert readiness_words(readiness) == word
-    assert model_readiness_words(readiness, "llama3.2") == word
+    assert model_readiness_words(readiness, model) == word
     assert build_console_readiness_presentation(readiness).model_row == row
 
 

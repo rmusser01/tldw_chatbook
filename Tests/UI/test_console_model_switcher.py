@@ -643,10 +643,20 @@ async def test_a_typed_id_stays_but_cannot_be_picked_while_the_key_is_unreadable
         await _settle(app, pilot)
         typed = [row for row in switcher._rows if row.kind == "typed"]
         line = line_with(list_lines(app, switcher), "private/model-id")
+        lines = list_lines(app, switcher)
+        after = switcher._rows[switcher._rows.index(typed[0]) + 1]
 
     assert [(row.provider, row.model) for row in typed] == [("openai", "private/model-id")]
     assert not switcher._selectable(typed[0])
     assert line.rstrip().endswith("key not readable"), line
+    # Review r2: a disabled row has no focus or tooltip, and Find filters out
+    # the NEEDS SETUP row, so a full-width row under it names the remedy.
+    remedy = (
+        "OpenAI · Saved API key is still encrypted · re-enter it in "
+        "Settings ▸ Providers & Models"
+    )
+    assert (after.kind, after.text.strip()) == ("info", remedy)
+    assert any(remedy in text for text in lines), lines
 
 
 async def test_loading_empty_and_unavailable_catalogs_each_show_a_row() -> None:

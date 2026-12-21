@@ -71,7 +71,8 @@ LOCAL_DISCOVERY_PROVIDER_KEYS = (
     "custom",
     "custom_2",
 )
-_OLLAMA_PROVIDER_KEYS = frozenset({"ollama", "local_ollama"})
+#: The Ollama family's provider keys (one set; review r2).
+OLLAMA_PROVIDER_KEYS = frozenset({"ollama", "local_ollama"})
 _LOCALHOST_HOSTNAMES = frozenset({"127.0.0.1", "localhost"})
 _ENDPOINT_CONFIG_KEYS = (
     "api_url",
@@ -706,7 +707,7 @@ async def probe_models_endpoint(
             timeout,
             display,
         )
-        if model_ids is None and contract_provider in _OLLAMA_PROVIDER_KEYS:
+        if model_ids is None and contract_provider in OLLAMA_PROVIDER_KEYS:
             models_suffix = "/v1/models"
             root = resolution.models_url.removesuffix(models_suffix)
             fallback_ids, _fallback_detail = await _get_models_payload(

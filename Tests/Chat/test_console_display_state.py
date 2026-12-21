@@ -911,6 +911,9 @@ _GGUF = "../../Language_Models/Qwen-38-27B/RVN-Q8_0-multilingual-mtp.gguf"
         ("/m/Q4/model.gguf", "Q4/model"),
         ("/m/Q8/model.gguf", "Q8/model"),
         ("/models/Q5/ggml-model.gguf", "Q5/ggml-model"),
+        # Review r2: llama.cpp's quantize names its output ggml-model-<type>.
+        ("models/7B/ggml-model-q4_0.gguf", "7B/ggml-model-q4_0"),
+        ("models/13B/GGML-MODEL-F16.gguf", "13B/GGML-MODEL-F16"),
         ("./main.gguf", "main"),  # no folder to tell it by
     ],
 )

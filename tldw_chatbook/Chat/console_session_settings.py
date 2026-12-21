@@ -3263,7 +3263,7 @@ def model_readiness_words(
         tested.generation,
         readiness.observed_at,
         tested.generation_observed_at,
-        model_facet(model, readiness.endpoint, evidence.model_ids, evidence.identity.provider_key),
+        model_facet(model, readiness.endpoint, evidence.model_ids),
     )
 
 

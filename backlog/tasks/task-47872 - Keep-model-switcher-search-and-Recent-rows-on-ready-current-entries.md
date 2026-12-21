@@ -49,6 +49,7 @@ Fix (`console_model_popover.py`):
 - Tests: `test_find_highlights_the_best_ready_match_over_a_setup_row`, `test_no_typed_id_row_for_a_provider_that_is_not_ready` (Tests/UI/test_console_model_switcher.py), `test_recent_and_typed_rows_follow_what_the_server_lists` (Tests/UI/test_console_switcher_local_probe.py); each red on base for the traced cause.
 - Docs: `Docs/User_Guide/console.md` (RECENT bullet, Find ranking, TYPED MODEL ID).
 - Review r1: `_unlisted` matches through `provider_test_evidence.model_listed`, so Ollama's `llama3.2:latest` lists a saved `llama3.2` (RECENT and the typed id stay; `test_an_ollama_listing_keeps_an_untagged_recent_and_typed_id`). A provider whose saved key is still encrypted keeps its typed-id row, unpickable, noted "key not readable" (`_key_unreadable`; the note column fits ~20 cells, so the longer "check Settings ▸ Providers" wording did not fit; the provider's NEEDS SETUP row opens Settings). Test `test_a_typed_id_stays_but_cannot_be_picked_while_the_key_is_unreadable`.
+- Review r2: under the unpickable typed row a full-width info row reads `<Provider> · Saved API key is still encrypted · re-enter it in Settings ▸ Providers & Models` (plain Text; reuses `STILL_ENCRYPTED_REASON`), since a disabled option takes no focus or tooltip and Find filters out the NEEDS SETUP row. `_unlisted` no longer passes a provider (the `:latest` rule is provider-blind).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

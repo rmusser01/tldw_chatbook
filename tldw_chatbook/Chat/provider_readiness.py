@@ -392,7 +392,6 @@ class ProviderReadiness:
                 selected_model,
                 endpoint if evidence_is_current else "not_tested",
                 evidence.model_ids if evidence_is_current else (),
-                self.provider_key,
             ),
             category=evidence.category if evidence_is_current else None,
             configuration_issue=self.configuration_issue,

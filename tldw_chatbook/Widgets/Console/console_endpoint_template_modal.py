@@ -44,6 +44,7 @@ from tldw_chatbook.Chat.custom_endpoint_registry import (
     split_custom_endpoint_id,
     validate_entry,
 )
+from tldw_chatbook.Chat.local_server_discovery import OLLAMA_PROVIDER_KEYS
 from tldw_chatbook.Chat.provider_readiness import provider_config_key
 from tldw_chatbook.Provider_Contract.sampling_params import (
     params_to_dict,
@@ -101,7 +102,6 @@ _DUPLICATE_NAME_SUFFIX = " (copy)"
 #: manual editing for names already at the maximum.
 _DUPLICATE_NAME_SOURCE_LIMIT = 80 - len(_DUPLICATE_NAME_SUFFIX)
 _LLAMA_FAMILY_PROVIDER_KEYS = frozenset({"llama_cpp", "local_llamacpp"})
-_OLLAMA_FAMILY_PROVIDER_KEYS = frozenset({"ollama", "local_ollama"})
 
 #: Outcome of the create-only config write (see
 #: :func:`_create_entry_only_if_absent`).
@@ -140,7 +140,7 @@ def _family_for_provider_key(provider_key: str) -> str:
     """Map a built-in provider key onto its registry endpoint family."""
     if provider_key in _LLAMA_FAMILY_PROVIDER_KEYS:
         return "llama_cpp"
-    if provider_key in _OLLAMA_FAMILY_PROVIDER_KEYS:
+    if provider_key in OLLAMA_PROVIDER_KEYS:
         return "ollama"
     return "openai_compatible"
 

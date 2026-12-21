@@ -306,9 +306,11 @@ class SwitcherRow:
 
 
 #: Review r1: a typed id's note while its provider's saved key is unreadable
-#: (the note column fits ~20 cells; the provider's NEEDS SETUP row opens
-#: Settings).
+#: (the note column fits ~20 cells). r2: a disabled row takes no focus and
+#: shows no tooltip, and Find filters out the NEEDS SETUP row, so a
+#: full-width info row under it names the remedy.
 _UNREADABLE_KEY_NOTE = "key not readable"
+_UNREADABLE_KEY_REMEDY = "re-enter it in Settings ▸ Providers & Models"
 
 
 def switcher_readiness_words(
@@ -1254,7 +1256,7 @@ class ConsoleModelPopover(
         return (
             listed is not None
             and len(listed) < MODEL_IDS_MAX_COUNT
-            and not model_listed(model, listed, key)
+            and not model_listed(model, listed)
         )
 
     def _demoted(self, row: SwitcherRow) -> bool:
@@ -1859,10 +1861,17 @@ class ConsoleModelPopover(
             if self._key_unreadable(provider)
             else "typed id · in no catalog"
         )
-        return [
+        rows = [
             SwitcherRow("header", "TYPED MODEL ID · not in any catalog"),
             SwitcherRow("typed", provider=provider, model=typed, note=note, score=98),
         ]
+        if note == _UNREADABLE_KEY_NOTE:
+            from tldw_chatbook.Chat.provider_readiness import STILL_ENCRYPTED_REASON
+
+            # Info rows render as plain Text: a provider's name is not markup.
+            remedy = f"{STILL_ENCRYPTED_REASON} · {_UNREADABLE_KEY_REMEDY}"
+            rows.append(SwitcherRow("info", f"    {self._display(provider)} · {remedy}"))
+        return rows
 
     def _context_label(self, provider: str, model: str) -> str:
         cache_key = (provider, model)

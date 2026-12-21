@@ -392,7 +392,7 @@ same one of five things for the same connection:
 |---|---|
 | **Ready · not tested** | Nothing blocks a send, and nothing has been checked this session. |
 | **Ready · reachable 14:01** | A local, URL or custom endpoint answered its model listing at that local time. A cloud key check that accepted the key but did not list this model reads this too. |
-| **Ready · reachable 14:01 · model not listed** | A local server answered, but its model list names other models and not your default one. Sending is not blocked, since some servers answer whatever model name they are sent; if replies fail, pick a listed model in Switch model. Chat settings' Model row reads "Selected — not in this server's model list". Ollama lists a model by its tag, so `llama3.2` counts as listed when the list names `llama3.2:latest`. |
+| **Ready · reachable 14:01 · model not listed** | A local server answered, but its model list names other models and not your default one. Sending is not blocked, since some servers answer whatever model name they are sent; if replies fail, pick a listed model in Switch model. Chat settings' Model row reads "Selected — not in this server's model list". Ollama lists a model by its tag, so `llama3.2` counts as listed when the list names `llama3.2:latest`, whichever provider reached the server (Custom OpenAI on Ollama's `/v1` too); a tagged id such as `llama3.2:1b` must match exactly. |
 | **Key verified 14:01** | The provider accepted a cloud key at that local time, through an authenticated model listing that listed this model or the provider's own key check. Nothing was generated, so this proves the key, not a reply. In Switch model each row reads its own model this way, so one key check can show some of a provider's rows Key verified and others reachable. |
 | **Ready · verified 14:01** | A paid generation test of this model succeeded at that time. A test of one model never verifies another. |
 | **Not ready · \<reason\>** | A setup blocker or a known failure, such as "no key", "key rejected", "refused :9099", "timed out", "untrusted cert" (the server's certificate isn't trusted — add your CA in Settings ▸ Network), "plain http" (an https address on a plain-HTTP server), "no model", "window too small", "model not found" or "no reply" (the model's last first reply never started; see below). A setup blocker is named before a failed test: with no model chosen, a refused server still reads "no model". |
@@ -1047,7 +1047,9 @@ without a model. Model ids are never shortened: on a very long id, the
 row's notes and readiness words give way first. On the Model chip and the
 status strip, a model whose id is a file path, as llama.cpp names the
 `.gguf` it loaded, reads as the file's name without its extension (a
-generic name such as `model.gguf` keeps its folder: `Q4/model`); this
+generic name such as `model.gguf`, or the `ggml-model-q4_0.gguf` that
+llama.cpp's quantize writes, keeps its folder: `Q4/model`,
+`7B/ggml-model-q4_0`); this
 list and the Inspector's Run recipe show the exact id, which is what every
 request sends. Provider names show whole
 while the list has room for the whole row; only in a narrower window, or
@@ -1203,8 +1205,9 @@ provider. It is offered only for a provider that is ready (or needs only a
 model), and never for a local server whose own listing names the models it
 serves: pick one of those instead. While a provider's saved key is still
 encrypted (a locked session), the row stays but cannot be picked and reads
-"key not readable"; unlock it or re-enter the key under Settings ▸
-Providers & Models. That row is the last in the list, and
+"key not readable", and a line under it reads "Saved API key is still
+encrypted · re-enter it in Settings ▸ Providers & Models". The typed row
+comes last in the list (that line aside), and
 any listed row that holds every word you typed, in its model id or its
 provider's name, is highlighted ahead of it, so **Down** may be needed to
 reach it. A provider whose list is still loading,
