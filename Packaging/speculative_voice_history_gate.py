@@ -27,6 +27,13 @@ BASELINE_LOCATOR_ROWS = 1_000
 LARGE_LOCATOR_ROWS = 100_000
 HISTORY_WARMUPS = 10
 HISTORY_TRIALS = 40
+# Both operations must meet all three limits and every locator must SEARCH
+# without a SCAN. Release qualification measures elapsed lock time. Shared
+# runners enforce the same limits on calling-thread CPU and report elapsed
+# time separately, since scheduling and I/O waits are outside that clock.
+# TASK-38712: at load 84.87 the indexed fresh-commit paired p95 was 196.131
+# ms elapsed versus 1.325 ms CPU. Dropping the assessment index still took
+# only 1.519 ms CPU at paired p95 but produced two scans, failing the gate.
 LARGE_P95_THRESHOLD_MS = 100.0
 MEDIAN_DELTA_THRESHOLD_MS = 2.0
 P95_DELTA_THRESHOLD_MS = 10.0
@@ -100,16 +107,24 @@ def _locator_distribution() -> list[dict[str, Any]]:
     ]
 
 
+@dataclass(frozen=True)
+class _Timing:
+    wall_ms: float
+    cpu_ms: float
+
+
 class _TimedTransaction:
     def __init__(self, inner: Any, owner: "_TimedCharactersRAGDB") -> None:
         self._inner = inner
         self._owner = owner
+        self._cpu_started_ns = 0
         self._started_ns: int | None = None
 
     def __enter__(self) -> Any:
         cursor = self._inner.__enter__()
         # The wrapped transaction manager returns only after BEGIN IMMEDIATE
         # has successfully acquired its RESERVED lock.
+        self._cpu_started_ns = time.thread_time_ns()
         self._started_ns = time.perf_counter_ns()
         return cursor
 
@@ -118,8 +133,9 @@ class _TimedTransaction:
             return bool(self._inner.__exit__(exc_type, exc, traceback))
         finally:
             if self._started_ns is not None:
-                self._owner._last_lock_held_ns = (
-                    time.perf_counter_ns() - self._started_ns
+                self._owner._last_timing = _Timing(
+                    (time.perf_counter_ns() - self._started_ns) / 1_000_000,
+                    (time.thread_time_ns() - self._cpu_started_ns) / 1_000_000,
                 )
             self._owner._measure_next_immediate = False
 
@@ -129,7 +145,7 @@ class _TimedCharactersRAGDB(CharactersRAGDB):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         self._measure_next_immediate = False
-        self._last_lock_held_ns: int | None = None
+        self._last_timing: _Timing | None = None
         super().__init__(*args, **kwargs)
 
     def transaction(self, *, immediate: bool = False) -> Any:
@@ -139,15 +155,15 @@ class _TimedCharactersRAGDB(CharactersRAGDB):
         return inner
 
     def arm_lock_timer(self) -> None:
-        self._last_lock_held_ns = None
+        self._last_timing = None
         self._measure_next_immediate = True
 
-    def consume_lock_held_ms(self) -> float:
-        value = self._last_lock_held_ns
-        self._last_lock_held_ns = None
+    def consume_timing(self) -> _Timing:
+        value = self._last_timing
+        self._last_timing = None
         if value is None or self._measure_next_immediate:
             raise RuntimeError("completed-pair transaction timing was not recorded")
-        return value / 1_000_000
+        return value
 
 
 @dataclass(slots=True)
@@ -260,7 +276,8 @@ def _seed_unrelated_history(
                 connection.execute(str(sql))
         connection.execute("COMMIT")
         connection.execute("PRAGMA ignore_check_constraints = OFF")
-        connection.execute("ANALYZE")
+        # Keep production planning without statistics. ANALYZE can hide a
+        # missing leading index by enabling a skip-scan (TASK-36510).
         return sum(next(iter(columns.values())) for columns in by_table.values())
     except BaseException:
         if connection.in_transaction:
@@ -405,7 +422,7 @@ def _promotion_case(
     return destination, context
 
 
-def _measure(history: _History, case: tuple[Any, Any], *, retry: bool) -> float:
+def _measure(history: _History, case: tuple[Any, Any], *, retry: bool) -> _Timing:
     destination, context = case
     history.db.arm_lock_timer()
     result = history.service.commit_completed_voice_pair(
@@ -414,7 +431,7 @@ def _measure(history: _History, case: tuple[Any, Any], *, retry: bool) -> float:
     )
     if result.already_committed is not retry:
         raise RuntimeError("completed-pair history shape was not deterministic")
-    return history.db.consume_lock_held_ms()
+    return history.db.consume_timing()
 
 
 def _measure_pair(
@@ -424,7 +441,7 @@ def _measure_pair(
     *,
     baseline_first: bool,
     retry: bool,
-) -> tuple[float, float]:
+) -> tuple[_Timing, _Timing]:
     ordered = (
         (("baseline", baseline), ("large", large))
         if baseline_first
@@ -480,7 +497,16 @@ def _operation_report(
 
 
 def run_completed_pair_history_gate(directory: Path) -> dict[str, Any]:
-    """Run the exact v69 baseline/large completed-pair qualification gate."""
+    """Keep release qualification on the original wall-clock contract."""
+    return _run_history_gate(directory, shared_runner=False)
+
+
+def run_shared_runner_history_gate(directory: Path) -> dict[str, Any]:
+    """Measure transaction CPU scaling and retain wall timings for diagnosis."""
+    return _run_history_gate(directory, shared_runner=True)
+
+
+def _run_history_gate(directory: Path, *, shared_runner: bool) -> dict[str, Any]:
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     distribution = _locator_distribution()
@@ -519,10 +545,10 @@ def run_completed_pair_history_gate(directory: Path) -> dict[str, Any]:
                 retry=True,
             )
 
-        fresh_baseline: list[float] = []
-        fresh_large: list[float] = []
-        retry_baseline: list[float] = []
-        retry_large: list[float] = []
+        fresh_baseline: list[_Timing] = []
+        fresh_large: list[_Timing] = []
+        retry_baseline: list[_Timing] = []
+        retry_large: list[_Timing] = []
         for index in range(HISTORY_TRIALS):
             expected_leaf = _active_leaf(baseline)
             if _active_leaf(large) != expected_leaf:
@@ -558,8 +584,22 @@ def run_completed_pair_history_gate(directory: Path) -> dict[str, Any]:
             plan["uses_search"] and not plan["uses_scan"]
             for plan in baseline.plans + large.plans
         )
-        fresh_report = _operation_report(fresh_baseline, fresh_large)
-        retry_report = _operation_report(retry_baseline, retry_large)
+        operations = {
+            "fresh_commit": (fresh_baseline, fresh_large),
+            "uncertain_retry": (retry_baseline, retry_large),
+        }
+        wall = {
+            name: _operation_report([t.wall_ms for t in base], [t.wall_ms for t in big])
+            for name, (base, big) in operations.items()
+        }
+        timings = wall
+        if shared_runner:
+            timings = {
+                name: _operation_report(
+                    [t.cpu_ms for t in base], [t.cpu_ms for t in big]
+                )
+                for name, (base, big) in operations.items()
+            }
         pragmas_match = baseline.pragmas == large.pragmas
         row_counts = {
             "baseline": BASELINE_LOCATOR_ROWS,
@@ -588,18 +628,18 @@ def run_completed_pair_history_gate(directory: Path) -> dict[str, Any]:
                 "baseline_pragmas": baseline.pragmas,
                 "large_pragmas": large.pragmas,
             },
-            "fresh_commit": fresh_report,
-            "uncertain_retry": retry_report,
+            **timings,
             "passed": bool(
                 search_only
                 and scan_count == 0
                 and pragmas_match
                 and row_counts
                 == {"baseline": BASELINE_LOCATOR_ROWS, "large": LARGE_LOCATOR_ROWS}
-                and fresh_report["passed"]
-                and retry_report["passed"]
+                and all(result["passed"] for result in timings.values())
             ),
         }
+        if shared_runner:
+            report["wall_clock"] = wall
         return report
     finally:
         baseline.close()
@@ -613,4 +653,5 @@ __all__ = [
     "LARGE_LOCATOR_ROWS",
     "completed_pair_locator_inventory",
     "run_completed_pair_history_gate",
+    "run_shared_runner_history_gate",
 ]
