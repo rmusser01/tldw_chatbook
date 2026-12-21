@@ -316,6 +316,51 @@ class CalendarScopeService:
             service.ensure_default_calendar(timezone=timezone)
         )
 
+    async def peek_agenda(
+        self,
+        start_at: Any,
+        end_at: Any,
+        calendar_ids: Any = None,
+        include_scheduled_tasks: bool = True,
+        mode: CalendarBackend | str | None = None,
+    ) -> Any:
+        """Read-only Agenda expansion that avoids creating the local Calendar DB."""
+        normalized_mode = self._normalize_mode(mode)
+        self._enforce_policy(
+            self._source_action_id("calendar.views.list.server", normalized_mode)
+        )
+        if normalized_mode == CalendarBackend.LOCAL:
+            service = self._require_service(CalendarBackend.LOCAL)
+            method = getattr(service, "peek_agenda", None)
+            if not callable(method):
+                method = getattr(service, "get_agenda", None)
+            if not callable(method):
+                raise CalendarError(
+                    "Local Calendar backend does not implement peek_agenda."
+                )
+            return await self._maybe_await(
+                method(
+                    start_at,
+                    end_at,
+                    calendar_ids=calendar_ids,
+                    include_scheduled_tasks=include_scheduled_tasks,
+                )
+            )
+
+        service = self._require_service(CalendarBackend.SERVER)
+        try:
+            return await self._maybe_await(
+                service.get_agenda(
+                    start_at,
+                    end_at,
+                    calendar_ids=calendar_ids,
+                    include_scheduled_tasks=include_scheduled_tasks,
+                )
+            )
+        except Exception:
+            self._server_probe_cache = None
+            raise
+
     async def get_item(
         self,
         item_id: int,
