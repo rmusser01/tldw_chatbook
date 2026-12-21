@@ -3323,17 +3323,13 @@ class TldwCli(
             briefing_db=self.subscriptions_db,
         )
         self.watchlists_operation_coordinator.bind_running_loop()
+        self.set_interval(60, self._tick_radar_analysis)
         self._wire_watchlists_command_service()
         self._bind_tts_service()
         self._start_backup_maintenance_monitor()
-        # TASK-21247: gate CONSTRUCTION, not only start. Reading the lazy
-        # property unconditionally paid the ~15-module notes-sync
-        # construction chain just before first paint on EVERY boot,
-        # including zero-profile ones -- exactly what TASK-21112 was filed
-        # to avoid. The predicate is the same TASK-21112 start-evidence gate
-        # the runtime's own start() evaluates (empty-store refinement per
-        # TASK-21240), evaluated BEFORE the property is touched; a broken
-        # probe fails OPEN (one full attempt) exactly as start() does.
+        # TASK-21247. Probe before touching the lazy notes-sync property to
+        # avoid building the runtime before first paint on empty profiles.
+        # Match start() by allowing one attempt if the evidence probe fails.
         try:
             _notes_sync_start_evidence = _notes_sync_boot_start_evidence(self)
         except Exception:

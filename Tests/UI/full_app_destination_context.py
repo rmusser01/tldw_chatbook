@@ -29,6 +29,24 @@ class StaticWatchlistsScopeService:
         self.calls.append(kwargs)
         return list(self.watch_items)
 
+    async def list_reader_items_page(self, **kwargs):
+        """The local Read section mounts before switching to Runs."""
+        from tldw_chatbook.Subscriptions.watchlist_item_page import WatchlistItemPage
+
+        return WatchlistItemPage(
+            items=(),
+            has_more=False,
+            snapshot_max_item_id=0,
+            snapshot_count=0,
+            next_cursor=None,
+        )
+
+    async def count_reader_item_arrivals(self, **kwargs):
+        return 0
+
+    async def list_runs(self, **kwargs):
+        return []
+
     def create_form_source_types(self, *, runtime_backend=None):
         return (
             ("rss", "site", "forum")

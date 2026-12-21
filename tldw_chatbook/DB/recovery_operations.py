@@ -1000,6 +1000,7 @@ _SUBSCRIPTIONS_SCHEMA += ((2, tuple(_SUBSCRIPTIONS_V2_SOURCE_INDEX_SCHEMA)),)
 
 def _subscriptions_chachanotes_stamps(schema):
     """Return embedded stamps for a matched complete Subscription catalog."""
+    _, schema = _radar_history_base(schema)
     schema = _SUBSCRIPTIONS_CLOCK_PREDECESSORS.get(schema, schema)
     schema = without_note_graph(schema)
     if schema in _SUBSCRIPTIONS_MERGED_V99_SCHEMAS:
@@ -1284,13 +1285,34 @@ _SUBSCRIPTIONS_MERGED_V100_SCHEMAS = _shared_subscription_catalogs(CHACHANOTES_V
 _SUBSCRIPTIONS_MERGED_V101_SCHEMAS = _shared_subscription_catalogs(CHACHANOTES_V101_SCHEMAS)
 
 
+def _radar_history_base(catalog: tuple[str, ...]) -> tuple[int | None, tuple[str, ...]]:
+    """Resolve only registered Radar catalogs to the corresponding clocked history."""
+    version = None
+    for stamp, predecessors in (
+        (10, _PASSAGE_PREDECESSORS),
+        (9, _EVIDENCE_PREDECESSORS),
+        (8, _PAIRS_PREDECESSORS),
+        (7, _INSIGHTS_PREDECESSORS),
+        (6, _EVENT_PREDECESSORS),
+        (5, _RADAR_PREDECESSORS),
+    ):
+        if catalog in predecessors:
+            version = version or stamp
+            catalog = predecessors[catalog]
+    return version, catalog
+
+
 def subscriptions_history_versions(catalog: tuple[str, ...]) -> tuple[int, ...]:
     """Return allowed Subscriptions stamps for a recognized shared catalog."""
+    version, catalog = _radar_history_base(catalog)
+    if version is not None:
+        return (version,)
     return (4,) if catalog in _SUBSCRIPTIONS_CLOCK_PREDECESSORS else (2, 3)
 
 
 def subscriptions_chachanotes_history(version: int, catalog: tuple[str, ...]) -> str | None:
     """Identify the embedded history only for an exact installed shared catalog."""
+    _, catalog = _radar_history_base(catalog)
     catalog = _SUBSCRIPTIONS_CLOCK_PREDECESSORS.get(catalog, catalog)
     catalog = without_note_graph(catalog)
     if version == 90 and catalog in _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS:
@@ -1403,6 +1425,147 @@ _SUBSCRIPTIONS_SCHEMA = (
     + _SUBSCRIPTIONS_SCHEMA
 )
 
+
+# Replay the additive SQL once. Derive every historical sibling catalog
+# without rebuilding unrelated virtual tables or changing their order.
+_RADAR_MIGRATION = _subscriptions_migration(
+    Path(__file__).parent / "migrations" / "subscriptions_v4_to_v5_research_radar.sql"
+)
+_RADAR_TABLES = tuple(
+    sql
+    for sql in _migrate_installed_catalog(
+        ("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)",), _RADAR_MIGRATION
+    )
+    if sql.startswith("CREATE TABLE radar_")
+)
+
+
+def _radar_catalog(schema, tables=_RADAR_TABLES):
+    """Insert the contiguous radar_* tables in SQLite type/name order."""
+    import re
+
+    for index, sql in enumerate(schema):
+        match = re.match(r"""CREATE (?:VIRTUAL )?TABLE ["'`]?([^"'` (]+)""", sql)
+        if match and match[1] > "radar_":
+            return schema[:index] + tables + schema[index:]
+    raise ValueError("Missing subscriptions tables")
+
+
+_RADAR_PREDECESSORS = {
+    _radar_catalog(schema): schema
+    for version, schema in _SUBSCRIPTIONS_SCHEMA
+    if version == 4
+}
+_SUBSCRIPTIONS_SCHEMA = (
+    tuple((5, schema) for schema in _RADAR_PREDECESSORS) + _SUBSCRIPTIONS_SCHEMA
+)
+
+
+_EVENT_MIGRATION = _subscriptions_migration(
+    Path(__file__).parent / "migrations" / "subscriptions_v5_to_v6_radar_events.sql"
+)
+_EVENT_TABLES = tuple(
+    sql
+    for sql in _migrate_installed_catalog(
+        ("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)",),
+        _RADAR_MIGRATION + _EVENT_MIGRATION,
+    )
+    if sql.startswith("CREATE TABLE radar_")
+)
+_EVENT_PREDECESSORS = {
+    _radar_catalog(v4, _EVENT_TABLES): v5 for v5, v4 in _RADAR_PREDECESSORS.items()
+}
+_SUBSCRIPTIONS_SCHEMA = (
+    tuple((6, schema) for schema in _EVENT_PREDECESSORS) + _SUBSCRIPTIONS_SCHEMA
+)
+
+
+_INSIGHTS_MIGRATION = _subscriptions_migration(
+    Path(__file__).parent / "migrations" / "subscriptions_v6_to_v7_radar_insights.sql"
+)
+_INSIGHTS_TABLES = tuple(
+    sql
+    for sql in _migrate_installed_catalog(
+        ("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)",),
+        _RADAR_MIGRATION + _EVENT_MIGRATION + _INSIGHTS_MIGRATION,
+    )
+    if sql.startswith("CREATE TABLE radar_")
+)
+_INSIGHTS_PREDECESSORS = {
+    _radar_catalog(_RADAR_PREDECESSORS[v5], _INSIGHTS_TABLES): v6
+    for v6, v5 in _EVENT_PREDECESSORS.items()
+}
+_SUBSCRIPTIONS_SCHEMA = (
+    tuple((7, schema) for schema in _INSIGHTS_PREDECESSORS) + _SUBSCRIPTIONS_SCHEMA
+)
+
+_PAIRS_MIGRATION = _subscriptions_migration(
+    Path(__file__).parent / "migrations" / "subscriptions_v7_to_v8_radar_pairs.sql"
+)
+_PAIRS_TABLES = tuple(
+    sql
+    for sql in _migrate_installed_catalog(
+        ("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)",),
+        _RADAR_MIGRATION + _EVENT_MIGRATION + _INSIGHTS_MIGRATION + _PAIRS_MIGRATION,
+    )
+    if sql.startswith("CREATE TABLE radar_")
+)
+_PAIRS_PREDECESSORS = {
+    _radar_catalog(_RADAR_PREDECESSORS[_EVENT_PREDECESSORS[v6]], _PAIRS_TABLES): v7
+    for v7, v6 in _INSIGHTS_PREDECESSORS.items()
+}
+_SUBSCRIPTIONS_SCHEMA = (
+    tuple((8, schema) for schema in _PAIRS_PREDECESSORS) + _SUBSCRIPTIONS_SCHEMA
+)
+
+_EVIDENCE_MIGRATION = _subscriptions_migration(
+    Path(__file__).parent / "migrations" / "subscriptions_v8_to_v9_radar_evidence.sql"
+)
+_EVIDENCE_TABLES = tuple(
+    sql
+    for sql in _migrate_installed_catalog(
+        ("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)",),
+        _RADAR_MIGRATION
+        + _EVENT_MIGRATION
+        + _INSIGHTS_MIGRATION
+        + _PAIRS_MIGRATION
+        + _EVIDENCE_MIGRATION,
+    )
+    if sql.startswith("CREATE TABLE radar_")
+)
+_EVIDENCE_PREDECESSORS = {
+    _radar_catalog(
+        _RADAR_PREDECESSORS[_EVENT_PREDECESSORS[_INSIGHTS_PREDECESSORS[v7]]],
+        _EVIDENCE_TABLES,
+    ): v8
+    for v8, v7 in _PAIRS_PREDECESSORS.items()
+}
+_SUBSCRIPTIONS_SCHEMA = (
+    tuple((9, schema) for schema in _EVIDENCE_PREDECESSORS) + _SUBSCRIPTIONS_SCHEMA
+)
+
+_PASSAGE_MIGRATION = _subscriptions_migration(
+    Path(__file__).parent / "migrations" / "subscriptions_v9_to_v10_radar_passages.sql"
+)
+_PASSAGE_TABLES = tuple(
+    sql
+    for sql in _migrate_installed_catalog(
+        ("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)",)
+        + _EVIDENCE_TABLES,
+        _PASSAGE_MIGRATION,
+    )
+    if sql.startswith("CREATE TABLE radar_")
+)
+_PASSAGE_PREDECESSORS = {
+    _radar_catalog(
+        tuple(sql for sql in v9 if not sql.startswith("CREATE TABLE radar_")),
+        _PASSAGE_TABLES,
+    ): v9
+    for v9 in _EVIDENCE_PREDECESSORS
+}
+_SUBSCRIPTIONS_SCHEMA = (
+    tuple((10, schema) for schema in _PASSAGE_PREDECESSORS) + _SUBSCRIPTIONS_SCHEMA
+)
 
 _AGENT_RUNS_SCHEMA += tuple(
     (26, workflow_catalog(catalog))

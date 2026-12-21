@@ -181,6 +181,9 @@ ADRs explain why significant architectural decisions were made. Backlog tasks, S
 | [ADR-285](285-native-phased-agent-workflows.md) | Accepted (design only) | Reuse Console execution for approved shared-worktree phases, with task scope, durable admission/results, active-time limits and explicit recovery. |
 | [ADR-286](286-console-prompt-mix-ins.md) | Accepted (design only) | Add literal Before/After Mix-in library artifacts through the existing composer Prompts button, with chat-owned selections, exact retry snapshots and current-send-only caching semantics. |
 | [ADR-356](356-native-phase-orchestration-runtime-ownership.md) | Accepted; implementation in progress | Rebuild PR3411 orchestration on native lifecycle owners, injected restrictions and supported recovery reconciliation, without Python implementation attestation. |
+| [ADR-418](418-research-radar-source-ownership.md) | Adopted | Keep recurring academic searches, claims and progress in local Watchlists. |
+| [ADR-419](419-radar-evidence-revisions.md) | Adopted | Preserve evidence revisions and verify current claims. |
+| [ADR-420](420-radar-reviewed-evidence.md) | Adopted | Revalidate reviewed evidence and restore consent before reuse. |
 | [ADR-407](407-watchlist-briefing-clocks-and-activation.md) | Proposed | Keep one Watchlist briefing schedule with an explicit daily local time or rolling interval, consent and durable occurrence claims. |
 
 | [ADR-366](366-tiered-development-and-release-ci.md) | Proposed; activation awaits live qualification | Bound development smoke with conservative broad fallback, immutable nightly regression and exact-candidate release gates on hosted runners. |

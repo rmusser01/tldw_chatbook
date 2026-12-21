@@ -936,6 +936,7 @@ def test_schema_version_current_plus_stale_row_normalizes_to_current(tmp_path):
         assert [
             row[0] for row in db.conn.execute("SELECT version FROM schema_version")
         ] == [_CURRENT_SCHEMA_VERSION]
+        assert db.conn.execute("SELECT count(*) FROM radar_profiles").fetchone()[0] == 0
     finally:
         db.close()
 

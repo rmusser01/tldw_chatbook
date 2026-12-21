@@ -584,6 +584,8 @@ def test_v77_constructor_catalog_matches_exact_native76_capture(
         _CHAT_DICTIONARIES_UPDATED_TRIGGER,
     )
     from tldw_chatbook.DB.recovery_operations import (
+        _SUBSCRIPTIONS_SCHEMA,
+        _radar_history_base,
         _SUBSCRIPTIONS_CLOCK_PREDECESSORS,
         _SUBSCRIPTIONS_MERGED_V101_SCHEMAS,
     )
@@ -608,13 +610,15 @@ def test_v77_constructor_catalog_matches_exact_native76_capture(
         )
         # A fresh shared file pairs the current primary catalog with the
         # Subscriptions catalog that has idx_subscriptions_source (task-34399)
-        # and, from v4 (ADR-407, TASK-47812), the Watchlist clock DDL. Taken
+        # plus Watchlist clock and Radar tables. Taken
         # from recovery's registry so this also proves recovery admits it.
         expected = (
             next(
-                clocked
-                for clocked, predecessor in _SUBSCRIPTIONS_CLOCK_PREDECESSORS.items()
-                if predecessor == _SUBSCRIPTIONS_MERGED_V101_SCHEMAS[1]
+                catalog
+                for version, catalog in _SUBSCRIPTIONS_SCHEMA
+                if version == SubscriptionsDB._CURRENT_SCHEMA_VERSION
+                and _SUBSCRIPTIONS_CLOCK_PREDECESSORS.get(_radar_history_base(catalog)[1])
+                == _SUBSCRIPTIONS_MERGED_V101_SCHEMAS[1]
             )
             if subscriptions
             else CHACHANOTES_V101_SCHEMAS[0]

@@ -219,6 +219,7 @@ from ..Watchlists_Modules.rules_pane import (
     RulesPane,
     SaveRuleRequested,
 )
+from ..Watchlists_Modules import radar_actions
 from ..Watchlists_Modules.runs_pane import (
     CancelRunRequested,
     RefreshRunsRequested,
@@ -596,6 +597,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         # http/https only (the URL is a remote-derived string reaching an OS
         # primitive, so the scheme check lives in the handler, not here).
         ("o", "open_in_browser", "Open in browser"),
+        ("v", "radar_history", "Paper history"),
         # TASK-3791 plan task 3: jump to the search box; typing then drives
         # the corpus-wide FTS path through the debounced reload below.
         ("/", "focus_items_search", "Search"),
@@ -1612,6 +1614,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 "all_sources", service.list_all_source_rows, previous.all_source_rows
             )
         )
+        radar_actions.attach_coverage(service, all_source_rows, read_branch)
         unassigned_source_rows = tuple(
             dict(row)
             for row in read_branch(
@@ -2108,33 +2111,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         return branch in self._tree_branches_read
 
     def _staging_summary_line(self, rows: Sequence[Mapping[str, Any]]) -> Text:
-        """The one line the Console-staging block collapses to.
-
-        Fix round 1, Finding 1: the block used to enumerate
-        `_local_watchlist_records`, which reaches `get_all_subscriptions`
-        through `WatchlistScopeService.list_watch_items` -- the *same* table
-        `scoped_source_rows()` reads. The screen's scoped readout therefore
-        printed every source twice in one box (once scoped, once not), in
-        identical typography. Staging now follows the tree scope instead, so
-        the block only has to say what pressing the button would send.
-
-        Args:
-            rows: The current scope's rows, as returned by
-                `scoped_source_rows()`.
-
-        Returns:
-            A single-line ``Text``, escaped -- the scope label can be a
-            remote feed's own title. Without a count while the scope's rows
-            come from a tree that has not loaded: the snapshot can land first,
-            and the empty cache then read "0 sources" (TASK-46050).
-        """
-        label = escape_markup(self._tree_scope_label(rows))
-        if not self._scope_rows_known():
-            return Text.from_markup(f"Local Watchlists snapshot: {label}")
-        noun = "source" if len(rows) == 1 else "sources"
-        return Text.from_markup(
-            f"Local Watchlists snapshot: {label} ({len(rows)} {noun})"
-        )
+        """Show the same scoped sources as the Console handoff, plus local coverage."""
+        return radar_actions.staging_summary(self, rows)
 
     def _snapshot_body(self) -> str:
         """The Console handoff body: the sources the tree scope covers.
@@ -5741,6 +5719,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             event.prevent_default()
             finish_setup(self, "back")
 
+    @on(Button.Pressed, "#sources-new-radar")
+    @on(Button.Pressed, "#sources-edit-radar")
+    def handle_radar(self, event: Button.Pressed) -> None:
+        radar_actions.handle_radar(self, event)
+
     @on(Button.Pressed, "#wc-empty-create-source")
     def handle_empty_create_source(self, event: Button.Pressed) -> None:
         event.stop()
@@ -8374,7 +8357,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 )
             try:
                 # Textual coroutine workers share the UI loop. Keep SQLite off it.
+                from ...Subscriptions.radar_briefing import reports_with_warnings
+
                 rows = await asyncio.to_thread(db.list_briefings, watchlist_id)
+                rows = await asyncio.to_thread(reports_with_warnings, db, rows)
                 if (
                     watchlist_id != self._briefing_watchlist_id()
                     or db is not self._briefings_db()
@@ -9289,7 +9275,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 )
                 return
             try:
-                document = briefing_markdown_document(briefing)
+                from ...Subscriptions.radar_briefing import refresh_for_export
+
+                current = await refresh_for_export(self._briefings_db(), briefing)
+                document = briefing_markdown_document(current)
             except BriefingExportError as exc:
                 self._notify_watchlists(str(exc), severity="warning", markup=False)
                 return
@@ -13923,6 +13912,13 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             return
         self._patch_committed_items_after_mutation(item_id, is_flagged=target)
         self._request_tree_counts_refresh()
+
+    def action_radar_history(self) -> None:
+        radar_actions.action_radar_history(self)
+
+    @on(Button.Pressed, "#runs-radar")
+    def open_radar_analysis(self, event: Button.Pressed) -> None:
+        radar_actions.open_radar_analysis(self, event)
 
     def action_open_in_browser(self) -> None:
         """`o`: open the open item's URL in the system browser (TASK-3072 plan

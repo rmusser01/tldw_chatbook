@@ -2334,6 +2334,32 @@ PortraitCompositionReview #portrait-pairs-canvas:focus {
     outline: tall $ds-active-fg;
 }
 
+#research-radar-modal,
+#research-radar-explore-modal,
+#research-radar-review-modal {
+    align: center middle;
+}
+#radar-dialog {
+    width: $ds-size-96;
+    max-width: $ds-percent-96;
+    height: $ds-size-28;
+    max-height: $ds-percent-96;
+    padding: $ds-space-0 $ds-space-inset;
+    background: $ds-surface-panel;
+    color: $ds-text-primary;
+    border: round $ds-grid-line;
+}
+#radar-scroll {
+    height: $ds-height-fill;
+}
+#research-radar-review-modal SelectionList {
+    height: $ds-size-6;
+}
+#radar-results {
+    width: $ds-width-full;
+    height: auto;
+}
+
 /* ===== MODULE: components/_status.tcss ===== */
 
 

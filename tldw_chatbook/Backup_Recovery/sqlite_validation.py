@@ -1307,6 +1307,41 @@ class _Restrictions:
                 )
                 if allowed:
                     return sqlite3.SQLITE_OK
+            # ADR-418. Only the shipped additive relations and their implicit
+            # primary/unique indexes, during installed Subscriptions migrations.
+            if (
+                self.migration_owner == "db.subscriptions"
+                and source is None
+                and database == "main"
+            ):
+                radar_tables = {
+                    "radar_profiles",
+                    "radar_progress",
+                    "radar_works",
+                    "radar_aliases",
+                    "radar_observations",
+                    "radar_conflicts",
+                    "radar_events",
+                    "radar_analysis_settings",
+                    "radar_jobs",
+                    "radar_usage",
+                    "radar_days",
+                    "radar_pairs",
+                    "radar_evidence",
+                    "radar_passages",
+                    "radar_choices",
+                }
+                if (
+                    action == sqlite3.SQLITE_CREATE_TABLE
+                    and first in radar_tables
+                    or action == sqlite3.SQLITE_CREATE_INDEX
+                    and second in radar_tables
+                    and first == f"sqlite_autoindex_{second}_1"
+                    or action == sqlite3.SQLITE_UPDATE
+                    and first == "sqlite_master"
+                    and second in {"type", "name", "tbl_name", "rootpage", "sql"}
+                ):
+                    return sqlite3.SQLITE_OK
             # ADR-207: installed provenance steps only. The candidate SQL was
             # matched to a complete historical catalog before this gate opens.
             if self.migration_owner in {

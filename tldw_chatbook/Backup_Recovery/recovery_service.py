@@ -1524,6 +1524,13 @@ class RecoveryService:
         ) as store:
             store.approve(generation, "config")
 
+    def approve_subscriptions(self, generation: str) -> None:
+        """Allow restored watches only for this reviewed generation."""
+        with self._reviewed_generation(
+            generation, ("db.subscriptions",), "subscriptions_review_changed"
+        ) as store:
+            store.approve(generation, "db.subscriptions")
+
     def approve_models(self, generation):
         """Approve only `models.artifacts` for the reviewed current generation
         (TASK-41301; owner decision 2026-11-16, "Separate model-files review").

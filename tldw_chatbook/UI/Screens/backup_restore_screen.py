@@ -1018,6 +1018,28 @@ class BackupRestoreScreen(Screen):
                         classes="backup-restore-screen-button",
                     )
                 )
+            if (
+                current["requirements_checked"]
+                and "db.subscriptions" in current["pending_owners"]
+            ):
+                widgets.extend(
+                    [
+                        Static(
+                            "Subscriptions review\nReview active watches, schedules, providers and budgets in "
+                            "Watchlists first. Approval covers all profiles in this recovery. Research Radar "
+                            "can resume sending queries and paper text, including paid analysis and briefings, "
+                            "once settings are also approved.",
+                            id="backup-subscriptions-review",
+                            markup=False,
+                        ),
+                        Button(
+                            "Approve subscriptions",
+                            id="backup-approve-subscriptions",
+                            name=current["generation"],
+                            classes="backup-restore-screen-button",
+                        ),
+                    ]
+                )
             counts = current.get("sync_identity")
             self._sync_identity_shown = counts if isinstance(counts, dict) else None
             if isinstance(counts, str):
@@ -1150,6 +1172,22 @@ class BackupRestoreScreen(Screen):
                     )
                 )
         await listing.mount(*widgets)
+
+    @on(Button.Pressed, "#backup-approve-subscriptions")
+    def _approve_subscriptions(self, event):
+        event.button.disabled = True
+        self._run_subscription_approval(self.app, self._revision, event.button.name)
+
+    @work(exclusive=True, thread=True, group="backup-subscriptions-review")
+    def _run_subscription_approval(self, app, revision, generation):
+        try:
+            self.service.approve_subscriptions(generation)
+            message = "Subscriptions approved. Radar also requires approved settings."
+        except (OSError, ValueError, RuntimeError):
+            message = (
+                "Subscriptions approval unavailable. Review the current recovery again."
+            )
+        self._deliver(app, self._config_approval_done, revision, message)
 
     @on(Button.Pressed, "#backup-approve-config")
     def _approve_config(self, event):

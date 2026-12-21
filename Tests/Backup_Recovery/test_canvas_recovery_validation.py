@@ -272,7 +272,7 @@ def test_current_hybrid_catalog_requires_its_exact_embedded_stamp(
             connection.execute(
                 "UPDATE db_schema_version SET version=?", (chat_version,)
             )
-    # The v4 clock migration preserves pre-fork primary schemas. ADR-401
+    # The clock and Radar migrations preserve pre-fork primary schemas. ADR-401
     # also converges recognized histories from v90 onward in this transaction.
     expected_version = 101 if chat_version >= 90 else chat_version
     expected_primary = (
@@ -281,7 +281,7 @@ def test_current_hybrid_catalog_requires_its_exact_embedded_stamp(
     assert validate_candidate(owner, path, Event(), migrate=True) == ()
     with closing(sqlite3.connect(path)) as connection:
         assert connection.execute("SELECT version FROM schema_version").fetchall() == [
-            (4,)
+            (10,)
         ]
         assert connection.execute(
             "SELECT version FROM db_schema_version WHERE schema_name='rag_char_chat_schema'"

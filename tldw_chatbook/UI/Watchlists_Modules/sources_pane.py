@@ -697,6 +697,8 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                     variant="default",
                     disabled=self.create_runtime_backend != "local",
                 )
+                if self.create_runtime_backend == "local":
+                    yield Button("New radar", id="sources-new-radar", compact=True)
                 yield Button("Filters", id="sources-filter-toggle", variant="default")
             if self.show_filter_editor:
                 with Horizontal(
@@ -753,6 +755,8 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                     id="sources-check-now-button",
                     disabled=self.selected_source is None or check_now_busy,
                 )
+                if self.create_runtime_backend == "local":
+                    yield Button("Edit radar", id="sources-edit-radar", compact=True)
                 yield Button("Import OPML", id="sources-import-opml-button")
                 yield Button("Export OPML", id="sources-export-opml-button")
 
@@ -1826,6 +1830,8 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         button_id = str(event.button.id)
+        if button_id in {"sources-new-radar", "sources-edit-radar"}:
+            return
         if button_id == "sources-new-button":
             self.show_create_form = True
         elif button_id == "sources-add-several-button":

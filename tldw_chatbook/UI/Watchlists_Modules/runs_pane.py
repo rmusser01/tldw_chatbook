@@ -138,6 +138,9 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
                 disabled=not self._has_rerun_target(rerun_target) or rerun_busy,
             )
 
+            if self.runtime_backend == "local":
+                yield Button("Radar analysis", id="runs-radar", compact=True)
+
         selected_key = str(self.selected_run.get("id")) if self.selected_run else None
         table = DataTable(id="runs-table")
         table.add_columns(
@@ -365,6 +368,10 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
                 f"\nFailure: {recovery['error_message']}"
                 f"\nNext: {recovery['next_action']}"
             )
+        if run.get("backend") == "local" and isinstance(run.get("stats"), dict):
+            from ...Subscriptions.radar_collection import run_detail
+
+            base += run_detail(run["stats"])
         return base
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
@@ -633,6 +640,8 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
     def on_button_pressed(self, event: Button.Pressed) -> None:
         button_id = str(event.button.id)
         run = self.selected_run
+        if button_id == "runs-radar":
+            return
         if button_id == "runs-cancel-button" and run:
             self.post_message(CancelRunRequested(run.get("id")))
         elif button_id == "runs-rerun-button" and run:

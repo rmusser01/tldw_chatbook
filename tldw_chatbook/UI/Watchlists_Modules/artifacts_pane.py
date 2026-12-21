@@ -1944,6 +1944,9 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
 
             return Group(header, Text(briefing_notice(row).message))
         if status == STATUS_EMPTY:
+            body = str(row.get("body_markdown") or "")
+            if body.startswith("Radar coverage "):
+                return Group(header, Text(strip_control_characters(body)))
             return Group(header, Text(_EMPTY_COPY))
         if status == STATUS_GENERATING:
             return Group(header, Text(_GENERATING_COPY))

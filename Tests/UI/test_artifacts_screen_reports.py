@@ -22,7 +22,9 @@ from tldw_chatbook.Subscriptions.watchlist_bundle_service import WatchlistBundle
 from tldw_chatbook.Third_Party.textual_fspicker import FileSave
 from tldw_chatbook.UI.Screens.artifacts_screen import ArtifactsScreen
 
-pytestmark = pytest.mark.ui
+# _build_test_app reads settings from the config participant registered at
+# collection. Each app still owns its own temporary subscription databases.
+pytestmark = [pytest.mark.ui, pytest.mark.bootstrap_profile]
 
 _SEED_BODY = "## Daily Brief\n\nOne story [item 1]."
 
@@ -111,10 +113,12 @@ async def test_seeded_reports_list_rows_with_open_button():
     briefing_id = _seed_report(app)
     async with _open_artifacts(app) as (screen, pilot):
         screen._start_daily_reports_refresh()
-        for _ in range(50):
-            await pilot.pause(0.05)
-            if screen._daily_reports:
-                break
+        # Data lands before the worker-triggered recompose paints its rows.
+        await _wait_until(
+            pilot,
+            lambda: bool(screen.query(f"#artifacts-report-row-{briefing_id}")),
+            what="mounted report row",
+        )
         assert screen._daily_reports, "refresh worker must land rows"
         row = screen.query_one(f"#artifacts-report-row-{briefing_id}", Static)
         assert row.region.height >= 1, "report row must paint"
@@ -396,6 +400,35 @@ async def test_view_button_previews_report_body_in_detail_pane():
 
 
 @pytest.mark.asyncio
+async def test_empty_radar_coverage_is_visible_after_opening_reports():
+    from rich.console import Console
+
+    from tldw_chatbook.Research_Interop.radar import RadarProfile
+    from tldw_chatbook.Subscriptions.briefing_service import generate_briefing
+    from tldw_chatbook.Subscriptions.radar_collection import save_watch
+
+    app = _build_test_app(configured_default="artifacts")
+    db = app.subscriptions_db
+    wid = WatchlistBundleService(db).create("Lab")["id"]
+    save_watch(
+        db, "Radar", RadarProfile(query="agents"), watchlist_id=wid, frequency=3600
+    )
+    receipt = await generate_briefing(db, wid)
+    assert receipt["status"] == "empty"
+    async with _open_artifacts(app) as (screen, pilot):
+        await _wait_for_rows(screen, pilot)
+        await _preview_report(screen, pilot, receipt["id"])
+        console = Console(width=160)
+        with console.capture() as capture:
+            console.print(
+                screen.query_one("#artifacts-report-preview", Static).renderable
+            )
+        text = capture.get()
+        assert "Radar coverage incomplete" in text
+        assert "arxiv unchecked" in text and "openalex unchecked" in text
+
+
+@pytest.mark.asyncio
 async def test_clear_preview_restores_previous_pane():
     app = _build_test_app(configured_default="artifacts")
     briefing_id = _seed_report(app)
@@ -485,9 +518,16 @@ async def test_export_button_pushes_file_save_dialog():
         export_button.press()
         await _wait_until(
             pilot,
-            lambda: isinstance(pilot.app.screen, FileSave),
-            what="FileSave dialog",
+            lambda: (
+                isinstance(pilot.app.screen, FileSave) and pilot.app.screen.is_mounted
+            ),
+            what="mounted FileSave dialog",
         )
+        # A pushed screen can still be composing its Select children. Exit
+        # through the actual cancel path before tearing down the harness.
+        await pilot.pause()
+        await pilot.press("escape")
+        await _wait_until(pilot, lambda: pilot.app.screen is screen, what="Reports")
 
 
 @pytest.mark.asyncio
@@ -924,3 +964,76 @@ async def test_unmount_tears_down_daily_reports_and_preview_workers():
         assert screen._daily_reports, "stale apply must not clear the rows"
         assert screen._previewed_report is None
         app.notify.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_opening_old_radar_report_warns_after_correction_without_rewriting():
+    from datetime import UTC, datetime
+    from unittest.mock import Mock
+
+    from Tests.Subscriptions.test_radar_review import correction, paper
+    from tldw_chatbook.Research_Interop.radar import RadarProfile
+    from tldw_chatbook.Subscriptions.briefing_service import generate_briefing
+    from tldw_chatbook.Subscriptions.radar_collection import save_watch
+
+    app = _build_test_app(configured_default="artifacts")
+    db = app.subscriptions_db
+    wid = WatchlistBundleService(db).create("Sleep")["id"]
+    sid = save_watch(
+        db, "Study", RadarProfile(query="sleep"), watchlist_id=wid, frequency=3600
+    )
+    item = paper(db, sid, 1)
+    row = await generate_briefing(
+        db,
+        wid,
+        chat=Mock(return_value="Old conclusion [item 1]"),
+        now=datetime(2026, 9, 2, tzinfo=UTC),
+        provider="local_llm",
+        model="m",
+    )
+    correction(db, sid, item, 1)
+    async with _open_artifacts(app) as (screen, pilot):
+        await _wait_for_rows(screen, pilot)
+        await _preview_report(screen, pilot, row["id"])
+        body = screen._previewed_report["body_markdown"]
+        assert "correction" in body.split("Old conclusion")[0]
+        assert db.get_briefing(row["id"])["body_markdown"] == row["body_markdown"]
+
+
+@pytest.mark.asyncio
+async def test_radar_export_rechecks_passages_after_preview(tmp_path):
+    from datetime import UTC, datetime
+    from unittest.mock import Mock
+
+    from Tests.Subscriptions.test_radar_review import paper
+    from tldw_chatbook.Research_Interop.radar import RadarProfile
+    from tldw_chatbook.Subscriptions.briefing_service import generate_briefing
+    from tldw_chatbook.Subscriptions.radar_collection import save_watch
+
+    app = _build_test_app(configured_default="artifacts")
+    db = app.subscriptions_db
+    wid = WatchlistBundleService(db).create("Sleep")["id"]
+    sid = save_watch(
+        db, "Study", RadarProfile(query="sleep"), watchlist_id=wid, frequency=3600
+    )
+    item = paper(db, sid, 1)
+    row = await generate_briefing(
+        db,
+        wid,
+        chat=Mock(return_value=f"Summary [item {item}]"),
+        now=datetime(2026, 9, 2, tzinfo=UTC),
+        provider="local_llm",
+        model="m",
+    )
+    async with _open_artifacts(app) as (screen, pilot):
+        await _wait_for_rows(screen, pilot)
+        await _preview_report(screen, pilot, row["id"])
+        snapshot = dict(screen._previewed_report)
+        assert "Recall improved." in snapshot["body_markdown"]
+        with db.transaction() as conn:
+            conn.execute("DELETE FROM watchlist_sources WHERE watchlist_id=?", (wid,))
+        path = tmp_path / "radar.md"
+        await screen._write_report_export_file(path, snapshot)
+        body = path.read_text()
+        assert "Recall improved." not in body
+        assert "Verification unavailable" in body and "Summary" in body
