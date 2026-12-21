@@ -328,11 +328,19 @@ class LocalCalendarService:
         scheduling_service_provider: Callable[[], Any] | None = None,
         policy_enforcer: Any | None = None,
         author_user_id: int = LOCAL_OWNER_USER_ID,
+        caldav_credential_store: Any | None = None,
+        caldav_http_client_factory: Callable[[], Any] | None = None,
+        caldav_resolver: Callable[[str], list[str]] | None = None,
     ) -> None:
         if db is None and db_path is None:
             raise ValueError("Either db_path or db must be provided")
         self._db_lock = threading.Lock()
         self._db: LocalCalendarDB | None = db
+        self._caldav_sync_lock = threading.Lock()
+        self._caldav_sync: Any | None = None
+        self._caldav_credential_store = caldav_credential_store
+        self._caldav_http_client_factory = caldav_http_client_factory
+        self._caldav_resolver = caldav_resolver
         if db is not None and db_path is None:
             self.db_path: Path = db.db_path
             self.is_memory_db = db.is_memory_db
@@ -1264,3 +1272,176 @@ class LocalCalendarService:
             scheduled_task=scheduled_task,
             projection=projection,
         )
+
+    # ------------------------------------------------------------------
+    # External CalDAV Accounts, Bindings & Sync (lazy-loaded)
+    # ------------------------------------------------------------------
+
+    def _get_caldav_sync_service(self) -> Any:
+        sync = self._caldav_sync
+        if sync is not None:
+            return sync
+        with self._caldav_sync_lock:
+            if self._caldav_sync is None:
+                from tldw_chatbook.Calendar_Interop.local_caldav_sync import (
+                    LocalCalDavSyncService,
+                )
+
+                self._caldav_sync = LocalCalDavSyncService(
+                    lambda: self.db,
+                    credential_store=self._caldav_credential_store,
+                    http_client_factory=self._caldav_http_client_factory,
+                    resolver=self._caldav_resolver,
+                    user_id=self.author_user_id,
+                )
+            return self._caldav_sync
+
+    async def list_external_calendar_accounts(self) -> Any:
+        """List local external CalDAV accounts."""
+        self._enforce("calendar.external_accounts.list.local")
+        return await self._get_caldav_sync_service().list_external_calendar_accounts()
+
+    async def create_external_calendar_account(
+        self, payload: BaseModel | Mapping[str, Any]
+    ) -> Any:
+        """Create a local external CalDAV account with keyring-backed secret storage."""
+        self._enforce("calendar.external_accounts.create.local")
+        return await self._get_caldav_sync_service().create_external_calendar_account(
+            payload
+        )
+
+    async def update_external_calendar_account_credentials(
+        self,
+        account_id: int,
+        payload: BaseModel | Mapping[str, Any],
+        *,
+        verify: bool = False,
+    ) -> Any:
+        """Update or rotate credentials for a local external CalDAV account."""
+        self._enforce("calendar.external_accounts.update.local")
+        return await self._get_caldav_sync_service().update_external_calendar_account_credentials(
+            account_id, payload, verify=verify
+        )
+
+    async def verify_external_calendar_account(
+        self,
+        account_id: int,
+        payload: BaseModel | Mapping[str, Any] | None = None,
+    ) -> Any:
+        """Verify connectivity and auth for a local external CalDAV account."""
+        self._enforce("calendar.external_accounts.launch.local")
+        return await self._get_caldav_sync_service().verify_external_calendar_account(
+            account_id, payload
+        )
+
+    async def discover_external_calendars(self, account_id: int) -> Any:
+        """Discover VEVENT-capable remote calendars for a local CalDAV account."""
+        self._enforce("calendar.external_accounts.launch.local")
+        return await self._get_caldav_sync_service().discover_external_calendars(
+            account_id
+        )
+
+    async def revoke_external_calendar_account(self, account_id: int) -> Any:
+        """Revoke a local external CalDAV account and delete its keyring secret."""
+        self._enforce("calendar.external_accounts.launch.local")
+        return await self._get_caldav_sync_service().revoke_external_calendar_account(
+            account_id
+        )
+
+    async def delete_external_calendar_account(self, account_id: int) -> Any:
+        """Delete a local external CalDAV account, its secret, and its bindings."""
+        self._enforce("calendar.external_accounts.delete.local")
+        return await self._get_caldav_sync_service().delete_external_calendar_account(
+            account_id
+        )
+
+    async def create_external_calendar_binding(
+        self, payload: BaseModel | Mapping[str, Any]
+    ) -> Any:
+        """Bind a discovered remote CalDAV calendar to a local calendar."""
+        self._enforce("calendar.external_bindings.create.local")
+        return await self._get_caldav_sync_service().create_external_calendar_binding(
+            payload
+        )
+
+    async def list_external_calendar_bindings(
+        self,
+        account_id: int | None = None,
+        *,
+        calendar_id: int | None = None,
+    ) -> Any:
+        """List local external CalDAV bindings."""
+        self._enforce("calendar.external_bindings.list.local")
+        return await self._get_caldav_sync_service().list_external_calendar_bindings(
+            account_id, calendar_id=calendar_id
+        )
+
+    async def update_external_calendar_binding(
+        self,
+        binding_id: int,
+        payload: BaseModel | Mapping[str, Any],
+    ) -> Any:
+        """Update settings for a local external CalDAV binding."""
+        self._enforce("calendar.external_bindings.update.local")
+        return await self._get_caldav_sync_service().update_external_calendar_binding(
+            binding_id, payload
+        )
+
+    async def enable_external_calendar_binding(self, binding_id: int) -> Any:
+        """Enable syncing for a local external CalDAV binding."""
+        self._enforce("calendar.external_bindings.update.local")
+        return await self._get_caldav_sync_service().enable_external_calendar_binding(
+            binding_id
+        )
+
+    async def disable_external_calendar_binding(self, binding_id: int) -> Any:
+        """Disable syncing for a local external CalDAV binding."""
+        self._enforce("calendar.external_bindings.update.local")
+        return await self._get_caldav_sync_service().disable_external_calendar_binding(
+            binding_id
+        )
+
+    async def delete_external_calendar_binding(self, binding_id: int) -> Any:
+        """Soft-delete a local external CalDAV binding."""
+        self._enforce("calendar.external_bindings.delete.local")
+        return await self._get_caldav_sync_service().delete_external_calendar_binding(
+            binding_id
+        )
+
+    async def get_external_calendar_binding_sync_status(self, binding_id: int) -> Any:
+        """Return sync status metadata for a local external CalDAV binding."""
+        self._enforce("calendar.external_sync.detail.local")
+        return await self._get_caldav_sync_service().get_external_calendar_binding_sync_status(
+            binding_id
+        )
+
+    async def list_external_calendar_binding_sync_events(
+        self,
+        binding_id: int,
+        *,
+        limit: int | None = 50,
+        offset: int | None = 0,
+    ) -> Any:
+        """List recent sync events for a local external CalDAV binding."""
+        self._enforce("calendar.external_sync.list.local")
+        return await self._get_caldav_sync_service().list_external_calendar_binding_sync_events(
+            binding_id, limit=limit, offset=offset
+        )
+
+    async def trigger_external_calendar_sync(
+        self,
+        binding_id: int,
+        payload: BaseModel | Mapping[str, Any] | None = None,
+    ) -> Any:
+        """Run a read-only CalDAV import sync for one local binding."""
+        self._enforce("calendar.external_sync.launch.local")
+        return await self._get_caldav_sync_service().trigger_external_calendar_sync(
+            binding_id, payload
+        )
+
+    def sync_due_external_bindings(
+        self, reason: str = "auto_sync_on_open"
+    ) -> list[Any]:
+        """Synchronize all overdue enabled local CalDAV bindings sequentially."""
+        self._enforce("calendar.external_sync.launch.local")
+        return self._get_caldav_sync_service().sync_due_external_bindings(reason=reason)

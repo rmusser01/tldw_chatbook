@@ -180,6 +180,7 @@ def compose_content(screen: CalendarScreen) -> ComposeResult:
                 )
                 yield CalendarSyncView(
                     source_mode=screen._effective_source_mode(),
+                    auto_sync_on_open=screen._auto_sync_on_open,
                     id="calendar-sync-view",
                     classes="calendar-pane-hidden",
                 )
@@ -477,6 +478,7 @@ def sync_views_and_inspector(screen: CalendarScreen) -> None:
             sync_events=screen._sync_events,
             discovered_by_account=screen._discovered_by_account,
             capabilities=screen._capabilities,
+            auto_sync_on_open=screen._auto_sync_on_open,
         )
         screen._update_inspector(load_annotations=True)
     except (NoMatches, QueryError):

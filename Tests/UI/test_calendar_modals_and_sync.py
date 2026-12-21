@@ -448,7 +448,7 @@ async def test_dirty_modal_confirm_quit_guards_via_choke_point_and_backdrop_canc
 
 
 @pytest.mark.asyncio
-async def test_sync_view_renders_local_capability_notice():
+async def test_sync_view_renders_local_workbench():
     class _SyncApp(App):
         def compose(self) -> ComposeResult:
             yield CalendarSyncView(id="sync")
@@ -458,8 +458,11 @@ async def test_sync_view_renders_local_capability_notice():
         view = app.query_one("#sync", CalendarSyncView)
         view.update_state(source_mode="local", accounts=[], bindings=[], sync_events=[])
         await pilot.pause()
-        notice = view.query_one("#calendar-sync-local-notice", Static)
-        assert "server" in str(notice.render()).lower()
+        assert len(view.query("#calendar-sync-local-notice")) == 0
+        headers = [str(w.render()) for w in view.query(".section-header")]
+        assert any("External CalDAV Sync (Local)" in h for h in headers)
+        assert len(view.query("#calendar-sync-add-account")) == 1
+        assert len(view.query("#calendar-sync-auto-open-checkbox")) == 1
 
 
 @pytest.mark.asyncio

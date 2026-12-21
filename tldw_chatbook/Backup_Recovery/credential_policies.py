@@ -9,7 +9,9 @@ class SQLiteCredentialColumn:
     owner: str
     table: str
     column: str
-    kind: Literal["config", "headers", "auth", "url", "citation", "personal_context"]
+    kind: Literal[
+        "config", "headers", "auth", "url", "citation", "personal_context", "caldav"
+    ]
     identity: str = "id"
 
 
@@ -19,6 +21,8 @@ CITATION_SERVICE = "tldw_chatbook.citation-provenance.v1"
 # name is not a secret, so exclude mode keeps it as it is.
 PERSONAL_CONTEXT_OWNER = "personal_context.repository"
 PERSONAL_CONTEXT_SERVICE = "tldw_chatbook.personal_context"
+CALENDAR_CALDAV_OWNER = "calendar.local"
+CALENDAR_CALDAV_SERVICE = "tldw_chatbook.calendar.caldav"
 
 SQLITE_CREDENTIAL_COLUMNS = (
     *(
@@ -52,6 +56,12 @@ SQLITE_CREDENTIAL_COLUMNS = (
     ),
     SQLiteCredentialColumn(
         PERSONAL_CONTEXT_OWNER, "profile_meta", "key_account", "personal_context"
+    ),
+    SQLiteCredentialColumn(
+        CALENDAR_CALDAV_OWNER, "external_calendar_accounts", "secret_ref", "caldav"
+    ),
+    SQLiteCredentialColumn(
+        CALENDAR_CALDAV_OWNER, "external_calendar_accounts", "server_url", "url"
     ),
 )
 

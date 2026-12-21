@@ -927,11 +927,11 @@ AUDITED_CAPABILITY_SEEDS = (
         "calendar_external_sync",
         "Calendar External Sync",
         "calendar",
-        sources=REMOTE_ONLY_SOURCES,
+        sources=SEPARATED_SOURCES,
         resources=(
             _resource(
                 "calendar.external_accounts",
-                actions=(LIST, CREATE, DELETE, LAUNCH),
+                actions=(LIST, CREATE, UPDATE, DELETE, LAUNCH),
             ),
             _resource(
                 "calendar.external_bindings",

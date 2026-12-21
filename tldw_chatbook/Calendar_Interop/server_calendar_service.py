@@ -38,7 +38,26 @@ class CalendarOperationSpec:
     remote_only: bool = False
 
 
-CALENDAR_OPERATION_SPECS: dict[str, CalendarOperationSpec] = {
+@dataclass(frozen=True, slots=True)
+class _LocalOnlyCalendarOperationSpec:
+    """Calendar operation routed in CALENDAR_OPERATION_SPECS with no server endpoint."""
+
+    action_id: str
+    not_found_kind: Literal["calendar", "item"] = "calendar"
+    request_model_name: str | None = None
+    request_arg_index: int | None = None
+    is_root_route: bool = False
+    remote_only: bool = False
+
+    @property
+    def client_method(self) -> None:
+        return None
+
+
+AnyCalendarOperationSpec = CalendarOperationSpec | _LocalOnlyCalendarOperationSpec
+
+
+CALENDAR_OPERATION_SPECS: dict[str, AnyCalendarOperationSpec] = {
     # Calendars & Memberships (5)
     "create_calendar": CalendarOperationSpec(
         "calendar.calendars.create.server",
@@ -156,13 +175,13 @@ CALENDAR_OPERATION_SPECS: dict[str, CalendarOperationSpec] = {
         request_arg_index=0,
         is_root_route=True,
     ),
-    # External CalDAV Accounts (6)
+    # External CalDAV Accounts (7)
     "list_external_calendar_accounts": CalendarOperationSpec(
         "calendar.external_accounts.list.server",
         "list_external_calendar_accounts",
         not_found_kind="calendar",
         is_root_route=True,
-        remote_only=True,
+        remote_only=False,
     ),
     "create_external_calendar_account": CalendarOperationSpec(
         "calendar.external_accounts.create.server",
@@ -171,7 +190,14 @@ CALENDAR_OPERATION_SPECS: dict[str, CalendarOperationSpec] = {
         request_model_name="ExternalCalendarAccountCreateRequest",
         request_arg_index=0,
         is_root_route=True,
-        remote_only=True,
+        remote_only=False,
+    ),
+    "update_external_calendar_account_credentials": _LocalOnlyCalendarOperationSpec(
+        action_id="calendar.external_accounts.update.server",
+        not_found_kind="calendar",
+        request_model_name="CalDavAccountVerifyRequest",
+        request_arg_index=1,
+        remote_only=False,
     ),
     "verify_external_calendar_account": CalendarOperationSpec(
         "calendar.external_accounts.launch.server",
@@ -179,25 +205,25 @@ CALENDAR_OPERATION_SPECS: dict[str, CalendarOperationSpec] = {
         not_found_kind="calendar",
         request_model_name="CalDavAccountVerifyRequest",
         request_arg_index=1,
-        remote_only=True,
+        remote_only=False,
     ),
     "discover_external_calendars": CalendarOperationSpec(
         "calendar.external_accounts.launch.server",
         "discover_external_calendars",
         not_found_kind="calendar",
-        remote_only=True,
+        remote_only=False,
     ),
     "revoke_external_calendar_account": CalendarOperationSpec(
         "calendar.external_accounts.launch.server",
         "revoke_external_calendar_account",
         not_found_kind="calendar",
-        remote_only=True,
+        remote_only=False,
     ),
     "delete_external_calendar_account": CalendarOperationSpec(
         "calendar.external_accounts.delete.server",
         "delete_external_calendar_account",
         not_found_kind="calendar",
-        remote_only=True,
+        remote_only=False,
     ),
     # External CalDAV Bindings & Sync (9)
     "create_external_calendar_binding": CalendarOperationSpec(
@@ -207,13 +233,13 @@ CALENDAR_OPERATION_SPECS: dict[str, CalendarOperationSpec] = {
         request_model_name="ExternalCalendarBindingCreateRequest",
         request_arg_index=0,
         is_root_route=True,
-        remote_only=True,
+        remote_only=False,
     ),
     "list_external_calendar_bindings": CalendarOperationSpec(
         "calendar.external_bindings.list.server",
         "list_external_calendar_bindings",
         not_found_kind="calendar",
-        remote_only=True,
+        remote_only=False,
     ),
     "update_external_calendar_binding": CalendarOperationSpec(
         "calendar.external_bindings.update.server",
@@ -221,37 +247,37 @@ CALENDAR_OPERATION_SPECS: dict[str, CalendarOperationSpec] = {
         not_found_kind="calendar",
         request_model_name="ExternalCalendarBindingUpdateRequest",
         request_arg_index=1,
-        remote_only=True,
+        remote_only=False,
     ),
     "enable_external_calendar_binding": CalendarOperationSpec(
         "calendar.external_bindings.update.server",
         "enable_external_calendar_binding",
         not_found_kind="calendar",
-        remote_only=True,
+        remote_only=False,
     ),
     "disable_external_calendar_binding": CalendarOperationSpec(
         "calendar.external_bindings.update.server",
         "disable_external_calendar_binding",
         not_found_kind="calendar",
-        remote_only=True,
+        remote_only=False,
     ),
     "delete_external_calendar_binding": CalendarOperationSpec(
         "calendar.external_bindings.delete.server",
         "delete_external_calendar_binding",
         not_found_kind="calendar",
-        remote_only=True,
+        remote_only=False,
     ),
     "get_external_calendar_binding_sync_status": CalendarOperationSpec(
         "calendar.external_sync.detail.server",
         "get_external_calendar_binding_sync_status",
         not_found_kind="calendar",
-        remote_only=True,
+        remote_only=False,
     ),
     "list_external_calendar_binding_sync_events": CalendarOperationSpec(
         "calendar.external_sync.list.server",
         "list_external_calendar_binding_sync_events",
         not_found_kind="calendar",
-        remote_only=True,
+        remote_only=False,
     ),
     "trigger_external_calendar_sync": CalendarOperationSpec(
         "calendar.external_sync.launch.server",
@@ -259,7 +285,7 @@ CALENDAR_OPERATION_SPECS: dict[str, CalendarOperationSpec] = {
         not_found_kind="calendar",
         request_model_name="CalendarSyncTriggerRequest",
         request_arg_index=1,
-        remote_only=True,
+        remote_only=False,
     ),
 }
 
@@ -532,12 +558,15 @@ class ServerCalendarService:
             return CalendarValidationError(message)
 
         status_code = getattr(exc, "status_code", None)
+        is_external_sync = spec.remote_only or spec.action_id.startswith(
+            "calendar.external_"
+        )
         if status_code == 409:
             if code == "item_read_only":
                 return CalendarReadOnlyError(message)
             if code == "calendar_validation_error":
                 return CalendarValidationError(message)
-            if spec.remote_only:
+            if is_external_sync:
                 return CalendarSyncError(message)
             return CalendarError(message)
 
@@ -573,7 +602,7 @@ class ServerCalendarService:
             return CalendarRateLimitError(message)
 
         if code == "calendar_sync_error" or (
-            spec.remote_only and status_code in (502, 503, 504)
+            is_external_sync and status_code in (502, 503, 504)
         ):
             return CalendarSyncError(message)
 
@@ -598,6 +627,11 @@ class ServerCalendarService:
             raise ValueError(f"Unknown Calendar operation: {operation_name}") from exc
 
         self._enforce(spec.action_id)
+        if not isinstance(spec, CalendarOperationSpec):
+            raise CalendarSyncError(
+                "Updating CalDAV account credentials is not supported on tldw_server; "
+                "delete and re-add the account."
+            )
         coerced_args, coerced_kwargs = self._coerce_request_args(
             args, dict(kwargs), spec
         )

@@ -166,34 +166,39 @@ async def load_default_snapshot(
         accounts: list[ExternalCalendarAccountResponse] = []
         bindings: list[ExternalCalendarBindingResponse] = []
         sync_events: list[CalendarSyncEventResponse] = []
-        if mode == "server":
-            acct_resp = await scope.list_external_calendar_accounts(mode="server")
-            accounts = list(getattr(acct_resp, "items", ()) or ())
-            seen_binding_ids: set[int] = set()
-            for acct in accounts:
-                bind_resp = await scope.list_external_calendar_bindings(
-                    acct.id, mode="server"
-                )
-                for binding in getattr(bind_resp, "items", ()) or ():
-                    if binding.id not in seen_binding_ids:
-                        seen_binding_ids.add(binding.id)
-                        bindings.append(binding)
-            seen_event_ids: set[int] = set()
-            for binding in bindings:
-                ev_resp = await scope.list_external_calendar_binding_sync_events(
-                    binding.id, limit=10, mode="server"
-                )
-                for ev in getattr(ev_resp, "items", ()) or ():
-                    if ev.id not in seen_event_ids:
-                        seen_event_ids.add(ev.id)
-                        sync_events.append(ev)
-            sync_events.sort(
-                key=lambda ev: (
-                    ev.finished_at or ev.started_at or ev.created_at or "",
-                    ev.id,
-                ),
-                reverse=True,
+        acct_resp = await scope.list_external_calendar_accounts(mode=mode)
+        accounts = list(getattr(acct_resp, "items", ()) or ())
+        seen_binding_ids: set[int] = set()
+        for acct in accounts:
+            bind_resp = await scope.list_external_calendar_bindings(
+                acct.id, mode=mode
             )
+            for binding in getattr(bind_resp, "items", ()) or ():
+                if binding.id not in seen_binding_ids:
+                    seen_binding_ids.add(binding.id)
+                    bindings.append(binding)
+        seen_event_ids: set[int] = set()
+        for binding in bindings:
+            ev_resp = await scope.list_external_calendar_binding_sync_events(
+                binding.id, limit=10, mode=mode
+            )
+            for ev in getattr(ev_resp, "items", ()) or ():
+                if ev.id not in seen_event_ids:
+                    seen_event_ids.add(ev.id)
+                    sync_events.append(ev)
+        sync_events.sort(
+            key=lambda ev: (
+                ev.finished_at or ev.started_at or ev.created_at or "",
+                ev.id,
+            ),
+            reverse=True,
+        )
+        if mode == "local" and screen._effective_source_mode() == "local":
+            from tldw_chatbook.Calendar_Interop.calendar_config import (
+                get_auto_sync_caldav_on_open,
+            )
+
+            screen._auto_sync_on_open = get_auto_sync_caldav_on_open()
         return (
             CalendarSnapshot(
                 source_mode=mode,

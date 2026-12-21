@@ -31,6 +31,16 @@ class CalendarSyncError(CalendarError):
     """Raised on external CalDAV account/binding/sync failures."""
 
 
+class CalendarAuthError(CalendarSyncError):
+    """Raised when an external CalDAV server rejects credentials (HTTP 401/403)."""
+
+
+class CalendarCredentialStoreError(CalendarSyncError):
+    """Raised when the secure OS keyring backend is unavailable or fails."""
+
+    reason_code = "credential_store_unavailable"
+
+
 class CalendarRouteDisabledError(CalendarError):
     """Raised when the companion server has not enabled the opt-in /api/v1/calendar route."""
 

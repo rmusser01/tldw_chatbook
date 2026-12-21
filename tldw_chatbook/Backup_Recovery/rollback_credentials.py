@@ -121,6 +121,33 @@ def _copy_original(source, destination, cancel):
     )
 
 
+def _verify_caldav_archive_identity(
+    archive_db: Path, leaf: Path, secret_ref: str
+) -> None:
+    """Confirm active account identity fields for secret_ref match the sealed archive."""
+    from tldw_chatbook.DB.private_sqlite import open_recovery_validation
+
+    query = (
+        "SELECT id, provider, server_url, username, secret_ref "
+        "FROM external_calendar_accounts "
+        "WHERE secret_ref = ? AND deleted_at IS NULL AND revoked_at IS NULL "
+        "ORDER BY id"
+    )
+    try:
+        with open_recovery_validation(
+            "calendar.local", archive_db, writable=False
+        ) as archive_conn:
+            archive_rows = archive_conn.execute(query, (secret_ref,)).fetchall()
+        with open_recovery_validation(
+            "calendar.local", leaf, writable=False
+        ) as leaf_conn:
+            leaf_rows = leaf_conn.execute(query, (secret_ref,)).fetchall()
+    except Exception:  # noqa: BLE001 - DB errors fail closed without leaking content
+        raise ValueError("rollback_credential_scope_changed") from None
+    if not archive_rows or leaf_rows != archive_rows:
+        raise ValueError("rollback_credential_scope_changed")
+
+
 def _reference_mapping(material, prepared, plan, records):
     from .archive_reader import verify_sealed
 
@@ -128,11 +155,14 @@ def _reference_mapping(material, prepared, plan, records):
     originals = {item.logical_id: item for item in plan.target.items}
     references = []
     for record in records:
+        expected_owner = (
+            "calendar.local" if record["kind"] == "caldav" else "mcp.targets"
+        )
         matches = [
             row
             for row in document.files
             if row.payload == record["file"]
-            and row.owner_id == "mcp.targets"
+            and row.owner_id == expected_owner
             and row.logical_id in originals
         ]
         paths = {originals[row.logical_id].path for row in matches}
@@ -151,7 +181,7 @@ def _reference_mapping(material, prepared, plan, records):
             )
         ]
         if (
-            original.owner != "mcp.targets"
+            original.owner != expected_owner
             or len(candidates) != 1
             or original.logical_id in plan.safety_scope
         ):
@@ -163,10 +193,19 @@ def _reference_mapping(material, prepared, plan, records):
             if item.previous.kind == "file"
             else source / original.path.relative_to(item.target)
         )
-        from .archive_reader import _hash
+        if expected_owner == "mcp.targets":
+            from .archive_reader import _hash
 
-        if _hash(leaf, Event()) != payload.sha256:
-            raise ValueError("rollback_credential_original_changed")
+            if _hash(leaf, Event()) != payload.sha256:
+                raise ValueError("rollback_credential_original_changed")
+        elif expected_owner == "calendar.local":
+            # Raw file SHA-256 comparison is skipped for SQLite calendar.local
+            # because live SQLite bytes can legitimately differ after a WAL
+            # checkpoint or backup copy. Verify that the active account row's
+            # identity fields match the sealed archive copy instead.
+            _verify_caldav_archive_identity(
+                Path(material.root) / payload.payload, leaf, record["username"]
+            )
         references.append(
             {
                 "record_id": record["id"],
@@ -266,27 +305,37 @@ def prepare_credentials(material, journal, parent, prepared, plan, cancel):
             with material.session._capture_bound_sources(
                 (), container, ArchiveLimits(), ArchiveLimits().expanded_bytes
             ):
-                expected = json.loads(credentials._read(leaf))
-                matches = [
-                    row
-                    for row in credentials._targets(expected)
-                    if row["server_id"] == record["server_id"]
-                ]
-                if not matches or any(
-                    row.get("auth_reference") != "keyring:" + record["purpose"]
-                    for row in matches
-                ):
-                    raise ValueError("rollback_credential_reference_changed")
-                for row in matches:
-                    row["auth_reference"] = "keyring:" + scopes[record["id"]]["purpose"]
-                credentials._remap_server_reference(
-                    leaf, record, scopes[record["id"]]["purpose"]
-                )
-                if json.loads(credentials._read(leaf)) != expected:
-                    raise ValueError("rollback_credential_reference_changed")
-                issues = owners[reference["owner"]].validate(leaf)
-                if issues:
-                    raise ValueError(issues[0])
+                if record["kind"] == "caldav":
+                    # _rewrite_caldav_db_refs already runs validate_candidate() on
+                    # the temp copy before replacing leaf; calling owner.validate()
+                    # here would materialize WAL sidecars next to the candidate.
+                    credentials._rewrite_caldav_db_refs(
+                        container, leaf, record, scopes[record["id"]]["purpose"]
+                    )
+                else:
+                    expected = json.loads(credentials._read(leaf))
+                    matches = [
+                        row
+                        for row in credentials._targets(expected)
+                        if row["server_id"] == record["server_id"]
+                    ]
+                    if not matches or any(
+                        row.get("auth_reference") != "keyring:" + record["purpose"]
+                        for row in matches
+                    ):
+                        raise ValueError("rollback_credential_reference_changed")
+                    for row in matches:
+                        row["auth_reference"] = (
+                            "keyring:" + scopes[record["id"]]["purpose"]
+                        )
+                    credentials._remap_server_reference(
+                        leaf, record, scopes[record["id"]]["purpose"]
+                    )
+                    if json.loads(credentials._read(leaf)) != expected:
+                        raise ValueError("rollback_credential_reference_changed")
+                    issues = owners[reference["owner"]].validate(leaf)
+                    if issues:
+                        raise ValueError(issues[0])
             current = os.stat(leaf, follow_symlinks=False)
             _installed_metadata(
                 leaf,

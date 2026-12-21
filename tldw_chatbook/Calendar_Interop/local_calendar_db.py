@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from tldw_chatbook.Calendar_Interop.caldav_credentials import CALDAV_SECRET_REF_PATTERN
 from tldw_chatbook.Calendar_Interop.constants import (
     CALENDAR_ROLE_COMMENTER,
     CALENDAR_ROLE_EDITOR,
@@ -30,10 +31,11 @@ from tldw_chatbook.Calendar_Interop.errors import (
 )
 from tldw_chatbook.DB import declare_store
 from tldw_chatbook.DB.store_kernel import SQLiteStoreKernel
+from tldw_chatbook.runtime_policy.server_credentials import RECOVERY_SETUP_REQUIRED
 from tldw_chatbook.Utils.private_paths import lexical_path
 from tldw_chatbook.Utils.timestamps import utc_now_iso
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _VALID_ITEM_KINDS = frozenset({"event", "todo"})
 _VALID_SOURCE_OWNERS = frozenset(
@@ -52,7 +54,40 @@ _VALID_ROLES = frozenset(
         CALENDAR_ROLE_VIEWER,
     }
 )
+_VALID_EXTERNAL_ACCOUNT_STATUSES = frozenset(
+    {"active", "verified", "error", "revoked", "reauth_required"}
+)
+_VALID_SYNC_EVENT_TYPES = frozenset(
+    {"manual_sync", "auto_sync_on_open", "verify", "discover", "revoke"}
+)
+_VALID_SYNC_EVENT_STATUSES = frozenset({"succeeded", "failed", "skipped"})
 _QUERY_PARAM_CHUNK_SIZE = 500
+_RECURRENCE_CHECK_SLICE_DAYS = 360
+
+_UPDATABLE_EXTERNAL_ACCOUNT_FIELDS = {
+    "provider": "provider",
+    "display_name": "display_name",
+    "server_url": "server_url",
+    "username": "username",
+    "secret_ref": "secret_ref",
+    "status": "status",
+    "revoked_at": "revoked_at",
+    "deleted_at": "deleted_at",
+}
+
+_UPDATABLE_EXTERNAL_BINDING_FIELDS = {
+    "remote_display_name": "remote_display_name",
+    "sync_enabled": "sync_enabled",
+    "sync_interval_minutes": "sync_interval_minutes",
+    "lookback_days": "lookback_days",
+    "lookahead_days": "lookahead_days",
+    "sync_cursor": "sync_cursor",
+    "last_sync_at": "last_sync_at",
+    "next_scan_at": "next_scan_at",
+    "last_error": "last_error",
+    "disabled_at": "disabled_at",
+    "deleted_at": "deleted_at",
+}
 
 _UPDATABLE_ITEM_SCALAR_FIELDS = {
     "calendar_id": "calendar_id",
@@ -224,6 +259,84 @@ _DDL_STATEMENTS: tuple[str, ...] = (
     CREATE INDEX IF NOT EXISTS idx_calendar_links_target
         ON calendar_links(target_type, target_id)
     """,
+    """
+    CREATE TABLE IF NOT EXISTS external_calendar_accounts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tenant_id TEXT NOT NULL DEFAULT 'local',
+        user_id INTEGER NOT NULL DEFAULT 1,
+        provider TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        server_url TEXT NOT NULL,
+        username TEXT,
+        secret_ref TEXT,
+        account_metadata_json TEXT NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL DEFAULT 'active',
+        revoked_at TEXT,
+        deleted_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS external_calendar_bindings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER NOT NULL REFERENCES external_calendar_accounts(id) ON DELETE CASCADE,
+        calendar_id INTEGER NOT NULL REFERENCES calendars(id) ON DELETE CASCADE,
+        remote_calendar_id TEXT NOT NULL,
+        remote_display_name TEXT,
+        sync_enabled INTEGER NOT NULL DEFAULT 1,
+        sync_interval_minutes INTEGER,
+        lookback_days INTEGER NOT NULL DEFAULT 90,
+        lookahead_days INTEGER NOT NULL DEFAULT 365,
+        provider_capabilities_json TEXT,
+        sync_cursor TEXT,
+        last_sync_at TEXT,
+        next_scan_at TEXT,
+        last_error TEXT,
+        disabled_at TEXT,
+        deleted_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS calendar_sync_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        binding_id INTEGER REFERENCES external_calendar_bindings(id) ON DELETE CASCADE,
+        account_id INTEGER REFERENCES external_calendar_accounts(id) ON DELETE CASCADE,
+        event_type TEXT NOT NULL,
+        status TEXT NOT NULL,
+        started_at TEXT,
+        finished_at TEXT,
+        items_seen INTEGER NOT NULL DEFAULT 0,
+        items_upserted INTEGER NOT NULL DEFAULT 0,
+        items_tombstoned INTEGER NOT NULL DEFAULT 0,
+        error_message TEXT,
+        metadata_json TEXT,
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_external_calendar_accounts_owner
+        ON external_calendar_accounts(tenant_id, user_id, deleted_at, id)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_external_calendar_bindings_account
+        ON external_calendar_bindings(account_id, deleted_at, id)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_external_calendar_bindings_calendar
+        ON external_calendar_bindings(calendar_id, deleted_at, id)
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_external_calendar_bindings_active
+        ON external_calendar_bindings(account_id, calendar_id, remote_calendar_id)
+        WHERE deleted_at IS NULL
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_calendar_sync_events_binding
+        ON calendar_sync_events(binding_id, id DESC)
+    """,
 )
 
 
@@ -335,6 +448,87 @@ class CalendarLinkRow:
     metadata: dict[str, Any]
     created_at: str
     updated_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalCalendarAccountRow:
+    """Typed row representation for ``external_calendar_accounts``."""
+
+    id: int
+    tenant_id: str
+    user_id: int
+    provider: str
+    display_name: str
+    server_url: str
+    username: str | None
+    secret_ref: str | None
+    account_metadata: dict[str, Any]
+    status: str
+    revoked_at: str | None
+    deleted_at: str | None
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalCalendarBindingRow:
+    """Typed row representation for ``external_calendar_bindings``."""
+
+    id: int
+    account_id: int
+    calendar_id: int
+    remote_calendar_id: str
+    remote_display_name: str | None
+    sync_enabled: bool
+    sync_interval_minutes: int | None
+    lookback_days: int
+    lookahead_days: int
+    provider_capabilities: dict[str, Any] | None
+    sync_cursor: str | None
+    last_sync_at: str | None
+    next_scan_at: str | None
+    last_error: str | None
+    disabled_at: str | None
+    deleted_at: str | None
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class CalendarSyncEventRow:
+    """Typed row representation for ``calendar_sync_events``."""
+
+    id: int
+    binding_id: int | None
+    account_id: int | None
+    event_type: str
+    status: str
+    started_at: str | None
+    finished_at: str | None
+    items_seen: int
+    items_upserted: int
+    items_tombstoned: int
+    error_message: str | None
+    metadata: dict[str, Any] | None
+    created_at: str
+
+
+def _validate_non_empty_str(value: Any, label: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise CalendarValidationError(f"{label} cannot be empty")
+    return value.strip()
+
+
+def _validate_secret_ref(secret_ref: Any) -> str | None:
+    if secret_ref is None:
+        return None
+    if not isinstance(secret_ref, str):
+        raise CalendarValidationError("Invalid external account secret_ref")
+    if secret_ref == RECOVERY_SETUP_REQUIRED or CALDAV_SECRET_REF_PATTERN.fullmatch(
+        secret_ref
+    ):
+        return secret_ref
+    raise CalendarValidationError("Invalid external account secret_ref")
 
 
 def _validate_timezone_name(tz_name: str) -> str:
@@ -519,6 +713,70 @@ def _row_to_link(row: sqlite3.Row) -> CalendarLinkRow:
     )
 
 
+def _row_to_external_account(row: sqlite3.Row) -> ExternalCalendarAccountRow:
+    return ExternalCalendarAccountRow(
+        id=int(row["id"]),
+        tenant_id=str(row["tenant_id"]),
+        user_id=int(row["user_id"]),
+        provider=str(row["provider"]),
+        display_name=str(row["display_name"]),
+        server_url=str(row["server_url"]),
+        username=row["username"],
+        secret_ref=row["secret_ref"],
+        account_metadata=_loads_dict(row["account_metadata_json"]),
+        status=str(row["status"]),
+        revoked_at=row["revoked_at"],
+        deleted_at=row["deleted_at"],
+        created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]),
+    )
+
+
+def _row_to_external_binding(row: sqlite3.Row) -> ExternalCalendarBindingRow:
+    return ExternalCalendarBindingRow(
+        id=int(row["id"]),
+        account_id=int(row["account_id"]),
+        calendar_id=int(row["calendar_id"]),
+        remote_calendar_id=str(row["remote_calendar_id"]),
+        remote_display_name=row["remote_display_name"],
+        sync_enabled=bool(row["sync_enabled"]),
+        sync_interval_minutes=(
+            int(row["sync_interval_minutes"])
+            if row["sync_interval_minutes"] is not None
+            else None
+        ),
+        lookback_days=int(row["lookback_days"]),
+        lookahead_days=int(row["lookahead_days"]),
+        provider_capabilities=_loads_optional_dict(row["provider_capabilities_json"]),
+        sync_cursor=row["sync_cursor"],
+        last_sync_at=row["last_sync_at"],
+        next_scan_at=row["next_scan_at"],
+        last_error=row["last_error"],
+        disabled_at=row["disabled_at"],
+        deleted_at=row["deleted_at"],
+        created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]),
+    )
+
+
+def _row_to_sync_event(row: sqlite3.Row) -> CalendarSyncEventRow:
+    return CalendarSyncEventRow(
+        id=int(row["id"]),
+        binding_id=int(row["binding_id"]) if row["binding_id"] is not None else None,
+        account_id=int(row["account_id"]) if row["account_id"] is not None else None,
+        event_type=str(row["event_type"]),
+        status=str(row["status"]),
+        started_at=row["started_at"],
+        finished_at=row["finished_at"],
+        items_seen=int(row["items_seen"]),
+        items_upserted=int(row["items_upserted"]),
+        items_tombstoned=int(row["items_tombstoned"]),
+        error_message=row["error_message"],
+        metadata=_loads_optional_dict(row["metadata_json"]),
+        created_at=str(row["created_at"]),
+    )
+
+
 def _chunked(values: Sequence[int], size: int = _QUERY_PARAM_CHUNK_SIZE) -> Iterable[Sequence[int]]:
     for idx in range(0, len(values), size):
         yield values[idx : idx + size]
@@ -537,8 +795,12 @@ class LocalCalendarDB(SQLiteStoreKernel):
         self.db_path_str = ":memory:" if self.is_memory_db else str(self.db_path)
         self._init_store_kernel()
         self._join_connection_registry(self.db_path_str)
-        with self.transaction() as conn:
-            self._initialize_schema(conn)
+        try:
+            with self.transaction() as conn:
+                self._initialize_schema(conn)
+        except BaseException:
+            self.close()
+            raise
 
     def _configure_connection(
         self, conn: sqlite3.Connection, *, operation_deadline: float | None = None
@@ -553,6 +815,27 @@ class LocalCalendarDB(SQLiteStoreKernel):
         return conn
 
     def _initialize_schema(self, conn: sqlite3.Connection) -> None:
+        # Fail closed before running any DDL if an existing DB has a newer or
+        # corrupted schema_version so the file is never silently mutated.
+        meta_exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'local_calendar_schema_meta'"
+        ).fetchone()
+        if meta_exists is not None:
+            row = conn.execute(
+                "SELECT value FROM local_calendar_schema_meta WHERE key = 'schema_version'"
+            ).fetchone()
+            if row is not None:
+                try:
+                    current_version = int(row["value"])
+                except (TypeError, ValueError) as exc:
+                    raise CalendarValidationError(
+                        f"Invalid local calendar schema_version: {row['value']!r}"
+                    ) from exc
+                if current_version < 1 or current_version > SCHEMA_VERSION:
+                    raise CalendarValidationError(
+                        f"Unsupported local calendar schema_version {current_version}; "
+                        f"supported versions are 1..{SCHEMA_VERSION}"
+                    )
         for statement in _DDL_STATEMENTS:
             conn.execute(statement)
         conn.execute(
@@ -1477,3 +1760,1002 @@ class LocalCalendarDB(SQLiteStoreKernel):
                 (int(calendar_item_id), int(link_id)),
             )
             return int(cursor.rowcount)
+
+    # ------------------------------------------------------------------
+    # External CalDAV accounts, bindings, sync events & provider items
+    # ------------------------------------------------------------------
+
+    def _require_external_account(
+        self,
+        conn: sqlite3.Connection,
+        account_id: int,
+        *,
+        include_deleted: bool = False,
+    ) -> sqlite3.Row:
+        if include_deleted:
+            row = conn.execute(
+                "SELECT * FROM external_calendar_accounts WHERE id = ?",
+                (int(account_id),),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT * FROM external_calendar_accounts WHERE id = ? AND deleted_at IS NULL",
+                (int(account_id),),
+            ).fetchone()
+        if row is None:
+            raise CalendarNotFound(f"External calendar account {account_id} not found")
+        return row
+
+    def _require_external_binding(
+        self,
+        conn: sqlite3.Connection,
+        binding_id: int,
+        *,
+        include_deleted: bool = False,
+    ) -> sqlite3.Row:
+        if include_deleted:
+            row = conn.execute(
+                "SELECT * FROM external_calendar_bindings WHERE id = ?",
+                (int(binding_id),),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT * FROM external_calendar_bindings WHERE id = ? AND deleted_at IS NULL",
+                (int(binding_id),),
+            ).fetchone()
+        if row is None:
+            raise CalendarNotFound(f"External calendar binding {binding_id} not found")
+        return row
+
+    def create_external_account(
+        self,
+        *,
+        provider: str,
+        display_name: str,
+        server_url: str,
+        username: str | None = None,
+        secret_ref: str | None = None,
+        account_metadata: dict[str, Any] | None = None,
+        status: str = "active",
+        tenant_id: str = LOCAL_TENANT_ID,
+        user_id: int = LOCAL_OWNER_USER_ID,
+    ) -> ExternalCalendarAccountRow:
+        clean_provider = _validate_non_empty_str(provider, "External account provider")
+        clean_name = _validate_non_empty_str(display_name, "External account display_name")
+        clean_url = _validate_non_empty_str(server_url, "External account server_url")
+        validated_secret_ref = _validate_secret_ref(secret_ref)
+        if status not in _VALID_EXTERNAL_ACCOUNT_STATUSES:
+            raise CalendarValidationError(f"Unsupported external account status: {status}")
+        meta_json = _dumps_json(dict(account_metadata) if account_metadata else {})
+        now = utc_now_iso()
+        with self.transaction() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO external_calendar_accounts (
+                    tenant_id, user_id, provider, display_name, server_url,
+                    username, secret_ref, account_metadata_json, status,
+                    revoked_at, deleted_at, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
+                """,
+                (
+                    tenant_id,
+                    int(user_id),
+                    clean_provider,
+                    clean_name,
+                    clean_url,
+                    username,
+                    validated_secret_ref,
+                    meta_json,
+                    status,
+                    now,
+                    now,
+                ),
+            )
+            row = self._require_external_account(conn, int(cursor.lastrowid))
+        return _row_to_external_account(row)
+
+    def is_secret_ref_in_use(self, secret_ref: str) -> bool:
+        """Return True if any non-deleted external account references ``secret_ref``."""
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM external_calendar_accounts "
+                "WHERE secret_ref = ? AND deleted_at IS NULL LIMIT 1",
+                (secret_ref,),
+            ).fetchone()
+        return row is not None
+
+    def get_external_account(
+        self, account_id: int, *, include_deleted: bool = False
+    ) -> ExternalCalendarAccountRow:
+        with self.connection() as conn:
+            return _row_to_external_account(
+                self._require_external_account(
+                    conn, account_id, include_deleted=include_deleted
+                )
+            )
+
+    def list_external_accounts(
+        self,
+        *,
+        tenant_id: str | None = None,
+        user_id: int | None = None,
+        include_deleted: bool = False,
+        include_revoked: bool = True,
+    ) -> list[ExternalCalendarAccountRow]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if tenant_id is not None:
+            clauses.append("tenant_id = ?")
+            params.append(tenant_id)
+        if user_id is not None:
+            clauses.append("user_id = ?")
+            params.append(int(user_id))
+        if not include_deleted:
+            clauses.append("deleted_at IS NULL")
+        if not include_revoked:
+            clauses.append("revoked_at IS NULL AND status <> 'revoked'")
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self.connection() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM external_calendar_accounts {where_sql} ORDER BY id ASC",  # noqa: S608 - static clauses
+                tuple(params),
+            ).fetchall()
+        return [_row_to_external_account(row) for row in rows]
+
+    def update_external_account(
+        self, account_id: int, updates: Mapping[str, Any]
+    ) -> ExternalCalendarAccountRow:
+        if not isinstance(updates, Mapping):
+            raise CalendarValidationError("updates must be a mapping")
+        for key in updates:
+            if (
+                key not in _UPDATABLE_EXTERNAL_ACCOUNT_FIELDS
+                and key != "account_metadata"
+            ):
+                raise CalendarValidationError(
+                    f"Unsupported external account field: {key}"
+                )
+        with self.transaction() as conn:
+            current = self._require_external_account(conn, account_id)
+            if not updates:
+                return _row_to_external_account(current)
+            assignments: list[str] = []
+            params: list[Any] = []
+            for key, value in updates.items():
+                if key == "account_metadata":
+                    assignments.append("account_metadata_json = ?")
+                    params.append(_dumps_json(dict(value) if value else {}))
+                    continue
+                if key in {"provider", "display_name", "server_url"}:
+                    value = _validate_non_empty_str(value, f"External account {key}")
+                elif key == "secret_ref":
+                    value = _validate_secret_ref(value)
+                elif key == "status":
+                    if value not in _VALID_EXTERNAL_ACCOUNT_STATUSES:
+                        raise CalendarValidationError(
+                            f"Unsupported external account status: {value}"
+                        )
+                col = _UPDATABLE_EXTERNAL_ACCOUNT_FIELDS[key]
+                assignments.append(f"{col} = ?")
+                params.append(value)
+            now = utc_now_iso()
+            assignments.append("updated_at = ?")
+            params.append(now)
+            params.append(int(account_id))
+            sql = (
+                f"UPDATE external_calendar_accounts SET {', '.join(assignments)} "  # noqa: S608 - fixed allowlist
+                "WHERE id = ? AND deleted_at IS NULL"
+            )
+            conn.execute(sql, params)
+            row = self._require_external_account(
+                conn, account_id, include_deleted=("deleted_at" in updates)
+            )
+        return _row_to_external_account(row)
+
+    def revoke_external_account(
+        self, account_id: int, *, timestamp: str | None = None
+    ) -> ExternalCalendarAccountRow:
+        now = timestamp or utc_now_iso()
+        with self.transaction() as conn:
+            self._require_external_account(conn, account_id)
+            conn.execute(
+                """
+                UPDATE external_calendar_accounts
+                SET status = 'revoked',
+                    revoked_at = COALESCE(revoked_at, ?),
+                    secret_ref = NULL,
+                    updated_at = ?
+                WHERE id = ? AND deleted_at IS NULL
+                """,
+                (now, now, int(account_id)),
+            )
+            row = self._require_external_account(conn, account_id)
+        return _row_to_external_account(row)
+
+    def soft_delete_external_account(
+        self, account_id: int, *, timestamp: str | None = None
+    ) -> bool:
+        now = timestamp or utc_now_iso()
+        with self.transaction() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE external_calendar_accounts
+                SET deleted_at = ?, secret_ref = NULL, updated_at = ?
+                WHERE id = ? AND deleted_at IS NULL
+                """,
+                (now, now, int(account_id)),
+            )
+            if int(cursor.rowcount) == 0:
+                return False
+            conn.execute(
+                """
+                UPDATE external_calendar_bindings
+                SET deleted_at = ?,
+                    sync_enabled = 0,
+                    disabled_at = COALESCE(disabled_at, ?),
+                    updated_at = ?
+                WHERE account_id = ? AND deleted_at IS NULL
+                """,
+                (now, now, now, int(account_id)),
+            )
+            return True
+
+    def create_external_binding(
+        self,
+        *,
+        account_id: int,
+        calendar_id: int,
+        remote_calendar_id: str,
+        remote_display_name: str | None = None,
+        sync_enabled: bool = True,
+        sync_interval_minutes: int | None = None,
+        lookback_days: int = 90,
+        lookahead_days: int = 365,
+        provider_capabilities: dict[str, Any] | None = None,
+        sync_cursor: str | None = None,
+        next_scan_at: str | None = None,
+    ) -> ExternalCalendarBindingRow:
+        clean_remote_id = _validate_non_empty_str(
+            remote_calendar_id, "remote_calendar_id"
+        )
+        if int(lookback_days) < 0 or int(lookahead_days) < 0:
+            raise CalendarValidationError(
+                "lookback_days and lookahead_days must be non-negative"
+            )
+        if sync_interval_minutes is not None and int(sync_interval_minutes) < 1:
+            raise CalendarValidationError("sync_interval_minutes must be at least 1")
+        caps_json = (
+            _dumps_json(dict(provider_capabilities))
+            if provider_capabilities is not None
+            else None
+        )
+        now = utc_now_iso()
+        enabled_int = int(bool(sync_enabled))
+        disabled_at = None if enabled_int else now
+        with self.transaction() as conn:
+            self._require_external_account(conn, account_id)
+            self._require_calendar(conn, calendar_id)
+            try:
+                cursor = conn.execute(
+                    """
+                    INSERT INTO external_calendar_bindings (
+                        account_id, calendar_id, remote_calendar_id, remote_display_name,
+                        sync_enabled, sync_interval_minutes, lookback_days, lookahead_days,
+                        provider_capabilities_json, sync_cursor, last_sync_at, next_scan_at,
+                        last_error, disabled_at, deleted_at, created_at, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?, NULL, ?, ?)
+                    """,
+                    (
+                        int(account_id),
+                        int(calendar_id),
+                        clean_remote_id,
+                        remote_display_name,
+                        enabled_int,
+                        (
+                            int(sync_interval_minutes)
+                            if sync_interval_minutes is not None
+                            else None
+                        ),
+                        int(lookback_days),
+                        int(lookahead_days),
+                        caps_json,
+                        sync_cursor,
+                        next_scan_at,
+                        disabled_at,
+                        now,
+                        now,
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise CalendarValidationError(
+                    "An active binding already exists for this account, calendar, and remote calendar"
+                ) from exc
+            row = self._require_external_binding(conn, int(cursor.lastrowid))
+        return _row_to_external_binding(row)
+
+    def get_external_binding(
+        self, binding_id: int, *, include_deleted: bool = False
+    ) -> ExternalCalendarBindingRow:
+        with self.connection() as conn:
+            return _row_to_external_binding(
+                self._require_external_binding(
+                    conn, binding_id, include_deleted=include_deleted
+                )
+            )
+
+    def list_external_bindings(
+        self,
+        *,
+        account_id: int | None = None,
+        calendar_id: int | None = None,
+        include_deleted: bool = False,
+    ) -> list[ExternalCalendarBindingRow]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if account_id is not None:
+            clauses.append("account_id = ?")
+            params.append(int(account_id))
+        if calendar_id is not None:
+            clauses.append("calendar_id = ?")
+            params.append(int(calendar_id))
+        if not include_deleted:
+            clauses.append("deleted_at IS NULL")
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self.connection() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM external_calendar_bindings {where_sql} ORDER BY id ASC",  # noqa: S608 - static clauses
+                tuple(params),
+            ).fetchall()
+        return [_row_to_external_binding(row) for row in rows]
+
+    def list_due_external_bindings(
+        self, now_iso: str
+    ) -> list[ExternalCalendarBindingRow]:
+        """Return enabled bindings on active accounts whose ``next_scan_at`` is due."""
+        now_utc, _ = _parse_temporal_bound(now_iso)
+        with self.connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT b.*
+                FROM external_calendar_bindings b
+                INNER JOIN external_calendar_accounts a ON a.id = b.account_id
+                WHERE b.deleted_at IS NULL
+                  AND b.sync_enabled = 1
+                  AND b.disabled_at IS NULL
+                  AND a.deleted_at IS NULL
+                  AND a.revoked_at IS NULL
+                  AND a.status IN ('active', 'verified')
+                  AND (a.secret_ref IS NULL OR a.secret_ref <> ?)
+                ORDER BY b.id ASC
+                """,
+                (RECOVERY_SETUP_REQUIRED,),
+            ).fetchall()
+        due: list[ExternalCalendarBindingRow] = []
+        for row in rows:
+            binding = _row_to_external_binding(row)
+            if binding.next_scan_at is None:
+                due.append(binding)
+                continue
+            try:
+                next_utc, _ = _parse_temporal_bound(binding.next_scan_at)
+            except CalendarValidationError:
+                continue
+            if next_utc <= now_utc:
+                due.append(binding)
+        return due
+
+    def update_external_binding(
+        self, binding_id: int, updates: Mapping[str, Any]
+    ) -> ExternalCalendarBindingRow:
+        if not isinstance(updates, Mapping):
+            raise CalendarValidationError("updates must be a mapping")
+        for key in updates:
+            if (
+                key not in _UPDATABLE_EXTERNAL_BINDING_FIELDS
+                and key != "provider_capabilities"
+            ):
+                raise CalendarValidationError(
+                    f"Unsupported external binding field: {key}"
+                )
+        with self.transaction() as conn:
+            current = self._require_external_binding(conn, binding_id)
+            if not updates:
+                return _row_to_external_binding(current)
+            now = utc_now_iso()
+            assignments: list[str] = []
+            params: list[Any] = []
+            for key, value in updates.items():
+                if key == "provider_capabilities":
+                    assignments.append("provider_capabilities_json = ?")
+                    params.append(
+                        _dumps_json(dict(value)) if value is not None else None
+                    )
+                    continue
+                if key in {"sync_enabled", "lookback_days", "lookahead_days"} and value is None:
+                    raise CalendarValidationError(
+                        f"External binding {key} cannot be null"
+                    )
+                if key in {"lookback_days", "lookahead_days"}:
+                    value = int(value)
+                    if value < 0:
+                        raise CalendarValidationError(
+                            f"External binding {key} must be non-negative"
+                        )
+                elif key == "sync_interval_minutes" and value is not None:
+                    value = int(value)
+                    if value < 1:
+                        raise CalendarValidationError(
+                            "sync_interval_minutes must be at least 1"
+                        )
+                elif key == "sync_enabled":
+                    value = int(bool(value))
+                col = _UPDATABLE_EXTERNAL_BINDING_FIELDS[key]
+                assignments.append(f"{col} = ?")
+                params.append(value)
+            if "sync_enabled" in updates and "disabled_at" not in updates:
+                new_enabled = bool(updates["sync_enabled"])
+                if new_enabled and not bool(current["sync_enabled"]):
+                    assignments.append("disabled_at = ?")
+                    params.append(None)
+                elif not new_enabled and bool(current["sync_enabled"]):
+                    assignments.append("disabled_at = ?")
+                    params.append(now)
+            assignments.append("updated_at = ?")
+            params.append(now)
+            params.append(int(binding_id))
+            sql = (
+                f"UPDATE external_calendar_bindings SET {', '.join(assignments)} "  # noqa: S608 - fixed allowlist
+                "WHERE id = ? AND deleted_at IS NULL"
+            )
+            conn.execute(sql, params)
+            row = self._require_external_binding(
+                conn, binding_id, include_deleted=("deleted_at" in updates)
+            )
+        return _row_to_external_binding(row)
+
+    def soft_delete_external_binding(
+        self, binding_id: int, *, timestamp: str | None = None
+    ) -> bool:
+        now = timestamp or utc_now_iso()
+        with self.transaction() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE external_calendar_bindings
+                SET deleted_at = ?,
+                    sync_enabled = 0,
+                    disabled_at = COALESCE(disabled_at, ?),
+                    updated_at = ?
+                WHERE id = ? AND deleted_at IS NULL
+                """,
+                (now, now, now, int(binding_id)),
+            )
+            return int(cursor.rowcount) > 0
+
+    def record_sync_event(
+        self,
+        *,
+        event_type: str,
+        status: str,
+        binding_id: int | None = None,
+        account_id: int | None = None,
+        started_at: str | None = None,
+        finished_at: str | None = None,
+        items_seen: int = 0,
+        items_upserted: int = 0,
+        items_tombstoned: int = 0,
+        error_message: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> CalendarSyncEventRow:
+        if event_type not in _VALID_SYNC_EVENT_TYPES:
+            raise CalendarValidationError(f"Unsupported sync event_type: {event_type}")
+        if status not in _VALID_SYNC_EVENT_STATUSES:
+            raise CalendarValidationError(f"Unsupported sync event status: {status}")
+        seen_int = int(items_seen)
+        upserted_int = int(items_upserted)
+        tombstoned_int = int(items_tombstoned)
+        if seen_int < 0 or upserted_int < 0 or tombstoned_int < 0:
+            raise CalendarValidationError("Sync event item counts must be non-negative")
+        meta_json = _dumps_json(dict(metadata)) if metadata is not None else None
+        now = utc_now_iso()
+        with self.transaction() as conn:
+            resolved_account_id = int(account_id) if account_id is not None else None
+            if binding_id is not None:
+                binding = self._require_external_binding(
+                    conn, binding_id, include_deleted=True
+                )
+                binding_account_id = int(binding["account_id"])
+                if resolved_account_id is None:
+                    resolved_account_id = binding_account_id
+                elif resolved_account_id != binding_account_id:
+                    raise CalendarValidationError(
+                        "account_id does not match external binding account_id"
+                    )
+            if resolved_account_id is not None:
+                self._require_external_account(
+                    conn, resolved_account_id, include_deleted=True
+                )
+            cursor = conn.execute(
+                """
+                INSERT INTO calendar_sync_events (
+                    binding_id, account_id, event_type, status, started_at,
+                    finished_at, items_seen, items_upserted, items_tombstoned,
+                    error_message, metadata_json, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    int(binding_id) if binding_id is not None else None,
+                    resolved_account_id,
+                    event_type,
+                    status,
+                    started_at,
+                    finished_at,
+                    seen_int,
+                    upserted_int,
+                    tombstoned_int,
+                    error_message,
+                    meta_json,
+                    now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM calendar_sync_events WHERE id = ?",
+                (int(cursor.lastrowid),),
+            ).fetchone()
+        return _row_to_sync_event(row)
+
+    def list_sync_events(
+        self, binding_id: int, limit: int = 50
+    ) -> list[CalendarSyncEventRow]:
+        limit_int = int(limit)
+        if limit_int < 1:
+            raise CalendarValidationError("limit must be at least 1")
+        with self.connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM calendar_sync_events
+                WHERE binding_id = ?
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (int(binding_id), limit_int),
+            ).fetchall()
+        return [_row_to_sync_event(row) for row in rows]
+
+    def upsert_provider_item(
+        self,
+        *,
+        binding_id: int,
+        source_uid: str,
+        title: str,
+        calendar_id: int | None = None,
+        kind: str = "event",
+        description: str | None = None,
+        location: str | None = None,
+        start_at: str | None = None,
+        end_at: str | None = None,
+        due_at: str | None = None,
+        timezone: str | None = None,
+        all_day: bool = False,
+        status: str = "confirmed",
+        metadata: Mapping[str, Any] | None = None,
+        source_etag: str | None = None,
+        source_ctag: str | None = None,
+        source_updated_at: str | None = None,
+        rrule: str | None = None,
+        rdate: Sequence[str] | None = None,
+        exdate: Sequence[str] | None = None,
+        recurrence_timezone: str | None = None,
+        timestamp: str | None = None,
+        clear_recurrence_when_absent: bool = False,
+    ) -> CalendarItemRow:
+        """Insert or update a provider-owned item while preserving user-owned state.
+
+        Existing ``local_tags``, ``calendar_annotations``, and ``calendar_links``
+        are never overwritten. Reappearing remote UIDs clear ``remote_deleted_at``.
+        """
+        clean_uid = _validate_non_empty_str(source_uid, "source_uid")
+        clean_title = _validate_non_empty_str(title, "Calendar item title")
+        clean_status = _validate_non_empty_str(status, "Calendar item status")
+        if kind not in _VALID_ITEM_KINDS:
+            raise CalendarValidationError(f"Unsupported calendar item kind: {kind}")
+        if timezone:
+            _validate_timezone_name(timezone)
+        if recurrence_timezone:
+            _validate_timezone_name(recurrence_timezone)
+        meta_json = _dumps_json(dict(metadata) if metadata else {})
+        clean_rrule = rrule.strip() if isinstance(rrule, str) else None
+        if clean_rrule == "":
+            clean_rrule = None
+        has_recurrence = bool(clean_rrule) or bool(rdate) or bool(exdate)
+        now = timestamp or utc_now_iso()
+
+        with self.transaction() as conn:
+            binding = self._require_external_binding(conn, binding_id)
+            target_calendar_id = int(binding["calendar_id"])
+            if calendar_id is not None and int(calendar_id) != target_calendar_id:
+                raise CalendarValidationError(
+                    "calendar_id must match external binding calendar_id"
+                )
+            self._require_calendar(conn, target_calendar_id)
+            existing = conn.execute(
+                """
+                SELECT * FROM calendar_items
+                WHERE external_binding_id = ? AND source_uid = ?
+                """,
+                (int(binding_id), clean_uid),
+            ).fetchone()
+            if existing is None:
+                cursor = conn.execute(
+                    """
+                    INSERT INTO calendar_items (
+                        calendar_id, kind, source_owner, provider_owned, title,
+                        description, location, start_at, end_at, due_at, timezone,
+                        all_day, status, local_tags_json, metadata_json,
+                        external_binding_id, source_uid, source_etag, source_ctag,
+                        source_updated_at, copied_from_item_id, linked_projection_type,
+                        linked_projection_id, deleted_at, remote_deleted_at,
+                        created_at, updated_at
+                    )
+                    VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?)
+                    """,
+                    (
+                        target_calendar_id,
+                        kind,
+                        CALENDAR_SOURCE_OWNER_PROVIDER,
+                        clean_title,
+                        description,
+                        location,
+                        start_at,
+                        end_at,
+                        due_at,
+                        timezone,
+                        int(bool(all_day)),
+                        clean_status,
+                        meta_json,
+                        int(binding_id),
+                        clean_uid,
+                        source_etag,
+                        source_ctag,
+                        source_updated_at,
+                        now,
+                        now,
+                    ),
+                )
+                item_id = int(cursor.lastrowid)
+            else:
+                item_id = int(existing["id"])
+                conn.execute(
+                    """
+                    UPDATE calendar_items
+                    SET calendar_id = ?,
+                        kind = ?,
+                        source_owner = ?,
+                        provider_owned = 1,
+                        title = ?,
+                        description = ?,
+                        location = ?,
+                        start_at = ?,
+                        end_at = ?,
+                        due_at = ?,
+                        timezone = ?,
+                        all_day = ?,
+                        status = ?,
+                        metadata_json = ?,
+                        source_etag = ?,
+                        source_ctag = ?,
+                        source_updated_at = ?,
+                        remote_deleted_at = NULL,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        target_calendar_id,
+                        kind,
+                        CALENDAR_SOURCE_OWNER_PROVIDER,
+                        clean_title,
+                        description,
+                        location,
+                        start_at,
+                        end_at,
+                        due_at,
+                        timezone,
+                        int(bool(all_day)),
+                        clean_status,
+                        meta_json,
+                        source_etag,
+                        source_ctag,
+                        source_updated_at,
+                        now,
+                        item_id,
+                    ),
+                )
+            if has_recurrence:
+                self._upsert_recurrence_in_tx(
+                    conn,
+                    item_id,
+                    rrule=clean_rrule,
+                    rdate=rdate,
+                    exdate=exdate,
+                    timezone=recurrence_timezone or timezone,
+                    timestamp=now,
+                )
+            elif clear_recurrence_when_absent:
+                conn.execute(
+                    "DELETE FROM calendar_recurrences WHERE calendar_item_id = ?",
+                    (item_id,),
+                )
+            row = self._require_item(conn, item_id, include_deleted=True)
+        return _row_to_item(row)
+
+    def list_binding_item_etags(self, binding_id: int) -> dict[str, str | None]:
+        """Return known ETags for active provider items keyed by ``source_href``.
+
+        Falls back to ``source_uid`` when ``metadata["source_href"]`` is absent.
+        When multiple ``VEVENT`` rows (e.g. a master series and a
+        ``RECURRENCE-ID`` override) share one ``source_href``, a non-``None``
+        ETag is preferred.
+        """
+        with self.connection() as conn:
+            self._require_external_binding(conn, binding_id)
+            rows = conn.execute(
+                """
+                SELECT source_uid, source_etag, metadata_json
+                FROM calendar_items
+                WHERE external_binding_id = ?
+                  AND provider_owned = 1
+                  AND deleted_at IS NULL
+                  AND remote_deleted_at IS NULL
+                  AND source_uid IS NOT NULL
+                ORDER BY id ASC
+                """,
+                (int(binding_id),),
+            ).fetchall()
+        etags: dict[str, str | None] = {}
+        for row in rows:
+            meta = _loads_dict(row["metadata_json"])
+            raw_href = meta.get("source_href")
+            key = (
+                raw_href.strip()
+                if isinstance(raw_href, str) and raw_href.strip()
+                else str(row["source_uid"])
+            )
+            etag = row["source_etag"]
+            if key not in etags or etag is not None:
+                etags[key] = etag
+        return etags
+
+    def tombstone_missing_provider_items(
+        self,
+        binding_id: int,
+        seen_source_uids: set[str],
+        *,
+        window_start: str,
+        window_end: str,
+        now_iso: str,
+        preserve_source_hrefs: set[str] | None = None,
+    ) -> int:
+        """Mark vanished provider items overlapping ``[window_start, window_end]``.
+
+        Items are skipped when their ``source_uid`` is in ``seen_source_uids``,
+        when their ``metadata["source_href"]`` is in ``preserve_source_hrefs``
+        (protecting unchanged multiget resources), or when they do not overlap
+        the synced window. Recurring masters are checked via chunked recurrence
+        expansion (handling windows longer than 370 days) and fall back
+        conservatively so ended or unexpandable out-of-window series are never
+        falsely tombstoned.
+        """
+        win_start_utc, _ = _parse_temporal_bound(window_start)
+        win_end_utc, _ = _parse_temporal_bound(window_end)
+        if win_end_utc < win_start_utc:
+            raise CalendarValidationError("window_end must not precede window_start")
+        if win_end_utc == win_start_utc:
+            return 0
+
+        preserved = (
+            {h.strip() for h in preserve_source_hrefs if isinstance(h, str) and h.strip()}
+            if preserve_source_hrefs
+            else set()
+        )
+        with self.transaction() as conn:
+            self._require_external_binding(conn, binding_id)
+            rows = conn.execute(
+                """
+                SELECT ci.*,
+                       c.timezone AS calendar_timezone,
+                       r.rrule AS rec_rrule,
+                       r.rdate_json AS rec_rdate_json,
+                       r.exdate_json AS rec_exdate_json,
+                       r.timezone AS rec_timezone,
+                       (r.id IS NOT NULL) AS has_recurrence
+                FROM calendar_items ci
+                INNER JOIN calendars c ON c.id = ci.calendar_id
+                LEFT JOIN calendar_recurrences r ON r.calendar_item_id = ci.id
+                WHERE ci.external_binding_id = ?
+                  AND ci.provider_owned = 1
+                  AND ci.deleted_at IS NULL
+                  AND ci.remote_deleted_at IS NULL
+                  AND ci.source_uid IS NOT NULL
+                """,
+                (int(binding_id),),
+            ).fetchall()
+            to_tombstone: list[int] = []
+            for row in rows:
+                source_uid = str(row["source_uid"])
+                if source_uid in seen_source_uids:
+                    continue
+                item = _row_to_item(row)
+                raw_href = item.metadata.get("source_href")
+                source_href = raw_href.strip() if isinstance(raw_href, str) else ""
+                if preserved and source_href and source_href in preserved:
+                    continue
+                overlaps = self._provider_item_overlaps_sync_window(
+                    item,
+                    has_recurrence=bool(row["has_recurrence"]),
+                    rrule=row["rec_rrule"],
+                    rdate=_loads_optional_str_list(row["rec_rdate_json"]),
+                    exdate=_loads_optional_str_list(row["rec_exdate_json"]),
+                    rec_timezone=row["rec_timezone"],
+                    calendar_timezone=str(row["calendar_timezone"]),
+                    win_start_utc=win_start_utc,
+                    win_end_utc=win_end_utc,
+                )
+                if overlaps:
+                    to_tombstone.append(item.id)
+            if not to_tombstone:
+                return 0
+            count = 0
+            for chunk in _chunked(to_tombstone):
+                placeholders = ", ".join("?" for _ in chunk)
+                cursor = conn.execute(
+                    f"""
+                    UPDATE calendar_items
+                    SET remote_deleted_at = ?, updated_at = ?
+                    WHERE id IN ({placeholders})
+                      AND remote_deleted_at IS NULL
+                    """,
+                    (now_iso, now_iso, *chunk),
+                )
+                count += int(cursor.rowcount)
+            return count
+
+    @staticmethod
+    def _provider_item_overlaps_sync_window(
+        item: CalendarItemRow,
+        *,
+        has_recurrence: bool,
+        rrule: str | None,
+        rdate: list[str] | None,
+        exdate: list[str] | None,
+        rec_timezone: str | None,
+        calendar_timezone: str,
+        win_start_utc: datetime,
+        win_end_utc: datetime,
+    ) -> bool:
+        anchor = item.start_at or item.due_at
+        if not anchor:
+            return False
+        try:
+            start_dt, start_aware = _parse_temporal_bound(anchor)
+        except CalendarValidationError:
+            return False
+
+        if has_recurrence:
+            # Floating/all-day anchors can shift up to ±14h across civil timezones;
+            # apply a 1-day guard so east-of-UTC series on window boundaries are never skipped.
+            cutoff_end = (
+                win_end_utc + timedelta(days=1)
+                if (item.all_day or not start_aware)
+                else win_end_utc
+            )
+            if start_dt >= cutoff_end and not rdate:
+                return False
+            from tldw_chatbook.Calendar_Interop.recurrence import (
+                all_day_overlaps_window,
+                expand_recurrence_set,
+                parse_temporal_value,
+                resolve_all_day_civil_tz,
+            )
+
+            tz_name = item.timezone or rec_timezone or calendar_timezone
+            slice_start = win_start_utc
+            max_span = timedelta(days=_RECURRENCE_CHECK_SLICE_DAYS)
+            saw_uncertain = False
+            while slice_start < win_end_utc:
+                slice_end = min(slice_start + max_span, win_end_utc)
+                try:
+                    result = expand_recurrence_set(
+                        anchor,
+                        item.end_at,
+                        item.all_day,
+                        tz_name,
+                        rrule,
+                        rdate,
+                        exdate,
+                        slice_start.isoformat(),
+                        slice_end.isoformat(),
+                        max_occurrences=1,
+                        window_timezone=tz_name if item.all_day else calendar_timezone,
+                    )
+                except CalendarValidationError:
+                    saw_uncertain = True
+                    break
+                if result.occurrences:
+                    return True
+                if result.partial or result.warnings:
+                    saw_uncertain = True
+                slice_start = slice_end
+            if saw_uncertain:
+                if item.all_day and not start_aware:
+                    try:
+                        civil_tz = resolve_all_day_civil_tz(tz_name, win_start_utc, None)
+                        start_parsed, _ = parse_temporal_value(anchor)
+                        occ_start = (
+                            start_parsed.date()
+                            if isinstance(start_parsed, datetime)
+                            else start_parsed
+                        )
+                        occ_end: date | None = None
+                        if item.end_at is not None:
+                            end_parsed, _ = parse_temporal_value(item.end_at)
+                            occ_end = (
+                                end_parsed.date()
+                                if isinstance(end_parsed, datetime)
+                                else end_parsed
+                            )
+                        return all_day_overlaps_window(
+                            occ_start,
+                            occ_end,
+                            win_start_utc,
+                            win_end_utc,
+                            civil_tz=civil_tz,
+                        )
+                    except CalendarValidationError:
+                        return False
+                return win_start_utc <= start_dt < win_end_utc
+            return False
+
+        if item.all_day and not start_aware:
+            from tldw_chatbook.Calendar_Interop.recurrence import (
+                all_day_overlaps_window,
+                parse_temporal_value,
+                resolve_all_day_civil_tz,
+            )
+
+            tz_name = item.timezone or rec_timezone or calendar_timezone
+            try:
+                civil_tz = resolve_all_day_civil_tz(tz_name, win_start_utc, None)
+                start_parsed, _ = parse_temporal_value(anchor)
+                occ_start = (
+                    start_parsed.date()
+                    if isinstance(start_parsed, datetime)
+                    else start_parsed
+                )
+                occ_end = None
+                if item.end_at is not None:
+                    end_parsed, _ = parse_temporal_value(item.end_at)
+                    occ_end = (
+                        end_parsed.date()
+                        if isinstance(end_parsed, datetime)
+                        else end_parsed
+                    )
+            except CalendarValidationError:
+                return False
+            return all_day_overlaps_window(
+                occ_start,
+                occ_end,
+                win_start_utc,
+                win_end_utc,
+                civil_tz=civil_tz,
+            )
+
+        end_raw = item.end_at or item.due_at or anchor
+        try:
+            end_dt, _ = _parse_temporal_bound(end_raw)
+        except CalendarValidationError:
+            return False
+        if end_dt <= start_dt:
+            return win_start_utc <= start_dt < win_end_utc
+        return start_dt < win_end_utc and end_dt > win_start_utc

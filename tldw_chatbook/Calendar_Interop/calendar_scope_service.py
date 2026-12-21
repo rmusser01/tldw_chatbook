@@ -26,17 +26,6 @@ class CalendarBackend(str, Enum):
 
 _LOCAL_UNSUPPORTED_CAPABILITIES: tuple[dict[str, Any], ...] = (
     {
-        "operation_id": "calendar.external_sync.local",
-        "source": "local",
-        "supported": False,
-        "reason_code": "server_required",
-        "user_message": (
-            "External CalDAV account and sync management requires a connected "
-            "tldw_server (local CalDAV import is a planned follow-up)."
-        ),
-        "affected_action_ids": [],
-    },
-    {
         "operation_id": "calendar.memberships.local",
         "source": "local",
         "supported": False,

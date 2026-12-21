@@ -174,6 +174,7 @@ class CalendarScreen(BaseAppScreen):
             int, list[ExternalCalendarDiscoveryItem]
         ] = {}
         self._capabilities: list[dict[str, Any]] = []
+        self._auto_sync_on_open = False
         self._reselect_item_id: str | None = None
         self._reselect_calendar_item_id: int | None = None
 
@@ -476,6 +477,16 @@ class CalendarScreen(BaseAppScreen):
     @work(exclusive=False, group="calendar-mutation")
     async def _binding_action_worker(self, action: str, binding_id: int) -> None:
         await _sync_ops().execute_binding_action(self, action, binding_id)
+
+    def on_auto_sync_on_open_toggled(self, event: Any) -> None:
+        _sync_ops().on_auto_sync_on_open_toggled(self, event)
+
+    def _maybe_auto_sync_on_open(self) -> None:
+        _sync_ops().maybe_trigger_auto_sync_on_open(self)
+
+    @work(exclusive=True, group="calendar-auto-sync")
+    async def _run_auto_sync_due_bindings(self) -> None:
+        await _sync_ops().run_auto_sync_due_bindings(self)
 
     # -- shared mutation runner & error formatting ---------------------------
 
