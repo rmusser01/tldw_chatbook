@@ -1,6 +1,6 @@
 # ADR-417: Calendar Local-Server Sync Mirroring (Sync v2)
 
-- **Status:** Accepted 2026-12-21 (design approved; implementation pending)
+- **Status:** Accepted 2026-12-21 (implemented)
 - **Date:** 2026-12-21
 - **Task:** `TASK-47973`
 - **Related ADRs:** ADR-008 (`008-sync-v2-client-m1-contract-alignment.md`), ADR-377 (`377-production-sync-owner-transactions.md`), ADR-386 (`386-calendar-local-server-interop-and-screen.md`), ADR-399 (`399-settings-sync-recovery.md`), ADR-415 (Local CalDAV import)

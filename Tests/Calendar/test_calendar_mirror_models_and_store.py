@@ -316,7 +316,7 @@ def test_plan_and_scope_validation():
 def test_local_calendar_db_list_items_for_mirror(tmp_path):
     db = LocalCalendarDB(tmp_path / "calendar.db")
     try:
-        assert SCHEMA_VERSION == 1
+        assert SCHEMA_VERSION == 2
         cal = db.create_calendar(name="Main", timezone="UTC")
 
         in_window = db.create_item(
@@ -392,7 +392,7 @@ def test_local_calendar_db_list_items_for_mirror(tmp_path):
             meta = conn.execute(
                 "SELECT value FROM local_calendar_schema_meta WHERE key = 'schema_version'"
             ).fetchone()
-            assert meta["value"] == "1"
+            assert meta["value"] == str(SCHEMA_VERSION)
     finally:
         db.close()
 
