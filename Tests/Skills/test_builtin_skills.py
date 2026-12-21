@@ -210,6 +210,7 @@ def test_app_wires_loader_to_in_memory_config(tmp_path, monkeypatch):
         _local_skills_service=None,
         _skills_scope_service=None,
         _local_skills_stack_inputs=(None, None),
+        _build_plugin_service=lambda: None,
         app_config={"skills": {"disabled_builtins": [NAME]}},
     )
     app_module.TldwCli._build_local_skills_stack(app)
