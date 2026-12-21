@@ -31,6 +31,10 @@ from tldw_chatbook.Tools.raw_cli_executor import (
     resolve_checked_workspace_shell_argv,
     validate_raw_cli_request,
 )
+from tldw_chatbook.Tools.raw_shell_host_ergonomics import (
+    command_matches_prefix_allowlist,
+    normalize_prefix_allowlist,
+)
 from tldw_chatbook.Utils.input_validation import RawShellExecInput
 
 from .agent_models import ToolCall, ToolCatalogEntry, ToolResult, ToolSchema
@@ -174,6 +178,7 @@ class RawShellToolProvider:
         local_tools_enabled: Callable[[], bool] = lambda: True,
         kill_switch: Callable[[], bool] = lambda: False,
         progress_sink: RawShellProgressSink | None = None,
+        prefix_allowlist: Sequence[str | Sequence[str]] = (),
     ) -> None:
         """Initialize one Console-session raw-shell provider.
 
@@ -205,6 +210,7 @@ class RawShellToolProvider:
         self._local_tools_enabled = local_tools_enabled
         self._kill_switch = kill_switch
         self._progress_sink = progress_sink
+        self._prefix_allowlist = normalize_prefix_allowlist(prefix_allowlist)
         self._stamps: dict[tuple[str, str], ApprovalStamp] = {}
         self._stamps_lock = threading.Lock()
         self._authority_generation = 0
@@ -357,6 +363,10 @@ class RawShellToolProvider:
         except Exception:
             return None
         if state != "ask" or session_granted:
+            return None
+        if self._prefix_allowlist and command_matches_prefix_allowlist(
+            request.command, self._prefix_allowlist
+        ):
             return None
         from tldw_chatbook.Chat.approval_presentation import ApprovalAuthority
 
@@ -592,6 +602,14 @@ class RawShellToolProvider:
                 approved = self._runtime.model_session_granted(self.console_session_id)
             except Exception:
                 approved = False
+        if (
+            not approved
+            and self._prefix_allowlist
+            and command_matches_prefix_allowlist(
+                request.command, self._prefix_allowlist
+            )
+        ):
+            approved = True
         if not approved:
             return ToolResult.blocked(RAW_SHELL_APPROVAL_REFUSAL)
 
