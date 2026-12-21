@@ -13,15 +13,11 @@ from tldw_chatbook.tldw_api.exceptions import (
 )
 
 from .product_blobs import DEFAULT_CHUNK_SIZE
-from .reading_contract import ROUTE, ReadingBookmarkHold, check_scope, portable_id
+from .reading_contract import ReadingBookmarkHold, check_scope, portable_id
 
 
 class ReadingCopyChanged(ReadingBookmarkHold):
     """The native reader verified a newer file than the historical accepted descriptor."""
-
-
-def _endpoint(obj: str) -> str:
-    return f"{ROUTE}/content/items/{portable_id(obj)}/bytes"
 
 
 @contextmanager
@@ -65,15 +61,11 @@ async def upload_kept_copy(owner, client, scope, obj, head, record, check) -> No
                 yield payload[offset : offset + DEFAULT_CHUNK_SIZE]
 
         check()
-        reply = await client.request_product_sync(
-            "PUT",
-            _endpoint(obj),
+        reply = await client.upload_sync_reading_copy(
+            portable_id(obj),
             params={**scope, "head": head},
-            raw_content=blocks(),
-            headers={
-                "Content-Type": "application/octet-stream",
-                "Content-Length": str(len(payload)),
-            },
+            content=blocks(),
+            size=len(payload),
         )
     check()
     check_scope(reply, scope)
@@ -95,8 +87,8 @@ async def receive_kept_copy(owner, client, scope, obj, head, record, check) -> s
         if record["size"] > store.max_copy_bytes:
             raise ReadingBookmarkHold("offline_copy_too_large", portable_id=obj)
         try:
-            payload = await client._read_sync_bytes(
-                _endpoint(obj),
+            payload = await client.read_sync_reading_copy(
+                portable_id(obj),
                 params={**scope, "head": head},
                 size=record["size"],
                 check=check,

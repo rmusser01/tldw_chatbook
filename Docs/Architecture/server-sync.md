@@ -6,6 +6,10 @@ This document describes the client side of the companion tldw server: the typed 
 
 `tldw_api/client.py::TLDWAPIClient` is a typed httpx client (roughly a thousand generated-feeling async methods over ~54 schema modules). The package `__init__` is a lazy facade, but importing the client itself still pulls the whole schema surface (~450 ms) — call sites defer the import for exactly this reason.
 
+Callers of the former generic `request_product_sync` method should use `exchange_sync_library` for library metadata and the corresponding media, reading or blob method for transfers.
+
+Native sync uses the public [ProductSyncAPI](../../tldw_chatbook/tldw_api/product_sync.py) methods on this client. Media originals, resumable uploads and retained Reading List copies have dedicated operations. The shared JSON exchange for personal libraries accepts only the method and path combinations in `_LIBRARY_OPERATIONS`. Extend that list and the [transport tests](../../Tests/Sync_Interop/test_product_sync_transport.py) together when adding a library route. Product owners still verify scope, versions and file digests before committing changes.
+
 Safety semantics (verified):
 
 - **Auth**: `token` → `X-API-KEY` (default mode); optional bearer mode. Because httpx does not strip `X-API-KEY` on cross-host redirects, redirects are refused outright (301/302/303/307/308; 304 deliberately excluded) — credentials are never forwarded.
