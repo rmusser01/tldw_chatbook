@@ -199,6 +199,11 @@ class ResearchWindow(Vertical):
                 id="research-source-select",
             )
             yield Button("Refresh", id="research-refresh-runs")
+            yield Button(
+                "Watch question",
+                id="research-radar",
+                disabled=self.current_source != "local",
+            )
             yield Checkbox(
                 "Academic (arXiv + S2)",
                 value=self.academic_enabled,
@@ -998,7 +1003,37 @@ class ResearchWindow(Vertical):
 
     @on(Select.Changed, "#research-source-select")
     async def _on_source_changed(self, event: Select.Changed) -> None:
+        self.query_one("#research-radar", Button).disabled = event.value != "local"
         await self.switch_source(str(event.value or "local"))
+
+    @on(Button.Pressed, "#research-radar")
+    def _watch_question(self, event: Button.Pressed) -> None:
+        from .Watchlists_Modules.radar_dialog import open_radar
+
+        event.stop()
+
+        def local():
+            return (
+                self.current_source == "local"
+                and self.query_one("#research-source-select", Select).value == "local"
+            )
+
+        if not local():
+            return
+        self.run_worker(
+            open_radar(
+                self,
+                query=self.query_one("#research-query-input", Input).value,
+                local=local,
+                done=lambda sid: (
+                    self._set_status("Academic watch saved in Watchlists.")
+                    if sid
+                    else None
+                ),
+            ),
+            exclusive=True,
+            group="research_radar",
+        )
 
     @on(Button.Pressed, "#research-refresh-runs")
     async def _on_refresh_pressed(self, _event: Button.Pressed) -> None:

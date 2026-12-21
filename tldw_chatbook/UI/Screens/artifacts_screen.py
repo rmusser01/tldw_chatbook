@@ -685,7 +685,9 @@ class ArtifactsScreen(BaseAppScreen):
         row: dict[str, Any] | None = None
         if db is not None:
             try:
-                row = db.get_briefing(briefing_id)
+                from ...Subscriptions.radar_briefing import report_with_warnings
+
+                row = report_with_warnings(db, db.get_briefing(briefing_id))
             except Exception:  # noqa: BLE001 - a missing row degrades to a notify
                 row = None
         if row is not None:
@@ -763,6 +765,8 @@ class ArtifactsScreen(BaseAppScreen):
                 ),
             )
         if status == STATUS_EMPTY:
+            if body.startswith("Radar coverage "):
+                return Group(header, Text(strip_control_characters(body)))
             return Group(header, Text("This briefing's window held no stories."))
         if status == STATUS_GENERATING:
             return Group(header, Text("This briefing is still being written."))
@@ -1901,7 +1905,12 @@ class ArtifactsScreen(BaseAppScreen):
                 self._notify(f"Rejected export path: {exc}", severity="warning")
                 return
             try:
-                document = briefing_markdown_document(report)
+                from ...Subscriptions.radar_briefing import refresh_for_export
+
+                current = await refresh_for_export(
+                    getattr(self.app_instance, "subscriptions_db", None), report
+                )
+                document = briefing_markdown_document(current)
             except BriefingExportError as exc:
                 self._notify(str(exc), severity="warning")
                 return

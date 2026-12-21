@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 from ..runtime_policy.types import PolicyDeniedError
 from .research_source_catalog import catalog_entries
+from .radar import DEFAULT_PROVIDERS, PreviewRequest, ProviderPage, preview_pages
 
 
 LOCAL_SUPPORTED_WEBSEARCH_ENGINES = {
@@ -223,6 +224,18 @@ class LocalResearchSearchService:
                 self.aggregate_runner(web_results, sub_queries, search_params)
             )
         )
+
+    async def preview_academic(
+        self,
+        query: str,
+        *,
+        providers: tuple[str, ...] = DEFAULT_PROVIDERS,
+        limit: int = 10,
+    ) -> tuple[ProviderPage, ...]:
+        """Preview metadata without creating a research run or subscription."""
+        request = PreviewRequest(query=query, providers=providers, limit=limit)
+        self._enforce("research.search.providers.launch.local")
+        return await preview_pages(request)
 
     async def search_arxiv(
         self,

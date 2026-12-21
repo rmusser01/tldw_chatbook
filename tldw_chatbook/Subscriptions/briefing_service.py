@@ -150,6 +150,8 @@ def _item_block(item: Mapping[str, Any]) -> str:
     not merely implied by the shape of the text.
     """
     item_id = item.get("item_id")
+    if item.get("editorial"):
+        return f"### [item {item_id}] Editorial warning · {item['editorial']}. Findings withheld. Do not cite as support."
     title = str(item.get("title") or "Untitled")
     source = str(item.get("source_name") or "unknown source")
     lines = [f"### [item {item_id}] {title}"]
@@ -178,7 +180,21 @@ def _item_block(item: Mapping[str, Any]) -> str:
             lines.append(f"Page: {item['url']}")
         lines.append("Diff:")
     else:
-        lines.append("Kind: article")
+        if item.get("radar_event"):
+            lines.append("Kind: academic publication update")
+            if revisions := item.get("revision_sources"):
+                lines.append("Abstract changed. Revision sources:")
+                for key, receipts in revisions.items():
+                    lines.append(f"[item {key}] " + " · ".join(receipts))
+        elif item.get("matches"):
+            from .radar_briefing import evidence_note
+
+            lines.append("Kind: academic paper")
+            lines.append(evidence_note(item))
+            if item.get("card"):
+                lines.append(item["card"])
+        else:
+            lines.append("Kind: article")
         lines.append(f"Source: {source}")
         if item.get("url"):
             lines.append(f"URL: {item['url']}")
@@ -186,7 +202,12 @@ def _item_block(item: Mapping[str, Any]) -> str:
             lines.append(f"Published: {item['published_date']}")
         lines.append(f"Excerpt (up to {EXCERPT_CHAR_CAP} characters):")
 
-    lines.append(_excerpt(item.get("content")))
+    if excerpt := item.get("radar_excerpt"):
+        if excerpt.get("url"):
+            lines.append(f"Abstract URL: {excerpt['url']}")
+        lines.append(_excerpt(excerpt["content"]))
+    else:
+        lines.append(_excerpt(item.get("content")))
     return "\n".join(lines)
 
 
@@ -214,6 +235,7 @@ def build_briefing_prompt(
     Returns:
         `(system_prompt, user_prompt)`.
     """
+    items = [item for item in items if not item.get("duplicate_evidence")]
     featured = [item for item in items if item.get("item_id") in featured_ids]
     rest = [item for item in items if item.get("item_id") not in featured_ids]
 
@@ -705,6 +727,7 @@ async def _invoke_chat(
     model: str | None,
     system: str,
     user: str,
+    radar_db=None,
 ) -> Any:
     """Make the one chat call, accepting a sync or async seam.
 
@@ -724,6 +747,10 @@ async def _invoke_chat(
         "max_tokens": _effective_max_tokens(endpoint, model),
         "temp": BRIEFING_TEMPERATURE,
     }
+    if radar_db is not None:
+        from .radar_execution import invoke
+
+        return await invoke(radar_db, chat, **kwargs)
     if inspect.iscoroutinefunction(chat):
         return await chat(**kwargs)
     result = await asyncio.to_thread(chat, **kwargs)
@@ -760,11 +787,14 @@ def _start_generation(
     BriefingSelection,
     dict[str, Any] | None,
     bool,
+    str | None,
 ]:
     """Read the prompt inputs and validate any reviewed scope."""
     # Ordinary SQLite reads here do not begin a transaction. Keep membership
     # stable across selection and consent checks, then release before model I/O.
-    with db.transaction(immediate=review is not None):
+    from .radar_briefing import annotate, empty_coverage
+
+    with db.transaction(immediate=review is not None), db.artifact_read_snapshot():
         receipt = db.get_briefing(briefing_id)
         if receipt is None or int(receipt["watchlist_id"]) != int(watchlist_id):
             raise KeyError(f"Briefing not found: {briefing_id}")
@@ -777,7 +807,10 @@ def _start_generation(
         matches = review is None or review.matches_scope(
             db, watchlist_id, mode, selection
         )
-    return mode, prior_watermark, selection, preset, matches
+        coverage = None if selection.items else empty_coverage(db, watchlist_id, mode)
+        if matches:
+            annotate(db, watchlist_id, selection.items)
+    return mode, prior_watermark, selection, preset, matches, coverage
 
 
 def _accept_briefing(
@@ -845,11 +878,13 @@ def _finish_empty(
     preset_id: int | None,
     covers_through: int | None,
     selection: BriefingSelection,
+    coverage: str | None = None,
 ) -> dict[str, Any]:
     """Record the empty-window outcome and read the finished row back."""
     row = db.transition_briefing(
         briefing_id,
         status=STATUS_EMPTY,
+        body_markdown=coverage,
         item_count=0,
         featured_count=0,
         overflow_count=selection.overflow_count,
@@ -872,48 +907,76 @@ def _finish_success(
     body: str,
 ) -> dict[str, Any]:
     """Atomically snapshot provenance and publish the completed briefing."""
-    body_markdown = _append_overflow(body, selection.overflow_count)
-    citation_positions = {
-        item_id: position
-        for position, item_id in enumerate(extract_citation_ids(body_markdown))
-    }
-    sources: dict[int, dict[str, Any] | None] = {}
-    provenance: list[BriefingProvenanceRow] = []
-    for position, item in enumerate(selection.items):
-        source_id = item.get("source_id")
-        if source_id is not None and source_id not in sources:
-            sources[source_id] = db.get_subscription(source_id)
-        source = sources.get(source_id) or {}
-        item_id = int(item["item_id"])
-        provenance.append(
-            BriefingProvenanceRow(
-                item_id=item_id,
-                selection_position=position,
-                citation_position=citation_positions.get(item_id),
-                featured=item_id in selection.featured_ids,
-                cited=item_id in citation_positions,
-                item_title=item.get("title"),
-                item_url=item.get("url"),
-                item_published_date=item.get("published_date"),
-                item_created_at=item.get("created_at"),
-                item_effective_date=item.get("effective_date"),
-                source_id=source_id,
-                source_name=item.get("source_name"),
-                source_type=item.get("source_type"),
-                source_url=source.get("source"),
-            )
-        )
-    return db.complete_briefing(
-        briefing_id,
-        body_markdown=body_markdown,
-        model_used=model_used,
-        covers_through_item_id=covers_through,
-        covers_from_ts=selection.covers_from_ts,
-        selection_mode=mode,
-        preset_id=preset_id,
-        overflow_count=selection.overflow_count,
-        provenance=provenance,
+    from .radar_briefing import finalize, recheck
+
+    guard = (
+        db.transaction(immediate=True)
+        if any("radar_input" in i for i in selection.items)
+        else nullcontext()
     )
+    with guard:
+        body = finalize(
+            recheck(db, selection.items, body), selection.items, _CITATION_ID_PATTERN
+        )
+        if any(item.get("matches") for item in selection.items):
+            from .radar_pairs import briefing_reviews
+
+            reviews = briefing_reviews(
+                db, [item["item_id"] for item in selection.items if item.get("matches")]
+            )
+            if reviews:
+                body += "\n\n## Paper comparisons\n\n" + reviews
+        body_markdown = _append_overflow(body, selection.overflow_count)
+        citation_positions = {
+            item_id: position
+            for position, item_id in enumerate(extract_citation_ids(body_markdown))
+        }
+        sources: dict[int, dict[str, Any] | None] = {}
+        provenance: list[BriefingProvenanceRow] = []
+        for position, item in enumerate(selection.items):
+            source_id = item.get("source_id")
+            if source_id is not None and source_id not in sources:
+                sources[source_id] = db.get_subscription(source_id)
+            source = sources.get(source_id) or {}
+            item_id = int(item["item_id"])
+            provenance.append(
+                BriefingProvenanceRow(
+                    item_id=item_id,
+                    selection_position=position,
+                    citation_position=citation_positions.get(item_id),
+                    featured=item_id in selection.featured_ids,
+                    cited=item_id in citation_positions,
+                    item_title=item.get("title"),
+                    item_url=item.get("url"),
+                    item_published_date=item.get("published_date"),
+                    item_created_at=item.get("created_at"),
+                    item_effective_date=item.get("effective_date"),
+                    source_id=source_id,
+                    source_name=item.get("source_name"),
+                    source_type=item.get("source_type"),
+                    source_url=source.get("source"),
+                )
+            )
+        published = db.complete_briefing(
+            briefing_id,
+            body_markdown=body_markdown,
+            model_used=model_used,
+            covers_through_item_id=covers_through,
+            covers_from_ts=selection.covers_from_ts,
+            selection_mode=mode,
+            preset_id=preset_id,
+            overflow_count=selection.overflow_count,
+            provenance=provenance,
+        )
+        for item in selection.items:
+            if item.get("passages") and not item.get("editorial"):
+                db.conn.executemany(
+                    """INSERT INTO radar_passages
+                    (briefing_id,item_id,field,job_key,version,section,start_offset,end_offset)
+                    VALUES(?,?,?,?,?,?,?,?)""",
+                    [(briefing_id, item["item_id"], *ref) for ref in item["passages"]],
+                )
+        return published
 
 
 def _finish_failure(
@@ -1020,7 +1083,7 @@ async def _execute_accepted_briefing(
     """
     claim = nullcontext() if claim_held else _claim_briefing(watchlist_id)
     with claim:
-        mode, prior_watermark, selection, preset, matches = await asyncio.to_thread(
+        mode, prior_watermark, selection, preset, matches, coverage = await asyncio.to_thread(
             _start_generation,
             db,
             briefing_id,
@@ -1101,8 +1164,9 @@ async def _execute_accepted_briefing(
                 briefing_id,
                 mode,
                 recorded_preset_id,
-                covers_through,
+                prior_watermark if coverage else covers_through,
                 selection,
+                coverage,
             )
             logger.info(
                 f"briefing {briefing_id}: empty window for watchlist {watchlist_id}"
@@ -1135,7 +1199,14 @@ async def _execute_accepted_briefing(
 
         try:
             raw = await _invoke_chat(
-                chat, endpoint=endpoint, model=resolved_model, system=system, user=user
+                chat,
+                endpoint=endpoint,
+                model=resolved_model,
+                system=system,
+                user=user,
+                radar_db=db
+                if any("radar_input" in i for i in selection.items)
+                else None,
             )
         except Exception as exc:  # noqa: BLE001 - every provider failure is a row
             from .briefing_outcomes import safe_provider_failure

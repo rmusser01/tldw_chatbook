@@ -65,6 +65,8 @@ PANE_MINIMUM_WIDTHS: dict[Region, int] = {
 
 #: Preferred comfort width for the permanent Reader or management canvas.
 CENTRE_COMFORT_WIDTH = 44
+# A deliberate Feed Items open can temporarily narrow the adjacent reader.
+COMPACT_READER_WIDTH = 20
 
 #: Extra columns a responsively collapsed pane must clear before it
 #: re-expands (TASK-22211). Same value and role as the Library reader's
@@ -190,6 +192,19 @@ def resolve_effective_layout(
         nominal_collapsed.add(region)
         required_width -= PANE_MINIMUM_WIDTHS[region]
 
+    if (
+        read_mode
+        and priority_target is Region.ITEMS
+        and Region.ITEMS in nominal_collapsed - preferred_collapsed
+        and width
+        >= COMPACT_READER_WIDTH
+        + len(mounted) * PANE_GRIP_WIDTH
+        + PANE_MINIMUM_WIDTHS[Region.ITEMS]
+    ):
+        # At 80 columns even closing both rails cannot fit the usual reader.
+        # Keep the grip usable without changing automatic collapse or preferences.
+        nominal_collapsed.remove(Region.ITEMS)
+        return RegionLayout(collapsed=frozenset(nominal_collapsed))
     if previous is None:
         return RegionLayout(collapsed=frozenset(nominal_collapsed))
 

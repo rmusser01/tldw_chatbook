@@ -240,6 +240,11 @@
     min-width: $ds-size-44;
 }
 
+/* Explicit Feed Items opening at narrow widths keeps the reader mounted. */
+.watchlists-has-expanded-side-pane.watchlists-read-mode .watchlists-region-content {
+    min-width: $ds-size-20;
+}
+
 .watchlists-has-expanded-side-pane.watchlists-read-mode .watchlists-region-items {
     min-width: $ds-size-42;
 }
@@ -799,6 +804,13 @@ WatchlistPickerDialog {
     min-height: $ds-size-1;
 }
 
+/* Keep the one-row strips keyboard-scrollable when the rail leaves little room. */
+#sources-toolbar > Horizontal,
+#items-toolbar {
+    overflow-x: auto;
+    scrollbar-size-horizontal: $ds-size-0;
+}
+
 #sources-search-input {
     width: $ds-width-fill;
     min-width: $ds-size-12;
@@ -821,6 +833,8 @@ WatchlistPickerDialog {
     min-width: $ds-size-12;
 }
 
+#sources-new-radar,
+#sources-edit-radar,
 #sources-new-button,
 #sources-add-several-button,
 #sources-filter-toggle {

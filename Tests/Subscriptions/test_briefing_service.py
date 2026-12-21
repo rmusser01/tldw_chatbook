@@ -1578,3 +1578,67 @@ async def test_accepted_run_honors_review_at_execution(tmp_path, monkeypatch, ch
         assert row["status"] == "failed" and not chat.calls
         assert briefing_notice(row).message == briefing_service.REVIEW_CHANGED_ERROR
         assert db.latest_completed_watermark(wid) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_radar_mixed_briefing_grouping_retry_and_reports(tmp_path):
+    from tldw_chatbook.DB.research_radar import RadarProfile, RadarStore, Publication
+    from tldw_chatbook.Subscriptions.daily_reports_view import list_recent_reports
+    from tldw_chatbook.Subscriptions.radar_collection import save_watch, Window
+
+    db = _db(tmp_path)
+    bundles = WatchlistBundleService(db)
+    first, second = [bundles.create(name=n)["id"] for n in ("Mixed", "Curated")]
+    ids = []
+    for name in ("memory", "agents"):
+        sid = save_watch(
+            db, name, RadarProfile(query=name), watchlist_id=first, frequency=3600
+        )
+        bundles.add_source(second, sid)
+        item = _add_article(db, sid, "Same Paper", body="Abstract text", queued=True)
+        ids.append(item)
+        RadarStore(db).observe(
+            sid,
+            Publication(provider="openalex", record_id="W", title="Same Paper"),
+            item_id=item,
+        )
+        with db.transaction() as conn:
+            today = _now().date()
+            conn.execute(
+                "INSERT INTO radar_progress VALUES(?,?,?)",
+                (
+                    sid,
+                    "openalex",
+                    Window(start=today, end=today, state="truncated").model_dump_json(),
+                ),
+            )
+    feed = _add_article(db, _new_source(db, first, "Other"), "News")
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE watchlists SET briefing_selection_mode='curated' WHERE id=?",
+            (second,),
+        )
+    failed = await generate_briefing(
+        db, first, chat=_FakeChat(error=RuntimeError("offline"))
+    )
+    assert failed["status"] == "failed" and db.latest_completed_watermark(first) is None
+    chat = _FakeChat(reply=f"Result [item {ids[-1]}] [item 99999]")
+    result = await generate_briefing(db, first, chat=chat)
+    prompt = chat.calls[0]["messages_payload"][0]["content"]
+    assert prompt.count("Same Paper") == 1 and "News" in prompt
+    assert {i for i, _ in _junction(db, result["id"])} == {feed, *ids}
+    report = db.get_briefing(list_recent_reports(db)[0]["id"])
+    body = report["body_markdown"]
+    assert "99999" not in body
+    assert body.count("Same Paper") == 1
+    assert all(f"[item {key}]" in body for key in ids)
+    assert all(
+        word in body.lower() for word in ("memory", "agents", "abstract", "incomplete")
+    )
+    await generate_briefing(db, first, chat=chat)
+    assert len(chat.calls) == 1
+    curated = await generate_briefing(db, second, chat=chat)
+    assert len(chat.calls) == 2
+    assert _junction(db, curated["id"]) == [(i, 0) for i in ids]
+    assert db.latest_completed_watermark(second) is None
