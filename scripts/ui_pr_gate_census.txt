@@ -1384,8 +1384,6 @@ Tests/UI/test_roleplay_pending_activation.py::test_superseded_dictionary_search_
 Tests/UI/test_screen_footer_hints.py::test_console_registration_updates_the_screens_own_footer
 # TASK-31966: stable recovery-bar refresh and real recovery-height transitions.
 Tests/UI/test_console_control_bar_recovery_height.py
-# TASK-48180: the shared Workbench strips mount nothing once quit starts.
-Tests/UI/test_workbench_widgets.py
 Tests/UI/test_console_switcher_saved_default.py::test_the_saved_default_leads_its_group_though_saved_last
 # TASK-34786: the local composer host must retire its borrowed app database owners.
 Tests/UI/test_console_tab_switch_binds_composer.py::test_running_harness_retires_actual_borrowed_database_connections
@@ -1412,6 +1410,9 @@ Tests/UI/test_internal_prompts_editor_modal.py
 Tests/UI/test_roleplay_item_list.py
 Tests/UI/test_chat_search_enhanced.py
 Tests/UI/test_workbench_fitted_text.py
+# TASK-48180: the whole file (19 tests, about 12 s here), for the shared
+# Workbench strips' quit-time mount pin; nothing else in it was laned.
+Tests/UI/test_workbench_widgets.py
 Tests/UI/test_server_chatbook_service_lease.py
 Tests/UI/test_screen_footer_hints.py::test_settings_registration_updates_the_screens_own_footer
 # TASK-33007.6: Advanced's one-row disclosures -- order, titles that say their

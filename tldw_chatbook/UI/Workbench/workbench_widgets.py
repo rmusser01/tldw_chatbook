@@ -159,17 +159,30 @@ def _sort_state_children(
 def _cannot_mount_new_children(
     container: Widget, desired_ids: Iterable[str], id_attr: str
 ) -> bool:
-    """Whether a sync would have to mount into a detached container.
+    """Return True when a sync would have to mount into a detached container.
 
-    TASK-48180: once the app starts exiting, Textual reports every node as
-    detached, and so is a node that was removed or never mounted. `mount`
-    then raises MountError, which ended a Console sync worker still running
-    at shutdown. A sync that would mount must change nothing in that case and
-    must not record its state as pushed, so a later sync on a live strip
-    still does the work.
+    TASK-48180: once the app starts exiting, Textual's ``is_attached`` is
+    False for every node, and ``mount`` raises MountError for a node that is
+    not attached and not being pruned; a container that was never mounted
+    raises too. That error ended a Console sync worker still running at
+    shutdown. A sync that would mount must then change nothing and must not
+    record its state as pushed, so a later sync on a live strip still does
+    the work.
+
+    Args:
+        container: The widget whose children the sync would mount.
+        desired_ids: The ids of the children the sync wants present.
+        id_attr: The child attribute that carries each child's id.
+
+    Returns:
+        True when at least one desired id has no child yet and the container
+        is not attached. Attachment is read only then, so a test double
+        without ``is_attached`` works whenever nothing new would mount.
     """
     existing = {getattr(child, id_attr, "") for child in container.children}
-    return any(item not in existing for item in desired_ids) and not container.is_attached
+    return (
+        any(item not in existing for item in desired_ids) and not container.is_attached
+    )
 
 
 def _schedule_sort_state_children(

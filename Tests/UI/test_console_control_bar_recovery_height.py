@@ -1,4 +1,8 @@
-"""Recovery geometry stays correct without restyling an unchanged control bar."""
+"""The Console control bar: recovery geometry and its lifecycle edges.
+
+Recovery geometry stays correct without restyling an unchanged bar, and a
+sync that lands once quit has started changes nothing (TASK-48180).
+"""
 
 from __future__ import annotations
 
@@ -12,6 +16,7 @@ from textual.widgets import Button
 import tldw_chatbook.app  # noqa: F401
 from Tests.UI.consolidated_css import BUNDLED_STYLESHEET
 from tldw_chatbook.Chat.console_display_state import ConsoleControlState
+from tldw_chatbook.UI.Workbench.workbench_state import WorkbenchAction
 from tldw_chatbook.Widgets.Console.console_control_bar import ConsoleControlBar
 
 # Real config readers in CompactModelBar keep their source-bound sandbox for
@@ -192,8 +197,6 @@ async def test_top_actions_mount_nothing_once_the_app_is_exiting() -> None:
     top actions then must change nothing and raise nothing, and must not
     record the actions, so the same sync on a live bar still applies them.
     """
-    from tldw_chatbook.UI.Workbench.workbench_state import WorkbenchAction
-
     app = ControlBarHarness()
     async with app.run_test(size=(120, 10)) as pilot:
         await pilot.pause()
@@ -216,6 +219,8 @@ async def test_top_actions_mount_nothing_once_the_app_is_exiting() -> None:
             app.bar.sync_actions(only_new_tab)
         finally:
             app._exit = False
+        # A removal only posts a Prune, so check that none was started.
+        assert not any(child._pruning for child in row.children)
         assert top_ids() == before_ids
         assert app.bar.actions == before_actions
 

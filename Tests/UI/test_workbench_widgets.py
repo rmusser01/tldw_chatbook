@@ -453,8 +453,9 @@ async def test_strips_mount_nothing_once_the_app_is_exiting():
     run on ``MountError: Can't mount widget(s) before ModeStrip(...) is
     mounted``. Once ``App._exit`` is set Textual reports every node as
     detached and ``mount`` raises. A mode strip, a command strip or a
-    frame's pane region handed a new child then must mount nothing, raise
-    nothing, and record nothing as pushed, so the next live sync mounts it.
+    frame's pane region handed a snapshot that drops one child and adds
+    another must then change nothing: no removal, no mount, no id-map write,
+    and nothing recorded as pushed, so the same snapshot still applies later.
     """
     from dataclasses import replace
 
@@ -462,12 +463,21 @@ async def test_strips_mount_nothing_once_the_app_is_exiting():
 
     from tldw_chatbook.UI.Workbench.workbench_state import WorkbenchPaneState
 
-    modes = (WorkbenchMode(id="chat", label="Chat", active=True),)
-    more_modes = modes + (WorkbenchMode(id="rag", label="RAG"),)
-    actions = (WorkbenchAction(id="send", label="Send"),)
-    more_actions = actions + (WorkbenchAction(id="stop", label="Stop"),)
-    panes = (WorkbenchPaneState(id="transcript", title="Transcript"),)
-    more_panes = panes + (WorkbenchPaneState(id="sources", title="Sources"),)
+    modes = (
+        WorkbenchMode(id="chat", label="Chat", active=True),
+        WorkbenchMode(id="rag", label="RAG"),
+    )
+    next_modes = (modes[0], WorkbenchMode(id="sources", label="Sources"))
+    actions = (
+        WorkbenchAction(id="send", label="Send"),
+        WorkbenchAction(id="stop", label="Stop"),
+    )
+    next_actions = (actions[0], WorkbenchAction(id="retry", label="Retry"))
+    panes = (
+        WorkbenchPaneState(id="transcript", title="Transcript"),
+        WorkbenchPaneState(id="notes", title="Notes"),
+    )
+    next_panes = (panes[0], WorkbenchPaneState(id="sources", title="Sources"))
     mode_strip = ModeStrip(modes, id="modes")
     command_strip = CommandStrip(actions, id="actions")
     frame = WorkbenchFrame(replace(_state(), panes=panes), id="frame")
@@ -479,34 +489,42 @@ async def test_strips_mount_nothing_once_the_app_is_exiting():
             yield frame
 
     def ids(widget) -> set[str]:
-        return {child.id for child in widget.children}
+        return {child.id for child in widget.children if not child._pruning}
 
     app = Host()
     async with app.run_test() as pilot:
         await pilot.pause()
         region = frame.query_one("#workbench-pane-region")
+        # The first sync of each strip records its state, as a live app does.
+        mode_strip.sync_modes(modes)
+        command_strip.sync_actions(actions)
+        await pilot.pause()
+        button_ids = dict(command_strip._button_ids_by_action_id)
         app._exit = True
         try:
-            mode_strip.sync_modes(more_modes)
-            command_strip.sync_actions(more_actions)
-            frame._sync_panes(more_panes)
+            mode_strip.sync_modes(next_modes)
+            command_strip.sync_actions(next_actions)
+            frame._sync_panes(next_panes)
         finally:
             app._exit = False
-        assert ids(mode_strip) == {"workbench-mode-chat"}
-        assert ids(command_strip) == {"workbench-action-send"}
-        assert ids(region) == {"workbench-pane-transcript"}
-        assert mode_strip._synced_modes != more_modes
-        assert command_strip._synced_actions != more_actions
-
-        # Nothing was recorded as pushed, so equal snapshots still mount.
-        mode_strip.sync_modes(more_modes)
-        command_strip.sync_actions(more_actions)
-        frame._sync_panes(more_panes)
-        await pilot.pause()
+        for container in (mode_strip, command_strip, region):
+            assert not any(child._pruning for child in container.children)
         assert ids(mode_strip) == {"workbench-mode-chat", "workbench-mode-rag"}
+        assert ids(command_strip) == {"workbench-action-send", "workbench-action-stop"}
+        assert ids(region) == {"workbench-pane-transcript", "workbench-pane-notes"}
+        assert command_strip._button_ids_by_action_id == button_ids
+        assert mode_strip._synced_modes == modes
+        assert command_strip._synced_actions == actions
+
+        # Nothing was recorded as pushed, so the same snapshots still apply.
+        mode_strip.sync_modes(next_modes)
+        command_strip.sync_actions(next_actions)
+        frame._sync_panes(next_panes)
+        await pilot.pause()
+        assert ids(mode_strip) == {"workbench-mode-chat", "workbench-mode-sources"}
         assert ids(command_strip) == {
             "workbench-action-send",
-            "workbench-action-stop",
+            "workbench-action-retry",
         }
         assert ids(region) == {
             "workbench-pane-transcript",
