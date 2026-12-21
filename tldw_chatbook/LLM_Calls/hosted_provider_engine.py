@@ -1501,8 +1501,14 @@ class HostedPresetFinishPolicy:
             # A reasoning model can spend the whole token budget thinking and
             # stop on the limit with no reply. Say so, as a 400: the agent
             # runtime retries 5xx, and this request cannot succeed unchanged
-            # (TASK-33504).
-            raise ChatReplyBudgetExhaustedError(record.display_name, provider=record.key)
+            # (TASK-33504). Thinking is named only for a preset that reasons.
+            raise ChatReplyBudgetExhaustedError(
+                record.display_name,
+                provider=record.key,
+                reasoning=record.reasoning_effort
+                or bool(record.thinking_toggle_models)
+                or record.reasoning_disposition != "ignored",
+            )
         elif has_calls or (
             not has_text and not record.tolerant_response_extras
         ):
