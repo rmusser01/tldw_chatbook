@@ -808,7 +808,7 @@ async def _census(
         # TASK-48230: keep this after the credential poll stops. A tick whose
         # readiness snapshot moved runs the settings-summary and control-bar
         # syncs, which can re-ask the covered TTL re-reads; if the settle ran
-        # first, such a tick before the stop would start work that lands in
+        # first, such a tick before the stop could start work that lands in
         # the burst.
         await _settle_console_workers(pilot, screen)
         assert full_syncs_seen[0] > 0, "no full sync seen: the counted seam moved"
