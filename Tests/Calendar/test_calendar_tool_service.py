@@ -432,6 +432,7 @@ async def test_get_item_local_and_server_modes() -> None:
         assert len(res_huge.payload_json.encode("utf-8")) <= MAX_CALENDAR_TOOL_RESULT_BYTES
         p_huge = json.loads(res_huge.payload_json)
         assert p_huge["truncated"] is True
+        assert p_huge["item_id"] == huge_item.id
 
         # Server mode must NOT call scope.get_item
         class _ServerScopeStub:
@@ -790,3 +791,50 @@ async def test_missing_scope_extra_args_and_unexpected_errors_redact_inputs() ->
     assert res_crash.ok is False and res_crash.error_json is not None
     assert json.loads(res_crash.error_json)["code"] == "calendar_error"
     assert secret not in res_crash.error_json
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"title": "Invalid Status", "start_at": "2026-12-21T10:00:00Z", "status": ""},
+        {"title": "Too Long Status", "start_at": "2026-12-21T10:00:00Z", "status": "s" * 65},
+        {"title": "Event Missing Start", "kind": "event"},
+        {"title": "Todo Missing Times", "kind": "todo"},
+    ],
+)
+async def test_create_item_prevalidates_before_ensure_default_calendar(
+    args: dict[str, Any],
+) -> None:
+    calls = 0
+
+    class _NoDefaultScope:
+        async def ensure_default_calendar(self, **_kwargs: Any) -> Any:
+            nonlocal calls
+            calls += 1
+            raise AssertionError("ensure_default_calendar must not be called on invalid args")
+
+    svc = CalendarToolService()
+    res = await svc.execute("calendar_create_item", args, scope_service=_NoDefaultScope())
+    assert res.ok is False and res.error_json is not None
+    assert json.loads(res.error_json)["code"] == "validation_error"
+    assert calls == 0
+
+
+def test_encode_bounded_json_fallback_preserves_entity_ids() -> None:
+    from tldw_chatbook.Calendar_Interop.calendar_tool_service import _encode_bounded_json
+
+    blob = "x" * (MAX_CALENDAR_TOOL_RESULT_BYTES + 1024)
+    ann_out = json.loads(
+        _encode_bounded_json({"source": "local", "annotation": {"id": 42, "body": blob}})
+    )
+    assert ann_out["truncated"] is True
+    assert ann_out["annotation_id"] == 42
+
+    rem_out = json.loads(
+        _encode_bounded_json(
+            {"source": "local", "reminder": {"calendar_item_id": 77, "body": blob}}
+        )
+    )
+    assert rem_out["truncated"] is True
+    assert rem_out["calendar_item_id"] == 77

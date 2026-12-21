@@ -44,6 +44,40 @@ class _FakeMcpService:
         self.kill_switch = kill_switch
         self.default_calls: list[str] = []
         self.profile_calls: list[tuple[str, str]] = []
+        self.session_grants: set[tuple[str, str, str]] = set()
+        self.persisted_states: list[tuple[str, str, str, str]] = []
+        self.recorded_decisions: list[tuple[str, str, str, str]] = []
+
+    def is_session_approved(
+        self, server_key: str, tool_name: str, *, profile_id: str = "default"
+    ) -> bool:
+        return (server_key, tool_name, profile_id) in self.session_grants
+
+    def approve_for_session(
+        self, server_key: str, tool_name: str, *, profile_id: str = "default"
+    ) -> None:
+        self.session_grants.add((server_key, tool_name, profile_id))
+
+    def set_tool_state(
+        self,
+        server_key: str,
+        tool_name: str,
+        state: str,
+        *,
+        tool: HubTool | None = None,  # noqa: ARG002
+        profile_id: str = "default",
+    ) -> None:
+        self.persisted_states.append((server_key, tool_name, state, profile_id))
+
+    def record_tool_decision(
+        self,
+        server_key: str,
+        tool_name: str,
+        *,
+        decision: str,
+        initiator: str = "agent",
+    ) -> None:
+        self.recorded_decisions.append((server_key, tool_name, decision, initiator))
 
     def get_kill_switch(self) -> bool:
         if isinstance(self.kill_switch, Exception):
@@ -270,10 +304,28 @@ def test_compose_first_request_catalog_treats_calendar_provider_as_fresh() -> No
 
 
 def test_ordinary_tree_registers_calendar_maximum_only_when_non_ephemeral() -> None:
-    """Ordinary tree adds other_maximum['calendar'] iff non-ephemeral."""
+    """Ordinary tree adds other_maximum['calendar'] iff non-ephemeral and records custody."""
+    from tldw_chatbook import app_service_wiring
+    from tldw_chatbook.Agents.ordinary_tree import OrdinaryTurn
 
-    def _make_tree(*, ephemeral: bool, permitted: set[str] | None = None):
+    CalendarServiceWiringMixin = (
+        app_service_wiring._calendar_wiring.CalendarServiceWiringMixin
+    )
+
+    class _NativeApp(CalendarServiceWiringMixin):
+        def __init__(self) -> None:
+            self.accessed = False
+            self._calendar_scope_service = None
+
+        @property
+        def _unused(self) -> None:
+            return None
+
+    def _make_tree(
+        *, ephemeral: bool, app: object | None = None, permitted: set[str] | None = None
+    ):
         return SimpleNamespace(
+            app=app if app is not None else _NativeApp(),
             archive_recovery=None,
             store=SimpleNamespace(),
             personal_getter=None,
@@ -286,14 +338,29 @@ def test_ordinary_tree_registers_calendar_maximum_only_when_non_ephemeral() -> N
             local_source_values=(),
             other_maximum={},
             light_surface=False,
+            calendar_source=None,
+            calendar_native=False,
             catalog_permits=lambda source, name: (
                 source == "calendar" and (permitted is None or name in permitted)
             ),
         )
 
-    normal_tree = _make_tree(ephemeral=False)
-    console_ordinary_tree._capture_other_providers(normal_tree)
+    native_app = _NativeApp()
+    normal_tree = _make_tree(ephemeral=False, app=native_app)
+    opaque = console_ordinary_tree._capture_other_providers(normal_tree)
+    assert opaque is False
     assert normal_tree.other_maximum["calendar"] == CALENDAR_RESERVED_TOOL_NAMES
+    assert normal_tree.calendar_native is True
+    assert native_app._calendar_scope_service is None
+    assert any(
+        obj is native_app and attr == "calendar_scope_service"
+        for obj, attr, _val, _code in normal_tree.local_source_values
+    )
+
+    non_native_app = SimpleNamespace(calendar_scope_service=object())
+    non_native_tree = _make_tree(ephemeral=False, app=non_native_app)
+    assert console_ordinary_tree._capture_other_providers(non_native_tree) is True
+    assert non_native_tree.calendar_native is False
 
     narrowed_tree = _make_tree(
         ephemeral=False, permitted={"calendar_list_calendars", "calendar_get_week"}
@@ -306,6 +373,61 @@ def test_ordinary_tree_registers_calendar_maximum_only_when_non_ephemeral() -> N
     ephemeral_tree = _make_tree(ephemeral=True)
     console_ordinary_tree._capture_other_providers(ephemeral_tree)
     assert "calendar" not in ephemeral_tree.other_maximum
+
+    # check_catalog_call verifies custody for source == "calendar".
+    provider = _allow_all_calendar_provider()
+    registry = console_agent_bridge.ToolCatalogRegistry()
+    registry.register_provider(provider)
+    turn = object.__new__(OrdinaryTurn)
+    turn.app = native_app
+    turn.calendar_source = CalendarServiceWiringMixin.calendar_scope_service
+    turn.calendar_native = True
+    turn.footprint = SimpleNamespace(opaque=False)
+    turn.local_source_values = (
+        (native_app, "calendar_scope_service", turn.calendar_source, None),
+    )
+    turn.check = lambda: None
+    turn.check_local_sources = lambda: None
+    turn.catalogs = {
+        registry: {
+            "calendar_list_calendars": (
+                "calendar:calendar_list_calendars",
+                provider,
+                "calendar",
+            )
+        }
+    }
+    turn.check_catalog_call(registry, "calendar_list_calendars", provider)
+
+    # Swapping app.calendar_scope_service after capture raises.
+    _NativeApp.calendar_scope_service = object()  # type: ignore[assignment]
+    try:
+        with pytest.raises(RuntimeError, match="ordinary calendar source changed"):
+            turn.check_catalog_call(registry, "calendar_list_calendars", provider)
+    finally:
+        delattr(_NativeApp, "calendar_scope_service")
+
+    # Replacing provider with a non-CalendarToolProvider instance raises.
+    class _SubclassProvider(CalendarToolProvider):
+        pass
+
+    sub_provider = _SubclassProvider(
+        scope_service_provider=lambda: MagicMock(),
+        resolve_state=lambda _hub: EffectiveToolState(state="allow", origin="test"),
+    )
+    sub_registry = console_agent_bridge.ToolCatalogRegistry()
+    sub_registry.register_provider(sub_provider)
+    turn.catalogs = {
+        sub_registry: {
+            "calendar_list_calendars": (
+                "calendar:calendar_list_calendars",
+                sub_provider,
+                "calendar",
+            )
+        }
+    }
+    with pytest.raises(RuntimeError, match="ordinary calendar provider changed"):
+        turn.check_catalog_call(sub_registry, "calendar_list_calendars", sub_provider)
 
 
 def test_compose_calendar_provider_returns_none_when_disabled_or_gated_off(
@@ -411,6 +533,60 @@ def test_compose_calendar_provider_applies_profile_persona_and_review_hook(
     assert verdicts["calendar_list_calendars"] == "proceed"
     assert len(profile_controller.recorded_approvals) == 1
 
+    # Wired session/persistent grants and audit recording flow through _FakeMcpService.
+    grant_service = _FakeMcpService(profile_state="ask")
+    grant_controller = _fake_controller(
+        app=SimpleNamespace(unified_mcp_service=grant_service),
+        approvals={"call-s": "approve_session"},
+    )
+    g_provider, g_hook = console_provider_composition._compose_calendar_provider(
+        grant_controller, "sess-g", _turn_context(profile_id="work"), ephemeral=False
+    )
+    assert isinstance(g_provider, CalendarToolProvider)
+    assert callable(g_hook)
+    pending_g = g_provider.pending_gate_for("calendar_list_calendars", {}, "call-s")
+    assert pending_g is not None
+    assert pending_g.options == (
+        "approve_once",
+        "approve_session",
+        "always_allow",
+        "deny",
+    )
+    g_hook(
+        [ToolCall(name="calendar_list_calendars", args={}, call_id="call-s")],
+        "run-g",
+    )
+    assert ("local:__local__", "calendar_list_calendars", "work") in grant_service.session_grants
+    assert g_provider.pending_gate_for("calendar_list_calendars", {}, "call-s2") is None
+
+    always_service = _FakeMcpService(default_state="ask")
+    always_controller = _fake_controller(
+        app=SimpleNamespace(unified_mcp_service=always_service),
+        approvals={"call-a": "always_allow"},
+    )
+    a_provider, a_hook = console_provider_composition._compose_calendar_provider(
+        always_controller, "sess-a", _turn_context(profile_id="default"), ephemeral=False
+    )
+    assert isinstance(a_provider, CalendarToolProvider)
+    assert callable(a_hook)
+    a_hook(
+        [ToolCall(name="calendar_list_calendars", args={}, call_id="call-a")],
+        "run-a",
+    )
+    assert (
+        "local:__local__",
+        "calendar_list_calendars",
+        "allow",
+        "default",
+    ) in always_service.persisted_states
+    a_provider.record_user_denial("calendar_create_item")
+    assert (
+        "local:__local__",
+        "calendar_create_item",
+        "denied",
+        "agent",
+    ) in always_service.recorded_decisions
+
     # Persona allowlist with require_confirmation floors allowed read tool to ask
     # and denies unlisted tools under deny-by-default.
     persona_service = _FakeMcpService(default_state="allow")
@@ -465,40 +641,44 @@ def test_compose_calendar_provider_is_lazy_on_scope_service_and_db(
     tmp_path: Path,
 ) -> None:
     """Composing and listing catalog never accesses app.calendar_scope_service or creates DB."""
+    from tldw_chatbook import app_service_wiring
     from tldw_chatbook import config as cfg
+    from tldw_chatbook.app_calendar_wiring import CalendarServiceWiringMixin
 
     monkeypatch.delenv("TLDW_TOOLS_CALENDAR_TOOLS_ENABLED", raising=False)
     monkeypatch.setattr(cfg, "get_cli_setting", lambda _s, _k, default=None: default)
+    monkeypatch.setattr(app_service_wiring, "get_user_data_dir", lambda: tmp_path)
     db_path = tmp_path / "tldw_chatbook_calendar.db"
-    accessed = {"scope": 0}
 
-    class _GuardedApp:
+    class _RealLazyApp(CalendarServiceWiringMixin):
         unified_mcp_service = _FakeMcpService(default_state="allow")
+        service_policy_enforcer = None
+        app_config: dict[str, object] = {}
 
-        @property
-        def calendar_scope_service(self):
-            accessed["scope"] += 1
-            raise AssertionError("calendar_scope_service must not be accessed eagerly")
-
-    controller = _fake_controller(app=_GuardedApp())
+    app = _RealLazyApp()
+    controller = _fake_controller(app=app)
     provider, _hook = console_provider_composition._compose_calendar_provider(
         controller, "sess-lazy", _turn_context(), ephemeral=False
     )
     assert isinstance(provider, CalendarToolProvider)
     assert len(provider.list_catalog()) == 9
     assert provider.pending_gate_for("calendar_list_calendars", {}, "c0") is None
-    assert accessed["scope"] == 0
+    assert app._calendar_scope_service is None
+    assert app._local_calendar_service is None
     assert controller.recorded_sources == []
     assert not db_path.exists()
 
 
 def test_calendar_provider_import_hygiene_subprocess() -> None:
-    """Importing tool_catalog, ordinary_tree, and bridge must not import Calendar tool modules."""
+    """Importing Console spine modules must not eagerly import Calendar tool modules."""
     script = (
         "import sys\n"
         "import tldw_chatbook.Agents.tool_catalog\n"
         "import tldw_chatbook.Chat.console_ordinary_tree\n"
         "import tldw_chatbook.Chat.console_agent_bridge\n"
+        "import tldw_chatbook.Chat.console_provider_composition\n"
+        "import tldw_chatbook.Chat.console_agent_reply\n"
+        "import tldw_chatbook.Chat.console_agent_preparation\n"
         "forbidden = [\n"
         "    m for m in (\n"
         "        'tldw_chatbook.Agents.calendar_tool_provider',\n"

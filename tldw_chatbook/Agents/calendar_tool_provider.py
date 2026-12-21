@@ -38,9 +38,18 @@ from tldw_chatbook.Calendar_Interop.calendar_tool_service import (
     CalendarToolService,
 )
 from tldw_chatbook.Chat.approval_constants import TOOL_DESCRIPTION_CAPTURE_CAP
+from tldw_chatbook.MCP.execution_log import (
+    KILL_SWITCH_DENIED_DECISION,
+    POLICY_DENIED_DECISION,
+    UNRESOLVED_DENIED_DECISION,
+)
 from tldw_chatbook.MCP.hub_tool_catalog import HubTool
 from tldw_chatbook.MCP.local_runtime_delegate import PERMISSION_STATE_UNRESOLVED_CLAUSE
-from tldw_chatbook.MCP.permission_store import STORE_STATES, EffectiveToolState
+from tldw_chatbook.MCP.permission_store import (
+    ALWAYS_ASK_TOOLS,
+    STORE_STATES,
+    EffectiveToolState,
+)
 
 from .agent_models import (
     TOOL_OUTCOME_CANCELLED,
@@ -63,12 +72,6 @@ CALENDAR_TOOL_SERVER_LABEL = "Calendar"
 
 _CATALOG_PREFIX = f"{SOURCE}:"
 _APPROVING_DECISIONS = frozenset({"approve_once", "approve_session", "always_allow"})
-_CALENDAR_CARD_OPTIONS: tuple[str, ...] = (
-    "approve_once",
-    "approve_session",
-    "always_allow",
-    "deny",
-)
 
 CALENDAR_DENY_REFUSAL = "blocked by local tool permissions (set to Off)"
 CALENDAR_USER_DENY_REFUSAL = (
@@ -99,6 +102,17 @@ def _pending_reason(state: EffectiveToolState) -> str:
     if state.risk_floored:
         return "risk_floored"
     return "ask"
+
+
+def _every_call_decision(hub: HubTool, decision: Any) -> Any:
+    """Downgrade standing grants to ``approve_once`` for ``ALWAYS_ASK_TOOLS``."""
+    if (
+        isinstance(decision, str)
+        and decision in ("approve_session", "always_allow")
+        and (hub.server_key, hub.name) in ALWAYS_ASK_TOOLS
+    ):
+        return "approve_once"
+    return decision
 
 
 def _build_hub_tools() -> dict[str, HubTool]:
@@ -136,6 +150,14 @@ class CalendarToolProvider:
             falls back to ``asyncio.run(...)`` for isolated sync unit tests.
         approval_callback: Optional single-call fallback approval hook for an
             unstamped ``"ask"``-state call. ``None`` fails closed.
+        is_session_approved: Optional ``(HubTool) -> bool`` session-grant check
+            matching ``LocalToolProvider``. Required together with
+            ``persist_approval`` to advertise ``"approve_session"``.
+        persist_approval: Optional ``(HubTool, decision) -> None`` writer for
+            ``"approve_session"`` and ``"always_allow"`` matching
+            ``LocalToolProvider``. Required to advertise standing grant options.
+        record_decision: Optional ``(HubTool, decision) -> None`` audit hook
+            for refusals/denials/timeouts matching ``LocalToolProvider``.
         kill_switch: Optional zero-arg callable returning ``True`` when tool
             execution is disabled globally.
         runtime_source_provider: Optional zero-arg callable returning ``"local"``
@@ -157,6 +179,9 @@ class CalendarToolProvider:
         main_loop: asyncio.AbstractEventLoop | None = None,
         approval_callback: Callable[[list[MCPPendingCall]], dict[str, str]]
         | None = None,
+        is_session_approved: Callable[[HubTool], bool] | None = None,
+        persist_approval: Callable[[HubTool, str], None] | None = None,
+        record_decision: Callable[[HubTool, str], None] | None = None,
         kill_switch: Callable[[], bool] | None = None,
         runtime_source_provider: Callable[[], Any] | None = None,
         tool_service: CalendarToolService | None = None,
@@ -171,6 +196,9 @@ class CalendarToolProvider:
         self._resolve_state = resolve_state
         self._main_loop = main_loop
         self._approval_callback = approval_callback
+        self._is_session_approved = is_session_approved
+        self._persist_approval = persist_approval
+        self._record_decision = record_decision
         self._kill_switch = kill_switch if kill_switch is not None else (lambda: False)
         self._runtime_source_provider = runtime_source_provider
         self._tool_service = (
@@ -252,20 +280,121 @@ class CalendarToolProvider:
             parameters=copy.deepcopy(hub.input_schema or {}),
         )
 
+    def _options_for(
+        self, hub: HubTool, state: EffectiveToolState
+    ) -> tuple[str, ...]:
+        """Return only approval choices this provider instance can honor."""
+        if (hub.server_key, hub.name) in ALWAYS_ASK_TOOLS:
+            return ("approve_once", "deny")
+        options = ["approve_once"]
+        if (
+            self._is_session_approved is not None
+            and self._persist_approval is not None
+        ):
+            options.append("approve_session")
+        if self._persist_approval is not None and state.origin != "persona_policy":
+            options.append("always_allow")
+        options.append("deny")
+        return tuple(options)
+
+    def _is_session_approved_safe(self, hub: HubTool) -> bool:
+        """Never-raise session-grant check; absent or failed reads mean False."""
+        if (
+            self._is_session_approved is None
+            or (hub.server_key, hub.name) in ALWAYS_ASK_TOOLS
+        ):
+            return False
+        try:
+            return bool(self._is_session_approved(hub))
+        except Exception as exc:  # noqa: BLE001 — failed grant read re-prompts safely
+            logger.warning(
+                "CalendarToolProvider: is_session_approved failed for {}: {}",
+                hub.name,
+                exc,
+            )
+            return False
+
+    def _persist_approval_safe(
+        self,
+        hub: HubTool,
+        decision: str,
+        *,
+        state: EffectiveToolState | None = None,
+    ) -> None:
+        """Persist eligible standing approvals without breaking execution."""
+        if (
+            self._persist_approval is None
+            or (hub.server_key, hub.name) in ALWAYS_ASK_TOOLS
+        ):
+            return
+        if decision == "approve_session":
+            if self._is_session_approved is None:
+                return
+        elif decision == "always_allow":
+            resolved = state
+            if resolved is None:
+                try:
+                    resolved = self._effective_state(hub)
+                except Exception as exc:  # noqa: BLE001 — fail closed on unresolved policy
+                    logger.warning(
+                        "CalendarToolProvider: resolve_state failed before persist for {}: {}",
+                        hub.name,
+                        exc,
+                    )
+                    return
+            if resolved.origin == "persona_policy":
+                return
+        else:
+            return
+        try:
+            self._persist_approval(hub, decision)
+        except Exception as exc:  # noqa: BLE001 — grant write failure must not crash turn
+            logger.warning(
+                "CalendarToolProvider: persist_approval ({}) failed for {}: {}",
+                decision,
+                hub.name,
+                exc,
+            )
+
+    def _record_decision_safe(self, hub: HubTool, decision: str) -> None:
+        """Never-raise audit hook matching ``LocalToolProvider``."""
+        if self._record_decision is None:
+            return
+        try:
+            self._record_decision(hub, decision)
+        except Exception as exc:  # noqa: BLE001 — best-effort audit trail only
+            logger.warning(
+                "CalendarToolProvider: record_decision ({}) failed for {}: {}",
+                decision,
+                hub.name,
+                exc,
+            )
+
     # -- build_local_review_hook protocol -----------------------------------
 
     def apply_batch_decisions(self, run_id: str, stamps: Mapping[str, str]) -> None:
         """Replace ``run_id``'s stamps atomically (clear-first per-turn discipline)."""
         key_run = str(run_id or "")
+        to_persist: list[tuple[HubTool, str]] = []
         with self._stamps_lock:
             self._stamps = {
                 key: value for key, value in self._stamps.items() if key[0] != key_run
             }
             for name, verdict in (stamps or {}).items():
+                hub = self._hub_tools.get(self._bare_name(name))
+                effective = _every_call_decision(hub, verdict) if hub is not None else verdict
                 self._stamps[(key_run, name)] = approval_stamp(
-                    verdict,
+                    effective,
                     unanswered=approval_key_unanswered(stamps, name),
                 )
+                if (
+                    hub is not None
+                    and isinstance(effective, str)
+                    and effective in ("approve_session", "always_allow")
+                ):
+                    to_persist.append((hub, effective))
+        for hub, effective in to_persist:
+            self._persist_approval_safe(hub, effective)
 
     def apply_index_read_decisions(
         self, run_id: str, pending: Any, decisions: Any
@@ -278,10 +407,20 @@ class CalendarToolProvider:
         """No-op for ``build_local_review_hook`` protocol parity."""
 
     def record_user_denial(self, name: str) -> None:
-        """No-op for ``build_local_review_hook`` protocol parity."""
+        """Audit a card ``Deny`` resolved by ``build_local_review_hook``."""
+        hub = self._hub_tools.get(self._bare_name(name))
+        if hub is None:
+            return
+        self._record_decision_safe(hub, "denied")
 
     def record_hook_refusal(self, name: str, *, timed_out: bool) -> None:
-        """No-op for ``build_local_review_hook`` protocol parity."""
+        """Audit a hook-level timeout or unresolved approval refusal."""
+        hub = self._hub_tools.get(self._bare_name(name))
+        if hub is None:
+            return
+        self._record_decision_safe(
+            hub, "denied-timeout" if timed_out else UNRESOLVED_DENIED_DECISION
+        )
 
     @contextmanager
     def stamp_scope(self, run_id: str | None = None) -> Iterator[None]:
@@ -331,7 +470,7 @@ class CalendarToolProvider:
             server_label=CALENDAR_TOOL_SERVER_LABEL,
             arguments=safe_args,
             reason=_pending_reason(state),
-            options=_CALENDAR_CARD_OPTIONS,
+            options=self._options_for(hub, state),
             call_id=str(call_id or ""),
             effects=approval_effects_for_tool(hub),
             rationale=rationale,
@@ -367,6 +506,8 @@ class CalendarToolProvider:
             return None
         if state.state != "ask":
             return None
+        if self._is_session_approved_safe(hub):
+            return None
         return self._build_pending_call(
             bare_name,
             args,
@@ -390,18 +531,28 @@ class CalendarToolProvider:
         run_id = current_run_id() or ""
         detail = self._stamp_detail(run_id, bare_name)
         if detail is not None:
-            if detail.decision in _APPROVING_DECISIONS:
+            if (
+                isinstance(detail.decision, str)
+                and detail.decision in _APPROVING_DECISIONS
+            ):
                 return None
             if detail.decision == "deny":
+                self._record_decision_safe(hub, "denied")
                 return ToolResult.blocked(
                     CALENDAR_USER_DENY_REFUSAL,
                     approval_decision=detail.approval_decision,
                 )
             if detail.decision == "timeout":
+                self._record_decision_safe(hub, "denied-timeout")
                 return ToolResult.blocked(CALENDAR_TIMEOUT_REFUSAL)
+            self._record_decision_safe(hub, UNRESOLVED_DENIED_DECISION)
             return ToolResult.blocked(CALENDAR_GATE_ERROR_REFUSAL)
 
+        if self._is_session_approved_safe(hub):
+            return None
+
         if self._approval_callback is None:
+            self._record_decision_safe(hub, "denied-timeout")
             return ToolResult.blocked(CALENDAR_TIMEOUT_REFUSAL)
 
         gate = self._build_pending_call(
@@ -413,21 +564,29 @@ class CalendarToolProvider:
             logger.warning(
                 "CalendarToolProvider: approval_callback raised for {}", bare_name
             )
+            self._record_decision_safe(hub, "denied-timeout")
             return ToolResult.blocked(CALENDAR_TIMEOUT_REFUSAL)
 
         key = selected_approval_key(decisions, str(call_id or ""), bare_name)
         decision = decisions.get(key, "timeout")
-        if decision in _APPROVING_DECISIONS:
+        if isinstance(decision, str) and decision in _APPROVING_DECISIONS:
+            effective = _every_call_decision(hub, decision)
+            if effective in ("approve_session", "always_allow"):
+                self._persist_approval_safe(hub, effective, state=state)
             return None
         if decision == "deny":
             stamp = approval_stamp(
                 decision,
                 unanswered=approval_key_unanswered(decisions, key),
             )
+            self._record_decision_safe(hub, "denied")
             return ToolResult.blocked(
                 CALENDAR_USER_DENY_REFUSAL,
                 approval_decision=stamp.approval_decision,
             )
+        self._record_decision_safe(
+            hub, "denied-timeout" if decision == "timeout" else UNRESOLVED_DENIED_DECISION
+        )
         return ToolResult.blocked(CALENDAR_TIMEOUT_REFUSAL)
 
     def _resolve_mode(self) -> str | None:
@@ -443,14 +602,8 @@ class CalendarToolProvider:
             return None
         return str(mode)
 
-    def _run_execution(
-        self,
-        bare_name: str,
-        args: Mapping[str, Any],
-        *,
-        scope_service: Any,
-        mode: str,
-    ) -> CalendarToolExecutionResult | ToolResult:
+    def _ensure_loop_ready(self) -> ToolResult | None:
+        """Verify event-loop readiness before lazy DB/scope resolution."""
         loop = self._main_loop
         if loop is not None:
             if loop.is_closed() or not loop.is_running():
@@ -467,6 +620,29 @@ class CalendarToolProvider:
                     "backend_unavailable",
                     "Calendar tool cannot block the active event loop.",
                 )
+            return None
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return None
+        return _json_error_result(
+            "backend_unavailable",
+            "Calendar tool requires main_loop when called inside a running loop.",
+        )
+
+    def _run_execution(
+        self,
+        bare_name: str,
+        args: Mapping[str, Any],
+        *,
+        scope_service: Any,
+        mode: str,
+    ) -> CalendarToolExecutionResult | ToolResult:
+        loop_error = self._ensure_loop_ready()
+        if loop_error is not None:
+            return loop_error
+        loop = self._main_loop
+        if loop is not None:
             coro = self._tool_service.execute(
                 bare_name,
                 args,
@@ -524,11 +700,6 @@ class CalendarToolProvider:
                 "Calendar tool invocation timed out.",
                 outcome=TOOL_OUTCOME_TIMEOUT,
             )
-        except RuntimeError:
-            return _json_error_result(
-                "backend_unavailable",
-                "Calendar tool requires main_loop when called inside a running loop.",
-            )
         except Exception:  # noqa: BLE001 — never leak raw exceptions or secrets
             logger.warning(
                 "CalendarToolProvider: sync execution failed for {}", bare_name
@@ -553,6 +724,7 @@ class CalendarToolProvider:
                 f"Unknown calendar tool: {str(name)[:80]}",
             )
         if self._kill_switch_engaged():
+            self._record_decision_safe(hub, KILL_SWITCH_DENIED_DECISION)
             return ToolResult.blocked(CALENDAR_KILL_SWITCH_REFUSAL)
         try:
             state = self._effective_state(hub)
@@ -560,8 +732,10 @@ class CalendarToolProvider:
             logger.warning(
                 "CalendarToolProvider: resolve_state failed in invoke for {}", bare_name
             )
+            self._record_decision_safe(hub, UNRESOLVED_DENIED_DECISION)
             return ToolResult.blocked(CALENDAR_GATE_ERROR_REFUSAL)
         if state.state == "deny":
+            self._record_decision_safe(hub, POLICY_DENIED_DECISION)
             return ToolResult.blocked(
                 CALENDAR_DENY_REFUSAL, approval_decision="denied"
             )
@@ -578,6 +752,9 @@ class CalendarToolProvider:
                 "backend_unavailable",
                 "Calendar backend source is unavailable.",
             )
+        loop_error = self._ensure_loop_ready()
+        if loop_error is not None:
+            return loop_error
         try:
             scope_service = self._scope_service_provider()
         except Exception:  # noqa: BLE001 — fail closed without leaking internals

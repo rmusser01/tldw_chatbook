@@ -260,7 +260,7 @@ class CalendarCreateItemArgs(_CalendarToolArgs):
     timezone: str | None = None
     description: str | None = None
     location: str | None = None
-    status: str | None = None
+    status: str | None = Field(default=None, min_length=1, max_length=64)
     local_tags: list[str] | None = None
     rrule: str | None = None
 
@@ -278,6 +278,14 @@ class CalendarCreateItemArgs(_CalendarToolArgs):
     @classmethod
     def _check_rrule(cls, value: str | None) -> str | None:
         return _validate_optional_rrule(value)
+
+    @model_validator(mode="after")
+    def _validate_item_time(self) -> CalendarCreateItemArgs:
+        if self.kind == "event" and not self.start_at:
+            raise ValueError("Calendar events require start_at")
+        if self.kind == "todo" and not (self.start_at or self.due_at):
+            raise ValueError("Calendar todos require due_at or start_at")
+        return self
 
 
 class CalendarUpdateItemArgs(_CalendarToolArgs):
@@ -519,8 +527,23 @@ def _encode_bounded_json(
         "truncated": True,
         "note": "Result exceeded 64 KiB limit and was omitted.",
     }
-    if isinstance(payload.get("item_id"), int) and not isinstance(payload.get("item_id"), bool):
-        fallback["item_id"] = payload["item_id"]
+
+    def _is_int_id(value: Any) -> bool:
+        return isinstance(value, int) and not isinstance(value, bool)
+
+    item_id = payload.get("item_id")
+    if not _is_int_id(item_id):
+        item = payload.get("item")
+        if isinstance(item, Mapping):
+            item_id = item.get("id")
+    if _is_int_id(item_id):
+        fallback["item_id"] = item_id
+    annotation = payload.get("annotation")
+    if isinstance(annotation, Mapping) and _is_int_id(annotation.get("id")):
+        fallback["annotation_id"] = annotation["id"]
+    reminder = payload.get("reminder")
+    if isinstance(reminder, Mapping) and _is_int_id(reminder.get("calendar_item_id")):
+        fallback["calendar_item_id"] = reminder["calendar_item_id"]
     return _json_dumps(fallback)
 
 

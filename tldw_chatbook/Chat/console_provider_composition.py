@@ -1047,6 +1047,7 @@ def _compose_calendar_provider(
     profile_id = (
         turn_context.tool_policy_profile_id if turn_context is not None else "default"
     )
+    profile_kwargs = {} if profile_id == "default" else {"profile_id": profile_id}
     from tldw_chatbook.Agents.calendar_tool_provider import CalendarToolProvider
     from tldw_chatbook.Agents.persona_policy import (
         evaluate_tool_policy,
@@ -1072,6 +1073,26 @@ def _compose_calendar_provider(
             state = service.gate_tool_test_for_profile(hub, profile_id)
         return persona_floor_state(state, persona_policy, hub.name)
 
+    def _persist_approval(hub: "native_host.HubTool", decision: str) -> None:
+        if decision == "approve_session":
+            service.approve_for_session(hub.server_key, hub.name, **profile_kwargs)
+        elif decision == "always_allow":
+            service.set_tool_state(
+                hub.server_key,
+                hub.name,
+                "allow",
+                tool=hub,
+                **profile_kwargs,
+            )
+
+    def _record_decision(hub: "native_host.HubTool", decision: str) -> None:
+        service.record_tool_decision(
+            hub.server_key,
+            hub.name,
+            decision=decision,
+            initiator="agent",
+        )
+
     def _kill_switch() -> bool:
         try:
             return bool(service.get_kill_switch())
@@ -1096,6 +1117,11 @@ def _compose_calendar_provider(
         resolve_state=_resolve_state,
         main_loop=main_loop,
         approval_callback=bound_request_approvals,
+        is_session_approved=lambda hub: service.is_session_approved(
+            hub.server_key, hub.name, **profile_kwargs
+        ),
+        persist_approval=_persist_approval,
+        record_decision=_record_decision,
         kill_switch=_kill_switch,
         runtime_source_provider=(
             None

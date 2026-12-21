@@ -300,12 +300,7 @@ def test_build_local_review_hook_allows_reads_and_approves_writes() -> None:
             assert pending.rationale == "User asked to schedule a team sync."
             assert pending.reason == "risk_floored"
             assert pending.effects == ("mutates_local",)
-            assert pending.options == (
-                "approve_once",
-                "approve_session",
-                "always_allow",
-                "deny",
-            )
+            assert pending.options == ("approve_once", "deny")
             assert pending.arguments["title"] == "Team Sync"
             assert pending.presentation_authority is presentation
             assert provider.hub_tool_for("calendar_create_item").tags == ("mutates",)
@@ -686,3 +681,258 @@ def test_invalid_timeout_raises_value_error() -> None:
             resolve_state=_all_allow,
             invoke_timeout_seconds=float("nan"),
         )
+
+
+def test_truthful_approval_options_session_grants_persistence_and_audit() -> None:
+    db, scope = _make_local_scope()
+    payload = _store_payload(server_default="allow")
+    session_grants: set[tuple[str, str]] = set()
+    persisted: list[tuple[str, str, str]] = []
+    recorded: list[tuple[str, str, str]] = []
+    prompted_rows: list[Any] = []
+    next_decision = "approve_session"
+
+    def resolve(hub: HubTool) -> EffectiveToolState:
+        if (hub.server_key, hub.name) in {
+            (sk, nm) for sk, nm, st in persisted if st == "allow"
+        }:
+            return EffectiveToolState(state="allow", origin="tool_override")
+        return resolve_effective_state(payload, hub)
+
+    def is_session_approved(hub: HubTool) -> bool:
+        return (hub.server_key, hub.name) in session_grants
+
+    def persist_approval(hub: HubTool, decision: str) -> None:
+        if decision == "approve_session":
+            session_grants.add((hub.server_key, hub.name))
+        elif decision == "always_allow":
+            persisted.append((hub.server_key, hub.name, "allow"))
+
+    def record_decision(hub: HubTool, decision: str) -> None:
+        recorded.append((hub.server_key, hub.name, decision))
+
+    def request_approvals(rows: list[Any]) -> dict[str, str]:
+        prompted_rows.extend(rows)
+        return {row.call_id: next_decision for row in rows}
+
+    try:
+        # 1. Minimal provider advertises ONLY ("approve_once", "deny").
+        minimal = CalendarToolProvider(
+            scope_service_provider=lambda: scope,
+            resolve_state=lambda hub: resolve_effective_state(payload, hub),
+        )
+        minimal_gate = minimal.pending_gate_for("calendar_create_item", {"title": "A"}, "m1")
+        assert minimal_gate is not None
+        assert minimal_gate.options == ("approve_once", "deny")
+
+        # 2. Wired provider advertises all four options; approve_session skips re-prompting.
+        provider = CalendarToolProvider(
+            scope_service_provider=lambda: scope,
+            resolve_state=resolve,
+            approval_callback=request_approvals,
+            is_session_approved=is_session_approved,
+            persist_approval=persist_approval,
+            record_decision=record_decision,
+        )
+        hook = build_local_review_hook(provider, request_approvals)
+        with use_run_id("run-grants"):
+            first_gate = provider.pending_gate_for("calendar_create_item", {"title": "A"}, "g1")
+            assert first_gate is not None
+            assert first_gate.options == (
+                "approve_once",
+                "approve_session",
+                "always_allow",
+                "deny",
+            )
+            hook(
+                [
+                    ToolCall(
+                        name="calendar_create_item",
+                        args={"title": "First", "start_at": "2026-12-21T10:00:00Z"},
+                        call_id="g1",
+                    )
+                ],
+                "run-grants",
+            )
+            assert (CALENDAR_TOOL_SERVER_KEY, "calendar_create_item") in session_grants
+            assert len(prompted_rows) == 1
+
+            # Subsequent turn skips re-prompting both in pending_gate_for and invoke fallback.
+            assert provider.pending_gate_for("calendar_create_item", {"title": "B"}, "g2") is None
+            second_verdicts = hook(
+                [
+                    ToolCall(
+                        name="calendar_create_item",
+                        args={"title": "Second", "start_at": "2026-12-21T11:00:00Z"},
+                        call_id="g2",
+                    )
+                ],
+                "run-grants",
+            )
+            assert second_verdicts == {}
+            assert len(prompted_rows) == 1
+            second_res = provider.invoke(
+                "calendar_create_item",
+                {"title": "Second", "start_at": "2026-12-21T11:00:00Z"},
+                "g2",
+            )
+            assert second_res.ok is True
+            assert len(prompted_rows) == 1
+
+            # 3. always_allow persists to the permission store via callback fallback.
+            session_grants.clear()
+            next_decision = "always_allow"
+            fallback_res = provider.invoke(
+                "calendar_create_item",
+                {"title": "Third", "start_at": "2026-12-21T12:00:00Z"},
+                "g3",
+            )
+            assert fallback_res.ok is True
+            assert (CALENDAR_TOOL_SERVER_KEY, "calendar_create_item", "allow") in persisted
+            # Approved calls do NOT write blocked/ok=False audit rows via record_tool_decision.
+            assert recorded == []
+
+            # 4. Persona-floored tools omit always_allow (cannot override persona floor).
+            persona_provider = CalendarToolProvider(
+                scope_service_provider=lambda: scope,
+                resolve_state=lambda _hub: EffectiveToolState(
+                    state="ask", origin="persona_policy"
+                ),
+                is_session_approved=is_session_approved,
+                persist_approval=persist_approval,
+                record_decision=record_decision,
+            )
+            p_gate = persona_provider.pending_gate_for("calendar_get_agenda", {}, "p1")
+            assert p_gate is not None
+            assert p_gate.options == ("approve_once", "approve_session", "deny")
+
+            # 5. persist_approval exception is logged safely and does not crash apply_batch_decisions.
+            def exploding_persist(_hub: HubTool, _decision: str) -> None:
+                raise RuntimeError("disk full")
+
+            resilient_provider = CalendarToolProvider(
+                scope_service_provider=lambda: scope,
+                resolve_state=lambda hub: resolve_effective_state(payload, hub),
+                is_session_approved=is_session_approved,
+                persist_approval=exploding_persist,
+                record_decision=record_decision,
+            )
+            resilient_provider.apply_batch_decisions(
+                "run-err", {"calendar_create_item": "always_allow"}
+            )
+
+            # 6. record_user_denial and record_hook_refusal invoke record_decision.
+            provider.record_user_denial("calendar_create_item")
+            provider.record_hook_refusal("calendar_update_item", timed_out=True)
+            provider.record_hook_refusal("calendar_annotate_item", timed_out=False)
+            assert recorded == [
+                (CALENDAR_TOOL_SERVER_KEY, "calendar_create_item", "denied"),
+                (CALENDAR_TOOL_SERVER_KEY, "calendar_update_item", "denied-timeout"),
+                (CALENDAR_TOOL_SERVER_KEY, "calendar_annotate_item", "denied-unresolved"),
+            ]
+
+            # 7. Refusals inside invoke() also record honest audit decisions.
+            recorded.clear()
+            provider.apply_batch_decisions("run-deny-audit", {"calendar_update_tags": "deny"})
+            with use_run_id("run-deny-audit"):
+                denied_res = provider.invoke(
+                    "calendar_update_tags", {"item_id": 1, "tags": ["a"]}, "d1"
+                )
+            assert denied_res.ok is False
+            assert recorded == [
+                (CALENDAR_TOOL_SERVER_KEY, "calendar_update_tags", "denied"),
+            ]
+    finally:
+        db.close()
+
+
+def test_invoke_unhashable_decisions_fail_closed_without_type_error() -> None:
+    from tldw_chatbook.Agents.approval_provenance import ApprovalStamp
+
+    scope_calls = 0
+
+    def fail_scope() -> Any:
+        nonlocal scope_calls
+        scope_calls += 1
+        raise AssertionError("unhashable decision must not invoke scope_service_provider")
+
+    provider = CalendarToolProvider(
+        scope_service_provider=fail_scope,
+        resolve_state=_allow_reads_ask_writes,
+        approval_callback=lambda rows: {rows[0].call_id: ["approve_once"]},  # type: ignore[dict-item]
+    )
+    with use_run_id("run-unhashable"):
+        cb_res = provider.invoke("calendar_create_item", {"title": "Bad CB"}, "u1")
+        assert cb_res.ok is False
+        assert cb_res.outcome == "blocked"
+
+        provider._stamps[("run-unhashable", "calendar_create_item")] = ApprovalStamp(
+            decision=["approve_once"]
+        )
+        stamp_res = provider.invoke("calendar_create_item", {"title": "Bad Stamp"}, "u2")
+        assert stamp_res.ok is False
+        assert stamp_res.outcome == "blocked"
+
+    assert scope_calls == 0
+
+
+def test_loop_precheck_skips_scope_provider_and_running_loop_without_warning() -> None:
+    import warnings
+
+    scope_calls = 0
+
+    def fail_scope() -> Any:
+        nonlocal scope_calls
+        scope_calls += 1
+        raise AssertionError("scope_service_provider must not run when loop is unavailable")
+
+    loop_owner = _RunningLoopThread()
+    main_loop = loop_owner.start()
+    provider_with_loop = CalendarToolProvider(
+        scope_service_provider=fail_scope,
+        resolve_state=_all_allow,
+        main_loop=main_loop,
+    )
+    try:
+        # Same-loop guard runs BEFORE scope_service_provider.
+        results: list[ToolResult] = []
+
+        async def call_on_same_loop() -> None:
+            results.append(provider_with_loop.invoke("calendar_list_calendars", {}, "sl1"))
+
+        asyncio.run_coroutine_threadsafe(call_on_same_loop(), main_loop).result(timeout=5.0)
+        assert results[0].ok is False
+        assert json.loads(results[0].error)["code"] == "backend_unavailable"
+        assert scope_calls == 0
+    finally:
+        loop_owner.stop()
+
+    deadline = time.monotonic() + 2.0
+    while not main_loop.is_closed() and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+    # Closed loop guard runs BEFORE scope_service_provider.
+    closed_res = provider_with_loop.invoke("calendar_list_calendars", {}, "cl1")
+    assert closed_res.ok is False
+    assert json.loads(closed_res.error)["code"] == "backend_unavailable"
+    assert scope_calls == 0
+
+    # main_loop=None inside an active running loop skips scope_service_provider and
+    # produces zero RuntimeWarning about unawaited coroutines.
+    provider_no_loop = CalendarToolProvider(
+        scope_service_provider=fail_scope,
+        resolve_state=_all_allow,
+        main_loop=None,
+    )
+
+    async def call_without_main_loop() -> ToolResult:
+        return provider_no_loop.invoke("calendar_list_calendars", {}, "nl1")
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", RuntimeWarning)
+        no_loop_res = asyncio.run(call_without_main_loop())
+
+    assert no_loop_res.ok is False
+    assert json.loads(no_loop_res.error)["code"] == "backend_unavailable"
+    assert scope_calls == 0
+    assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
