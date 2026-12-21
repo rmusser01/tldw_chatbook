@@ -264,7 +264,6 @@ _BUDGETS: dict[str, int] = {
     # TldwCli.update_db_sizes went once the start-up timer pointed at
     # DBStatusManager.start_update_task.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # 2026-12-20, TASK-34000.33 L-33c (PR #4085 rebased onto dev a67d951e7c):
     # +2 -> 5,768, exact measurement.
     # 2026-12-21, TASK-47540 (owner waiver, the TASK-41630 rule): rebased onto
