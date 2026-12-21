@@ -1452,12 +1452,6 @@ def _dispatch_find_tools(call: ToolCall, state: LoopState) -> Any:
 def _dispatch_load_tools(call: ToolCall, state: LoopState) -> Any:
     deps = state.deps
     state.add(STEP_TOOL_CALL, tool_name=call.name, args=state.display_call_arguments)
-    if not state.load_batch_exclusive:
-        return ToolResult(
-            ok=False,
-            error="call load_tools alone in its own tool batch",
-            dispatch_state="not_started",
-        )
     # A bare string is one id, never a sequence of chars.
     raw_ids = call.args.get("ids")
     if isinstance(raw_ids, str):
@@ -1466,6 +1460,16 @@ def _dispatch_load_tools(call: ToolCall, state: LoopState) -> Any:
         ids = [str(item) for item in raw_ids]
     else:
         ids = []
+    if not state.load_batch_exclusive:
+        # TASK-47848: say nothing loaded, that the rest ran, and what to resend.
+        others = sum(other.name != LOAD_TOOLS_NAME for other in state.calls)
+        ran = f" The other {others} call(s) in this batch still ran; see their own results."
+        resend = f"with ids {json.dumps(ids)}" if ids else "with the ids you need"
+        error = (
+            "Nothing was loaded: call load_tools alone in its own tool batch."
+            f"{ran if others else ''} Next turn, call load_tools alone {resend}."
+        )
+        return ToolResult(ok=False, error=error, dispatch_state="not_started")
     selection = deps.load_schemas(ids, state.messages, call)
     if not isinstance(selection, ToolLoadSelection):
         selection = ToolLoadSelection(invalid_inputs=tuple(ids))

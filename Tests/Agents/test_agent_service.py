@@ -2755,6 +2755,48 @@ def test_replacement_updates_permission_set_in_lockstep(db):
     assert t1_result["result"] == "invoked fake:t1"
 
 
+def test_load_tools_beside_another_call_says_what_to_resend(db):
+    """TASK-47848: the batched load_tools refusal reaches the model in full."""
+    registry = ToolCatalogRegistry()
+    registry.register_provider(FakeBigProvider())
+    config = AgentConfig(
+        model="m",
+        system_prompt="s",
+        allowed_tools=("t0",),
+        budget=RunBudget(max_steps=10),
+        native_tools=True,
+    )
+    batch = {
+        "content": "",
+        "tool_calls": [
+            native_call(LOAD_TOOLS_NAME, {"ids": ["fake:t0"]}, "c1"),
+            native_call(FIND_TOOLS_NAME, {"query": "t0"}, "c2"),
+        ],
+    }
+    chat = ScriptedChat([batch, "done"])
+    service = AgentService(db=db, registry=registry, chat_call=chat)
+    run_id, outcome = service.run_turn(
+        conversation_id="c",
+        messages=[{"role": "user", "content": "q"}],
+        config=config,
+        api_endpoint="groq",
+        first_request_schema_plan=_forced_discovery_plan(),
+    )
+
+    assert outcome.status == RUN_DONE
+    results = [s for s in db.get_run(run_id)["steps"] if s["kind"] == "tool_result"]
+    load, find = results
+    expected = (
+        "Nothing was loaded: call load_tools alone in its own tool batch. "
+        "The other 1 call(s) in this batch still ran; see their own results. "
+        'Next turn, call load_tools alone with ids ["fake:t0"].'
+    )
+    assert expected in load["result"]
+    assert "fake:t0" in find["result"] and "Nothing was loaded" not in find["result"]
+    sent = {m.get("tool_call_id"): m["content"] for m in chat.calls[1]["messages_payload"]}
+    assert expected in sent["c1"] and "Nothing was loaded" not in sent["c2"]
+
+
 # --- Q7: disclosure (initial active set, find_tools, load_tools) must
 # respect config.allowed_tools; the permission gate is a backstop, not
 # the only checkpoint. ---

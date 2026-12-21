@@ -479,9 +479,27 @@ def test_load_tools_replaces_the_working_set_only_when_alone_in_its_batch():
         load_schemas=lambda ids, messages, call: ToolLoadSelection(accepted=(new,)),
         replace_disclosed_names=committed.append,
     )
+    # TASK-47848: the refusal tells the model nothing loaded, that the rest
+    # of the batch still ran, and exactly what to resend alone.
+    state.calls = [
+        ToolCall(name=LOAD_TOOLS_NAME, args={"ids": "builtin:clock"}),
+        ToolCall(name="calculator", args={}),
+    ]
     refused = _dispatch(LOAD_TOOLS_NAME, {"ids": "builtin:clock"}, state)
-    assert refused.error == "call load_tools alone in its own tool batch"
-    assert state.active == [_CALC]
+    assert not refused.ok and refused.dispatch_state == "not_started"
+    assert refused.error == (
+        "Nothing was loaded: call load_tools alone in its own tool batch. "
+        "The other 1 call(s) in this batch still ran; see their own results. "
+        'Next turn, call load_tools alone with ids ["builtin:clock"].'
+    )
+    assert state.active == [_CALC] and committed == []
+    state.calls = [ToolCall(name=LOAD_TOOLS_NAME, args={})] * 2
+    refused = _dispatch(LOAD_TOOLS_NAME, {}, state)
+    assert refused.error == (
+        "Nothing was loaded: call load_tools alone in its own tool batch. "
+        "Next turn, call load_tools alone with the ids you need."
+    )
+    assert state.active == [_CALC] and committed == []
     state.load_batch_exclusive = True
     assert _dispatch(LOAD_TOOLS_NAME, {"ids": "builtin:clock"}, state).ok
     assert state.active == [new] and committed == [frozenset({"clock"})]

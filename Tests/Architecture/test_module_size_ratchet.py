@@ -2431,7 +2431,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-07, PR #3854 / TASK-33620.1.18.1.9 (hook context trace component): 4184 -> 4187.
     # 2026-12-12, dev red at eea35844d4 (measured): +23 -> 4,210.
     # Grew on #4079 (a merge on the light tier, which skips this file).
-    "tldw_chatbook/Agents/agent_runtime.py": 4210,
+    # 2026-12-21, TASK-47848 (owner rule: raise by the change's own lines):
+    # measured 4,207 on cea07dab0e; the load_tools batch refusal now says
+    # what to resend (+4) -> 4,211, exact measurement.
+    "tldw_chatbook/Agents/agent_runtime.py": 4211,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.

@@ -161,7 +161,10 @@ with about 8,000 tokens (for example a llama.cpp server started with
 `-c 8192`) neither its tools nor its full find-tools fallback fit, so a send
 carries only a compact fallback: `find_tools` and `load_tools`, which must
 look a tool up and load it before the model can call it, and the reader for
-sub-agent reports. When even those do not fit beside a long conversation,
+sub-agent reports. `load_tools` only works alone in its tool batch: when a
+model sends it beside other calls, nothing is loaded, the other calls still
+run, and the model is told to call `load_tools` alone next with the ids it
+asked for. When even those do not fit beside a long conversation,
 the send carries the light set instead, if that fits — with plain chat's
 short prompt, and no sub-agents, skills or chat forks, so a model that names
 one anyway runs nothing — and otherwise no tools. With ask-you-a-question
