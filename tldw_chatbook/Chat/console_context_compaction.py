@@ -1,9 +1,8 @@
 """Branch-safe planning and transaction service for Console compaction.
 
-This module intentionally contains no UI state.  It turns durable transcript
-snapshots into provenance, plans one bounded auxiliary request against the
-same provider preparation boundary as a normal send, and commits only after
-the caller reissues an identical admission fence.
+It derives provenance from durable transcript snapshots without UI state,
+plans one bounded auxiliary request through the normal provider path, and
+commits only when the caller reissues the same admission fence.
 """
 
 from __future__ import annotations
