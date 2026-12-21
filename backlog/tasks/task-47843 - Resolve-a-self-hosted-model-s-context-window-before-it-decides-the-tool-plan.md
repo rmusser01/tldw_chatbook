@@ -67,6 +67,14 @@ Cause (base df15d46b33): `resolve_for_send` read `cache.cached(target)` and only
   smaller `-c`, a probe reporting no window, a model-less probe, and a
   worker-loop write (`test_console_context_window.py`). One `logger.debug`
   site remains, so the diagnostic inventory row is unchanged.
+**Review round 2 (2026-12-21):** every chat switch and settings write ran
+`resolve_for_send` (an uncached llama.cpp GET) with nothing coalescing them.
+Now one warm per chat at a time (a trigger during it queues one more pass,
+for a target changed meanwhile); a settings write whose window target is the
+one last resolved does not warm; an opened chat warms only when that
+target's window is stale; `needs_refresh` is False while a probe is in
+flight. Test: `test_the_warm_coalesces_and_skips_a_fresh_or_unchanged_target`
+(11 resolves per chat before, 1 after).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

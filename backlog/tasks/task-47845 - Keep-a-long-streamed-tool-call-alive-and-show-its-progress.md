@@ -72,6 +72,14 @@ The stream-level tests allow 0.3 s gaps with ~1–2 s of arguments. The generic-
   "Tool call stopped: it was too large. ..." naming the cap and the likely
   cause. Tests: linear time at 4 MB and the cap with its copy
   (`test_console_provider_gateway.py`).
+**Review round 2 (2026-12-21):** the cap raised a bare `ChatProviderError`
+(502), so `model_retry` re-generated the reply three times and the generic
+route showed "provider unavailable. Status: 502." `ChatToolCallTooLargeError`
+is a 413 in `model_retry`'s terminal types, its message is the finished
+sentence on every route (`safe_provider_error_copy` keeps it), and one
+stream's calls share `MAX_TOOL_CALL_STREAM_BYTES` (16 MB). Tests: the generic
+route (413, not transient, exact copy, one call), the agent run (one
+generation, exact copy) and the stream total.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

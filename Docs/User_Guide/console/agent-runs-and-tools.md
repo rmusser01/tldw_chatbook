@@ -429,9 +429,10 @@ While the model is still writing a tool call — a long `fs_write`, say — the
 line and the "Run:" chip read `Writing fs_write… · 3m 12s · 4.8 MB`, with the
 size growing as its arguments arrive. That growth counts as activity, so the
 "no reply for 90 s" stall timeout ends the run only if the stream really stops.
-One tool call's arguments may grow to 8 MB; past that the run stops with
-"Tool call stopped: it was too large", which usually means the server is
-ignoring Max tokens.
+One tool call's arguments may grow to 8 MB, and one reply's tool calls to
+16 MB together; past that the run stops, without retrying, with "Tool call
+stopped: it was too large", which usually means the server is ignoring Max
+tokens.
 
 **In the transcript** — each complete primary tool call appears inside its
 Assistant turn as soon as the model proposes it. The same row changes from
