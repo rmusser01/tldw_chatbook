@@ -1082,6 +1082,53 @@ async def test_attention_and_finished_worker_reading_are_explicit_read_only(
     assert not any(call[0] == "bootstrap" for call in case.service.calls)
 
 
+async def test_failed_bootstrap_waits_for_fresh_state_before_explicit_retry(
+    mobile_browser_case, monkeypatch
+):
+    from tldw_chatbook.Web_Server.mobile_service import MobileOwnerUnavailable
+
+    case = mobile_browser_case
+    page, service = case.page, case.service
+    service.unavailable = True
+    await page.reload()
+    create = page.locator("#new-chat-button")
+    await expect(create).to_be_enabled()
+    original_host = service.bootstrap_host
+    original_snapshot = service.snapshot
+    release_snapshot = asyncio.Event()
+
+    async def delayed_snapshot(*args, **kwargs):
+        await release_snapshot.wait()
+        return await original_snapshot(*args, **kwargs)
+
+    async def slow_start():
+        service.calls.append(("bootstrap", None))
+        service.unavailable = False
+        monkeypatch.setattr(service, "snapshot", delayed_snapshot)
+        raise MobileOwnerUnavailable("console_unavailable")
+
+    monkeypatch.setattr(service, "bootstrap_host", slow_start)
+    try:
+        await create.click()
+        await expect(page.locator("#status-line")).to_contain_text("console_unavailable")
+        await expect(create).to_be_disabled()
+        assert not service.tickets and not case.commands
+    finally:
+        release_snapshot.set()
+    await expect(page.locator("#connection-state")).to_contain_text("Connected")
+    await expect(create).to_be_enabled()
+    assert [call[0] for call in service.calls].count("bootstrap") == 1
+    assert not service.tickets and not case.commands
+
+    monkeypatch.setattr(service, "bootstrap_host", original_host)
+    service.receipt_state = "applied"
+    service.release.set()
+    await create.click()
+    await expect(page.locator("#chat-title")).to_have_text("Planning")
+    assert len(service.tickets) == len(case.commands) == 1
+    assert case.commands[0]["action"] == "create"
+
+
 async def test_create_bootstraps_only_after_explicit_click_with_native_workspace_payload(
     mobile_browser_case,
 ):

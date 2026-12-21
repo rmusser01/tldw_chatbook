@@ -365,8 +365,10 @@
     const revision = state.selectionRevision;
     state.hostSelectionCommand = null;
     state.hostBusy = true; updateControls();
+    let bootstrapped = false;
     try {
       const {host} = await api("POST", API_BASE + "/console/host", {protocol_version: 1});
+      bootstrapped = true;
       state.hostInactive = false;
       // A bootstrap supersedes older list responses even if the new
       // owner has an unresolved command and we never request a ticket.
@@ -375,8 +377,17 @@
       if (blockedFor(host)) throw "unresolved_host_command";
       await submit(action, host, payload, null, {revision, action, server_epoch: host.server_epoch, console_id: host.console_id});
       await refresh();
-    } catch (error) { showError(error); }
-    finally { state.hostBusy = false; updateControls(); }
+    } catch (error) {
+      if (!bootstrapped && error === "console_unavailable") {
+        // The child may still be starting. Discard the old inactive state
+        // and recheck availability without replaying the user's command.
+        state.hostActionGeneration++;
+        state.hostInactive = false;
+        setConnection("uncertain");
+        refresh();
+      }
+      showError(error);
+    } finally { state.hostBusy = false; updateControls(); }
   }
   function codePointLength(text) {
     let count = 0;
