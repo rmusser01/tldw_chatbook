@@ -7844,6 +7844,51 @@ def test_tool_call_accumulator_reports_progress_once_per_interval():
     assert accumulator.poll_progress() is None
 
 
+def test_a_long_tool_call_accumulates_in_linear_time():
+    """TASK-47845 review: ``arguments += fragment`` copied the whole string on
+    every delta, about 24 s of CPU for a 4 MB call in 10-byte deltas. The
+    fragments are joined once, so the same call stays fast."""
+    import time
+
+    from tldw_chatbook.Chat.console_provider_gateway import _ToolCallAccumulator
+
+    accumulator = _ToolCallAccumulator()
+    accumulator.feed_payload(
+        _delta_fragment(0, call_id="w1", name="fs_write", arguments='{"c": "')
+    )
+    fragment = _delta_fragment(0, arguments="x" * 10)
+    started = time.process_time()
+    for _ in range(400_000):
+        accumulator.feed_payload(fragment)
+        accumulator.poll_progress()
+    accumulator.feed_payload(_delta_fragment(0, arguments='"}'))
+    (call,) = accumulator.validated_native_calls()
+    elapsed = time.process_time() - started
+    assert len(call["function"]["arguments"]) == 4_000_009
+    assert elapsed < 10, f"{elapsed:.1f} s of CPU for a 4 MB tool call"
+
+
+def test_a_tool_call_past_the_size_cap_is_stopped_with_plain_copy(monkeypatch):
+    """TASK-47845 review: a server that ignores Max tokens could stream one
+    tool call forever, its growth feeding the stall watchdog. One call's
+    arguments are capped (8 MB); past it the call ends with copy that says
+    it was too large and why."""
+    from tldw_chatbook.Chat import console_tool_call_stream
+    from tldw_chatbook.Chat.console_provider_gateway import _ToolCallAccumulator
+
+    assert console_tool_call_stream.MAX_TOOL_CALL_ARGUMENT_BYTES == 8 * 1024 * 1024
+    monkeypatch.setattr(console_tool_call_stream, "MAX_TOOL_CALL_ARGUMENT_BYTES", 64)
+    accumulator = _ToolCallAccumulator()
+    accumulator.feed_payload(_delta_fragment(1, call_id="r1", name="read", arguments="{}"))
+    accumulator.feed_payload(_delta_fragment(0, call_id="w1", name="fs_write"))
+    accumulator.feed_payload(_delta_fragment(0, arguments="x" * 64))  # at the cap
+    with pytest.raises(ChatProviderError) as refused:
+        accumulator.feed_payload(_delta_fragment(0, arguments="é"))
+    copy = refused.value.message
+    assert copy.startswith("Tool call stopped: it was too large."), copy
+    assert "Max tokens" in copy and "[" not in copy, copy
+
+
 @pytest.mark.asyncio
 async def test_tools_run_with_neither_content_nor_calls_raises_instead_of_silent_empty() -> (
     None

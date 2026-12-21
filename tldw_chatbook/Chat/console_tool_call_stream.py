@@ -18,6 +18,10 @@ from tldw_chatbook.Provider_Contract import ChatProviderError
 #: TASK-47845: a streaming tool call reports its growth at most this often,
 #: well inside any stall window; the live counter publishes once a second.
 _TOOL_CALL_PROGRESS_INTERVAL_SECONDS = 1.0
+#: TASK-47845 review: one call's streamed arguments may not grow past this.
+#: Growth feeds the stall watchdog, so a server ignoring Max tokens could
+#: otherwise stream one tool call forever.
+MAX_TOOL_CALL_ARGUMENT_BYTES = 8 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -52,14 +56,17 @@ class _ToolCallAccumulator:
 
     def __init__(self) -> None:
         self._by_index: dict[int, dict] = {}
-        self._argument_chars = 0
+        # Argument fragments are joined once, in calls(): appending to one
+        # string re-copied it on every delta (quadratic, TASK-47845 review).
+        self._fragments: dict[int, list[str]] = {}
+        self._argument_bytes: dict[int, int] = {}
         self._last_index = 0
         self._progress_seen = (0, 0)
         self._progress_at: float | None = None
 
     def poll_progress(self) -> ProviderToolCallProgress | None:
         """TASK-47845: report growth since the last report, throttled."""
-        seen = (len(self._by_index), self._argument_chars)
+        seen = (len(self._by_index), sum(self._argument_bytes.values()))
         now = monotonic()
         if seen == self._progress_seen or (
             self._progress_at is not None
@@ -68,11 +75,7 @@ class _ToolCallAccumulator:
             return None
         self._progress_seen, self._progress_at = seen, now
         return ProviderToolCallProgress(
-            self._by_index[self._last_index]["function"]["name"],
-            sum(
-                len(entry["function"]["arguments"].encode("utf-8"))
-                for entry in self._by_index.values()
-            ),
+            self._by_index[self._last_index]["function"]["name"], seen[1]
         )
 
     def feed_payload(self, payload: Any, *, native: bool = False) -> None:
@@ -117,9 +120,9 @@ class _ToolCallAccumulator:
                 "type": "function",
                 "function": {"name": "", "arguments": ""},
             }
+            self._fragments[index], self._argument_bytes[index] = [], 0
         entry = self._by_index[index]
         self._last_index = index
-        before = len(entry["function"]["arguments"])
         if fragment.get("id"):
             entry["id"] = str(fragment["id"])
         if fragment.get("type"):
@@ -129,11 +132,21 @@ class _ToolCallAccumulator:
             if function.get("name"):
                 entry["function"]["name"] = str(function["name"])
             arguments = function.get("arguments")
+            if isinstance(arguments, Mapping):
+                arguments = json.dumps(arguments)
+                self._fragments[index], self._argument_bytes[index] = [], 0
             if isinstance(arguments, str):
-                entry["function"]["arguments"] += arguments
-            elif isinstance(arguments, Mapping):
-                entry["function"]["arguments"] = json.dumps(arguments)
-        self._argument_chars += len(entry["function"]["arguments"]) - before
+                size = self._argument_bytes[index] + len(arguments.encode("utf-8"))
+                if size > MAX_TOOL_CALL_ARGUMENT_BYTES:
+                    raise ChatProviderError(
+                        "Tool call stopped: it was too large. Its arguments "
+                        f"passed {MAX_TOOL_CALL_ARGUMENT_BYTES / 1_048_576:g} MB, "
+                        "more than any tool accepts, which usually means the "
+                        "server is ignoring Max tokens. Lower Max tokens or ask "
+                        "for a smaller change."
+                    )
+                self._fragments[index].append(arguments)
+                self._argument_bytes[index] = size
         # Preserve KNOWN provider-specific extra keys verbatim (last-wins;
         # falsy-but-present survives, None drops) — e.g. Gemini 3 thought
         # signatures, which the request converter must echo back (task-266
@@ -173,6 +186,8 @@ class _ToolCallAccumulator:
         # Numeric index order, not first-seen order: the provider's index
         # field defines the batch's array position, and fragments may arrive
         # interleaved/out of order (PR #648 review).
+        for index, entry in self._by_index.items():
+            entry["function"]["arguments"] = "".join(self._fragments[index])
         return tuple(
             self._by_index[i]
             for i in sorted(self._by_index)
