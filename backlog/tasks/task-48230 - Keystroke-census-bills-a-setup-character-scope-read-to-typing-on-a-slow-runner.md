@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-21 19:42'
-updated_date: '2026-12-21 21:59'
+updated_date: '2026-12-21 22:15'
 labels:
   - performance
   - console
@@ -44,12 +44,13 @@ Each failure blocks an unrelated PR until its job is re-run.
 3. Widen the recorded stack so the next sighting names its caller.
 4. Review round 1: settle on the Console's finite worker groups, not one more name; correct the notes.
 5. Review round 2: module-level import, an ordering comment, and notes that claim only what the evidence shows.
+6. Review round 3: give the ordering comment its real reason, rename the settle, and repeat the delayed control on the final head.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Before typing, the census now waits until no worker in the Console's finite groups is running, not only the five groups through which a cold projection read publishes. The change is in `_settle_publications` in `Tests/Performance/test_console_keystroke_work_census.py`. The list it waits on is `view_workers._GROUPS` (`tldw_chatbook/UI/Console_Modules/view_workers.py`), the groups the Console itself drains at teardown. It includes the old five, so the local `_PUBLICATION_GROUPS` set is gone. Collection already loads the package, so the import sits at module level, where a rename of `_GROUPS` fails at collection.
+Before typing, the census now waits until no worker in the Console's finite groups is running, not only the five groups through which a cold projection read publishes. The change is in the settle helper in `Tests/Performance/test_console_keystroke_work_census.py`, renamed from `_settle_publications` to `_settle_console_workers` because it now waits on more than publications. The list it waits on is `view_workers._GROUPS` (`tldw_chatbook/UI/Console_Modules/view_workers.py`), the groups the Console itself drains at teardown. It includes the old five, so the local `_PUBLICATION_GROUPS` set is gone. Collection already loads the package, so the import sits at module level, where a rename of `_GROUPS` fails at collection.
 
 **Cause.**
 - The read that leaked was a `console-character-context-refresh` worker. Setup starts one in two ways:
@@ -70,11 +71,19 @@ Before typing, the census now waits until no worker in the Console's finite grou
 **Controls (`[untested]`, scratch-only 1.5 s delay before `character_presentation_work`).**
 - Unchanged dev fails with CI's exact message, `typing (whole burst) helper_spawns: 1 > ceiling 0`, and the same DB-only caller stack.
 - With the round-0 fix (one more group) and the same delay, it passes.
-- With the round-1 form and the same delay, typing passed. That run then failed the census's `credential poll (per tick)` `storage_admissions == 0` check (0.5 per tick, 4 admissions over 8 ticks). I did not trace which worker paid them. One delayed run per form cannot tell that apart from load noise. Typing, the unit this task fixes, was clean in both.
+- With the round-1 form and the same delay, typing passed. That run then failed the census's `credential poll (per tick)` `storage_admissions == 0` check (0.5 per tick, 4 admissions over 8 ticks), a check dev passed in its delayed run. I did not trace which worker paid them.
+- I repeated the delayed run twice on 9087af1087, the last code change (load average about 80-88):
+  - run 1 passed;
+  - run 2 failed only `visit helper_spawns: 10 > ceiling 9`, the overshoot unchanged dev also shows under load.
+  In both runs typing billed 0 helper spawns and the credential-poll check passed, so that earlier failure did not recur.
 
 **Settle cost and deadline (round-1 form).**
 - The wider wait lengthens a settle exactly when a newly covered read is still running, which is the case being fixed. The extra time is bounded by that read.
-- It cannot hang. Review round 2 traced every group in `_GROUPS`: each worker is finite, and none is re-armed by a timer while the census has its periodic sources stopped (the credential poll, the parked draft refresh, the transcript poll that runs only during a run). Reads that expire on a TTL are started only by syncs, and they publish only on a change, so each chain ends. That is why the settle must stay after the credential poll stops; a comment at the call says so.
+- It cannot hang. Review round 2 traced every group in `_GROUPS`, and each worker is finite. No running timer starts a covered group:
+  - the census stops the credential poll and parks the draft refresh, and the transcript poll runs only during a run;
+  - the intervals that keep running (the environment poll, the cost-TTL repaint, the 0.5 s progress sweeps) start none of these groups.
+- Reads that expire on a TTL are started only by syncs, and they publish only on a change, so each chain ends.
+- So the settle must stay after the credential poll stops. A tick that changed a credential or evidence value runs a full sync, which can re-ask those re-reads, and a tick between the settle and the stop would start work that lands in the burst. A comment at the call says so.
 - Observed: four timed settles (scratch print, polled every 0.05 s) took 0.30-3.02 s. The only busy entries seen were `console-context-publication` and an in-progress sync, which the old five already covered.
 
 **Verified (macOS, load average 60-87).**
@@ -89,9 +98,9 @@ Before typing, the census now waits until no worker in the Console's finite grou
 - Preflight passes (mypy ratchet OK), and so do `ruff --select F` and `ruff format --check`.
 - Ceilings are unchanged.
 
-**What the wider settle can move.** The pre-typing settle runs with counting off, so it can only move uncounted setup work earlier. The storage-unit phases (pause, idle, visit, trace, cleanup, gc and the canary) drain their own workers and never call this settle.
+**What the wider settle can move.** The pre-typing settle runs with counting off, so it can only move uncounted setup work earlier. The phases that go through `phase()` (pause, idle, visit, trace, cleanup and the canary) drain their own workers; the GC pass bills one call window. None of them calls this settle.
 
-The one settle that runs with counting on is in `test_typing_census_excludes_elapsed_draft_pause_work`, after its `spend_refresh.refresh()`. That refresh's settings-summary sync can start the 1 s workspace-availability and persisted-browser-cache re-reads, both newly covered, so this settle now waits for them while counting. That test asserts only its `pause:` sync and snapshot counters, which those reads do not touch, and it passed.
+The one settle that runs with counting on is in `test_typing_census_excludes_elapsed_draft_pause_work`, after its `spend_refresh.refresh()`. That refresh's settings-summary sync can start the 1 s workspace-availability, 10 s persisted-browser-cache and sub-agent-count re-reads, all newly covered, so this settle now waits for them while counting. That test asserts its readiness-build, snapshot and row counters, which those reads do not touch, and it passed.
 
 **Observation, not changed here.** Under load averages above 60 the visit phase can bill one more helper spawn than its pin (`10 > 9`), with either form and on unchanged dev. Trace maintenance went over once, with the round-0 form only; it was not seen with the final form or on dev. CI has not shown either.
 <!-- SECTION:NOTES:END -->
