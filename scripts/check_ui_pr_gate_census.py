@@ -1733,6 +1733,8 @@ MINIMUM_FILES = 3473
 # TASK-48551 (PR #4386): append Tests/UI/test_speech_pane_mount_exit.py; 3475 + 1.
 # TASK-47538 (PR #4475): three Chunking Lab unhandled-input nodes; 3476 + 3.
 MINIMUM_FILES = 3479
+# TASK-45712 (PR #4233): lane Tests/UI/test_one_way_door_ui.py; 3479 + 1.
+MINIMUM_FILES = 3480
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
