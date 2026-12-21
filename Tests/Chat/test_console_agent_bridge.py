@@ -2959,6 +2959,57 @@ def test_qwencloud_terminal_usage_reaches_agent_native_budget_without_fallback(
     assert signals.usage_payloads() == [usage]
 
 
+@pytest.mark.bootstrap_profile
+def test_an_oversized_tool_call_stops_the_agent_run_without_a_retry(
+    tmp_path, monkeypatch
+):
+    """P0 review round 2: the tool-call cap was raised as a retryable 502, so
+    the run re-generated the reply up to three times, each able to stream the
+    cap again, and then blamed the provider."""
+    from tldw_chatbook.Chat import console_tool_call_stream as stream_module
+
+    monkeypatch.setattr(stream_module, "MAX_TOOL_CALL_ARGUMENT_BYTES", 1_048_576)
+    calls = []
+
+    def chat_api_call(**_kwargs):
+        calls.append(1)
+        opening = {"index": 0, "id": "w1", "type": "function"}
+        yield {"choices": [{"delta": {"tool_calls": [
+            {**opening, "function": {"name": "fs_write", "arguments": ""}}
+        ]}}]}
+        for _ in range(3):
+            yield {"choices": [{"delta": {"tool_calls": [
+                {"index": 0, "function": {"arguments": "x" * 400_000}}
+            ]}}]}
+
+    gateway = ConsoleProviderGateway(chat_api_call_fn=chat_api_call)
+    bridge, _db, store, session, aid = _bridge_with_gateway(
+        tmp_path, gateway, native_tools_enabled=lambda: True
+    )
+    resolution = ConsoleProviderResolution(
+        provider="Groq",
+        base_url="",
+        model="llama3-groq",
+        ready=True,
+        readiness_key="groq",
+        execution_key="groq",
+        api_key="sk-test",
+        streaming=True,
+    )
+
+    outcome = _run(bridge, store, session, aid, resolution=resolution, model="llama3-groq")
+
+    assert calls == [1]
+    assert outcome.status == "error"
+    # The gateway's finished sentence is shown alone, as its others are.
+    assert ConsoleChatController._agent_failure_visible_copy(outcome) == (
+        "Tool call stopped: it was too large. Its arguments "
+        "passed 1 MB, more than any tool accepts, which usually means the "
+        "server is ignoring Max tokens. Lower Max tokens or ask for a smaller "
+        "change."
+    )
+
+
 # TASK-18603: `expected_total` is now CACHE-WEIGHTED, not the flat sum.
 # 6,656 of these input tokens are cache reads, billed at 0.3 vs 3.0 per
 # mtok for claude-sonnet-4-6 -- a tenth -- so they consume a tenth of the

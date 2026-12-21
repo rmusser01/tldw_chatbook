@@ -13,7 +13,10 @@ from dataclasses import dataclass
 from time import monotonic
 from typing import Any
 
-from tldw_chatbook.Provider_Contract import ChatProviderError
+from tldw_chatbook.Provider_Contract import (
+    ChatProviderError,
+    ChatToolCallTooLargeError,
+)
 
 #: TASK-47845: a streaming tool call reports its growth at most this often,
 #: well inside any stall window; the live counter publishes once a second.
@@ -22,6 +25,9 @@ _TOOL_CALL_PROGRESS_INTERVAL_SECONDS = 1.0
 #: Growth feeds the stall watchdog, so a server ignoring Max tokens could
 #: otherwise stream one tool call forever.
 MAX_TOOL_CALL_ARGUMENT_BYTES = 8 * 1024 * 1024
+#: Review round 2: every call of one stream together, so a server cannot open
+#: index after index at the per-call cap.
+MAX_TOOL_CALL_STREAM_BYTES = 16 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -60,13 +66,14 @@ class _ToolCallAccumulator:
         # string re-copied it on every delta (quadratic, TASK-47845 review).
         self._fragments: dict[int, list[str]] = {}
         self._argument_bytes: dict[int, int] = {}
+        self._total_bytes = 0
         self._last_index = 0
         self._progress_seen = (0, 0)
         self._progress_at: float | None = None
 
     def poll_progress(self) -> ProviderToolCallProgress | None:
         """TASK-47845: report growth since the last report, throttled."""
-        seen = (len(self._by_index), sum(self._argument_bytes.values()))
+        seen = (len(self._by_index), self._total_bytes)
         now = monotonic()
         if seen == self._progress_seen or (
             self._progress_at is not None
@@ -132,21 +139,21 @@ class _ToolCallAccumulator:
             if function.get("name"):
                 entry["function"]["name"] = str(function["name"])
             arguments = function.get("arguments")
-            if isinstance(arguments, Mapping):
+            replaced = isinstance(arguments, Mapping)
+            if replaced:
                 arguments = json.dumps(arguments)
-                self._fragments[index], self._argument_bytes[index] = [], 0
             if isinstance(arguments, str):
-                size = self._argument_bytes[index] + len(arguments.encode("utf-8"))
+                before = self._argument_bytes[index]
+                size = (0 if replaced else before) + len(arguments.encode("utf-8"))
+                total = self._total_bytes - before + size
                 if size > MAX_TOOL_CALL_ARGUMENT_BYTES:
-                    raise ChatProviderError(
-                        "Tool call stopped: it was too large. Its arguments "
-                        f"passed {MAX_TOOL_CALL_ARGUMENT_BYTES / 1_048_576:g} MB, "
-                        "more than any tool accepts, which usually means the "
-                        "server is ignoring Max tokens. Lower Max tokens or ask "
-                        "for a smaller change."
-                    )
+                    raise ChatToolCallTooLargeError(MAX_TOOL_CALL_ARGUMENT_BYTES)
+                if total > MAX_TOOL_CALL_STREAM_BYTES:
+                    raise ChatToolCallTooLargeError(MAX_TOOL_CALL_STREAM_BYTES, total=True)
+                if replaced:
+                    self._fragments[index] = []
                 self._fragments[index].append(arguments)
-                self._argument_bytes[index] = size
+                self._argument_bytes[index], self._total_bytes = size, total
         # Preserve KNOWN provider-specific extra keys verbatim (last-wins;
         # falsy-but-present survives, None drops) — e.g. Gemini 3 thought
         # signatures, which the request converter must echo back (task-266
