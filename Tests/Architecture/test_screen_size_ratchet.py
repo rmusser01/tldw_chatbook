@@ -1939,7 +1939,13 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: moved to the lazily imported ``Library_Modules/library_read_later_door
     #: .py``, so this PR now adds +104 lines and +2 methods. Row = 33785 + 104
     #: lines, 1319 + 2 methods: 33889 / 1321 (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33812, 1319),
+    #: 2026-12-21, TASK-34000.36 rebased onto dev e5e4419746 (after #4085; owner
+    #: decision: expand limits, don't contort code): dev's row 33812/1319 plus
+    #: this branch's measured growth, +104 lines / +2 methods (the late-Customize
+    #: guard, the Read later door call sites and Sets count): 33916 lines, 1321
+    #: methods (measured). The dated TASK-34000.36 blocks above record the
+    #: per-commit growth on their own bases.
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33916, 1321),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard
