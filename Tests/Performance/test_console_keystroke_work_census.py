@@ -111,7 +111,9 @@ async def _settle(
             return
 
 
-async def _settle_publications(pilot: Any, screen: Any, timeout: float = 60.0) -> None:
+async def _settle_console_workers(
+    pilot: Any, screen: Any, timeout: float = 60.0
+) -> None:
     """Wait until no worker in the Console's finite groups, or a full sync, is running.
 
     TASK-36390: the fixture's own cold reads finish on workers. On a loaded
@@ -142,7 +144,7 @@ async def _settle_publications(pilot: Any, screen: Any, timeout: float = 60.0) -
             busy.append("control_bar_sync_scheduled")
         quiet = 0 if busy else quiet + 1
         assert quiet or asyncio.get_running_loop().time() < deadline, (
-            f"Console workers never settled before typing: {busy}"
+            f"Console workers never settled: {busy}"
         )
 
 
@@ -803,10 +805,11 @@ async def _census(
         # which restores the cadence and bills the actual callback once.
         screen._console_draft_spend_refresh.delay_seconds = 3600.0
 
-        # TASK-48230: keep this after the credential poll stops. Its idle syncs
-        # re-ask the 1 s workspace-availability read, so the settle could not
-        # go quiet while the poll runs.
-        await _settle_publications(pilot, screen)
+        # TASK-48230: keep this after the credential poll stops. A tick that
+        # changed a credential or evidence value runs a full sync, which can
+        # re-ask the covered TTL re-reads, and a tick between this settle
+        # and the stop would start work that lands in the burst.
+        await _settle_console_workers(pilot, screen)
         assert full_syncs_seen[0] > 0, "no full sync seen: the counted seam moved"
         _TYPING_BURST_CALLERS.clear()
         counting["burst"] = True
@@ -826,7 +829,7 @@ async def _census(
                 spend_refresh.delay_seconds = 0.2
                 spend_refresh.stop()
                 spend_refresh.refresh()
-                await _settle_publications(pilot, screen)
+                await _settle_console_workers(pilot, screen)
             finally:
                 counting["on"] = False
             pause = {f"pause:{key}": value for key, value in counts.items()}
