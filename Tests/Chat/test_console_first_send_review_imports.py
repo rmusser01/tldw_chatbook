@@ -330,9 +330,9 @@ def test_a_first_review_request_loads_the_review_service_on_a_worker_thread(
         record["loop_loads"]
     ), record
 
-    on_loop = _loaded_on_the_loop(record, REVIEW_SERVICE)
+    on_loop = _loaded_on_the_loop(record, REVIEW_COMPOSITION)
     assert not on_loop, (
-        "a first review request loaded the review service on the UI loop:\n"
+        "a first review request loaded review composition on the UI loop:\n"
         + _report(on_loop)
     )
 

@@ -1,7 +1,7 @@
 ---
 id: TASK-40751
 title: Console first send imports RAG and legacy hook modules on the UI loop
-status: In Progress
+status: Done
 type: bug
 created_date: '2026-11-13 08:05'
 labels:
