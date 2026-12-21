@@ -1758,7 +1758,7 @@ DEEPSEEK = ProviderRecord(
     api_key_env_var="DEEPSEEK_API_KEY",
     api_key_env_candidates=("DEEPSEEK_API_KEY",),
     default_base_url="https://api.deepseek.com",
-    native_tools=True, reasoning_effort=True, auto_refresh=False,
+    native_tools=True, reasoning_effort=True, auto_refresh=True,
     reasoning_effort_values=frozenset({"none", "low", "high", "max"}),
     checkpoints_continuations=True,
 )
