@@ -21,7 +21,7 @@ This document describes how sources are polled, how items and briefings are prod
 
 [ADR-418](../../backlog/decisions/418-research-radar-source-ownership.md) covers TASK-47559 and TASK-47562 through TASK-47579. See the [user workflow](../User_Guide/watchlists.md#follow-papers-with-research-radar).
 
-The [integration audit](../superpowers/qa/2026-12-21-research-radar-integration-audit.md) records six remaining issues and the comparison with the dedicated server implementation.
+The [integration audit](../superpowers/qa/2026-12-21-research-radar-integration-audit.md) tracks three resolved findings, three open issues and the comparison with the dedicated server implementation.
 
 The [audit](../superpowers/qa/2026-12-20-research-radar-audit.md) captured pre-fix behavior. TASK-48006 through TASK-48020 keep ADR-418's private subscription and execution boundaries.
 
@@ -90,6 +90,11 @@ The [audit](../superpowers/qa/2026-12-20-research-radar-audit.md) captured pre-f
 - TASK-48166 shares `radar_collection._read_window` between collection and coverage. The existing claim stages a page-one window for each unreadable receipt with no completion bound. Other providers keep their own progress. The next authorized check resumes that window. `radar_trends.record_day` keeps the recovery day marked as backfill.
 - TASK-48167 uses `radar_history.notices_for` to filter batches before job admission and reservation. The worker rechecks before dispatch and at completion. A definitively unsent request releases its reservation. A blocked response after dispatch consumes its attempt and ends as cancelled.
 - TASK-48170 uses `radar_analysis.cards_with_notices` to supply both card eligibility and warnings in the briefing and Library read transactions. Each call uses its own result. Publication, report reopening and export still revalidate current evidence.
+
+#### [Integration audit fixes](../superpowers/qa/2026-12-21-research-radar-integration-audit.md#verification-for-tasks-48211-through-48213)
+
+- TASK-48211 and TASK-48212 separate the exclusive `reserved` lease from a paid `running` attempt. Inside recovery admission, `AnalysisQueue._begin` checks the current source, input, notices, route, UTC day and daily totals in the same write transaction that charges the lease. That transaction ends before provider I/O. Unsent cleanup matches only its own reserved lease. Expiry returns unpaid work to pending and keeps charges for ambiguous running work.
+- TASK-48213 uses `SubscriptionsDB.artifact_read_snapshot` in `radar_review.papers_for`. One read covers the entire selection, including verified passages, supplier versions and notices. Library retrieval runs after the snapshot closes. Display, pair decisions and note acceptance still require fresh evidence.
 
 ## Poll → items → briefing (dataflow)
 

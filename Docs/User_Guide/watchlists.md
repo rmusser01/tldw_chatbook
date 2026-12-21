@@ -269,12 +269,6 @@ corrections and retractions still apply.
 
 ### Enable optional analysis
 
-**Known limits in this draft** · Lowering the limits on the same model can
-leave a previously reserved request eligible to run. A request blocked by
-the final restore check can also reduce the displayed allowance. Leave
-analysis off if you need a strict spending limit. See the
-[analysis audit](../superpowers/qa/2026-12-21-research-radar-integration-audit.md#task-48211).
-
 Select a local academic run in **Runs → Radar analysis**. Review the configured
 model and daily limits. **Enable / update** authorizes sending stored and future
 paper titles and available abstracts from that source to this model. The choice
@@ -285,8 +279,14 @@ While Chatbook runs, the worker checks for work once a minute, one request at
 a time. It reserves a conservative token estimate and projected USD cost before
 each attempt. Unknown pricing blocks the call. The daily allowance resets at
 midnight UTC. These limits use catalog estimates and cannot guarantee a provider's
-final invoice. Sent requests consume their reservation. After three transport
-failures, **Retry** authorizes a new attempt cycle within the remaining allowance.
+final invoice.
+
+Radar checks your current limits and today's usage again just before sending.
+Lowering a limit can stop a queued request even if you keep the same model.
+Disabling analysis or failing the final restore check before sending uses
+no budget or retry attempt. Once the model call starts, the estimate counts
+even if the call fails or you cancel it. After three transport failures,
+**Retry** authorizes a new attempt cycle within the remaining allowance.
 
 Automatic analysis skips papers with blocking notices, including corrections,
 retractions and superseded versions. A notice found before dispatch releases
@@ -423,9 +423,9 @@ its initial backfill before comparisons are available.
 
 ### Review papers with Library
 
-If collection updates a paper while you open a comparison, the quoted
-finding and displayed abstract can come from different revisions. Reopen
-the comparison and check the original before accepting a note addition.
+Radar reads the quoted findings, abstract, source version and notices together.
+If the evidence changes during retrieval, Radar withholds the comparison.
+Reopen it to review the latest evidence before accepting a note addition.
 
 Select an academic run in **Runs → Radar analysis → Review papers with Library**.
 Use **Space** to select up to 12 papers. You can compare stored titles and
