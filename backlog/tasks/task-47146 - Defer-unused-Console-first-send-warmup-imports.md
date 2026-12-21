@@ -36,6 +36,8 @@ Avoid paying for profile interviews, recovery catalogs and SSH execution in ordi
 - [x] #18 Historical bootstrap, migration and restore checks cover the integrated sync schema.
 - [x] #19 Sync API, application service, SQL ownership, modal and review boundary checks account for current routes.
 - [x] #20 Console send recovery, roleplay, trace index and media duplicate behavior pass targeted regressions. Voice retries reject unexpected attachment names for either role. The voice benchmark samples all forbidden locators at the original volumes.
+- [ ] #21 Native transfers use scoped SDK methods with HTTP coverage and retain current companion isolation.
+- [ ] #22 Verify original file names and bytes, replica inventory counts and unrelated voice owners.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -63,6 +65,7 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 16. Reproduce a delayed first lock, allow time for both test leases and rerun the ownership cases.
 17. Pin both companion test environments and account for their five subprocess consumers per TASK-42520.
 18. Compare the dev #4140 failures against actual schema and runtime contracts, repair affected integration points and verify each group independently before requeueing. Preserve security checks and prior coverage.
+19. Retain scoped client operations from #4304, file checks from #4305, mutation documentation from #4306 and voice controls from #4307. ADR required: no. ADR path: backlog/decisions/377-production-sync-owner-transactions.md. Reason: existing transfer and ownership contracts remain in place.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes

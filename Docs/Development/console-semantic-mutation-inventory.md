@@ -24,11 +24,10 @@ that coordinator.
   generation provenance, legacy exchange capture, or trajectory diagnostics.
   These values do not change the provider-neutral message envelope.
 
-The structural test records 45 live SQL sink identities and 69 boundary call
-identities: 69 model-visible, 15 visibility/ownership-only, and 30
-presentation-only identities in total. These are route-layer identities, not 114
-distinct user actions; a public action appears once at its boundary and again at
-the SQL sink it reaches.
+The structural test records 45 live SQL sink identities and 69 boundary call identities.
+The census includes 69 model-visible, 15 visibility/ownership-only, and 30
+presentation-only routes. A single user action can appear at both the public
+boundary and the SQL sink it reaches.
 
 ## Public owners and behavior
 
@@ -52,6 +51,7 @@ user-facing ownership chain and must be reviewed when a route changes.
 | Import | model-visible plus visibility | `ChatbookImporter.import_chatbook` via `_import_conversations` / `_import_conversations_with_database`; `Character_Chat_Lib.load_chat_history_from_file_and_save_to_db` | creates messages/attachments; V2 graph restoration writes variant/selection/tombstone fields |
 | Provider-continuation fallback create/update/discard | model-visible | `ConsoleChatStore.persist_provider_continuation_event`, `ConsoleChatStore.discard_provider_continuation` | `CharactersRAGDB.create_assistant_with_continuation` or `update_provider_continuation` through the persistence DB handle |
 | Sync create/update/delete | model-visible plus visibility | `SyncEnvelopeApplier.apply` → `ChatSyncAdapter.apply` → `_ContinuationValidatingChatStore` → `CharactersRAGDBChatSyncSource.append_chat_message`/`delete_chat_message` | create/update changes the canonical envelope; delete retains those bytes and changes only tombstone visibility/ownership plus graph epoch |
+| Personal Chat replica | model-visible plus visibility | `ChatReplicaOwner.apply` → `_project` | `add_message` saves plain messages. `add_message_with_semantic_sidecars` saves the first attachment on the message and the rest as ordered sidecars. `soft_delete_message` retains their bytes. |
 | Regeneration variants in legacy DB API | model-visible plus visibility | `CharactersRAGDB.create_message_variant`, `select_message_variant` | new variant row plus selected/total flags |
 | Research completion handoff | model-visible | `insert_research_completion_message` | assistant `add_message` |
 | Voice pair promotion | model-visible | `ChatPersistenceService.commit_completed_voice_pair` | inserts the completed USER/assistant pair with `add_message` |

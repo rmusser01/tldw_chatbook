@@ -1353,6 +1353,9 @@ def test_a_root_fork_destination_refuses_a_parent():
         ("hook_assistant", "committed", "assistant"),
         ("hook_parent", "committed", "assistant"),
         ("sync_undo", "pending", "user"),
+        ("sync_undo", "committed", "assistant"),
+        ("sync_undo", "unrelated", "user"),
+        ("research_details", "unrelated", "user"),
         ("research_details", "committed", "assistant"),
         ("fleet", "pending", "user"),
         ("fleet", "pending", "assistant"),
@@ -1377,7 +1380,11 @@ def test_voice_promotion_refuses_foreign_locator_ownership_without_mutation(
         else identities.assistant_message_id
     )
     if scenario == "unrelated":
-        message_id = root_id if locator == "hook_parent" else "unrelated-owned-id"
+        message_id = (
+            root_id
+            if locator in {"hook_parent", "research_details"}
+            else "unrelated-owned-id"
+        )
 
     # Every row obeys the actual SQLite constraints, including the hook parent FK.
     connection = db_instance.get_connection()

@@ -6708,18 +6708,28 @@ async def test_selected_identical_files_have_independent_library_records(
     tmp_path: Path,
 ) -> None:
     """Shared original bytes must not collapse separately selected local files."""
+    from tldw_chatbook.DB.media_originals import open_original, original_for
+
     db = _make_db(tmp_path)
     app = _IngestRunnerHarness(db)
-    media_ids = set()
+    body = "identical body " * 20
+    ids = set()
     async with app.run_test() as pilot:
         for name in ("report.txt", "copy_of_report.txt"):
-            path = _write_text_file(tmp_path, name, "identical body " * 20)
-            job = app.submit_library_ingest_job(source_path=str(path))
-            done = await _wait_for_job_state(app, pilot, job.job_id, IngestJobState.DONE)
+            source = _write_text_file(tmp_path, name, body)
+            job = app.submit_library_ingest_job(source_path=str(source))
+            done = await _wait_for_job_state(
+                app, pilot, job.job_id, IngestJobState.DONE
+            )
             assert done.media_id is not None
             assert done.progress["message"].startswith("Imported ")
-            media_ids.add(done.media_id)
-        assert len(media_ids) == 2
+            ids.add(done.media_id)
+            row = db.get_media_by_id(done.media_id)
+            original = original_for(db, row["uuid"])
+            assert original is not None and original.filename == name
+            with open_original(db, original) as stream:
+                assert stream.read() == body.encode()
+        assert len(ids) == 2
         await _wait_for_runner_idle(app, pilot)
 
 

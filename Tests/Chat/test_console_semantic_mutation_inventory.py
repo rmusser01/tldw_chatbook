@@ -3827,7 +3827,10 @@ def test_inventory_document_exists_and_names_the_contract() -> None:
     assert "ADR-337" in inventory
     assert "Hard deletion" in inventory
     assert "Generated and dynamic SQL" in inventory
-    assert "45 live SQL sink identities and 69 boundary call" in inventory
+    assert (
+        f"{len(DIRECT_SQL_ROUTE_CLASSIFICATION)} live SQL sink identities and "
+        f"{len(BOUNDARY_CALL_ROUTE_CLASSIFICATION)} boundary call identities"
+    ) in inventory
     all_classifications = (
         *DIRECT_SQL_ROUTE_CLASSIFICATION.values(),
         *BOUNDARY_CALL_ROUTE_CLASSIFICATION.values(),
@@ -5692,6 +5695,7 @@ def test_public_owner_table_is_labeled_manual_and_names_required_owners() -> Non
         "ConsoleChatStore.persist_provider_continuation_event",
         "SyncEnvelopeApplier.apply",
         "ChatSyncAdapter.apply",
+        "ChatReplicaOwner.apply",
         "ConsoleChatStore.commit_full_capture_purge",
         "ConsoleChatStore.write_trajectory_rows",
         "ConsoleChatStore.set_message_usage",
