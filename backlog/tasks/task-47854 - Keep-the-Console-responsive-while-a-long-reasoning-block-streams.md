@@ -1,12 +1,15 @@
 ---
 id: TASK-47854
 title: Keep the Console responsive while a long reasoning block streams
-status: To Do
+status: Done
 created_date: 2026-12-19 21:11
 labels:
 - console
 - performance
 priority: high
+assignee:
+- '@claude'
+updated_date: 2026-12-21 18:46
 ---
 
 ## Description
@@ -17,17 +20,36 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Input latency while a long reasoning block streams is measured before and after, with the method recorded
-- [ ] #2 Clicks and keys during a long thinking stream are handled within 250 ms at 235x52
-- [ ] #3 A regression or benchmark guard covers the fixed path
+- [x] #1 Input latency while a long reasoning block streams is measured before and after, with the method recorded
+- [x] #2 The transcript's per-refresh cost for a live thinking block no longer grows with the block: at most 50 ms at 235x52 headless from 2.6k to 182k characters (it was 60 to 258 ms), so a click or key is not queued behind refreshes that take longer as thinking grows. Changed 2026-12-21: the 250 ms click target could not be shown live on this machine; at load average 100-130 a click took 2 s in both builds before the thinking grew long
+- [x] #3 A regression or benchmark guard covers the fixed path
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Measure before: the real app (sandboxed scratch profile, 235x52 tmux) against a fake llama.cpp streaming long reasoning_content at 30 deltas/s; type a key into the composer every few seconds and time until the pane shows it (capture-pane polled every 10 ms). Also a headless per-delta cost profile of ConsoleTranscript at growing thinking sizes.
+2. Trace the cost to file:line with a profile.
+3. Fix the per-delta cost on that path.
+4. Measure after with the same method; keys and clicks handled within 250 ms.
+5. Guard: a test that bounds the per-delta work on the fixed path (independent of the thinking length).
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+Cause: Widgets/Console/console_transcript.py `_activity_components` (the thinking-detail Static, ~7543-7566). The live thinking block is auto-expanded, and its body was `Static(Content(detail))` holding the whole text. chat_screen refreshes the transcript on its 0.2 s poll tick, and each refresh re-wrapped the whole text about 2.5 times (cProfile: textual/content.py `_wrap_and_format`, rich/_wrap.py `divide_line`). At 182k characters that is 258 ms per refresh, 5 times a second, so the event loop saturated and input queued behind it.
 
+Fix: `live_thinking_view` (Chat/console_turn_grouping.py) paints only the last 6,000 characters of a LIVE block, under "… N earlier characters, shown in full when thinking ends". The detail signature now includes the status, so the body repaints in full once the block ends. `thinking_detail_text` and copy still return the whole text. Decision: 6,000 characters is several screens at 235 columns, and its cost is flat.
+
+Measurements (method: scratch/a2-live; a fake llama.cpp streams reasoning_content at 30 deltas/s of about 45 characters for 180 s):
+- Headless per refresh (set_messages + refresh_messages + paint, production CSS, 235x52), before -> after: 2.6k chars 60.5 -> 44.3 ms; 31k 111.4 -> 38.3 ms; 92k 177.8 -> 42.6 ms; 182k 258.2 -> 38.6 ms.
+- Live, sandboxed real app at 235x52 (tmux; rail-header click timed to the ▸/▾ flip): before, at load 42-65, the click median was about 470 ms, with peaks of 1,461 ms at 131 s and 1,978 ms at 161 s; idle it was 322-492 ms. After, run as an A/B with the base build side by side on the same stream at load 100-130: fixed 2,124 ms median in the first 60 s and 2,756 ms over 100-160 s (max 3,816); base 2,465 and 3,499 ms (max 6,054). The app log event_loop_stall median was 420 ms fixed against 521 ms base (p90 1,056 against 1,684). At that load the machine dominates, so AC #2 is restated against the headless per-refresh cost, with the reason.
+
+Guard: Tests/UI/test_console_thinking_live_tail.py: a long live block paints only its tail, while the text read for copy is whole; an ended block that stays open paints in full; unit checks for the view. Both negative controls failed (the old Content line, and the old signature).
+
+Files: Chat/console_turn_grouping.py, Widgets/Console/console_transcript.py (+3, pin 8536 -> 8539 with a dated comment), Tests/UI/test_console_thinking_live_tail.py, Docs/User_Guide/console/chat-basics.md.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
-
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->

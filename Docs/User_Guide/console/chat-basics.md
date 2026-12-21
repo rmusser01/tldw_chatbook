@@ -774,6 +774,10 @@ to hidden chain-of-thought.
   occurs, the terminal state is the fallback boundary. Expanding or collapsing
   it manually cancels that pending automatic transition. Reopened conversation
   history starts collapsed.
+- While thinking streams, an open disclosure shows only its last 6,000
+  characters, under "… 182,320 earlier characters, shown in full when
+  thinking ends", so a long block never slows the Console down. Once the
+  block ends it shows in full, and copying it always takes the whole text.
 - Stopped and failed replies retain only evidence that actually arrived. They
   do not synthesize a completed thought. A no-event turn remains without a
   Thinking row.

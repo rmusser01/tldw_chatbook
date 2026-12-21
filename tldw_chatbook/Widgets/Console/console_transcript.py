@@ -100,6 +100,7 @@ from tldw_chatbook.Chat.console_turn_grouping import (
     ConsoleTranscriptUnit,
     build_transcript_unit_spans,
     group_console_transcript_messages,
+    live_thinking_view,
     ordered_assistant_activities,
     project_thinking_activities,
 )
@@ -7539,7 +7540,7 @@ class ConsoleTranscript(VerticalScroll):
             detail_widgets = (
                 (
                     Static(
-                        Content(detail),
+                        Content(live_thinking_view(detail, activity.status)),
                         id=f"console-thinking-detail-{message_dom_token(activity_id)}",
                         classes="console-thinking-detail",
                         markup=False,
@@ -7557,7 +7558,9 @@ class ConsoleTranscript(VerticalScroll):
                 detail_available=detail is not None,
                 action_signature=(),
                 detail_signature=(
-                    (("thinking-detail", activity_id, detail),) if expanded else ()
+                    (("thinking-detail", activity_id, detail, activity.status),)
+                    if expanded
+                    else ()
                 ),
             )
         presentation = activity.activity_presentation or ConsoleActivityPresentation(

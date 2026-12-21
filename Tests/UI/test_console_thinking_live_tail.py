@@ -1,0 +1,89 @@
+"""A live thinking body paints a bounded tail (TASK-47854).
+
+Measured (2026-12-21, 235x52, production stylesheet): wrapping a live block's
+whole text on every 0.2 s Console refresh cost 60 ms at 2.6k characters and
+258 ms at 182k, so a long block left the app behind its own refreshes and a
+click on the rail took up to 2 s. The live body now paints its last
+LIVE_THINKING_TAIL_CHARS characters; the ended block paints in full.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+
+from Tests.private_profile import private_profile_test
+from Tests.UI.test_console_thinking_disclosures import (
+    ThinkingTranscriptHarness,
+    _assistant,
+    _disclosure,
+    _displayable,
+)
+from tldw_chatbook.Chat.console_turn_grouping import LIVE_THINKING_TAIL_CHARS
+from tldw_chatbook.Provider_Contract.thinking_blocks import ThinkingEnvelope
+from tldw_chatbook.Widgets.Console.console_transcript import ConsoleTranscript
+
+LONG = "".join(f"Row {n}: ghost at ({n % 28}, {n % 31}). " for n in range(6000))
+
+
+def _body(transcript, message) -> str:
+    disclosure = _disclosure(transcript, message)
+    return str(disclosure.detail_stack.children[0].content)
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_long_live_block_paints_only_its_end_and_copies_all_of_it(request):
+    assert len(LONG) > 20 * LIVE_THINKING_TAIL_CHARS
+    app = ThinkingTranscriptHarness()
+    live = _assistant(blocks=(_displayable(LONG),))
+
+    async with app.run_test(size=(235, 52)):
+        transcript = app.query_one(ConsoleTranscript)
+        transcript.set_messages([live], session_id="s")
+        await transcript.refresh_messages()
+
+        painted = _body(transcript, live)
+        hidden = len(LONG) - LIVE_THINKING_TAIL_CHARS
+        assert painted.startswith(
+            f"… {hidden:,} earlier characters, shown in full when thinking ends\n"
+        )
+        assert painted.endswith(LONG[-LIVE_THINKING_TAIL_CHARS:])
+        assert len(painted) < LIVE_THINKING_TAIL_CHARS + 80
+        activity_id = _disclosure(transcript, live).activity_message_id
+        assert transcript.thinking_detail_text(activity_id) == LONG
+
+        grown = LONG + "Row 6000: done. "
+        streaming = replace(live, thinking=ThinkingEnvelope((_displayable(grown),)))
+        transcript.set_messages([streaming], session_id="s")
+        await transcript.refresh_messages()
+        assert _body(transcript, streaming).endswith("Row 6000: done. ")
+        assert len(_body(transcript, streaming)) < LIVE_THINKING_TAIL_CHARS + 80
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_the_ended_block_paints_in_full_when_opened(request):
+    app = ThinkingTranscriptHarness()
+    live = _assistant(blocks=(_displayable(LONG),))
+
+    async with app.run_test(size=(235, 52)):
+        transcript = app.query_one(ConsoleTranscript)
+        transcript.set_messages([live], session_id="s")
+        await transcript.refresh_messages()
+        disclosure = _disclosure(transcript, live)
+        transcript._manual_thinking_disclosures.add(disclosure.activity_message_id)
+
+        ended = replace(live, content="The plan.", status="complete")
+        transcript.set_messages([ended], session_id="s")
+        await transcript.refresh_messages()
+
+        assert _body(transcript, ended) == LONG
+
+
+def test_a_short_or_ended_block_is_painted_as_it_is():
+    from tldw_chatbook.Chat.console_turn_grouping import live_thinking_view
+
+    assert live_thinking_view("short", "live") == "short"
+    assert live_thinking_view(LONG, "complete") == LONG
