@@ -1794,14 +1794,25 @@ def load_global_user_instructions(
     agents_dir = base / ".agents"
     target = agents_dir / "AGENTS.md"
     try:
-        if (
-            agents_dir.is_symlink()
-            or not agents_dir.is_dir()
-            or target.is_symlink()
-            or not target.is_file()
-        ):
+        if agents_dir.is_symlink() or not agents_dir.is_dir():
             return None
-        raw = target.read_bytes()
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(str(target), flags)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+                return None
+            chunks: list[bytes] = []
+            remaining = max_bytes + 1
+            while remaining > 0:
+                piece = os.read(fd, min(8192, remaining))
+                if not piece:
+                    break
+                chunks.append(piece)
+                remaining -= len(piece)
+            raw = b"".join(chunks)
+        finally:
+            os.close(fd)
     except OSError:
         return None
     if len(raw) > max_bytes:

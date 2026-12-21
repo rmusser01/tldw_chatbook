@@ -168,6 +168,11 @@ class HeadlessTurnRequest:
     workspace: str | None = None
     approval_mode: ApprovalMode = "fail-closed"
     run_id: str = field(default_factory=lambda: uuid4().hex[:12])
+    history: tuple[Mapping[str, Any], ...] = ()
+    max_turns: int = 8
+    max_tokens: int | None = None
+    read_only: bool = False
+    enable_tools: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,6 +208,129 @@ HeadlessTurnRunner = Callable[
 ]
 
 
+def _extract_reply_fields(
+    raw_reply: Any,
+) -> tuple[str, str, list[dict[str, Any]], dict[str, Any]]:
+    """Extract ``(text, reasoning, tool_calls, usage)`` from a ``chat_api_call`` return value."""
+    if isinstance(raw_reply, str):
+        return raw_reply, "", [], {}
+    if not isinstance(raw_reply, Mapping):
+        return "", "", [], {}
+    usage = dict(raw_reply.get("usage")) if isinstance(raw_reply.get("usage"), Mapping) else {}
+    choices = raw_reply.get("choices")
+    if isinstance(choices, list) and choices and isinstance(choices[0], Mapping):
+        msg = choices[0].get("message")
+        if isinstance(msg, Mapping):
+            content = msg.get("content")
+            text = content if isinstance(content, str) else ""
+            reasoning = str(msg.get("reasoning_content") or "")
+            raw_calls = msg.get("tool_calls")
+            tool_calls = (
+                [dict(c) for c in raw_calls if isinstance(c, Mapping)]
+                if isinstance(raw_calls, list)
+                else []
+            )
+            return text, reasoning, tool_calls, usage
+    fallback_text = raw_reply.get("content") or raw_reply.get("text") or ""
+    return (fallback_text if isinstance(fallback_text, str) else ""), "", [], usage
+
+
+def _build_headless_local_tools(
+    cwd: Path | None, *, read_only: bool
+) -> tuple[list[dict[str, Any]], dict[str, Callable[[Mapping[str, Any]], str]], set[str]]:
+    """Compose viewless ``fs_*`` tools scoped strictly to ``cwd``."""
+    if cwd is None or not Path(cwd).is_dir():
+        return [], {}, set()
+    root = Path(cwd).resolve()
+    try:
+        from tldw_chatbook.Tools import local_tool_impls as lti
+    except Exception:
+        return [], {}, set()
+
+    schemas: list[dict[str, Any]] = []
+    executors: dict[str, Callable[[Mapping[str, Any]], str]] = {}
+    mutating: set[str] = set()
+
+    specs = (
+        (
+            "fs_list",
+            "list_directory",
+            "List files and directories under the admitted workspace root.",
+            {"type": "object", "properties": {"path": {"type": "string", "default": "."}}},
+            False,
+            lambda a: str(lti.list_directory(str(a.get("path") or "."), workspace_root=root)),
+        ),
+        (
+            "fs_read",
+            "read_file",
+            "Read a UTF-8 file under the admitted workspace root.",
+            {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
+            False,
+            lambda a: str(lti.read_file(str(a["path"]), workspace_root=root)),
+        ),
+        (
+            "fs_glob",
+            "glob_files",
+            "Find files matching a glob pattern under the admitted workspace root.",
+            {"type": "object", "properties": {"pattern": {"type": "string"}}, "required": ["pattern"]},
+            False,
+            lambda a: str(lti.glob_files(str(a["pattern"]), workspace_root=root)),
+        ),
+        (
+            "fs_grep",
+            "grep_files",
+            "Search text across files under the admitted workspace root.",
+            {"type": "object", "properties": {"pattern": {"type": "string"}}, "required": ["pattern"]},
+            False,
+            lambda a: str(lti.grep_files(str(a["pattern"]), workspace_root=root)),
+        ),
+        (
+            "fs_write",
+            "write_file",
+            "Write a UTF-8 file under the admitted workspace root.",
+            {
+                "type": "object",
+                "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+                "required": ["path", "content"],
+            },
+            True,
+            lambda a: str(
+                lti.write_file(str(a["path"]), str(a["content"]), workspace_root=root)
+            ),
+        ),
+    )
+
+    for name, impl_attr, desc, params, is_mutating, fn in specs:
+        if is_mutating and read_only:
+            continue
+        if not hasattr(lti, impl_attr):
+            continue
+        schemas.append(
+            {
+                "type": "function",
+                "function": {"name": name, "description": desc, "parameters": params},
+            }
+        )
+        executors[name] = fn
+        if is_mutating:
+            mutating.add(name)
+    return schemas, executors, mutating
+
+
+def _resolve_headless_api_key(provider: str) -> str | None:
+    try:
+        from tldw_chatbook.Chat.provider_readiness import get_provider_readiness
+        from tldw_chatbook.config import get_runtime_config_snapshot
+
+        cfg = get_runtime_config_snapshot().values
+        readiness = get_provider_readiness(provider, cfg)
+        if readiness.ready and readiness.api_key:
+            return readiness.api_key
+    except Exception:
+        pass
+    return None
+
+
 def default_headless_turn_runner(
     request: HeadlessTurnRequest,
     approval_policy: HeadlessApprovalPolicy,
@@ -210,14 +338,14 @@ def default_headless_turn_runner(
     cancel_event: threading.Event,
     drain_steering: Callable[[], list[str]],
 ) -> HeadlessTurnOutcome:
-    """Execute one viewless turn via ``Chat_Functions.chat_api_call`` (no Textual import)."""
-    del approval_policy, drain_steering
+    """Execute one viewless multi-turn agentic loop without importing Textual."""
+    provider = request.provider or "openai"
     emit(
         HeadlessEvent(
             kind="run_start",
             run_id=request.run_id,
             data={
-                "provider": request.provider or "",
+                "provider": provider,
                 "model": request.model or "",
                 "cwd": str(request.cwd) if request.cwd else None,
             },
@@ -238,27 +366,166 @@ def default_headless_turn_runner(
 
     from tldw_chatbook.Chat.Chat_Functions import chat_api_call
 
+    messages: list[dict[str, Any]] = [
+        dict(entry) for entry in request.history if isinstance(entry, Mapping)
+    ]
+    messages.append({"role": "user", "content": request.prompt})
+
+    tool_schemas, tool_executors, mutating_tools = (
+        _build_headless_local_tools(request.cwd, read_only=request.read_only)
+        if request.enable_tools
+        else ([], {}, set())
+    )
+    resolved_key = _resolve_headless_api_key(provider)
+    max_rounds = max(1, int(request.max_turns))
+    last_text = ""
+    total_usage: dict[str, Any] = {}
+    outcome: HeadlessTurnOutcome | None = None
+
     try:
-        raw_reply = chat_api_call(
-            api_endpoint=request.provider or "openai",
-            messages_payload=[{"role": "user", "content": request.prompt}],
-            model=request.model,
-            streaming=False,
-        )
-        text = raw_reply if isinstance(raw_reply, str) else str(raw_reply or "")
-        if text:
-            emit(
-                HeadlessEvent(
-                    kind="text_delta", run_id=request.run_id, data={"delta": text}
+        for _turn_idx in range(max_rounds):
+            if cancel_event.is_set():
+                outcome = HeadlessTurnOutcome(
+                    run_id=request.run_id,
+                    status="cancelled",
+                    final_text=last_text,
+                    error="Cancelled",
+                    usage=total_usage,
                 )
+                break
+            for steer_msg in drain_steering():
+                if steer_msg:
+                    messages.append({"role": "user", "content": steer_msg})
+
+            call_kwargs: dict[str, Any] = {
+                "api_endpoint": provider,
+                "messages_payload": messages,
+                "model": request.model,
+                "streaming": False,
+            }
+            if resolved_key:
+                call_kwargs["api_key"] = resolved_key
+            if tool_schemas:
+                call_kwargs["tools"] = tool_schemas
+            if request.max_tokens is not None:
+                call_kwargs["max_tokens"] = int(request.max_tokens)
+
+            raw_reply = chat_api_call(**call_kwargs)
+            text, reasoning, tool_calls, usage = _extract_reply_fields(raw_reply)
+            if reasoning:
+                emit(
+                    HeadlessEvent(
+                        kind="thinking_delta",
+                        run_id=request.run_id,
+                        data={"delta": reasoning},
+                    )
+                )
+            if text:
+                last_text = text
+                emit(
+                    HeadlessEvent(
+                        kind="text_delta",
+                        run_id=request.run_id,
+                        data={"delta": text},
+                    )
+                )
+            if usage:
+                total_usage = dict(usage)
+                emit(
+                    HeadlessEvent(
+                        kind="usage", run_id=request.run_id, data={"usage": total_usage}
+                    )
+                )
+
+            if not tool_calls:
+                outcome = HeadlessTurnOutcome(
+                    run_id=request.run_id,
+                    status="done",
+                    final_text=last_text,
+                    usage=total_usage,
+                )
+                break
+
+            messages.append(
+                {"role": "assistant", "content": text, "tool_calls": tool_calls}
             )
-        outcome = HeadlessTurnOutcome(
-            run_id=request.run_id, status="done", final_text=text
-        )
+            denied_any = False
+            for idx, call in enumerate(tool_calls):
+                call_id = str(call.get("id") or f"call_{idx}")
+                fn_obj = call.get("function") if isinstance(call.get("function"), Mapping) else {}
+                tool_name = str(fn_obj.get("name") or "")
+                raw_args = fn_obj.get("arguments")
+                if isinstance(raw_args, str):
+                    try:
+                        parsed_args = json.loads(raw_args) if raw_args.strip() else {}
+                    except json.JSONDecodeError:
+                        parsed_args = {}
+                elif isinstance(raw_args, Mapping):
+                    parsed_args = dict(raw_args)
+                else:
+                    parsed_args = {}
+                if not isinstance(parsed_args, Mapping):
+                    parsed_args = {}
+
+                emit(
+                    HeadlessEvent(
+                        kind="tool_call",
+                        run_id=request.run_id,
+                        data={"call_id": call_id, "name": tool_name, "arguments": dict(parsed_args)},
+                    )
+                )
+                effective_state: Literal["allow", "ask", "deny"] = (
+                    "ask" if tool_name in mutating_tools else "allow"
+                )
+                decision = approval_policy.evaluate(
+                    tool_name, effective_state, parsed_args
+                )
+                if not decision.allowed:
+                    denied_any = True
+                    result_text = json.dumps(
+                        {"ok": False, "denied": True, "reason": decision.reason}
+                    )
+                elif tool_name not in tool_executors:
+                    result_text = json.dumps(
+                        {"ok": False, "error": f"Unknown tool: {tool_name}"}
+                    )
+                else:
+                    try:
+                        result_text = tool_executors[tool_name](parsed_args)
+                    except Exception as exc:
+                        result_text = json.dumps({"ok": False, "error": str(exc)})
+                emit(
+                    HeadlessEvent(
+                        kind="tool_result",
+                        run_id=request.run_id,
+                        data={"call_id": call_id, "name": tool_name, "result": result_text},
+                    )
+                )
+                messages.append(
+                    {"role": "tool", "tool_call_id": call_id, "content": result_text}
+                )
+            if denied_any and approval_policy.mode == "fail-closed":
+                outcome = HeadlessTurnOutcome(
+                    run_id=request.run_id,
+                    status="denied",
+                    final_text=last_text,
+                    error="Tool call denied by fail-closed non-interactive approval policy.",
+                    usage=total_usage,
+                )
+                break
+        if outcome is None:
+            outcome = HeadlessTurnOutcome(
+                run_id=request.run_id,
+                status="stuck",
+                final_text=last_text,
+                error=f"Reached max_turns ({max_rounds}) without final response.",
+                usage=total_usage,
+            )
     except Exception as exc:
         outcome = HeadlessTurnOutcome(
-            run_id=request.run_id, status="error", error=str(exc)
+            run_id=request.run_id, status="error", error=str(exc), usage=total_usage
         )
+
     emit(
         HeadlessEvent(
             kind="terminal",
@@ -346,6 +613,8 @@ class HeadlessRpcServer:
             self._stdout.flush()
 
     def _send_result(self, req_id: Any, result: Mapping[str, Any]) -> None:
+        if req_id is None:
+            return
         self._send({"jsonrpc": "2.0", "id": req_id, "result": dict(result)})
 
     def _send_error(self, req_id: Any, code: int, message: str) -> None:
@@ -360,7 +629,13 @@ class HeadlessRpcServer:
     def _send_notification(self, method: str, params: Mapping[str, Any]) -> None:
         self._send({"jsonrpc": "2.0", "method": method, "params": dict(params)})
 
-    def _rpc_approve(self, tool_name: str, args: Mapping[str, Any]) -> bool:
+    def _rpc_approve(
+        self,
+        tool_name: str,
+        args: Mapping[str, Any],
+        *,
+        cancel_event: threading.Event | None = None,
+    ) -> bool:
         approval_id = uuid4().hex[:12]
         gate = threading.Event()
         holder: list[bool] = [False]
@@ -370,7 +645,14 @@ class HeadlessRpcServer:
             "approval.request",
             {"approval_id": approval_id, "tool_name": tool_name, "arguments": dict(args)},
         )
-        gate.wait(timeout=30.0)
+        deadline = 30.0
+        elapsed = 0.0
+        while elapsed < deadline:
+            if cancel_event is not None and cancel_event.is_set():
+                break
+            if gate.wait(timeout=0.05):
+                break
+            elapsed += 0.05
         with self._state_lock:
             self._pending_approvals.pop(approval_id, None)
         return bool(holder[0])
@@ -387,7 +669,9 @@ class HeadlessRpcServer:
         policy = HeadlessApprovalPolicy(
             mode=request.approval_mode,
             sandbox_verified=self._sandbox_verified,
-            rpc_approver=self._rpc_approve,
+            rpc_approver=lambda name, a: self._rpc_approve(
+                name, a, cancel_event=cancel_event
+            ),
         )
 
         def emit(event: HeadlessEvent) -> None:
@@ -422,9 +706,15 @@ class HeadlessRpcServer:
             if not isinstance(msg, dict) or not isinstance(msg.get("method"), str):
                 self._send_error(msg.get("id") if isinstance(msg, dict) else None, -32600, "Invalid Request")
                 continue
-            req_id = msg.get("id")
+            is_notification = "id" not in msg
+            req_id = None if is_notification else msg.get("id")
             method = msg["method"]
-            params = msg.get("params") if isinstance(msg.get("params"), Mapping) else {}
+            raw_params = msg.get("params")
+            if raw_params is not None and not isinstance(raw_params, Mapping):
+                if not is_notification:
+                    self._send_error(req_id, -32602, "params must be an object")
+                continue
+            params = raw_params if isinstance(raw_params, Mapping) else {}
 
             if method == "initialize":
                 self._send_result(
@@ -444,14 +734,49 @@ class HeadlessRpcServer:
             elif method == "turn.submit":
                 prompt = str(params.get("prompt") or "").strip()
                 if not prompt:
-                    self._send_error(req_id, -32602, "prompt is required")
+                    if not is_notification:
+                        self._send_error(req_id, -32602, "prompt is required")
                     continue
+                with self._state_lock:
+                    busy = (
+                        self._active_thread is not None
+                        and self._active_thread.is_alive()
+                    )
+                if busy:
+                    if not is_notification:
+                        self._send_error(
+                            req_id, -32000, "A turn is already in progress; cancel or wait first"
+                        )
+                    continue
+                resolved_cwd = self._cwd
+                if params.get("cwd"):
+                    candidate_cwd = Path(str(params["cwd"])).expanduser().resolve()
+                    if self._cwd is not None:
+                        base_cwd = self._cwd.resolve()
+                        if not (
+                            candidate_cwd == base_cwd
+                            or candidate_cwd.is_relative_to(base_cwd)
+                        ):
+                            if not is_notification:
+                                self._send_error(
+                                    req_id,
+                                    -32602,
+                                    f"Requested cwd {candidate_cwd} is outside admitted root {base_cwd}",
+                                )
+                            continue
+                    if not candidate_cwd.is_dir():
+                        if not is_notification:
+                            self._send_error(
+                                req_id, -32602, f"cwd is not an existing directory: {candidate_cwd}"
+                            )
+                        continue
+                    resolved_cwd = candidate_cwd
                 cancel_event = threading.Event()
                 request = HeadlessTurnRequest(
                     prompt=prompt,
                     provider=str(params.get("provider") or self._provider or "") or None,
                     model=str(params.get("model") or self._model or "") or None,
-                    cwd=Path(params["cwd"]) if params.get("cwd") else self._cwd,
+                    cwd=resolved_cwd,
                     approval_mode=self._approval_mode,
                 )
                 worker = threading.Thread(

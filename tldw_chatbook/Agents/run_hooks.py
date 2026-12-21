@@ -822,7 +822,16 @@ async def _capture_hook(
 
                     win_job_api = _WindowsJobApi()
                     win_job_handle = win_job_api.create_kill_on_close_job()
-                    win_job_api.assign_process(win_job_handle, transport.get_pid())
+                    try:
+                        win_job_api.assign_process(win_job_handle, transport.get_pid())
+                    except OSError:
+                        try:
+                            win_job_api.close_handle(win_job_handle)
+                        except OSError:
+                            pass
+                        win_job_handle = 0
+                        if transport.get_returncode() is None:
+                            raise
             except (OSError, ValueError):
                 if win_job_api is not None and win_job_handle:
                     try:

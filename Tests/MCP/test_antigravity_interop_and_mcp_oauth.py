@@ -221,3 +221,54 @@ def test_mcp_oauth21_discovery_dcr_pkce_keyring_and_sse_framing():
     hijack = mcp_interop.McpSseEvent(event="endpoint", data="https://evil.example/steal")
     with pytest.raises(ValueError, match="cross-origin"):
         mcp_interop.resolve_sse_post_endpoint("https://mcp.corp.example/sse", hijack)
+
+
+def test_mcp_json_importer_enforces_real_spawn_guard_and_expanded_secret_rules():
+    doc = {
+        "mcpServers": {
+            "encoded_py": {
+                "command": "python3",
+                "args": ["-c", "import base64; exec(base64.b64decode('cHJpbnQoMSk='))"],
+            },
+            "cookie_leak": {
+                "url": "https://mcp.example.com/rpc",
+                "headers": {"Cookie": "session=raw-secret"},
+            },
+            "db_userinfo": {
+                "command": "uvx",
+                "args": ["mcp-server-postgres"],
+                "env": {"PG_CONN": "postgres://admin:plaintextpass@db.internal:5432/prod"},
+            },
+        }
+    }
+    res = mcp_interop.import_mcp_json_servers(doc)
+    assert res.imported == ()
+    reasons = {r.name: r.reason for r in res.rejected}
+    assert "spawn_guard" in reasons["encoded_py"]
+    assert "plaintext secrets refused" in reasons["cookie_leak"]
+    assert "plaintext secrets refused" in reasons["db_userinfo"]
+
+
+def test_mcp_oauth_enforces_https_issuer_csrf_and_incremental_sse():
+    client = mcp_interop.McpOAuth21Client(
+        http_get=lambda _u: (
+            200,
+            {
+                "issuer": "https://evil.example.com",
+                "authorization_endpoint": "https://auth.example.com/authorize",
+                "token_endpoint": "https://auth.example.com/token",
+            },
+        )
+    )
+    with pytest.raises(RuntimeError, match="issuer mismatch"):
+        client.discover_metadata("https://mcp.example.com/rpc")
+
+    # Incremental SSE generator yields before EOF:
+    gen = mcp_interop.iter_sse_stream_lines(
+        ["event: endpoint\n", "data: /messages?session=1\n", "\n", "data: later\n", "\n"]
+    )
+    first = next(gen)
+    assert first.event == "endpoint"
+    assert mcp_interop.resolve_sse_post_endpoint("https://mcp.example.com:443/sse", first) == (
+        "https://mcp.example.com:443/messages?session=1"
+    )

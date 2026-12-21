@@ -588,7 +588,27 @@ def resolve_provider_credential(
     """Resolve the selected credential without overriding an explicit auth mode."""
 
     selected_source = configured_provider_credential_source(provider_settings)
-    configured_key = _valid_api_key(provider_settings.get("api_key"))
+    raw_api_key = provider_settings.get("api_key")
+    if isinstance(raw_api_key, str) and raw_api_key.strip().lower().startswith("keyring:"):
+        from tldw_chatbook.LLM_Calls.provider_credentials_and_cooldown import (
+            KEYRING_SENTINEL_PREFIX,
+            resolve_provider_credential as resolve_keyring_provider_credential,
+        )
+
+        ref_provider = raw_api_key.strip()[len(KEYRING_SENTINEL_PREFIX) :].strip() or provider_key
+        resolved_secret, _source_label = resolve_keyring_provider_credential(
+            ref_provider,
+            config_value=raw_api_key,
+            env=environ,
+        )
+        if resolved_secret:
+            return (
+                resolved_secret,
+                f"config:api_settings.{provider_key}.api_key",
+                None,
+            )
+        return None, None, default_api_key_env_var(provider_key)
+    configured_key = _valid_api_key(raw_api_key)
     env_var_value = provider_settings.get("api_key_env_var")
     configured_env_var = (
         env_var_value.strip()
@@ -892,6 +912,46 @@ def get_provider_readiness(
                 )
             ),
         )
+
+    if (
+        provider_key in {"anthropic", "openai"}
+        and str(provider_settings.get("auth_source") or "").strip().lower()
+        == "oauth_subscription"
+    ):
+        from tldw_chatbook.LLM_Calls.oauth_subscriptions import (
+            OAuthError,
+            OAuthTokenManager,
+        )
+
+        try:
+            resolved_oauth = OAuthTokenManager().resolve_bearer(
+                provider_key, allow_refresh=not background_credentials
+            )
+            return ProviderReadiness(
+                provider=provider_name,
+                provider_key=provider_key,
+                requires_api_key=requires_api_key,
+                ready=True,
+                api_key=resolved_oauth.access_token,
+                api_key_source=f"config:api_settings.{provider_key}.api_key",
+                env_var=None,
+                reason="Ready",
+                recovery=None,
+            )
+        except OAuthError:
+            return ProviderReadiness(
+                provider=provider_name,
+                provider_key=provider_key,
+                requires_api_key=requires_api_key,
+                ready=False,
+                api_key=None,
+                api_key_source=None,
+                env_var=None,
+                reason="Missing API key",
+                recovery=(
+                    f"Sign in with OAuth for {provider_name} or switch auth_source to api_key."
+                ),
+            )
 
     if provider_key == "tldw_server":
         from tldw_chatbook.LLM_Calls.tldw_server_gateway import (

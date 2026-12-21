@@ -8,6 +8,11 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from tldw_chatbook.MCP.interop_oauth_and_import import (
+    ImportedMcpServerSpec as ImportedMcpServerSpec,
+    McpJsonImportResult as McpJsonImportResult,
+    import_mcp_json_servers as import_mcp_json_servers,
+)
 from tldw_chatbook.MCP.local_store import LocalExternalMCPProfile
 
 _PLACEHOLDER_RE = re.compile(r"^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$")

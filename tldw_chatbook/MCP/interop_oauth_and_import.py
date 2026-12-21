@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
 import re
+import secrets
 import time
 from typing import Any, Literal
 from urllib.parse import urljoin, urlsplit
@@ -19,18 +20,22 @@ from tldw_chatbook.LLM_Calls.provider_credentials_and_cooldown import (
     _is_usable_keyring_backend,
     _resolve_backend,
 )
+from tldw_chatbook.MCP.credential_bindings import endpoint_origin
+from tldw_chatbook.MCP.spawn_guard import screen_spawn_command
+from tldw_chatbook.Utils.input_validation import validate_url
 
 MCP_OAUTH_KEYRING_SERVICE = "tldw_chatbook.mcp_oauth"
 
 _ENV_REF_RE = re.compile(r"^\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)$")
 _HEADER_ENV_REF_RE = re.compile(
-    r"^(?:Bearer\s+|Token\s+)?\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)$",
+    r"^(?:Bearer\s+|Token\s+|Basic\s+)?\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)$",
     re.IGNORECASE,
 )
 _SECRET_KEY_HINT_RE = re.compile(
-    r"(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|AUTH|CREDENTIAL|BEARER)",
+    r"(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|AUTH|CREDENTIAL|BEARER|COOKIE|SESSION|DATABASE_URL|CONN_STR|CONNECTION_STRING)",
     re.IGNORECASE,
 )
+_URI_USERINFO_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s@]+:[^/\s@]+@")
 _SHELL_META_RE = re.compile(r"[;&|`$<>()\n\r]")
 
 
@@ -68,7 +73,7 @@ def _validate_secret_env_map(env_map: Mapping[str, Any]) -> tuple[dict[str, str]
         if not isinstance(k, str) or not k.strip() or not isinstance(v, str):
             return None, f"env entry {k!r} must map string to string"
         val = v.strip()
-        if _SECRET_KEY_HINT_RE.search(k) and val and not _ENV_REF_RE.match(val):
+        if (_SECRET_KEY_HINT_RE.search(k) or _URI_USERINFO_RE.match(val)) and val and not _ENV_REF_RE.match(val):
             return (
                 None,
                 f"secret env var {k!r} must use $VAR or ${{VAR}} reference (plaintext secrets refused)",
@@ -83,7 +88,7 @@ def _validate_headers_map(headers_map: Mapping[str, Any]) -> tuple[dict[str, str
         if not isinstance(k, str) or not k.strip() or not isinstance(v, str):
             return None, f"header {k!r} must map string to string"
         val = v.strip()
-        if _SECRET_KEY_HINT_RE.search(k) and val and not _HEADER_ENV_REF_RE.match(val):
+        if (_SECRET_KEY_HINT_RE.search(k) or _URI_USERINFO_RE.match(val)) and val and not _HEADER_ENV_REF_RE.match(val):
             return (
                 None,
                 f"secret header {k!r} must use $VAR / ${{VAR}} reference (plaintext secrets refused)",
@@ -104,11 +109,8 @@ def _validate_stdio_command(
             return None, "command args must be strings"
         argv.append(item)
     try:
-        from tldw_chatbook.MCP.spawn_guard import validate_stdio_argv
-
-        validate_stdio_argv(argv)
-    except ImportError:
-        pass
+        # Fail-closed spawn_guard screening (never catch ImportError to bypass).
+        screen_spawn_command(cmd, argv[1:], raise_on_match=True)
     except Exception as exc:
         return None, f"spawn_guard refused stdio command: {exc}"
     return tuple(argv), None
@@ -249,6 +251,8 @@ class McpOAuthToken:
 class McpOAuth21Client:
     """MCP Client OAuth 2.1 (PKCE + Dynamic Client Registration) with fail-closed OS keyring storage."""
 
+    _CHUNK_SIZE = 1024
+
     def __init__(
         self,
         *,
@@ -256,9 +260,39 @@ class McpOAuth21Client:
         http_post: HttpPostFn | None = None,
         keyring_backend: Any | None = None,
     ) -> None:
-        self._http_get = http_get
-        self._http_post = http_post
+        self._http_get = http_get or self._default_http_get
+        self._http_post = http_post or self._default_http_post
         self._keyring_backend = keyring_backend
+
+    @staticmethod
+    def _default_http_get(url: str) -> tuple[int, Mapping[str, Any]]:
+        import httpx
+
+        with httpx.Client(timeout=15.0, follow_redirects=False) as client:
+            resp = client.get(url, headers={"Accept": "application/json"})
+            try:
+                body = resp.json()
+            except Exception:
+                body = {}
+            return resp.status_code, body if isinstance(body, Mapping) else {}
+
+    @staticmethod
+    def _default_http_post(url: str, payload: Mapping[str, Any]) -> tuple[int, Mapping[str, Any]]:
+        import httpx
+
+        use_form = "grant_type" in payload
+        with httpx.Client(timeout=20.0, follow_redirects=False) as client:
+            resp = client.post(
+                url,
+                data=dict(payload) if use_form else None,
+                json=None if use_form else dict(payload),
+                headers={"Accept": "application/json"},
+            )
+            try:
+                body = resp.json()
+            except Exception:
+                body = {"error": f"http_{resp.status_code}"}
+            return resp.status_code, body if isinstance(body, Mapping) else {}
 
     def _require_keyring(self) -> Any:
         try:
@@ -273,30 +307,53 @@ class McpOAuth21Client:
 
     @staticmethod
     def _origin_for(server_url: str) -> str:
-        parsed = urlsplit(server_url)
-        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        origin = endpoint_origin(server_url)
+        if not origin:
             raise ValueError(f"Invalid MCP server URL: {server_url!r}")
-        port = f":{parsed.port}" if parsed.port else ""
-        return f"{parsed.scheme}://{parsed.hostname.lower()}{port}"
+        return origin
+
+    @staticmethod
+    def _validate_oauth_endpoint(url: str, *, label: str) -> str:
+        cleaned = str(url or "").strip()
+        parsed = urlsplit(cleaned)
+        host = (parsed.hostname or "").lower()
+        is_loopback = host in {"localhost", "127.0.0.1", "::1"}
+        if parsed.scheme != "https" and not (parsed.scheme == "http" and is_loopback):
+            raise ValueError(f"MCP OAuth {label} must use HTTPS (or loopback HTTP): {cleaned!r}")
+        if not is_loopback and not validate_url(cleaned):
+            raise ValueError(f"MCP OAuth {label} failed SSRF/URL validation: {cleaned!r}")
+        return cleaned
 
     def discover_metadata(self, server_url: str) -> McpOAuthMetadata:
-        if self._http_get is None:
-            raise RuntimeError("http_get transport is required for OAuth metadata discovery")
         origin = self._origin_for(server_url)
         auth_base = origin
         pr_status, pr_body = self._http_get(f"{origin}/.well-known/oauth-protected-resource")
         if pr_status == 200 and isinstance(pr_body.get("authorization_servers"), list):
             servers = [s for s in pr_body["authorization_servers"] if isinstance(s, str) and s.strip()]
             if servers:
-                auth_base = servers[0].rstrip("/")
+                auth_base = self._validate_oauth_endpoint(
+                    servers[0].rstrip("/"), label="authorization_server"
+                )
         as_status, as_body = self._http_get(f"{auth_base}/.well-known/oauth-authorization-server")
         if as_status != 200:
             raise RuntimeError(f"OAuth authorization server metadata unavailable (HTTP {as_status})")
-        auth_ep = str(as_body.get("authorization_endpoint") or "").strip()
-        tok_ep = str(as_body.get("token_endpoint") or "").strip()
-        if not auth_ep or not tok_ep:
-            raise RuntimeError("OAuth metadata missing authorization_endpoint or token_endpoint")
-        reg_ep = str(as_body.get("registration_endpoint") or "").strip() or None
+        issuer = str(as_body.get("issuer") or auth_base).strip().rstrip("/")
+        if issuer != auth_base.rstrip("/"):
+            raise RuntimeError(
+                f"OAuth authorization server issuer mismatch ({issuer!r} != {auth_base!r})"
+            )
+        auth_ep = self._validate_oauth_endpoint(
+            str(as_body.get("authorization_endpoint") or ""), label="authorization_endpoint"
+        )
+        tok_ep = self._validate_oauth_endpoint(
+            str(as_body.get("token_endpoint") or ""), label="token_endpoint"
+        )
+        raw_reg = str(as_body.get("registration_endpoint") or "").strip()
+        reg_ep = (
+            self._validate_oauth_endpoint(raw_reg, label="registration_endpoint")
+            if raw_reg
+            else None
+        )
         raw_scopes = as_body.get("scopes_supported")
         scopes = (
             tuple(str(s) for s in raw_scopes if isinstance(s, str) and s.strip())
@@ -304,7 +361,7 @@ class McpOAuth21Client:
             else ()
         )
         return McpOAuthMetadata(
-            issuer=str(as_body.get("issuer") or auth_base),
+            issuer=issuer,
             authorization_endpoint=auth_ep,
             token_endpoint=tok_ep,
             registration_endpoint=reg_ep,
@@ -320,8 +377,6 @@ class McpOAuth21Client:
     ) -> McpDynamicClientRegistration:
         if not metadata.registration_endpoint:
             raise RuntimeError("Authorization server does not advertise registration_endpoint")
-        if self._http_post is None:
-            raise RuntimeError("http_post transport is required for Dynamic Client Registration")
         status, body = self._http_post(
             metadata.registration_endpoint,
             {
@@ -349,10 +404,15 @@ class McpOAuth21Client:
         code: str,
         code_verifier: str,
         redirect_uri: str,
+        expected_state: str | None = None,
+        received_state: str | None = None,
         now: float | None = None,
     ) -> McpOAuthToken:
-        if self._http_post is None:
-            raise RuntimeError("http_post transport is required for token exchange")
+        if expected_state is not None:
+            if not isinstance(received_state, str) or not secrets.compare_digest(
+                expected_state, received_state
+            ):
+                raise RuntimeError("MCP OAuth callback state mismatch (CSRF check failed)")
         status, body = self._http_post(
             metadata.token_endpoint,
             {
@@ -383,6 +443,44 @@ class McpOAuth21Client:
         self.save_token(token)
         return token
 
+    def refresh_access_token(
+        self,
+        server_url: str,
+        metadata: McpOAuthMetadata,
+        token: McpOAuthToken,
+        *,
+        now: float | None = None,
+    ) -> McpOAuthToken:
+        if not token.refresh_token:
+            raise RuntimeError("MCP OAuth token has no refresh_token")
+        status, body = self._http_post(
+            metadata.token_endpoint,
+            {
+                "grant_type": "refresh_token",
+                "client_id": token.client_id,
+                "refresh_token": token.refresh_token,
+            },
+        )
+        if status != 200 or not isinstance(body.get("access_token"), str):
+            raise RuntimeError(f"MCP OAuth token refresh failed (HTTP {status})")
+        ts = time.time() if now is None else float(now)
+        expires_in = body.get("expires_in")
+        expires_at = (
+            ts + max(1.0, float(expires_in))
+            if isinstance(expires_in, (int, float)) and expires_in > 0
+            else 0.0
+        )
+        rotated = McpOAuthToken(
+            server_origin=self._origin_for(server_url),
+            client_id=token.client_id,
+            access_token=str(body["access_token"]).strip(),
+            refresh_token=str(body.get("refresh_token") or token.refresh_token).strip(),
+            expires_at=expires_at,
+            scope=str(body.get("scope") or token.scope),
+        )
+        self.save_token(rotated)
+        return rotated
+
     def save_token(self, token: McpOAuthToken) -> None:
         backend = self._require_keyring()
         payload = json.dumps(
@@ -396,20 +494,44 @@ class McpOAuth21Client:
             },
             sort_keys=True,
         )
+        acct = f"mcp:{token.server_origin}"
+        if len(payload) <= self._CHUNK_SIZE:
+            backend.set_password(MCP_OAUTH_KEYRING_SERVICE, acct, payload)
+            return
+        chunks = [
+            payload[i : i + self._CHUNK_SIZE]
+            for i in range(0, len(payload), self._CHUNK_SIZE)
+        ]
+        for idx, chunk in enumerate(chunks):
+            backend.set_password(MCP_OAUTH_KEYRING_SERVICE, f"{acct}::chunk:{idx}", chunk)
         backend.set_password(
-            MCP_OAUTH_KEYRING_SERVICE, f"mcp:{token.server_origin}", payload
+            MCP_OAUTH_KEYRING_SERVICE,
+            acct,
+            json.dumps({"chunked": True, "count": len(chunks)}),
         )
 
     def load_token(self, server_url: str) -> McpOAuthToken | None:
         origin = self._origin_for(server_url)
         backend = self._require_keyring()
-        raw = backend.get_password(MCP_OAUTH_KEYRING_SERVICE, f"mcp:{origin}")
+        acct = f"mcp:{origin}"
+        raw = backend.get_password(MCP_OAUTH_KEYRING_SERVICE, acct)
         if not isinstance(raw, str) or not raw.strip():
             return None
         try:
             data = json.loads(raw)
         except json.JSONDecodeError:
             return None
+        if isinstance(data, dict) and data.get("chunked") is True and isinstance(data.get("count"), int):
+            parts: list[str] = []
+            for idx in range(data["count"]):
+                piece = backend.get_password(MCP_OAUTH_KEYRING_SERVICE, f"{acct}::chunk:{idx}")
+                if not isinstance(piece, str):
+                    return None
+                parts.append(piece)
+            try:
+                data = json.loads("".join(parts))
+            except json.JSONDecodeError:
+                return None
         if not isinstance(data, dict) or not isinstance(data.get("access_token"), str):
             return None
         return McpOAuthToken(
@@ -431,31 +553,24 @@ class McpSseEvent:
     event_id: str | None = None
 
 
-def parse_sse_stream_lines(lines: Iterable[str]) -> list[McpSseEvent]:
-    """Parse SSE wire lines into ``McpSseEvent`` records per the WHATWG SSE spec."""
-    events: list[McpSseEvent] = []
+def iter_sse_stream_lines(lines: Iterable[str]) -> Iterator[McpSseEvent]:
+    """Incrementally yield ``McpSseEvent`` records on each SSE blank-line boundary."""
     event_name = "message"
     data_lines: list[str] = []
     event_id: str | None = None
 
-    def flush() -> None:
-        nonlocal event_name, data_lines, event_id
-        if data_lines:
-            events.append(
-                McpSseEvent(
+    for raw in lines:
+        line = raw.rstrip("\r\n")
+        if not line:
+            if data_lines:
+                yield McpSseEvent(
                     event=event_name or "message",
                     data="\n".join(data_lines),
                     event_id=event_id,
                 )
-            )
-        event_name = "message"
-        data_lines = []
-        event_id = None
-
-    for raw in lines:
-        line = raw.rstrip("\r\n")
-        if not line:
-            flush()
+            event_name = "message"
+            data_lines = []
+            event_id = None
             continue
         if line.startswith(":"):
             continue
@@ -468,8 +583,17 @@ def parse_sse_stream_lines(lines: Iterable[str]) -> list[McpSseEvent]:
             data_lines.append(value)
         elif field_name == "id":
             event_id = value
-    flush()
-    return events
+    if data_lines:
+        yield McpSseEvent(
+            event=event_name or "message",
+            data="\n".join(data_lines),
+            event_id=event_id,
+        )
+
+
+def parse_sse_stream_lines(lines: Iterable[str]) -> list[McpSseEvent]:
+    """Parse SSE wire lines into ``McpSseEvent`` records per the WHATWG SSE spec."""
+    return list(iter_sse_stream_lines(lines))
 
 
 def resolve_sse_post_endpoint(sse_url: str, event: McpSseEvent) -> str:
@@ -477,14 +601,9 @@ def resolve_sse_post_endpoint(sse_url: str, event: McpSseEvent) -> str:
     if event.event != "endpoint" or not event.data.strip():
         raise ValueError("Expected an SSE 'endpoint' event with a non-empty target URL")
     resolved = urljoin(sse_url, event.data.strip())
-    base_parsed = urlsplit(sse_url)
-    target_parsed = urlsplit(resolved)
-    # Fail closed against cross-origin endpoint hijacking:
-    if (
-        target_parsed.scheme != base_parsed.scheme
-        or (target_parsed.hostname or "").lower() != (base_parsed.hostname or "").lower()
-        or target_parsed.port != base_parsed.port
-    ):
+    base_origin = endpoint_origin(sse_url)
+    target_origin = endpoint_origin(resolved)
+    if not base_origin or not target_origin or base_origin != target_origin:
         raise ValueError(
             f"SSE endpoint event attempted cross-origin redirect to {resolved!r}"
         )
@@ -503,6 +622,7 @@ __all__ = [
     "McpSseEvent",
     "generate_pkce_pair",
     "import_mcp_json_servers",
+    "iter_sse_stream_lines",
     "parse_sse_stream_lines",
     "resolve_sse_post_endpoint",
 ]

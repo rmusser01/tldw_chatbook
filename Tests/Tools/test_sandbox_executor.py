@@ -15,6 +15,8 @@ def test_docker_and_podman_argv_enforces_hardening_mounts_exclusions_and_network
 ):
     repo = tmp_path / "repo"
     repo.mkdir()
+    (repo / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    (repo / "secrets").mkdir()
     scratch = tmp_path / "scratch"
     scratch.mkdir()
 
@@ -26,7 +28,7 @@ def test_docker_and_podman_argv_enforces_hardening_mounts_exclusions_and_network
                 host_path=repo,
                 container_path="/workspace",
                 read_only=False,
-                excluded_relpaths=(".env", "secrets/prod.key"),
+                excluded_relpaths=(".env", "secrets"),
             ),
         ),
         scratch_dir=scratch,
@@ -43,9 +45,9 @@ def test_docker_and_podman_argv_enforces_hardening_mounts_exclusions_and_network
     assert "--pids-limit=128" in argv
     assert f"{repo.resolve()}:/workspace:rw" in argv
     assert f"{scratch.resolve()}:/scratch:rw" in argv
-    # Exclusions are masked with read-only empty tmpfs overlays:
-    assert "type=tmpfs,destination=/workspace/.env,readonly,tmpfs-size=1m" in argv
-    assert "type=tmpfs,destination=/workspace/secrets/prod.key,readonly,tmpfs-size=1m" in argv
+    # Regular files use /dev/null read-only bind-masks; directories use tmpfs:
+    assert "/dev/null:/workspace/.env:ro" in argv
+    assert "type=tmpfs,destination=/workspace/secrets,readonly,tmpfs-size=1m" in argv
 
 
 def test_seatbelt_and_bwrap_confine_writes_exclusions_and_network(tmp_path: Path):
@@ -111,17 +113,17 @@ def test_sandbox_preflight_fails_closed_and_controls_auto_allow_badge(tmp_path: 
     assert sb.allows_auto_approval(pf_ok, pod_policy) is True
     assert argv[0] == "/usr/bin/podman"
 
-    # Windows restricted sandbox fails closed when Job Object probe returns False:
+    # Windows restricted sandbox fails closed (never unlocks sandbox_auto_allow without AppContainer FS/net isolation):
     win_policy = sb.SandboxPolicy(backend="windows_restricted", sandbox_auto_allow=True)
     pf_win_bad = sb.preflight_sandbox(
         win_policy, platform_name="win32", windows_job_probe=lambda: False
     )
     assert pf_win_bad.available is False
-    pf_win_ok = sb.preflight_sandbox(
+    pf_win_no_appcontainer = sb.preflight_sandbox(
         win_policy, platform_name="win32", windows_job_probe=lambda: True
     )
-    assert pf_win_ok.available is True
-    assert sb.allows_auto_approval(pf_win_ok, win_policy) is True
+    assert pf_win_no_appcontainer.available is False
+    assert sb.allows_auto_approval(pf_win_no_appcontainer, win_policy) is False
 
 
 def test_reserve_review_boundary_enforces_quotas_and_cleans_up(tmp_path: Path):

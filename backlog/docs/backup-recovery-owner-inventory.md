@@ -3183,7 +3183,7 @@ subprocess writer is the owner review's job, not the census's.
 | tldw_chatbook/STT/transcribe_cpp.py | _pcm_16k_mono | NamedTemporaryFile | 1 | process_artifact | process |
 | tldw_chatbook/Skills_Interop/local_skills_service.py | LocalSkillsService.run_skill_script._run_in_scratch_dir | mkdtemp | 1 | unsupported | skills |
 | tldw_chatbook/Skills_Interop/local_skills_service.py | LocalSkillsService.seed_builtin_skills | TemporaryDirectory | 1 | process_artifact | process |
-| tldw_chatbook/Skills_Interop/skill_script_runner.py | run_script_subprocess | mkdtemp | 1 | process_artifact | process |
+| tldw_chatbook/Skills_Interop/skill_script_runner.py | run_script_subprocess | mkdtemp | 2 | process_artifact | process |
 | tldw_chatbook/TTS/audio_service.py | AudioService.create_m4b_with_chapters | NamedTemporaryFile | 1 | process_artifact | process |
 | tldw_chatbook/TTS/audio_service.py | AudioService.create_m4b_with_chapters | pydub.export | 2 | unsupported | tts |
 | tldw_chatbook/TTS/audio_service.py | write_ffmetadata_file | NamedTemporaryFile | 1 | unsupported | tts |
@@ -4258,4 +4258,19 @@ Manual (inert) extraction never offers or writes credential material.
 | tldw_chatbook/DB/agent_run_leases.py | claim_run | os.replace | 1 | process_artifact | atomic publish of ephemeral OS-temp run-claim marker (TASK-48309); never restored |
 | tldw_chatbook/DB/agent_run_leases.py | claim_run | write | 1 | process_artifact | ephemeral OS-temp run-claim JSON metadata (TASK-48309); never restored |
 | tldw_chatbook/DB/agent_run_leases.py | is_owner_lease_live | open | 1 | process_artifact | non-blocking advisory lock probe on ephemeral OS-temp lease file (TASK-48309) |
+| tldw_chatbook/Tools/sandbox_executor.py | SandboxExecutor.reserve_review_boundary | mkdir | 2 | disposable | disposable code-review staging directory under caller parent (ADR-281, TASK-48306) |
+| tldw_chatbook/Tools/sandbox_executor.py | SandboxExecutor.reserve_review_boundary | mkdtemp | 1 | disposable | disposable code-review temp root deleted on lease release (ADR-281, TASK-48306) |
+| tldw_chatbook/Tools/sandbox_executor.py | SandboxExecutor.reserve_review_boundary | write_bytes | 1 | disposable | disposable code-review source materialization deleted on lease release (TASK-48306) |
+| tldw_chatbook/Chat/headless_cli.py | HeadlessRpcServer._send | write | 1 | process_artifact | stdout JSON-RPC 2.0 stream writer; no independent file (TASK-48310) |
+| tldw_chatbook/Chat/headless_cli.py | resolve_cwd_binding | mkdir | 1 | unsupported | caller-supplied --cwd consent store parent directory (TASK-48310) |
+| tldw_chatbook/Chat/headless_cli.py | resolve_cwd_binding | write_text | 1 | unsupported | caller-supplied --cwd consent store JSON (TASK-48310) |
+| tldw_chatbook/Chat/headless_cli.py | run_headless_cli | write | 1 | process_artifact | stderr error output in headless CLI mode; no independent file (TASK-48310) |
+| tldw_chatbook/Chat/headless_cli.py | run_headless_turn | write | 2 | process_artifact | stdout/stderr output in headless print mode; no independent file (TASK-48310) |
+| tldw_chatbook/Chat/headless_cli.py | run_headless_turn.emit | write | 1 | process_artifact | stdout NDJSON event output in headless json mode; no independent file (TASK-48310) |
+| tldw_chatbook/LLM_Calls/oauth_subscriptions.py | OAuthKeyringStore.delete | delete_password | 2 | unsupported | device-local OS keyring OAuth token removal (TASK-48303) |
+| tldw_chatbook/LLM_Calls/oauth_subscriptions.py | OAuthKeyringStore.save | set_password | 3 | unsupported | device-local OS keyring chunked OAuth token persistence (TASK-48303) |
+| tldw_chatbook/LLM_Calls/provider_credentials_and_cooldown.py | delete_provider_api_key | delete_password | 1 | unsupported | device-local OS keyring provider API key removal (TASK-48304) |
+| tldw_chatbook/LLM_Calls/provider_credentials_and_cooldown.py | save_provider_api_key | set_password | 1 | unsupported | device-local OS keyring provider API key persistence (TASK-48304) |
+| tldw_chatbook/MCP/interop_oauth_and_import.py | McpOAuth21Client.save_token | set_password | 3 | unsupported | device-local OS keyring chunked MCP OAuth 2.1 token persistence (TASK-48311) |
+| tldw_chatbook/Agents/project_instruction_resolver.py | load_global_user_instructions | open | 1 | external_input | O_NOFOLLOW read of opt-in ~/.agents/AGENTS.md (TASK-48311) |
 
