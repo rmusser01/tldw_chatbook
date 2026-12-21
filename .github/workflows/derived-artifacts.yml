@@ -1850,10 +1850,14 @@ jobs:
       # at least 8.6 min under. The seven full PR runs of 2026-11-30 carried
       # #3804's native workflow file in this tail already, so they do not
       # replay this list.
+      # TASK-33620.15.59/.63: both guards require bootstrap_profile. Run
+      # 50663831069 used 14m58s of 35m here, with Hypothesis installed.
       - name: Run the admission-sensitive 2 Console P0 regression tests
         if: ${{ !cancelled() && matrix.profile == 'admission-sensitive 2' }}
         run: |
           pytest \
+            Tests/Chat/test_console_first_send_review_imports.py \
+            Tests/Performance/test_first_send_warmup_gc_overlap.py \
             Tests/Chat/test_console_project_instruction_traces.py \
             Tests/Chat/test_console_trace_model_retries.py \
             Tests/Chat/test_console_trace_failed_tool_run.py \
