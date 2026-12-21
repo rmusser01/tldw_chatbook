@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Per-file mypy ratchet gate (TASK-45706, ADR-414).
+"""Per-file mypy ratchet gate (TASK-45706, ADR-415).
 
 Reads ``[tool.mypy].files`` from ``pyproject.toml``, runs mypy with NDJSON
 output (pinned ``--python-version 3.12``, ``--platform linux``,
@@ -293,7 +293,7 @@ def write_baseline(
 ) -> None:
     """Write sorted per-file mypy ratchet baseline TSV."""
     lines = [
-        "# mypy per-file ratchet baseline (TASK-45706; ADR-414 backlog/decisions/414-static-typecheck-gate.md)",
+        "# mypy per-file ratchet baseline (TASK-45706; ADR-415 backlog/decisions/415-static-typecheck-gate.md)",
         f"# generated with: {mypy_version}",
         "# platform: linux; python_version: 3.12; no_site_packages: true",
         "# format: <posix_rel_path>\\t<code>\\t<count>",
