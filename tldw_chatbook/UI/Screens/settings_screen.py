@@ -14022,6 +14022,7 @@ class SettingsScreen(BaseAppScreen):
         provider: object,
         model: object,
         app_config: Mapping[str, object] | None = None,
+        endpoint: object = None,
     ) -> tuple[str, ...]:
         # TASK-19170: derive the curated lists from the 18803 request-side
         # family predicates -- the same gates the builders enforce -- so a
@@ -14035,9 +14036,11 @@ class SettingsScreen(BaseAppScreen):
             return KIMI_REASONING_EFFORT_SELECT_OPTIONS
         if provider_key == "zai" and zai_model_supports_reasoning_effort(model_key):
             return GLM_REASONING_EFFORT_SELECT_OPTIONS
-        # TASK-33002.1: never offer a level the local request silently drops.
+        # TASK-33002.1: never offer a level the local request silently drops;
+        # TASK-47850: nor one the endpoint's server reported it rejects.
         return reasoning_effort_values_sent(
-            str(provider or ""), REASONING_EFFORT_SELECT_OPTIONS, app_config
+            str(provider or ""), REASONING_EFFORT_SELECT_OPTIONS, app_config,
+            endpoint=endpoint,
         )
 
     def _model_profile_enum_options(
@@ -14058,7 +14061,8 @@ class SettingsScreen(BaseAppScreen):
                 ]
             ]
         offered = self._model_profile_reasoning_effort_options(
-            provider, model, self._app_config_mapping()
+            provider, model, self._app_config_mapping(),
+            self._provider_display_setting_values().get("endpoint"),
         )
         options = [(value, value) for value in offered]
         saved_text = str(saved or "").strip()
