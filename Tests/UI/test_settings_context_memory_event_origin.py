@@ -77,9 +77,9 @@ async def _drain_mount_changes(screen, timeout: float = 30.0) -> None:
     """Wait until the pane has mounted and its mount-time messages reached the screen.
 
     A Console behavior control posts ``Changed`` for its initial value when it
-    mounts, and the screen stages it into any draft that exists by then. Under
-    load those messages were still queued when a test staged its draft, which
-    then held clean keys (19 of the 26 in one light run).
+    is created or mounted, and the screen stages it into any draft that exists
+    by then. Under load those messages were still queued when a test staged its
+    draft, which then held clean keys (19 of the 26 in one light run).
 
     First wait until the nine context controls exist and every node is mounted:
     an Input posts its initial ``Changed`` from its constructor and a Select from
