@@ -281,7 +281,13 @@ async def test_registry_ticks_only_reflow_footer_when_retry_availability_changes
         )
         screen._handle_library_ingest_registry_changed()
         assert len(registrations) == 1
-        assert ("r", "retry") in registrations[0][1]
+        # TASK-34000.33 (L-30b live fix): the path field has focus on entry,
+        # and it types "r", so the tick registers the field's typing form --
+        # Retry rides "after esc:" instead of a live "r retry" chip.
+        assert any(
+            pair == ("r", "retry") or (pair[0] == "" and "r retry" in pair[1])
+            for pair in registrations[0][1]
+        ), registrations[0][1]
 
         screen._handle_library_ingest_registry_changed()
         assert len(registrations) == 1
@@ -336,6 +342,19 @@ async def _submit_batch(screen, pilot, monkeypatch, tmp_path, submitted):
     form.type_options["audio_video"] = {"transcription_provider": "faster-whisper"}
     path_input = screen.query_one("#library-ingest-path", Input)
     path_input.value = str(source)
+    # Let the field's Input.Changed reach the screen BEFORE the explicit
+    # check. That check's result is structural and recomposes the screen; a
+    # Changed still bubbling then lands AFTER the rebuild, so the rebuilt
+    # field shows "" while the form holds the source, and the late Changed
+    # re-arms the 0.8s debounce. Under load the one pause below outlasts it,
+    # the debounced check is still running when the submit arms on it, and
+    # its landing drops the submit (``_library_ingest_submit_may_fire``
+    # reads the field's ""). Handled first, the trigger stops the debounce.
+    await _wait_for_condition(
+        pilot,
+        lambda: screen._ingest_state.form.path == str(source),
+        message="the staged path never reached the form",
+    )
     screen._trigger_library_ingest_preflight(str(source))
     await _wait_for_condition(
         pilot,
@@ -650,39 +669,61 @@ async def test_retry_over_an_edited_form_takes_two_presses(monkeypatch, tmp_path
         form = screen._ingest_state.form
         path_input = screen.query_one("#library-ingest-path", Input)
         path_input.value = "/tmp/half-typed-other"
-        await pilot.pause()
+        # The Changed bubbles field -> ... -> screen; one pause does not
+        # carry it there under load. Wait for the form echo.
+        await _wait_for_condition(
+            pilot,
+            lambda: form.path == "/tmp/half-typed-other",
+            message="the typed path never reached the form",
+        )
         form.title = "Half-typed title"
-        assert form.path == "/tmp/half-typed-other"
+
+        def retry_label() -> str:
+            return str(
+                screen.query_one("#library-ingest-retry-last", Button).label
+            ).casefold()
 
         screen.set_focus(screen.query_one("#library-ingest-browse", Button))
         await pilot.pause()
         await pilot.press("r")
-        await pilot.pause()
-
+        # The key travels app -> Browse -> its ancestors -> screen -> app
+        # binding, so one pause can end before it lands. Wait for either
+        # outcome of the press, then check it was the arming one.
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                screen._ingest_state.retry_confirm_armed
+                or screen._ingest_state.form.path != "/tmp/half-typed-other"
+            ),
+            message="the first `r` never reached the retry action",
+        )
         assert (
             screen._ingest_state.form.path == "/tmp/half-typed-other"
         ), "the first `r` destroyed in-progress form content with no confirmation"
         assert screen._ingest_state.form.title == "Half-typed title"
-        retry = screen.query_one("#library-ingest-retry-last", Button)
-        assert (
-            "again" in str(retry.label).casefold()
-        ), f"the pending consent is not visible on the affordance ({retry.label!r})"
+        # Re-queried each poll: a canvas rebuild can be in flight.
+        await _wait_for_condition(
+            pilot,
+            lambda: "again" in retry_label(),
+            message="the pending consent is not visible on the affordance",
+        )
 
         # Second press (past the repeat-gesture dead zone) replaces it.
         screen._ingest_state.retry_confirm_armed_at -= 1.0
         await pilot.press("r")
-        await pilot.pause()
         await _wait_for_condition(
             pilot,
             lambda: screen._ingest_state.form.path == source,
             message="the confirmed retry never re-staged",
         )
         assert screen._ingest_state.form.title == "My talk"
-        assert (
-            "again"
-            not in str(
-                screen.query_one("#library-ingest-retry-last", Button).label
-            ).casefold()
+        # The re-stage relabels by rebuilding the canvas (a structural
+        # update returns before the in-place label write), so the old button
+        # reads "again" until the deferred recompose lands.
+        await _wait_for_condition(
+            pilot,
+            lambda: "again" not in retry_label(),
+            message="the re-stage left the consent armed on the affordance",
         )
 
 

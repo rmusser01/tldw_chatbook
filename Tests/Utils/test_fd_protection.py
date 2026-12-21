@@ -34,7 +34,7 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import pytest
@@ -268,8 +268,8 @@ def test_finally_closes_only_self_created_wrapper_not_a_foreign_stream_left_behi
             our_wrapper_err = None
             with protect_file_descriptors():
                 # protect_file_descriptors() has replaced sys.stdout/
-                # sys.stderr with its own fdopen(1/2, closefd=False)
-                # wrappers -- capture them, then simulate a nested library
+                # sys.stderr with its own private capture sink (TASK-34000.33)
+                # -- capture them, then simulate a nested library
                 # call (e.g. inside AutoTokenizer/AutoModel.from_pretrained)
                 # reassigning sys.stdout/sys.stderr to some OTHER stream it
                 # owns and never restoring it.
@@ -491,3 +491,160 @@ def test_all_call_sites_share_the_same_function_object():
     assert from_embeddings_lib is canonical
     assert from_transcription_service is canonical
     assert from_higgs is canonical
+
+
+# --- TASK-34000.33 (L-33a): a non-fd stream is bound to a PRIVATE sink, never
+# the terminal's fd 1/2. Textual owns those while the TUI runs, and a
+# library's raw print through them was drawn over the screen ("You are
+# sending unauthenticated requests to the HF Hub" over the tab bar). ---
+
+
+@pytest.fixture
+def loguru_messages():
+    """Messages loguru emits at INFO or above while the fixture is active."""
+    from loguru import logger
+
+    seen: list[str] = []
+    sink_id = logger.add(
+        lambda message: seen.append(message.record["message"]), level="INFO"
+    )
+    try:
+        yield seen
+    finally:
+        logger.remove(sink_id)
+
+
+def test_non_fd_streams_are_bound_to_a_private_descriptor_not_the_terminal(
+    monkeypatch, capfd
+):
+    """RED on dev: the guard bound fd 2 itself, so this write reached the terminal."""
+    monkeypatch.setattr(sys, "stdout", _NonFdBackedStream())
+    monkeypatch.setattr(sys, "stderr", _NonFdBackedStream())
+
+    with _protected_real_stdio():
+        with protect_file_descriptors():
+            assert sys.stdout.fileno() not in (1, 2)
+            assert sys.stderr.fileno() not in (1, 2)
+            # Still a real descriptor: subprocess plumbing needs one.
+            os.fstat(sys.stderr.fileno())
+            sys.stderr.write("LEAKED-ERR from a model load\n")
+            sys.stdout.write("LEAKED-OUT from a model load\n")
+            sys.stderr.flush()
+            sys.stdout.flush()
+
+    out, err = capfd.readouterr()
+    assert "LEAKED" not in out + err
+
+
+def test_what_a_protected_call_printed_goes_to_the_log_bounded(
+    monkeypatch, loguru_messages
+):
+    """Kept -- in the log, capped -- and the private sink is closed on exit."""
+    import tldw_chatbook.Utils.fd_protection as fd_protection
+
+    cap = fd_protection.CAPTURED_OUTPUT_LOG_CAP_BYTES
+    warning = "Warning: You are sending unauthenticated requests to the HF Hub.\n"
+    monkeypatch.setattr(sys, "stdout", _NonFdBackedStream())
+    monkeypatch.setattr(sys, "stderr", _NonFdBackedStream())
+
+    with _protected_real_stdio():
+        with protect_file_descriptors():
+            sink = sys.stderr
+            sys.stderr.write(warning)
+            sys.stdout.write("x" * (cap + 100))
+
+    assert sink.closed, "the guard leaked its private sink"
+    captured = [m for m in loguru_messages if "kept off the terminal" in m]
+    assert len(captured) == 1, loguru_messages
+    assert "unauthenticated requests to the HF Hub" in captured[0]
+    dropped = len(warning.encode("utf-8")) + 100
+    assert captured[0].endswith(f"[truncated {dropped} bytes]"), captured[0][-80:]
+
+
+def test_a_quiet_protected_call_logs_nothing(monkeypatch, loguru_messages):
+    monkeypatch.setattr(sys, "stdout", _NonFdBackedStream())
+    monkeypatch.setattr(sys, "stderr", _NonFdBackedStream())
+
+    with _protected_real_stdio():
+        with protect_file_descriptors():
+            pass
+
+    assert not [m for m in loguru_messages if "kept off the terminal" in m]
+
+
+def test_whitespace_only_output_logs_nothing(monkeypatch, loguru_messages):
+    """A capture of bare newlines and spaces is not worth an empty log record."""
+    monkeypatch.setattr(sys, "stdout", _NonFdBackedStream())
+    monkeypatch.setattr(sys, "stderr", _NonFdBackedStream())
+
+    with _protected_real_stdio():
+        with protect_file_descriptors():
+            sys.stderr.write("\n \r\n\t\n")
+            sys.stdout.write("   \n")
+
+    assert not [m for m in loguru_messages if "kept off the terminal" in m]
+
+
+# Every environment variable the guard sets inside its window (the last three
+# on macOS only).
+_GUARD_ENV_VARS = (
+    "TOKENIZERS_PARALLELISM",
+    "HF_HUB_DISABLE_PROGRESS_BARS",
+    "OBJC_DISABLE_INITIALIZE_FORK_SAFETY",
+    "PYTHONNOUSERSITE",
+    "PYTHON_SUBPROCESS_CLOSE_FDS",
+)
+
+
+class _BodyError(Exception):
+    """The protected call's own failure (e.g. the model load raised)."""
+
+
+@pytest.mark.parametrize("body_raises", [False, True], ids=["quiet-body", "failing-body"])
+def test_a_failing_log_step_never_skips_a_restore_or_masks_the_body(
+    monkeypatch, body_raises
+):
+    """TASK-34000.33 review: logging the capture runs LAST and is guarded.
+
+    A raise from the log step must not leave the guard's environment set
+    process-wide, leave a library's ``subprocess.Popen`` swap in place, leak
+    the private sink, or replace the body's own exception.
+    """
+    import tldw_chatbook.Utils.fd_protection as fd_protection
+
+    for name in _GUARD_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    original_popen = subprocess.Popen
+    # Registers an undo, so a RED run cannot leak the swap below past the test.
+    monkeypatch.setattr(subprocess, "Popen", original_popen)
+    log_calls = []
+
+    def _failing_log(*args, **kwargs):
+        log_calls.append(args)
+        raise RuntimeError("log sink exploded")
+
+    monkeypatch.setattr(fd_protection, "_log_captured_output", _failing_log)
+    monkeypatch.setattr(sys, "stdout", _NonFdBackedStream())
+    monkeypatch.setattr(sys, "stderr", _NonFdBackedStream())
+
+    expected = (
+        pytest.raises(_BodyError, match="the model load itself failed")
+        if body_raises
+        else nullcontext()
+    )
+    with _protected_real_stdio():
+        with expected:
+            with protect_file_descriptors():
+                sink = sys.stderr
+                assert os.environ["TOKENIZERS_PARALLELISM"] == "false"
+                sys.stderr.write("Warning: something a library printed\n")
+                subprocess.Popen = object()  # a library swapping Popen
+                if body_raises:
+                    raise _BodyError("the model load itself failed")
+
+    assert log_calls, "the log step never ran -- this test would prove nothing"
+    assert sink.closed, "a failing log step leaked the private sink"
+    assert {name: os.environ.get(name) for name in _GUARD_ENV_VARS} == dict.fromkeys(
+        _GUARD_ENV_VARS
+    )
+    assert subprocess.Popen is original_popen
