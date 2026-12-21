@@ -1809,6 +1809,16 @@ QWENCLOUD = ProviderRecord(
     default_base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",  # [api_settings.qwencloud].api_base_url
     native_tools=True, reasoning_effort=True, auto_refresh=True,
 )
+TLDW_SERVER = ProviderRecord(
+    key="tldw_server", config_key="tldw_server", display_name="tldw_server Gateway",
+    classification=_CLOUD, api_key_env_var="TLDW_API_KEY", api_key_env_candidates=("TLDW_API_KEY",),
+    default_base_url=None, base_url_required=True, base_url_label="tldw_server URL",
+    base_url_example="https://tldw.internal", base_url_missing_reason="Missing tldw_server URL",
+    base_url_setting="server URL",
+    base_url_path_note="the /api/v1/chat/completions path is appended automatically.",
+    native_tools=True, reasoning_effort=True,
+    auto_refresh=False, defaults_settings_section="tldw_api",
+)
 
 # --- local providers (opaque identity records; classification=_LOCAL) ---
 # config_key spellings transcribed from the [providers] table's local keys
@@ -1884,7 +1894,7 @@ MLX_LM = ProviderRecord(
 
 ALL_RECORDS: tuple[ProviderRecord, ...] = (
     OPENAI, ANTHROPIC, COHERE, GROQ, OPENROUTER, DEEPSEEK, MISTRAL, GOOGLE,
-    HUGGINGFACE, MOONSHOT, ZAI, QWENCLOUD, DATABRICKS,
+    HUGGINGFACE, MOONSHOT, ZAI, QWENCLOUD, TLDW_SERVER, DATABRICKS,
     TOGETHER, FIREWORKS, CEREBRAS, CUSTOM_HOSTED,
     SAMBANOVA, NVIDIA, DEEPINFRA, NEBIUS, NOVITA, MINIMAX,
     MIMO, TOKENHUB, BYTEPLUS, STEPFUN,

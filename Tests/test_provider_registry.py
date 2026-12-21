@@ -314,7 +314,7 @@ def test_readiness_key_sets_are_pinned_to_the_base_values():
     assert _BASE_KEYED <= keyed
     assert _BASE_KEYLESS <= keyless
     presets = {registry.normalize_provider_config_key(r.key) for r in ENGINE_RECORDS}
-    assert (keyed - _BASE_KEYED) | (keyless - _BASE_KEYLESS) <= presets
+    assert (keyed - _BASE_KEYED - {"tldw_server"}) | (keyless - _BASE_KEYLESS) <= presets
 
 
 def test_readiness_key_sets_are_the_registry_derivations():
@@ -352,7 +352,7 @@ def test_base_url_required_matches_records_without_a_default_url():
     assert {"azure", "cloudflare", "databricks"} <= PROVIDERS_REQUIRING_BASE_URL_KEYS
     for record in ALL_RECORDS:
         if record.base_url_required:
-            assert record.engine_driven and record.default_base_url is None
+            assert (record.engine_driven or record.key == "tldw_server") and record.default_base_url is None
             assert record.base_url_label and record.base_url_setting, record.key
             assert record.base_url_missing_reason and record.base_url_path_note, record.key
             assert (record.base_url_example or "").startswith("https://"), record.key
@@ -491,7 +491,7 @@ def test_display_names_follow_records_and_overrides_are_not_redundant():
         _EXPECTED_DISPLAY_NAMES
     )
     added = set(PROVIDER_DISPLAY_NAMES) - set(_EXPECTED_DISPLAY_NAMES)
-    assert added <= {norm(r.key) for r in ENGINE_RECORDS}
+    assert added <= {norm(r.key) for r in ENGINE_RECORDS} | {"tldw_server"}
     assert {k: PROVIDER_DISPLAY_NAMES[k] for k in added} == {k: by_key[k] for k in added}
     for key, label in _DISPLAY_NAME_OVERRIDES.items():
         # An override equal to the record value is dead weight.

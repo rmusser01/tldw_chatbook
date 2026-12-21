@@ -207,6 +207,9 @@ API_CALL_HANDLERS = {
     "local_ollama": chat_with_ollama,
     "local_vllm": chat_with_vllm,
     "local_mlx_lm": chat_with_mlx_lm,
+    "tldw_server": lambda **kw: __import__(
+        "tldw_chatbook.LLM_Calls.tldw_server_gateway", fromlist=["chat_with_tldw_server"]
+    ).chat_with_tldw_server(**kw),
 }
 # Engine-driven presets (every ``engine_driven`` registry record, including
 # ``custom-hosted``) get their handler from the registry: adding a preset is
@@ -265,7 +268,7 @@ NATIVE_RULE_TIMEOUT_ENDPOINTS = (
         {
             "openai", "anthropic", "cohere", "groq", "openrouter", "deepseek",
             "mistral", "mistralai", "google", "huggingface", "moonshot", "zai",
-            "qwencloud", "llama_cpp", "strata", "polystrata", "koboldcpp", "oobabooga",
+            "qwencloud", "tldw_server", "llama_cpp", "strata", "polystrata", "koboldcpp", "oobabooga",
             "tabbyapi", "vllm", "local-llm", "ollama", "aphrodite", "mlx_lm",
             "local_llamacpp", "local_llamafile", "local_ollama", "local_vllm",
             "local_mlx_lm",
@@ -434,6 +437,15 @@ PROVIDER_PARAM_MAP = {
         "frequency_penalty": "frequency_penalty",
         "logprobs": "logprobs",
         "top_logprobs": "top_logprobs",
+    },
+    "tldw_server": {
+        "api_key": "api_key", "api_base_url": "api_base_url", "messages_payload": "input_data",
+        "temp": "temp", "system_message": "system_message", "streaming": "streaming",
+        "maxp": "maxp", "topp": "topp", "model": "model", "max_tokens": "max_tokens",
+        "tools": "tools", "tool_choice": "tool_choice", "stop": "stop",
+        "response_format": "response_format", "user_identifier": "user",
+        "reasoning_effort": "reasoning_effort", "thinking_effort": "thinking_effort",
+        "thinking_budget_tokens": "thinking_budget_tokens", "request_timeout": "request_timeout",
     },
     "deepseek": {
         "reasoning_effort": "reasoning_effort",
