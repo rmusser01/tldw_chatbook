@@ -1065,6 +1065,17 @@ automatically, because it would stop the same way. On a provider with no
 reasoning, the error says only that the reply hit **Max tokens** and to raise
 it. A reply that the limit cut off after it had started is kept as it is.
 
+On a local server, a model that reasons gets room to answer by default. The
+shipped `[api_settings.<provider>] max_tokens = 4096` leaves a reasoning
+model nothing once it has thought, so while that value is the only one set,
+a model whose server reports reasoning support (llama.cpp's `/props`), or
+that has streamed thinking in this session, is sent 32,768 instead, at most
+half the server's context window and never less than 4,096. A Max tokens you
+set yourself, on the chat, as a model default or in Console Behavior, is sent
+as it is, even 4,096. When a reply still runs out, the error names the budget
+the request carried ("Raise Max tokens above 32,768"), which can differ from
+the 4,096 the Max tokens field shows.
+
 GitHub Models and Hyperbolic are not offered: both services retired their
 hosted inference APIs in 2026.
 
