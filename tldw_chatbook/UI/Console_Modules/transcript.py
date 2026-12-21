@@ -559,12 +559,11 @@ def request_transcript_sync(screen: Any) -> None:
 def finish_console_heap_warm_up(screen: Any, reason: str) -> None:
     """Re-freeze what the first-send warm-up imported, then ask for idle maintenance.
 
-    TASK-33620.15.57. Runs on the UI loop at the warm-up's completion, which
-    the pass's thread dispatches only after waiting out input. The
-    re-freeze runs there and then unless the Console is busy in the
-    foreground (:func:`_console_foreground_busy`; the pre-import pass is
-    itself still running while it waits for this callback), so a first send
-    typed straight after the warm-up finds its modules frozen.
+    Runs on the UI loop at the end of warm-up (TASK-33620.15.57).
+    During steady typing or hover the import thread can finish while
+    input is recent. In that case, or while the Console is busy, leave
+    collection to idle maintenance. Otherwise freeze immediately so
+    a first send after a quiet warm-up finds its modules frozen.
 
     The idle request is the fallback when the re-freeze could not run, and
     runs a compaction owed for stranded garbage at the next idle moment.

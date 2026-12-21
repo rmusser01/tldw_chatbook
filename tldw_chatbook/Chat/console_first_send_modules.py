@@ -72,7 +72,10 @@ from typing import Any
 
 from loguru import logger
 
-from tldw_chatbook.Utils.ui_responsiveness import seconds_since_user_input
+from tldw_chatbook.Utils.ui_responsiveness import (
+    INPUT_QUIET_SECONDS,
+    seconds_since_navigation_input,
+)
 
 #: In first-send order. Before acceptance: the acknowledgement, the received
 #: intent and admission. After it, run start: hook preparation, compaction
@@ -294,15 +297,36 @@ SSH_FIRST_SEND_MODULES = (
 )
 
 
-#: A navigation takes the app's lock only when its click or key reaches the
-#: handler (live, the lock was still free 7 ms after a click arrived and held
-#: by 27-53 ms), and until then the pass's park cannot see it. So no step
-#: starts until no input of any kind (a key, click, paste, scroll or mouse
-#: move) has arrived for this long; then the warm-up parks again
-#: (TASK-33620.15.18). A step runs only in a gap longer than this: typing
-#: slower than about six keys a second lets one through per keystroke, while
-#: faster typing or steady mouse motion holds every step back (TASK-33620.15.49).
-INPUT_QUIET_SECONDS = 0.15
+# TASK-33620.15.56/.58: additional cold imports observed on a real send.
+# Keep these out of speculative boot (ADR-097). Only an actual send with
+# accepted hook permissions pays for them, on its existing preparation worker.
+SEND_PREPARATION_MODULES = (
+    "tldw_chatbook.Chat.console_gateway_reasoning",
+    "tldw_chatbook.Chat.console_compaction_native_prefill",
+    "tldw_chatbook.Chat.console_tool_surface_preview",
+    "tldw_chatbook.RAG_Search.scope_evidence",
+    "tldw_chatbook.Chat.console_external_file_search",
+)
+
+
+def prepare_send_imports(provider: str) -> None:
+    """Resolve send dependencies before returning from native preparation."""
+    modules = SEND_PREPARATION_MODULES
+    if provider.lower() in {
+        "llama.cpp",
+        "llama_cpp",
+        "local_llamacpp",
+        "llamafile",
+        "local_llamafile",
+    }:
+        modules += ("tldw_chatbook.LLM_Management.llamacpp_connection",)
+    for name in modules:
+        try:
+            importlib.import_module(name)
+        except Exception:
+            # As with idle warming, report an unavailable dependency only
+            # when its actual feature is used.
+            continue
 
 
 def preimport_first_send_modules(app: Any, on_complete: Callable[[], None]) -> None:
@@ -314,7 +338,7 @@ def preimport_first_send_modules(app: Any, on_complete: Callable[[], None]) -> N
     thread parks while a navigation or accepted Console work owns the loop
     (so a send that starts first imports what it needs itself, as before),
     then gives the UI loop a pause as long as the previous import took (the
-    app's pre-import pacing). It also waits until no input has arrived for
+    app's pre-import pacing). It also waits until no navigation input has arrived for
     ``INPUT_QUIET_SECONDS`` and parks again, so a click's navigation finds
     no new step started under it. A module that fails to import is left to fail
     again, identically, where the send imports it (a failed import is never
@@ -350,7 +374,7 @@ def _pause(app: Any, gap: float) -> None:
     while True:
         if _is_shutting_down(app):
             return
-        quiet = seconds_since_user_input()
+        quiet = seconds_since_navigation_input()
         if quiet >= INPUT_QUIET_SECONDS:
             return
         time.sleep(INPUT_QUIET_SECONDS - quiet)
@@ -410,7 +434,7 @@ def _warm_first_send(app: Any, on_complete: Callable[[], None]) -> None:
         logger.debug(
             "First-send manifest warm-up failed (error_type={})", type(exc).__name__
         )
-    _pause(app, 0.0)  # the completion re-freezes on the UI loop: a step's wait
+    _pause(app, 0.0)
     if _is_shutting_down(app):
         return
     app.call_from_thread(on_complete)
