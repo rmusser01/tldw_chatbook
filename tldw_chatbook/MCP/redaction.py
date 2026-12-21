@@ -11,9 +11,6 @@ from typing import Any, NamedTuple
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 REDACTED = "***"
-#: TASK-47887 security re-review: the key that swaps the approval preview and
-#: Details to the raw content. Local UI state; never logged or persisted.
-REVEAL_KEY = "ctrl+r"
 _MAX_URL_NESTING = 8
 #: Span mode reads this far past its limit, so a secret that crosses the
 #: limit is still found whole and hidden whole.
@@ -108,12 +105,20 @@ _SECRET_VALUE_PATTERNS = (
 #: a key (security re-review, Critical): DER whose SEQUENCE length is the
 #: decoded length, ``openssh-key-v1`` whose fields parse to the end, OpenPGP
 #: packets that parse to the end, or ciphertext in whole blocks under strict
-#: RFC 1421 headers. Otherwise only the markers and long base64 runs are
-#: hidden, so code planted between markers stays readable.
+#: RFC 1421 headers. Otherwise only the markers, long base64 runs and the
+#: short line right after a run are hidden, so code planted between markers
+#: stays readable. Accepted: a decoding block of short lines forged to look
+#: like a key hides whole, but its line count shows and Show hidden opens it.
 _KEY_BEGIN_RE = re.compile(r"-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?)(-----)?")
 _KEY_BREAK_RE = re.compile(r"\r?\n|\\n")
 _KEY_RUN_RE = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{40,}+={0,2}+(?![A-Za-z0-9+/=])")
 _KEY_LINE_RE = re.compile(r"[A-Za-z0-9+/]++={0,2}")
+#: A key's short last line, right after a hidden run (security re-review,
+#: round 6): when the structure check fails, it would show on its own.
+_KEY_TAIL_RE = re.compile(
+    r"(?:[ \t\"',]*+(?:\r?\n|\\n))++[ \t\"']*+([A-Za-z0-9+/]{1,39}+={0,2}+)"
+    r"[ \t\"',]*+(?=\r?\n|\\n|-----END|\Z)"
+)
 _PEM_HEADER_RE = re.compile(
     r"Proc-Type: 4,ENCRYPTED|DEK-Info: [A-Z0-9-]{1,32},(?P<iv>(?:[0-9A-F]{16}){1,2})"
 )
@@ -130,17 +135,21 @@ _ASSIGNMENT_RE = re.compile(
     r"(?=[a-z0-9_.-]{0,256}?(?:token(?!s|iz)|secret|passw(?:or)?d"
     r"|(?<![a-z])p(?:ass|wd)(?![a-z])|api[-_]?key|private[-_]?key|access[-_]?key"
     r"|authorization|bearer|credential))"
-    r"[a-z0-9_.-]{1,256}+[\"']?[ \t]*+[:=][ \t]*+"
+    r"(?P<key>[a-z0-9_.-]{1,256}+)[\"']?(?P<pad>[ \t]*+)(?P<op>[:=])[ \t]*+"
     r"(?:\"(?P<dq>[^\"\r\n]{1,256}+)\"|'(?P<sq>[^'\r\n]{1,256}+)'"
     r"|(?P<bare>[^\s\"'`;|&<>()\[\],=:][^\s\"'`;|&<>()\[\],=]{0,255}+={0,2})"
     r"(?=[\s,;)\]}&|<>]|\Z))"
 )
-#: A bare value that reads as code, not a literal: an identifier or dotted
-#: name (``None``, ``self.token``), a hostname, or a number.
-_CODE_VALUE_RE = re.compile(
-    r"(?i)[a-z_]\w*(?:\.[a-z_]\w*)*|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?"
-    r"|[+-]?\d[\d_]*(?:\.\d+)?(?:e[+-]?\d+)?|0x[0-9a-f]+"
+#: A bare value that is never a secret: a dotted name (``self.token``), a
+#: hostname, a number, or a keyword literal.
+_SHOWN_VALUE_RE = re.compile(
+    r"(?i)[a-z_]\w*(?:\.[a-z_]\w*)++|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?"
+    r"|[+-]?\d[\d_]*(?:\.\d+)?(?:e[+-]?\d+)?|0x[0-9a-f]+|true|false|null|none|yes|no|on|off"
 )
+_IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z_]*")  # no digit: reads as a variable
+#: What starts a config line before its key: ``export``, a YAML list dash.
+_LINE_HEAD_RE = re.compile(r"[ \t]*+(?:export[ \t]++|-[ \t]++)?[\"']?")
+_YAML_REST_RE = re.compile(r"(?:[ \t]++[^\s#]\S*+)*+")  # to the line's end or comment
 _URL_VALUE_RE = re.compile(r"(?i)[a-z][a-z0-9+.-]*:/|//")
 _SPAN_PATTERNS = (  # token patterns are run separately: they extend
     # Userinfo up to the LAST @ before the host: a password may hold an @.
@@ -206,9 +215,31 @@ def _literal_span(match: re.Match[str]) -> tuple[int, int] | None:
         return start, end  # a URL query value is a literal, whatever it reads as
     while value.endswith("}") and value.count("}") > value.count("{"):
         value, end = value[:-1], end - 1  # the brace closes code around it
-    if not value or value.startswith("$") or _CODE_VALUE_RE.fullmatch(value):
+    if not value or value.startswith("$") or _SHOWN_VALUE_RE.fullmatch(value):
         return None
+    config = _config_line(match, end)
+    if config is None and _IDENTIFIER_RE.fullmatch(value):
+        return None  # code reads a variable: ``password = getpass``
+    if config == ":":
+        end = _YAML_REST_RE.match(match.string, end).end()  # a passphrase has spaces
     return start, end
+
+
+def _config_line(match: re.Match[str], end: int) -> str | None:
+    """The operator of a config or env line (``DB_PASSWORD=x``, ``pass: x``),
+    or None for code (``password = value``, ``token=value,``). Round 6: there
+    an identifier-shaped value is a secret, not a variable."""
+    text, start, op = match.string, match.start(), match.group("op")
+    if text[end : end + 1] and text[end] in ",)]}":
+        return None  # an argument or a dict entry
+    head = text[max(0, start - 64) : start]
+    cut = max(head.rfind("\n"), head.rfind("\r"))
+    at_line_start = (cut >= 0 or start <= 64) and _LINE_HEAD_RE.fullmatch(head[cut + 1 :])
+    if op == ":":
+        return op if at_line_start else None
+    if match.group("pad") or not (at_line_start or match.group("key").isupper()):
+        return None
+    return op
 
 
 def _ssh_strings(data: bytes, pos: int, count: int) -> int:
@@ -325,10 +356,13 @@ def _key_block_spans(text: str) -> list[tuple[int, int]]:
         verified = _key_body_spans(text, begin, end, block_end) if end >= 0 else None
         if verified is not None:
             spans += verified
-        else:  # markers and long base64 runs only; the rest stays readable
+        else:  # markers and base64 runs only; the rest stays readable
             spans.append(begin.span())
-            runs = _KEY_RUN_RE.finditer(text, begin.end(), end if end >= 0 else limit)
-            spans += (run.span() for run in runs)
+            region_end = end if end >= 0 else limit
+            for run in _KEY_RUN_RE.finditer(text, begin.end(), region_end):
+                spans.append(run.span())
+                if tail := _KEY_TAIL_RE.match(text, run.end(), region_end):
+                    spans.append(tail.span(1))
             if end >= 0:
                 spans.append((end, block_end))
         pos = block_end

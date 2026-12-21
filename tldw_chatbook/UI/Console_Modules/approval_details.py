@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING
 from unicodedata import category
 
 from tldw_chatbook.MCP.redaction import (
-    REVEAL_KEY,
     is_secret_key,
     redact_args,
     redact_mapping,
@@ -43,6 +42,7 @@ def iter_redacted_details(
     *,
     page_chars: int = 4096,
     targets: Sequence[str] = (),
+    raw_text: str | None = None,
     reveal: bool = False,
 ) -> Iterator[ApprovalDetailsPage]:
     """Encode all captured sets incrementally after display-only redaction.
@@ -52,7 +52,9 @@ def iter_redacted_details(
         page_chars: Maximum characters in each displayed page.
         targets: Complete already-redacted captured display targets; when supplied,
             prepend a target record without changing the default argument-list shape.
-        reveal: The approver asked for the raw arguments: no redaction, no cap.
+        raw_text: The top-level text the card can show raw (a write's
+            ``content``); every other value stays redacted (round 6).
+        reveal: The approver asked to see ``raw_text`` unredacted and uncapped.
 
     Yields:
         Complete consecutive pages of one JSON array, or a safe error page.
@@ -68,9 +70,6 @@ def iter_redacted_details(
         for index, arguments in enumerate(argument_sets):
             if index or targets:
                 yield ","
-            if reveal:
-                yield from encoder.iterencode(dict(arguments))
-                continue
             # Top-level text hides each secret span, not the whole value, as
             # the write preview does, over the same bounded prefix (TASK-47887
             # reviews): it is redacted below, not by the whole-value pass.
@@ -87,10 +86,17 @@ def iter_redacted_details(
                 display_arguments["argv"] = redact_args(argv)
             safe = redact_mapping(display_arguments)
             for key, value in texts.items():
+                if reveal and key == raw_text:
+                    safe[key] = value
+                    continue
                 safe[key] = redact_text_spans(value, limit=_REDACTED_TEXT_CHARS).text
                 if len(value) > _REDACTED_TEXT_CHARS:
                     more = len(value) - _REDACTED_TEXT_CHARS
-                    safe[key] += f"…[{more:,} more characters; press {REVEAL_KEY} to show them]"
+                    safe[key] += (
+                        f"…[{more:,} more characters; Show hidden to see them]"
+                        if key == raw_text
+                        else f"…[first 64 KB shown; {more:,} more characters]"
+                    )
             yield from encoder.iterencode(safe)
         yield "]"
 
@@ -144,6 +150,7 @@ class ApprovalDetailsController:
         self._cancel = Event()
         self._pages: OrderedDict[int, ApprovalDetailsPage] = OrderedDict()
         self.reveal = False  # the card's raw view: local, never logged or kept
+        self.raw_text: str | None = None  # the one value that view lifts
 
     def open(
         self, row: ApprovalRowView, *, round_id: str, revision: int, generation: int
@@ -179,14 +186,16 @@ class ApprovalDetailsController:
         arguments = self._arguments
         targets = self._targets
         post_page = self._post_page
-        reveal = self.reveal
+        reveal, raw_text = self.reveal, self.raw_text
 
         # shortcut: replay from the capture after two-page cache eviction; retain a
         # worker-owned iterator if measured navigation cost warrants more state.
         def prepare() -> None:
             if cancel.is_set():
                 return
-            for page in iter_redacted_details(arguments, targets=targets, reveal=reveal):
+            for page in iter_redacted_details(
+                arguments, targets=targets, raw_text=raw_text, reveal=reveal
+            ):
                 if cancel.is_set():
                     return
                 if page.index == index:

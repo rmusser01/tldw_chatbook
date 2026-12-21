@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any, Literal
 from unicodedata import category
 
 from tldw_chatbook.MCP.redaction import (
-    REVEAL_KEY,
     redact_args,
     redact_mapping,
     redact_text_spans,
@@ -159,7 +158,7 @@ def _write_preview(call: MCPPendingCall, disposition: str) -> dict[str, str] | N
         facts += f" ({redacted.lines:,} lines)" if redacted.lines else ""
     if not (cut or redacted.secrets):
         return {"facts": facts, "text": text}
-    facts += f" · press {REVEAL_KEY} to show"
+    facts += " · Show hidden below"  # ADR-299: no chord; the button is focusable
     return {"facts": facts, "text": text, "raw": _escaped_prefix(content[:WRITE_PREVIEW_BYTES])[0]}
 
 
@@ -250,6 +249,9 @@ def _display_target(arguments: Mapping[str, object], provider_kind: str) -> str:
     if provider_kind == "virtual_cli" and isinstance(safe.get("argv"), (list, tuple)):
         tokens = [str(safe.get("command", "")), *(str(value) for value in safe["argv"])]
         return shlex.join(redact_args(tokens))
+    argv = safe.get("argv")  # round 6: `--token VALUE` showed in the target
+    if isinstance(argv, (list, tuple)) and all(isinstance(arg, str) for arg in argv):
+        safe["argv"] = redact_args(argv)
     for key in (
         "path",
         "file_path",

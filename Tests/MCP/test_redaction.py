@@ -355,6 +355,8 @@ def test_a_key_with_a_corrupted_line_shows_everything_but_its_base64_runs(privat
     shown = redact_text_spans("\n".join(lines) + "\n").text
     assert [line for line in _key_lines(private_keys["pkcs8"]) if line[:-1] in shown] == []
     assert "\n***!\n" in shown and "PRIVATE KEY" not in shown
+    # Round 6: the short last line that follows a hidden run is key data too.
+    assert lines[-2] not in shown and shown.endswith("\n***\n***\n***\n")
 
 
 def test_a_key_in_python_string_literals_is_hidden_whole(private_keys):
@@ -391,13 +393,27 @@ def test_base64_shaped_code_between_markers_is_not_a_key():
 
 def test_a_short_line_inside_a_key_body_stays_visible(private_keys):
     """Base64 lines share one width, but for the last: a short line that a
-    real key would not have is shown, even when the body still decodes."""
+    real key would not have is shown, even when the body still decodes.
+    (A short line right after a hidden run is hidden as a key's last line.)"""
+    from tldw_chatbook.MCP.redaction import redact_text_spans
+
+    lines = private_keys["pkcs8"].splitlines()
+    lines[1:2] = [lines[1][:8], lines[1][8:]]
+    shown = redact_text_spans("\n".join(lines) + "\n").text
+    assert f"\n{lines[1]}\n" in shown and lines[2] not in shown
+
+
+def test_a_short_line_after_a_hidden_run_is_hidden(private_keys):
+    """Security re-review (round 6): a failed check showed a key's last line."""
     from tldw_chatbook.MCP.redaction import redact_text_spans
 
     lines = private_keys["pkcs8"].splitlines()
     lines[2:3] = [lines[2][:8], lines[2][8:]]
+    lines[-2] = lines[-2][:12] + "=="
     shown = redact_text_spans("\n".join(lines) + "\n").text
-    assert f"\n{lines[2]}\n" in shown and lines[3] not in shown
+    assert lines[2] not in shown and lines[-2] not in shown
+    escaped = "\\n".join(lines)  # one JSON-escaped string
+    assert lines[-2] not in redact_text_spans(escaped).text
 
 
 @pytest.mark.parametrize(
@@ -416,6 +432,15 @@ def test_a_short_line_inside_a_key_body_stays_visible(private_keys):
         "password = getpass.getpass('pw: ')",
         "max_tokens = 100",
         "token := next_token()",
+        "password: null",
+        "TOKEN=true",
+        "API_KEY=${API_KEY}",
+        "SECRET=settings.SECRET",
+        "TOKEN_TTL=3600",
+        "client_token = make_token",
+        "    api_key=api_key,",
+        "  token: accessToken,",
+        "def login(password: Password = None):",
     ],
 )
 def test_the_secret_name_rule_never_hides_code(text):
@@ -442,6 +467,20 @@ def test_the_secret_name_rule_never_hides_code(text):
         ("passwd=s3cr3t/value", "passwd=***"),
         ('[database]\npassword = "quoted toml"', '[database]\npassword = "***"'),
         ("password=hunter2\\", "password=***"),
+        # Round 6: identifier-shaped values on config lines, or with a digit.
+        ("DB_PASSWORD=hunter2", "DB_PASSWORD=***"),
+        ("SECRET_KEY=abcdef123456", "SECRET_KEY=***"),
+        ("API_KEY=a1b2c3d4e5f6g7h8", "API_KEY=***"),
+        ("export GITHUB_TOKEN=abc123 && make", "export GITHUB_TOKEN=*** && make"),
+        ("password: Tr0ub4dor3", "password: ***"),
+        ("  db_pass: hunter", "  db_pass: ***"),
+        ("- token: abcdef", "- token: ***"),
+        ("pwd=hunter", "pwd=***"),
+        ("pass = hunter2", "pass = ***"),
+        ("TOKEN=ghostvalue;curl x", "TOKEN=***;curl x"),
+        ("password: correct horse battery # old", "password: *** # old"),
+        ('    "password": hunter2,', '    "password": ***,'),
+        ("cd app && DB_PASSWORD=hunter ./run.sh", "cd app && DB_PASSWORD=*** ./run.sh"),
     ],
 )
 def test_the_secret_name_rule_hides_literal_values(text, shown):

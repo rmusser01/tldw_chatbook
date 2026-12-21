@@ -664,28 +664,38 @@ character, a URL's password or secret query value, and the literal value of an
 assignment to a secret-named key, such as `DB_PASSWORD='...'` or
 `"api_key": "..."`. Only literal values are hidden: a quoted string (unless a
 double-quoted one runs a `$(...)`, `${...}` or backtick substitution), or a
-bare value with characters an identifier cannot hold, such as `Pa$$w0rd!`. A
-URL, a call, a variable or dotted name (`self.token`, `None`), a hostname or a
-number stays readable, so code next to a secret word cannot be hidden. A value
+bare value with characters an identifier cannot hold, such as `Pa$$w0rd!`. On
+a config line, such as `DB_PASSWORD=hunter2`, `export GITHUB_TOKEN=abc123` or
+`password: Tr0ub4dor3`, a plain word is hidden too (on a YAML line, up to a
+`#` comment). In code (`password = value`), a variable such as `getpass` stays
+readable, but a word with a digit in it (`hunter2`) is hidden. A URL, a call, a
+`$VAR` or `${...}` expansion, a dotted name (`self.token`), `true`, `false`,
+`null` or `None`, a hostname or a number stays readable everywhere. A value
 written over several lines (a YAML block or a TOML multi-line string) also
 stays readable. A private-key block is hidden whole only when its body decodes
 to exactly one key, and the size line then gives the lines hidden ("1 hidden
-(28 lines)"). Otherwise only its BEGIN and END lines and any long base64 runs
-are hidden, so a planted marker cannot hide the code next to it. The rest of
-the file stays readable, and the size line says how many spans were hidden:
-"2 hidden · press ctrl+r to show".
+(28 lines)"). Otherwise only its BEGIN and END lines, any long base64 runs, and
+a short line right after a run (a key's last line) are hidden, so a planted
+marker cannot hide the code next to it. A block of short lines forged to decode
+like a key is still hidden whole; its line count shows, and **Show hidden**
+opens it. The rest of the file stays readable, and the size line says how many
+spans were hidden: "2 hidden · Show hidden below".
 
-Press **ctrl+r**, or **Show hidden** under the preview, to see the raw content
-in the preview and in **Details**; press it again (**Hide again**) to hide it.
-It applies only to the card on screen and hides again when the next request
-arrives; nothing it shows is logged or saved. For content over 64 KB, the
-preview and **Details** check and show only the first 64 K characters, and say
-so; the raw view in **Details** has the rest.
+Press **Show hidden** under the preview to see the raw content in the preview
+and in that write's **Details**; press it again (**Hide again**) to hide it.
+**Hide again** works even after you answer. Other rows' **Details** stay
+hidden, and so do any argument values beyond the written content. It applies
+only to the card on screen and hides again when the next request arrives;
+nothing it shows is logged or saved. For content over 64 KB, the preview and
+**Details** check and show only the first 64 K characters, and say so; the raw
+view in **Details** has the rest. Any other long text in **Details** shows its
+first 64 K characters and says "first 64 KB shown".
 
-If the card cannot show a request at all, it denies the round at once and says
-so ("Couldn't show this request, so it was denied. Ask again."). The agent is
-told why, and can make the request again. If no denial could be sent, the card
-says "Couldn't show this request. Deny it or ask again."
+If the card cannot show a request at all, it clears the previous request's rows
+and denies the round at once, and says so ("Couldn't show this request, so it
+was denied. Ask again."). The agent is told why, and can make the request
+again. If no denial could be sent, the card says "Couldn't show this request,
+and this card can't answer it."
 
 Identifying fields show line breaks and terminal formatting as visible escapes,
 such as `\n`. **Agent stated reason** labels the agent's advisory explanation.

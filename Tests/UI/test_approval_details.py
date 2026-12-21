@@ -40,9 +40,14 @@ def test_paged_arguments_reconstruct_complete_redacted_capture():
     # TASK-47887 security re-review: redacted text is capped like the preview;
     # the raw view the approver asks for has every character.
     assert reconstructed[0]["content"] == (
-        "x" * 65536 + "…[983,040 more characters; press ctrl+r to show them]"
+        "x" * 65536 + "…[first 64 KB shown; 983,040 more characters]"
     )
-    raw = json.loads("".join(page.text for page in details.iter_redacted_details(originals, reveal=True)))
+    raw = json.loads(
+        "".join(
+            page.text
+            for page in details.iter_redacted_details(originals, raw_text="content", reveal=True)
+        )
+    )
     assert raw[0]["content"] == "x" * 1048576
     assert reconstructed[0]["path"] == originals[0]["path"]
     assert reconstructed[0]["paths"] == [f"target-{index}.md" for index in range(1000)]

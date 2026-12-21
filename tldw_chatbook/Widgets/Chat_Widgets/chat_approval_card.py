@@ -39,7 +39,6 @@ from rich.text import Text
 from loguru import logger
 from textual import events, on
 from textual.app import ComposeResult
-from textual.binding import Binding
 from textual.containers import Container, Horizontal, Vertical
 from textual.css.query import NoMatches, QueryError
 from textual.events import Resize, Key
@@ -58,7 +57,6 @@ if TYPE_CHECKING:
         ApprovalRowView,
     )
 
-from tldw_chatbook.MCP.redaction import REVEAL_KEY
 from tldw_chatbook.Tools.raw_cli_executor import MAX_RAW_COMMAND_BYTES
 from tldw_chatbook.Utils.input_validation import (
     MAX_APPROVAL_DENIAL_REASON_CHARS,
@@ -576,8 +574,6 @@ class ChatApprovalCard(Container):
     #: rendered as ordinary body text. This is the surface's whole visual
     #: identity; it belongs on the class, not on each mount site.
     DEFAULT_CLASSES = "ds-approval-card"
-    #: TASK-47887 security re-review: the raw view of a write preview.
-    BINDINGS = [Binding(REVEAL_KEY, "toggle_hidden", "Show hidden", show=False)]
 
     def first_focus_widget_id(self) -> str:
         """Return a neutral Details or summary target for keyboard review."""
@@ -656,6 +652,7 @@ class ChatApprovalCard(Container):
         self._details_opener: ApprovalActionButton | None = None
         self._details: ApprovalDetailsController | None = None
         self._reveal_hidden = False  # local to one round: never logged or kept
+        self._revealable_keys: set[str] = set()  # rows whose write has a raw view
         self._information_ready = False
         self._view_retired = False
         self._presentation_state: dict[str, Any] | None = None
@@ -865,6 +862,8 @@ class ChatApprovalCard(Container):
                 paint_loading=lambda: self._paint_details_loading(),
             )
         row = self._details_buttons[opener]
+        # Round 6: the raw view lifts a write's content, nothing else.
+        self._details.raw_text = "content" if row.verdict_key in self._revealable_keys else None
         self._details.reveal = self._reveal_hidden
         self._details_opener = opener
         self._details_area = self.query_one("#approval-details-page", TextArea)
@@ -890,13 +889,16 @@ class ChatApprovalCard(Container):
             generation=self._details_identity[2],
         )
 
-    def action_toggle_hidden(self) -> None:
+    def _toggle_hidden(self) -> None:
         """Swap this round's write previews and Details to the raw content.
 
         TASK-47887 security re-review: seeing what a write does outranks
-        hiding a secret. The state is local; nothing here is logged.
+        hiding a secret. The state is local; nothing here is logged. Hiding
+        again works at any time; showing only while the round is open.
         """
-        if self._batch_submitted or self._batch_phase == "finishing":
+        if not self._reveal_hidden and (
+            self._batch_submitted or self._batch_phase == "finishing"
+        ):
             return
         areas = [
             area
@@ -1304,10 +1306,12 @@ class ChatApprovalCard(Container):
         round_id = options.get("round_id")
         posts = round_id is not None and options.get("phase") != "finishing"
         with suppress(NoMatches):
+            # Round 6: the last round's rows (raw content too) must not stay.
+            self.query_one("#approval-batch-rows", Vertical).remove_children(".approval-row")
             self.query_one("#approval-title", Static).update(
                 "Couldn't show this request, so it was denied. Ask again."
                 if posts
-                else "Couldn't show this request. Deny it or ask again."
+                else "Couldn't show this request, and this card can't answer it."
             )
         self._batch_round_id = round_id  # a re-sync of this round keeps the notice
         if not posts:
@@ -1401,6 +1405,7 @@ class ChatApprovalCard(Container):
         self._information_ready = False
         self._close_details()
         self._details_buttons = {}
+        self._revealable_keys = set()
         self._batch_view = view if normalized_phase != "finishing" else None
         self._draft = None
         if self._batch_view is not None:
@@ -1680,6 +1685,9 @@ class ChatApprovalCard(Container):
                     args_preview,
                     *_write_preview_children(entry, generation, self._reveal_hidden),
                 ]
+                preview = entry.get("write_preview")
+                if isinstance(preview, Mapping) and "raw" in preview:
+                    self._revealable_keys.add(names[-1])
             effect_copy = format_approval_effects(entry)
             if effect_copy:
                 detail_children.append(
@@ -2095,13 +2103,16 @@ class ChatApprovalCard(Container):
         if (
             event.batch_generation != self._batch_generation
             or self not in event.button.ancestors
-            or self._batch_submitted
+        ):
+            return
+        if event.button.has_class("approval-reveal-hidden"):
+            self._toggle_hidden()  # Hide again works after a decision too
+        elif (
+            self._batch_submitted
             or self._batch_phase == "finishing"
             or not self._batch_names
         ):
             return
-        if event.button.has_class("approval-reveal-hidden"):
-            self.action_toggle_hidden()
         elif button_id.startswith("approval-details-open-"):
             if event.button in self._details_buttons:
                 self._open_details(event.button)

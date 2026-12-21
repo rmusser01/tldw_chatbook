@@ -1011,13 +1011,17 @@ async def test_show_hidden_reveals_every_hidden_span_and_logs_nothing():
             await pilot.pause()
             preview = card.query_one(".approval-row-write-preview", TextArea)
             facts = str(card.query_one(".approval-row-write-facts", Static).render())
-            assert facts.endswith(" · 2 hidden · press ctrl+r to show")
+            assert facts.endswith(" · 2 hidden · Show hidden below")
             assert preview.text == "DB_PASSWORD='***'\nkey = '***'\nok\n"
             button = card.query_one(".approval-reveal-hidden", Button)
             assert str(button.label) == "Show hidden"
 
+            # ADR-299 rule 2: ctrl+r is history search, never an app action.
             card.query(".approval-details-open").first().focus()
             await pilot.press("ctrl+r")
+            assert "S3cr3t" not in preview.text
+            button.focus()
+            await pilot.press("enter")
             assert preview.text == content and str(button.label) == "Hide again"
             card.query(".approval-details-open").first().press()
             await app.workers.wait_for_complete()
@@ -1085,5 +1089,118 @@ async def test_an_unshowable_round_that_posts_no_deny_does_not_claim_one(monkeyp
         card.set_batch([call], timeout_seconds=0, round_id=None, view=view)
         await pilot.pause()
         title = str(card.query_one("#approval-title", Static).content)
-        assert title == "Couldn't show this request. Deny it or ask again."
+        # Round 6: its controls are disabled, so the title cannot ask for a deny.
+        assert title == "Couldn't show this request, and this card can't answer it."
+        assert card.query_one("#approval-deny-all", Button).disabled
         assert decided == []
+
+
+@pytest.mark.asyncio
+async def test_hide_again_works_after_the_round_is_answered():
+    """TASK-47887 security re-review (round 6): after a decision, the card
+    refused every press, so revealed content could not be hidden again."""
+    from textual.widgets import TextArea
+
+    view, call = _write_round("DB_PASSWORD='S3cr3t&More'\n")
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        card.set_batch([call], timeout_seconds=0, round_id="w", view=view)
+        await pilot.pause()
+        button = card.query_one(".approval-reveal-hidden", Button)
+        button.press()
+        await pilot.pause()
+        card.query_one(f".{_FAST_APPROVE_CLASS}", Button).press()
+        await pilot.pause()
+        assert card.query_one("#approval-deny-all", Button).disabled  # answered
+        button.press()
+        await pilot.pause()
+        preview = card.query_one(".approval-row-write-preview", TextArea)
+        assert preview.text == "DB_PASSWORD='***'\n"
+        button.press()  # showing again is a review gesture: not after answering
+        await pilot.pause()
+        assert preview.text == "DB_PASSWORD='***'\n"
+
+
+@pytest.mark.asyncio
+async def test_an_unshowable_round_clears_the_rows_it_replaces(monkeypatch):
+    """TASK-47887 security re-review (round 6): when the next round could not
+    be shown, the previous round's rows stayed, revealed content included."""
+    from textual.widgets import TextArea
+
+    from tldw_chatbook.Widgets.Chat_Widgets import chat_approval_card as module
+
+    view, call = _write_round("DB_PASSWORD='S3cr3t&More'\n")
+    next_view, next_call = _write_round("x\n", round_id="w2")
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        card.set_batch([call], timeout_seconds=0, round_id="w", view=view)
+        await pilot.pause()
+        card.query_one(".approval-reveal-hidden", Button).press()
+        await pilot.pause()
+
+        def broken(*_args, **_kwargs):
+            raise RuntimeError("private row text")
+
+        monkeypatch.setattr(module, "_write_preview_children", broken)
+        card.set_batch([next_call], timeout_seconds=0, round_id="w2", view=next_view)
+        await pilot.pause()
+        assert list(card.query(".approval-row")) == []
+        assert not [area for area in card.query(TextArea) if "S3cr3t" in area.text]
+
+
+@pytest.mark.asyncio
+async def test_show_hidden_leaves_other_rows_details_redacted():
+    """TASK-47887 security re-review (round 6): Show hidden on a write made
+    another row's Details show its bearer token, api_key and argv values."""
+    from textual.widgets import TextArea
+
+    from tldw_chatbook.Agents.mcp_tool_provider import MCPPendingCall
+    from tldw_chatbook.Chat.approval_presentation import profile_authority
+    from tldw_chatbook.Chat.console_chat_controller import _build_approval_payload
+
+    write = MCPPendingCall(
+        llm_name="fs_write",
+        server_key="local:__local__",
+        tool_name="fs_write",
+        server_label="Local tools",
+        arguments={"path": "a.env", "content": "DB_PASSWORD='S3cr3t&More'\n"},
+        reason="ask",
+        options=("approve_once", "deny"),
+        call_id="write-1",
+        presentation_authority=profile_authority("local", "default", "pac", "call"),
+        write_disposition="create",
+    )
+    other = MCPPendingCall(
+        llm_name="http_call",
+        server_key="external:review",
+        tool_name="http_call",
+        server_label="External",
+        arguments={
+            "headers": {"Authorization": "Bearer sk-live-abcdefghijklmnop1234"},
+            "api_key": "keyed-secret-value",
+            "argv": ["tool", "--token", "argv-secret-value"],
+        },
+        reason="ask",
+        options=("approve_once", "deny"),
+        call_id="other-1",
+        presentation_authority=profile_authority("mcp", "Writer", "Captured location", "call"),
+    )
+    payload = _build_approval_payload("w", "chat", "run", [write, other], 0, None)
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        card.set_batch(payload["calls"], timeout_seconds=0, round_id="w", view=payload["view"])
+        await pilot.pause()
+        card.query_one(".approval-reveal-hidden", Button).press()
+        await pilot.pause()
+        openers = list(card.query(".approval-details-open"))
+        assert len(openers) == 2
+        openers[1].press()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        page = card.query_one("#approval-details-page", TextArea).text
+        assert "http_call" in page or "headers" in page
+        leaks = ["sk-live", "keyed-secret-value", "argv-secret-value"]
+        assert [leak for leak in leaks if leak in page] == []
