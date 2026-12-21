@@ -180,6 +180,8 @@ INHERITED = {
     # moved whole and in order into its own matrix profile.
     "Run the admission-sensitive 2 Console P0 regression tests": [
         "pytest",
+        "Tests/Chat/test_console_first_send_review_imports.py",
+        "Tests/Performance/test_first_send_warmup_gc_overlap.py",
         # Round 16 (TASK-41508, TASK-41511): trace files and the capture file.
         "Tests/Chat/test_console_project_instruction_traces.py",
         # TASK-42472 (round 24, 2026-11-24): dev's captured-retry contract, on
