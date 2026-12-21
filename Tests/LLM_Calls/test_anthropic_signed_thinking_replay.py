@@ -362,3 +362,111 @@ def test_cross_provider_switch_strips_anthropic_thinking_extras_from_openai_and_
     assert history == snapshot
     assert ath.ANTHROPIC_THINKING_BLOCKS_KEY not in json.dumps(cleaned)
     assert cleaned[1]["tool_calls"][0]["id"] == "tu_1"
+
+
+def test_anthropic_streaming_interleaved_thinking_after_first_tool_use_survives_round_2(
+    monkeypatch,
+):
+    from tldw_chatbook.Chat.console_provider_gateway import (
+        _ToolCallAccumulator,
+        _structured_local_thinking,
+    )
+
+    stream_events = [
+        {"type": "message_start", "message": {"usage": {"input_tokens": 50}}},
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "thinking", "thinking": "", "signature": ""},
+        },
+        {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "thinking_delta", "thinking": "First thought."},
+        },
+        {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "signature_delta", "signature": "sig_1"},
+        },
+        {"type": "content_block_stop", "index": 0},
+        {
+            "type": "content_block_start",
+            "index": 1,
+            "content_block": {"type": "tool_use", "id": "tu_1", "name": "fs_read", "input": {}},
+        },
+        {
+            "type": "content_block_delta",
+            "index": 1,
+            "delta": {"type": "input_json_delta", "partial_json": '{"path":"a.py"}'},
+        },
+        {"type": "content_block_stop", "index": 1},
+        {
+            "type": "content_block_start",
+            "index": 2,
+            "content_block": {"type": "thinking", "thinking": "", "signature": ""},
+        },
+        {
+            "type": "content_block_delta",
+            "index": 2,
+            "delta": {"type": "thinking_delta", "thinking": "Second interleaved thought."},
+        },
+        {
+            "type": "content_block_delta",
+            "index": 2,
+            "delta": {"type": "signature_delta", "signature": "sig_2"},
+        },
+        {"type": "content_block_stop", "index": 2},
+        {
+            "type": "content_block_start",
+            "index": 3,
+            "content_block": {"type": "tool_use", "id": "tu_2", "name": "fs_read", "input": {}},
+        },
+        {
+            "type": "content_block_delta",
+            "index": 3,
+            "delta": {"type": "input_json_delta", "partial_json": '{"path":"b.py"}'},
+        },
+        {"type": "content_block_stop", "index": 3},
+        {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 20}},
+        {"type": "message_stop"},
+    ]
+
+    monkeypatch.setattr(api, "_session_ledger", Mock())
+    with patch("requests.Session.post", return_value=_anthropic_sse_response(stream_events)):
+        chunks = list(
+            api.chat_with_anthropic(
+                input_data=[{"role": "user", "content": "Read both"}],
+                api_key="sk-ant-test",
+                model="claude-sonnet-4-6",
+                streaming=True,
+                tools=_TOOLS,
+                thinking_effort="medium",
+            )
+        )
+
+    events = _parse_sse(chunks)
+    acc = _ToolCallAccumulator()
+    for ev in events:
+        acc.feed_payload(ev)
+    calls = acc.calls()
+    assert len(calls) == 2
+    assert calls[0][ath.ANTHROPIC_THINKING_BLOCKS_KEY] == [
+        {"type": "thinking", "thinking": "First thought.", "signature": "sig_1"},
+        {"type": "thinking", "thinking": "Second interleaved thought.", "signature": "sig_2"},
+    ]
+
+    # Verify cloud reasoning_content deltas are accepted by _structured_local_thinking
+    for prov, mdl in (
+        ("anthropic", "claude-sonnet-4-6"),
+        ("openai", "o3"),
+        ("tldw_server", "anthropic/claude-sonnet-4-6"),
+    ):
+        delta = _structured_local_thinking(
+            {"choices": [{"delta": {"reasoning_content": "step 1"}}]},
+            provider=prov,
+            model=mdl,
+            protocol="openai_chat",
+        )
+        assert delta is not None
+        assert delta.text == "step 1"

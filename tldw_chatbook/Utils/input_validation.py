@@ -1054,8 +1054,9 @@ class RawShellExecInput(BaseModel):
     timeout_seconds: float = Field(
         default=RAW_CLI_TIMEOUT_MAX_SECONDS,
         gt=0,
-        le=RAW_CLI_TIMEOUT_MAX_SECONDS,
+        le=3600.0,
     )
+    pty: bool = False
 
     @field_validator("command")
     @classmethod
@@ -1068,6 +1069,36 @@ class RawShellExecInput(BaseModel):
         if value is None:
             raise ValueError("initial_directory must be a string when provided")
         return value
+
+
+class RawShellStartInput(BaseModel):
+    """Strict boundary for starting a bounded background host-shell process."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    command: str = Field(min_length=1)
+    shell: Literal["auto", "bash", "powershell", "cmd"] = "auto"
+    initial_directory: str | None = None
+
+    @field_validator("command")
+    @classmethod
+    def _validate_command(cls, value: str) -> str:
+        return validate_raw_cli_command(value)
+
+    @field_validator("initial_directory", mode="before")
+    @classmethod
+    def _reject_explicit_null_directory(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("initial_directory must be a string when provided")
+        return value
+
+
+class RawShellProcessIdInput(BaseModel):
+    """Strict boundary for ``shell_poll`` and ``shell_stop`` process IDs."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    proc_id: str = Field(min_length=1, max_length=64)
 
 
 class SkillsListInput(BaseModel):
