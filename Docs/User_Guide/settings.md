@@ -1061,8 +1061,9 @@ of these providers or on a local server such as llama.cpp, vLLM or Ollama,
 the turn stops before any reply and the error says the max-tokens limit was
 reached. Raise **Max tokens** or lower **Reasoning effort** (Chat settings ▸
 Model and generation, Ctrl+O) and send again; the request is not retried
-automatically, because it would stop the same way. A reply that the limit
-cut off after it had started is kept as it is.
+automatically, because it would stop the same way. On a provider with no
+reasoning, the error says only that the reply hit **Max tokens** and to raise
+it. A reply that the limit cut off after it had started is kept as it is.
 
 GitHub Models and Hyperbolic are not offered: both services retired their
 hosted inference APIs in 2026.
