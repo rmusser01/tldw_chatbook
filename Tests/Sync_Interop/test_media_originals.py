@@ -277,7 +277,6 @@ async def test_media_original_readiness_preserves_device_scope_and_explicit_enab
 
     from tldw_chatbook.Sync_Interop.media_originals import (
         FEATURE,
-        ROUTE,
         probe_media_originals,
     )
     from tldw_chatbook.tldw_api import TLDWAPIClient
@@ -302,4 +301,7 @@ async def test_media_original_readiness_preserves_device_scope_and_explicit_enab
     ) as api._client:
         assert not await probe_media_originals(api, **scope)
         assert await probe_media_originals(api, **scope, enabling=True)
-    assert calls == [("GET", ROUTE + "/readiness"), ("POST", ROUTE + "/enable")]
+    assert calls == [
+        ("GET", "/api/v1/sync/media/originals/readiness"),
+        ("POST", "/api/v1/sync/media/originals/enable"),
+    ]

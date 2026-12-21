@@ -185,10 +185,12 @@ async def test_original_file_menu_stages_the_picker_result_without_inserting_its
             host, pilot, monkeypatch
         )
         console._handle_console_composer_menu_choice(ACTION_ATTACH_ORIGINAL)
+        # The screen becomes current before its listing selects finish
+        # composing. Dismissing it then can prune their overlays during mount.
         await _until(
             pilot,
-            lambda: isinstance(host.screen, EnhancedFileOpen),
-            "original file picker",
+            lambda: isinstance(host.screen, EnhancedFileOpen) and host.screen.is_mounted,
+            "mounted original file picker",
         )
         host.screen.dismiss(path)
         await _until(
