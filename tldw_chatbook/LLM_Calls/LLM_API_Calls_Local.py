@@ -525,7 +525,8 @@ def _chat_with_openai_compatible_local_server(
                 else:
                     if stopped and not replied:
                         raise ChatReplyBudgetExhaustedError(
-                            provider_name, provider=provider_key or provider_name
+                            provider_name, provider=provider_key or provider_name,
+                            budget=payload.get("max_tokens"),
                         )
             return _LocalResponseLines(response, stream_generator())
         else:
@@ -588,7 +589,8 @@ def _chat_with_openai_compatible_local_server(
             stopped, replied = length_stop_facts(response_data)
             if stopped and not replied:  # TASK-47844: the budget went on thinking
                 raise ChatReplyBudgetExhaustedError(
-                    provider_name, provider=provider_key or provider_name
+                    provider_name, provider=provider_key or provider_name,
+                    budget=payload.get("max_tokens"),
                 )
             return response_data
     except requests.exceptions.HTTPError as e_http:

@@ -893,6 +893,11 @@ def replace_message_thinking(
     message.thinking = envelope
     message.opaque_thinking_json = None
     message.thinking_warning = None
+    if envelope is not None and envelope.blocks:
+        # TASK-47851: a model seen thinking gets a reply budget to answer in.
+        from .console_provider_support import note_reasoning_observed
+
+        note_reasoning_observed(envelope.blocks[-1].provider, envelope.blocks[-1].model)
     # TASK-34958 review: live thinking envelopes mutate the rendered
     # transcript without any content chunk -- without this bump the
     # screen's tick gate would hold reasoning text at the ~3s forced

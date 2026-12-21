@@ -338,6 +338,7 @@ from tldw_chatbook.Chat.console_session_settings import (
     normalized_console_model_profile_overrides,
 )
 from tldw_chatbook.Chat.console_provider_support import (
+    reasoning_reply_max_tokens,
     server_accepted_effort,
     supported_generation_fields,
 )
@@ -811,7 +812,13 @@ def build_console_provider_selection_from_settings(
         top_p=settings.top_p,
         min_p=settings.min_p,
         top_k=settings.top_k,
-        max_tokens=settings.max_tokens,
+        max_tokens=reasoning_reply_max_tokens(  # TASK-47851
+            settings,
+            app_config,
+            provider=core.provider,
+            model=core.explicit_model or core.configured_model,
+            endpoint=core.base_url,
+        ),
         seed=settings.seed,
         presence_penalty=settings.presence_penalty,
         frequency_penalty=settings.frequency_penalty,

@@ -156,22 +156,32 @@ class ChatReplyBudgetExhaustedError(ChatProviderError):
     names where the settings are. A 400: the same request stops the same way,
     so ``Agents/model_retry`` never retries it. ``reasoning=False`` (a
     provider with no reasoning) leaves thinking and Reasoning effort out.
+    ``budget``, the Max tokens the request carried, is named (TASK-47851): a
+    reasoning model can be sent more than the 4,096 its Max tokens field
+    shows, and "raise Max tokens" must say above what.
     """
 
     def __init__(
-        self, display_name: str, provider: str | None = None, *, reasoning: bool = True
+        self,
+        display_name: str,
+        provider: str | None = None,
+        *,
+        reasoning: bool = True,
+        budget: object = None,
     ) -> None:
         lead = f"{display_name} reached the max-tokens limit before writing a reply"
+        named = type(budget) is int and budget > 0
+        whole = f"its whole {budget:,}-token Max tokens budget" if named else (
+            "its whole Max tokens budget"
+        )
+        raise_it = f"Raise Max tokens above {budget:,}" if named else "Raise Max tokens"
         if reasoning:
-            lead += (
-                ": the model used its whole Max tokens budget thinking. Raise Max "
-                "tokens or lower "
-            )
+            lead += f": the model used {whole} thinking. {raise_it} or lower "
             message = lead + "the reasoning effort, then try again."
             console = lead + "Reasoning effort (Chat settings ▸ Model and generation, "
         else:
-            message = lead + ". Raise Max tokens, then try again."
-            console = lead + ". Raise Max tokens (Chat settings ▸ Model and generation, "
+            message = lead + f". {raise_it}, then try again."
+            console = lead + f". {raise_it} (Chat settings ▸ Model and generation, "
         super().__init__(message, status_code=400, provider=provider)
         self.console_copy = console + "Ctrl+O), then send again."
         self.gateway_sentence = True

@@ -133,9 +133,13 @@ async def read_local_reasoning_metadata(
         )
     caps = metadata.get("chat_template_caps", {})
     if url.endswith("/props"):
+        from tldw_chatbook.LLM_Management.llamacpp_connection import (
+            context_per_slot_from_props,
+        )
+
         from .console_provider_support import record_server_reasoning_caps
 
-        record_server_reasoning_caps(url, caps)
+        record_server_reasoning_caps(url, caps, context_per_slot_from_props(metadata))
     tools = (
         isinstance(caps, Mapping)
         and caps.get("supports_tool_calls") is True
@@ -412,8 +416,9 @@ class ContextWindowCache:
 
             from .console_provider_support import record_server_reasoning_caps
 
-            record_server_reasoning_caps(url, payload.get("chat_template_caps"))
-            return context_per_slot_from_props(payload)
+            window = context_per_slot_from_props(payload)
+            record_server_reasoning_caps(url, payload.get("chat_template_caps"), window)
+            return window
         records = payload.get("models" if url.endswith("/api/ps") else "data", [])
         if not isinstance(records, list):
             return None

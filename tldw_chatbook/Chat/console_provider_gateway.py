@@ -5161,7 +5161,7 @@ class ConsoleProviderGateway:
         if emitted_content:
             return
         if stream_error is None and length_stopped:  # the budget went on thinking
-            raise ChatReplyBudgetExhaustedError(provider_display_name(provider), provider=provider)
+            raise ChatReplyBudgetExhaustedError(provider_display_name(provider), provider=provider, budget=max_tokens)
         if received_content:
             # Think-only reply: the filter removed every chunk, so a
             # non-streaming retry would return the same text — skip it and
@@ -5497,7 +5497,7 @@ class ConsoleProviderGateway:
                 if not any(
                     isinstance(item, (str, ProviderToolCalls)) for item in result.items
                 ) and length_stop_facts(_decode_stream_item(response.text))[0]:  # TASK-47844
-                    raise ChatReplyBudgetExhaustedError(provider_display_name(provider), provider=provider)
+                    raise ChatReplyBudgetExhaustedError(provider_display_name(provider), provider=provider, budget=max_tokens)
                 if include_thinking_events:
                     return result
                 if result.capture_failed:

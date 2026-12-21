@@ -431,8 +431,9 @@ def _registry_family_provider(
 #: (llama.cpp ``/props`` ``chat_template_caps``), by ``_server_root``: the
 #: reasoning-effort levels it accepts (None when it lists none) and whether it
 #: reports reasoning support. Written by the Console's ``/props`` reads (the
-#: chat-open window probe and the send-time reasoning metadata read).
-_SERVER_REASONING: dict[str, tuple[frozenset[str] | None, bool]] = {}
+#: chat-open window probe and the send-time reasoning metadata read), and the
+#: window the same read reported (TASK-47851).
+_SERVER_REASONING: dict[str, tuple[frozenset[str] | None, bool, int | None]] = {}
 _SERVER_REASONING_MAX_ENTRIES = 64
 
 
@@ -444,7 +445,9 @@ def _server_root(endpoint: object) -> str:
     return text
 
 
-def record_server_reasoning_caps(endpoint: object, caps: object) -> None:
+def record_server_reasoning_caps(
+    endpoint: object, caps: object, window: int | None = None
+) -> None:
     """Keep what one ``/props`` read said about the server's reasoning.
 
     A report without levels forgets earlier ones: the server may now run
@@ -453,6 +456,7 @@ def record_server_reasoning_caps(endpoint: object, caps: object) -> None:
     Args:
         endpoint: The URL that was read.
         caps: Its ``chat_template_caps`` object, or anything else.
+        window: The context window the same read reported, if any.
     """
     root = _server_root(endpoint)
     if not root:
@@ -467,14 +471,16 @@ def record_server_reasoning_caps(endpoint: object, caps: object) -> None:
     reasons = caps.get("supports_reasoning_effort") is True or levels is not None
     _SERVER_REASONING.pop(root, None)
     if reasons:
-        _SERVER_REASONING[root] = (levels, reasons)
+        _SERVER_REASONING[root] = (levels, reasons, window)
         while len(_SERVER_REASONING) > _SERVER_REASONING_MAX_ENTRIES:
             _SERVER_REASONING.pop(next(iter(_SERVER_REASONING)))
 
 
-def server_reasoning_report(endpoint: object) -> tuple[frozenset[str] | None, bool]:
-    """Return ``(accepted levels or None, reports reasoning)`` for a server."""
-    return _SERVER_REASONING.get(_server_root(endpoint), (None, False))
+def server_reasoning_report(
+    endpoint: object,
+) -> tuple[frozenset[str] | None, bool, int | None]:
+    """Return ``(accepted levels or None, reports reasoning, window)``."""
+    return _SERVER_REASONING.get(_server_root(endpoint), (None, False, None))
 
 
 def _server_rejects_effort(effort: str | None, endpoint: object) -> bool:
@@ -493,6 +499,86 @@ def server_accepted_effort(effort: str | None, endpoint: object) -> str | None:
         return effort
     logger.debug("reasoning effort '{}' is not accepted by the server; dropped", effort)
     return None
+
+
+#: TASK-47851: the ``max_tokens`` every ``[api_settings.*]`` table in the
+#: shipped config template carries (``Config_Files/default_config.toml``).
+FACTORY_PROVIDER_MAX_TOKENS = 4096
+#: TASK-47851: what a self-hosted model known to reason is sent in place of
+#: that factory value, so it can think and still answer.
+REASONING_DEFAULT_MAX_TOKENS = 32768
+#: (provider config key, model) pairs this process saw stream thinking.
+_REASONING_OBSERVED: set[tuple[str, str]] = set()
+
+
+def note_reasoning_observed(provider: object, model: object) -> None:
+    """Remember that ``provider``/``model`` streamed thinking (TASK-47851)."""
+    key = (provider_config_key(str(provider or "")), str(model or "").strip())
+    if key not in _REASONING_OBSERVED and len(_REASONING_OBSERVED) < 256:
+        _REASONING_OBSERVED.add(key)
+
+
+def reasoning_reply_max_tokens(
+    settings: Any,
+    app_config: Mapping[str, Any],
+    *,
+    provider: str,
+    model: str | None,
+    endpoint: str | None,
+) -> int | None:
+    """Return the Max tokens a send of ``settings`` carries (TASK-47851).
+
+    The factory 4,096 left a local reasoning model nothing to answer with. A
+    self-hosted model known to reason -- its server reports reasoning support
+    (``/props``) or this process saw it stream thinking -- gets
+    ``REASONING_DEFAULT_MAX_TOKENS`` instead, at most half the known window
+    so the rest stays for input. Only the provider table's template value is
+    replaced: a Max tokens set on this chat, as a model default, as a saved
+    Console default or in Console Behavior is the user's, whatever its value.
+
+    Args:
+        settings: The chat's ``ConsoleSessionSettings``.
+        app_config: The configuration the default chain reads.
+        provider: The send's provider identity.
+        model: The send's model, or None.
+        endpoint: The send's endpoint, or None.
+
+    Returns:
+        The Max tokens to send, or None to send none.
+    """
+    value = settings.max_tokens
+    if value != FACTORY_PROVIDER_MAX_TOKENS:
+        return value
+    from .provider_readiness import is_self_hosted_provider
+
+    model_id = str(model or "").strip()
+    _levels, reasons, window = server_reasoning_report(endpoint)
+    if not is_self_hosted_provider(provider) or not (
+        reasons or (provider_config_key(provider), model_id) in _REASONING_OBSERVED
+    ):
+        return value
+    from .console_session_settings import (
+        CONSOLE_SEND_OUTCOMES,
+        ConsoleValueLayer,
+        resolve_console_value_layers,
+    )
+
+    layer = resolve_console_value_layers(
+        app_config,
+        settings.provider,
+        settings.model,
+        ("max_tokens",),
+        chat_settings=settings,
+    )["max_tokens"]
+    if layer is not ConsoleValueLayer.PROVIDER_SCALARS:
+        return value
+    if window is None:
+        observed = CONSOLE_SEND_OUTCOMES.window_for(provider, model_id, endpoint)
+        window = observed[0] if observed and observed[1] else None
+    budget = REASONING_DEFAULT_MAX_TOKENS
+    if window is not None:
+        budget = min(budget, window // 2)
+    return max(value, budget)
 
 
 def reasoning_effort_values_sent(

@@ -636,6 +636,13 @@ def reset_console_send_outcomes():
     ledger = getattr(module, "CONSOLE_SEND_OUTCOMES", None)
     if ledger is not None:
         ledger.clear()
+    # TASK-47850/47851: what /props reported and which models were seen
+    # thinking are process-wide too; a later test would read them.
+    support = sys.modules.get("tldw_chatbook.Chat.console_provider_support")
+    for name in ("_SERVER_REASONING", "_REASONING_OBSERVED"):
+        store = getattr(support, name, None)
+        if store is not None:
+            store.clear()
 
 
 @pytest.fixture(autouse=True)
