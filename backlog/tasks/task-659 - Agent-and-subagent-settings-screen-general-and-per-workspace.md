@@ -40,7 +40,7 @@ Show the tools offered to the main agent in Console Access details. The original
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
 ADR path: backlog/decisions/405-workspace-console-run-budgets.md
-Reason: This review verifies the existing decisions in ADRs 104, 314, 405, 406, 414, 415 and 416. It introduces no new runtime or storage contract.
+Reason: This review verifies the existing decisions in ADRs 104, 314, 405, 406, 415, 416 and 417. It introduces no new runtime or storage contract.
 
 1. Map all nine parent criteria to the completed children and current Settings, Console and runtime code.
 2. Verify General and workspace saves, effective limits, turn and step validation, helper costs, MCP warnings and read-only access with targeted tests. Address any gaps against the existing decisions.
@@ -52,7 +52,7 @@ Reason: This review verifies the existing decisions in ADRs 104, 314, 405, 406, 
 <!-- SECTION:NOTES:BEGIN -->
 TASK-659.6 follows ADR-104 and ADR-416. The original active-tool count was retired in TASK-15261. Access details shows the changing request surface for the selected chat. Settings owns limits and permissions.
 
-Reviewed all nine parent criteria across TASK-659.1 through TASK-659.6. Console Behavior provides seven editable limits through UI/Screens/settings_screen.py and UI/Settings_Modules/workspace_budgets.py. Console Access details shows current runtime and request tools under ADR-414 and ADR-416. The context budget governs discovery under ADR-104.
+Reviewed all nine parent criteria across TASK-659.1 through TASK-659.6. Console Behavior provides seven editable limits through UI/Screens/settings_screen.py and UI/Settings_Modules/workspace_budgets.py. Console Access details shows current runtime and request tools under ADR-417 and ADR-416. The context budget governs discovery under ADR-104.
 
 Settings validates the final General and workspace turn/step pairs before saving. Chat/console_agent_bridge.py resolves overrides first, caps incompatible legacy values and preserves stricter admission limits. Helper estimates use the attainable turns and launch count. A positive deadline below the MCP execution window plus five seconds warns about duplicate work. Human review pauses the timer. See ADR-314, ADR-415, backlog/decisions/405-workspace-console-run-budgets.md and ADR-406.
 

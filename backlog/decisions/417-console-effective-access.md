@@ -1,6 +1,6 @@
-# ADR-414 — Show effective access for the selected Console chat
+# ADR-417 — Show effective access for the selected Console chat
 
-Renumbering-Provenance: Originally ADR-383. Renumbered to ADR-411 to avoid a collision with 383-console-audio-notifications.md. Renumbered from ADR-411 to ADR-414 after 411-llamacpp-runtime-ownership.md landed on dev.
+Renumbering-Provenance: Originally ADR-383. Renumbered to ADR-411 to avoid a collision with 383-console-audio-notifications.md. Renumbered from ADR-411 to ADR-414 after 411-llamacpp-runtime-ownership.md landed on dev. Renumbered from ADR-414 to ADR-417 after 414-static-typecheck-gate.md landed on dev.
 
 Status: Accepted for TASK-659.1
 

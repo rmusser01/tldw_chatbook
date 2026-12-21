@@ -531,7 +531,7 @@ The **Access** button stays pinned while the rest of the status bar scrolls. Its
 - `Widgets/Console/console_access.py` refreshes on session and run changes and samples live state every half second while visible. It discards results after a switch. The stream owner releases its snapshot on completion, stop or failure.
 - The button reuses one immutable permission snapshot for display while the store, file identity and timestamps, configuration generation and recovery epoch are unchanged. A failed read shows unavailable and is retried. Shell arming and temporary grants are sampled independently. Tool dispatch always runs its own checks.
 
-See [ADR-414](../../backlog/decisions/414-console-effective-access.md) and [Console file authority](./console-file-authority.md).
+See [ADR-417](../../backlog/decisions/417-console-effective-access.md) and [Console file authority](./console-file-authority.md).
 
 ## Approvals
 

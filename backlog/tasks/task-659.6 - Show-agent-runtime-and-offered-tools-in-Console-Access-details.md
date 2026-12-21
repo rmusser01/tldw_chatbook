@@ -14,7 +14,7 @@ dependencies: []
 references:
   - backlog/decisions/416-console-request-tool-visibility.md
   - backlog/decisions/104-token-budgeted-agent-tool-disclosure.md
-  - backlog/decisions/414-console-effective-access.md
+  - backlog/decisions/417-console-effective-access.md
 parent_task_id: TASK-659
 ---
 
@@ -36,7 +36,7 @@ Show which tools the selected chat offers the main agent and explain why the lis
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: yes
 ADR path: backlog/decisions/416-console-request-tool-visibility.md
-Reason: Extend the read-only view in ADR-414 across the request boundary, preserving ADR-104 discovery.
+Reason: Extend the read-only view in ADR-417 across the request boundary, preserving ADR-104 discovery.
 
 1. Reproduce missing request tool names in the service, bridge and Access details.
 2. Observe only names in the main agent request after assembly. Bind updates to one live chat admission and retain the existing first-request count.
