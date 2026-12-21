@@ -120,6 +120,11 @@ async def test_speech_pending_edit_capture_rejects_older_queued_projection(
         retained = screen.save_state()
         assert retained["speech_tts_panel_draft"].state.defaults.model_id == edited
         screen.handle_speech_tts_draft_modified(queued[0])
+        # The message skips a snapshot its announce published; the publish's
+        # own revision check must reject it too.
+        CATEGORY_PANELS[SettingsCategoryId.SPEECH_TTS].publish(
+            screen, panel, queued[0].snapshot
+        )
         assert screen._speech_tts_draft_snapshot.state.defaults.model_id == edited
         assert screen._category_has_unsaved_changes(SettingsCategoryId.SPEECH_TTS)
         panel._announce_draft_state()
@@ -138,6 +143,42 @@ async def test_speech_pending_edit_capture_rejects_older_queued_projection(
         assert replacement is not panel
         screen.handle_speech_tts_draft_modified(obsolete)
         assert screen._speech_tts_draft_snapshot is current
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_speech_snapshot_reaches_the_shell_once(request, monkeypatch):
+    """An announce publishes its snapshot synchronously, so its DraftModified
+    must not publish it again; a message the panel did not publish still does.
+    Review r5 I1: opening Speech refreshed the draft status 28 times (dev 14).
+    """
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(190, 55)) as pilot:
+        screen = await _open_speech_tts(host, pilot)
+        await _settle(pilot)
+        panel = screen.query_one(SpeechTTSSettingsPanel)
+        registered = CATEGORY_PANELS[SettingsCategoryId.SPEECH_TTS]
+        publish, published = registered.publish, []
+
+        def record(screen, owner, snapshot):
+            published.append(snapshot)
+            publish(screen, owner, snapshot)
+
+        monkeypatch.setattr(registered, "publish", record)
+        panel._announce_draft_state()
+        announced = published[-1]
+        await _settle(pilot)
+        assert sum(snapshot is announced for snapshot in published) == 1
+        unpublished = panel.draft_snapshot()
+        panel.post_message(
+            panel.DraftModified(
+                False, panel.state, panel.original_state,
+                panel.configure_provider, unpublished, owner=panel,
+            )
+        )
+        await _settle(pilot)
+        assert sum(snapshot is unpublished for snapshot in published) == 1
+        assert screen._speech_tts_draft_snapshot is unpublished
 
 
 @pytest.mark.asyncio

@@ -759,8 +759,10 @@ class SpeechTTSSettingsPanel(Vertical):
             snapshot: SpeechTTSPanelDraftSnapshot,
             *,
             owner: SpeechTTSSettingsPanel,
+            published: bool = False,
         ) -> None:
             self.owner = owner
+            self.published = published  # the shell already holds `snapshot`
             self.is_modified = is_modified
             self.state = deepcopy(state)
             self.original_state = deepcopy(original_state)
@@ -3947,6 +3949,7 @@ class SpeechTTSSettingsPanel(Vertical):
             self.DraftModified(
                 is_modified, self.state, self.original_state,
                 self.configure_provider, snapshot, owner=self,
+                published=self._draft_snapshot_published is not None,
             )
         )
 

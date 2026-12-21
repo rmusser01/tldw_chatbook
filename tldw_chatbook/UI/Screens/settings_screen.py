@@ -26224,7 +26224,8 @@ class SettingsScreen(BaseAppScreen):
     ) -> None:
         """Mirror the self-contained Speech panel's dirty state in the shell."""
         event.stop()
-        CATEGORY_PANELS[SettingsCategoryId.SPEECH_TTS].publish(self, event.owner, event.snapshot)
+        if not event.published:  # an announce published it synchronously (review r5 I1)
+            CATEGORY_PANELS[SettingsCategoryId.SPEECH_TTS].publish(self, event.owner, event.snapshot)
 
     def _update_inspector_overflow_hint(self) -> None:
         """Show the fold indicator only while the inspector body overflows.

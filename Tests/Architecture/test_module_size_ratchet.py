@@ -1093,8 +1093,10 @@ _BUDGETS: dict[str, int] = {
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # 2026-12-21, TASK-1378.3 (PR #3569, on dev b62ea6090f): Speech & TTS panel
     # rendering, dirty/help policy, leave decisions and the search entry moved
-    # to category_panels.py; dev's row 35,137 -> exact measurement 34,938.
-    "tldw_chatbook/UI/Screens/settings_screen.py": 34938,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
+    # to category_panels.py, and (review r5 I1, +1) DraftModified no longer
+    # re-publishes a snapshot its announce published; dev's row 35,137 -> exact
+    # measurement 34,939.
+    "tldw_chatbook/UI/Screens/settings_screen.py": 34939,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
     # TASK-33007.8: the two Settings region modules Phase 7 created, pinned
     # at birth so the split cannot regrow a god module there. New code for
     # either goes in a sibling module under UI/Settings_Modules/.
@@ -2308,9 +2310,11 @@ _BUDGETS: dict[str, int] = {
     # (review r1) the inspector no longer calls it a shadowed fallback, and
     # (code review, 2026-12-13, +2) the inspector branches on an explicit
     # local_encrypted flag and shares readiness's still-encrypted sentence.
-    # 2026-12-19, TASK-1378.3 (PR #3569), rebased on dev 347ab20d08: the
-    # Speech & TTS ownership move nets -7 here (measured 6087 -> 6080).
-    "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6080,
+    # 2026-12-21, TASK-1378.3 (PR #3569, on dev b62ea6090f): the Speech & TTS
+    # ownership move nets -7 here, and (review r5 I1, +3) DraftModified says
+    # whether its announce already published the snapshot: dev's row 6,087 ->
+    # exact measurement 6,083.
+    "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6083,
     # 2026-12-11, TASK-34794 (owner rule: raise by the change's own lines):
     # 6007 -> 6066 (+59), measured on dev 82280a724f. A completed entry whose
     # write never landed is retried under a derived id, not reported done.
