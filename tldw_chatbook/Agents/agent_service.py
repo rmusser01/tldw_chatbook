@@ -3216,45 +3216,21 @@ class AgentService:
         input_budget_tokens: int | None = None,
     ) -> bool:
         """Fit an exact request, optionally narrowed by its compact plan."""
-        try:
-            limit = get_model_token_limit(config.model, api_endpoint)
-            reserve = config.response_reserve_tokens
-            if (
-                type(limit) is not int
-                or limit <= 0
-                or type(reserve) is not int
-                or reserve < 0
-            ):
-                return False
-            used = count_model_messages(
-                list(request.messages),
-                config.model,
-                api_endpoint,
-                reasoning_replay=config.reasoning_replay,
-            )
-            if type(used) is not int or used <= 0:
-                return False
-            if request.tools:
-                schema_tokens = estimate_tokens(
-                    json.dumps(
-                        list(request.tools),
-                        sort_keys=True,
-                        separators=(",", ":"),
-                    ),
-                    config.model,
-                    provider=api_endpoint,
-                )
-                if type(schema_tokens) is not int or schema_tokens <= 0:
-                    return False
-                used += schema_tokens
-        except Exception:
-            return False
-        available = limit - reserve
-        if input_budget_tokens is not None:
-            if type(input_budget_tokens) is not int or input_budget_tokens < 0:
-                return False
-            available = min(available, input_budget_tokens)
-        return used <= available
+        return self._request_budget_refusal(
+            config, api_endpoint, request, input_budget_tokens=input_budget_tokens
+        ) is None
+
+    def _request_budget_refusal(
+        self, config, api_endpoint, request, *, input_budget_tokens=None
+    ):
+        """TASK-47846 review: the refusal (cause and numbers), or None."""
+        from .request_budget_fit import request_budget_refusal
+
+        return request_budget_refusal(
+            config, api_endpoint, request, input_budget_tokens=input_budget_tokens,
+            token_limit=get_model_token_limit, count_messages=count_model_messages,
+            estimate=estimate_tokens,
+        )
 
     def _startup_delivery_for_request(
         self,
@@ -7136,7 +7112,9 @@ class AgentService:
                 outcome = RunOutcome(
                     status=RUN_ERROR,
                     steps=[self._service_error_step(run_id, str(error))],
-                    console_context_overflow=isinstance(error, ContextBudgetExceeded),
+                    console_context_overflow=(
+                        error if isinstance(error, ContextBudgetExceeded) else None
+                    ),
                 )
             except Exception as exc:  # noqa: BLE001 — a run never raises out
                 from tldw_chatbook.Provider_Contract import ChatAPIError

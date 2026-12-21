@@ -402,18 +402,18 @@ def make_call_model(
                     "project_instruction_delivery_failed"
                 ) from None
             staged.pop("receipt", None)
-        if (
-            config.preset_fallback_targets or input_budget_tokens is not None
-        ) and not self._project_instruction_request_fits(
-            config,
-            config.execution_provider or api_endpoint,
-            runtime.ModelRequest(
-                messages=tuple(dict(row) for row in payload),
-                tools=tuple(call_kwargs.get("tools", ())),
-            ),
-            input_budget_tokens=input_budget_tokens,
-        ):
-            raise runtime.ContextBudgetExceeded("request exceeds model context budget")
+        if config.preset_fallback_targets or input_budget_tokens is not None:
+            refusal = self._request_budget_refusal(
+                config,
+                config.execution_provider or api_endpoint,
+                runtime.ModelRequest(
+                    messages=tuple(dict(row) for row in payload),
+                    tools=tuple(call_kwargs.get("tools", ())),
+                ),
+                input_budget_tokens=input_budget_tokens,
+            )
+            if refusal is not None:  # TASK-47846: carries its cause and numbers
+                raise refusal
         if not first_request_fits:
             raise runtime._ProjectInstructionPayloadError(
                 "first request exceeds model context budget"
