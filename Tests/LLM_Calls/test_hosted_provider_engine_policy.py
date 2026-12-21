@@ -36,7 +36,7 @@ from tldw_chatbook.LLM_Calls.hosted_provider_engine import (
     HostedProviderStream,
     normalize_hosted_provider_response,
 )
-from tldw_chatbook.provider_registry import DATABRICKS
+from tldw_chatbook.provider_registry import DATABRICKS, FIREWORKS, NVIDIA
 
 # Synthetic presets for record-gated behavior Databricks Phase 1 does not
 # exercise (same technique as the Task 5 payload suite).
@@ -274,6 +274,30 @@ def test_empty_length_finish_names_the_token_limit_and_is_not_retried():
     assert caught.value.provider == "databricks"
     assert "max-tokens limit before writing a reply" in str(caught.value)
     assert is_transient_model_error(caught.value) is False
+
+
+@pytest.mark.parametrize(
+    ("record", "reasons"),
+    [(DATABRICKS, False), (FIREWORKS, True), (NVIDIA, True)],
+    ids=["no-reasoning", "reasoning-effort", "thinking-toggle"],
+)
+def test_empty_length_finish_mentions_thinking_only_where_the_preset_reasons(
+    record, reasons
+):
+    """P0 integration review: every preset said the model "used its whole
+    Max tokens budget thinking" and pointed at Reasoning effort, even one
+    with no reasoning at all. Without reasoning the reply just hit Max
+    tokens, and raising it is the fix."""
+    with pytest.raises(ChatProviderError) as caught:
+        HostedPresetFinishPolicy(record).validate_finish(
+            finish_reason="length", has_text=False, has_calls=False
+        )
+    for text in (str(caught.value), caught.value.console_copy):
+        assert "max-tokens limit before writing a reply" in text
+        assert "Raise Max tokens" in text
+        assert ("thinking" in text) is reasons
+        assert ("reasoning effort" in text.lower()) is reasons
+    assert "Ctrl+O" in caught.value.console_copy
 
 
 def test_length_finish_with_calls_is_still_inconsistent():

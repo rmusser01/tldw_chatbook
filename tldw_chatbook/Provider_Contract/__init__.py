@@ -154,24 +154,26 @@ class ChatReplyBudgetExhaustedError(ChatProviderError):
     local OpenAI-compatible paths too. ``message`` reaches every caller (a
     summarizer too), so only ``console_copy``, the finished Console sentence,
     names where the settings are. A 400: the same request stops the same way,
-    so ``Agents/model_retry`` never retries it.
+    so ``Agents/model_retry`` never retries it. ``reasoning=False`` (a
+    provider with no reasoning) leaves thinking and Reasoning effort out.
     """
 
-    def __init__(self, display_name: str, provider: str | None = None) -> None:
-        lead = (
-            f"{display_name} reached the max-tokens limit before writing a reply: "
-            "the model used its whole Max tokens budget thinking. Raise Max tokens "
-            "or lower "
-        )
-        super().__init__(
-            lead + "the reasoning effort, then try again.",
-            status_code=400,
-            provider=provider,
-        )
-        self.console_copy = (
-            lead + "Reasoning effort (Chat settings ▸ Model and generation, "
-            "Ctrl+O), then send again."
-        )
+    def __init__(
+        self, display_name: str, provider: str | None = None, *, reasoning: bool = True
+    ) -> None:
+        lead = f"{display_name} reached the max-tokens limit before writing a reply"
+        if reasoning:
+            lead += (
+                ": the model used its whole Max tokens budget thinking. Raise Max "
+                "tokens or lower "
+            )
+            message = lead + "the reasoning effort, then try again."
+            console = lead + "Reasoning effort (Chat settings ▸ Model and generation, "
+        else:
+            message = lead + ". Raise Max tokens, then try again."
+            console = lead + ". Raise Max tokens (Chat settings ▸ Model and generation, "
+        super().__init__(message, status_code=400, provider=provider)
+        self.console_copy = console + "Ctrl+O), then send again."
         self.gateway_sentence = True
 
 
