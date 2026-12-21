@@ -638,6 +638,7 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/RAG_Search/eval/gating.py | GatingConfig.to_yaml | write_text | 1 | unsupported | rag |
 | tldw_chatbook/RAG_Search/eval/regression.py | RegressionDetector._ensure_dir | mkdir | 1 | unsupported | rag |
 | tldw_chatbook/RAG_Search/eval/regression.py | RegressionDetector._save_atomic | dump | 1 | unsupported | rag |
+| tldw_chatbook/RAG_Search/model_download_disclosure.py | _model_cached.sharded_cached | open | 1 | disposable | HuggingFace Hub model cache shard index read (TASK-34000.33) |
 | tldw_chatbook/RAG_Search/pipeline_loader.py | PipelineLoader.export_pipeline_config | dump | 1 | qualified | rag |
 | tldw_chatbook/RAG_Search/pipeline_loader.py | PipelineLoader.export_pipeline_config | open | 1 | qualified | rag |
 | tldw_chatbook/RAG_Search/pipeline_loader.py | PipelineLoader.load_pipeline_config | copy2 | 1 | qualified | rag |
@@ -888,7 +889,8 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Utils/custom_tokenizers.py | CustomTokenizerManager.save_mappings | dump | 1 | unsupported | tokenizers.custom; participant-task10 |
 | tldw_chatbook/Utils/custom_tokenizers.py | CustomTokenizerManager.save_mappings | open | 1 | unsupported | tokenizers.custom; participant-task10 |
 | tldw_chatbook/Utils/egress.py | guarded_fetch_requests | write | 1 | unsupported | miscellaneous |
-| tldw_chatbook/Utils/fd_protection.py | protect_file_descriptors | open | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Utils/fd_protection.py | _open_capture_sink | TemporaryFile | 1 | disposable | private unnamed model-load stdout/stderr capture sink (TASK-34000.33) |
+| tldw_chatbook/Utils/fd_protection.py | _open_capture_sink | open | 1 | process_artifact | os.devnull fallback for model-load stdout/stderr capture (TASK-34000.33) |
 | tldw_chatbook/Utils/file_handlers.py | DataFileHandler._process_csv | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Utils/file_handlers.py | DataFileHandler._process_json | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Utils/file_handlers.py | DataFileHandler._process_yaml | dump | 1 | unsupported | miscellaneous |
