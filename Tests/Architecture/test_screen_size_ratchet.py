@@ -1949,6 +1949,10 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: #4236): the Media reset landing in ``_reset_focus`` and the withdrawal's
     #: ``landing`` argument (+5 lines): 33804 -> 33809 lines, methods 1317
     #: within the row's 1319 (measured).
+    #: 2026-12-21, PR #3569 (TASK-37360) rebased onto dev b62ea6090f (owner
+    #: decision: expand limits, don't contort code): dev's row 33812/1319
+    #: plus this branch's Media reset-landing hook (+5 lines; methods
+    #: unchanged): 33817 lines, 1319 methods (measured).
     "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33916, 1321),
 }
 
