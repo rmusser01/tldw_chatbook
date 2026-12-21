@@ -35,6 +35,23 @@ def thinking_activity_id(*, assistant_message_id: str, block_id: str) -> str:
     return f"thinking-{uuid5(NAMESPACE_URL, identity).hex}"
 
 
+#: TASK-47854: the most of a live thinking block the transcript paints. The
+#: whole text was wrapped on every 0.2 s refresh: 258 ms a refresh at 182k
+#: characters (235x52), so a long block left the Console behind its own
+#: refreshes and a click waited seconds. The full text is painted once the
+#: block ends, and copy always takes all of it.
+LIVE_THINKING_TAIL_CHARS = 6000
+
+
+def live_thinking_view(text: str, status: str) -> str:
+    """Return what a thinking body paints: a live block's end, else all of it."""
+    if status != "live" or len(text) <= LIVE_THINKING_TAIL_CHARS:
+        return text
+    tail = text[-LIVE_THINKING_TAIL_CHARS:]
+    hidden = len(text) - len(tail)
+    return f"… {hidden:,} earlier characters, shown in full when thinking ends\n{tail}"
+
+
 def project_thinking_activities(
     *,
     assistant: ConsoleChatMessage,
