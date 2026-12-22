@@ -169,6 +169,38 @@ def needs_compact_reader(layout: RegionLayout, *, width: int, read_mode: bool) -
     )
 
 
+@dataclass(frozen=True)
+class ResponsivePriorityLease:
+    """A manually prioritized pane and the mode where it originated."""
+
+    target: Region
+    read_mode: bool
+    #: Feed Items was opened where the reader could not keep its comfort width.
+    compact_reader: bool = False
+
+    @classmethod
+    def opened(
+        cls, target: Region, *, read_mode: bool, width: int
+    ) -> ResponsivePriorityLease:
+        """Record a deliberate open at the current workbench width.
+
+        Args:
+            target: The pane the user opened.
+            read_mode: Whether Read's Feed Items pane is mounted.
+            width: Workbench width in terminal columns.
+
+        Returns:
+            A lease that lets only a narrow Feed Items open compact the reader.
+        """
+        alone = RegionLayout(frozenset(COLLAPSIBLE_REGIONS) - {Region.ITEMS})
+        return cls(
+            target,
+            read_mode,
+            target is Region.ITEMS
+            and needs_compact_reader(alone, width=width, read_mode=read_mode),
+        )
+
+
 def resolve_effective_layout(
     preferred: RegionLayout,
     *,
@@ -177,6 +209,7 @@ def resolve_effective_layout(
     article_focus: bool,
     priority_target: Region | None,
     previous: RegionLayout | None = None,
+    compact_reader: bool = True,
 ) -> RegionLayout:
     """Derive mounted side-pane collapses without changing ``preferred``.
 
@@ -187,6 +220,8 @@ def resolve_effective_layout(
         article_focus: Whether every mounted side pane is temporarily hidden.
         priority_target: An expanded mounted pane to collapse last, if any.
         previous: Previously resolved effective layout used for hysteresis.
+        compact_reader: Whether a prioritized Feed Items pane may narrow the
+            reader below its comfort width.
 
     Returns:
         A new effective layout with no solo or restore state.
@@ -221,6 +256,7 @@ def resolve_effective_layout(
 
     if (
         read_mode
+        and compact_reader
         and priority_target is Region.ITEMS
         and Region.ITEMS in nominal_collapsed - preferred_collapsed
         and width
