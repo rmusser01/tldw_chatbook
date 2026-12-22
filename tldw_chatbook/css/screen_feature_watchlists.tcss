@@ -554,7 +554,7 @@ $ds-writing-modal-height: 88%;
 }
 
 /* Explicit Feed Items opening at narrow widths keeps the reader mounted. */
-.watchlists-has-expanded-side-pane.watchlists-read-mode .watchlists-region-content {
+.watchlists-compact-reader.watchlists-read-mode .watchlists-region-content {
     min-width: $ds-size-20;
 }
 

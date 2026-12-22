@@ -142,6 +142,33 @@ class RegionLayout:
         return RegionLayout(collapsed=frozenset(collapsed))
 
 
+def needs_compact_reader(layout: RegionLayout, *, width: int, read_mode: bool) -> bool:
+    """Whether a deliberate Feed Items open leaves less than the comfort width.
+
+    Args:
+        layout: The effective layout on screen.
+        width: Workbench width in terminal columns, or 0 before the first layout.
+        read_mode: Whether Read's Feed Items pane is mounted.
+
+    Returns:
+        True only where `resolve_effective_layout` kept Feed Items open at
+        the reader's expense.
+    """
+    return (
+        read_mode
+        and not layout.is_collapsed(Region.ITEMS)
+        and 0
+        < width
+        < CENTRE_COMFORT_WIDTH
+        + len(READ_SIDE_PANE_ORDER) * PANE_GRIP_WIDTH
+        + sum(
+            PANE_MINIMUM_WIDTHS[region]
+            for region in READ_SIDE_PANE_ORDER
+            if not layout.is_collapsed(region)
+        )
+    )
+
+
 def resolve_effective_layout(
     preferred: RegionLayout,
     *,
