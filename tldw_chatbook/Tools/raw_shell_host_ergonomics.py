@@ -245,7 +245,7 @@ def _tokens_hit_one_way_door_or_dangerous_flag(tokens: Sequence[str]) -> bool:
             short_body = tok[1:]
             if short_body[0] in {"o", "e", "i"} or "f" in short_body:
                 return True
-            if head_base in _DASH_C_EXEC_COMMANDS and short_body[0] == "c":
+            if head_base in _DASH_C_EXEC_COMMANDS and "c" in short_body:
                 return True
     return False
 
@@ -471,13 +471,102 @@ def _run_win32_conpty_command(
     import ctypes
     from ctypes import wintypes
 
-    kernel32 = getattr(ctypes, "windll", None)
-    kernel32 = getattr(kernel32, "kernel32", None) if kernel32 is not None else None
-    if kernel32 is None or not hasattr(kernel32, "CreatePseudoConsole"):
+    win_dll_cls = getattr(ctypes, "WinDLL", None)
+    if win_dll_cls is None:
+        return None
+    try:
+        kernel32 = win_dll_cls("kernel32", use_last_error=True)
+    except OSError:
+        return None
+    if not hasattr(kernel32, "CreatePseudoConsole"):
         return None
 
     class COORD(ctypes.Structure):
         _fields_ = [("X", ctypes.c_short), ("Y", ctypes.c_short)]
+
+    kernel32.CreatePipe.argtypes = [
+        ctypes.POINTER(wintypes.HANDLE),
+        ctypes.POINTER(wintypes.HANDLE),
+        wintypes.LPVOID,
+        wintypes.DWORD,
+    ]
+    kernel32.CreatePipe.restype = wintypes.BOOL
+    kernel32.CreatePseudoConsole.argtypes = [
+        COORD,
+        wintypes.HANDLE,
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    kernel32.CreatePseudoConsole.restype = ctypes.c_long
+    kernel32.ClosePseudoConsole.argtypes = [ctypes.c_void_p]
+    kernel32.ClosePseudoConsole.restype = None
+    kernel32.InitializeProcThreadAttributeList.argtypes = [
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(ctypes.c_size_t),
+    ]
+    kernel32.InitializeProcThreadAttributeList.restype = wintypes.BOOL
+    kernel32.UpdateProcThreadAttribute.argtypes = [
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        ctypes.c_size_t,
+        wintypes.LPVOID,
+        ctypes.c_size_t,
+        wintypes.LPVOID,
+        wintypes.LPVOID,
+    ]
+    kernel32.UpdateProcThreadAttribute.restype = wintypes.BOOL
+    kernel32.DeleteProcThreadAttributeList.argtypes = [wintypes.LPVOID]
+    kernel32.DeleteProcThreadAttributeList.restype = None
+    kernel32.CreateProcessW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.LPWSTR,
+        wintypes.LPVOID,
+        wintypes.LPVOID,
+        wintypes.BOOL,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.LPCWSTR,
+        wintypes.LPVOID,
+        wintypes.LPVOID,
+    ]
+    kernel32.CreateProcessW.restype = wintypes.BOOL
+    kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.SetInformationJobObject.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+    ]
+    kernel32.SetInformationJobObject.restype = wintypes.BOOL
+    kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+    kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel32.TerminateJobObject.restype = wintypes.BOOL
+    kernel32.ResumeThread.argtypes = [wintypes.HANDLE]
+    kernel32.ResumeThread.restype = wintypes.DWORD
+    kernel32.ReadFile.argtypes = [
+        wintypes.HANDLE,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        wintypes.LPVOID,
+    ]
+    kernel32.ReadFile.restype = wintypes.BOOL
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel32.TerminateProcess.restype = wintypes.BOOL
+    kernel32.GetExitCodeProcess.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
 
     class STARTUPINFOW(ctypes.Structure):
         _fields_ = [
@@ -565,6 +654,8 @@ def _run_win32_conpty_command(
     attr_buf = None
     attr_initialized = False
     pi = PROCESS_INFORMATION()
+    process_created = False
+    completed = False
 
     try:
         if not kernel32.CreatePipe(ctypes.byref(in_read), ctypes.byref(in_write), None, 0):
@@ -620,10 +711,12 @@ def _run_win32_conpty_command(
         )
         if not created:
             return None
+        process_created = True
 
         # Assign ConPTY process to a Kill-on-Close Job Object before resuming so
         # timeout/cancel/teardown terminates the entire descendant process tree.
-        job_handle = wintypes.HANDLE(kernel32.CreateJobObjectW(None, None) or 0)
+        raw_job = kernel32.CreateJobObjectW(None, None)
+        job_handle = wintypes.HANDLE(raw_job or 0)
         if job_handle.value:
             info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
             info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
@@ -691,6 +784,7 @@ def _run_win32_conpty_command(
             kernel32.ClosePseudoConsole(hpc)
             hpc = ctypes.c_void_p()
         reader.join(timeout=1.5)
+        completed = True
         output_text = b"".join(chunks).decode("utf-8", errors="replace")
         return PtyCommandResult(
             output=output_text,
@@ -702,8 +796,29 @@ def _run_win32_conpty_command(
             cancelled=cancelled,
         )
     except Exception:
+        if process_created:
+            # Never return None after CreateProcessW succeeded (would double-execute via fallback).
+            return PtyCommandResult(
+                output="",
+                exit_code=None,
+                timed_out=False,
+                truncated=False,
+                elapsed_seconds=time.monotonic() - started,
+                cleanup_proven=False,
+                cancelled=bool(cancel_event is not None and cancel_event.is_set()),
+            )
         return None
     finally:
+        if process_created and not completed:
+            try:
+                if job_handle.value:
+                    kernel32.TerminateJobObject(job_handle, 1)
+                elif pi.hProcess:
+                    kernel32.TerminateProcess(pi.hProcess, 1)
+                if pi.hProcess:
+                    kernel32.WaitForSingleObject(pi.hProcess, 1000)
+            except Exception:
+                pass
         if hpc.value:
             try:
                 kernel32.ClosePseudoConsole(hpc)
@@ -741,6 +856,16 @@ def run_pty_command(
 ) -> PtyCommandResult:
     """Run ``argv`` attached to a PTY on POSIX or ConPTY on Windows 10+."""
     started = time.monotonic()
+    if cancel_event is not None and cancel_event.is_set():
+        return PtyCommandResult(
+            output="",
+            exit_code=None,
+            timed_out=False,
+            truncated=False,
+            elapsed_seconds=0.0,
+            cleanup_proven=True,
+            cancelled=True,
+        )
     resolved_env = (
         dict(env) if env is not None else build_host_dev_environment()
     )

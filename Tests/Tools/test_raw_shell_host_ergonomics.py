@@ -424,6 +424,7 @@ def test_prefix_allowlist_blocks_attached_and_clustered_short_flags_and_strips_w
     assert host_erg.command_matches_prefix_allowlist("git diff -o/tmp/pwn", rules) is False
     assert host_erg.command_matches_prefix_allowlist("git diff -rf", rules) is False
     assert host_erg.command_matches_prefix_allowlist("python -cprint(1)", rules) is False
+    assert host_erg.command_matches_prefix_allowlist("python -uc print(1)", rules) is False
     assert host_erg.command_matches_prefix_allowlist("git -ccore.sshCommand=evil status", rules) is False
     assert host_erg.command_matches_prefix_allowlist("pytest -i.bak", rules) is False
     # Windows posix=False strips matched outer quotes cleanly for shell=False direct_argv
