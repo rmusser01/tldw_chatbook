@@ -1044,3 +1044,263 @@ def test_count_rule_occurrences_before_long_span_and_until_clamp():
     assert parent_rule is not None
     assert parent_rule.until == date(2026, 12, 5)
     assert child_rule.until == date(2026, 12, 5)
+
+
+# ---------------------------------------------------------------------------
+# 8. Reviewer Regression Tests (Findings #1-#5)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_following_whole_series_fallback_shifts_end_byday_and_rec_timezone():
+    """Finding #1: parent_rule is None shifts end_at, updates WEEKLY BYDAY, and syncs rec.timezone."""
+    svc = LocalCalendarService(Path(":memory:"))
+    try:
+        cal = await svc.create_calendar({"name": "Work", "timezone": "America/New_York"})
+        # Starts Mon Dec 7 09:00-10:00 EST with explicit rec.timezone and BYDAY=MO,WE
+        master = await svc.create_item(
+            {
+                "calendar_id": cal.id,
+                "kind": "event",
+                "title": "Weekly Planning",
+                "start_at": "2026-12-07T09:00:00-05:00",
+                "end_at": "2026-12-07T10:00:00-05:00",
+                "timezone": "America/New_York",
+                "recurrence": {
+                    "rrule": "FREQ=WEEKLY;BYDAY=MO,WE;COUNT=4",
+                    "timezone": "America/New_York",
+                },
+            }
+        )
+        # Edit at anchor moving Monday -> Tuesday, changing timezone, omitting end_at & recurrence
+        updated = await svc.edit_occurrence_following(
+            master.id,
+            "2026-12-07T09:00:00-05:00",
+            {
+                "start_at": "2026-12-08T09:00:00-08:00",
+                "timezone": "America/Los_Angeles",
+            },
+        )
+        assert updated.id == master.id
+        assert updated.start_at == "2026-12-08T09:00:00-08:00"
+        assert updated.end_at == "2026-12-08T10:00:00-08:00"
+        assert updated.recurrence is not None
+        assert updated.recurrence.timezone == "America/Los_Angeles"
+        parsed = LocalRecurrenceRule.from_rrule(updated.recurrence.rrule or "", strict=True)
+        assert parsed.byday == ("TU", "WE")
+
+        # Also verify clearing start_at to None on a todo clears end_at cleanly
+        todo = await svc.create_item(
+            {
+                "calendar_id": cal.id,
+                "kind": "todo",
+                "title": "Prep",
+                "start_at": "2026-12-07T09:00:00+00:00",
+                "end_at": "2026-12-07T10:00:00+00:00",
+                "due_at": "2026-12-07T17:00:00+00:00",
+                "recurrence": {"rrule": "FREQ=DAILY;COUNT=3"},
+            }
+        )
+        cleared = await svc.edit_occurrence_following(
+            todo.id,
+            "2026-12-07T09:00:00+00:00",
+            {"start_at": None},
+        )
+        assert cleared.id == todo.id
+        assert cleared.start_at is None
+        assert cleared.end_at is None
+        assert cleared.due_at == "2026-12-07T17:00:00+00:00"
+    finally:
+        svc.close()
+
+
+@pytest.mark.asyncio
+async def test_following_rdate_no_ghost_duplicate_and_rejects_trailing_rdate_past_until():
+    """Finding #2: splitting on an RDATE drops it from child rdate and rejects RDATE > rule.until."""
+    svc = LocalCalendarService(Path(":memory:"))
+    try:
+        cal = await svc.create_calendar({"name": "Work", "timezone": "UTC"})
+        # Series with an RDATE inside its active span
+        master = await svc.create_item(
+            {
+                "calendar_id": cal.id,
+                "kind": "event",
+                "title": "Daily Sync",
+                "start_at": "2026-12-07T09:00:00+00:00",
+                "end_at": "2026-12-07T09:30:00+00:00",
+                "recurrence": {
+                    "rrule": "FREQ=DAILY;COUNT=5",
+                    "rdate": [
+                        "2026-12-08T14:00:00+00:00",  # split target RDATE
+                        "2026-12-10T14:00:00+00:00",  # future RDATE stays on child
+                    ],
+                },
+            }
+        )
+        # Move the Dec 8 14:00 RDATE to 15:00 on split: old 14:00 must NOT remain in child.rdate
+        child = await svc.edit_occurrence_following(
+            master.id,
+            "2026-12-08T14:00:00+00:00",
+            {"start_at": "2026-12-08T15:00:00+00:00"},
+        )
+        assert child.recurrence is not None
+        assert child.recurrence.rdate == ["2026-12-10T14:00:00+00:00"]
+
+        # Trailing RDATE strictly after rule.until cannot be split
+        bounded = await svc.create_item(
+            {
+                "calendar_id": cal.id,
+                "kind": "event",
+                "title": "Bounded Series",
+                "start_at": "2026-12-01T09:00:00+00:00",
+                "end_at": "2026-12-01T10:00:00+00:00",
+                "recurrence": {
+                    "rrule": "FREQ=DAILY;UNTIL=2026-12-05T23:59:59+00:00",
+                    "rdate": ["2026-12-10T09:00:00+00:00"],
+                },
+            }
+        )
+        with pytest.raises(CalendarValidationError):
+            await svc.edit_occurrence_following(
+                bounded.id,
+                "2026-12-10T09:00:00+00:00",
+                {"title": "Cannot split past UNTIL"},
+            )
+    finally:
+        svc.close()
+
+
+@pytest.mark.asyncio
+async def test_start_at_move_across_dst_preserves_post_dst_zoneinfo_offset():
+    """Finding #3: moving start_at across DST boundary emits real post-DST offset (-04:00)."""
+    svc = LocalCalendarService(Path(":memory:"))
+    try:
+        cal = await svc.create_calendar({"name": "NY", "timezone": "America/New_York"})
+        # 2-hour recurring event in America/New_York
+        master = await svc.create_item(
+            {
+                "calendar_id": cal.id,
+                "kind": "event",
+                "title": "Night Maintenance",
+                "start_at": "2026-03-07T01:30:00-05:00",
+                "end_at": "2026-03-07T03:30:00-05:00",
+                "timezone": "America/New_York",
+                "recurrence": {"rrule": "FREQ=DAILY;COUNT=3"},
+            }
+        )
+        # Move occurrence #2 to 2026-03-08 01:30 EST; 2h later crosses spring-forward -> 04:30 EDT (-04:00)
+        detached = await svc.edit_occurrence_single(
+            master.id,
+            "2026-03-08T01:30:00-05:00",
+            {"start_at": "2026-03-08T01:30:00-05:00"},
+        )
+        assert detached.start_at == "2026-03-08T01:30:00-05:00"
+        assert detached.end_at == "2026-03-08T04:30:00-04:00"
+
+        # Foreign explicit offset (+00:00) differing from America/New_York is preserved
+        foreign = await svc.edit_occurrence_single(
+            master.id,
+            "2026-03-09T01:30:00-04:00",
+            {"start_at": "2026-03-09T06:30:00+00:00"},
+        )
+        assert foreign.end_at == "2026-03-09T08:30:00+00:00"
+    finally:
+        svc.close()
+
+
+@pytest.mark.asyncio
+async def test_following_timezone_update_syncs_child_rec_timezone_and_byday():
+    """Finding #4: updating timezone in edit_occurrence_following updates child rec.timezone & BYDAY."""
+    svc = LocalCalendarService(Path(":memory:"))
+    try:
+        cal = await svc.create_calendar({"name": "Global", "timezone": "UTC"})
+        # Tue 23:00 UTC (in UTC it's Tuesday; in Asia/Tokyo it's Wed 08:00+09:00)
+        master = await svc.create_item(
+            {
+                "calendar_id": cal.id,
+                "kind": "event",
+                "title": "Global Standup",
+                "start_at": "2026-12-08T23:00:00+00:00",  # Tuesday UTC
+                "end_at": "2026-12-08T23:30:00+00:00",
+                "timezone": "UTC",
+                "recurrence": {
+                    "rrule": "FREQ=WEEKLY;BYDAY=TU;COUNT=4",
+                    "timezone": "UTC",
+                },
+            }
+        )
+        # Split on occurrence #2 changing timezone to Asia/Tokyo (same instant is Wed in Tokyo)
+        child = await svc.edit_occurrence_following(
+            master.id,
+            "2026-12-15T23:00:00+00:00",
+            {"timezone": "Asia/Tokyo"},
+        )
+        assert child.timezone == "Asia/Tokyo"
+        assert child.recurrence is not None
+        assert child.recurrence.timezone == "Asia/Tokyo"
+        child_rule = LocalRecurrenceRule.from_rrule(child.recurrence.rrule or "", strict=True)
+        assert child_rule.byday == ("WE",)
+    finally:
+        svc.close()
+
+
+@pytest.mark.asyncio
+async def test_all_day_toggle_emits_half_open_end_at_and_formats_due_at():
+    """Finding #5: toggling timed -> all_day uses max(1, days) half-open end_at and formats due_at."""
+    svc = LocalCalendarService(Path(":memory:"))
+    try:
+        cal = await svc.create_calendar({"name": "Tasks", "timezone": "UTC"})
+        timed_todo = await svc.create_item(
+            {
+                "calendar_id": cal.id,
+                "kind": "todo",
+                "title": "Sprint Task",
+                "start_at": "2026-12-07T09:00:00+00:00",
+                "end_at": "2026-12-07T10:00:00+00:00",  # 1h (< 24h)
+                "due_at": "2026-12-07T17:00:00+00:00",
+                "recurrence": {"rrule": "FREQ=DAILY;COUNT=3"},
+            }
+        )
+        # Toggle timed -> all_day without passing start_at/end_at/due_at
+        detached_ad = await svc.edit_occurrence_single(
+            timed_todo.id,
+            "2026-12-08T09:00:00+00:00",
+            {"all_day": True},
+        )
+        assert detached_ad.all_day is True
+        assert detached_ad.start_at == "2026-12-08"
+        assert detached_ad.end_at == "2026-12-09"  # canonical half-open [Dec 8, Dec 9)
+        assert detached_ad.due_at == "2026-12-08"
+
+        # Toggle timed -> all_day WITH explicit start_at (no end_at)
+        detached_ad_moved = await svc.edit_occurrence_single(
+            timed_todo.id,
+            "2026-12-09T09:00:00+00:00",
+            {"all_day": True, "start_at": "2026-12-10"},
+        )
+        assert detached_ad_moved.start_at == "2026-12-10"
+        assert detached_ad_moved.end_at == "2026-12-11"
+
+        # Toggle all_day -> timed formats due_at as a timestamp (not bare date)
+        all_day_todo = await svc.create_item(
+            {
+                "calendar_id": cal.id,
+                "kind": "todo",
+                "title": "All-Day Task",
+                "start_at": "2026-12-07",
+                "end_at": "2026-12-08",
+                "due_at": "2026-12-09",
+                "all_day": True,
+                "recurrence": {"rrule": "FREQ=WEEKLY;COUNT=2"},
+            }
+        )
+        detached_timed = await svc.edit_occurrence_single(
+            all_day_todo.id,
+            "2026-12-14",
+            {"all_day": False},
+        )
+        assert detached_timed.all_day is False
+        assert detached_timed.start_at == "2026-12-14T00:00:00+00:00"
+        assert detached_timed.due_at == "2026-12-16T00:00:00+00:00"
+    finally:
+        svc.close()

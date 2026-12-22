@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any, TypeVar
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ValidationError
 
@@ -810,6 +811,164 @@ class LocalCalendarService:
         )
         return self.db.touch_item_updated_at_in_tx(conn, current.id, timestamp=now)
 
+    @staticmethod
+    def _compute_master_durations(
+        current: CalendarItemRow,
+        *,
+        master_tz: tzinfo,
+        master_civil_tz: tzinfo,
+    ) -> tuple[timedelta | None, timedelta | None, timedelta | None, timedelta | None]:
+        master_duration_days: timedelta | None = None
+        master_duration_td: timedelta | None = None
+        if current.start_at is not None and current.end_at is not None:
+            if current.all_day:
+                ms_d = _to_civil_date(current.start_at, master_civil_tz)
+                me_d = _to_civil_date(current.end_at, master_civil_tz)
+                master_duration_days = max(timedelta(0), me_d - ms_d)
+            else:
+                ms_dt = resolve_timed_temporal(current.start_at, master_tz)
+                me_dt = resolve_timed_temporal(current.end_at, master_tz)
+                master_duration_td = max(
+                    timedelta(0),
+                    me_dt.astimezone(timezone.utc) - ms_dt.astimezone(timezone.utc),
+                )
+
+        due_delta_days: timedelta | None = None
+        due_delta_td: timedelta | None = None
+        if current.start_at is not None and current.due_at is not None:
+            if current.all_day:
+                ms_d = _to_civil_date(current.start_at, master_civil_tz)
+                md_d = _to_civil_date(current.due_at, master_civil_tz)
+                due_delta_days = md_d - ms_d
+            else:
+                ms_dt = resolve_timed_temporal(current.start_at, master_tz)
+                md_dt = resolve_timed_temporal(current.due_at, master_tz)
+                due_delta_td = (
+                    md_dt.astimezone(timezone.utc) - ms_dt.astimezone(timezone.utc)
+                )
+
+        return (
+            master_duration_days,
+            master_duration_td,
+            due_delta_days,
+            due_delta_td,
+        )
+
+    @staticmethod
+    def _all_day_delta_from_timed(master_duration_td: timedelta) -> timedelta:
+        if master_duration_td > timedelta(0):
+            return timedelta(days=max(1, master_duration_td.days))
+        return timedelta(0)
+
+    @classmethod
+    def _shift_end_at(
+        cls,
+        new_start_raw: str,
+        *,
+        merged_all_day: bool,
+        effective_tz: tzinfo,
+        master_duration_days: timedelta | None,
+        master_duration_td: timedelta | None,
+    ) -> str:
+        if merged_all_day:
+            new_start_d = _to_civil_date(new_start_raw, effective_tz)
+            if master_duration_days is not None:
+                delta = master_duration_days
+            else:
+                assert master_duration_td is not None
+                delta = cls._all_day_delta_from_timed(master_duration_td)
+            return (new_start_d + delta).isoformat()
+
+        new_start_dt = resolve_timed_temporal(new_start_raw, effective_tz)
+        if (
+            isinstance(effective_tz, ZoneInfo)
+            and new_start_dt.utcoffset()
+            == new_start_dt.astimezone(effective_tz).utcoffset()
+        ):
+            end_tz: tzinfo = effective_tz
+        else:
+            end_tz = new_start_dt.tzinfo or effective_tz
+        delta = (
+            master_duration_td
+            if master_duration_td is not None
+            else master_duration_days  # type: ignore[assignment]
+        )
+        assert delta is not None
+        return (
+            (new_start_dt.astimezone(timezone.utc) + delta)
+            .astimezone(end_tz)
+            .isoformat()
+        )
+
+    @staticmethod
+    def _substitute_weekly_byday(
+        rule: LocalRecurrenceRule,
+        *,
+        old_date: date,
+        new_anchor_raw: str | None,
+        all_day: bool,
+        byday_tz: tzinfo,
+    ) -> LocalRecurrenceRule:
+        if rule.freq != "WEEKLY" or not rule.byday or new_anchor_raw is None:
+            return rule
+        new_date = (
+            _to_civil_date(new_anchor_raw, byday_tz)
+            if all_day
+            else resolve_timed_temporal(new_anchor_raw, byday_tz)
+            .astimezone(byday_tz)
+            .date()
+        )
+        old_weekday = _INDEX_TO_WEEKDAY[old_date.weekday()]
+        new_weekday = _INDEX_TO_WEEKDAY[new_date.weekday()]
+        if new_weekday == old_weekday:
+            return rule
+        replaced = [
+            new_weekday if day == old_weekday else day for day in rule.byday
+        ]
+        if new_weekday not in replaced:
+            replaced.append(new_weekday)
+        return LocalRecurrenceRule(
+            freq=rule.freq,
+            interval=rule.interval,
+            count=rule.count,
+            until=rule.until,
+            wkst=rule.wkst,
+            byday=tuple(dict.fromkeys(replaced)),
+        )
+
+    @staticmethod
+    def _is_occurrence_past_rule_until(
+        rule: LocalRecurrenceRule,
+        *,
+        occ_date: date,
+        occ_dt: datetime,
+        occ_utc: datetime,
+        all_day: bool,
+        tz: tzinfo,
+        civil_tz: tzinfo,
+    ) -> bool:
+        if rule.until is None:
+            return False
+        if all_day:
+            if isinstance(rule.until, datetime):
+                aware_u = (
+                    rule.until
+                    if rule.until.tzinfo is not None
+                    else rule.until.replace(tzinfo=tz)
+                )
+                until_date = aware_u.astimezone(civil_tz).date()
+            else:
+                until_date = rule.until
+            return occ_date > until_date
+        if isinstance(rule.until, datetime):
+            aware_u = (
+                rule.until
+                if rule.until.tzinfo is not None
+                else rule.until.replace(tzinfo=tz)
+            )
+            return occ_utc > aware_u.astimezone(timezone.utc)
+        return occ_dt.astimezone(tz).date() > rule.until
+
     def _build_occurrence_child_fields(
         self,
         conn: sqlite3.Connection,
@@ -845,35 +1004,14 @@ class LocalCalendarService:
         effective_tz_name = str(merged_tz) if merged_tz is not None else cal_tz_name
         effective_tz = validate_timezone_name(effective_tz_name)
 
-        # Compute master durations relative to master's own timezone/all_day mode
-        master_duration_days: timedelta | None = None
-        master_duration_td: timedelta | None = None
-        if current.start_at is not None and current.end_at is not None:
-            if current.all_day:
-                ms_d = _to_civil_date(current.start_at, master_civil_tz)
-                me_d = _to_civil_date(current.end_at, master_civil_tz)
-                master_duration_days = max(timedelta(0), me_d - ms_d)
-            else:
-                ms_dt = resolve_timed_temporal(current.start_at, master_tz)
-                me_dt = resolve_timed_temporal(current.end_at, master_tz)
-                master_duration_td = max(
-                    timedelta(0),
-                    me_dt.astimezone(timezone.utc) - ms_dt.astimezone(timezone.utc),
-                )
-
-        due_delta_days: timedelta | None = None
-        due_delta_td: timedelta | None = None
-        if current.start_at is not None and current.due_at is not None:
-            if current.all_day:
-                ms_d = _to_civil_date(current.start_at, master_civil_tz)
-                md_d = _to_civil_date(current.due_at, master_civil_tz)
-                due_delta_days = md_d - ms_d
-            else:
-                ms_dt = resolve_timed_temporal(current.start_at, master_tz)
-                md_dt = resolve_timed_temporal(current.due_at, master_tz)
-                due_delta_td = (
-                    md_dt.astimezone(timezone.utc) - ms_dt.astimezone(timezone.utc)
-                )
+        (
+            master_duration_days,
+            master_duration_td,
+            due_delta_days,
+            due_delta_td,
+        ) = self._compute_master_durations(
+            current, master_tz=master_tz, master_civil_tz=master_civil_tz
+        )
 
         if merged_all_day:
             default_anchor_str = (
@@ -910,7 +1048,7 @@ class LocalCalendarService:
                 if merged_all_day:
                     base_d = occ_dt.astimezone(effective_tz).date()
                     default_end = (
-                        base_d + timedelta(days=master_duration_td.days)
+                        base_d + self._all_day_delta_from_timed(master_duration_td)
                     ).isoformat()
                 else:
                     default_end = (
@@ -920,10 +1058,19 @@ class LocalCalendarService:
             default_due = None
             if current.due_at is not None:
                 if due_delta_days is not None:
-                    default_due = (occ_date + due_delta_days).isoformat()
+                    due_date = occ_date + due_delta_days
+                    if merged_all_day:
+                        default_due = due_date.isoformat()
+                    else:
+                        default_due = datetime.combine(
+                            due_date, time.min, tzinfo=effective_tz
+                        ).isoformat()
                 elif due_delta_td is not None:
+                    due_dt = (occ_utc + due_delta_td).astimezone(effective_tz)
                     default_due = (
-                        (occ_utc + due_delta_td).astimezone(effective_tz).isoformat()
+                        due_dt.date().isoformat()
+                        if merged_all_day
+                        else due_dt.isoformat()
                     )
                 else:
                     default_due = current.due_at
@@ -938,28 +1085,13 @@ class LocalCalendarService:
             and final_start is not None
             and (master_duration_days is not None or master_duration_td is not None)
         ):
-            if merged_all_day:
-                new_start_d = _to_civil_date(final_start, effective_tz)
-                delta = (
-                    master_duration_days
-                    if master_duration_days is not None
-                    else timedelta(days=master_duration_td.days)  # type: ignore[union-attr]
-                )
-                final_end = (new_start_d + delta).isoformat()
-            else:
-                new_start_dt = resolve_timed_temporal(final_start, effective_tz)
-                end_tz = new_start_dt.tzinfo or effective_tz
-                delta = (
-                    master_duration_td
-                    if master_duration_td is not None
-                    else master_duration_days  # type: ignore[assignment]
-                )
-                assert delta is not None
-                final_end = (
-                    (new_start_dt.astimezone(timezone.utc) + delta)
-                    .astimezone(end_tz)
-                    .isoformat()
-                )
+            final_end = self._shift_end_at(
+                final_start,
+                merged_all_day=merged_all_day,
+                effective_tz=effective_tz,
+                master_duration_days=master_duration_days,
+                master_duration_td=master_duration_td,
+            )
         elif "start_at" in fields_set and final_start is None:
             final_end = None
         else:
@@ -1192,10 +1324,36 @@ class LocalCalendarService:
 
                 merged_kind = updates.get("kind", current.kind)
                 merged_start = updates.get("start_at", current.start_at)
-                merged_end = updates.get("end_at", current.end_at)
                 merged_due = updates.get("due_at", current.due_at)
-                merged_all_day = updates.get("all_day", current.all_day)
-                merged_tz = updates.get("timezone", current.timezone)
+                merged_all_day = bool(updates.get("all_day", current.all_day))
+                merged_tz = (
+                    updates["timezone"] if "timezone" in fields_set else current.timezone
+                )
+                effective_tz_name = (
+                    str(merged_tz) if merged_tz is not None else cal.timezone
+                )
+                effective_tz = validate_timezone_name(effective_tz_name)
+
+                master_duration_days, master_duration_td, _, _ = (
+                    self._compute_master_durations(
+                        current, master_tz=tz, master_civil_tz=civil_tz
+                    )
+                )
+                if "start_at" in fields_set and "end_at" not in fields_set:
+                    if merged_start is None:
+                        updates["end_at"] = None
+                    elif (
+                        master_duration_days is not None
+                        or master_duration_td is not None
+                    ):
+                        updates["end_at"] = self._shift_end_at(
+                            merged_start,
+                            merged_all_day=merged_all_day,
+                            effective_tz=effective_tz,
+                            master_duration_days=master_duration_days,
+                            master_duration_td=master_duration_td,
+                        )
+                merged_end = updates.get("end_at", current.end_at)
 
                 if merged_kind == "event" and not merged_start:
                     raise CalendarValidationError("Calendar events require start_at")
@@ -1203,16 +1361,12 @@ class LocalCalendarService:
                     raise CalendarValidationError(
                         "Calendar todos require due_at or start_at"
                     )
-                if merged_tz is not None:
-                    validate_timezone_name(str(merged_tz))
-                else:
-                    merged_tz = cal.timezone
                 _validate_temporal_fields(
                     start_at=merged_start,
                     end_at=merged_end,
                     due_at=merged_due,
-                    all_day=bool(merged_all_day),
-                    tz_name=merged_tz,
+                    all_day=merged_all_day,
+                    tz_name=effective_tz_name,
                 )
 
                 rec_action: str | None = None
@@ -1223,6 +1377,32 @@ class LocalCalendarService:
                     else:
                         rec_action = "upsert"
                         rec_payload = _validate_recurrence_request(req.recurrence)
+                else:
+                    updated_rec_tz = (
+                        merged_tz
+                        if ("timezone" in fields_set and rec.timezone is not None)
+                        else rec.timezone
+                    )
+                    byday_tz = (
+                        validate_timezone_name(str(updated_rec_tz))
+                        if updated_rec_tz is not None
+                        else effective_tz
+                    )
+                    adjusted_rule = self._substitute_weekly_byday(
+                        rule,
+                        old_date=occ_date,
+                        new_anchor_raw=merged_start or merged_due,
+                        all_day=merged_all_day,
+                        byday_tz=byday_tz,
+                    )
+                    if adjusted_rule != rule or updated_rec_tz != rec.timezone:
+                        rec_action = "upsert"
+                        rec_payload = {
+                            "rrule": adjusted_rule.to_rrule(),
+                            "rdate": rec.rdate,
+                            "exdate": rec.exdate,
+                            "timezone": updated_rec_tz,
+                        }
 
                 updated = (
                     self.db.update_item_in_tx(conn, item_id, updates, timestamp=now)
@@ -1261,6 +1441,20 @@ class LocalCalendarService:
                         )
                 return self._item_row_to_response_in_tx(conn, updated)
 
+            if self._is_occurrence_past_rule_until(
+                rule,
+                occ_date=occ_date,
+                occ_dt=occ_dt,
+                occ_utc=occ_utc,
+                all_day=current.all_day,
+                tz=tz,
+                civil_tz=civil_tz,
+            ):
+                raise CalendarValidationError(
+                    "Cannot split recurrence at an occurrence after the rule's UNTIL "
+                    "bound; edit this occurrence only instead."
+                )
+
             child = self._build_occurrence_child_fields(
                 conn,
                 current,
@@ -1279,7 +1473,7 @@ class LocalCalendarService:
                 all_day=current.all_day,
                 tz=tz,
                 civil_tz=civil_tz,
-                exclude_equal_from_after=False,
+                exclude_equal_from_after=True,
             )
             before_exdates, after_exdates = partition_temporal_list(
                 rec.exdate,
@@ -1298,40 +1492,28 @@ class LocalCalendarService:
                     else None
                 )
             else:
-                effective_child_rule = child_rule
-                if effective_child_rule.freq == "WEEKLY" and effective_child_rule.byday:
-                    new_anchor_raw = child["start_at"] or child["due_at"]
-                    if new_anchor_raw is not None:
-                        child_tz: tzinfo = child["effective_tz"]
-                        new_date = (
-                            _to_civil_date(new_anchor_raw, child_tz)
-                            if child["all_day"]
-                            else resolve_timed_temporal(new_anchor_raw, child_tz)
-                            .astimezone(child_tz)
-                            .date()
-                        )
-                        old_weekday = _INDEX_TO_WEEKDAY[occ_date.weekday()]
-                        new_weekday = _INDEX_TO_WEEKDAY[new_date.weekday()]
-                        if new_weekday != old_weekday:
-                            replaced = [
-                                new_weekday if day == old_weekday else day
-                                for day in effective_child_rule.byday
-                            ]
-                            if new_weekday not in replaced:
-                                replaced.append(new_weekday)
-                            effective_child_rule = LocalRecurrenceRule(
-                                freq=effective_child_rule.freq,
-                                interval=effective_child_rule.interval,
-                                count=effective_child_rule.count,
-                                until=effective_child_rule.until,
-                                wkst=effective_child_rule.wkst,
-                                byday=tuple(dict.fromkeys(replaced)),
-                            )
+                child_rec_tz = (
+                    child["timezone"]
+                    if ("timezone" in fields_set and rec.timezone is not None)
+                    else rec.timezone
+                )
+                child_byday_tz = (
+                    validate_timezone_name(str(child_rec_tz))
+                    if child_rec_tz is not None
+                    else child["effective_tz"]
+                )
+                effective_child_rule = self._substitute_weekly_byday(
+                    child_rule,
+                    old_date=occ_date,
+                    new_anchor_raw=child["start_at"] or child["due_at"],
+                    all_day=child["all_day"],
+                    byday_tz=child_byday_tz,
+                )
                 child_rec_payload = {
                     "rrule": effective_child_rule.to_rrule(),
                     "rdate": after_rdates or None,
                     "exdate": after_exdates or None,
-                    "timezone": rec.timezone,
+                    "timezone": child_rec_tz,
                 }
 
             self.db.upsert_recurrence_in_tx(
