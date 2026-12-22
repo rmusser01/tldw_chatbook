@@ -13,7 +13,7 @@ from collections import OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, suppress
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from enum import Enum
@@ -274,7 +274,7 @@ from tldw_chatbook.Chat.console_session_endpoint_policy import (
     ConsoleEndpointRollbackOutcome,
     ConsoleEphemeralEndpointPolicy,
 )
-from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
+from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings, console_settings_v1_values
 from tldw_chatbook.Chat.console_settings_apply import (
     ConsoleSettingsLiveCommit,
     ConsoleSettingsOrigin,
@@ -19102,7 +19102,7 @@ class ConsoleChatStore(
         )
         metadata: dict[str, object] = json.loads(pin_metadata) if pin_metadata else {}
         if persisted_settings is not None:
-            serialized_settings = asdict(persisted_settings)
+            serialized_settings = console_settings_v1_values(persisted_settings)
             if session.ephemeral_endpoint_policy is not None:
                 serialized_settings.pop("base_url", None)
             metadata["console_session_settings"] = {

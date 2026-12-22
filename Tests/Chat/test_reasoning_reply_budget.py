@@ -442,3 +442,39 @@ def test_the_max_tokens_field_learns_what_an_inherited_value_sends():
     assert reasoning_max_tokens_default("llama_cpp", "m", ENDPOINT, 4096) == 32768
     assert reasoning_max_tokens_default("llama_cpp", "m", ENDPOINT, 8192) is None
     assert reasoning_max_tokens_default("openai", "m", ENDPOINT, 4096) is None
+
+
+def test_the_written_v1_snapshot_keeps_its_exact_shape(tmp_path, chachanotes_template_db):
+    """A2 review round 2: the v1 writers spread asdict(), which now carried
+    explicit_fields, and older builds' v1 parse wants the exact key set."""
+    import json
+    import shutil
+
+    from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
+    from tldw_chatbook.Chat.console_session_settings import (
+        parse_persisted_console_session_settings,
+    )
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+    path = tmp_path / "v1.sqlite"
+    shutil.copyfile(chachanotes_template_db, path)
+    db = CharactersRAGDB(path, "v1-tests")
+    try:
+        service = ChatPersistenceService(db)
+        conversation = service.create_conversation(conversation_title="v1")
+        settings = replace(
+            build_default_console_session_settings(FACTORY, "llama_cpp", "m"),
+            explicit_fields=("max_tokens",),
+        )
+        assert service.update_conversation_console_session_settings(
+            conversation_id=conversation, settings=settings
+        )
+        raw = db.get_conversation_by_id(conversation)["metadata"]
+    finally:
+        db.close_connection()
+
+    written = json.loads(raw)["console_session_settings"]
+    assert "explicit_fields" not in written
+    assert parse_persisted_console_session_settings(raw) == replace(
+        settings, explicit_fields=()
+    )

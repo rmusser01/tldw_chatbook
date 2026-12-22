@@ -1662,7 +1662,7 @@ def _fork_conversation_kwargs(
     if dict(conversation_kwargs) != prepared:
         raise ValueError("Console fork configuration changed.")
     metadata: dict[str, object] = {}
-    serialized_settings = host.asdict(configuration.settings)
+    serialized_settings = host.console_settings_v1_values(configuration.settings)
     if configuration.ephemeral_endpoint_policy is not None:
         serialized_settings.pop("base_url", None)
     metadata["console_session_settings"] = {

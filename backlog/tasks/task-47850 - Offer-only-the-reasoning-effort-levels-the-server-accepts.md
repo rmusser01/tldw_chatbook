@@ -60,6 +60,13 @@ A2 review round 1 (2026-12-21):
 - Tests: Tests/Chat/test_server_reasoning_effort_levels.py (high kept and sent as xhigh; the Settings label; a two-model router keeps each report apart; a model swap uses the new model's levels; the send-time read names the model), Tests/UI/test_console_settings_reasoning_max_tokens.py (the Chat settings label), Tests/Chat/test_console_provider_gateway.py (the send-time URL now carries ?model=), and Tests/Chat/test_console_context_window.py, whose tests told the two reads apart by the old query-less URL: the four that count window probes take the reasoning read out (`_window_probe_only`), and the single-flight test counts both consumers (2 requests for three sends). Negative controls: a root-only lookup fails the three router/swap tests; removing the alias fails six; removing the Chat settings note fails its label test.
 - Docs: Docs/User_Guide/settings.md (the Model defaults row).
 Verification for review round 1: TASK-47851's review round 1 entry (one run covered the round).
+
+A2 review round 2 (2026-12-21):
+- MAJOR, fixed (a round 1 regression): both `/props` reads record under the model the gateway resolved (a blank-model llama.cpp chat sends `?model=<first /v1/models id>`), while the send selection and the editors looked up the chat's blank model, so a blank-model chat lost the effort filter and the reasoning budget. Decision: `note_server_default_model` remembers, per server, the model a send naming none resolved to (called where llama.cpp resolves it, console_provider_gateway.py); `_report_key` maps a blank lookup to it, and every lookup (`server_reasoning_report`, so the send filter, the budget and both editors) goes through it. Writers keep the key the read named on the wire, so a no-model read is never filed under another model. Test: test_a_chat_with_no_model_reads_the_report_its_send_recorded, through `resolve_for_send` with a blank model; it failed first ('high' sent).
+- Minor, fixed: a per-model "no reasoning" dropped its key, so the lookup fell back to a no-model read's report. It is now stored as that model's own negative entry; the no-model fallback applies only to a model with no entry. Test: test_a_model_that_reports_no_reasoning_never_reads_the_no_model_report (failed first: 32768 for "small").
+- Minor, fixed: test_overlapping_sends_share_one_reasoning_metadata_refresh counts the reasoning reads through a call-through wrapper and the window probe as the rest: one of each. Negative control: with the in-flight share disabled it fails.
+- Size pin: console_provider_gateway.py 8352 -> 8354 (+2: the import and the note; owner rule 2026-10-04).
+Verification for review round 2: TASK-47851's review round 2 entry.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

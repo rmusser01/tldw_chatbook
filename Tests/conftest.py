@@ -639,7 +639,7 @@ def reset_console_send_outcomes():
     # TASK-47850/47851: what /props reported and which models were seen
     # thinking are process-wide too; a later test would read them.
     support = sys.modules.get("tldw_chatbook.Chat.console_provider_support")
-    for name in ("_SERVER_REASONING", "_REASONING_OBSERVED"):
+    for name in ("_SERVER_REASONING", "_REASONING_OBSERVED", "_SERVER_DEFAULT_MODEL"):
         store = getattr(support, name, None)
         if store is not None:
             store.clear()

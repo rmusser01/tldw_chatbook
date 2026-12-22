@@ -1077,6 +1077,9 @@ is, even 4,096: one you typed in Chat settings or Switch model and applied to
 the chat (the chat remembers which fields you set, so a typed 4,096 is not
 mistaken for the inherited one), a model default, a saved Console default, or
 Console Behavior's fallback. **Use saved defaults** clears what the chat set.
+Chats saved before this version did not record which fields you set, so a
+4,096 they stored reads as the provider table's: set Max tokens again on such
+a chat to keep a 4,096 cap.
 For a router, each model's own `/props` answer counts, so one model's report
 never sets another model's budget. When a reply still runs out, the error
 names the budget the request carried ("Raise Max tokens above 32,768"), which

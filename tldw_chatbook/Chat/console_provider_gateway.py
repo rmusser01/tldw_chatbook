@@ -155,6 +155,7 @@ from tldw_chatbook.Provider_Contract.provider_continuation import (
 from tldw_chatbook.Chat.console_provider_support import (
     CUSTOM_OPENAI_EXECUTION_KEYS,
     ConsoleProviderIdentity,
+    note_server_default_model,
     resolve_console_provider_identity,
 )
 from tldw_chatbook.Chat.console_session_settings import (
@@ -4013,6 +4014,7 @@ class ConsoleProviderGateway:
             )
 
         model = self._first_model_id(response)
+        note_server_default_model(base_url, model)  # A2 review round 2
         if model is None:
             return ConsoleProviderResolution(
                 provider="llama_cpp",
