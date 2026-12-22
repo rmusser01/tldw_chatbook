@@ -165,7 +165,7 @@ _TRAILING_QUALIFIER_RE = re.compile(
     r"|secondary|backup|v[0-9]+|[0-9]+"
 )
 _SECRET_WORDS = frozenset(
-    {"pass", "pwd", "pin", "passcode", "otp", "jwt", "cookie", "credential", "credentials", "bearer"}
+    {"pass", "pwd", "pin", "passcode", "otp", "totp", "jwt", "cookie", "credential", "credentials", "bearer"}
 )
 _SECRET_WORD_ENDINGS = (
     "password", "passwd", "passphrase", "secret", "token", "apikey", "secretkey",
@@ -177,12 +177,16 @@ _KEY_QUALIFIERS = frozenset(
      "webhook", "hmac", "jwt", "admin", "root", "basic", "http", "proxy", "digest", "write"}
 )
 _CODE_QUALIFIERS = frozenset(
-    {"pin", "otp", "mfa", "totp", "recovery", "backup", "verification", "auth", "security", "access", "sms"}
+    {"pin", "otp", "mfa", "totp", "recovery", "backup", "verification", "auth", "security", "access", "sms",
+     "fa", "oauth", "authorization", "login", "reset", "time"}  # 2fa_code, one_time_code
 )
-#: Secret only after one of its qualifiers: ``api_key``, ``pin_code``; a
-#: bare ``key``, ``session``, ``auth`` or ``code`` (``status_code``) shows.
+_TOKENS_QUALIFIERS = frozenset({"access", "refresh", "api", "auth", "bearer", "session", "id"})
+#: Secret only after one of its qualifiers: ``api_key``, ``pin_code``,
+#: ``access_tokens``; a bare ``key``, ``session``, ``auth``, ``code``
+#: (``status_code``) or ``tokens`` (``max_tokens``) shows.
 _QUALIFIED_WORDS = {"key": _KEY_QUALIFIERS, "session": _KEY_QUALIFIERS, "auth": _KEY_QUALIFIERS,
-                    "code": _CODE_QUALIFIERS}
+                    "code": _CODE_QUALIFIERS, "tokens": _TOKENS_QUALIFIERS}
+_NO_SINGULAR = frozenset({"tokens", "pins"})  # a count, and GPIO or version pins
 _COMMAND_WORDS = frozenset({"process", "command", "cmd", "helper", "exec", "script", "hook", "run"})
 #: A secret's member under one of these names describes it, and is shown.
 _DESCRIPTIVE_WORDS = frozenset(
@@ -195,6 +199,17 @@ _DESCRIPTIVE_WORDS = frozenset(
 #: where it expands (``$X``, ``$(``, ``${``).
 _INERT_RE = re.compile(r"(?![$/!]|\./|~/)(?:[^\s`|;&<>()$]|\$(?![({]))++")
 _RUNS_RE = re.compile(r"\$[({]|`")  # a quoted value that runs or expands
+#: A value that crosses lines (round 10) is hidden only when its key leads
+#: its line, as in ``export``, a YAML list or a JSON object (after ``#`` it
+#: is a comment: ``# password: "`` opens no value), and only when each line
+#: of it is base64- or hex-shaped (``fsmonitor=/tmp/x`` or ``reboot``
+#: after a commented key would run).
+_LINE_LEAD_RE = re.compile(r"[ \t]*+(?:export[ \t]++|[-{,][ \t]*+)*+[\"']?")
+_ENCODED_LINE_RE = re.compile(r"[A-Za-z0-9+/_-]++={0,2}+")
+#: A public key grants access and is no secret, so it is never hidden
+#: (round 10: a create-server ``ssh_keys`` value that grants root showed as
+#: ``***`` with no way to read it).
+_PUBLIC_KEY_RE = re.compile(r"\s*+[\"']?(?:ssh-(?:ed25519|rsa|dss)|ecdsa-sha2-|sk-(?:ssh|ecdsa)-)")
 #: In code (``password = getpass``), a name without a digit is a variable.
 _REFERENCE_RE = re.compile(r"[A-Za-z_]++(?:\.[A-Za-z_]++)*+")
 #: After a ``key: value`` (or a config ``key = value``), the value is one
@@ -219,6 +234,17 @@ _SPAN_PATTERNS = (  # token patterns are run separately: they extend
         r"(?P<key>[A-Za-z0-9_.-]{1,256}+)(?P=q2)[ \t]*+"
         r"(?:,[ \t]*+(?:\r?\n[ \t]{0,256}+)?|\r?\n[ \t]{0,256}+)"
         r"(?P<q3>[\"']?)(?i:value)(?P=q3)(?P<pad>[ \t]*+)(?P<op>:)[ \t]*+"
+        r"(?:\"(?P<dq>[^\"\r\n]{1,256}+)\"|'(?P<sq>[^'\r\n]{1,256}+)'"
+        r"|(?P<bare>[^\s\"'`;|&<>()\[\],=:][^\s\"'`;|&<>()\[\],=]{0,255}+={0,2})(?=[\s,;)\]}&|<>\"']|\Z))"
+    ),
+    # The same pair with its value first (round 10). The name is read
+    # ahead, so the value is the last group a match closes.
+    re.compile(
+        r"(?<![A-Za-z0-9_.-])(?P<q3>[\"']?)(?i:value)(?P=q3)(?P<pad>[ \t]*+)(?P<op>:)[ \t]*+"
+        r"(?=(?:\"[^\"\r\n]{1,256}+\"|'[^'\r\n]{1,256}+'|[^\s\"'`;|&<>()\[\],=:][^\s\"'`;|&<>()\[\],=]{0,255}+)"
+        r"[ \t]*+(?:,[ \t]*+(?:\r?\n[ \t]{0,256}+)?|\r?\n[ \t]{0,256}+)"
+        r"(?P<q1>[\"']?)(?i:name)(?P=q1)[ \t]*+:[ \t]*+(?P<q2>[\"']?)(?P<key>[A-Za-z0-9_.-]{1,256}+)(?P=q2)"
+        r"(?![A-Za-z0-9_.-]))"
         r"(?:\"(?P<dq>[^\"\r\n]{1,256}+)\"|'(?P<sq>[^'\r\n]{1,256}+)'"
         r"|(?P<bare>[^\s\"'`;|&<>()\[\],=:][^\s\"'`;|&<>()\[\],=]{0,255}+={0,2})(?=[\s,;)\]}&|<>\"']|\Z))"
     ),
@@ -271,8 +297,8 @@ def is_secret_name(key: object) -> bool:
     last = words[-1].rstrip("0123456789")
     before = words[-2] if len(words) > 1 else ""
     # A plural names what its singular names (``passwords``, ``apiKeys``,
-    # ``recovery_codes``), except ``tokens``: ``max_tokens`` is a count.
-    forms = (last, last[:-1]) if last.endswith("s") and last != "tokens" else (last,)
+    # ``recovery_codes``), except ``tokens`` and ``pins`` (round 10).
+    forms = (last, last[:-1]) if last.endswith("s") and last not in _NO_SINGULAR else (last,)
     return any(
         before in _QUALIFIED_WORDS[form]
         if form in _QUALIFIED_WORDS
@@ -304,18 +330,20 @@ def _literal_span(match: re.Match[str], config: bool) -> tuple[int, int] | None:
         return None
     value = match.group(kind)
     start, end = match.span(kind)
+    if _PUBLIC_KEY_RE.match(value):
+        return None
     if kind in ("dq", "sq", "tq", "tsq", "mdq", "ndq"):
         if _RUNS_RE.search(value) or (kind == "ndq" and match.group("op") != ":"):
             return None
         if "\n" in value or kind == "ndq":
-            # On a later line, only inert words are hidden: a quote opened in
-            # a comment (``# password: "``), or a ``password:`` a shell runs
-            # as a command, must not hide the code after it (round 9).
+            # On a later line (rounds 9 and 10): a quote opened in a comment
+            # (``# password: "``), or a ``password:`` a shell runs as a
+            # command, must not hide the code after it.
             lines = filter(None, map(str.strip, value.splitlines()))
-            return (start, end) if all(map(_INERT_RE.fullmatch, lines)) else None
+            return (start, end) if _leads_its_line(match) and all(map(_ENCODED_LINE_RE.fullmatch, lines)) else None
         return start, end
     if kind == "block":  # a YAML block scalar follows a colon only
-        return _block_body(match) if match.group("op") == ":" else None
+        return _block_body(match) if match.group("op") == ":" and _leads_its_line(match) else None
     while value.endswith("}") and value.count("}") > value.count("{"):
         value, end = value[:-1], end - 1  # the brace closes code around it
     op = match.group("op")
@@ -331,9 +359,19 @@ def _literal_span(match: re.Match[str], config: bool) -> tuple[int, int] | None:
     return start, end
 
 
+def _leads_its_line(match: re.Match[str]) -> bool:
+    """Whether only whitespace, ``export``, ``-``, ``{`` or ``,`` comes
+    before the key on its line (round 10); a longer line never does."""
+    text, at = match.string, match.start("key")
+    lo = max(0, at - 256)
+    line = max(text.rfind("\n", lo, at), text.rfind("\r", lo, at)) + 1
+    return (line > 0 or lo == 0) and _LINE_LEAD_RE.fullmatch(text, line, at) is not None
+
+
 def _block_body(match: re.Match[str]) -> tuple[int, int] | None:
     """The indented body of a ``key: |`` block scalar, when every line of it
-    is one inert token; otherwise nothing, so code in it stays visible."""
+    is base64- or hex-shaped (round 10); otherwise nothing, so code in it
+    stays visible."""
     text = match.string
     column = match.start() - max(text.rfind("\n", 0, match.start()), text.rfind("\r", 0, match.start())) - 1
     first = last = None
@@ -347,7 +385,7 @@ def _block_body(match: re.Match[str]) -> tuple[int, int] | None:
             continue
         if len(line) - len(content) <= column:
             break
-        if not _INERT_RE.fullmatch(content):
+        if not _ENCODED_LINE_RE.fullmatch(content):
             return None
         first = line_start + len(line) - len(content) if first is None else first
         last = line_start + len(line)
@@ -560,8 +598,10 @@ def _crossing_end(text: str, cut: int) -> int | None:
     lo, hi = max(0, cut - _CUT_MARGIN), min(len(text), cut + _CUT_MARGIN)
     for pattern in _SPAN_PATTERNS[2:]:  # the assignment and name/value patterns
         for match in pattern.finditer(text, lo, hi):
-            end = max(match.end(), match.end(match.lastindex or 0))
-            if match.start() < cut < end:
+            # What it read ahead counts (a name after its value, a closing
+            # quote right at the cut: round 10).
+            end = max(group_end for _, group_end in match.regs)
+            if match.start() < cut <= end:
                 return end
     return None
 
@@ -570,7 +610,12 @@ def _redact_spans(text: str, limit: int | None, config: bool, entire: bool) -> S
     """``redact_text_spans`` in one pass; ``entire`` lets a text that is
     one URL be read as one (a window of a longer text never is)."""
     if limit is not None:
-        text = text[: limit + _SPAN_MARGIN]
+        read = limit + _SPAN_MARGIN
+        # A read that ends inside a triple-quoted value reads on to its
+        # close (round 10: the start of a long one showed); bounded by the
+        # argument's size cap.
+        closes = [text.find(quote, read) for quote in ('"""', "'''") if text.find(quote, 0, read) >= 0]
+        text = text[: max([read] + [close + 3 for close in closes if close >= 0])]
     stop = len(text) if limit is None else limit
     tokens = [m.span() for pattern in _TOKEN_PATTERNS for m in pattern.finditer(text)]
     section = None if config else _SECTION_RE.search(text)
@@ -752,14 +797,21 @@ def redact_for_review(
             for key, item in value.items()
         }
     if isinstance(value, (list, tuple)):
-        pair = len(value) == 2 and isinstance(value[0], str) and is_secret_name(value[0])
+        # A [name, value] pair counts only in a list of pairs (round 10), so
+        # ``{"argv": ["passwd", "root"]}`` shows.
+        pairs = all(isinstance(item, (list, tuple)) and len(item) == 2 for item in value)
         items = [
-            redact_for_review(item, config=config, limit=limit, secret=secret or (pair and index == 1))
-            for index, item in enumerate(value)
+            redact_for_review(item, config=config, limit=limit, secret=secret)
+            if not (pairs and isinstance(item[0], str) and is_secret_name(item[0]))
+            else type(item)(
+                (redact_for_review(item[0], config=config, limit=limit),
+                 redact_for_review(item[1], config=config, limit=limit, secret=True))
+            )
+            for item in value
         ]
         return tuple(items) if isinstance(value, tuple) else items
     if isinstance(value, str):
-        if secret and value and not _RUNS_RE.search(value):
+        if secret and value and not _RUNS_RE.search(value) and not _PUBLIC_KEY_RE.match(value):
             return REDACTED
         shown = redact_text_spans(value, config=config, limit=limit).text
         return shown + "\u2026" if limit is not None and len(value) > limit else shown
@@ -795,7 +847,7 @@ def redact_args(args: Sequence[str], *, secret_name: Callable[[str], bool] = is_
         text = str(arg)
         if previous_was_secret_flag:
             previous_was_secret_flag = False
-            if not _is_plausible_flag(text):
+            if not _is_plausible_flag(text) and not _PUBLIC_KEY_RE.match(text):
                 # Covers the ordinary `--api-key VALUE` case AND a secret that
                 # happens to start with "-" (`--api-key -9f3a...`), which the
                 # old startswith("-") test let through unredacted.
@@ -805,7 +857,7 @@ def redact_args(args: Sequence[str], *, secret_name: Callable[[str], bool] = is_
             # name another flag) - fall through and re-evaluate `text` so it
             # isn't silently swallowed as a secret value.
         inline = _INLINE_ARG_RE.fullmatch(text)
-        if inline and secret_name(inline.group("key")):
+        if inline and secret_name(inline.group("key")) and not _PUBLIC_KEY_RE.match(inline.group("value")):
             redacted.append(f"{inline.group('key')}={REDACTED}")
             continue
         # Check the whole token first so credential-shaped names stay masked.

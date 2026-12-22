@@ -480,12 +480,58 @@ def test_a_key_across_a_window_cut_stays_hidden_whole(private_keys, monkeypatch,
         (_PAD + 'password = "' + "s" * 60 + "\n" + "s3cret-line\n" * 10 + '"\n' + "x\n" * 2000, "s3cret-line"),
         (_PAD + '"password":' + " " * 60 + '\n"s3cret-value"\n' + "x\n" * 2000, "s3cret-value"),
         (_PAD + "name: DB_PASSWORD" + " " * 60 + "\nvalue: s3cret-value\n" + "x\n" * 2000, "s3cret-value"),
+        # Round 10: a quote that closes right at a cut, and a pair with its
+        # value first (its name lies past the match).
+        (_PAD + 'password = "' + "s" * 52 + '\n"\n' + "x\n" * 2000, "s" * 52),
+        (_PAD + "value: s3cret-value" + " " * 60 + "\nname: DB_PASSWORD\n" + "x\n" * 2000, "s3cret-value"),
     ],
     ids=["block-scalar", "section", "unterminated-begin", "mismatched-end", "url-window", "dq-lines", "next-line",
-         "name-value"],
+         "name-value", "close-at-cut", "value-name"],
 )
 def test_nothing_a_span_covers_is_cut_by_a_window(monkeypatch, text, secret):
     assert secret not in _windowed(text, monkeypatch)
+
+
+def _encoded_lines(count):
+    import base64
+
+    return [base64.b64encode(f"line {index:04d} of a secret".encode() * 2).decode() for index in range(count)]
+
+
+@pytest.mark.parametrize("surface", ["summary", "preview"])
+def test_a_triple_quoted_value_past_the_read_is_read_to_its_close(surface):
+    """Round 10 (Minor 3): a limited read ended inside a long ``'''`` value,
+    so its start showed: the summary of ``SECRET = '''`` and 400 base64
+    lines, and 47 lines of a 26 KB value starting near 62K in the preview."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.approval_formatting import summarize_row_arguments
+    from tldw_chatbook.Chat.approval_presentation import _write_preview
+
+    if surface == "summary":
+        lines = _encoded_lines(400)
+        text = "SECRET = '''\n" + "\n".join(lines) + "\n'''\n"
+        shown = summarize_row_arguments({"arguments": {"content": text}})
+        assert shown.startswith('{"content":"SECRET = \'\'\'***'), shown
+    else:
+        lines = _encoded_lines(460)
+        text = "x = 1\n" * 10_333 + "SECRET = '''\n" + "\n".join(lines) + "\n'''\n"
+        call = SimpleNamespace(tool_name="fs_write", arguments={"path": "a.py", "content": text})
+        shown = _write_preview(call, "create")["text"]
+        assert "SECRET = '''***" in shown
+    assert [line for line in lines if line[:16] in shown] == []
+
+
+def test_a_public_key_shows_after_a_secret_flag_and_in_the_target():
+    """Round 10 (Major 2): a public key grants access; it is no secret, so the
+    approver must read it wherever it arrives."""
+    from tldw_chatbook.Chat.approval_presentation import _display_target
+    from tldw_chatbook.MCP.redaction import is_secret_name, redact_args
+
+    key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq attacker@evil"
+    argv = ["--ssh-key", key, "--deploy-key=ssh-rsa AAAAB3NzaC1yc2E x@y"]
+    assert redact_args(argv, secret_name=is_secret_name) == argv
+    assert key in _display_target({"name": "web-1", "ssh_keys": [key]}, "mcp")
 
 
 def test_a_text_that_is_one_url_is_read_in_one_pass():

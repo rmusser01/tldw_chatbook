@@ -1150,12 +1150,8 @@ async def test_an_unshowable_round_clears_the_rows_it_replaces(monkeypatch):
         assert not [area for area in card.query(TextArea) if "S3cr3t" in area.text]
 
 
-@pytest.mark.asyncio
-async def test_show_hidden_leaves_other_rows_details_redacted():
-    """TASK-47887 security re-review (round 6): Show hidden on a write made
-    another row's Details show its bearer token, api_key and argv values."""
-    from textual.widgets import TextArea
-
+def _write_and_http_payload() -> dict:
+    """A write row and an http_call row whose arguments hold secrets."""
     from tldw_chatbook.Agents.mcp_tool_provider import MCPPendingCall
     from tldw_chatbook.Chat.approval_presentation import profile_authority
     from tldw_chatbook.Chat.console_chat_controller import _build_approval_payload
@@ -1187,7 +1183,16 @@ async def test_show_hidden_leaves_other_rows_details_redacted():
         call_id="other-1",
         presentation_authority=profile_authority("mcp", "Writer", "Captured location", "call"),
     )
-    payload = _build_approval_payload("w", "chat", "run", [write, other], 0, None)
+    return _build_approval_payload("w", "chat", "run", [write, other], 0, None)
+
+
+@pytest.mark.asyncio
+async def test_show_hidden_leaves_other_rows_details_redacted():
+    """TASK-47887 security re-review (round 6): Show hidden on a write made
+    another row's Details show its bearer token, api_key and argv values."""
+    from textual.widgets import TextArea
+
+    payload = _write_and_http_payload()
     app = _PaintedCardHarness()
     async with app.run_test(size=(120, 40)) as pilot:
         card = app.query_one(ChatApprovalCard)
@@ -1204,3 +1209,67 @@ async def test_show_hidden_leaves_other_rows_details_redacted():
         assert "http_call" in page or "headers" in page
         leaks = ["sk-live", "keyed-secret-value", "argv-secret-value"]
         assert [leak for leak in leaks if leak in page] == []
+
+
+@pytest.mark.asyncio
+async def test_show_hidden_values_reveals_one_rows_arguments_until_details_close():
+    """TASK-47887 round 10: every hidden value can be revealed. Details has a
+    focusable "Show hidden values" button for its own row; it says how many
+    values are hidden, resets when Details closes or another row opens, and
+    leaves the card's write reveal alone."""
+    from textual.widgets import TextArea
+
+    payload = _write_and_http_payload()
+    leaks = ["sk-live-abcdefghijklmnop1234", "keyed-secret-value", "argv-secret-value"]
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        card.set_batch(payload["calls"], timeout_seconds=0, round_id="w", view=payload["view"])
+        await pilot.pause()
+        preview = card.query_one(".approval-row-write-preview", TextArea)
+        write_reveal = card.query_one(".approval-reveal-hidden", Button)
+        page = card.query_one("#approval-details-page", TextArea)
+        status = card.query_one("#approval-details-status", Static)
+        values = card.query_one("#approval-details-values", Button)
+        write_row, other_row = card.query(".approval-details-open")
+
+        async def settle() -> None:
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+
+        other_row.press()
+        await settle()
+        assert [leak for leak in leaks if leak in page.text] == []
+        assert str(status.render()).endswith(" · 3 values hidden")
+        assert str(values.label) == "Show hidden values" and values.focusable
+        values.focus()
+        await pilot.press("enter")
+        await settle()
+        assert [leak for leak in leaks if leak not in page.text] == []
+        assert str(values.label) == "Hide values again" and app.focused is values
+        assert str(status.render()).endswith(" · Hidden values shown")
+
+        # Another row: the reveal resets, and its values stay hidden until
+        # asked; asking there leaves the write preview and its button alone.
+        write_row.press()
+        await settle()
+        assert "S3cr3t" not in page.text and str(values.label) == "Show hidden values"
+        assert str(status.render()).endswith(" · 1 value hidden")
+        values.press()
+        await settle()
+        assert "S3cr3t&More" in page.text
+        assert "S3cr3t" not in preview.text and str(write_reveal.label) == "Show hidden"
+
+        # Back on the first row it is hidden again; Close resets it too.
+        other_row.press()
+        await settle()
+        assert [leak for leak in leaks if leak in page.text] == []
+        values.press()
+        await settle()
+        assert [leak for leak in leaks if leak not in page.text] == []
+        card.query_one("#approval-details-close", Button).press()
+        await settle()
+        other_row.press()
+        await settle()
+        assert [leak for leak in leaks if leak in page.text] == []
+        assert str(values.label) == "Show hidden values"

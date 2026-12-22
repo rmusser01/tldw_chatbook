@@ -303,6 +303,9 @@ def _write_preview_children(
 
 
 _REVEAL_LABELS = {False: "Show hidden", True: "Hide again"}
+#: Round 10: Details shows one row's raw arguments on request, so a value
+#: hidden by mistake can always be read.
+_VALUES_LABELS = {False: "Show hidden values", True: "Hide values again"}
 
 
 def _raw_shell_metadata(entry: Mapping[str, Any]) -> str:
@@ -768,6 +771,7 @@ class ChatApprovalCard(Container):
                         for label, name in (
                             ("Previous", "previous"),
                             ("Next", "next"),
+                            (_VALUES_LABELS[False], "values"),
                             ("Close", "close"),
                         ):
                             button = ApprovalActionButton(
@@ -963,11 +967,20 @@ class ChatApprovalCard(Container):
         continuation = (
             " · More content available" if page.has_more else " · End of arguments"
         )
+        shown = self._details.reveal_values
+        hidden = (
+            " · Hidden values shown" if shown
+            else f" · {page.hidden} value{'s' * (page.hidden != 1)} hidden" if page.hidden
+            else ""
+        )
         self.query_one("#approval-details-status", Static).update(
-            f"Page {page.index + 1}{continuation}"
+            f"Page {page.index + 1}{continuation}{hidden}"
         )
         self.query_one("#approval-details-previous", Button).disabled = page.index == 0
         self.query_one("#approval-details-next", Button).disabled = not page.has_more
+        values = self.query_one("#approval-details-values", Button)
+        values.label = _VALUES_LABELS[shown]
+        values.disabled = not (shown or page.hidden)
 
     def _close_details(self, *, restore_focus: bool = False) -> None:
         if self._details is not None:
@@ -2129,6 +2142,9 @@ class ChatApprovalCard(Container):
                 self._details.request_page(max(0, self._details_page_index - 1))
             elif button_id == "approval-details-next":
                 self._details.request_page(self._details_page_index + 1)
+            elif button_id == "approval-details-values":
+                # This row only; the write reveal is the card's own (round 10).
+                self._details.set_reveal(self._details.reveal, values=not self._details.reveal_values)
         elif button_id == "approval-approve-all":
             event.stop()
             if self._bulk_once_available:
