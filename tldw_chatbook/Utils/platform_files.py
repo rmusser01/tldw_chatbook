@@ -16,5 +16,15 @@ else:
 
 
 def supports_native_process_groups() -> bool:
-    """Check the platform primitives needed for native process-group custody."""
-    return _os.name == "posix" and hasattr(_os, "killpg")
+    """Check the platform primitives needed for native process-tree custody.
+
+    Qualifies POSIX process groups (``os.killpg``) and Windows Job Objects
+    (``KILL_ON_JOB_CLOSE`` + ``ActiveProcesses == 0`` proof, TASK-48307 / ADR-427).
+    """
+    if _os.name == "posix" and hasattr(_os, "killpg"):
+        return True
+    if _os.name == "nt":
+        from .process_tree import windows_job_object_available
+
+        return windows_job_object_available()
+    return False

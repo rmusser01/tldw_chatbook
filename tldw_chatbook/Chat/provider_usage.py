@@ -287,21 +287,32 @@ class ProviderUsage:
         # Console gateway's normalization preserves Anthropic's write bucket
         # under this key -- also folded into prompt_tokens -- so the budget
         # can price writes at their real rate through the normalized path.
-        if "prompt_tokens" in payload:
-            total_input = _as_count(payload.get("prompt_tokens"))
+        if (
+            "prompt_tokens" in payload
+            or "prompt_cache_hit_tokens" in payload
+            or "prompt_cache_miss_tokens" in payload
+        ):
             details = payload.get("prompt_tokens_details")
+            has_nested_cached = isinstance(details, Mapping) and (
+                "cached_tokens" in details
+            )
             cached = (
                 _as_count(details.get("cached_tokens"))
-                if isinstance(details, Mapping)
-                else 0
+                if has_nested_cached
+                else _as_count(payload.get("prompt_cache_hit_tokens"))
             )
             cache_write = (
                 _as_count(details.get("cache_creation_tokens"))
                 if isinstance(details, Mapping)
                 else 0
             )
+            if "prompt_tokens" in payload:
+                total_input = _as_count(payload.get("prompt_tokens"))
+                uncached = max(total_input - cached - cache_write, 0)
+            else:
+                uncached = _as_count(payload.get("prompt_cache_miss_tokens"))
             return cls(
-                uncached_input=max(total_input - cached - cache_write, 0),
+                uncached_input=uncached,
                 cache_read=cached,
                 cache_write=cache_write,
                 output=_as_count(payload.get("completion_tokens")),

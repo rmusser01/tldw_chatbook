@@ -1772,3 +1772,73 @@ def _parse_fs_read_page(
             continue
         return None
     return lines, expected, truncated, past_end
+
+
+def load_global_user_instructions(
+    *,
+    enabled: bool = False,
+    home_dir: Path | None = None,
+    max_bytes: int = 32768,
+) -> InstructionSource | None:
+    """Load opt-in global user instructions from ``~/.agents/AGENTS.md`` (TASK-48311, ADR-428).
+
+    Layered strictly below repository ``AGENTS.md`` / ``AGENTS.override.md``
+    under ADR-317 untrusted-context rules. Refuses symlinks and oversized files.
+    """
+    if not enabled:
+        return None
+    try:
+        base = Path.home() if home_dir is None else Path(home_dir)
+    except OSError:
+        return None
+    agents_dir = base / ".agents"
+    target = agents_dir / "AGENTS.md"
+    try:
+        if agents_dir.is_symlink() or not agents_dir.is_dir():
+            return None
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(str(target), flags)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+                return None
+            chunks: list[bytes] = []
+            remaining = max_bytes + 1
+            while remaining > 0:
+                piece = os.read(fd, min(8192, remaining))
+                if not piece:
+                    break
+                chunks.append(piece)
+                remaining -= len(piece)
+            raw = b"".join(chunks)
+        finally:
+            os.close(fd)
+    except OSError:
+        return None
+    if len(raw) > max_bytes:
+        return None
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if not text.strip():
+        return None
+    return InstructionSource(
+        canonical_path=target.resolve(),
+        relative_path="~/.agents/AGENTS.md",
+        scope="global_user",
+        kind="standard",
+        body=text,
+        byte_count=len(raw),
+        digest=hashlib.sha256(raw).hexdigest(),
+    )
+
+
+def compose_instruction_layers(
+    global_source: InstructionSource | None,
+    repo_sources: Sequence[InstructionSource],
+) -> tuple[InstructionSource, ...]:
+    """Order global user instructions strictly below repository instructions."""
+    if global_source is None:
+        return tuple(repo_sources)
+    return (global_source, *repo_sources)

@@ -495,6 +495,13 @@ def _run_module_main() -> None:
     # SystemExit would print usage and then launch the TUI anyway.
     _main_args = _build_arg_parser().parse_args()
 
+    from tldw_chatbook.Utils.launch_options import is_headless_launch
+
+    if is_headless_launch(_main_args):
+        from tldw_chatbook.Chat.headless_cli import run_headless_cli
+
+        raise SystemExit(run_headless_cli(sys.argv[1:]))
+
     # task-18908: --serve historically only worked via the console-script
     # entry; this __main__ path parsed the flags and then ignored them,
     # silently binding the config default port. Route them exactly like
@@ -721,6 +728,13 @@ def main_cli_runner() -> object:
 
     # Parse command line arguments
     args = _build_arg_parser().parse_args()
+
+    from tldw_chatbook.Utils.launch_options import is_headless_launch
+
+    if is_headless_launch(args):
+        from tldw_chatbook.Chat.headless_cli import run_headless_cli
+
+        return run_headless_cli(sys.argv[1:])
 
     # If --serve flag is provided, run as web server
     if args.serve:

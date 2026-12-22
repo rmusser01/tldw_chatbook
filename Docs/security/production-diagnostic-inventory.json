@@ -2704,7 +2704,7 @@
     },
     {
       "call_count": 1,
-      "diagnostic_digest": "5fbcd141a109fadfaf82",
+      "diagnostic_digest": "80586dae201636170970",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Skills_Interop/project_skills_discovery.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -10091,11 +10091,11 @@
     {
       "candidates": [
         {
-          "call_digest": "c4bb37b6b1f3759f",
+          "call_digest": "6b7b5539482bd1a0",
           "method": "debug",
           "path_expressions": [
-            "candidate.name",
-            "found.name",
+            "candidate.relative_to(root)",
+            "found.relative_to(root)",
             "root"
           ],
           "scope": "find_project_skills_dir",

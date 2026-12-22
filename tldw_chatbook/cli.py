@@ -89,6 +89,23 @@ def main_cli_runner() -> Any:
         if stopped is not None:
             return stopped
 
+        # TASK-48310 (ADR-428): headless print/json/rpc modes execute over the
+        # viewless runtime seam without importing Textual or tldw_chatbook.app.
+        from tldw_chatbook.Utils.launch_options import (
+            build_launch_parser,
+            is_headless_launch,
+        )
+
+        known_launch, _ = build_launch_parser(add_help=False).parse_known_args(
+            remaining
+        )
+        if is_headless_launch(known_launch):
+            from tldw_chatbook.Chat.headless_cli import run_headless_cli
+            from tldw_chatbook.Utils.startup_logging import release_startup_hold
+
+            release_startup_hold()
+            raise SystemExit(run_headless_cli(remaining))
+
         from tldw_chatbook.app import main_cli_runner as app_main_cli_runner
 
         result = app_main_cli_runner()
