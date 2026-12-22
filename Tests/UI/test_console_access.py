@@ -9,7 +9,7 @@ from textual.app import App
 from Tests.UI.consolidated_css import BUNDLED_STYLESHEET
 from Tests.UI.test_console_status_chips import _state
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
-from tldw_chatbook.Chat.console_effective_access import RunAccess
+from tldw_chatbook.Chat.console_effective_access import AccessView, RunAccess
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.Widgets.Console.console_access import (
     ConsoleAccessButton,
@@ -320,3 +320,23 @@ def test_character_chat_has_no_tools_before_the_controller_exists(kind, enabled)
     )
     request = ConsoleAccessButton._selection(NS(owner_screen=screen))
     assert request.agent_enabled is enabled
+
+
+@pytest.mark.asyncio
+async def test_update_arriving_while_the_dialog_opens_is_shown():
+    class Opening(ConsoleAccessModal):
+        def compose(self):
+            yield from super().compose()
+            self.update_view(AccessView("New", "New details", "New changes"))
+            assert not self.is_mounted
+
+    app = App()
+    async with app.run_test() as pilot:
+        modal = Opening(AccessView("Old", "Old details"))
+        app.push_screen(modal)
+        await wait_for(
+            pilot,
+            lambda: modal.is_mounted
+            and "New details" in str(modal.query_one("#access-details").render()),
+        )
+        assert modal.query_one("#access-compare").display
