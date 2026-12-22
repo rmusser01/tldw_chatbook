@@ -209,21 +209,21 @@ def validate_tables(screen: SettingsScreen, tables: dict) -> dict:
     validated = {}
     saved = loaded_tables(screen)
     for scope, row in tables.items():
-        try:
-            validated[scope] = {
-                key: screen._normalise_agent_budget_value(
+        limits = {}
+        for key, value in row.items():
+            try:
+                limits[key] = screen._normalise_agent_budget_value(
                     AGENT_BUDGET_FIELDS_BY_KEY[key], value
                 )
-                for key, value in row.items()
-            }
-        except ValueError as exc:
-            if scope not in screen._budget_workspaces:
+            except ValueError as exc:
+                if scope in screen._budget_workspaces:
+                    name = screen._budget_workspaces[scope]
+                    raise ValueError(f"{name} — {exc}") from exc
                 # Archived since the edit: no field is left to correct it in.
-                if scope in saved:
-                    validated[scope] = saved[scope]
-                continue
-            name = screen._budget_workspaces[scope]
-            raise ValueError(f"{name} — {exc}") from exc
+                if key in saved.get(scope, {}):
+                    limits[key] = saved[scope][key]
+        if limits:
+            validated[scope] = limits
     return validated
 
 
