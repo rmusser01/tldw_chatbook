@@ -307,6 +307,44 @@ def _load_parakeet_mlx_from_dir(directory: Path, dtype: Any) -> Any:
     return model
 
 
+# Longer than the closures inside words, so a chunk ends between words.
+_CHUNK_PAUSE_SECONDS = 0.3
+
+
+def _pause_chunk_spans(
+    audio: Any, sample_rate: int, chunk_duration: float, search_duration: float
+) -> list[tuple[int, int]]:
+    """Plan the sample ranges to transcribe separately, without overlap.
+
+    Args:
+        audio: Samples, optionally with a channel axis after the time axis.
+        sample_rate: Samples per second.
+        chunk_duration: Longest chunk in seconds.
+        search_duration: Each chunk ends at the centre of the quietest 300 ms in
+            its last ``search_duration`` seconds; 0 cuts at the full length.
+
+    Returns:
+        Adjacent ``(start, end)`` sample ranges that cover all of ``audio``.
+    """
+    chunk = max(1, int(chunk_duration * sample_rate))
+    # Searching at most half a chunk keeps every chunk at least half full.
+    search = min(int(search_duration * sample_rate), chunk // 2)
+    window = min(max(1, int(_CHUNK_PAUSE_SECONDS * sample_rate)), search)
+    spans, start = [], 0
+    while len(audio) - start > chunk:
+        end = start + chunk
+        if search:
+            tail = np.square(np.asarray(audio[end - search : end], dtype=np.float64))
+            power = np.cumsum(tail.reshape(search, -1).sum(axis=1))
+            energy = power[window - 1 :] - np.concatenate(([0.0], power[:-window]))
+            # Reversed, so the last of several equally quiet points wins.
+            quietest = len(energy) - 1 - int(np.argmin(energy[::-1]))
+            end += quietest + window // 2 - search
+        spans.append((start, end))
+        start = end
+    return [*spans, (start, len(audio))]
+
+
 def _parakeet_mlx_in_use(method: Callable[..., Any]) -> Callable[..., Any]:
     """Count a parakeet-mlx transcription so Backup never drops its model."""
 
@@ -501,9 +539,9 @@ class _LegacyTranscriptionBackend:
             )
             or 120.0,
             "overlap_duration": get_cli_setting(
-                "transcription.parakeet_overlap_duration", 0.5
+                "transcription.parakeet_overlap_duration", 15.0
             )
-            or 0.5,  # 0.5 seconds to avoid cutting words mid-sentence
+            or 15.0,  # how far back from a chunk's end to look for a pause
             "auto_chunk_threshold": get_cli_setting(
                 "transcription.parakeet_auto_chunk_threshold", 600.0
             )
@@ -2692,6 +2730,25 @@ class _LegacyTranscriptionBackend:
             on_release=self._close_retired_parakeet_mlx_leases,
         )
 
+    def _parakeet_mlx_chunk_settings(
+        self, kwargs: Dict[str, Any]
+    ) -> tuple[float, float]:
+        """Return one call's longest chunk and pause search window, in seconds."""
+        config = self._parakeet_mlx_config
+        chunk = kwargs.get("chunk_duration", kwargs.get("chunk_size"))
+        search = kwargs.get("overlap_duration", kwargs.get("overlap"))
+        try:
+            chunk = float(chunk)
+        except (TypeError, ValueError):
+            chunk = 0.0
+        if chunk <= 0:
+            chunk = float(config["chunk_duration"])
+        try:
+            search = float(search)
+        except (TypeError, ValueError):
+            search = float(config["overlap_duration"])
+        return chunk, max(0.0, search if search < chunk else chunk - 1.0)
+
     @_parakeet_mlx_in_use
     def _transcribe_with_parakeet_mlx(
         self,
@@ -2756,41 +2813,9 @@ class _LegacyTranscriptionBackend:
                     and float(raw_duration) == 0.0
                 )
                 if empty_frames or empty_duration:
-                    chunk_duration = kwargs.get(
-                        "chunk_duration",
-                        kwargs.get(
-                            "chunk_size",
-                            self._parakeet_mlx_config["chunk_duration"],
-                        ),
+                    chunk_duration, overlap_duration = (
+                        self._parakeet_mlx_chunk_settings(kwargs)
                     )
-                    overlap_duration = kwargs.get(
-                        "overlap_duration",
-                        kwargs.get(
-                            "overlap",
-                            self._parakeet_mlx_config["overlap_duration"],
-                        ),
-                    )
-                    try:
-                        chunk_duration = float(chunk_duration)
-                    except (TypeError, ValueError):
-                        chunk_duration = float(
-                            self._parakeet_mlx_config["chunk_duration"]
-                        )
-                    try:
-                        overlap_duration = float(overlap_duration)
-                    except (TypeError, ValueError):
-                        overlap_duration = float(
-                            self._parakeet_mlx_config["overlap_duration"]
-                        )
-                    if chunk_duration <= 0:
-                        chunk_duration = float(
-                            self._parakeet_mlx_config["chunk_duration"]
-                        )
-                    if overlap_duration < 0:
-                        overlap_duration = 0.0
-                    if overlap_duration >= chunk_duration:
-                        overlap_duration = max(0.0, chunk_duration - 1.0)
-
                     raw_sample_rate = getattr(audio_info, "samplerate", None)
                     audio_sample_rate = (
                         int(raw_sample_rate)
@@ -3015,14 +3040,7 @@ class _LegacyTranscriptionBackend:
             # Check audio duration if soundfile is available
             audio_duration = None
             audio_sample_rate = None
-            chunk_duration = kwargs.get(
-                "chunk_duration",
-                kwargs.get("chunk_size", self._parakeet_mlx_config["chunk_duration"]),
-            )
-            overlap_duration = kwargs.get(
-                "overlap_duration",
-                kwargs.get("overlap", self._parakeet_mlx_config["overlap_duration"]),
-            )
+            chunk_duration, overlap_duration = self._parakeet_mlx_chunk_settings(kwargs)
             auto_chunk_threshold = kwargs.get(
                 "auto_chunk_threshold",
                 self._parakeet_mlx_config["auto_chunk_threshold"],
@@ -3062,21 +3080,6 @@ class _LegacyTranscriptionBackend:
 
             # Determine if we should use chunking
             use_chunking = False
-            try:
-                chunk_duration = float(chunk_duration)
-            except (TypeError, ValueError):
-                chunk_duration = float(self._parakeet_mlx_config["chunk_duration"])
-            try:
-                overlap_duration = float(overlap_duration)
-            except (TypeError, ValueError):
-                overlap_duration = float(self._parakeet_mlx_config["overlap_duration"])
-            if chunk_duration <= 0:
-                chunk_duration = float(self._parakeet_mlx_config["chunk_duration"])
-            if overlap_duration < 0:
-                overlap_duration = 0.0
-            if overlap_duration >= chunk_duration:
-                overlap_duration = max(0.0, chunk_duration - 1.0)
-
             chunk_threshold = min(float(auto_chunk_threshold), chunk_duration)
             if audio_duration and audio_duration > chunk_threshold:
                 use_chunking = True
@@ -3101,89 +3104,66 @@ class _LegacyTranscriptionBackend:
             logger.info(f"File exists: {audio_exists}, size: {audio_size} bytes")
 
             if use_chunking and hasattr(parakeet_model, "transcribe"):
-                logger.info(
-                    f"Attempting chunked transcription with chunk_duration={chunk_duration}, overlap={overlap_duration}"
+                spans = _pause_chunk_spans(
+                    audio_data, audio_sample_rate, chunk_duration, overlap_duration
                 )
-                step_duration = max(0.001, chunk_duration - overlap_duration)
-                chunk_starts = []
-                current_start = 0.0
-                while current_start < float(audio_duration):
-                    chunk_starts.append(current_start)
-                    if current_start + chunk_duration >= float(audio_duration):
-                        break
-                    current_start += step_duration
-
+                logger.info(
+                    f"Transcribing {len(spans)} chunks of at most {chunk_duration}s, split at pauses"
+                )
                 chunk_texts = []
                 chunk_sentences = []
-                temp_paths = []
-                try:
-                    for index, start_time in enumerate(chunk_starts):
-                        end_time = min(
-                            float(audio_duration), start_time + chunk_duration
-                        )
-                        chunk_path = audio_path
-                        if (
-                            audio_data is not None
-                            and sf is not None
-                            and hasattr(sf, "write")
-                            and audio_sample_rate
-                        ):
-                            start_sample = max(0, int(start_time * audio_sample_rate))
-                            end_sample = max(
-                                start_sample, int(end_time * audio_sample_rate)
-                            )
-                            chunk_audio = audio_data[start_sample:end_sample]
-                            temp_file = tempfile.NamedTemporaryFile(
-                                suffix=".wav", delete=False
-                            )
-                            temp_file.close()
-                            temp_paths.append(temp_file.name)
-                            try:
-                                sf.write(temp_file.name, chunk_audio, audio_sample_rate)
-                                chunk_path = temp_file.name
-                            except Exception as e:
-                                logger.warning(
-                                    f"Could not write temporary chunk {index}, using original audio path: {e}"
-                                )
-                                chunk_path = audio_path
-
+                previous_end = 0.0
+                with tempfile.TemporaryDirectory() as chunk_dir:
+                    chunk_path = os.path.join(chunk_dir, "chunk.wav")
+                    for index, (start, end) in enumerate(spans):
+                        start_time = start / audio_sample_rate
+                        end_time = end / audio_sample_rate
+                        # A failed write must fail the call: transcribing the whole
+                        # file in this chunk's place would repeat all of it.
+                        sf.write(chunk_path, audio_data[start:end], audio_sample_rate)
                         chunk_result = parakeet_model.transcribe(chunk_path)
                         chunk_text = (
                             chunk_result.text
                             if hasattr(chunk_result, "text")
                             else str(chunk_result)
-                        )
-                        if chunk_text is None:
-                            chunk_text = ""
+                        ) or ""
                         chunk_texts.append(chunk_text)
-                        chunk_sentences.append(
-                            SimpleNamespace(
-                                start=start_time, end=end_time, text=chunk_text
+                        sentences = getattr(chunk_result, "sentences", None)
+                        if not isinstance(sentences, (list, tuple)) or not sentences:
+                            whole = SimpleNamespace(
+                                start=0.0, end=end_time - start_time, text=chunk_text
                             )
-                        )
+                            sentences = [whole] if chunk_text else []
+                        for sentence in sentences:
+                            # Decoded times can run past the chunk; keep them ordered.
+                            sentence_start = min(
+                                max(previous_end, start_time + sentence.start), end_time
+                            )
+                            previous_end = min(
+                                max(sentence_start, start_time + sentence.end), end_time
+                            )
+                            chunk_sentences.append(
+                                SimpleNamespace(
+                                    start=sentence_start,
+                                    end=previous_end,
+                                    text=sentence.text,
+                                )
+                            )
 
                         if progress_callback:
                             try:
-                                progress = (
-                                    10 + ((index + 1) / max(1, len(chunk_starts))) * 80
-                                )
+                                progress = 10 + ((index + 1) / max(1, len(spans))) * 80
                                 progress_callback(
                                     progress,
-                                    f"Transcribed chunk {index + 1}/{len(chunk_starts)}",
+                                    f"Transcribed chunk {index + 1}/{len(spans)}",
                                     {
                                         "stage": "chunk_transcribed",
                                         "chunk": index + 1,
-                                        "total_chunks": len(chunk_starts),
+                                        "total_chunks": len(spans),
                                     },
                                 )
                             except Exception as e:
                                 _handle_progress_callback_error(e)
-                finally:
-                    for temp_path in temp_paths:
-                        try:
-                            os.unlink(temp_path)
-                        except OSError:
-                            pass
 
                 result = SimpleNamespace(
                     text=" ".join(text for text in chunk_texts if text),

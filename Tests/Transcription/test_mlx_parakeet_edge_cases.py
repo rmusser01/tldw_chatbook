@@ -279,8 +279,8 @@ class TestMLXParakeetEdgeCases:
             with patch(
                 "tldw_chatbook.Local_Ingestion.transcription_service.sf"
             ) as mock_sf:
-                # Don't actually create 1 hour of data, just simulate it
-                mock_sf.read.return_value = (np.zeros(100), 16000)  # Return small array
+                # A low sample rate keeps one real hour of samples small
+                mock_sf.read.return_value = (np.zeros(3600 * 100), 100)
                 mock_sf.info.return_value = MockAudioInfo(duration=3600.0)
 
                 # Mock multiple chunk transcriptions
