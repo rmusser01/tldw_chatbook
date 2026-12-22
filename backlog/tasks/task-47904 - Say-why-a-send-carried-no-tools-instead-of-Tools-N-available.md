@@ -60,6 +60,8 @@ ConsoleControlState.from_values renders the selection through selected_tools_tex
 All failed before the change (an int has no sent attribute, and the chip was hidden). 197 passed across the meter, display-state, light-surface, status-chip and run-status files.
 
 **Docs.** Docs/User_Guide/console/agent-runs-and-tools.md and Docs/User_Guide/console.md.
+
+**Review round 1 (2026-12-22).** The pipeline is typed ToolSurfaceSelection end to end (TYPE_CHECKING imports in console_agent_bridge, console_agent_preparation, console_chat_controller and chat_screen), and the names that carried it no longer say count: ConsoleControlState.from_values(tool_surface=...), app.console_tool_surfaces, _publish_tool_surface, _console_tool_surface. The readers use getattr with a default, which is why chat_screen.py shrank by 3 lines.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

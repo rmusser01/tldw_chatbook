@@ -489,7 +489,7 @@ def test_load_tools_replaces_the_working_set_only_when_alone_in_its_batch():
     assert not refused.ok and refused.dispatch_state == "not_started"
     assert refused.error == (
         "Nothing was loaded: call load_tools alone in its own tool batch. "
-        "The other 1 call(s) in this batch still ran; see their own results. "
+        "The other 1 call(s) in this batch were handled separately; see their own results. "
         'Next turn, call load_tools alone with ids ["builtin:clock"].'
     )
     assert state.active == [_CALC] and committed == []

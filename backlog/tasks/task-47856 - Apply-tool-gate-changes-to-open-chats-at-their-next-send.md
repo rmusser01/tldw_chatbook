@@ -56,6 +56,8 @@ None of these blocks next-send pickup, so no ADR was needed (AC#1, first branch)
 **Runs.** The gate, hub, settings and wizard files gave 1,083 passed and 7 failed under -n 3. The 7 were MCP workbench and voice-wizard tests unrelated to the label, and all 7 pass when rerun serially.
 
 **Docs.** Docs/User_Guide/mcp.md and Docs/User_Guide/First_Run_Setup.md.
+
+**Review round 1 (2026-12-22).** "(next send)" overpromised for two cases light_surface_for keeps on the full surface: a turn running a skill (`$name`), and a conversation with live sub-agents or unread progress reports. The Full agent tools note (FULL_AGENT_TOOLS_DESCRIPTION, static text) now says so, as do Docs/User_Guide/mcp.md and agent-runs-and-tools.md.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

@@ -1451,7 +1451,7 @@ def test_review_tools_chip_uses_selected_request_count(tmp_path, window, expecte
     assert selection.shortfall == "context window too small"
     assert (selection.schema_tokens > 0) is (expected > 0)
     chip = ConsoleControlState.from_values(
-        tool_count=4, selected_tool_count=selection, tools_estimate=True
+        tool_count=4, tool_surface=selection, tools_estimate=True
     )
     assert chip.tools_active
     assert chip.tools_label == (
@@ -1460,6 +1460,123 @@ def test_review_tools_chip_uses_selected_request_count(tmp_path, window, expecte
         else f"Tools: 3 sent (context window too small) · "
         f"{format_token_count(selection.schema_tokens)} tokens"
     )
+
+
+def test_a_tool_the_light_send_left_out_is_not_available(tmp_path):
+    """TASK-47849 review: the light set sends three of the four configured
+    tools and no load_tools. A call to read_file was told to "Call load_tools
+    alone", a tool that request never had; it is now told the tool is not
+    available, and the model gets its next turn."""
+    import json
+
+    from Tests.Chat.test_console_agent_bridge import _test_resolution
+    from tldw_chatbook.Agents.agent_models import RUN_DONE
+
+    assert save_setting_to_cli_config("tools", "read_file_enabled", True)
+    fence = "```tool_call\n" + json.dumps({"name": "read_file", "arguments": {"path": "a"}})
+    bridge, gateway, session, assistant = _production_bridge(
+        tmp_path, [[fence + "\n```"], ["done"]]
+    )
+    bridge._native_tools_enabled = lambda: False
+    selected = []
+    resolution = _test_resolution(
+        max_tokens=1024,
+        context_window=ContextWindowResolution(8192, "server metadata", True),
+    )
+
+    outcome = _send(
+        bridge,
+        session,
+        assistant,
+        resolution,
+        local_provider=_AskUserProvider(),
+        on_tool_surface_selected=selected.append,
+    )
+
+    assert selected[0].sent == 3
+    answer = str(gateway.messages_seen[1])
+    assert "Tool not available: read_file. This request did not offer it" in answer
+    assert "load_tools" not in answer
+    assert outcome.status == RUN_DONE
+
+
+def _fenced_real_gateway_send(tmp_path, window, prose):
+    """One fenced Console send through the REAL gateway: the first reply is
+    ``prose`` plus a structured read_file call, the next one is "final"."""
+    from Tests.Chat.test_console_agent_bridge import _test_resolution
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+
+    assert save_setting_to_cli_config("tools", "read_file_enabled", True)
+    requests = []
+
+    def chat_api_call(**kwargs):
+        requests.append(kwargs)
+        if len(requests) > 1:
+            yield {"choices": [{"delta": {"content": "final"}}]}
+            return
+        if prose:
+            yield {"choices": [{"delta": {"content": prose}}]}
+        call = {"index": 0, "id": "w1", "type": "function"}
+        function = {"name": "read_file", "arguments": "{}"}
+        yield {"choices": [{"delta": {"tool_calls": [{**call, "function": function}]}}]}
+
+    bridge, _gateway, session, assistant = _production_bridge(tmp_path, [])
+    bridge._gateway = ConsoleProviderGateway(chat_api_call_fn=chat_api_call)
+    bridge._native_tools_enabled = lambda: False
+    selected = []
+    resolution = _test_resolution(
+        provider="vllm",
+        execution_key="vllm",
+        readiness_key="vllm",
+        base_url="http://127.0.0.1:9188/v1",
+        model="m",
+        streaming=True,
+        max_tokens=1024,
+        context_window=ContextWindowResolution(window, "server metadata", True),
+    )
+    outcome = _send(
+        bridge,
+        session,
+        assistant,
+        resolution,
+        local_provider=_AskUserProvider(),
+        on_tool_surface_selected=selected.append,
+    )
+    return outcome, requests, selected[0], bridge._store.get_message(assistant).content
+
+
+@pytest.mark.parametrize("prose", ["", "Here is my answer."], ids=["call", "prose-and-call"])
+def test_a_fenced_tool_less_send_answers_a_structured_call(tmp_path, prose):
+    """TASK-47849 review: a fenced send that offered no tools dropped a
+    structured call, so the loop counted an empty turn; with prose beside the
+    call, the prose was wiped and the run completed with a blank reply. The
+    real gateway now hands the call to the loop, which answers it, and the
+    next turn's reply is the one shown."""
+    from tldw_chatbook.Agents.agent_models import RUN_DONE
+
+    outcome, requests, selection, shown = _fenced_real_gateway_send(tmp_path, 4096, prose)
+
+    assert selection.sent == 0
+    assert len(requests) == 2 and "tools" not in requests[0]
+    assert "Tool not available: read_file. This request offered no tools" in str(requests[1])
+    assert outcome.status == RUN_DONE and outcome.final_text == "final"
+    assert shown == "final"
+
+
+def test_a_fenced_send_with_tools_keeps_its_prose_beside_a_structured_call(tmp_path):
+    """TASK-47849 review: a fenced send that offers tools asks for fences, so
+    the loop drops a structured call; the gateway must not hand it over, or
+    the streamed prose is wiped and the run completes with a blank reply."""
+    from tldw_chatbook.Agents.agent_models import RUN_DONE
+
+    outcome, requests, selection, shown = _fenced_real_gateway_send(
+        tmp_path, 8192, "Here is my answer."
+    )
+
+    assert selection.sent == 3
+    assert len(requests) == 1
+    assert outcome.status == RUN_DONE and outcome.final_text == "Here is my answer."
+    assert shown == "Here is my answer."
 
 
 @pytest.mark.parametrize("verified", [True, False], ids=["too-small", "unknown"])
@@ -1490,7 +1607,7 @@ def test_tools_chip_names_a_tool_less_send_and_why(tmp_path, verified):
     assert (gateway.tools_seen[-1] or []) == []
     why = "context window too small" if verified else "context window not yet known"
     chip = ConsoleControlState.from_values(
-        tool_count=3, selected_tool_count=selected[0], tools_estimate=True
+        tool_count=3, tool_surface=selected[0], tools_estimate=True
     )
     assert chip.tools_active
     assert chip.tools_label == f"Tools: none sent ({why})"
@@ -1509,7 +1626,7 @@ def test_tools_chip_shows_what_a_full_agent_send_carries(tmp_path, plan):
     _send(bridge, session, assistant, resolution, on_tool_surface_selected=selected.append)
 
     (selection,) = selected
-    chip = ConsoleControlState.from_values(selected_tool_count=selection, tools_estimate=True)
+    chip = ConsoleControlState.from_values(tool_surface=selection, tools_estimate=True)
     size = f"{format_token_count(selection.schema_tokens)} tokens"
     assert selection.schema_tokens > 0
     if plan == "full":
@@ -1964,6 +2081,7 @@ def test_before_any_full_send_the_kill_switch_estimate_counts_no_ask_user(tmp_pa
     assert _row_names(counted) <= _row_names(sent), (
         sorted(_row_names(counted) - _row_names(sent))
     )
+
 
 @pytest.mark.parametrize(
     ("key", "tool", "turn_on"),
