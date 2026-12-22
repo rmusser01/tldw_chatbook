@@ -1525,6 +1525,9 @@ async def test_library_skills_45_item_pager_is_visible_and_reaches_middle_page(
                 "Page 2 of 3"
                 in str(screen.query_one("#library-skills-range", Static).renderable)
                 and bool(screen.query("#library-skill-row-skill-020"))
+                and screen._library_skills_browse_controller.freshness == "fresh"
+                and not screen.query_one("#library-skills-page-next", Button).disabled
+                and screen.query_one("#library-skills-page-next", Button).region.height > 0
             ),
             message="Skills page 2 did not settle",
         )
@@ -1533,6 +1536,7 @@ async def test_library_skills_45_item_pager_is_visible_and_reaches_middle_page(
         assert "21-40 of 45" in str(
             screen.query_one("#library-skills-range", Static).renderable
         )
+        await pilot.pause()
 
         screen.query_one("#library-skills-page-next", Button).press()
         await _wait_for_condition(
@@ -2786,7 +2790,7 @@ def test_library_skill_name_input_css_blocks_match_prompt_name_parity():
 
         assert "#library-skill-warnings {" in text
         warnings_block = _css_block(text, "#library-skill-warnings {")
-        assert "color: $ds-status-warning;" in warnings_block
+        assert "color: $ds-status-warning-readable;" in warnings_block
 
         assert "#library-skill-trust-state.library-skill-trust-state-blocked {" in text
         blocked_state_block = _css_block(
@@ -3770,7 +3774,7 @@ async def test_skill_editor_trust_panel_renders_remediation_for_manifest_error()
         text = str(remediation.renderable)
         assert "manifest" in text.lower()
         assert "reset" in text.lower()
-        reset_button = pilot.app.query_one("#library-skills-trust-reset", Button)
+        reset_button = pilot.app.query_one("#library-skill-work-trust-reset", Button)
         assert reset_button is not None
 
 

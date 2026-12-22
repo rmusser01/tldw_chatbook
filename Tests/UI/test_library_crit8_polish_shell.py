@@ -1338,6 +1338,18 @@ async def test_a_sync_mid_edit_repaints_the_list_pane_and_keeps_its_scroll(size)
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         await _open_first_tree_note(screen, pilot)
+        listing = screen.query_one("#library-notes-list")
+        if listing.max_scroll_y <= 0:
+            # Hiding #library-notes-database-purpose once notes exist lets the
+            # first 20-row page fit at WIDE_TEST_SIZE; load page 2 so the 40
+            # seeded notes overflow the Items pane as the test requires.
+            pagers = list(screen.query(".library-notes-tree-pager"))
+            if pagers:
+                pagers[0].press()
+                for _ in range(40):
+                    await pilot.pause(0.05)
+                    if screen.query_one("#library-notes-list").max_scroll_y > 0:
+                        break
         title = screen.query_one("#library-note-title", Input)
         title.focus()
         await pilot.pause()

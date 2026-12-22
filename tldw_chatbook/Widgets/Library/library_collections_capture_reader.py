@@ -352,7 +352,17 @@ class LibraryCollectionsScopeRows(Vertical):
             if not targets:
                 targets = self.query(selector)
             if targets:
-                targets.first().focus()
+                target = targets.first()
+                target.focus()
+                # Reveal after layout settles so a newly mounted retry button
+                # below the fold (e.g. 80x24) is scrolled into view cleanly.
+                self.call_after_refresh(
+                    lambda t=target: (
+                        t.scroll_visible(animate=False)
+                        if t.is_mounted and self.screen.focused is t
+                        else None
+                    )
+                )
 
     def compose(self) -> ComposeResult:
         """Render bounded built-ins, saved searches, and continuation."""

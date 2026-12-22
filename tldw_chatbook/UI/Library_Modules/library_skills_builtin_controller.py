@@ -234,12 +234,10 @@ class LibrarySkillsBuiltinController:
         result = result if isinstance(result, Mapping) else {}
         seeded = result.get("seeded")
         if not seeded or skill_name not in seeded:
-            # Refused as tampered (Qodo #2), or an unindexed same-name folder exists.
             s.app.notify(
                 "Nothing was copied — this built-in failed its integrity check."
                 if skill_name in (result.get("blocked") or {})
-                else "Nothing was copied — a skill with this name may already "
-                "exist in your skills folder.",
+                else "Nothing was copied — a skill with this name may already exist in your skills folder.",
                 severity="warning",
             )
             return

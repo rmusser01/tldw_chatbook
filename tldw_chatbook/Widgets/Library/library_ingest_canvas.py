@@ -833,6 +833,21 @@ class _KeyedQueueChildren:
             # left to clear): the documented fallback is the path field.
             self._restore_queue_focus("#library-ingest-path")
             return
+        if (
+            focused_id
+            and focused_id.startswith(
+                (
+                    "library-ingest-choose-gguf-",
+                    "library-ingest-retry-faster-whisper-",
+                )
+            )
+            and holder.parent is not self
+        ):
+            # LIB-19: a provider-recovery retry replaces the failed row with a
+            # newly queued job that now exposes Cancel; return focus to the
+            # path field instead of landing on the new job's Cancel button.
+            self._restore_queue_focus("#library-ingest-path")
+            return
         # A row's control that went (a batch's "Cancel remaining" once
         # nothing waits, a row's Cancel as its file finishes, a Retry
         # absorbed into a collapsed group): the next control below where it
