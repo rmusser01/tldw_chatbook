@@ -8,20 +8,30 @@ from importlib import metadata
 import json
 import os
 import re
+import threading
 from typing import Any
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 FALLBACK_VERSION = "0.2.3"
-_SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$")
+_SEMVER_RE = re.compile(
+    r"^v?(\d+)\.(\d+)\.(\d+)(?:(?:-|\.?)(a|alpha|b|beta|rc|dev)\.?(\d+)?)?(?:\+.*)?$",
+    re.IGNORECASE,
+)
+_PRERELEASE_RANK = {"dev": 0, "a": 1, "alpha": 1, "b": 2, "beta": 2, "rc": 3}
 
 
-def parse_semver(version: str) -> tuple[int, int, int] | None:
-    """Parse ``MAJOR.MINOR.PATCH`` (with optional ``v`` prefix or pre-release suffix)."""
+def parse_semver(version: str) -> tuple[int, int, int, int, int] | None:
+    """Parse SemVer/PEP 440 into a comparable 5-tuple where pre-releases sort below finals."""
     match = _SEMVER_RE.match(str(version or "").strip())
     if not match:
         return None
-    return int(match.group(1)), int(match.group(2)), int(match.group(3))
+    major, minor, patch = int(match.group(1)), int(match.group(2)), int(match.group(3))
+    pre_label = match.group(4)
+    pre_num = int(match.group(5) or 0) if pre_label else 0
+    if not pre_label:
+        return (major, minor, patch, 1, 0)
+    return (major, minor, patch, 0, _PRERELEASE_RANK[pre_label.lower()] * 10000 + pre_num)
 
 
 def get_installed_version() -> str:
@@ -78,10 +88,19 @@ class UpdateCheckResult:
 HttpJsonGetFn = Callable[[str, float], Mapping[str, Any]]
 
 
+class _NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        raise ValueError(f"Update feed redirect refused (HTTP {code})")
+
+
 def _default_http_json_get(url: str, timeout: float) -> Mapping[str, Any]:
+    opener = build_opener(_NoRedirectHandler())
     req = Request(url, headers={"Accept": "application/json", "User-Agent": "tldw-cli"})
-    with urlopen(req, timeout=timeout) as resp:  # noqa: S310 - scheme validated before call
-        data = json.loads(resp.read(65536).decode("utf-8"))
+    with opener.open(req, timeout=timeout) as resp:  # noqa: S310 - scheme validated before call
+        raw = resp.read(65537)
+        if len(raw) > 65536:
+            raise ValueError("Update feed response exceeded 64 KiB limit")
+        data = json.loads(raw.decode("utf-8"))
         return data if isinstance(data, Mapping) else {}
 
 
@@ -137,7 +156,8 @@ def check_managed_update(
         entry = channel_map[config.channel]
 
     latest = str(entry.get("version") or entry.get("latest_version") or "").strip()
-    notes_url = str(entry.get("release_notes_url") or entry.get("url") or "").strip() or None
+    raw_notes_url = str(entry.get("release_notes_url") or entry.get("url") or "").strip()
+    notes_url = raw_notes_url if (raw_notes_url and _is_allowed_feed_url(raw_notes_url)) else None
     cur_tuple = parse_semver(cur)
     lat_tuple = parse_semver(latest)
     if not latest or cur_tuple is None or lat_tuple is None:
@@ -164,6 +184,51 @@ def check_managed_update(
     )
 
 
+def update_config_from_app_config(
+    app_config: Mapping[str, Any] | None,
+) -> UpdateChannelConfig:
+    """Parse optional ``[updates]`` config section (always disabled by default)."""
+    if not isinstance(app_config, Mapping):
+        return UpdateChannelConfig()
+    section = app_config.get("updates")
+    if not isinstance(section, Mapping):
+        raw_cfg = app_config.get("COMPREHENSIVE_CONFIG_RAW")
+        if isinstance(raw_cfg, Mapping):
+            section = raw_cfg.get("updates")
+    if not isinstance(section, Mapping):
+        return UpdateChannelConfig()
+    return UpdateChannelConfig(
+        enabled=bool(section.get("enabled", False)),
+        feed_url=str(section.get("feed_url") or "").strip() or None,
+        channel=str(section.get("channel") or "stable").strip() or "stable",
+        timeout_seconds=max(0.5, float(section.get("timeout_seconds", 3.0))),
+    )
+
+
+def start_nonblocking_update_check(
+    app_config: Mapping[str, Any] | None,
+    *,
+    on_notice: Callable[[str], None] | None = None,
+    http_get: HttpJsonGetFn = _default_http_json_get,
+) -> threading.Thread | None:
+    """Launch a daemon background update check iff ``[updates].enabled`` is true."""
+    cfg = update_config_from_app_config(app_config)
+    if not cfg.enabled:
+        return None
+
+    def _worker() -> None:
+        res = check_managed_update(cfg, http_get=http_get)
+        if res.update_available and res.notice and on_notice is not None:
+            try:
+                on_notice(res.notice)
+            except Exception:
+                pass
+
+    thread = threading.Thread(target=_worker, daemon=True, name="tldw-update-check")
+    thread.start()
+    return thread
+
+
 __all__ = [
     "FALLBACK_VERSION",
     "UpdateChannelConfig",
@@ -172,4 +237,6 @@ __all__ = [
     "format_version_line",
     "get_installed_version",
     "parse_semver",
+    "start_nonblocking_update_check",
+    "update_config_from_app_config",
 ]

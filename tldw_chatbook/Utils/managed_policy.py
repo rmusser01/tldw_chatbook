@@ -11,6 +11,8 @@ import os
 from pathlib import Path, PureWindowsPath
 import stat
 import sys
+import tempfile
+import time
 import tomllib
 from typing import Any
 
@@ -53,10 +55,28 @@ class LayeredConfigResolution:
     attribution_by_path: dict[str, str]
 
     def is_locked(self, dotted_key: str) -> bool:
-        return dotted_key in self.locked_paths
+        key = str(dotted_key or "").strip()
+        if not key:
+            return False
+        if key in self.locked_paths:
+            return True
+        prefix = f"{key}."
+        for locked in self.locked_paths:
+            if locked.startswith(prefix) or key.startswith(f"{locked}."):
+                return True
+        return False
 
     def attribution_for(self, dotted_key: str) -> str | None:
-        return self.attribution_by_path.get(dotted_key)
+        key = str(dotted_key or "").strip()
+        if not key:
+            return None
+        if key in self.attribution_by_path:
+            return self.attribution_by_path[key]
+        prefix = f"{key}."
+        for locked, label in self.attribution_by_path.items():
+            if locked.startswith(prefix) or key.startswith(f"{locked}."):
+                return label
+        return None
 
     def reject_locked_user_edit(self, dotted_key: str) -> None:
         if self.is_locked(dotted_key):
@@ -76,24 +96,55 @@ def default_managed_policy_path(
     env = os.environ if environ is None else environ
     if plat == "win32":
         program_data = str(env.get("ProgramData") or env.get("PROGRAMDATA") or r"C:\ProgramData").strip()
+        if sys.platform == "win32":
+            return Path(program_data) / "tldw_cli" / "managed.toml"
         return PureWindowsPath(program_data) / "tldw_cli" / "managed.toml"
     return Path("/etc/tldw_cli/managed.toml")
 
 
-def _validate_policy_file_permissions(path: Path) -> None:
+def _read_verified_policy_text(path: Path, *, max_bytes: int = 512 * 1024) -> str:
+    """Open via ``O_NOFOLLOW`` and validate ``fstat`` permissions to avoid TOCTOU."""
     if path.is_symlink():
         raise ManagedPolicySecurityError(
             f"Refusing symlinked managed policy file: {path}"
         )
-    st = os.lstat(path)
-    if not stat.S_ISREG(st.st_mode):
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(str(path), flags)
+    except OSError as exc:
         raise ManagedPolicySecurityError(
-            f"Managed policy path is not a regular file: {path}"
-        )
-    if os.name == "posix" and (st.st_mode & stat.S_IWOTH):
+            f"Cannot safely open managed policy file {path}: {exc}"
+        ) from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ManagedPolicySecurityError(
+                f"Managed policy path is not a regular file: {path}"
+            )
+        if os.name == "posix" and (st.st_mode & (stat.S_IWOTH | stat.S_IWGRP)):
+            raise ManagedPolicySecurityError(
+                f"Refusing group/world-writable managed policy file ({oct(st.st_mode & 0o777)}): {path}"
+            )
+        if st.st_size > max_bytes:
+            raise ManagedPolicySecurityError(
+                f"Managed policy file exceeds {max_bytes} bytes: {path}"
+            )
+        chunks: list[bytes] = []
+        remaining = max_bytes + 1
+        while remaining > 0:
+            piece = os.read(fd, min(8192, remaining))
+            if not piece:
+                break
+            chunks.append(piece)
+            remaining -= len(piece)
+        raw = b"".join(chunks)
+    finally:
+        os.close(fd)
+    if len(raw) > max_bytes:
         raise ManagedPolicySecurityError(
-            f"Refusing world-writable managed policy file ({oct(st.st_mode & 0o777)}): {path}"
+            f"Managed policy file exceeds {max_bytes} bytes: {path}"
         )
+    return raw.decode("utf-8")
 
 
 def _parse_policy_mapping(
@@ -121,10 +172,10 @@ def load_managed_policy_file(path: Path | str) -> ManagedPolicyOverlay | None:
     target = Path(path)
     if not target.exists() and not target.is_symlink():
         return None
-    _validate_policy_file_permissions(target)
+    text = _read_verified_policy_text(target)
     try:
-        raw = tomllib.loads(target.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raw = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
         raise ManagedPolicyError(f"Invalid managed policy TOML at {target}: {exc}") from exc
     return _parse_policy_mapping(raw, source_path=str(target))
 
@@ -158,7 +209,7 @@ def resolve_layered_config(
     env_overrides: Mapping[str, Any] | None = None,
     cli_overrides: Mapping[str, Any] | None = None,
 ) -> LayeredConfigResolution:
-    """Evaluate ADR-428 precedence: CLI -> env -> Org Locked -> user -> Org Defaults -> built-in."""
+    """Evaluate ADR-428 precedence: Org Locked (immutable floor) > CLI > env > user > Org Defaults > built-in."""
     effective: dict[str, Any] = _deep_merge({}, builtin_defaults)
     locked_paths: set[str] = set()
     attribution_by_path: dict[str, str] = {}
@@ -167,21 +218,46 @@ def resolve_layered_config(
         effective = _deep_merge(effective, managed_policy.defaults)
     if isinstance(user_config, Mapping) and user_config:
         effective = _deep_merge(effective, user_config)
+    if env_overrides:
+        effective = _deep_merge(effective, env_overrides)
+    if cli_overrides:
+        effective = _deep_merge(effective, cli_overrides)
     if managed_policy is not None and managed_policy.locked:
         effective = _deep_merge(effective, managed_policy.locked)
         locked_paths = _flatten_leaf_paths(managed_policy.locked)
         for path in locked_paths:
             attribution_by_path[path] = managed_policy.attribution
-    if env_overrides:
-        effective = _deep_merge(effective, env_overrides)
-    if cli_overrides:
-        effective = _deep_merge(effective, cli_overrides)
 
     return LayeredConfigResolution(
         effective=effective,
         locked_paths=frozenset(locked_paths),
         attribution_by_path=attribution_by_path,
     )
+
+
+def apply_runtime_managed_policy_overlay(
+    config_data: dict[str, Any],
+    *,
+    policy_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Apply the OS managed policy file onto a loaded config dict (no-op if absent)."""
+    target = (
+        Path(policy_path)
+        if policy_path is not None
+        else Path(str(default_managed_policy_path()))
+    )
+    try:
+        overlay = load_managed_policy_file(target)
+    except ManagedPolicyError:
+        return config_data
+    if overlay is None:
+        return config_data
+    resolved = resolve_layered_config(
+        builtin_defaults={},
+        user_config=config_data,
+        managed_policy=overlay,
+    )
+    return resolved.effective
 
 
 def sign_policy_snapshot(payload_bytes: bytes, *, hmac_key: bytes) -> str:
@@ -195,8 +271,10 @@ def verify_signed_policy_snapshot(
     *,
     hmac_key: bytes,
     source_path: str = "tldw_server:signed_policy",
+    now: float | None = None,
+    expected_server_id: str | None = None,
 ) -> ManagedPolicyOverlay:
-    """Verify HMAC-SHA256 signature in constant time and parse the managed policy overlay."""
+    """Verify HMAC-SHA256 signature, optional expiry/server_id, and parse policy overlay."""
     expected = sign_policy_snapshot(payload_bytes, hmac_key=hmac_key)
     if not isinstance(signature_hex, str) or not hmac.compare_digest(
         expected.lower(), signature_hex.strip().lower()
@@ -210,6 +288,19 @@ def verify_signed_policy_snapshot(
         raise ManagedPolicyError(f"Malformed signed policy snapshot JSON: {exc}") from exc
     if not isinstance(raw, Mapping):
         raise ManagedPolicyError("Signed policy snapshot must be a JSON object")
+    expires_at = raw.get("expires_at")
+    if isinstance(expires_at, (int, float)):
+        ts = time.time() if now is None else float(now)
+        if ts >= float(expires_at):
+            raise ManagedPolicySecurityError(
+                "Signed tldw_server policy snapshot has expired"
+            )
+    if expected_server_id is not None:
+        snap_server = str(raw.get("server_id") or "").strip()
+        if snap_server != expected_server_id.strip():
+            raise ManagedPolicySecurityError(
+                f"Signed policy snapshot server_id mismatch ({snap_server!r} != {expected_server_id!r})"
+            )
     return _parse_policy_mapping(raw, source_path=source_path)
 
 
@@ -232,12 +323,24 @@ def cache_verified_policy_snapshot(
         },
         sort_keys=True,
     ).encode("utf-8")
-    tmp = cache_path.with_suffix(".tmp")
-    fd = os.open(str(tmp), os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(cache_path.parent),
+        prefix=f".{cache_path.name}.",
+        suffix=".tmp",
+    )
+    tmp = Path(tmp_name)
     try:
+        if os.name == "posix":
+            os.fchmod(fd, 0o600)
         os.write(fd, envelope)
-    finally:
+    except BaseException:
         os.close(fd)
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+    os.close(fd)
     os.replace(tmp, cache_path)
     return overlay
 
@@ -246,14 +349,16 @@ def load_cached_policy_snapshot(
     cache_path: Path,
     *,
     hmac_key: bytes,
+    now: float | None = None,
+    expected_server_id: str | None = None,
 ) -> ManagedPolicyOverlay | None:
-    """Load and re-verify a cached signed policy snapshot (fails closed on tampering)."""
-    if not cache_path.exists():
+    """Load and re-verify a cached signed policy snapshot (fails closed on tampering/symlinks)."""
+    if not cache_path.exists() and not cache_path.is_symlink():
         return None
-    _validate_policy_file_permissions(cache_path)
+    text = _read_verified_policy_text(cache_path)
     try:
-        envelope = json.loads(cache_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        envelope = json.loads(text)
+    except json.JSONDecodeError as exc:
         raise ManagedPolicySecurityError(f"Corrupt cached policy snapshot: {exc}") from exc
     if (
         not isinstance(envelope, Mapping)
@@ -266,6 +371,8 @@ def load_cached_policy_snapshot(
         envelope["signature"],
         hmac_key=hmac_key,
         source_path=str(cache_path),
+        now=now,
+        expected_server_id=expected_server_id,
     )
 
 
@@ -275,6 +382,7 @@ __all__ = [
     "ManagedPolicyLockedError",
     "ManagedPolicyOverlay",
     "ManagedPolicySecurityError",
+    "apply_runtime_managed_policy_overlay",
     "cache_verified_policy_snapshot",
     "default_managed_policy_path",
     "load_cached_policy_snapshot",

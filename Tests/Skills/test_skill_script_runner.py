@@ -358,7 +358,10 @@ def test_sandbox_unsupported_raises_before_any_spawn(tmp_path, monkeypatch):
     real, runnable script) proves the platform check truly runs first, not
     merely that a later step also happens to fail.
     """
+    from tldw_chatbook.Utils import process_tree as _pt
+
     monkeypatch.setattr(skill_script_runner.os, "name", "nt")
+    monkeypatch.setattr(_pt, "windows_job_object_available", lambda: False)
     assert sandbox_supported() is False
 
     script = _script(tmp_path, "print('should never run')")

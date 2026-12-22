@@ -110,3 +110,50 @@ def test_render_fleet_manifests_generates_homebrew_winget_and_uv_scripts(tmp_pat
     assert "PackageVersion: 0.2.3" in out["winget"].read_text(encoding="utf-8")
     assert "BBBB" in out["winget"].read_text(encoding="utf-8")
     assert "tldw_chatbook==0.2.3" in out["uv"].read_text(encoding="utf-8")
+
+
+def test_semver_prerelease_ordering_and_fleet_manifest_input_validation(tmp_path: Path):
+    import pytest
+
+    assert fvu.parse_semver("0.3.0-rc.1") < fvu.parse_semver("0.3.0")
+    assert fvu.parse_semver("0.3.0rc1") < fvu.parse_semver("0.3.0")
+
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "render_fleet_manifests_check",
+        Path(__file__).resolve().parents[2] / "Packaging" / "fleet" / "render_fleet_manifests.py",
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    with pytest.raises(ValueError, match="Invalid release version"):
+        mod.render_fleet_manifests(
+            output_dir=tmp_path,
+            version="0.3.0; rm -rf /",
+            source_url="https://example.com/a.tar.gz",
+            source_sha256="a" * 64,
+            windows_installer_url="https://example.com/a.exe",
+            windows_sha256="b" * 64,
+        )
+    with pytest.raises(ValueError, match="Invalid HTTPS URL"):
+        mod.render_fleet_manifests(
+            output_dir=tmp_path,
+            version="0.3.0",
+            source_url="http://insecure.example.com/a.tar.gz",
+            source_sha256="a" * 64,
+            windows_installer_url="https://example.com/a.exe",
+            windows_sha256="b" * 64,
+        )
+    out = mod.render_fleet_manifests(
+        output_dir=tmp_path / "ok",
+        version="0.3.0",
+        source_url="https://example.com/a.tar.gz",
+        source_sha256="a" * 64,
+        windows_installer_url="https://example.com/a.exe",
+        windows_sha256="b" * 64,
+        uv_index_url="https://pypi.acme.internal/simple",
+    )
+    assert "linux_tarball" in out and out["linux_tarball"].is_file()
+    assert "--index-url 'https://pypi.acme.internal/simple'" in out["uv"].read_text(encoding="utf-8")

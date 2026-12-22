@@ -210,6 +210,12 @@ def build_launch_parser(*, add_help: bool = True) -> argparse.ArgumentParser:
         help="Model override for this headless or Console launch",
     )
     parser.add_argument(
+        "-V",
+        "--version",
+        action="store_true",
+        help="Print installed tldw-cli version and exit without loading the TUI",
+    )
+    parser.add_argument(
         "--approval-mode",
         choices=("fail-closed", "sandbox-auto", "policy-only"),
         default="fail-closed",
