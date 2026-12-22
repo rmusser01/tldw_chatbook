@@ -2716,6 +2716,7 @@ class AgentService:
             self._automatic_work.chain_id if self._automatic_work else work_chain_id
         )
         self.db = db
+        self._queued_receipt = None  # Set only on a queued child's own service.
         self._owner_seq_allocators: dict[str, _OwnerSeqAllocator] = {}
         self._owner_seq_allocators_lock = threading.Lock()
         self.registry = registry
@@ -4445,7 +4446,8 @@ class AgentService:
         for attempt in range(2):
             try:
                 persisted = self.db.set_terminal_with_step(
-                    run_id, status, result, record, budget_tokens=budget_tokens
+                    run_id, status, result, record, budget_tokens=budget_tokens,
+                    queued_receipt=self._queued_receipt,
                 )
                 if persisted:
                     self._maybe_emit_run_webhook(run_id, status)

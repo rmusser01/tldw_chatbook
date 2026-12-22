@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import closing, contextmanager
 from threading import RLock
 from typing import TYPE_CHECKING, Any
 
 from tldw_chatbook.Agents.agent_models import QueuedChildReceipt
-from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkLimits
-from tldw_chatbook.Backup_Recovery.participants import core_operation
 
-from .automatic_work import QUEUED_WORK_SUBMISSION_PREFIX, _identity
+from .automatic_work import (
+    QUEUED_WORK_SUBMISSION_PREFIX,
+    AutomaticWorkLimits,
+    _identity,
+)
 from .store_kernel import SQLiteStoreKernel
 
 if TYPE_CHECKING:
@@ -28,6 +30,10 @@ class AgentRunStoreKernel(SQLiteStoreKernel):
         self._memory_run_lock = RLock()
         self._memory_run_connection = None
         self._memory_run_closed = False
+        if self.is_memory_db:
+            # Saved stores keep the kernel's own close, whose identity and
+            # frame the native source checks verify.
+            self.close = self._close_memory_store
 
     def _held_connection(self, *, operation_deadline=None):
         if not self.is_memory_db:
@@ -57,9 +63,7 @@ class AgentRunStoreKernel(SQLiteStoreKernel):
             with super().transaction(immediate=immediate) as conn:
                 yield conn
 
-    def close(self):
-        if not self.is_memory_db:
-            return super().close()
+    def _close_memory_store(self):
         with self._memory_run_lock:
             if self._memory_run_connection is not None:
                 self._memory_run_connection.close()
@@ -89,6 +93,8 @@ class QueuedRunReceipts:
             with self.connection() as conn:
                 yield conn
         else:
+            from .AgentRuns_DB import core_operation
+
             with core_operation(self), closing(self._get_connection()) as conn:
                 yield conn
 
@@ -155,8 +161,13 @@ class QueuedRunReceipts:
         owner_message_id: str,
         source_parent_message_id: str | None,
         run_fields: Mapping[str, Any],
+        on_rolled_back: Callable[[], None] | None = None,
     ) -> tuple[QueuedChildReceipt, bool]:
-        """Commit a new allowance and run before returning first-entry authority."""
+        """Commit a new allowance and run before returning first-entry authority.
+
+        ``on_rolled_back`` is called before an exception leaves only when nothing
+        can have been committed. An error from the commit itself is not proof.
+        """
         from .AgentRuns_DB import _now_iso
 
         root_submission_id = _identity(
@@ -181,7 +192,7 @@ class QueuedRunReceipts:
         fields.setdefault("active_fallback_index", 0)
         limits = AutomaticWorkLimits.from_settings()
         ledger = self.automatic_work
-        with ledger.transaction() as conn:
+        with _proving_rollback(ledger, on_rolled_back) as conn:
             ledger._check_runtime_owner(conn, runtime_owner_id, required=True)
             existing = _receipt_row(conn, entry_id)
             if existing is not None:
@@ -287,6 +298,25 @@ class QueuedRunReceipts:
             ):
                 raise ValueError("queued receipt scope conflict")
             return receipt
+
+
+@contextmanager
+def _proving_rollback(ledger, on_rolled_back):
+    """Report a rollback only when the failure came before the commit began."""
+    conn = None
+    finished = False
+    try:
+        with ledger.transaction() as conn:
+            yield conn
+            finished = True
+    except BaseException:
+        if (
+            on_rolled_back is not None
+            and not finished
+            and (conn is None or not conn.in_transaction)
+        ):
+            on_rolled_back()
+        raise
 
 
 def _receipt_row(conn, entry_id):

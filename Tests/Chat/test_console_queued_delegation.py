@@ -2,13 +2,17 @@
 
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from threading import Event
 from types import SimpleNamespace
 
 import pytest
 
+from Tests.Agents.conftest import join_fleet_children
+from Tests.Agents.test_fleet_runtime import FLEET_CFG, make_fleet_service
 from Tests.Chat.test_console_chat_store_atomic_promotion import _store
 from Tests.DB.test_queued_agent_delegation import accept
+from tldw_chatbook.Agents.agent_models import AgentDefinition
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_queued_delegation import (
     TEMPORARY_SAVE_BLOCKED_COPY,
@@ -18,6 +22,7 @@ from tldw_chatbook.Chat.console_queued_delegation import (
     TemporarySaveBlocked,
     read_queued_launch_outcome,
     settle_queued_projection,
+    start_queued_child,
 )
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
@@ -211,3 +216,52 @@ async def test_save_button_explains_the_wait(chat):
     await ConsoleSessionController._promote_console_temporary_session(screen)
     assert notices == [(TEMPORARY_SAVE_BLOCKED_COPY, {"severity": "warning"})]
     assert chat.session.ephemeral
+
+
+def _start(chat, attempt, replies, **kwargs):
+    service, _model, fleet = make_fleet_service(chat.runs, [], replies, **kwargs)
+    result = start_queued_child(
+        service, attempt, task="work", definition=AgentDefinition(name="helper"),
+        config=FLEET_CFG, api_endpoint="llama_cpp", continuation_durability="ephemeral",
+    )
+    return service, fleet, result
+
+
+def _two_holds(chat):
+    return replace(
+        _attempt(chat), child_hold=chat.store.temporary_save_fence.hold(chat.session.id)
+    )
+
+
+def test_save_waits_for_the_running_child_after_its_projection_settles(chat):
+    entered, release = Event(), Event()
+
+    def reply():
+        entered.set()
+        assert release.wait(5)
+        return "done"
+
+    service, _fleet, result = _start(chat, _two_holds(chat), {"work": [reply]})
+    assert result.status == "accepted"
+    assert entered.wait(5)
+    settle_queued_projection(result)
+    _assert_save_refused(chat)
+    release.set()
+    join_fleet_children(service)
+    _assert_save_works(chat)
+
+
+def test_finished_child_still_holds_save_until_its_projection_settles(chat):
+    service, _fleet, result = _start(chat, _two_holds(chat), {"work": ["done"]})
+    join_fleet_children(service)
+    _assert_save_refused(chat)
+    settle_queued_projection(result)
+    _assert_save_works(chat)
+
+
+def test_launch_that_wrote_nothing_leaves_save_available(chat):
+    attempt = _two_holds(chat)
+    attempt.cancel.set()
+    _service, _fleet, result = _start(chat, attempt, {})
+    assert result.status == "refused"
+    _assert_save_works(chat)

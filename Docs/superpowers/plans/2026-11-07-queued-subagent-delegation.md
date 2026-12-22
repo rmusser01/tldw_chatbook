@@ -191,6 +191,22 @@ Close stays available. Holds name the session object, so a late release or an ol
 hold cannot affect a replacement with the same ID.
 `Tests/Chat/test_console_queued_delegation.py` covers this contract.
 
+**Native seam (done 2026-12-22):** `Agents/queued_child_launch.py::launch_queued_child`
+starts the child on a service dedicated to that launch, and
+`Chat/console_queued_delegation.py::start_queued_child` classifies the result.
+`_launch_prepared_child_result` calls `QueuedAcceptance.accept` where an ordinary
+spawn calls `create_run`. The attempt's own cancel event becomes the child's.
+`accept_queued_child(on_rolled_back=...)` reports a rollback only for a failure
+before the commit began. A run this attempt committed but never started is settled
+once with its receipt. `resolve_native_target` is shared with ordinary spawns.
+
+**Still open in this task:** bridge registration of the starting launch (so Stop All
+and Close reach it before a handle exists), the queue authorization recheck,
+`_prepare_queued_child` with hooks, tools and sources, `QueuedChildStorageScope`,
+`ConsoleAgentBridge.launch_queued_child`, and
+`ConsoleChatController.submit_queued_agent`. No production caller takes either Save
+hold or starts a queued child yet.
+
 **Files:** Extend `Chat/console_queued_delegation.py`, `Tests/Agents/test_queued_child_launch.py`, `Tests/Chat/test_console_queued_delegation.py`. Modify `Agents/agent_service.py`, `agent_native_execution.py`, `agent_models.py`, `native_source_storage.py`, `Chat/console_agent_bridge.py`, `console_agent_preparation.py`, `console_preparation_reads.py`, `console_chat_controller.py`, `console_runtime.py`. Extend `Tests/Agents/test_native_child_admission.py` and `Tests/Chat/test_console_agent_bridge.py`.
 
 **Interfaces:**

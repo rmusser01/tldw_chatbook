@@ -29,8 +29,8 @@
   },
   "owners": [
     {
-      "call_count": 11,
-      "diagnostic_digest": "ccf407e92a28a17c383a",
+      "call_count": 12,
+      "diagnostic_digest": "aa058330faddfdb66a04",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Agents/agent_native_execution.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -173,6 +173,13 @@
       "diagnostic_digest": "04cecd45e54ff49bfc30",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Agents/project_instruction_runtime.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 3,
+      "diagnostic_digest": "e5b151d9356e80276f58",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Agents/queued_child_launch.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {

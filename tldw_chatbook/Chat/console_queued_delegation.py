@@ -5,12 +5,14 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass, field
 from threading import Event, Lock
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
+from tldw_chatbook.Agents.queued_child_launch import launch_queued_child
 
 if TYPE_CHECKING:
     from tldw_chatbook.Agents.agent_models import QueuedChildReceipt
+    from tldw_chatbook.Agents.agent_service import AgentService
     from tldw_chatbook.Chat.console_chat_store import ConsoleChatSession, ConsoleChatStore
     from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
@@ -102,6 +104,7 @@ class QueuedLaunchAttempt:
     session_incarnation: str
     cancel: Event = field(repr=False)
     save_hold: TemporarySaveHold | None = field(default=None, repr=False)
+    child_hold: TemporarySaveHold | None = field(default=None, repr=False)
     _writer_lock: Lock = field(default_factory=Lock, init=False, repr=False)
     _writer_rolled_back: bool | None = field(default=None, init=False, repr=False)
 
@@ -172,3 +175,27 @@ def settle_queued_projection(result: QueuedChildLaunchResult) -> None:
         raise ValueError("only an accepted launch has a projection to settle")
     if result.attempt.save_hold is not None:
         result.attempt.save_hold.release()
+
+
+def start_queued_child(
+    service: AgentService, attempt: QueuedLaunchAttempt, **launch: Any
+) -> QueuedChildLaunchResult:
+    """Launch on the worker that owns ``attempt`` and classify what happened.
+
+    ``launch`` is passed to :func:`launch_queued_child`. Both Save holds must
+    already be taken: the child hold ends when its native resources are gone.
+    """
+    child_hold = attempt.child_hold
+    start = launch_queued_child(
+        service,
+        attempt,
+        on_drained=child_hold.release if child_hold is not None else None,
+        **launch,
+    )
+    if start.status == "unconfirmed":
+        return read_queued_launch_outcome(attempt)
+    if start.receipt is None and attempt.save_hold is not None:
+        attempt.save_hold.release()
+    return QueuedChildLaunchResult(
+        start.status, start.receipt, start.wait_reason, start.reason, attempt
+    )

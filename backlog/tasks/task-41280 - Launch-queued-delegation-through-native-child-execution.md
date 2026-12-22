@@ -48,7 +48,13 @@ Reason: Native launch custody and the original-attempt readback contract cross r
 
 Resolved the Temporary Chat Save gap. `ConsoleChatStore.temporary_save_fence` holds the exact live chat from before the acceptance writer starts until a proved rollback, or until the accepted request's transcript projection settles. The hold is separate from child capacity and does not block Close. Save and Save-and-send both refuse with a retryable explanation.
 
-Verification: the Task 1-3 suites pass on the ported branch, apart from five tests that fail the same way on unmodified dev (four in test_console_chat_start.py, one in test_workflow_recovery_schema.py). The Save path was also run in the real app with a scratch profile. The native launch path is not wired yet, so the refusal was exercised by tests only.
+Verification: the Task 1-3 suites pass on the ported branch, apart from five tests that fail the same way on unmodified dev (four in test_console_chat_start.py, one in test_workflow_recovery_schema.py). The Save path was also run in the real app with a scratch profile. The Save refusal was exercised by tests only, because no production path starts a queued child yet.
+
+Added the native start (`Agents/queued_child_launch.py`). It uses real child threads, capacity and settlement, sends only the task and the named instructions, and makes no main-model call. Duplicate, stopped, failed-start and ambiguous-commit launches are covered for saved and temporary stores. Seven deliberate breaks of its safeguards each failed a test. Console bridge preparation and queue dispatch remain.
+
+The port itself had two faults, both fixed here. `AgentRunStoreKernel` replaced `close()` on saved stores too, which broke the native connection-close identity that `test_console_workflow_scheduling.py` checks; only in-memory stores now have their own close. `queued_run_storage.py` also imported upward out of the DB layer. Review also found that the queued path stored raw task text; it now stores the same redacted summary as an ordinary spawn.
+
+An ordinary sub-agent spawn and its completion wake were run in the real app against a local fake model with a scratch profile.
 
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 

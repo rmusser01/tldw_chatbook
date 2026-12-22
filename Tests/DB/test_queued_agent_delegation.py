@@ -2,7 +2,7 @@
 
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from threading import Barrier
 
@@ -184,3 +184,28 @@ def test_receipt_reads_use_the_queued_entry_index_without_statistics(db):
             plan = [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + query)]
             assert any("idx_agent_runs_queued_entry" in step for step in plan), plan
             assert not any("SCAN agent_runs" in step or "SCAN r" in step for step in plan), plan
+
+
+@pytest.mark.parametrize("failure", ["insert", "after_commit"])
+def test_only_a_failure_before_commit_is_reported_as_rolled_back(db, monkeypatch, failure):
+    ledger = db.automatic_work
+    if failure == "insert":
+        def refuse(*args, **kwargs):
+            raise RuntimeError("insert failed")
+
+        monkeypatch.setattr(ledger, "_create_chain", refuse)
+    else:
+        transaction = ledger.transaction
+
+        @contextmanager
+        def restore_fails(**kwargs):
+            with transaction(**kwargs) as conn:
+                yield conn
+            raise RuntimeError("policy restore failed")
+
+        monkeypatch.setattr(ledger, "transaction", restore_fails)
+    proved = []
+    with pytest.raises(RuntimeError, match="failed"):
+        accept(db, on_rolled_back=lambda: proved.append(True))
+    assert proved == ([True] if failure == "insert" else [])
+    assert len(db.list_runs("conversation")) == (0 if failure == "insert" else 1)

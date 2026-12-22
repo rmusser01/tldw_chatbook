@@ -96,6 +96,56 @@ if TYPE_CHECKING:
     from .run_log import RunLogWriter
 
 
+def _execution_provider(service, target):
+    from .agent_routing import execution_provider_for_target
+
+    return target.execution_provider or execution_provider_for_target(
+        service._app_config, target.provider
+    )
+
+
+def resolve_native_target(
+    service,
+    *,
+    preset,
+    parent_provider,
+    parent_config,
+    override_provider="",
+    override_model="",
+):
+    """Resolve a child's route: its target, frozen fallbacks and execution family.
+
+    Raises:
+        RoutingError: If no level resolves to a usable route.
+    """
+    from .agent_routing import freeze_spawn_target, resolve_preset_fallback_targets
+
+    target = resolve_spawn_target(
+        service._app_config,
+        parent_provider=parent_provider,
+        parent_model=parent_config.model,
+        preset=preset,
+        override_provider=override_provider,
+        override_model=override_model,
+        routing=agent_service.load_agents_routing_config(),
+    )
+    fallback_targets = resolve_preset_fallback_targets(
+        service._app_config,
+        preset,
+        primary_provider=target.provider,
+        primary_model=target.model,
+    )
+    if fallback_targets:
+        target = freeze_spawn_target(
+            service._app_config,
+            target,
+            selected_endpoint=(
+                parent_config.base_url if target.provider == parent_provider else None
+            ),
+        )
+    return target, fallback_targets, _execution_provider(service, target)
+
+
 class AgentRunTools:
     """Fleet operations and run-log tools of one agent run, over its state.
 
@@ -559,58 +609,27 @@ class AgentRunTools:
         if review_claim is not None:
             target = review_claim.slot.target
             fallback_targets = review_claim.slot.fallbacks
-            from .agent_routing import execution_provider_for_target
+            child_execution_provider = _execution_provider(self.service, target)
         else:
             try:
-                target = resolve_spawn_target(
-                    self.service._app_config,
-                    # Raw identity first (custom-ep:<slug>): an inheriting
-                    # child of a registry-endpoint parent resolves to the
-                    # endpoint itself — snapshotting its registry base URL —
-                    # not the flattened execution family (qodo PR-2651 High).
-                    parent_provider=(self.parent_raw_provider or self.api_endpoint),
-                    parent_model=self.config.model,
-                    preset=resolved,
-                    override_provider=provider,
-                    override_model=model,
-                    routing=agent_service.load_agents_routing_config(),
-                )
-            except RoutingError as err:
-                return SpawnAdmissionRefusal(
-                    ok=False, error=f"[{err.code}] ({err.level}) {err}"
-                )
-            from .agent_routing import (
-                execution_provider_for_target,
-                freeze_spawn_target,
-                resolve_preset_fallback_targets,
-            )
-
-            try:
-                fallback_targets = resolve_preset_fallback_targets(
-                    self.service._app_config,
-                    resolved,
-                    primary_provider=target.provider,
-                    primary_model=target.model,
-                )
-                if fallback_targets:
-                    target = freeze_spawn_target(
-                        self.service._app_config,
-                        target,
-                        selected_endpoint=(
-                            self.config.base_url
-                            if target.provider
-                            == (self.parent_raw_provider or self.api_endpoint)
-                            else None
-                        ),
+                target, fallback_targets, child_execution_provider = (
+                    resolve_native_target(
+                        self.service,
+                        preset=resolved,
+                        # Raw identity first (custom-ep:<slug>): an inheriting
+                        # child of a registry-endpoint parent resolves to the
+                        # endpoint itself — snapshotting its registry base URL —
+                        # not the flattened execution family (qodo PR-2651 High).
+                        parent_provider=self.parent_raw_provider or self.api_endpoint,
+                        parent_config=self.config,
+                        override_provider=provider,
+                        override_model=model,
                     )
+                )
             except RoutingError as err:
                 return SpawnAdmissionRefusal(
                     ok=False, error=f"[{err.code}] ({err.level}) {err}"
                 )
-        child_execution_provider = (
-            target.execution_provider
-            or execution_provider_for_target(self.service._app_config, target.provider)
-        )
         if self.sub_agent_spawns >= self.config.budget.max_subagents:
             return ToolResult(
                 ok=False,
