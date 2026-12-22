@@ -155,17 +155,18 @@ class ProcessRunLease:
         """Create and lock ``<owners_dir>/<owner_instance_id>.lock``."""
         owners_dir.mkdir(parents=True, exist_ok=True)
         if os.name == "posix":
-            try:
-                os.chmod(owners_dir, 0o700)
-            except OSError:
-                pass
+            for target_dir in (owners_dir.parent, owners_dir):
+                try:
+                    os.chmod(target_dir, 0o700)
+                except OSError:
+                    pass
         instance_id = (
             _validate_owner_instance_id(owner_instance_id)
             if owner_instance_id is not None
             else uuid.uuid4().hex
         )
         lock_path = owners_dir / f"{instance_id}.lock"
-        flags = os.O_CREAT | os.O_RDWR
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
         fd = os.open(str(lock_path), flags, 0o600)
         try:
             if sys.platform == "win32":

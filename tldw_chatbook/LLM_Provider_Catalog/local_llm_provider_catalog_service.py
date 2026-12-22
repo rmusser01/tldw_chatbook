@@ -673,12 +673,20 @@ class LocalLLMProviderCatalogService:
             from tldw_chatbook.LLM_Provider_Catalog.server_llm_provider_catalog_service import (
                 ServerLLMProviderCatalogService,
             )
+            from tldw_chatbook.runtime_policy.bootstrap import (
+                build_runtime_api_client,
+            )
 
+            client = None
             try:
                 conn = resolve_tldw_server_gateway_connection(app_config=saved_settings)
-                server_catalog = ServerLLMProviderCatalogService.from_config(
-                    saved_settings
+                client = build_runtime_api_client(
+                    app_config=saved_settings,
+                    endpoint_url=conn.base_url,
+                    auth_token=conn.secret,
+                    auth_method=conn.auth_mode,
                 )
+                server_catalog = ServerLLMProviderCatalogService(client)
                 gateway_entries = await discover_gateway_models(server_catalog)
                 discovered_ids = tuple(entry.qualified_id for entry in gateway_entries)
                 return ModelDiscoveryResult(
@@ -700,6 +708,14 @@ class LocalLLMProviderCatalogService:
                         recovery_hint="Verify [tldw_api] connection and credentials.",
                     ),
                 )
+            finally:
+                if client is not None:
+                    close_fn = getattr(client, "close", None)
+                    if callable(close_fn):
+                        try:
+                            await close_fn()
+                        except Exception:
+                            pass
 
         if provider_key in _STRICT_HOSTED_PROVIDER_KEYS:
             try:
