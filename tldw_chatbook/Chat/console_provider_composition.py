@@ -871,6 +871,11 @@ def _compose_virtual_cli_provider(
     return provider, native_host.build_virtual_cli_review_hook(provider, bound_request)
 
 
+def _unified_mcp_service(self) -> native_host.Any | None:
+    """The app's MCP service, or ``None`` when this host composed none."""
+    return getattr(self.app, "unified_mcp_service", None)
+
+
 def _compose_raw_shell_provider(
     self,
     session_id: str | None = None,
@@ -896,7 +901,7 @@ def _compose_raw_shell_provider(
     )
     if not local_enabled or not session_id:
         return None, None
-    service = getattr(self.app, "unified_mcp_service", None)
+    service = _unified_mcp_service(self)
     runtime = getattr(self.app, "raw_cli_runtime", None)
     if service is None or runtime is None:
         return None, None
@@ -1030,7 +1035,7 @@ def _compose_calendar_provider(
         return None, None
     if ordinary is not None and ordinary.light_surface:
         return None, None
-    service = getattr(self.app, "unified_mcp_service", None)
+    service = _unified_mcp_service(self)
     if service is None:
         return None, None
 
@@ -1119,9 +1124,7 @@ def _compose_calendar_provider(
         self.request_mcp_approvals, session_id=session_id
     )
     provider = CalendarToolProvider(
-        scope_service_provider=lambda: getattr(
-            self.app, "calendar_scope_service", None
-        ),
+        scope_service_provider=lambda: self.app.calendar_scope_service,
         resolve_state=_resolve_state,
         main_loop=main_loop,
         approval_callback=bound_request_approvals,

@@ -228,6 +228,7 @@ EXCLUDED: dict[str, str] = {
     **dict.fromkeys(
         (
             "artifact_share_controller",
+            "calendar_scope_service",
             "daily_report_demo_service",
             "llamacpp_snapshot_service",
             "meeting_session_owner",
