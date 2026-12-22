@@ -234,9 +234,11 @@ def test_ui_fast_lane_runs_the_census_in_serial_round_robin_shards():
     # 29.2 worst-case recorded test-minutes plus 1.75 min of setup and
     # collection a shard, under a 45-min cap with about 24% to grow
     # (test_every_shard_fits_its_cap_at_its_recorded_worst pins that sum).
+    # TASK-48340 (owner decision 2026-12-22): the cap is 55 min; PR runs took
+    # 26-45 min a shard and shard 5 was cancelled at 45 min, 97% done.
     assert strategy["matrix"]["shard"] == list(range(1, 18))
     assert strategy["max-parallel"] == 17
-    assert job["timeout-minutes"] == 45
+    assert job["timeout-minutes"] == 55
 
     install = next(
         step

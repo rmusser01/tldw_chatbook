@@ -1185,7 +1185,12 @@ jobs:
     name: UI Fast Lane
     if: (needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && !(vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly))
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_TEST_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 45
+    # TASK-48340 (owner decision 2026-12-22, "raise cap 45->55 min"): on PR runs
+    # the shards took 26-45 min against about 29 recorded test-minutes each, and
+    # shard 5 was cancelled at 45 min with 97% done and every test green three
+    # times (#3569 twice, #4026). The recorded durations are stale; re-recording
+    # them is separate work. Tests/CI/test_ui_lane_durations.py reads this cap.
+    timeout-minutes: 55
     strategy:
       # Report every shard, so one red shard does not hide another.
       fail-fast: false
