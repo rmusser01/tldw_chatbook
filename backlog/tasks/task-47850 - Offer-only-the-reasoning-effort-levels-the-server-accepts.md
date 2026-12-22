@@ -67,6 +67,13 @@ A2 review round 2 (2026-12-21):
 - Minor, fixed: test_overlapping_sends_share_one_reasoning_metadata_refresh counts the reasoning reads through a call-through wrapper and the window probe as the rest: one of each. Negative control: with the in-flight share disabled it fails.
 - Size pin: console_provider_gateway.py 8352 -> 8354 (+2: the import and the note; owner rule 2026-10-04).
 Verification for review round 2: TASK-47851's review round 2 entry.
+
+A2 review round 3 (2026-12-21):
+- Minor, fixed: a blank-model chat's send selection is built before its resolve, so it reads the model a warm resolved, and the warm skipped a chat whose target was unchanged, so after a router reload the next send read the old default model's report. The warm now always re-resolves a chat with a blank Model (`_warm_once`), and that resolve notes the model (the one note site, the gateway's blank-model llama.cpp resolve, which every send and warm goes through). Cost: a `/health` and `/v1/models` GET per open or settings write of a blank-model chat; a fresh window is still not re-probed. Test: test_a_blank_model_chats_send_reads_the_report_its_warm_resolved (runtime warm, then a reload and reopen); it failed first at the reload.
+- Minor, fixed: an unread router model read the no-model report (an unknown 8k model was sent 32,768). Decision: that fallback stands only for a one-model server: the blank-model resolve's `/v1/models` listed exactly one model, or no listing is known and no `/props` read answered `"role": "router"` (`_SERVER_ONE_MODEL`; a known listing wins over the router signal). Otherwise the model keeps the factory budget and the full level list until its own read: one under-budgeted send is the lesser harm. Test: test_the_no_model_report_stands_only_for_a_one_model_server (plain, one listed, router role, two listed), replacing round 2's test, which asserted the unread model got the no-model report.
+- Minor, fixed: the editors named the server by the Endpoint text as typed, the send by its normalized URL, so a scheme-less `127.0.0.1:8080` missed. `_server_root` now normalizes with `normalize_llamacpp_base_url`, so every caller agrees. Test: test_a_scheme_less_loopback_editor_reads_the_sends_report (failed first).
+- Docs: Docs/User_Guide/settings.md (the max-tokens paragraph).
+- Verification (2026-12-21, review round 3 on 4e4e5c7bd5): the round 2 file set at -n 3: 2,886 passed, 2 red, the same two that are red on base cea07dab0e (see TASK-47851's round 2 entry). Size ratchets pass; ruff --select F clean; ruff_gate exit 0; markup check OK; preflight passes.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

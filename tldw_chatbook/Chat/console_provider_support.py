@@ -448,24 +448,45 @@ _SERVER_REASONING_MAX_ENTRIES = 64
 #: (``?model=``) and record under it, so a blank-model chat's lookups read it
 #: there (``_report_key``).
 _SERVER_DEFAULT_MODEL: dict[str, str] = {}
+#: A2 review round 3: whether a server's no-model report may stand for a
+#: model with no read of its own: True when its ``/v1/models`` listed exactly
+#: one model, False for more, or when a ``/props`` read answered as a router.
+#: Unknown (absent) counts as one model.
+_SERVER_ONE_MODEL: dict[str, bool] = {}
 
 
 def _server_root(endpoint: object) -> str:
-    """One spelling per server: no chat or ``/props`` route, ``/v1`` or slash."""
-    text = str(endpoint or "").strip().lower().rstrip("/")
+    """One spelling per server, the send's: no chat or ``/props`` route, no
+    ``/v1`` or slash, and a scheme-less loopback read as ``http://`` (A2
+    review round 3: the editors passed the Endpoint text as typed)."""
+    from .console_session_settings import normalize_llamacpp_base_url
+
+    text = str(endpoint or "").strip()
+    text = normalize_llamacpp_base_url(text).lower().rstrip("/") if text else ""
     for suffix in ("/props", "/chat/completions", "/v1"):
         text = text.removesuffix(suffix).rstrip("/")
     return text
 
 
-def note_server_default_model(endpoint: object, model: object) -> None:
-    """Remember the model a send naming none resolved to on this server."""
+def note_server_default_model(
+    endpoint: object, model: object, listing: object = None
+) -> None:
+    """Remember the model a send naming none resolved to on this server, and
+    how many models its ``/v1/models`` response (``listing``) listed."""
     root, named = _server_root(endpoint), str(model or "").strip()
-    if root and named:
-        _SERVER_DEFAULT_MODEL.pop(root, None)
-        _SERVER_DEFAULT_MODEL[root] = named
-        while len(_SERVER_DEFAULT_MODEL) > _SERVER_REASONING_MAX_ENTRIES:
-            _SERVER_DEFAULT_MODEL.pop(next(iter(_SERVER_DEFAULT_MODEL)))
+    try:
+        data = listing.json().get("data")  # type: ignore[union-attr]
+    except Exception:  # noqa: BLE001 -- no listing, or not one we can read
+        data = None
+    for store, value in (
+        (_SERVER_DEFAULT_MODEL, named or None),
+        (_SERVER_ONE_MODEL, len(data) == 1 if isinstance(data, list) else None),
+    ):
+        if root and value is not None:
+            store.pop(root, None)
+            store[root] = value
+            while len(store) > _SERVER_REASONING_MAX_ENTRIES:
+                store.pop(next(iter(store)))
 
 
 def _report_key(endpoint: object, model: object) -> tuple[str, str]:
@@ -481,6 +502,7 @@ def record_server_reasoning_caps(
     window: int | None = None,
     *,
     model: object = None,
+    router: bool = False,
 ) -> None:
     """Keep what one ``/props`` read said about the server's reasoning.
 
@@ -494,10 +516,13 @@ def record_server_reasoning_caps(
         caps: Its ``chat_template_caps`` object, or anything else.
         window: The context window the same read reported, if any.
         model: The model the read named (``?model=``), or None.
+        router: The read answered as a llama.cpp router (``"role": "router"``).
     """
     key = (_server_root(endpoint), str(model or "").strip())  # what the read named
     if not key[0]:
         return
+    if router:  # a listing, when one is known, says how many models it serves
+        _SERVER_ONE_MODEL.setdefault(key[0], False)
     caps = caps if isinstance(caps, Mapping) else {}
     raw = caps.get("reasoning_effort_levels")
     levels = (
@@ -517,13 +542,16 @@ def server_reasoning_report(
 ) -> tuple[frozenset[str] | None, bool, int | None]:
     """Return ``(accepted levels or None, reports reasoning, window)``.
 
-    ``model``'s own report, else, only when it has none, what a read naming
-    no model got.
+    ``model``'s own report, else, only when it has none and the server serves
+    one model, what a read naming no model got. A router's unread model keeps
+    the factory budget and the full level list until its own read lands (A2
+    review round 3): over-budgeting an unknown 8k model is the worse error.
     """
     key = _report_key(endpoint, model)
-    return _SERVER_REASONING.get(
-        key, _SERVER_REASONING.get((key[0], ""), (None, False, None))
-    )
+    report = _SERVER_REASONING.get(key)
+    if report is None and _SERVER_ONE_MODEL.get(key[0], True):
+        report = _SERVER_REASONING.get((key[0], ""))
+    return report or (None, False, None)
 
 
 def server_sent_effort(
@@ -1208,7 +1236,9 @@ async def _warm_once(
         if chosen.family not in SERVER_REPORTED_WINDOW_FAMILIES:
             return
         last = state.resolved.get(session_id)
-        if last is not None and last[0] == chosen and not (
+        # A2 review round 3: a blank Model always re-resolves, which re-notes
+        # the server's model (a router reload) before the chat's next send.
+        if last is not None and last[0] == chosen and chosen.model and not (
             opened and gateway._get_context_windows().needs_refresh(last[1])
         ):
             return

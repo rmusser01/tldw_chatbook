@@ -4014,7 +4014,7 @@ class ConsoleProviderGateway:
             )
 
         model = self._first_model_id(response)
-        note_server_default_model(base_url, model)  # A2 review round 2
+        note_server_default_model(base_url, model, response)  # A2 review rounds 2-3
         if model is None:
             return ConsoleProviderResolution(
                 provider="llama_cpp",

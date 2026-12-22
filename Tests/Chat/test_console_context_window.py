@@ -1280,3 +1280,65 @@ async def test_the_warm_coalesces_and_skips_a_fresh_or_unchanged_target(monkeypa
             assert resolves["qwen-b"] == 2
         finally:
             await runtime.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_blank_model_chats_send_reads_the_report_its_warm_resolved():
+    """A2 review round 3: a blank-model chat's send selection is built before
+    its resolve, so it reads the model a warm resolved. A restored chat's
+    first send after the open warm reads that model's report, and a reopen
+    after the server's model changed (a router reload) re-resolves, so the
+    next send reads the new one."""
+    from dataclasses import replace
+
+    from tldw_chatbook.Chat import console_provider_support as support
+    from tldw_chatbook.Chat.console_chat_controller import (
+        build_console_provider_selection_from_settings,
+    )
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+
+    served = {"model": "qwen-a", "levels": ["low", "medium"]}
+
+    async def handler(request):
+        if request.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": served["model"]}]})
+        if request.url.path == "/props":
+            assert request.url.params.get("model") == served["model"]
+            caps = {"reasoning_effort_levels": served["levels"]}
+            return httpx.Response(200, json={"chat_template_caps": caps})
+        return httpx.Response(200, json={"status": "ok"})
+
+    def sent_effort(store, session_id):
+        settings = store.effective_session_settings(session_id)
+        return build_console_provider_selection_from_settings(
+            replace(settings, reasoning_effort="medium"),
+            app_config={},
+            workspace_context=None,
+        ).reasoning_effort
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        gateway = ConsoleProviderGateway(http_client=client)
+        runtime = ConsoleRuntime(app=None)
+        runtime.set_provider_gateway(gateway)
+        store = ConsoleChatStore()
+        runtime.set_chat_store(store)
+        try:
+            other = store.create_session(settings=_llama_chat("qwen-x"))
+            blank = store.create_session(settings=_llama_chat(None))
+            store.switch_session(blank.id)
+            await _settle_window_warms(gateway)
+            assert sent_effort(store, blank.id) == "medium"  # qwen-a lists it
+
+            served.update(model="qwen-b", levels=["low", "xhigh"])
+            store.switch_session(other.id)
+            store.switch_session(blank.id)  # reopened: re-resolved
+            await _settle_window_warms(gateway)
+            assert support.server_reasoning_report("http://localhost:9000")[0] == {
+                "low",
+                "xhigh",
+            }
+            assert sent_effort(store, blank.id) is None  # qwen-b does not
+        finally:
+            await runtime.dispose()
