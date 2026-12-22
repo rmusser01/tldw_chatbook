@@ -2932,6 +2932,28 @@ def test_an_answer_beside_an_unoffered_call_survives_the_stop(db, shape, ending)
     assert outcome.final_text == "The answer is 42."
 
 
+@pytest.mark.parametrize("batch", ["mixed", "cycle"])
+def test_an_answer_beside_calls_that_never_ran_survives_any_stop(db, batch):
+    """TASK-47849 review round 3: a "Tool not permitted" call beside the
+    unoffered one cleared the answer although nothing ran, and the cycle
+    detector's stop ended without it."""
+    second = "t9" if batch == "mixed" else "t0"
+    replies = [
+        {
+            "content": "The answer is 42.",
+            "tool_calls": [native_call("t0", {}, "c1"), native_call(second, {}, "c2")],
+        },
+        {"content": "", "tool_calls": [native_call("t0", {}, "c3")]},
+        "unused",
+    ]
+    run, outcome, _chat = _run_no_tools(db, replies, "native")
+
+    assert outcome.status == RUN_STUCK
+    assert outcome.final_text == "The answer is 42."
+    stop = _stop_summary(run)
+    assert stop.startswith("Agent stopped: it kept calling t0") == (batch == "cycle")
+
+
 def test_a_fence_beside_a_structured_call_is_answered_too(db):
     """TASK-47849 review round 2: a fenced tool-less turn carrying a fence and
     structured call data answered only the structured call; the fence's call

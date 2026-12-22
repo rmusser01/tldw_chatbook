@@ -16,6 +16,7 @@ from tldw_chatbook.Agents.agent_models import (
     RUN_DONE,
     RUN_STUCK,
     SPAWN_TOOL_NAME,
+    STEERING_SOURCE_REDIRECT,
     STEP_MODEL,
     STEP_SPAWN,
     STEP_TOOL_CALL,
@@ -1656,13 +1657,14 @@ def test_a_tool_that_ran_after_the_answer_lets_it_go(ending):
 
 def test_a_fence_in_a_turn_is_never_its_calls_rationale():
     """A turn with a fence beside a structured call: the rationale is the
-    prose before the fence, not the fence's raw text."""
+    prose around the fence (review round 3: after it too), not the fence's
+    raw text."""
     ran = []
     call = ToolCall(name="calculator", args={"expression": "1+1"}, call_id="x1")
     out = run(
         [
             ModelTurn(
-                text="Adding.\n" + fence("calculator", {"expression": "2+2"}),
+                text="Adding.\n" + fence("calculator", {"expression": "2+2"}) + "\nThen done.",
                 tool_calls=(call,),
             ),
             ModelTurn(text="2"),
@@ -1671,4 +1673,75 @@ def test_a_fence_in_a_turn_is_never_its_calls_rationale():
     )
 
     assert out.status == RUN_DONE
-    assert [c.rationale for c in ran] == ["Adding."]
+    assert [c.rationale for c in ran] == ["Adding. Then done."]
+
+
+def test_the_kept_answer_keeps_the_text_after_the_fence_too():
+    """Review round 3: only the text before the fence was kept."""
+    out = run([
+        ModelTurn(
+            text="The answer is 42.\n" + fence("calculator", {"expression": "0+1"}) + "\nHope it helps.",
+            offered_tool_names=_NONE_OFFERED,
+        ),
+        ModelTurn(text=_FALLBACK, offered_tool_names=_NONE_OFFERED, synthetic_text=True),
+    ])
+
+    assert out.final_text == "The answer is 42.\n\nHope it helps."
+
+
+def test_steering_lets_a_kept_answer_go():
+    """Review round 3: the user steered to a new question; the old answer
+    then replaced the reply to the new one."""
+    deps = make_deps([
+        _calc_turn(0, _NONE_OFFERED, "The answer is 42.\n"),
+        ModelTurn(text=_FALLBACK, offered_tool_names=_NONE_OFFERED, synthetic_text=True),
+    ])
+    inbox = [[], [("user", "Forget that. What is the capital of France?", None)]]
+    deps.drain_mailbox_with_causes = lambda: inbox.pop(0) if inbox else []
+
+    out = run_agent_loop(CFG, [{"role": "user", "content": "6*7?"}], [CALC], deps)
+
+    assert out.status == RUN_DONE and out.final_text == _FALLBACK
+    assert out.console_replace_stream is False
+
+
+def test_a_redirect_lets_a_kept_answer_go():
+    """Review round 3: after a redirect the Console wrote the old answer over
+    the whole message, wiping the partial reply the user had watched."""
+    redirect = []
+    deps = make_deps([
+        _calc_turn(0, _NONE_OFFERED, "The answer is 42.\n"),
+        ModelTurn(text="Looking at Paris", offered_tool_names=_NONE_OFFERED),
+        ModelTurn(text=_FALLBACK, offered_tool_names=_NONE_OFFERED, synthetic_text=True),
+    ])
+    scripted = deps.call_model
+
+    def call_model(messages, schemas):
+        turn = scripted(messages, schemas)
+        if turn.text == "Looking at Paris":
+            redirect.append((STEERING_SOURCE_REDIRECT, "No, Rome.", None))
+        return turn
+
+    deps.call_model = call_model
+    deps.has_pending_redirect = lambda: bool(redirect)
+    deps.drain_mailbox_with_causes = lambda: [redirect.pop()] if redirect else []
+
+    out = run_agent_loop(CFG, [{"role": "user", "content": "6*7?"}], [CALC], deps)
+
+    assert out.status == RUN_DONE and out.final_text == _FALLBACK
+    assert out.console_replace_stream is False
+    assert {"role": "assistant", "content": "Looking at Paris"} in out.final_messages
+
+
+def test_a_budget_wrap_up_of_fallback_copy_ends_on_the_kept_answer():
+    """Review round 3: the wrap-up took its reply's text even when it was only
+    the gateway's fallback copy."""
+    out = run(
+        [
+            _calc_turn(0, _NONE_OFFERED, "The answer is 42.\n"),
+            ModelTurn(text=_FALLBACK, offered_tool_names=frozenset(), synthetic_text=True),
+        ],
+        config=replace(CFG, budget=RunBudget(max_model_turns=1)),
+    )
+
+    assert out.status == RUN_STUCK and out.final_text == "The answer is 42."
