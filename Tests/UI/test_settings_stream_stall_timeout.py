@@ -130,3 +130,22 @@ def test_the_stall_failure_points_at_the_settings_control():
         "no reply for 90 s — the provider stopped sending. Retry, or wait "
         "longer by raising Stream stall timeout (Settings ▸ Console Behavior)."
     )
+
+
+def test_search_finds_the_row_by_its_visible_label():
+    """The label sweep in test_settings_search_index needs an indexed label
+    that contains the row's own label ("Timeout (seconds)")."""
+    from tldw_chatbook.state.settings_config_models import SettingsCategoryId
+    from tldw_chatbook.UI.Screens.settings_search_index import FIELD_SEARCH_INDEX
+    from tldw_chatbook.UI.Settings_Modules.console_stream_stall import (
+        STREAM_STALL_INPUT_ID,
+        STREAM_STALL_ROW_LABEL,
+    )
+
+    labels = [
+        label.lower()
+        for field_id, label in FIELD_SEARCH_INDEX[SettingsCategoryId.CONSOLE_BEHAVIOR]
+        if field_id == STREAM_STALL_INPUT_ID
+    ]
+    assert any(STREAM_STALL_ROW_LABEL.lower() in label for label in labels), labels
+    assert any("stream stall timeout" in label for label in labels), labels

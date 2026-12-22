@@ -48,6 +48,8 @@ Cause: the stall window is read from `[chat_defaults] stream_stall_timeout_secon
 - Docs: Docs/User_Guide/settings.md (Console Behavior row), Docs/User_Guide/console/chat-basics.md (the copy).
 - Tests: Tests/UI/test_settings_stream_stall_timeout.py (5: Pilot save into config.toml and both readers return 300 with no restart, re-entry shows 300; an out-of-range value refused with the range; the range; the env-var help; the copy). Tests/Chat/test_first_reply_failure_copy.py updated deliberately (it pinned the config.toml key).
 - Verification (2026-12-21, fix/console-ux-A2-reasoning): the 5 new tests and the updated copy test pass.
+
+Follow-up (2026-12-21, found by the importer sweep): the search index named the row "Stream stall timeout" while the row's own label is "Timeout (seconds)", which the label sweep in test_settings_search_index reports as drift. That test is red on base for unrelated rows, so the drift was masked. The index label is now "Stream stall timeout (seconds)", which contains the row label and still matches "stream stall". The row label is the constant STREAM_STALL_ROW_LABEL; test_search_finds_the_row_by_its_visible_label pins the containment (its negative control failed with the old label).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

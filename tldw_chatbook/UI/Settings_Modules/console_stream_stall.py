@@ -25,6 +25,8 @@ if TYPE_CHECKING:
 STREAM_STALL_KEY = "stream_stall_timeout_seconds"
 STREAM_STALL_INPUT_ID = "settings-console-stream-stall-timeout"
 STREAM_STALL_ENV = "TLDW_STREAM_STALL_TIMEOUT_SECONDS"
+#: The row label; the search index entry must contain it (label sweep).
+STREAM_STALL_ROW_LABEL = "Timeout (seconds)"
 #: Shorter than this, a slow but working model would be cut off mid-thought.
 MIN_STREAM_STALL_SECONDS = 10
 #: An hour: past it the turn is lost, not slow.
@@ -92,7 +94,7 @@ def compose_console_stream_stall(screen: SettingsScreen) -> ComposeResult:
 
     yield Static("Stream stall timeout", classes="destination-section")
     with Horizontal(classes="settings-input-row"):
-        yield Static("Timeout (seconds)", classes="settings-input-label")
+        yield Static(STREAM_STALL_ROW_LABEL, classes="settings-input-label")
         yield Input(
             value=stream_stall_value(screen),
             id=STREAM_STALL_INPUT_ID,
