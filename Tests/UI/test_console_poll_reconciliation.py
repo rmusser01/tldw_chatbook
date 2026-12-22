@@ -890,7 +890,10 @@ async def test_poll_terminal_transition_settles_while_background_turn_remains_ac
             if index == 1:
                 entered.set()
                 try:
-                    if not release.wait(15):
+                    # Both limits only bound a real hang: settling alone took
+                    # 15 s on a loaded machine, on dev as well as here. This one
+                    # outlasts the wait below, so the turn is live throughout.
+                    if not release.wait(90):
                         timed_out.append(True)
                     return "Background polling reply completed."
                 finally:
@@ -1146,7 +1149,7 @@ async def test_poll_terminal_transition_settles_while_background_turn_remains_ac
             ),
         ]
         try:
-            with _original_transition_events(bindings, observe):
+            with _original_transition_events(bindings, observe) as observer_errors:
                 _send(case, "enter")
                 original = await _held_received_record(case)
                 _assert_original_configuration_custody(case)
@@ -1184,8 +1187,17 @@ async def test_poll_terminal_transition_settles_while_background_turn_remains_ac
                     and acknowledgements
                     and any(fulls)
                     and not runtime.has_custodied_turns(viewed.id),
-                    15,
-                ), "Viewed terminal state did not fully reconcile and acknowledge while background stayed live"
+                    45,
+                ), (
+                    "Viewed terminal state did not fully reconcile and acknowledge "
+                    "while background stayed live: "
+                    f"terminal={terminal_message() is not None} acks={acknowledgements} "
+                    f"fulls={fulls} custody={runtime.has_custodied_turns(viewed.id)} "
+                    f"background_live={background_live()} timed_out={timed_out} "
+                    f"sync_running={console._console_sync_in_progress} "
+                    f"sync_requested={console._console_sync_requested} "
+                    f"observer={observer_errors}"
+                )
                 received_tasks[viewed.id].result()
                 message = terminal_message()
                 pair = (

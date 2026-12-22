@@ -1406,7 +1406,7 @@ async def test_conditional_demotion_does_not_steal_newer_context_focus(
         # Stage availability at the source so native refreshes keep the
         # promoted action alive through the focus request.
         screen.app_instance.console_chatbook_artifact_available = True
-        deadline = monotonic() + 5.0
+        deadline = monotonic() + 15.0
         before_recompose = inspector.recompose_count
         inspector.sync_state(
             screen._build_console_inspector_state(screen._pending_console_launch_context)
@@ -1435,10 +1435,22 @@ async def test_conditional_demotion_does_not_steal_newer_context_focus(
             description="promoted Artifacts action before demotion",
             timeout=max(0.0, deadline - monotonic()),
         )
-        artifact_action = inspector.query_one(artifact_selector, Button)
-        artifact_action.focus()
-        await pilot.pause()
-        assert pilot.app.focused is artifact_action
+        # Focus lands a message later. A native refresh that queues a rebuild in
+        # between removes the focused action, and the inspector has no snapshot
+        # to restore it from, so focus the action that replaced it.
+        while True:
+            artifact_action = inspector.query_one(artifact_selector, Button)
+            artifact_action.focus()
+            await pilot.pause()
+            if pilot.app.focused is artifact_action and promoted_action_ready():
+                break
+            assert monotonic() < deadline, f"focus went to {pilot.app.focused!r}"
+            await _wait_for_right_rail_condition(
+                pilot,
+                promoted_action_ready,
+                description="a settled Artifacts action to focus before demotion",
+                timeout=max(0.0, deadline - monotonic()),
+            )
 
         recovered = False
         recover_focus = inspector._recover_conditional_focus
