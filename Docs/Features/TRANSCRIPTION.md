@@ -74,6 +74,11 @@ compute_type = "int8"               # For faster-whisper: "int8", "float16", "fl
 # Advanced settings
 use_vad_by_default = false          # Voice Activity Detection
 chunk_length_seconds = 40.0         # For Canary long audio processing
+
+# Parakeet-MLX long audio (see "Long Audio Files" below)
+parakeet_chunk_duration = 120.0     # Longest chunk, in seconds
+parakeet_overlap_duration = 15.0    # How far back from a chunk's end to look for a pause
+parakeet_auto_chunk_threshold = 600.0  # Lower it below the chunk duration to split shorter files
 ```
 
 ## Library Batch Routing
@@ -269,6 +274,17 @@ Use "auto" for automatic language detection (Faster-Whisper only).
 - **Canary**: Automatically uses chunked processing for files > 40 seconds
 - Adjust `chunk_length_seconds` for different chunk sizes
 - Smaller chunks (10s) provide better timestamp accuracy
+- **Parakeet-MLX**: Splits files longer than `parakeet_chunk_duration` (120
+  seconds), or than `parakeet_auto_chunk_threshold` when that is lower. Each
+  chunk ends at the quietest 300 ms in its last `parakeet_overlap_duration`
+  seconds and the next one starts there, so nothing is transcribed twice.
+  Segments keep the model's own sentence times, measured from the start of the
+  file.
+- `parakeet_overlap_duration` keeps its old name, but chunks no longer overlap:
+  it is the pause search window. The default is 15 seconds (it was a 0.5-second
+  overlap), and at most half a chunk is searched. Remove or raise an old `0.5`
+  in your config: so short a window often holds no pause, and a word can then
+  be split between two chunks.
 
 ## Advanced Features
 
