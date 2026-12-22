@@ -249,7 +249,7 @@ async def exercise():
         assert fresh is not None
         other_turn = runtime.accept_received_intent(other_intent, _configuration_preparation=fresh)
         other_task = runtime._turn_custody[other_turn].task
-        assert (await asyncio.wait_for(other_task, 10)).accepted
+        assert (await asyncio.wait_for(other_task, 60)).accepted
         assert controller.run_state_for(other.id).status is ConsoleRunStatus.COMPLETED
     await runtime.dispose()
     import tomllib
@@ -369,6 +369,7 @@ def test_retained_source_scope_releases_only_after_proven_unwind(failure):
     assert tree.source_scopes == (0 if failure == "body" else 1)
 
 
+@pytest.mark.timeout(300)  # Above the child's own limits; the light tier passes 180.
 def test_ordinary_body_error_and_global_workspace_close_refusal_keep_custody(tmp_path):
     """Actual tool caller retains a failed native return until restart."""
     import os
@@ -434,8 +435,11 @@ def test_ordinary_body_error_and_global_workspace_close_refusal_keep_custody(tmp
         1,
     )
     proof = r"""
-    async with asyncio.timeout(60):
-        result = await task
+    # A hang detector that never cancels: the app settles a cancelled turn as a
+    # normal failed result, which would hide the timeout.
+    done, _ = await asyncio.wait({task}, timeout=120)
+    assert done, 'turn still running'
+    task.result()
     assert observed['injected'] and observed['fault_calls'] > 0
     tree = observed['tree']
     retained = [item for item in runtime.execution_capacity.retained() if item.operation.owner is tree.owner and item.label == 'calculator']
@@ -491,6 +495,9 @@ def test_ordinary_body_error_and_global_workspace_close_refusal_keep_custody(tmp
     start = script.index("    # Hang detectors, not speed limits:")
     end = script.index("    writer_calls = []", start)
     script = script[:start] + proof + script[end:]
+    limit = "asyncio.wait_for(exercise(), timeout=120)"
+    assert script.count(limit) == 1
+    script = script.replace(limit, limit.replace("120", "210"), 1)
     for name in ("home", "config", "data"):
         (tmp_path / name).mkdir(mode=0o700)
     environment = os.environ.copy()
@@ -511,7 +518,7 @@ def test_ordinary_body_error_and_global_workspace_close_refusal_keep_custody(tmp
             stdout=output,
             stderr=subprocess.STDOUT,
             text=True,
-            timeout=150,
+            timeout=240,
             check=False,
         )
     text = log.read_text(encoding="utf-8", errors="replace")
