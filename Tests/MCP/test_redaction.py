@@ -326,12 +326,19 @@ def private_keys() -> dict[str, str]:
     from cryptography.hazmat.primitives import serialization as s
     from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 
-    rsa_key = rsa.generate_private_key(public_exponent=65537, key_size=1024)
     openssh = s.PrivateFormat.OpenSSH
     plain = s.NoEncryption()
 
     def pem(key, fmt, encryption=plain) -> str:
         return key.private_bytes(s.Encoding.PEM, fmt, encryption).decode()
+
+    # Round 15: in a block that does not decode, a line that starts with "/"
+    # shows (it could be a path that runs), so the tests that break the PKCS#8
+    # key get one with no "/" where a line starts or where they split a line.
+    while True:
+        rsa_key = rsa.generate_private_key(public_exponent=65537, key_size=1024)
+        if all("/" not in line[:1] + line[8:9] for line in pem(rsa_key, s.PrivateFormat.PKCS8).splitlines()):
+            break
 
     return {
         # ssh-keygen wraps at 70 characters, which is not whole base64 quads.
@@ -358,6 +365,26 @@ def test_a_real_private_key_is_hidden_whole(private_keys, name):
     shown, secrets, lines = redact_text_spans(f"before\n{key}after\n")
     assert (shown, secrets) == ("before\n***\nafter\n", 1)
     assert lines == key.count("\n")
+
+
+def test_a_verified_key_with_a_made_up_label_hides_no_command(private_keys):
+    """Round 15: ``x=-----BEGIN REBOOT PRIVATE KEY-----`` runs ``REBOOT``
+    (``reboot`` on a case-insensitive disk), whatever the body decodes to."""
+    from tldw_chatbook.MCP.redaction import redact_text_spans
+
+    key = private_keys["ed25519"].replace("OPENSSH", "REBOOT")
+    for path in ("run.sh", "app.toml"):
+        assert "REBOOT" in redact_text_spans("x=" + key, path=path).text
+
+
+def test_an_inert_token_holds_no_whitespace_of_any_kind():
+    """Round 15 (M2): a YAML 1.1 loader reads NEL, LS and PS as line breaks,
+    and VT, FF and the Unicode spaces are whitespace too; none of them is
+    part of one inert token, the only value Rule B hides."""
+    from tldw_chatbook.MCP.redaction import _INERT_RE
+
+    assert _INERT_RE.fullmatch("hunter2")
+    assert [c for c in " \t\x85\u2028\u2029\x0b\x0c\xa0\u3000" if _INERT_RE.fullmatch(f"a{c}b")] == []
 
 
 def test_a_key_with_a_corrupted_line_shows_everything_but_its_base64_runs(private_keys):

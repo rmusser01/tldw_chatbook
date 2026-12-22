@@ -478,7 +478,8 @@ def test_a_private_key_with_escaped_newlines_is_hidden_whole():
             ["Pa$$w0rd", "sk-abc"],
             ["DB_PASSWORD=***\n"],
         ),
-        ("DB_PASSWORD='hunter 2'\ntoken = \"s3cr3t\"\n", ["s3cr3t", "hunter 2"], ['token = "***"']),
+        # Round 15: one token (a quoted value with a space shows, Rule B).
+        ("DB_PASSWORD='hunter-2'\ntoken = \"s3cr3t\"\n", ["s3cr3t", "hunter-2"], ['token = "***"']),
         (
             '{"api_key": "plainsecretvalue", "note": "sk-abcdefghijklmnopqrstuvwxyz012345"}',
             ["plainsecretvalue", "sk-abc"],
@@ -566,12 +567,12 @@ def test_the_preview_shows_only_what_the_first_64k_characters_hold(kind, cut):
 def test_write_preview_carries_the_raw_text_only_when_something_is_hidden():
     """TASK-47887 security re-review: the approver may swap the preview to
     the raw content; the worker builds both, escaped the same way."""
-    content = "DB_PASSWORD='S3cr3t&More'\nx\x1b\n"
+    content = "DB_PASSWORD='S3cr3tMore'\nx\x1b\n"
     (hidden, clean) = _write_calls(
         ("a.env", content, "create"), ("b.txt", "plain\n", "create")
     )
     assert hidden["write_preview"]["text"] == "DB_PASSWORD='***'\nx\\x1b\n"
-    assert hidden["write_preview"]["raw"] == "DB_PASSWORD='S3cr3t&More'\nx\\x1b\n"
+    assert hidden["write_preview"]["raw"] == "DB_PASSWORD='S3cr3tMore'\nx\\x1b\n"
     assert "raw" not in clean["write_preview"]
 
 
@@ -677,7 +678,7 @@ def test_the_raw_view_lifts_only_the_write_content():
 
     arguments = {
         "path": "a.env",
-        "content": "DB_PASSWORD='S3cr3t&More'\n",
+        "content": "DB_PASSWORD='S3cr3tMore'\n",
         "api_key": "keyed-secret-value",
         "argv": ["tool", "--token", "argv-secret-value"],
         "headers": {"Authorization": "Bearer sk-live-abcdefghijklmnop1234"},
@@ -686,7 +687,7 @@ def test_the_raw_view_lifts_only_the_write_content():
     raw = "".join(
         page.text for page in iter_redacted_details([arguments], raw_text="content", reveal=True)
     )
-    assert "DB_PASSWORD='S3cr3t&More'" in raw
+    assert "DB_PASSWORD='S3cr3tMore'" in raw
     leaks = ["keyed-secret-value", "argv-secret-value", "sk-live", "note-secret"]
     assert [leak for leak in leaks if leak in raw] == []
 

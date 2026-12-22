@@ -4,11 +4,34 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
 
 * Rule A: a value is hidden only under a key whose last word names a secret
   (``is_secret_name``).
-* Rule B: under such a key, only one inert token, or a quoted string that
-  runs nothing, is hidden; anything that could run stays visible.
-  Accepted ceiling: a single token used as a command name is hidden too,
-  such as npm's ``"scripts": {"token": "reboot"}`` or the same value on the
-  line after its key (Rule C a); Details' Show hidden values reads it.
+* Rule B (round 15): quoted or not, a span is hidden only when its value
+  is one inert token (``_INERT_RE``): no whitespace of any kind, no shell
+  metacharacter, no ``$(``, ``${`` or backtick, and no leading path, ``$``
+  or ``!``. Every text-mode span goes through that one check in
+  ``_literal_span`` (values, URL userinfo, curl's ``-u``), and so do token
+  words, the URL stage's hidden values and an unverified key block's
+  base64 runs; only a verified key block (Rule C b) and the fixed-shape
+  BEGIN/END markers are exempt. Rounds 7 to 14 hid any quoted value that
+  held no ``$(``, ``${`` or backtick, so a quote opened earlier on the line
+  (``NOTE="see password="; /abs/marker; echo "done"``) made the command
+  after it the "value", and a quoted ``askPass = "/abs/marker"`` hid a
+  path git runs. A value on an ``alias`` command never hides
+  (``alias pwd='reboot'``: the name runs). Accepted ceilings: (i) a single
+  token used as a command name is hidden, such as npm's
+  ``"scripts": {"token": "reboot"}``, a key block's short last line, or a
+  name given by ``eval`` or a function rather than ``alias``; (ii) a hidden
+  token glued onto a visible word runs with it
+  (``/abs/dir/"password="x"`` runs ``/abs/dir/password=x``), though the
+  visible ``/abs/dir/`` shows that something runs; (iii) a BEGIN marker
+  glued to an assignment (``x=-----BEGIN RSA PRIVATE KEY``) makes its
+  label's first word a command, so only the real labels are read, and
+  none of them names a standard command (a made-up ``REBOOT`` label is no
+  key, and shows). Details' Show hidden values reads each.
+  The price, in the text view only: a passphrase with a space, ``&`` or
+  ``()``, a bearer token or a key line that does not verify and starts
+  with ``/``, and a URL's values when it holds ``;``, ``|`` or ``$(``,
+  show; a verified key block stays hidden whole, and a tool argument named
+  as a secret is hidden whole (Rule A).
 * Rule C (round 14): a hidden span crosses a line break only for
   (a) a JSON value on the line after its key, in a file named ``.json``,
   ``.jsonc`` or ``.json5`` (a JSON string holds no raw line break, so it
@@ -29,7 +52,7 @@ from __future__ import annotations
 import base64
 import binascii
 import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any, NamedTuple
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -141,7 +164,11 @@ _SECRET_VALUE_PATTERNS = (
 #: short line right after a run are hidden, so code planted between markers
 #: stays readable. Accepted: a decoding block of short lines forged to look
 #: like a key hides whole, but its line count shows and Show hidden opens it.
-_KEY_BEGIN_RE = re.compile(r"-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?)(-----)?")
+#: Only real labels (OpenSSL's PEM strings, OpenSSH, PGP): glued to ``x=``,
+#: a label's first word runs, and none of these names a command (round 15).
+_KEY_BEGIN_RE = re.compile(
+    r"-----BEGIN ((?:(?:ANY|RSA|DSA|EC|SM2|ENCRYPTED|OPENSSH) )?PRIVATE KEY|PGP PRIVATE KEY BLOCK)(-----)?"
+)
 _KEY_BREAK_RE = re.compile(r"\r?\n|\\n")
 _KEY_RUN_RE = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{40,}+={0,2}+(?![A-Za-z0-9+/=])")
 _KEY_LINE_RE = re.compile(r"[A-Za-z0-9+/]++={0,2}")
@@ -158,10 +185,10 @@ _ARMOR_HEADER_RE = re.compile(r"[A-Za-z][A-Za-z-]{0,31}: [^\r\n]{0,200}")
 _ARMOR_CHECKSUM_RE = re.compile(r"=[A-Za-z0-9+/]{4}")
 #: Secret-named assignments in free text: ``DB_PASSWORD=x``, ``"api_key":
 #: "x"``, ``--password x``, ``setx TOKEN x``.
-#: ``_literal_span`` applies the round-7 rules (security re-review): Rule
-#: A, the key's last word names a secret (``is_secret_name``); Rule B, the
-#: value is one inert token, or a quoted string that runs nothing; and Rule
-#: C for a JSON value on the next line (in the module docstring).
+#: ``_literal_span`` applies the rules in the module docstring: Rule A, the
+#: key's last word names a secret (``is_secret_name``); Rule B, the value,
+#: quoted or not, is one inert token; and Rule C for a JSON value on the
+#: next line.
 #: The lookahead is a cheap superset of Rule A. Keys and values are bounded
 #: and a bare value holds no ``=``, so every start is cheap.
 _ASSIGNMENT_RE = re.compile(
@@ -170,9 +197,9 @@ _ASSIGNMENT_RE = re.compile(
     r"(?P<key>(?P<flag>--?)?[a-z0-9_.-]{1,256}+)"
     r"(?:[\"']?(?P<pad>[ \t]*+)(?P<op>[:=])[ \t]*+|(?(setx)[ \t]++|(?(flag)[ \t]++|(?!))))"
     # Round 14 (Rule C): a quoted value ends on its key's line.
-    r"(?:\"\"\"(?P<tq>(?:[^\"\r\n]|\"(?!\"\")){1,1024}+)\"\"\"|'''(?P<tsq>(?:[^'\r\n]|'(?!'')){1,1024}+)'''"
-    r"|\"(?P<dq>[^\"\r\n]{1,1024}+)\"|'(?P<sq>[^'\r\n]{1,256}+)'"
-    r"|\r?\n[ \t]{0,256}+\"(?P<ndq>[^\"\r\n]{1,256}+)\""  # JSON: the value on the next line
+    r"(?:\"\"\"(?P<tq>(?:[^\"\r\n\x85\u2028\u2029]|\"(?!\"\")){1,1024}+)\"\"\"|'''(?P<tsq>(?:[^'\r\n\x85\u2028\u2029]|'(?!'')){1,1024}+)'''"
+    r"|\"(?P<dq>[^\"\r\n\x85\u2028\u2029]{1,1024}+)\"|'(?P<sq>[^'\r\n\x85\u2028\u2029]{1,256}+)'"
+    r"|\r?\n[ \t]{0,256}+\"(?P<ndq>[^\"\r\n\x85\u2028\u2029]{1,256}+)\""  # JSON: the value on the next line
     r"|(?P<bare>[^\s\"'`;|&<>()\[\],=:][^\s\"'`;|&<>()\[\],=]{0,255}+={0,2})"
     r"(?=[\s,;)\]}&|<>\"']|\Z))"
 )
@@ -221,12 +248,14 @@ _DESCRIPTIVE_WORDS = frozenset(
 #: leading path or YAML tag (``!!python/name:os.system``); ``$`` counts only
 #: where it expands (``$X``, ``$(``, ``${``).
 _INERT_RE = re.compile(r"(?![$/!]|\./|~/)(?:[^\s`|;&<>()$]|\$(?![({]))++")
-_RUNS_RE = re.compile(r"\$[({]|`")  # a quoted value that runs or expands
+_RUNS_RE = re.compile(r"\$[({]|`")  # a tool argument that runs or expands (structured mode)
 #: A JSON value on the line after its key (round 10) is hidden only when
-#: its key leads its line, as in a JSON object (after ``#`` it is a
-#: comment), and only when that line is base64- or hex-shaped.
+#: its key leads its line, as in a JSON object (after ``#`` it is a comment).
 _LINE_LEAD_RE = re.compile(r"[ \t]*+(?:export[ \t]++|[-{,][ \t]*+)*+[\"']?")
-_ENCODED_LINE_RE = re.compile(r"[A-Za-z0-9+/_-]++={0,2}+")
+#: An ``alias`` command, to its line's end (round 15): the names it defines
+#: run, so no value on it is hidden (``alias pwd='reboot'``; ``pwd`` names a
+#: secret); a quoted body may hold ``;``, so the span does not stop there.
+_ALIAS_RE = re.compile(r"(?m)(?:^|[;&|({`])[ \t]*+(?:(?:command|builtin|then|do|else)[ \t]++|\\)*+alias[ \t][^\r\n]*+")
 #: A public key grants access and is no secret, so it is never hidden
 #: (round 10: a create-server ``ssh_keys`` value that grants root showed as
 #: ``***`` with no way to read it). Only a whole public-key line counts
@@ -285,12 +314,12 @@ def _names_ssh(key: object) -> bool:
 _REFERENCE_RE = re.compile(r"[A-Za-z_]++(?:\.[A-Za-z_]++)*+")
 #: After a ``key: value`` (or a config ``key = value``), the value is one
 #: token only when the line, a flow mapping or a comment ends next.
-_VALUE_END_RE = re.compile(r"[ \t]*+(?:[,}\]#;\r\n]|\Z)")
+_VALUE_END_RE = re.compile(r"[ \t]*+(?:[,}\]#;\r\n\x85\u2028\u2029]|\Z)")
 #: An INI/TOML section header: every line after it is a config line.
 _SECTION_RE = re.compile(r"(?m)^[ \t]*+\[\[?[A-Za-z0-9_.\"'][^\]\r\n]{0,127}\]\]?[ \t]*+\r?$")
 _CONFIG_SUFFIXES = (".env", ".ini", ".cfg", ".conf", ".toml", ".yaml", ".yml", ".json", ".properties")
 _JSON_SUFFIXES = (".json", ".jsonc", ".json5")  # Rule C (a)
-_LINE_BREAK_RE = re.compile(r"[\r\n]")
+_LINE_BREAK_RE = re.compile(r"[\r\n\x85\u2028\u2029]")  # YAML 1.1 reads NEL, LS and PS as breaks too
 _SPAN_PATTERNS = (  # token patterns are run separately: they extend
     # Userinfo up to the LAST @ before the host: a password may hold an @.
     re.compile(r"(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://[^\s/@:]*+:[^\s/]*@"),
@@ -307,18 +336,18 @@ _SPAN_PATTERNS = (  # token patterns are run separately: they extend
         r"(?P<key>[A-Za-z0-9_.-]{1,256}+)(?P=q2)[ \t]*+"
         r"(?:,[ \t]*+(?:\r?\n[ \t]{0,256}+)?|\r?\n[ \t]{0,256}+)"
         r"(?P<q3>[\"']?)(?i:value)(?P=q3)(?P<pad>[ \t]*+)(?P<op>:)[ \t]*+"
-        r"(?:\"(?P<dq>[^\"\r\n]{1,256}+)\"|'(?P<sq>[^'\r\n]{1,256}+)'"
+        r"(?:\"(?P<dq>[^\"\r\n\x85\u2028\u2029]{1,256}+)\"|'(?P<sq>[^'\r\n\x85\u2028\u2029]{1,256}+)'"
         r"|(?P<bare>[^\s\"'`;|&<>()\[\],=:][^\s\"'`;|&<>()\[\],=]{0,255}+={0,2})(?=[\s,;)\]}&|<>\"']|\Z))"
     ),
     # The same pair with its value first (round 10). The name is read
     # ahead, so the value is the last group a match closes.
     re.compile(
         r"(?<![A-Za-z0-9_.-])(?P<q3>[\"']?)(?i:value)(?P=q3)(?P<pad>[ \t]*+)(?P<op>:)[ \t]*+"
-        r"(?=(?:\"[^\"\r\n]{1,256}+\"|'[^'\r\n]{1,256}+'|[^\s\"'`;|&<>()\[\],=:][^\s\"'`;|&<>()\[\],=]{0,255}+)"
+        r"(?=(?:\"[^\"\r\n\x85\u2028\u2029]{1,256}+\"|'[^'\r\n\x85\u2028\u2029]{1,256}+'|[^\s\"'`;|&<>()\[\],=:][^\s\"'`;|&<>()\[\],=]{0,255}+)"
         r"[ \t]*+(?:,[ \t]*+(?:\r?\n[ \t]{0,256}+)?|\r?\n[ \t]{0,256}+)"
         r"(?P<q1>[\"']?)(?i:name)(?P=q1)[ \t]*+:[ \t]*+(?P<q2>[\"']?)(?P<key>[A-Za-z0-9_.-]{1,256}+)(?P=q2)"
         r"(?![A-Za-z0-9_.-]))"
-        r"(?:\"(?P<dq>[^\"\r\n]{1,256}+)\"|'(?P<sq>[^'\r\n]{1,256}+)'"
+        r"(?:\"(?P<dq>[^\"\r\n\x85\u2028\u2029]{1,256}+)\"|'(?P<sq>[^'\r\n\x85\u2028\u2029]{1,256}+)'"
         r"|(?P<bare>[^\s\"'`;|&<>()\[\],=:][^\s\"'`;|&<>()\[\],=]{0,255}+={0,2})(?=[\s,;)\]}&|<>\"']|\Z))"
     ),
 )
@@ -401,34 +430,38 @@ def _is_json_path(path: object) -> bool:
     return _file_name(path).endswith(_JSON_SUFFIXES)
 
 
-def _literal_span(match: re.Match[str], config: bool, in_json: bool = False) -> tuple[int, int] | None:
-    """The span a pattern hides; for an assignment, per Rules A, B and C.
+def _literal_span(
+    match: re.Match[str], config: bool, in_json: bool = False, aliases: Sequence[tuple[int, int]] = ()
+) -> tuple[int, int] | None:
+    """The span a pattern hides, per Rules A, B and C.
 
     ``config`` says the line is a config line (a ``[section]`` came before,
     or the file's name says so), where a bare name is a value, not code.
     ``in_json`` says the written file is JSON, the one place a value on the
-    line after its key is hidden (Rule C a).
+    line after its key is hidden (Rule C a). ``aliases`` are the sorted
+    spans of ``alias`` commands (``_ALIAS_RE``).
     """
     kind = match.lastgroup
-    if kind is None:
-        return match.span()
-    if not is_secret_name(match.group("key")):
+    if kind is None:  # URL userinfo, or curl's ``-u user:password``: Rule B only
+        return match.span() if _INERT_RE.fullmatch(match.group()) else None
+    at = match.start("key")
+    index = bisect_right(aliases, at, key=lambda span: span[0]) - 1
+    if not is_secret_name(match.group("key")) or (index >= 0 and at < aliases[index][1]):
         return None
     value = match.group(kind)
     start, end = match.span(kind)
     op = match.group("op")
-    if _is_public_key(value) or (op == "=" and not match.group("pad") and match.string[match.end("op")] in " \t"):
-        return None  # a shell runs ``NAME= cmd``, quoted or not, in any file's script (rounds 12, 14)
-    if kind in ("dq", "sq", "tq", "tsq", "ndq"):
-        if _RUNS_RE.search(value) or (kind == "ndq" and (op != ":" or not in_json)):
-            return None  # Rule C (a): a next-line value in JSON only
-        if kind == "ndq" and not (_leads_its_line(match) and _ENCODED_LINE_RE.fullmatch(value.strip())):
-            return None  # a commented key, or a line that could run (round 10)
-        return start, end
-    while value.endswith("}") and value.count("}") > value.count("{"):
+    while kind == "bare" and value.endswith("}") and value.count("}") > value.count("{"):
         value, end = value[:-1], end - 1  # the brace closes code around it
-    if not _INERT_RE.fullmatch(value) or (op is None and value.startswith("-")):
-        return None  # what could run stays visible; so does a flag after a flag
+    # Rule B (round 15), the one check every value passes, quoted or not.
+    if not _INERT_RE.fullmatch(value) or (op == "=" and not match.group("pad") and match.string[match.end("op")] in " \t"):
+        return None  # what could run stays visible; a shell runs ``NAME= cmd`` (rounds 12, 14)
+    if kind == "ndq":  # Rule C (a): a next-line value in JSON only
+        return (start, end) if op == ":" and in_json and _leads_its_line(match) else None
+    if kind != "bare":
+        return start, end
+    if op is None and value.startswith("-"):
+        return None  # a flag after a flag
     query = match.string[match.start() - 1 : match.start()] in ("?", "&")  # a URL's value
     if op == ":" or (op == "=" and config and not query):
         return (start, end) if _VALUE_END_RE.match(match.string, end) else None
@@ -568,9 +601,13 @@ def _key_block_spans(text: str) -> list[tuple[int, int]]:
         else:  # markers and base64 runs only; the rest stays readable
             spans.append(begin.span())
             region_end = end if end >= 0 else limit
+            # Rule B: a run or last line that starts with "/" is a path that
+            # may run, so it shows (round 15); the markers are a fixed shape.
             for run in _KEY_RUN_RE.finditer(text, begin.end(), region_end):
+                if not _INERT_RE.fullmatch(run.group()):
+                    continue
                 spans.append(run.span())
-                if tail := _KEY_TAIL_RE.match(text, run.end(), region_end):
+                if (tail := _KEY_TAIL_RE.match(text, run.end(), region_end)) and _INERT_RE.fullmatch(tail.group(1)):
                     spans.append(tail.span(1))
             if end >= 0:
                 spans.append((end, block_end))
@@ -667,14 +704,15 @@ def _redact_spans(text: str, limit: int | None, config: bool, entire: bool, in_j
     if limit is not None:
         text = text[: limit + _SPAN_MARGIN]
     stop = len(text) if limit is None else limit
-    tokens = [  # Rule C: no clause lets a token cross a line (``basic`` then a command)
+    tokens = [  # Rule C: no token crosses a line; Rule B: its last word is inert (``x=basic /abs/x``)
         m.span() for pattern in _TOKEN_PATTERNS for m in pattern.finditer(text)
-        if not _LINE_BREAK_RE.search(text, *m.span())
+        if not _LINE_BREAK_RE.search(text, *m.span()) and _INERT_RE.fullmatch(m.group().split()[-1])
     ]
     section = None if config else _SECTION_RE.search(text)
     config_from = 0 if config else section.start() if section else len(text) + 1
+    aliases = [m.span() for m in _ALIAS_RE.finditer(text)]
     found = (
-        _literal_span(m, m.start() >= config_from, in_json)
+        _literal_span(m, m.start() >= config_from, in_json, aliases)
         for pattern in _SPAN_PATTERNS
         for m in pattern.finditer(text)
     )
@@ -712,6 +750,8 @@ def _redact_spans(text: str, limit: int | None, config: bool, entire: bool, in_j
             parts = urlsplit(url)
         except ValueError:
             continue  # unparseable text is not a URL to hide: keep it readable
+        if "&" in parts.netloc or not _INERT_RE.fullmatch(url.replace("&", "")):
+            continue  # Rule B: a shell splits it at ``;``, ``|``, ``$(``..., so it hides nothing (round 15)
         before = bisect_left(marks, end) - 1
         holds_hidden = before >= 0 and marks[before] + len(REDACTED) > start
         safe = _redact_url(url, _MAX_URL_NESTING)

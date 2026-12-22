@@ -999,7 +999,7 @@ async def test_show_hidden_reveals_every_hidden_span_and_logs_nothing():
     from loguru import logger
     from textual.widgets import TextArea
 
-    content = f"DB_PASSWORD='S3cr3t&More'\nkey = '{_REVEAL_SECRET}'\nok\n"
+    content = f"DB_PASSWORD='S3cr3tMore'\nkey = '{_REVEAL_SECRET}'\nok\n"
     view, call = _write_round(content)
     logged: list[str] = []
     app = _PaintedCardHarness()
@@ -1027,7 +1027,7 @@ async def test_show_hidden_reveals_every_hidden_span_and_logs_nothing():
             await app.workers.wait_for_complete()
             await pilot.pause()
             page = card.query_one("#approval-details-page", TextArea)
-            assert "S3cr3t&More" in page.text and _REVEAL_SECRET in page.text
+            assert "S3cr3tMore" in page.text and _REVEAL_SECRET in page.text
 
             button.press()
             await app.workers.wait_for_complete()
@@ -1045,7 +1045,7 @@ async def test_hidden_content_hides_again_when_the_round_changes():
     """TASK-47887 security re-review: the raw view is local to one round."""
     from textual.widgets import TextArea
 
-    content = "DB_PASSWORD='S3cr3t&More'\n"
+    content = "DB_PASSWORD='S3cr3tMore'\n"
     view, call = _write_round(content)
     next_view, next_call = _write_round(content, round_id="w2")
     app = _PaintedCardHarness()
@@ -1101,7 +1101,7 @@ async def test_hide_again_works_after_the_round_is_answered():
     refused every press, so revealed content could not be hidden again."""
     from textual.widgets import TextArea
 
-    view, call = _write_round("DB_PASSWORD='S3cr3t&More'\n")
+    view, call = _write_round("DB_PASSWORD='S3cr3tMore'\n")
     app = _PaintedCardHarness()
     async with app.run_test(size=(120, 40)) as pilot:
         card = app.query_one(ChatApprovalCard)
@@ -1130,7 +1130,7 @@ async def test_an_unshowable_round_clears_the_rows_it_replaces(monkeypatch):
 
     from tldw_chatbook.Widgets.Chat_Widgets import chat_approval_card as module
 
-    view, call = _write_round("DB_PASSWORD='S3cr3t&More'\n")
+    view, call = _write_round("DB_PASSWORD='S3cr3tMore'\n")
     next_view, next_call = _write_round("x\n", round_id="w2")
     app = _PaintedCardHarness()
     async with app.run_test(size=(120, 40)) as pilot:
@@ -1161,7 +1161,7 @@ def _write_and_http_payload() -> dict:
         server_key="local:__local__",
         tool_name="fs_write",
         server_label="Local tools",
-        arguments={"path": "a.env", "content": "DB_PASSWORD='S3cr3t&More'\n"},
+        arguments={"path": "a.env", "content": "DB_PASSWORD='S3cr3tMore'\n"},
         reason="ask",
         options=("approve_once", "deny"),
         call_id="write-1",
@@ -1259,7 +1259,7 @@ async def test_show_hidden_values_reveals_one_rows_arguments_until_details_close
         assert str(status.render()).endswith(" · 1 value hidden")
         values.press()
         await settle()
-        assert "S3cr3t&More" in page.text
+        assert "S3cr3tMore" in page.text
         assert "S3cr3t" not in preview.text and str(write_reveal.label) == "Show hidden"
 
         # Back on the first row it is hidden again; Close resets it too.
