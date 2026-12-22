@@ -74,7 +74,7 @@ Before typing, the census now waits until no worker in the Console's finite grou
 - Unchanged dev fails with CI's exact message, `typing (whole burst) helper_spawns: 1 > ceiling 0`, and the same DB-only caller stack.
 - With the round-0 fix (one more group) and the same delay, it passes.
 - With the round-1 form and the same delay, typing passed. That run then failed the census's `credential poll (per tick)` `storage_admissions == 0` check (0.5 per tick, 4 admissions over 8 ticks), a check dev passed in its delayed run. I did not trace which worker paid them.
-- I repeated the delayed run twice on the last code change (run as 9087af1087; bcc267f8cc after the rebase onto dev a7ab512ee3, which touched no file under `Tests/Performance/` or `scripts/`), at load average about 80-88:
+- I repeated the delayed run twice on the round-3 code change (run as 9087af1087; the same patch is a1bca4e3ae on this branch after the later rebases), at load average about 80-88:
   - run 1 passed;
   - run 2 failed only `visit helper_spawns: 10 > ceiling 9`, the overshoot unchanged dev also shows under load.
   In both runs typing billed 0 helper spawns and the credential-poll check passed, so that earlier failure did not recur.
@@ -107,7 +107,7 @@ The one settle that runs with counting on is in `test_typing_census_excludes_ela
 **Second source: the enrolled-Notes deletion poll (AC #4).**
 - CI run 50914835617 on 4848fb0061 (2026-12-21) failed again with `typing (whole burst) helper_spawns: 1 > ceiling 0`. The wider stack named the caller on its first sighting: `Sync_Interop/notes_purge_sync.py` `for_library_database` → `_selected_library`, whose ChaChaNotes transaction opened a connection on executor thread `asyncio_1`.
 - That read is the app's deletion poll: `app_manual_sync.poll_enrolled_notes_deletions` → `ServerSyncService.reconcile_library_note_purges` → `for_verified_library`, which runs `for_library_database` with `asyncio.to_thread`.
-- Launch schedules the poll in `app_startup.schedule_enrolled_notes_polls`: a 5 s timer (`DEFERRED_NOTES_ORGANIZATION_WIRING_DELAY_SECONDS`), then every 60 s. It runs in the app's `notes_deletion_feed` worker group, not a Console group, so the settle does not wait for it. On a slow runner its first tick, or the read that tick started, can still be running after the settle.
+- Launch schedules the poll in `app_startup.schedule_enrolled_notes_polls`: a 5 s timer (`DEFERRED_NOTES_ORGANIZATION_WIRING_DELAY_SECONDS`), then every 60 s. It runs in the app's `notes_deletion_feed` worker group, not a Console group, so the settle does not wait for it. On a slow runner its first tick can fire after the settle, or the read it started can still be running then.
 - Fix: the storage-unit census replaces `TldwCli._poll_enrolled_notes_deletions` with a no-op, next to the TASK-33802 media-cleanup hold. Only those two launch timers call it, and no phase measures it: it is app sync work, not Console work. `monkeypatch.setattr` fails if the method is renamed.
 - Why not hold its timers paused, as the cleanup hold does: the first attempt did, and a scratch check on the real app found only one of the two timers left at the burst. `schedule_enrolled_notes_polls` keeps no reference to either timer, and the event loop keeps only weak references to tasks. So a paused timer waiting on its own `Event` can be garbage-collected. It still never fires, but there is nothing left to assert on, so the no-op is the simpler, checkable hold.
 - Control (scratch only, `[untested]`, 2026-12-22, on base dev a7ab512ee3):
@@ -117,7 +117,7 @@ The one settle that runs with counting on is in `test_typing_census_excludes_ela
 - 236068f548 is f556b7508b rebased onto dev ea7c6ad61f, with an identical patch. These runs were not repeated on the rebased head.
 - Not fixed here: the required check also fails on this PR because `Tests/Performance/test_console_native_pause_probe.py` is red on dev (TASK-46509). It imports this file's `_scratch_env`, so any change here selects it.
 
-**Other launch timers, not changed here.** The census does not hold two more launch timers: `schedule_media_cleanup` arms change-review and sync-log retention at 65 s, and both run on executor threads and open owned connections. They cannot reach the burst, since CI's storage-unit runs take about 30 s. A local run slow enough to pass 65 s could bill them to a late phase (trace, GC or visit). The visit overshoot below is consistent with that but was not traced to it.
+**Other launch timers, not changed here.** The census does not hold two more launch timers: `schedule_media_cleanup` arms change-review and sync-log retention at 65 s, and both run on executor threads and can open owned connections. They did not reach the burst in CI's runs, which took about 30 s each, though nothing caps the time before the burst below 65 s. A run slow enough to pass 65 s could bill them to a phase after the burst. The visit overshoot below is consistent with that but was not traced to it.
 
 **Observation, not changed here.** Under load averages above 60 the visit phase can bill one more helper spawn than its pin (`10 > 9`), with either form and on unchanged dev. Trace maintenance went over once, with the round-0 form only; it was not seen in the round-1 form's runs or on dev. CI has not shown either.
 <!-- SECTION:NOTES:END -->
