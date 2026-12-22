@@ -144,6 +144,9 @@ def build_container_run_argv(
             safe_rel = _sanitize_relpath(rel)
             dest = f"{mount.container_path.rstrip('/')}/{safe_rel}"
             excluded_host = host_resolved / safe_rel
+            if mount.read_only and not excluded_host.exists() and not excluded_host.is_symlink():
+                # Read-only mount cannot accept synthetic mountpoints for absent paths.
+                continue
             if excluded_host.is_dir():
                 argv.extend(
                     [
@@ -195,14 +198,6 @@ def build_seatbelt_profile(policy: SandboxPolicy) -> str:
         "(deny file-write*)",
         '(allow file-write* (subpath "/dev/null") (subpath "/private/tmp") (subpath "/tmp"))',
     ]
-    # Deny reads of sensitive host credential directories in $HOME.
-    try:
-        home_resolved = Path.home().resolve()
-        for sensitive_rel in (".ssh", ".aws", ".gnupg", ".kube", ".config/tldw_cli"):
-            sens = _sb_escape_raw(str(home_resolved / sensitive_rel))
-            lines.append(f'(deny file-read* file-write* (subpath "{sens}"))')
-    except OSError:
-        pass
     for mount in policy.mounts:
         root_resolved = Path(mount.host_path).resolve()
         escaped_root = _sb_escape_raw(str(root_resolved))
@@ -217,6 +212,14 @@ def build_seatbelt_profile(policy: SandboxPolicy) -> str:
             )
     if policy.scratch_dir is not None:
         lines.append(f'(allow file-write* (subpath "{_sb_escape(policy.scratch_dir)}"))')
+    # Place $HOME sensitive credential denies AFTER all allow rules (Seatbelt is last-match-wins).
+    try:
+        home_resolved = Path.home().resolve()
+        for sensitive_rel in (".ssh", ".aws", ".gnupg", ".kube", ".config/tldw_cli"):
+            sens = _sb_escape_raw(str(home_resolved / sensitive_rel))
+            lines.append(f'(deny file-read* file-write* (subpath "{sens}"))')
+    except OSError:
+        pass
     if (policy.network_mode or "none") == "none":
         lines.append("(deny network*)")
     else:
@@ -276,6 +279,8 @@ def build_bwrap_argv(
         for rel in mount.excluded_relpaths:
             safe_rel = _sanitize_relpath(rel)
             excluded_path = host_resolved / safe_rel
+            if mount.read_only and not excluded_path.exists() and not excluded_path.is_symlink():
+                continue
             excluded_abs = str(excluded_path)
             if excluded_path.is_dir():
                 argv.extend(["--tmpfs", excluded_abs])

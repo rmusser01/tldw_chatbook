@@ -239,3 +239,77 @@ def test_oauth_exchange_rejects_csrf_state_mismatch_and_chunks_large_jwt_bundles
     assert loaded.refresh_token == big_bundle.refresh_token
     assert store.delete("openai") is True
     assert store.load("openai") is None
+
+
+def test_provider_readiness_oauth_subscription_uses_keyless_source_and_respects_background(
+    monkeypatch,
+):
+    from tldw_chatbook.Chat.provider_readiness import (
+        OAUTH_SUBSCRIPTION_SOURCE,
+        get_provider_readiness,
+    )
+    from tldw_chatbook.LLM_Calls import oauth_subscriptions as oa
+    import time
+
+    fake_backend = InMemoryProviderKeyring()
+    store = oa.OAuthKeyringStore(keyring_backend=fake_backend)
+    now = time.time()
+    store.save(
+        oa.OAuthTokenBundle(
+            provider="chatgpt",
+            access_token="secret-oauth-bearer-123",
+            refresh_token="ref-123",
+            expires_at=now + 3600.0,
+        )
+    )
+    orig_mgr_cls = oa.OAuthTokenManager
+    monkeypatch.setattr(oa, "OAuthTokenManager", lambda: orig_mgr_cls(store=store))
+
+    app_cfg = {
+        "api_settings": {
+            "openai": {
+                "auth_source": "oauth_subscription",
+            }
+        }
+    }
+    readiness = get_provider_readiness("openai", app_cfg, environ={}, background_credentials=True)
+    assert readiness.ready is True
+    assert readiness.api_key is None
+    assert readiness.api_key_source == OAUTH_SUBSCRIPTION_SOURCE
+
+    # Expired token with background_credentials=True fails closed without attempting network refresh
+    store.save(
+        oa.OAuthTokenBundle(
+            provider="chatgpt",
+            access_token="expired-oauth",
+            refresh_token="ref-123",
+            expires_at=now - 60.0,
+        )
+    )
+    expired = get_provider_readiness("openai", app_cfg, environ={}, background_credentials=True)
+    assert expired.ready is False
+
+
+def test_resolve_provider_credential_keyring_respects_source_and_never_leaks_sentinel():
+    from tldw_chatbook.Chat.provider_readiness import resolve_provider_credential
+    from tldw_chatbook.config import resolve_provider_api_key
+
+    assert resolve_provider_api_key("keyring:openai") is None
+
+    # credential_source="none" must not touch keyring
+    key, src, env_var = resolve_provider_credential(
+        "openai",
+        {"credential_source": "none", "api_key": "keyring:openai"},
+        environ={"OPENAI_API_KEY": "sk-env"},
+    )
+    assert (key, src, env_var) == (None, None, None)
+
+    # credential_source="environment" must use env var instead of keyring
+    key2, src2, env_var2 = resolve_provider_credential(
+        "openai",
+        {"credential_source": "environment", "api_key": "keyring:openai", "api_key_env_var": "OPENAI_API_KEY"},
+        environ={"OPENAI_API_KEY": "sk-env-123"},
+    )
+    assert key2 == "sk-env-123"
+    assert src2 == "env:OPENAI_API_KEY"
+    assert env_var2 == "OPENAI_API_KEY"

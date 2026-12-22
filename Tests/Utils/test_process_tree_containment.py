@@ -176,3 +176,31 @@ def test_posix_spawn_contained_subprocess_kills_grandchild_descendants(tmp_path:
             os.kill(grandchild_pid, 0)
     finally:
         contained.terminate_and_prove_dead(term_timeout=0.1, kill_timeout=0.5)
+
+
+def test_windows_suspended_spawn_falls_back_to_resume_process_threads_when_thread_handle_missing():
+    class _ApiWithToolhelp(_FakeWinJobApi):
+        def __init__(self) -> None:
+            super().__init__()
+            self.resumed_pids: list[int] = []
+
+        def resume_process_threads(self, pid: int) -> int:
+            self.resumed_pids.append(pid)
+            self.events.append(("resume_pid", pid))
+            return 1
+
+    class _NoThreadHandlePopen(_FakeWinPopen):
+        def __init__(self, argv, **kwargs) -> None:
+            super().__init__(argv, **kwargs)
+            delattr(self, "_thread_handle")
+
+    api = _ApiWithToolhelp()
+    contained = pt.spawn_contained_subprocess(
+        ["python.exe", "-c", "pass"],
+        platform_name="nt",
+        windows_api=api,
+        popen_factory=_NoThreadHandlePopen,
+    )
+    assert api.resumed_pids == [4242]
+    assert [e[0] for e in api.events] == ["create", "assign", "resume_pid"]
+    assert contained.terminate_and_prove_dead(term_timeout=0.1, kill_timeout=0.2) is True

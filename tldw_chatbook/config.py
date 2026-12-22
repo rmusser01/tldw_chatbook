@@ -1531,7 +1531,7 @@ def resolve_provider_api_key(value: object) -> Optional[str]:
     stripped = value.strip()
     if stripped in PROVIDER_API_KEY_PLACEHOLDERS:
         return None
-    if is_encrypted_config_value(stripped):
+    if is_encrypted_config_value(stripped) or stripped.lower().startswith("keyring:"):
         return None
     return stripped or None
 

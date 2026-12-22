@@ -505,6 +505,7 @@ class OAuthTokenManager:
         provider: str,
         *,
         allow_claude_code_fallback: bool = True,
+        allow_refresh: bool = True,
         now: float | None = None,
     ) -> ResolvedOAuthToken:
         """Return a valid access token, atomically refreshing under single-flight lock."""
@@ -530,6 +531,11 @@ class OAuthTokenManager:
                 access_token=bundle.access_token,
                 source="chatbook_oauth",
                 refreshed=False,
+            )
+
+        if not allow_refresh:
+            raise OAuthReauthRequiredError(
+                f"{cfg.display_name} access token expired and background refresh is disabled."
             )
 
         with self._locks[cfg.provider]:
@@ -582,6 +588,35 @@ class OAuthTokenManager:
                 source="chatbook_oauth",
                 refreshed=True,
             )
+
+
+def resolve_oauth_subscription_bearer(
+    provider_key: str,
+    app_config: Mapping[str, Any] | None,
+    *,
+    manager: OAuthTokenManager | None = None,
+) -> str | None:
+    """Resolve an OAuth subscription Bearer token iff ``auth_source == 'oauth_subscription'``."""
+    if not isinstance(app_config, Mapping):
+        return None
+    api_settings = app_config.get("api_settings")
+    if not isinstance(api_settings, Mapping):
+        return None
+    section = api_settings.get(provider_key)
+    if not isinstance(section, Mapping):
+        return None
+    if str(section.get("auth_source") or "").strip().lower() != "oauth_subscription":
+        return None
+    from tldw_chatbook.Provider_Contract import ChatConfigurationError
+
+    try:
+        resolved = (manager or OAuthTokenManager()).resolve_access_token(provider_key)
+        return resolved.access_token
+    except OAuthError as exc:
+        raise ChatConfigurationError(
+            provider=provider_key,
+            message=f"{provider_key} OAuth subscription credential unavailable: {exc}",
+        ) from None
 
 
 @dataclass(frozen=True, slots=True)

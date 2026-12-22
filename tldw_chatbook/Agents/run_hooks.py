@@ -885,17 +885,17 @@ async def _capture_hook(
             proven = False
             while True:
                 if protocol.exited.done() and transport.get_returncode() is not None:
-                    if (
-                        sys.platform == "win32"
-                        and win_job_api is not None
-                        and win_job_handle
-                    ):
-                        try:
-                            if win_job_api.wait_for_job_empty(win_job_handle, 0.05):
-                                proven = True
-                                break
-                        except OSError:
-                            pass
+                    if sys.platform == "win32":
+                        if win_job_api is not None and win_job_handle:
+                            try:
+                                if win_job_api.wait_for_job_empty(win_job_handle, 0.05):
+                                    proven = True
+                                    break
+                            except OSError:
+                                pass
+                        else:
+                            proven = True
+                            break
                     else:
                         try:
                             os.killpg(transport.get_pid(), 0)

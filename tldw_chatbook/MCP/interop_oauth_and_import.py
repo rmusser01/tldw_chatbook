@@ -325,7 +325,9 @@ class McpOAuth21Client:
         return cleaned
 
     def discover_metadata(self, server_url: str) -> McpOAuthMetadata:
-        origin = self._origin_for(server_url)
+        origin = self._validate_oauth_endpoint(
+            self._origin_for(server_url), label="server_url"
+        ).rstrip("/")
         auth_base = origin
         pr_status, pr_body = self._http_get(f"{origin}/.well-known/oauth-protected-resource")
         if pr_status == 200 and isinstance(pr_body.get("authorization_servers"), list):
@@ -337,7 +339,10 @@ class McpOAuth21Client:
         as_status, as_body = self._http_get(f"{auth_base}/.well-known/oauth-authorization-server")
         if as_status != 200:
             raise RuntimeError(f"OAuth authorization server metadata unavailable (HTTP {as_status})")
-        issuer = str(as_body.get("issuer") or auth_base).strip().rstrip("/")
+        raw_issuer = as_body.get("issuer")
+        if not isinstance(raw_issuer, str) or not raw_issuer.strip():
+            raise RuntimeError("OAuth authorization server metadata missing required issuer")
+        issuer = raw_issuer.strip().rstrip("/")
         if issuer != auth_base.rstrip("/"):
             raise RuntimeError(
                 f"OAuth authorization server issuer mismatch ({issuer!r} != {auth_base!r})"

@@ -65,6 +65,7 @@ from .provider_test_evidence import (
 # token itself is NEVER carried on a readiness record (the call path re-reads
 # it); the source string is the AC#5 "which credential is in use" signal.
 SUBSCRIPTION_SOURCE = "subscription:claude_code"
+OAUTH_SUBSCRIPTION_SOURCE = "subscription:oauth"
 
 # Derived from the registry records (TASK-36946.1); see provider_registry.
 #: Providers that dispatch without a credential. Membership is what makes a
@@ -319,7 +320,10 @@ class ProviderReadiness:
 
         has_key = self.api_key is not None
         has_source = self.api_key_source is not None
-        subscription_source = self.api_key_source == SUBSCRIPTION_SOURCE
+        subscription_source = self.api_key_source in {
+            SUBSCRIPTION_SOURCE,
+            OAUTH_SUBSCRIPTION_SOURCE,
+        }
         # TASK-26022: the subscription source is deliberately key-less -- the
         # borrowed token never rides a readiness record (AC#3); the call path
         # reads the credential file itself.
@@ -588,14 +592,29 @@ def resolve_provider_credential(
     """Resolve the selected credential without overriding an explicit auth mode."""
 
     selected_source = configured_provider_credential_source(provider_settings)
+    if selected_source == "none":
+        return None, None, None
+
     raw_api_key = provider_settings.get("api_key")
-    if isinstance(raw_api_key, str) and raw_api_key.strip().lower().startswith("keyring:"):
+    env_var_value = provider_settings.get("api_key_env_var")
+    configured_env_var = (
+        env_var_value.strip()
+        if isinstance(env_var_value, str) and env_var_value.strip()
+        else None
+    )
+    if (
+        selected_source in (None, "stored")
+        and isinstance(raw_api_key, str)
+        and raw_api_key.strip().lower().startswith("keyring:")
+    ):
         from tldw_chatbook.LLM_Calls.provider_credentials_and_cooldown import (
             KEYRING_SENTINEL_PREFIX,
             resolve_provider_credential as resolve_keyring_provider_credential,
         )
 
-        ref_provider = raw_api_key.strip()[len(KEYRING_SENTINEL_PREFIX) :].strip() or provider_key
+        ref_provider = (
+            raw_api_key.strip()[len(KEYRING_SENTINEL_PREFIX) :].strip() or provider_key
+        )
         resolved_secret, _source_label = resolve_keyring_provider_credential(
             ref_provider,
             config_value=raw_api_key,
@@ -607,17 +626,10 @@ def resolve_provider_credential(
                 f"config:api_settings.{provider_key}.api_key",
                 None,
             )
-        return None, None, default_api_key_env_var(provider_key)
+        if selected_source == "stored":
+            return None, None, None
     configured_key = _valid_api_key(raw_api_key)
-    env_var_value = provider_settings.get("api_key_env_var")
-    configured_env_var = (
-        env_var_value.strip()
-        if isinstance(env_var_value, str) and env_var_value.strip()
-        else None
-    )
 
-    if selected_source == "none":
-        return None, None, None
     if selected_source == "stored":
         if configured_key is None:
             return None, None, None
@@ -924,7 +936,7 @@ def get_provider_readiness(
         )
 
         try:
-            resolved_oauth = OAuthTokenManager().resolve_bearer(
+            OAuthTokenManager().resolve_access_token(
                 provider_key, allow_refresh=not background_credentials
             )
             return ProviderReadiness(
@@ -932,8 +944,8 @@ def get_provider_readiness(
                 provider_key=provider_key,
                 requires_api_key=requires_api_key,
                 ready=True,
-                api_key=resolved_oauth.access_token,
-                api_key_source=f"config:api_settings.{provider_key}.api_key",
+                api_key=None,
+                api_key_source=OAUTH_SUBSCRIPTION_SOURCE,
                 env_var=None,
                 reason="Ready",
                 recovery=None,

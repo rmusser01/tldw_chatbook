@@ -521,45 +521,46 @@ class CommandExecutor:
                 # A new caller can observe terminal evidence now; do not wait or
                 # extend the original cleanup allowance.
                 capture = job.capture
-                if capture.exited.done() and os.name == "nt":
-                    if (
-                        job.win_job_api is not None
-                        and job.win_job_handle
-                        and await asyncio.to_thread(
+                if not capture.exited.done():
+                    continue
+                reap_ready = False
+                if os.name == "nt":
+                    if job.win_job_api is not None and job.win_job_handle:
+                        if await asyncio.to_thread(
                             job.win_job_api.wait_for_job_empty,
                             job.win_job_handle,
                             0.01,
-                        )
-                    ):
-                        try:
-                            job.win_job_api.close_handle(job.win_job_handle)
-                        except OSError:
-                            pass
-                        job.win_job_handle = 0
-                        capture.transport.close()
-                        job.native_terminal = True
-                        job.ticket.release()
-                        self.records.pop(job.id, None)
-                        continue
-                if capture.exited.done() and os.name != "nt":
+                        ):
+                            try:
+                                job.win_job_api.close_handle(job.win_job_handle)
+                            except OSError:
+                                pass
+                            job.win_job_handle = 0
+                            reap_ready = True
+                    else:
+                        reap_ready = True
+                else:
                     try:
                         os.killpg(capture.transport.get_pid(), 0)
                     except ProcessLookupError:
-                        if job.native_target is not None:
-                            job.native_target.retain_callback()
-                        try:
-                            await self._thread_call(
-                                job, job.owner.settle_process, job.token, True
-                            )
-                        except Exception:  # noqa: BLE001, S112
-                            # Retained metadata is the diagnostic.
-                            continue
-                        finally:
-                            if job.native_target is not None:
-                                job.native_target.callback_returned()
-                        capture.transport.close()
-                        job.ticket.release()
-                        self.records.pop(job.id, None)
-                        if job.native_target is not None:
-                            job.native_target.process_terminal(True)
-                            job.native_target.event.reconcile()
+                        reap_ready = True
+                if not reap_ready:
+                    continue
+                if job.native_target is not None:
+                    job.native_target.retain_callback()
+                try:
+                    await self._thread_call(
+                        job, job.owner.settle_process, job.token, True
+                    )
+                except Exception:  # noqa: BLE001, S112
+                    # Retained metadata is the diagnostic.
+                    continue
+                finally:
+                    if job.native_target is not None:
+                        job.native_target.callback_returned()
+                capture.transport.close()
+                job.ticket.release()
+                self.records.pop(job.id, None)
+                if job.native_target is not None:
+                    job.native_target.process_terminal(True)
+                    job.native_target.event.reconcile()
