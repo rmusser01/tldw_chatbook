@@ -75,6 +75,11 @@ Delivered in PR #4185 (branch `arch/bl-pause-probe`). Commits are named by subje
 - On the rebased head, the probe plus wall-clock run went 9/10 at load average about 80. `test_native_console_pause_probe` raised `RuntimeError: dictionary changed size during iteration` in `count()`.
 - The observer's writers add rows under `self.lock` from worker threads, but `count()` read `self.rows` without it while the send budgets were checked. `count()` now copies the rows under the lock. The report builder already held the lock.
 - After the fix the probe file passes 9/9.
+- Review round 4 (on the rebased head): no Important findings. Fixed all of the rest:
+  - `test_passive_probe_counts_original_finite_storage_acquisition` had its own unlocked `rows` reader; it now calls `Observation.count`.
+  - The seams' `receipt()` now reads the gaps under the seams lock, because a callback still running on a worker after `stop()` can add one.
+  - The seams' `posture` cache outcome could never fire. Since 2026-10-06, `_settings_cache_hit` reads the posture through `profile_paths.posture_holds`, so `_config_file_posture` is never its direct child. The dead branch, its metadata fields and `_posture_differences` are deleted, and a posture miss is reported as `unobserved_or_raced`, as it already was in practice. Nothing asserts on these diagnostics.
+  - After these fixes the probe plus wall-clock files pass 10/10.
 
 **Filed:** TASK-46513, the first Send imports `Canvas.native_authority` on the UI loop. One run at load 33–38 measured a 1.12 s stall.
 <!-- SECTION:NOTES:END -->

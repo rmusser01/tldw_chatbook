@@ -147,26 +147,6 @@ class Observation:
             else hashlib.sha256(repr(value).encode("utf-8")).hexdigest()
         )
 
-    @staticmethod
-    def _posture_differences(before, after):
-        differences = []
-        before, after = before or (), after or ()
-        for index in range(min(max(len(before), len(after)), 64)):
-            left = before[index] if index < len(before) else None
-            right = after[index] if index < len(after) else None
-            if left == right:
-                continue
-            fields = []
-            if isinstance(left, tuple) and isinstance(right, tuple):
-                fields = [
-                    field
-                    for field in range(min(max(len(left), len(right)), 16))
-                    if (left[field] if field < len(left) else None)
-                    != (right[field] if field < len(right) else None)
-                ]
-            differences.append(dict(component=index, fields=fields))
-        return differences
-
     def config_record(self, seam, outcome, phase, metadata, caller):
         thread = "main" if threading.get_ident() == self.main else "worker"
         with self.lock:
@@ -274,12 +254,11 @@ class Observation:
         """Calls of ``label`` in ``phase``, on ``thread`` ("main"/"worker") or any."""
         # Worker threads still record under the lock while the budgets are read.
         with self.lock:
-            rows = list(self.rows.items())
-        return sum(
-            row[0]
-            for (p, t, seam, _), row in rows
-            if p == phase and seam == label and thread in (None, t)
-        )
+            return sum(
+                row[0]
+                for (p, t, seam, _), row in self.rows.items()
+                if p == phase and seam == label and thread in (None, t)
+            )
 
     def assert_send_budgets(self):
         for phase in ("send_1", "send_2", "send_3"):
@@ -953,13 +932,6 @@ async def test_passive_probe_counts_original_finite_storage_acquisition(
                 )
             )
 
-    def count(label):
-        return sum(
-            value[0]
-            for (phase, thread, seam, _), value in observed.rows.items()
-            if phase == "finite_control" and thread == "main" and seam == label
-        )
-
     observed, lease = Observation(), None
     before = census()
     try:
@@ -976,10 +948,16 @@ async def test_passive_probe_counts_original_finite_storage_acquisition(
             finally:
                 sys.setprofile(previous_profile)
         assert independent["acquisition"] == 1
-        assert count(STORAGE_ACQUISITION) == independent["acquisition"]
+        assert (
+            observed.count("finite_control", STORAGE_ACQUISITION, "main")
+            == independent["acquisition"]
+        )
         if os.name == "nt":
             assert independent["native"] > 0
-            assert count(NATIVE_OPEN) == independent["native"]
+            assert (
+                observed.count("finite_control", NATIVE_OPEN, "main")
+                == independent["native"]
+            )
         assert census() == before
         assert storage._acquire_storage is acquisition
         assert observed.passive_seams.bindings_current()

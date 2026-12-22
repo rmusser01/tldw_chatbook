@@ -121,7 +121,7 @@ class PassivePauseProbeSeams:
             return code
 
         self.config = module("tldw_chatbook.config")
-        self.hit_code = self.posture_code = None
+        self.hit_code = None
         for name in (
             "_config_file_posture",
             "_settings_cache_hit",
@@ -139,8 +139,6 @@ class PassivePauseProbeSeams:
             )
             if name == "_settings_cache_hit":
                 self.hit_code = code
-            elif name == "_config_file_posture":
-                self.posture_code = code
         if config_only:
             return
         life = module("tldw_chatbook.Backup_Recovery.config_participants")
@@ -220,19 +218,12 @@ class PassivePauseProbeSeams:
 
     def _cache_metadata_return(self, frame, state, value):
         observed = self.observation
-        if frame.f_code is self.posture_code:
-            parent = frame.f_back
-            if parent is not None and parent.f_code is self.hit_code:
-                with self.lock:
-                    hit = self.states.get(self._frame_key(parent))
-                    if hit is not None and parent.f_globals is self.config.__dict__:
-                        hit["observed_posture"] = value
-            return
         if frame.f_code is not self.hit_code:
             return
         before, path = state["cache_before"], state["selected_path"]
-        posture = state.get("observed_posture")
-        has_posture = "observed_posture" in state
+        # `_settings_cache_hit` checks the posture through
+        # `profile_paths.posture_holds`, so a posture miss is not told apart
+        # from a race here.
         outcome = (
             "hit"
             if value is not None
@@ -240,8 +231,6 @@ class PassivePauseProbeSeams:
             if state["cache_missing"]
             else "source"
             if before[1] != path
-            else "posture"
-            if has_posture and posture != before[2]
             else "unobserved_or_raced"
         )
         metadata, caller = {}, ""
@@ -255,10 +244,6 @@ class PassivePauseProbeSeams:
                 source_sha256=observed._metadata_hash(before[1]),
                 selected_sha256=observed._metadata_hash(path),
                 expected_posture_sha256=observed._metadata_hash(before[2]),
-                observed_posture_sha256=observed._metadata_hash(posture),
-                changed_fields=observed._posture_differences(before[2], posture)
-                if has_posture
-                else [],
                 cache_state_changed=before != after,
             )
             caller = state["caller"]
@@ -398,10 +383,7 @@ class PassivePauseProbeSeams:
                 self._gap(state, "normal_context_return_without_supported_resume")
         else:
             self._elapsed(state, state["label"], state["started"], time.perf_counter())
-        if self.codes[code]["config"] in {
-            "_settings_cache_hit",
-            "_config_file_posture",
-        }:
+        if self.codes[code]["config"] == "_settings_cache_hit":
             self._cache_metadata_return(frame, state, value)
 
     def start(self):
@@ -468,15 +450,19 @@ class PassivePauseProbeSeams:
             self._gap(state, "scalar_without_supported_original_return")
 
     def receipt(self):
+        # A callback still running on a worker after stop() can add a gap.
+        with self.lock:
+            gaps = list(self.gaps)
+            gap_counts = list(self.gap_counts.items())
         return dict(
             selected_code_count=len(self.codes),
             overflow=self.overflow,
             restoration=self.restoration,
             original_bindings_and_bodies_unchanged=self.bindings_current(),
-            exceptional_timing_gaps=list(self.gaps),
+            exceptional_timing_gaps=gaps,
             exceptional_timing_gap_counts=[
                 dict(label=label, phase=phase, reason=reason, count=count)
-                for (label, phase, reason), count in self.gap_counts.items()
+                for (label, phase, reason), count in gap_counts
             ],
             gap_sample_limit=GAP_SAMPLE_LIMIT,
         )
