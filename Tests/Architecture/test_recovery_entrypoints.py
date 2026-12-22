@@ -83,6 +83,7 @@ sys.meta_path.insert(0, Forbidden())
         'import runpy; runpy.run_module("tldw_chatbook.app", run_name="__mp_main__")',
         "from tldw_chatbook.Web_Server.serve import main; main()",
         'import runpy; runpy.run_module("tldw_chatbook.MCP", run_name="__main__")',
+        'import runpy; runpy.run_module("tldw_chatbook.ACP", run_name="__main__")',
         "import tldw_chatbook.config",
         'import runpy; runpy.run_module("tldw_chatbook.MCP.server", run_name="__main__")',
         'import runpy; runpy.run_module("tldw_chatbook.RAG_Search.backfill", run_name="__main__")',

@@ -65,7 +65,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install targeted test dependencies
-        run: python -m pip install -e . pytest pytest-asyncio pytest-timeout packaging
+        run: python -m pip install -e . pytest pytest-asyncio pytest-timeout packaging pyyaml
       - name: Verify CLI --version and fleet packaging smoke test
         run: >-
           python -m pytest --noconftest
@@ -90,6 +90,7 @@ jobs:
           Tests/LLM_Calls/test_oauth_subscriptions.py
           Tests/Skills/test_skill_script_runner.py
           Tests/Agents/test_hooks_v2_execution.py
+          Tests/CI/test_harness_qualification_workflow.py
           -q --import-mode=importlib -o addopts= --timeout=120
           --junitxml=harness-qualification-${{ matrix.os }}.xml
       - name: Publish JUnit qualification evidence

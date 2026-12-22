@@ -547,21 +547,31 @@ def _run_module_main() -> None:
     from tldw_chatbook.Utils.optional_deps import apply_config_eager_flags
 
     apply_config_eager_flags()  # config-driven eager dependency check, before the UI loop
-    from tldw_chatbook.Utils.fleet_version_and_updates import (
-        start_nonblocking_update_check,
-    )
-
-    try:
-        from tldw_chatbook.config import get_runtime_config_snapshot
-
-        start_nonblocking_update_check(get_runtime_config_snapshot().values)
-    except Exception:
-        pass
     # Create instance with early logging flag
     app_instance = TldwCli()
     apply_launch_options(app_instance, _main_args)  # --focus, --no-splash
     # Set the early logging flag so _setup_logging knows logging was already initialized
     app_instance._early_logging_initialized = True
+    try:
+        from tldw_chatbook.Utils.fleet_version_and_updates import (
+            start_nonblocking_update_check,
+        )
+        from tldw_chatbook.config import get_runtime_config_snapshot
+
+        def _notify_update_main(notice: str, _app: object = app_instance) -> None:
+            try:
+                call_fn = getattr(_app, "call_from_thread", None)
+                notify_fn = getattr(_app, "notify", None)
+                if callable(call_fn) and callable(notify_fn):
+                    call_fn(notify_fn, notice, title="Update available")
+            except Exception:
+                pass
+
+        start_nonblocking_update_check(
+            get_runtime_config_snapshot().values, on_notice=_notify_update_main
+        )
+    except Exception:
+        pass
     try:
         app_instance.run()
     except KeyboardInterrupt:
@@ -801,22 +811,32 @@ def main_cli_runner() -> object:
     from .Utils.optional_deps import apply_config_eager_flags
 
     apply_config_eager_flags()  # config-driven eager dependency check, before the UI loop
-    from tldw_chatbook.Utils.fleet_version_and_updates import (
-        start_nonblocking_update_check,
-    )
-
-    try:
-        from tldw_chatbook.config import get_runtime_config_snapshot
-
-        start_nonblocking_update_check(get_runtime_config_snapshot().values)
-    except Exception:
-        pass
     # Create instance with early logging flag
     app_instance = TldwCli()
     apply_launch_options(app_instance, args)  # --focus, --no-splash
     app_instance._recovery_restart_available = True
     # Set the early logging flag so _setup_logging knows logging was already initialized
     app_instance._early_logging_initialized = True
+    try:
+        from tldw_chatbook.Utils.fleet_version_and_updates import (
+            start_nonblocking_update_check,
+        )
+        from tldw_chatbook.config import get_runtime_config_snapshot
+
+        def _notify_update(notice: str, _app: object = app_instance) -> None:
+            try:
+                call_fn = getattr(_app, "call_from_thread", None)
+                notify_fn = getattr(_app, "notify", None)
+                if callable(call_fn) and callable(notify_fn):
+                    call_fn(notify_fn, notice, title="Update available")
+            except Exception:
+                pass
+
+        start_nonblocking_update_check(
+            get_runtime_config_snapshot().values, on_notice=_notify_update
+        )
+    except Exception:
+        pass
     recovery_restart_request = None
     try:
         app_instance.run()

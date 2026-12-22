@@ -21,8 +21,8 @@ _SEMVER_RE = re.compile(
 _PRERELEASE_RANK = {"dev": 0, "a": 1, "alpha": 1, "b": 2, "beta": 2, "rc": 3}
 
 
-def parse_semver(version: str) -> tuple[int, int, int, int, int] | None:
-    """Parse SemVer/PEP 440 into a comparable 5-tuple where pre-releases sort below finals."""
+def parse_semver(version: str) -> tuple[int, int, int, int, int, int] | None:
+    """Parse SemVer/PEP 440 into a comparable 6-tuple where pre-releases sort below finals."""
     match = _SEMVER_RE.match(str(version or "").strip())
     if not match:
         return None
@@ -30,8 +30,8 @@ def parse_semver(version: str) -> tuple[int, int, int, int, int] | None:
     pre_label = match.group(4)
     pre_num = int(match.group(5) or 0) if pre_label else 0
     if not pre_label:
-        return (major, minor, patch, 1, 0)
-    return (major, minor, patch, 0, _PRERELEASE_RANK[pre_label.lower()] * 10000 + pre_num)
+        return (major, minor, patch, 1, 0, 0)
+    return (major, minor, patch, 0, _PRERELEASE_RANK[pre_label.lower()], pre_num)
 
 
 def get_installed_version() -> str:

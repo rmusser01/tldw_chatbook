@@ -152,7 +152,25 @@ def delegation_policy_from_env(
             for p in (cfg_roots if isinstance(cfg_roots, (list, tuple)) else ())
             if str(p).strip()
         )
-    return DelegationPolicy(enabled=enabled, admitted_roots=roots)
+    raw_max_timeout = mcp_cfg.get("delegation_max_timeout_s", mcp_cfg.get("max_timeout_s"))
+    max_timeout_s = DEFAULT_DELEGATION_TIMEOUT_S
+    if isinstance(raw_max_timeout, (int, float)) and not isinstance(raw_max_timeout, bool) and math.isfinite(raw_max_timeout) and raw_max_timeout > 0:
+        max_timeout_s = min(float(raw_max_timeout), MAX_DELEGATION_TIMEOUT_S)
+    raw_max_turns = mcp_cfg.get("delegation_max_turns", mcp_cfg.get("max_turns"))
+    max_turns = 8
+    if isinstance(raw_max_turns, int) and not isinstance(raw_max_turns, bool) and raw_max_turns > 0:
+        max_turns = min(raw_max_turns, 64)
+    raw_max_tokens = mcp_cfg.get("delegation_max_tokens", mcp_cfg.get("max_tokens"))
+    max_tokens: int | None = None
+    if isinstance(raw_max_tokens, int) and not isinstance(raw_max_tokens, bool) and raw_max_tokens > 0:
+        max_tokens = raw_max_tokens
+    return DelegationPolicy(
+        enabled=enabled,
+        admitted_roots=roots,
+        max_timeout_s=max_timeout_s,
+        max_turns=max_turns,
+        max_tokens=max_tokens,
+    )
 
 
 def execute_delegated_agent_turn(
@@ -281,7 +299,11 @@ def execute_delegated_agent_turn(
             if isinstance(diff_entry, Mapping):
                 file_diffs.append(dict(diff_entry))
         elif event.kind == "usage":
-            usage_accum.update(event.data)
+            raw_usage = event.data.get("usage")
+            if isinstance(raw_usage, Mapping):
+                usage_accum.update(raw_usage)
+            else:
+                usage_accum.update(event.data)
 
     def _run() -> None:
         try:

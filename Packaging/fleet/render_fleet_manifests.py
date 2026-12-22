@@ -24,7 +24,12 @@ def _validate_https_url(url: str, *, label: str) -> str:
     if (
         parsed.scheme != "https"
         or not parsed.hostname
-        or any(ch in cleaned for ch in ('"', "'", "\n", "\r", " ", "`", "$"))
+        or any(
+            ch in ('"', "'", "\n", "\r", " ", "`", "$", "#", "\\", "{", "}", ";")
+            or ord(ch) < 0x20
+            or ord(ch) == 0x7F
+            for ch in cleaned
+        )
     ):
         raise ValueError(f"Invalid HTTPS URL for {label}: {url!r}")
     return cleaned
@@ -158,6 +163,7 @@ def main() -> int:
     parser.add_argument("--source-sha256", required=True)
     parser.add_argument("--windows-installer-url", required=True)
     parser.add_argument("--windows-sha256", required=True)
+    parser.add_argument("--uv-index-url", default=None)
     args = parser.parse_args()
     render_fleet_manifests(
         output_dir=args.output_dir,
@@ -166,6 +172,7 @@ def main() -> int:
         source_sha256=args.source_sha256,
         windows_installer_url=args.windows_installer_url,
         windows_sha256=args.windows_sha256,
+        uv_index_url=args.uv_index_url,
     )
     return 0
 

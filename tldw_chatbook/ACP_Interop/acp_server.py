@@ -71,8 +71,6 @@ class AcpJsonRpcServer:
             self._stdout.flush()
 
     def _send_result(self, req_id: Any, result: Mapping[str, Any]) -> None:
-        if req_id is None:
-            return
         self._send({"jsonrpc": "2.0", "id": req_id, "result": dict(result)})
 
     def _send_error(self, req_id: Any, code: int, message: str) -> None:
@@ -126,6 +124,8 @@ class AcpJsonRpcServer:
         session: AcpSession,
         prompt: str,
         cancel_event: threading.Event,
+        *,
+        is_notification: bool = False,
     ) -> None:
         with self._state_lock:
             prior_history = tuple(dict(m) for m in session.history)
@@ -160,10 +160,10 @@ class AcpJsonRpcServer:
             self._send_notification(
                 "session/update",
                 {
+                    **event.data,
                     "sessionId": session.session_id,
                     "updateType": update_type,
                     "runId": event.run_id,
-                    **event.data,
                 },
             )
 
@@ -171,28 +171,30 @@ class AcpJsonRpcServer:
             outcome: HeadlessTurnOutcome = self._turn_runner(
                 request, policy, emit, cancel_event, lambda: []
             )
-            with self._state_lock:
-                session.history.append({"role": "user", "content": prompt})
-                if outcome.final_text:
-                    session.history.append(
-                        {"role": "assistant", "content": outcome.final_text}
-                    )
+            if outcome.status == "done" and not cancel_event.is_set():
+                with self._state_lock:
+                    session.history.append({"role": "user", "content": prompt})
+                    if outcome.final_text:
+                        session.history.append(
+                            {"role": "assistant", "content": outcome.final_text}
+                        )
             stop_reason = (
                 "cancelled"
                 if cancel_event.is_set() or outcome.status == "cancelled"
                 else ("end_turn" if outcome.status == "done" else outcome.status)
             )
-            self._send_result(
-                req_id,
-                {
-                    "sessionId": session.session_id,
-                    "runId": outcome.run_id,
-                    "stopReason": stop_reason,
-                    "answer": outcome.final_text,
-                    "error": outcome.error,
-                    "usage": outcome.usage,
-                },
-            )
+            if not is_notification:
+                self._send_result(
+                    req_id,
+                    {
+                        "sessionId": session.session_id,
+                        "runId": outcome.run_id,
+                        "stopReason": stop_reason,
+                        "answer": outcome.final_text,
+                        "error": outcome.error,
+                        "usage": outcome.usage,
+                    },
+                )
         finally:
             with self._state_lock:
                 if self._active_cancels.get(session.session_id) is cancel_event:
@@ -228,23 +230,30 @@ class AcpJsonRpcServer:
             params = raw_params if isinstance(raw_params, Mapping) else {}
 
             if method == "initialize":
-                self._send_result(
-                    req_id,
-                    {
-                        "protocolVersion": ACP_PROTOCOL_VERSION,
-                        "agentInfo": {"name": "tldw_chatbook", "title": "Chatbook ACP"},
-                        "agentCapabilities": {
-                            "loadSession": True,
-                            "modelSelection": True,
-                            "permissionElicitation": True,
-                            "cancellation": True,
+                if not is_notification:
+                    self._send_result(
+                        req_id,
+                        {
+                            "protocolVersion": ACP_PROTOCOL_VERSION,
+                            "agentInfo": {"name": "tldw_chatbook", "title": "Chatbook ACP"},
+                            "agentCapabilities": {
+                                "loadSession": True,
+                                "modelSelection": True,
+                                "permissionElicitation": True,
+                                "cancellation": True,
+                            },
                         },
-                    },
-                )
+                    )
             elif method == "session/new":
                 cwd_val = params.get("cwd")
                 cwd_path: Path | None = None
-                if isinstance(cwd_val, str) and cwd_val.strip():
+                if cwd_val is not None:
+                    if not isinstance(cwd_val, str) or not cwd_val.strip():
+                        if not is_notification:
+                            self._send_error(
+                                req_id, -32602, "cwd must be a non-empty string"
+                            )
+                        continue
                     resolved = Path(cwd_val).expanduser().resolve()
                     if not resolved.is_dir():
                         if not is_notification:
@@ -281,15 +290,16 @@ class AcpJsonRpcServer:
                 )
                 with self._state_lock:
                     self._sessions[sid] = session
-                self._send_result(
-                    req_id,
-                    {
-                        "sessionId": sid,
-                        "provider": session.provider,
-                        "model": session.model,
-                        "cwd": str(session.cwd) if session.cwd else None,
-                    },
-                )
+                if not is_notification:
+                    self._send_result(
+                        req_id,
+                        {
+                            "sessionId": sid,
+                            "provider": session.provider,
+                            "model": session.model,
+                            "cwd": str(session.cwd) if session.cwd else None,
+                        },
+                    )
             elif method == "session/load":
                 sid = str(params.get("sessionId") or "")
                 with self._state_lock:
@@ -298,15 +308,16 @@ class AcpJsonRpcServer:
                     if not is_notification:
                         self._send_error(req_id, -32602, f"Unknown sessionId: {sid}")
                     continue
-                self._send_result(
-                    req_id,
-                    {
-                        "sessionId": existing.session_id,
-                        "provider": existing.provider,
-                        "model": existing.model,
-                        "turnCount": len(existing.history) // 2,
-                    },
-                )
+                if not is_notification:
+                    self._send_result(
+                        req_id,
+                        {
+                            "sessionId": existing.session_id,
+                            "provider": existing.provider,
+                            "model": existing.model,
+                            "turnCount": len(existing.history) // 2,
+                        },
+                    )
             elif method == "session/set_model":
                 sid = str(params.get("sessionId") or "")
                 with self._state_lock:
@@ -322,14 +333,15 @@ class AcpJsonRpcServer:
                     if not is_notification:
                         self._send_error(req_id, -32602, f"Unknown sessionId: {sid}")
                     continue
-                self._send_result(
-                    req_id,
-                    {
-                        "sessionId": existing.session_id,
-                        "provider": updated_provider,
-                        "model": updated_model,
-                    },
-                )
+                if not is_notification:
+                    self._send_result(
+                        req_id,
+                        {
+                            "sessionId": existing.session_id,
+                            "provider": updated_provider,
+                            "model": updated_model,
+                        },
+                    )
             elif method == "session/prompt":
                 sid = str(params.get("sessionId") or "")
                 prompt = str(params.get("prompt") or "").strip()
@@ -359,6 +371,7 @@ class AcpJsonRpcServer:
                 worker = threading.Thread(
                     target=self._run_prompt,
                     args=(req_id, existing, prompt, cancel_event),
+                    kwargs={"is_notification": is_notification},
                     daemon=True,
                 )
                 with self._state_lock:
@@ -371,19 +384,22 @@ class AcpJsonRpcServer:
                 with self._state_lock:
                     entry = self._pending_permissions.get(perm_id)
                 if entry is None:
-                    self._send_error(req_id, -32602, f"Unknown permissionId: {perm_id}")
+                    if not is_notification:
+                        self._send_error(req_id, -32602, f"Unknown permissionId: {perm_id}")
                     continue
                 gate, holder = entry
                 holder[0] = approved
                 gate.set()
-                self._send_result(req_id, {"accepted": True})
+                if not is_notification:
+                    self._send_result(req_id, {"accepted": True})
             elif method == "session/cancel":
                 sid = str(params.get("sessionId") or "")
                 with self._state_lock:
                     cancel = self._active_cancels.get(sid)
                 if cancel is not None:
                     cancel.set()
-                self._send_result(req_id, {"cancelled": cancel is not None})
+                if not is_notification:
+                    self._send_result(req_id, {"cancelled": cancel is not None})
             elif method == "shutdown":
                 with self._state_lock:
                     for cancel in self._active_cancels.values():
@@ -391,10 +407,12 @@ class AcpJsonRpcServer:
                     threads = list(self._active_threads)
                 for thread in threads:
                     thread.join(timeout=2.0)
-                self._send_result(req_id, {"ok": True})
+                if not is_notification:
+                    self._send_result(req_id, {"ok": True})
                 return 0
             else:
-                self._send_error(req_id, -32601, f"Method not found: {method}")
+                if not is_notification:
+                    self._send_error(req_id, -32601, f"Method not found: {method}")
 
         with self._state_lock:
             threads = list(self._active_threads)
