@@ -218,12 +218,10 @@ class PassivePauseProbeSeams:
 
     def _cache_metadata_return(self, frame, state, value):
         observed = self.observation
-        if frame.f_code is not self.hit_code:
-            return
         before, path = state["cache_before"], state["selected_path"]
         # `_settings_cache_hit` checks the posture through
-        # `profile_paths.posture_holds`, so a posture miss is not told apart
-        # from a race here.
+        # `_posture_unchanged` -> `profile_paths.posture_holds`, so a posture
+        # miss is not told apart from a race here.
         outcome = (
             "hit"
             if value is not None

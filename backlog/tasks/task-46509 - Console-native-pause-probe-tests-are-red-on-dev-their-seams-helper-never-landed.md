@@ -78,8 +78,9 @@ Delivered in PR #4185 (branch `arch/bl-pause-probe`). Commits are named by subje
 - Review round 4 (on the rebased head): no Important findings. Fixed all of the rest:
   - `test_passive_probe_counts_original_finite_storage_acquisition` had its own unlocked `rows` reader; it now calls `Observation.count`.
   - The seams' `receipt()` now reads the gaps under the seams lock, because a callback still running on a worker after `stop()` can add one.
-  - The seams' `posture` cache outcome could never fire. Since 2026-10-06, `_settings_cache_hit` reads the posture through `profile_paths.posture_holds`, so `_config_file_posture` is never its direct child. The dead branch, its metadata fields and `_posture_differences` are deleted, and a posture miss is reported as `unobserved_or_raced`, as it already was in practice. Nothing asserts on these diagnostics.
+  - The seams' `posture` cache outcome could never fire. Since 2026-10-06 (TASK-33620.15) `_settings_cache_hit` checks the posture through `_posture_unchanged`, and since 2026-11-21 through `profile_paths.posture_holds`, so `_config_file_posture` is never its direct child. The dead branch, its metadata fields and `_posture_differences` are deleted, and a posture miss is reported as `unobserved_or_raced`, as it already was in practice. Nothing asserts on these diagnostics.
   - After these fixes the probe plus wall-clock files pass 10/10.
+- Review round 5: no Important or Minor findings. The three nits are fixed: the posture date and call chain in these notes and the comment, and a dead `hit_code` guard (its only caller already selects `_settings_cache_hit`).
 
 **Filed:** TASK-46513, the first Send imports `Canvas.native_authority` on the UI loop. One run at load 33–38 measured a 1.12 s stall.
 <!-- SECTION:NOTES:END -->
