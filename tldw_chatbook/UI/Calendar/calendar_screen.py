@@ -47,7 +47,8 @@ _ROUTE_DISABLED_RECOVERY_MESSAGE = (
 )
 
 _CALENDAR_SHORTCUT_SPECS: tuple[tuple[str, str, str], ...] = (
-    ("1-3", "view", "set_view"),
+    ("1-6", "view", "set_view"),
+    ("enter", "open day", "drill_into_day"),
     ("j/k", "item", "select_next_item"),
     ("h/l", "day", "next_day_column"),
     ("[ / ]", "window", "next_window"),
@@ -118,6 +119,10 @@ class CalendarScreen(BaseAppScreen):
         Binding("1", "set_view('agenda')", "Agenda"),
         Binding("2", "set_view('week')", "Week"),
         Binding("3", "set_view('sync')", "Sync"),
+        Binding("4", "set_view('month')", "Month"),
+        Binding("5", "set_view('day')", "Day"),
+        Binding("6", "set_view('free_busy')", "Free-busy"),
+        Binding("enter", "drill_into_day", "Open day", show=False),
         Binding("f", "toggle_filter_rail", "Filter rail"),
         Binding("i", "toggle_inspector", "Inspector"),
         Binding("slash", "focus_filter", "Search", key_display="/"),
@@ -391,6 +396,9 @@ class CalendarScreen(BaseAppScreen):
     def action_jump_today(self) -> None:
         _view().jump_today(self)
 
+    def action_drill_into_day(self) -> None:
+        _view().drill_into_day(self)
+
     def action_toggle_filter_rail(self) -> None:
         self.filter_rail_open = not self._filter_rail_open
         self._sync_footer_shortcuts()
@@ -530,6 +538,15 @@ class CalendarScreen(BaseAppScreen):
 
     def on_item_action_requested(self, event: Any) -> None:
         _view().handle_item_action_requested(self, event)
+
+    def on_calendar_month_view_day_focused(self, event: Any) -> None:
+        _view().handle_month_day_focused(self, event)
+
+    def on_calendar_month_view_day_drill_requested(self, event: Any) -> None:
+        _view().handle_month_day_drill_requested(self, event)
+
+    def on_calendar_free_busy_view_day_focused(self, event: Any) -> None:
+        _view().handle_free_busy_day_focused(self, event)
 
     @on(Button.Pressed)
     def _on_header_button_pressed(self, event: Button.Pressed) -> None:

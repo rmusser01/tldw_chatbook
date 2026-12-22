@@ -1,6 +1,6 @@
 # ADR-418: Calendar Extended Views (Month, Day, Free-Busy) and Occurrence Exceptions
 
-Status: Proposed 2026-12-22
+Status: Accepted 2026-12-22 (implemented)
 Date: 2026-12-22
 Task: `TASK-47974`
 Spec: [Calendar Extended Views and Occurrence Exceptions Design](../../Docs/superpowers/specs/2026-12-22-calendar-extended-views-design.md)

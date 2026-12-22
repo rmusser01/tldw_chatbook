@@ -331,10 +331,25 @@ $ds-writing-modal-height: 88%;
 }
 
 #calendar-header {
-    height: auto;
+    height: $ds-height-auto;
     padding: $ds-space-0 $ds-space-inset;
     border-bottom: solid $ds-grid-line;
     background: $ds-surface-panel;
+}
+
+#calendar-header-top,
+#calendar-header-views {
+    height: $ds-control-height-compact;
+    width: $ds-width-full;
+}
+
+#calendar-header-top {
+    margin-bottom: $ds-space-0;
+}
+
+.calendar-header-title {
+    margin-right: $ds-space-inline;
+    text-style: $ds-text-strong;
 }
 
 .calendar-toolbar-btn {
@@ -342,6 +357,10 @@ $ds-writing-modal-height: 88%;
     min-width: $ds-control-action-min-width;
     height: $ds-control-height-compact;
     margin-right: $ds-space-inline;
+}
+
+.calendar-toolbar-btn-last {
+    margin-right: $ds-space-0;
 }
 
 #calendar-body {
@@ -483,4 +502,153 @@ $ds-writing-modal-height: 88%;
 .calendar-sync-actions {
     height: auto;
     margin-top: $ds-space-stack;
+}
+
+/* Extended views: Month, Day, Free-busy, and Occurrence Scope Modal */
+
+.calendar-month-view,
+.calendar-day-view,
+.calendar-freebusy-view {
+    height: $ds-height-fill;
+    min-height: $ds-size-0;
+}
+
+.calendar-month-weekdays {
+    height: $ds-control-height-compact;
+    width: $ds-width-full;
+    margin-bottom: $ds-space-0;
+}
+
+.calendar-month-weekday {
+    width: $ds-width-fill;
+    text-align: center;
+    color: $ds-text-muted;
+    text-style: $ds-text-strong;
+}
+
+.calendar-month-week {
+    height: $ds-height-auto;
+    width: $ds-width-full;
+}
+
+.calendar-month-cell {
+    width: $ds-width-fill;
+    min-height: $ds-size-3;
+    height: $ds-height-auto;
+    padding: $ds-space-0 $ds-space-inset;
+    background: $ds-surface-panel;
+    border: solid $ds-grid-line;
+    color: $ds-text-primary;
+}
+
+.calendar-month-cell-muted {
+    background: $ds-surface-sunken;
+    color: $ds-text-muted;
+}
+
+.calendar-month-cell-today {
+    border: solid $ds-status-info;
+}
+
+.calendar-month-cell.calendar-selected,
+.calendar-month-cell.calendar-selected:hover {
+    background: $ds-focus-bg;
+    border: round $ds-focus-accent;
+    color: $ds-focus-fg;
+    text-style: bold underline;
+}
+
+.calendar-month-day-list {
+    height: $ds-height-auto;
+    margin-top: $ds-space-stack;
+    padding: $ds-space-inset;
+    background: $ds-surface-panel;
+    border-top: solid $ds-grid-line;
+}
+
+.calendar-month-day-header {
+    height: $ds-height-auto;
+    margin-bottom: $ds-space-stack;
+}
+
+.calendar-month-day-item.calendar-selected,
+.calendar-month-day-item.calendar-selected:hover {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold underline;
+}
+
+.calendar-day-heading {
+    height: $ds-height-auto;
+    margin-bottom: $ds-space-stack;
+}
+
+.calendar-day-all-day {
+    height: $ds-height-auto;
+    padding: $ds-space-0 $ds-space-inset;
+    margin-bottom: $ds-space-stack;
+    background: $ds-surface-panel;
+    border-left: thick $ds-status-info;
+}
+
+.calendar-day-all-day-title {
+    height: $ds-height-auto;
+    color: $ds-text-muted;
+    text-style: $ds-text-strong;
+}
+
+.calendar-day-item.calendar-selected,
+.calendar-day-item.calendar-selected:hover {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold underline;
+}
+
+.calendar-day-free-gap {
+    height: $ds-height-auto;
+    padding: $ds-space-0 $ds-space-inset;
+    color: $ds-status-ready-readable;
+    text-style: $ds-text-emphasis;
+}
+
+.calendar-freebusy-day {
+    height: $ds-height-auto;
+    padding: $ds-space-0 $ds-space-inset;
+    margin-bottom: $ds-space-stack;
+    background: $ds-surface-panel;
+    border: solid $ds-grid-line;
+}
+
+.calendar-freebusy-day.calendar-selected {
+    border: round $ds-focus-accent;
+}
+
+.calendar-freebusy-day-header {
+    height: $ds-height-auto;
+    text-style: $ds-text-strong;
+}
+
+.calendar-freebusy-busy.calendar-selected,
+.calendar-freebusy-busy.calendar-selected:hover {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold underline;
+}
+
+.calendar-freebusy-all-day {
+    color: $ds-status-warning-readable;
+}
+
+.calendar-freebusy-free {
+    height: $ds-height-auto;
+    padding: $ds-space-0 $ds-space-inset;
+    color: $ds-status-ready-readable;
+}
+
+#calendar-scope-modal {
+    width: $ds-size-60;
+    max-width: $ds-percent-95;
+    height: $ds-height-auto;
+    max-height: $ds-percent-90;
+    padding: $ds-space-1 $ds-space-2;
 }

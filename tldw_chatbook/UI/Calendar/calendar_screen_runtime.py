@@ -140,7 +140,7 @@ def restore_state(screen: CalendarScreen, state: Mapping[str, Any]) -> None:
     if not isinstance(state, Mapping):
         return
     view_mode = state.get("view_mode")
-    if view_mode in {"agenda", "week", "sync"}:
+    if view_mode in {"agenda", "week", "month", "day", "free_busy", "sync"}:
         screen._view_mode = view_mode  # type: ignore[assignment]
     raw_anchor = state.get("anchor_date")
     if isinstance(raw_anchor, str) and raw_anchor.strip():

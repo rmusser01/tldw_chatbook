@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalGroup
 from textual.css.query import NoMatches, QueryError
-from textual.widgets import Button, Input, Static
+from textual.widgets import Button, Checkbox, Input, Select, Static
 
 if TYPE_CHECKING:
     from tldw_chatbook.UI.Calendar.calendar_models import CalendarSnapshot
@@ -28,6 +28,11 @@ if TYPE_CHECKING:
 #: Sentinel returned by ``check_action`` to signal fallthrough to ``super().check_action``.
 UNHANDLED_ACTION = object()
 
+_ITEM_VIEW_MODES: frozenset[str] = frozenset(
+    {"agenda", "week", "month", "day", "free_busy"}
+)
+_ALL_VIEW_MODES: frozenset[str] = _ITEM_VIEW_MODES | {"sync"}
+
 _INPUT_BLOCKED_ACTIONS: frozenset[str] = frozenset(
     {
         "select_next_item",
@@ -37,6 +42,7 @@ _INPUT_BLOCKED_ACTIONS: frozenset[str] = frozenset(
         "prev_window",
         "next_window",
         "jump_today",
+        "drill_into_day",
         "set_view",
         "toggle_filter_rail",
         "toggle_inspector",
@@ -62,6 +68,11 @@ _INPUT_BLOCKED_ACTIONS: frozenset[str] = frozenset(
 
 def compose_content(screen: CalendarScreen) -> ComposeResult:
     """Compose the CalendarScreen toolbar, banners, filter rail, main pane, and inspector."""
+    from tldw_chatbook.UI.Calendar.calendar_extended_views import (
+        CalendarDayView,
+        CalendarFreeBusyView,
+        CalendarMonthView,
+    )
     from tldw_chatbook.UI.Calendar.calendar_screen import _CalendarMainPane
     from tldw_chatbook.UI.Calendar.calendar_sync_view import CalendarSyncView
     from tldw_chatbook.UI.Calendar.calendar_widgets import (
@@ -72,81 +83,101 @@ def compose_content(screen: CalendarScreen) -> ComposeResult:
     )
 
     with Vertical(id="calendar-root"):
-        with Horizontal(id="calendar-header", classes="ds-toolbar h-auto"):
-            yield Static(
-                "Calendar",
-                id="calendar-header-title",
-                classes="w-auto",
-                markup=False,
-            )
-            yield Static(
-                "Local",
-                id="calendar-source-badge",
-                classes="ds-status-badge calendar-badge-local",
-                markup=False,
-            )
-            yield Static(
-                "",
-                id="calendar-range-label",
-                classes="w-fill status-label",
-                markup=False,
-            )
-            yield Button(
-                "Agenda",
-                id="calendar-btn-agenda",
-                variant="primary",
-                compact=True,
-                classes="calendar-toolbar-btn",
-            )
-            yield Button(
-                "Week",
-                id="calendar-btn-week",
-                compact=True,
-                classes="calendar-toolbar-btn",
-            )
-            yield Button(
-                "Sync",
-                id="calendar-btn-sync",
-                compact=True,
-                classes="calendar-toolbar-btn",
-            )
-            yield Button(
-                "<",
-                id="calendar-btn-prev",
-                compact=True,
-                classes="calendar-toolbar-btn",
-            )
-            yield Button(
-                "Today",
-                id="calendar-btn-today",
-                compact=True,
-                classes="calendar-toolbar-btn",
-            )
-            yield Button(
-                ">",
-                id="calendar-btn-next",
-                compact=True,
-                classes="calendar-toolbar-btn",
-            )
-            yield Button(
-                "Source",
-                id="calendar-btn-source",
-                compact=True,
-                classes="calendar-toolbar-btn",
-            )
-            yield Button(
-                "+ Item",
-                id="calendar-btn-new-item",
-                variant="primary",
-                compact=True,
-                classes="calendar-toolbar-btn",
-            )
-            yield Button(
-                "Refresh",
-                id="calendar-btn-refresh",
-                compact=True,
-                classes="calendar-toolbar-btn",
-            )
+        with Vertical(id="calendar-header", classes="ds-toolbar h-auto"):
+            with Horizontal(id="calendar-header-top", classes="calendar-header-row"):
+                yield Static(
+                    "Calendar",
+                    id="calendar-header-title",
+                    classes="w-auto calendar-header-title",
+                    markup=False,
+                )
+                yield Static(
+                    "Local",
+                    id="calendar-source-badge",
+                    classes="ds-status-badge calendar-badge-local",
+                    markup=False,
+                )
+                yield Static(
+                    "",
+                    id="calendar-range-label",
+                    classes="w-fill status-label",
+                    markup=False,
+                )
+                yield Button(
+                    "Source",
+                    id="calendar-btn-source",
+                    compact=True,
+                    classes="calendar-toolbar-btn",
+                )
+                yield Button(
+                    "+ Item",
+                    id="calendar-btn-new-item",
+                    variant="primary",
+                    compact=True,
+                    classes="calendar-toolbar-btn",
+                )
+                yield Button(
+                    "Refresh",
+                    id="calendar-btn-refresh",
+                    compact=True,
+                    classes="calendar-toolbar-btn calendar-toolbar-btn-last",
+                )
+            with Horizontal(id="calendar-header-views", classes="calendar-header-row"):
+                yield Button(
+                    "Agenda",
+                    id="calendar-btn-agenda",
+                    variant="primary",
+                    compact=True,
+                    classes="calendar-toolbar-btn",
+                )
+                yield Button(
+                    "Week",
+                    id="calendar-btn-week",
+                    compact=True,
+                    classes="calendar-toolbar-btn",
+                )
+                yield Button(
+                    "Month",
+                    id="calendar-btn-month",
+                    compact=True,
+                    classes="calendar-toolbar-btn",
+                )
+                yield Button(
+                    "Day",
+                    id="calendar-btn-day",
+                    compact=True,
+                    classes="calendar-toolbar-btn",
+                )
+                yield Button(
+                    "Free",
+                    id="calendar-btn-free-busy",
+                    compact=True,
+                    classes="calendar-toolbar-btn",
+                )
+                yield Button(
+                    "Sync",
+                    id="calendar-btn-sync",
+                    compact=True,
+                    classes="calendar-toolbar-btn",
+                )
+                yield Button(
+                    "<",
+                    id="calendar-btn-prev",
+                    compact=True,
+                    classes="calendar-toolbar-btn",
+                )
+                yield Button(
+                    "Today",
+                    id="calendar-btn-today",
+                    compact=True,
+                    classes="calendar-toolbar-btn",
+                )
+                yield Button(
+                    ">",
+                    id="calendar-btn-next",
+                    compact=True,
+                    classes="calendar-toolbar-btn calendar-toolbar-btn-last",
+                )
 
         with VerticalGroup(
             id="calendar-recovery-callout",
@@ -176,6 +207,24 @@ def compose_content(screen: CalendarScreen) -> ComposeResult:
                     week_start=screen._week_start(),
                     timezone=screen._timezone,
                     id="calendar-week-view",
+                    classes="calendar-pane-hidden",
+                )
+                yield CalendarMonthView(
+                    anchor_date=screen._anchor_date,
+                    timezone=screen._timezone,
+                    id="calendar-month-view",
+                    classes="calendar-pane-hidden",
+                )
+                yield CalendarDayView(
+                    day=screen._anchor_date,
+                    timezone=screen._timezone,
+                    id="calendar-day-view",
+                    classes="calendar-pane-hidden",
+                )
+                yield CalendarFreeBusyView(
+                    week_start=screen._week_start(),
+                    timezone=screen._timezone,
+                    id="calendar-free-busy-view",
                     classes="calendar-pane-hidden",
                 )
                 yield CalendarSyncView(
@@ -358,6 +407,19 @@ def sync_header(screen: CalendarScreen) -> None:
             range_label.update(
                 f"Week · {week_start.isoformat()} .. {week_end.isoformat()} ({screen._timezone})"
             )
+        elif screen._view_mode == "month":
+            range_label.update(
+                f"Month · {screen._anchor_date.strftime('%Y-%m')} ({screen._timezone})"
+            )
+        elif screen._view_mode == "day":
+            range_label.update(
+                f"Day · {screen._anchor_date.strftime('%a %Y-%m-%d')} ({screen._timezone})"
+            )
+        elif screen._view_mode == "free_busy":
+            week_end = week_start + timedelta(days=6)
+            range_label.update(
+                f"Free-busy · {week_start.isoformat()} .. {week_end.isoformat()} ({screen._timezone})"
+            )
         else:
             agenda_end = week_start + timedelta(days=_AGENDA_WINDOW_DAYS - 1)
             range_label.update(
@@ -367,6 +429,9 @@ def sync_header(screen: CalendarScreen) -> None:
         btn_map = {
             "agenda": "#calendar-btn-agenda",
             "week": "#calendar-btn-week",
+            "month": "#calendar-btn-month",
+            "day": "#calendar-btn-day",
+            "free_busy": "#calendar-btn-free-busy",
             "sync": "#calendar-btn-sync",
         }
         for v_mode, sel in btn_map.items():
@@ -380,7 +445,7 @@ def sync_header(screen: CalendarScreen) -> None:
         src_btn.label = "Local" if mode == "server" else "Server"
 
         nav_disabled = (
-            screen._view_mode not in {"agenda", "week"} or screen._route_disabled
+            screen._view_mode not in _ITEM_VIEW_MODES or screen._route_disabled
         )
         for nav_sel in (
             "#calendar-btn-prev",
@@ -396,9 +461,14 @@ def sync_header(screen: CalendarScreen) -> None:
 
 
 def sync_pane_visibility(screen: CalendarScreen) -> None:
-    """Toggle visibility of filter rail, Agenda/Week/Sync views, and inspector."""
+    """Toggle visibility of filter rail, all Calendar views, and inspector."""
     if not screen.is_mounted:
         return
+    from tldw_chatbook.UI.Calendar.calendar_extended_views import (
+        CalendarDayView,
+        CalendarFreeBusyView,
+        CalendarMonthView,
+    )
     from tldw_chatbook.UI.Calendar.calendar_sync_view import CalendarSyncView
     from tldw_chatbook.UI.Calendar.calendar_widgets import (
         CalendarAgendaView,
@@ -428,6 +498,18 @@ def sync_pane_visibility(screen: CalendarScreen) -> None:
         week.set_class(screen._view_mode != "week", "calendar-pane-hidden")
         week.display = screen._view_mode == "week"
 
+        month = screen.query_one("#calendar-month-view", CalendarMonthView)
+        month.set_class(screen._view_mode != "month", "calendar-pane-hidden")
+        month.display = screen._view_mode == "month"
+
+        day_view = screen.query_one("#calendar-day-view", CalendarDayView)
+        day_view.set_class(screen._view_mode != "day", "calendar-pane-hidden")
+        day_view.display = screen._view_mode == "day"
+
+        free_busy = screen.query_one("#calendar-free-busy-view", CalendarFreeBusyView)
+        free_busy.set_class(screen._view_mode != "free_busy", "calendar-pane-hidden")
+        free_busy.display = screen._view_mode == "free_busy"
+
         sync_view = screen.query_one("#calendar-sync-view", CalendarSyncView)
         sync_view.set_class(not is_sync, "calendar-pane-hidden")
         sync_view.display = is_sync
@@ -439,6 +521,11 @@ def sync_views_and_inspector(screen: CalendarScreen) -> None:
     """Push current calendars, visible items, and sync state into child widgets."""
     if not screen.is_mounted:
         return
+    from tldw_chatbook.UI.Calendar.calendar_extended_views import (
+        CalendarDayView,
+        CalendarFreeBusyView,
+        CalendarMonthView,
+    )
     from tldw_chatbook.UI.Calendar.calendar_sync_view import CalendarSyncView
     from tldw_chatbook.UI.Calendar.calendar_widgets import (
         CalendarAgendaView,
@@ -465,10 +552,40 @@ def sync_views_and_inspector(screen: CalendarScreen) -> None:
             selected_item_id=screen._selected_item_id,
         )
 
+        month = screen.query_one("#calendar-month-view", CalendarMonthView)
+        month.update_items(
+            screen._anchor_date,
+            screen._visible_items,
+            timezone=screen._timezone,
+            selected_item_id=screen._selected_item_id,
+        )
+
+        day_view = screen.query_one("#calendar-day-view", CalendarDayView)
+        day_view.update_items(
+            screen._anchor_date,
+            screen._visible_items,
+            timezone=screen._timezone,
+            selected_item_id=screen._selected_item_id,
+        )
+
+        free_busy = screen.query_one("#calendar-free-busy-view", CalendarFreeBusyView)
+        free_busy.update_items(
+            screen._week_start(),
+            screen._visible_items,
+            timezone=screen._timezone,
+            selected_item_id=screen._selected_item_id,
+        )
+
         if screen._view_mode == "agenda":
             screen._selected_item_id = agenda.selected_item_id
         elif screen._view_mode == "week":
             screen._selected_item_id = week.selected_item_id
+        elif screen._view_mode == "month":
+            screen._selected_item_id = month.selected_item_id
+        elif screen._view_mode == "day":
+            screen._selected_item_id = day_view.selected_item_id
+        elif screen._view_mode == "free_busy":
+            screen._selected_item_id = free_busy.selected_item_id
 
         sync_view = screen.query_one("#calendar-sync-view", CalendarSyncView)
         sync_view.update_state(
@@ -501,12 +618,17 @@ def select_item(
     *,
     load_annotations: bool = True,
 ) -> None:
-    """Update item selection across Agenda/Week views, inspector, and footer."""
+    """Update item selection across all item views, inspector, and footer."""
     previous_id = screen._selected_item_id
     screen._selected_item_id = item_id
     if item_id != previous_id:
         screen._selected_annotations = []
     if screen.is_mounted:
+        from tldw_chatbook.UI.Calendar.calendar_extended_views import (
+            CalendarDayView,
+            CalendarFreeBusyView,
+            CalendarMonthView,
+        )
         from tldw_chatbook.UI.Calendar.calendar_widgets import (
             CalendarAgendaView,
             CalendarWeekView,
@@ -517,6 +639,12 @@ def select_item(
             agenda.select_item(item_id, emit=False)
             week = screen.query_one("#calendar-week-view", CalendarWeekView)
             week.select_item(item_id, emit=False)
+            month = screen.query_one("#calendar-month-view", CalendarMonthView)
+            month.select_item(item_id, emit=False)
+            day_view = screen.query_one("#calendar-day-view", CalendarDayView)
+            day_view.select_item(item_id, emit=False)
+            free_busy = screen.query_one("#calendar-free-busy-view", CalendarFreeBusyView)
+            free_busy.select_item(item_id, emit=False)
         except (NoMatches, QueryError):
             pass
     screen._update_inspector(load_annotations=load_annotations)
@@ -573,19 +701,28 @@ def check_action(
         if action in _INPUT_BLOCKED_ACTIONS:
             return False
 
+    if action == "drill_into_day":
+        return (
+            screen._view_mode == "month"
+            and not screen._route_disabled
+            and not isinstance(focused, (Input, Button, Select, Checkbox))
+        )
     if action in {"refresh_calendar", "focus_main_pane", "set_view"}:
         return True
     if action == "switch_source":
         return screen._is_server_configured()
     if action in {"toggle_filter_rail", "toggle_inspector", "focus_filter"}:
-        return screen._view_mode in {"agenda", "week"}
+        return screen._view_mode in _ITEM_VIEW_MODES
     if action in {"prev_day_column", "next_day_column"}:
-        return screen._view_mode == "week" and not screen._route_disabled
+        return (
+            screen._view_mode in {"week", "month", "day", "free_busy"}
+            and not screen._route_disabled
+        )
     if action in {"prev_window", "next_window", "jump_today"}:
-        return screen._view_mode in {"agenda", "week"} and not screen._route_disabled
+        return screen._view_mode in _ITEM_VIEW_MODES and not screen._route_disabled
     if action in {"select_next_item", "select_prev_item"}:
         return (
-            screen._view_mode in {"agenda", "week"}
+            screen._view_mode in _ITEM_VIEW_MODES
             and not screen._route_disabled
             and bool(screen._visible_items)
         )
@@ -593,14 +730,14 @@ def check_action(
         return not screen._route_disabled and screen._has_active_backend()
     if action == "new_item":
         return (
-            screen._view_mode in {"agenda", "week"}
+            screen._view_mode in _ITEM_VIEW_MODES
             and not screen._route_disabled
             and screen._has_active_backend()
         )
 
     item = screen._selected_item()
     in_item_view = (
-        screen._view_mode in {"agenda", "week"} and not screen._route_disabled
+        screen._view_mode in _ITEM_VIEW_MODES and not screen._route_disabled
     )
     if action in {"edit_item", "delete_item"}:
         from tldw_chatbook.UI.Calendar.calendar_models import is_item_editable
@@ -640,8 +777,8 @@ def check_action(
 
 
 def set_view(screen: CalendarScreen, mode: str) -> None:
-    """Switch active view mode (agenda, week, or sync) and refresh."""
-    if mode not in {"agenda", "week", "sync"} or screen._view_mode == mode:
+    """Switch active view mode and refresh."""
+    if mode not in _ALL_VIEW_MODES or screen._view_mode == mode:
         return
     screen._view_mode = mode  # type: ignore[assignment]
     screen._sync_header()
@@ -651,52 +788,125 @@ def set_view(screen: CalendarScreen, mode: str) -> None:
 
 
 def move_item_selection(screen: CalendarScreen, delta: int) -> None:
-    """Move item selection up or down inside the active Agenda or Week view."""
+    """Move item selection up or down inside the active item view."""
+    from tldw_chatbook.UI.Calendar.calendar_extended_views import (
+        CalendarDayView,
+        CalendarFreeBusyView,
+        CalendarMonthView,
+    )
     from tldw_chatbook.UI.Calendar.calendar_widgets import (
         CalendarAgendaView,
         CalendarWeekView,
     )
 
     if screen._view_mode == "agenda":
-        view = screen.query_one("#calendar-agenda-view", CalendarAgendaView)
-        view.move_selection(delta, emit=True)
+        screen.query_one("#calendar-agenda-view", CalendarAgendaView).move_selection(
+            delta, emit=True
+        )
     elif screen._view_mode == "week":
-        view = screen.query_one("#calendar-week-view", CalendarWeekView)
-        view.move_selection(delta, emit=True)
+        screen.query_one("#calendar-week-view", CalendarWeekView).move_selection(
+            delta, emit=True
+        )
+    elif screen._view_mode == "month":
+        screen.query_one("#calendar-month-view", CalendarMonthView).move_selection(
+            delta, emit=True
+        )
+    elif screen._view_mode == "day":
+        screen.query_one("#calendar-day-view", CalendarDayView).move_selection(
+            delta, emit=True
+        )
+    elif screen._view_mode == "free_busy":
+        screen.query_one(
+            "#calendar-free-busy-view", CalendarFreeBusyView
+        ).move_selection(delta, emit=True)
 
 
 def move_day_column(screen: CalendarScreen, delta: int) -> None:
-    """Move the active day column in Week view."""
-    if screen._view_mode != "week":
+    """Move the active day focus in Week, Month, Day, or Free-busy view."""
+    if screen._route_disabled:
         return
-    from tldw_chatbook.UI.Calendar.calendar_widgets import CalendarWeekView
+    if screen._view_mode == "week":
+        from tldw_chatbook.UI.Calendar.calendar_widgets import CalendarWeekView
 
-    screen.query_one("#calendar-week-view", CalendarWeekView).move_day_column(
-        delta, emit=True
-    )
+        screen.query_one("#calendar-week-view", CalendarWeekView).move_day_column(
+            delta, emit=True
+        )
+    elif screen._view_mode == "month":
+        from tldw_chatbook.UI.Calendar.calendar_extended_views import CalendarMonthView
+
+        month_view = screen.query_one("#calendar-month-view", CalendarMonthView)
+        prev_day = month_view.focused_day
+        next_day = month_view.move_day(delta)
+        if next_day.year != prev_day.year or next_day.month != prev_day.month:
+            screen._anchor_date = next_day
+            screen._sync_header()
+            screen.refresh_calendar()
+    elif screen._view_mode == "day":
+        screen._anchor_date += timedelta(days=delta)
+        screen._sync_header()
+        screen.refresh_calendar()
+    elif screen._view_mode == "free_busy":
+        from tldw_chatbook.UI.Calendar.calendar_extended_views import (
+            CalendarFreeBusyView,
+        )
+
+        screen.query_one(
+            "#calendar-free-busy-view", CalendarFreeBusyView
+        ).move_day_column(delta, emit=True)
 
 
 def step_window(screen: CalendarScreen, delta_days: int) -> None:
     """Shift the anchor date window forward or backward and refresh."""
-    if screen._view_mode not in {"agenda", "week"} or screen._route_disabled:
+    if screen._view_mode not in _ITEM_VIEW_MODES or screen._route_disabled:
         return
-    screen._anchor_date += timedelta(days=delta_days)
+    if screen._view_mode == "month":
+        from tldw_chatbook.UI.Calendar.calendar_models import shift_month
+
+        direction = -1 if delta_days < 0 else 1
+        screen._anchor_date = shift_month(screen._anchor_date, direction)
+    elif screen._view_mode == "day":
+        direction = -1 if delta_days < 0 else 1
+        screen._anchor_date += timedelta(days=direction)
+    else:
+        screen._anchor_date += timedelta(days=delta_days)
     screen._sync_header()
     screen.refresh_calendar()
 
 
 def jump_today(screen: CalendarScreen) -> None:
     """Reset the anchor date to today and refresh."""
-    if screen._view_mode not in {"agenda", "week"} or screen._route_disabled:
+    if screen._view_mode not in _ITEM_VIEW_MODES or screen._route_disabled:
         return
     screen._anchor_date = date.today()
     screen._sync_header()
     screen.refresh_calendar()
 
 
+def drill_into_day(screen: CalendarScreen) -> None:
+    """Open Day view for the currently focused Month cell."""
+    if screen._view_mode != "month" or screen._route_disabled:
+        return
+    focused_day = screen._anchor_date
+    if screen.is_mounted:
+        from tldw_chatbook.UI.Calendar.calendar_extended_views import CalendarMonthView
+
+        try:
+            focused_day = screen.query_one(
+                "#calendar-month-view", CalendarMonthView
+            ).focused_day
+        except (NoMatches, QueryError):
+            pass
+    screen._anchor_date = focused_day
+    screen._view_mode = "day"
+    screen._sync_header()
+    screen._sync_pane_visibility()
+    screen._sync_footer_shortcuts()
+    screen.refresh_calendar()
+
+
 def focus_filter(screen: CalendarScreen) -> None:
     """Open the filter rail if needed and focus the search input."""
-    if screen._view_mode not in {"agenda", "week"}:
+    if screen._view_mode not in _ITEM_VIEW_MODES:
         return
     from tldw_chatbook.UI.Calendar.calendar_widgets import CalendarFilterRail
 
@@ -752,6 +962,38 @@ def handle_item_action_requested(
         handler()
 
 
+def handle_month_day_focused(screen: CalendarScreen, event: Any) -> None:
+    """Update anchor date and item selection when a Month day cell is focused."""
+    event.stop()
+    prev_anchor = screen._anchor_date
+    screen._anchor_date = event.day
+    if event.day.year != prev_anchor.year or event.day.month != prev_anchor.month:
+        screen._sync_header()
+        screen.refresh_calendar()
+        return
+    screen._sync_header()
+    screen._select_item(event.selected_item_id, load_annotations=True)
+
+
+def handle_month_day_drill_requested(screen: CalendarScreen, event: Any) -> None:
+    """Drill from a Month day cell directly into Day view on that date."""
+    event.stop()
+    if screen._route_disabled:
+        return
+    screen._anchor_date = event.day
+    screen._view_mode = "day"
+    screen._sync_header()
+    screen._sync_pane_visibility()
+    screen._sync_footer_shortcuts()
+    screen.refresh_calendar()
+
+
+def handle_free_busy_day_focused(screen: CalendarScreen, event: Any) -> None:
+    """Sync item selection when a Free-busy day card receives focus."""
+    event.stop()
+    screen._select_item(event.selected_item_id, load_annotations=True)
+
+
 def handle_header_button_pressed(
     screen: CalendarScreen, event: Button.Pressed
 ) -> None:
@@ -762,6 +1004,9 @@ def handle_header_button_pressed(
     handlers: dict[str, Callable[[], None]] = {
         "calendar-btn-agenda": lambda: screen.action_set_view("agenda"),
         "calendar-btn-week": lambda: screen.action_set_view("week"),
+        "calendar-btn-month": lambda: screen.action_set_view("month"),
+        "calendar-btn-day": lambda: screen.action_set_view("day"),
+        "calendar-btn-free-busy": lambda: screen.action_set_view("free_busy"),
         "calendar-btn-sync": lambda: screen.action_set_view("sync"),
         "calendar-btn-prev": screen.action_prev_window,
         "calendar-btn-today": screen.action_jump_today,
