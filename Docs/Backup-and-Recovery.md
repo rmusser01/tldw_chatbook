@@ -249,6 +249,12 @@ actions. The permitted action depends on the operation's durable state. Abort is
 available for an untouched replacement; once publication starts, recovery must
 finish or roll back at a safe boundary. Keep the rollback password available.
 
+**Roll back interrupted replacement** refuses when a CalDAV password saved for the
+Calendar has changed since the replacement began and the previous calendar still had
+changes waiting in its `-wal` file, for example after a crash. The app shows only a
+general recovery message, and trying again gives the same result. Choose **Finish
+recovery** instead if it is offered; the recovery copy of your previous data is kept.
+
 Recovery copies remain until explicit deletion. Deleting a copy removes that
 later-rollback option; the UI asks for acknowledgement and protects copies needed
 by active recovery. There is no automatic retention cleanup in this version.

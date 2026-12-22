@@ -4,9 +4,10 @@ import inspect
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from threading import Event
 
@@ -758,14 +759,46 @@ _CALDAV_REF = "caldav:" + "1" * 32
 _CALDAV_KEY = ("tldw_chatbook.calendar.caldav", _CALDAV_REF)
 
 
-@pytest.mark.parametrize("wal", ["frames", "empty"])
-def test_caldav_rollback_refuses_uncheckpointed_calendar_wal(
+def _leave_calendar_wal(source, wal):
+    """Update the account in a process that dies, as a crash would, before closing."""
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import os,sqlite3,sys; os.umask(0o077); "
+            "c=sqlite3.connect(sys.argv[1]); c.execute('PRAGMA journal_mode=WAL'); "
+            "c.execute('PRAGMA wal_autocheckpoint=0'); "
+            # The identity fields still match, so the archive comparison alone
+            # cannot notice this change.
+            "c.execute(\"UPDATE external_calendar_accounts SET display_name='WAL-only'\"); "
+            "c.commit(); "
+            "mode={'empty':'TRUNCATE','checkpointed':'PASSIVE'}.get(sys.argv[2]); "
+            "mode and c.execute(f'PRAGMA wal_checkpoint({mode})').fetchone(); "
+            "os._exit(0)",
+            str(source),
+            wal,
+        ],
+        check=True,
+        timeout=60,
+    )
+    for suffix in ("", "-wal", "-shm"):
+        Path(str(source) + suffix).chmod(0o600)
+    assert bool(Path(str(source) + "-wal").stat().st_size) is (wal != "empty")
+
+
+@pytest.mark.parametrize(
+    "wal", ["frames", "checkpointed", "empty", "unmoved", "published", "same_slot"]
+)
+def test_caldav_rollback_refuses_a_replayable_calendar_wal(
     tmp_path, monkeypatch, helper_resource_root, wal
 ):
-    """TASK-48342: a restored WAL would replay over the remapped account row.
+    """TASK-48342: SQLite would replay the WAL over the remapped account row.
 
-    The original database and its WAL are retained under unrelated hashed names,
-    so nothing beside the retained database shows that frames are missing.
+    By default the WAL is retained with the original, under an unrelated hashed
+    name. ``unmoved`` appears after preparation, beside the original that was not
+    moved yet. ``published`` appears beside the published replacement, where
+    rollback puts the original back. ``same_slot`` needs no remap, so its WAL must
+    not stop the rollback.
     """
     from types import SimpleNamespace
 
@@ -795,28 +828,8 @@ def test_caldav_rollback_refuses_uncheckpointed_calendar_wal(
             secret_ref=_CALDAV_REF,
         )
         store.close()
-        # A crash leaves the last account update in the WAL only. The identity
-        # fields match, so the archive comparison alone cannot notice it.
-        subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                "import os,sqlite3,sys; os.umask(0o077); "
-                "c=sqlite3.connect(sys.argv[1]); c.execute('PRAGMA journal_mode=WAL'); "
-                "c.execute('PRAGMA wal_autocheckpoint=0'); "
-                "c.execute(\"UPDATE external_calendar_accounts SET display_name='WAL-only'\"); "
-                "c.commit(); "
-                "sys.argv[2]=='empty' and c.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone(); "
-                "os._exit(0)",
-                str(source),
-                wal,
-            ],
-            check=True,
-            timeout=60,
-        )
-        for suffix in ("", "-wal", "-shm"):
-            Path(str(source) + suffix).chmod(0o600)
-        assert bool(Path(str(source) + "-wal").stat().st_size) is (wal == "frames")
+        if wal not in {"unmoved", "published"}:
+            _leave_calendar_wal(source, wal)
         key = "profile:profile:calendar.local"
         return (
             StorageItem(
@@ -849,10 +862,11 @@ def test_caldav_rollback_refuses_uncheckpointed_calendar_wal(
         candidate = stage_restore(archive, plan, tmp_path / "reviewed", Event())
 
         def stopped(*args, **kwargs):
-            raise KeyboardInterrupt("actual publication completed")
+            raise KeyboardInterrupt("replacement interrupted")
 
         with monkeypatch.context() as patch:
-            patch.setattr(publication, "finalize_candidate", stopped)
+            step = "publish_candidate" if wal == "unmoved" else "finalize_candidate"
+            patch.setattr(publication, step, stopped)
             with pytest.raises(KeyboardInterrupt):
                 replacement.replace(
                     plan,
@@ -861,11 +875,27 @@ def test_caldav_rollback_refuses_uncheckpointed_calendar_wal(
                     rollback_password=b"rollback",
                     cancel=Event(),
                 )
+        live = next(
+            item.path for item in plan.target.items if item.owner == "calendar.local"
+        )
+        if wal in {"unmoved", "published"}:
+            _leave_calendar_wal(live, wal)
+        files = {path: path.read_bytes() for path in live.parent.iterdir()}
+        pending, _ = bootstrap._records(tmp_path / "bootstrap")
+        operation = pending[0]["operation_id"]
+        if wal == "same_slot":
+            before = dict(backend.values)
+            assert _recover(tmp_path, operation) == "rolled_back"
+            assert backend.values == before
+            with closing(sqlite3.connect(live)) as db:
+                assert db.execute(
+                    "SELECT secret_ref, display_name FROM external_calendar_accounts"
+                ).fetchall() == [(_CALDAV_REF, "WAL-only")]
+            return
         # The old slot changed, so this rollback must remap the account.
         backend.values[_CALDAV_KEY] = "someone-elses-new-secret"
         before = dict(backend.values)
-        pending, _ = bootstrap._records(tmp_path / "bootstrap")
-        operation = pending[0]["operation_id"]
+        events = [row.event for row in _records(tmp_path, operation)]
 
         def mapped(*args, **kwargs):
             raise RuntimeError("original accepted for remapping")
@@ -873,12 +903,10 @@ def test_caldav_rollback_refuses_uncheckpointed_calendar_wal(
         monkeypatch.setattr(credentials, "_rewrite_caldav_db_refs", mapped)
         with (
             pytest.raises(ValueError, match="^credential_sidecar_unprocessed$")
-            if wal == "frames"
+            if wal != "empty"
             else pytest.raises(RuntimeError, match="^original accepted")
         ):
             _recover(tmp_path, operation)
         assert backend.values == before
-        assert not any(
-            row.event in {"rollback_credentials_planned", "rollback_started"}
-            for row in _records(tmp_path, operation)
-        )
+        assert {path: path.read_bytes() for path in live.parent.iterdir()} == files
+        assert [row.event for row in _records(tmp_path, operation)] == events

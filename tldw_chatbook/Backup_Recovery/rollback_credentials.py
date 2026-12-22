@@ -148,21 +148,25 @@ def _verify_caldav_archive_identity(
         raise ValueError("rollback_credential_scope_changed")
 
 
-def _has_uncheckpointed_wal(leaf: Path, target: Path, artifacts) -> bool:
-    """Whether committed rows of an original database are outside its main file.
+def _has_replayable_wal(target: Path, artifacts) -> bool:
+    """Whether SQLite could replay a WAL over the original put back at target.
 
-    A file replacement retains the WAL as its own artifact under an unrelated
-    name, so looking beside ``leaf`` finds it only in a retained directory or
-    before the move. An empty WAL holds no rows and is an ordinary leftover.
+    SQLite replays any valid WAL it finds beside a database, even one written
+    for another file or already checkpointed, so only an empty WAL is harmless.
+
+    Args:
+        target: The live path of the original database.
+        artifacts: The prepared artifacts. A file replacement retains the WAL
+            as its own artifact, under a name unrelated to the database's.
+
+    Returns:
+        True when a non-empty WAL is retained for ``target`` or lies beside it.
     """
-    wal = str(target) + "-wal"
-    if any(
-        item.target == wal and item.previous is not None and item.previous.size
+    live = Path(str(target) + "-wal")
+    return (live.exists() and live.stat().st_size > 0) or any(
+        Path(item.target) == live and item.previous is not None and item.previous.size
         for item in artifacts
-    ):
-        return True
-    beside = Path(str(leaf) + "-wal")
-    return beside.exists() and beside.stat().st_size > 0
+    )
 
 
 def _reference_mapping(material, prepared, plan, records):
@@ -221,8 +225,8 @@ def _reference_mapping(material, prepared, plan, records):
             # checkpoint or backup copy. Verify that the active account row's
             # identity fields match the sealed archive copy instead. That read,
             # and the remapped copy made from this file, ignore the WAL, which
-            # rollback then restores over the remapped rows (TASK-48342).
-            if _has_uncheckpointed_wal(leaf, original.path, prepared.artifacts):
+            # SQLite would then replay over the remapped rows (TASK-48342).
+            if _has_replayable_wal(original.path, prepared.artifacts):
                 raise ValueError("credential_sidecar_unprocessed")
             _verify_caldav_archive_identity(
                 Path(material.root) / payload.payload, leaf, record["username"]
