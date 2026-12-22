@@ -42,6 +42,7 @@ import weakref
 from loguru import logger
 
 if TYPE_CHECKING:
+    from .console_tool_chip import ToolSurfaceSelection
     from .reasoning_prefill import PrefillSnapshot, PrefillTarget
 
 from tldw_chatbook.Utils.input_validation import escape_markup
@@ -16426,28 +16427,21 @@ class ConsoleChatController:
             return
         from tldw_chatbook.Agents.plain_chat_tool_surface import offered_builtin_tool_count
 
-        app = self.app
-        try:
-            counts = app.console_selected_tool_counts
-        except AttributeError:
-            counts = {}
-        counts.pop(session_id, None)
+        getattr(self.app, "console_tool_surfaces", {}).pop(session_id, None)
         self.app.console_tool_count = offered_builtin_tool_count(
             self._agent_bridge, session_id, composed_switch=composed_switch
         )
         self.app.console_mcp_tool_count = tool_count
         self.app.console_mcp_not_connected_count = not_connected_count
 
-    def _publish_selected_tool_count(self, session_id: str, count: object) -> None:
+    def _publish_tool_surface(
+        self, session_id: str, selection: ToolSurfaceSelection
+    ) -> None:
         """Publish the selected first request on the controller loop."""
         if self.app is not None:
-            app = self.app
-            try:
-                counts = app.console_selected_tool_counts
-            except AttributeError:
-                counts = {}
-            counts[session_id] = count
-            self.app.console_selected_tool_counts = counts
+            surfaces = getattr(self.app, "console_tool_surfaces", {})
+            surfaces[session_id] = selection
+            self.app.console_tool_surfaces = surfaces
 
     def _console_tool_kill_switch_reader(self) -> Callable[[], bool] | None:
         """Forward to the documented InterruptRoundHost implementation."""

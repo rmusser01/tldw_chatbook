@@ -282,7 +282,10 @@ subheadings:
   cards, Canvas, chat forks and chatbook's own MCP tools on the next send,
   except a built-in MCP tool whose own switch is off (`create_note` while
   **Create note** is off; `create_character`/`update_character` while
-  character tools or the local master are off).
+  character tools or the local master are off). Turning it off works the
+  same way, with one exception the row's note states: a turn running a skill
+  (`$name`), or a chat whose sub-agents are still running or have reports
+  nobody has read, keeps the full set until that work ends.
   A profile from before the light tool surface that already used agent
   features finds it switched on after the upgrade ([how that is
   decided](console/agent-runs-and-tools.md#what-plain-chat-offers--the-light-tool-surface)).

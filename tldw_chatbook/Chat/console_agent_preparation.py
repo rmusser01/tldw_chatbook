@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from .console_tool_chip import ToolSurfaceSelection
     from .reasoning_prefill import PrefillSnapshot
 
 from . import console_agent_bridge as native_host
@@ -198,7 +199,8 @@ def _prepare_native_reply(
     code_review_provider: native_host.Any | None = None,
     on_request_tools: native_host.Callable[[tuple[str, ...], tuple[str, ...]], None]
     | None = None,
-    on_tool_surface_selected: native_host.Callable[[native_host.Any], None] | None = None,
+    on_tool_surface_selected: native_host.Callable[[ToolSurfaceSelection], None]
+    | None = None,
     session_disabled_tools: native_host.Collection[str] = (),
     _workflow_preparation: native_host.Any | None = None,
     native_provider_dispatched: native_host.Callable[[], None] | None = None,
@@ -2219,6 +2221,8 @@ def _prepare_native_reply(
         if plugin_entries:
             plugin_service.check_entries_from_agent(active_plugin_entries)
         return result
+
+    plugin_checked_chat_call.answers_unoffered_calls = True  # TASK-47849
 
     def finalize_managed_checkpoint(checkpoint, conversation_id, message_id, run_id):
         if plugin_producer_pin is None or run_id != plugin_root_id:

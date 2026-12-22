@@ -1032,7 +1032,7 @@ class ConsoleControlState:
         approval_count: int = 0,
         system_prompt_set: bool = False,
         app_config: Mapping[str, object] | None = None,
-        selected_tool_count: ToolSurfaceSelection | None = None,
+        tool_surface: ToolSurfaceSelection | None = None,
         tools_estimate: bool = False,
         emergency_stop_held: bool = False,
     ) -> "ConsoleControlState":
@@ -1059,7 +1059,7 @@ class ConsoleControlState:
                 the chip then reads ``System Prompt: set``.
             app_config: Config holding the ADR-343 endpoint registry, so a
                 ``custom-ep`` provider shows its entry's name.
-            selected_tool_count: What the session's last planned send carries
+            tool_surface: What the session's last planned send carries
                 (TASK-47904); it replaces the configured estimate.
             emergency_stop_held: Whether the global emergency stop is active
                 (TASK-33620.1); the header and status strip show the hold.
@@ -1100,8 +1100,8 @@ class ConsoleControlState:
         # dash and the chip HIDES at zero, so the lazy-loading detail
         # ("not loaded") no longer renders at all.
         tools_active = effective_tool_count > 0
-        if selected_tool_count is not None:  # TASK-47904: what the send carries, and why
-            tool_text = selected_tools_text(selected_tool_count)
+        if tool_surface is not None:  # TASK-47904: what the send carries, and why
+            tool_text = selected_tools_text(tool_surface)
             tools_active = tool_text != "—"
         elif tools_estimate and effective_tool_count:
             tool_text = f"{effective_tool_count} available"

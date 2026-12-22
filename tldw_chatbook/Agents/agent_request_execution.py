@@ -138,6 +138,10 @@ def make_call_model(
         )
         system_content = config.system_prompt
         call_kwargs: dict = {}
+        # TASK-47849: a request that offers no tools still hears a model's
+        # call, so the loop can answer it (Console's adapter opts in).
+        if not schemas and getattr(self.chat_call, "answers_unoffered_calls", False):
+            call_kwargs["accept_tool_calls"] = True
         if native:
             # Native mode: the provider carries the tool catalog in
             # tools= — no fence-protocol section in the system prompt.
@@ -625,8 +629,16 @@ def make_call_model(
             }
         offered = frozenset(schema.name for schema in schemas)
         if not native:
+            # A fenced request that offered nothing answers a structured call
+            # too, as an id-less fence call (TASK-47849 review).
+            unoffered = (
+                ()
+                if offered
+                else runtime.parse_native_tool_calls(runtime._response_message(resp))
+            )
             return runtime.ModelTurn(
                 text=text,
+                tool_calls=[runtime.dataclasses.replace(c, call_id="") for c in unoffered],
                 assistant_message=thinking_echo,
                 tokens=tokens,
                 provider_continuation=provider_continuation,

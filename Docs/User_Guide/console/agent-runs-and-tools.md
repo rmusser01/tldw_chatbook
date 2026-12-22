@@ -140,20 +140,28 @@ phone use, so nothing it does later on the light set can turn Full agent
 tools on.
 
 Each send reads these switches fresh, so a change applies on the next send.
-The exception is a conversation whose sub-agents are still running, or have
-sent reports nobody has read yet: it keeps the full agent surface until that
-work is picked up, so switching Full agent tools off mid-run never leaves the
-reply that collects the results unable to read or reach its sub-agents.
+The exceptions are a turn running a skill (`$name`), and a conversation whose
+sub-agents are still running, or have sent reports nobody has read yet: they
+keep the full agent surface until the skill turn ends or that work is picked
+up, so switching Full agent tools off mid-run never leaves the reply that
+collects the results unable to read or reach its sub-agents.
 A [goal run](#goal-runs) is not plain chat either: each iteration gets the
 tools its reviewed launch selected — including the trusted skill-script
 executor that runs a command-backed check — and the agent operating prompt,
 whether or not Full agent tools is on.
 A small local model whose context window cannot hold even the light set gets
-a plain request with no tools. If the model calls a tool anyway (models do
-invent calls), nothing runs: the call is answered "Tool not available: … This
-request offered no tools", so the model can answer in text. If it calls one
-again on the next turn, the run stops with "Agent stopped: the model called
-<tool> 2 turns in a row, but this request offered no tools, so nothing ran."
+a plain request with no tools. If the model calls one of the conversation's
+tools anyway (models do invent calls), nothing runs, whether it sends the call
+as structured tool-call data or writes it into its text: the call is answered
+"Tool not available: … This request offered no tools", so the model can answer
+in text, and any text it sent beside the call is replaced by its next reply,
+as for any tool turn. If it calls one again on the next turn, the run stops
+with "Agent stopped: the model called <tools> 2 turns in a row, but this
+request offered no tools, so nothing ran.", naming every tool it called in
+those turns. A request that offers some tools, but neither the one called nor
+`load_tools`, answers "Tool not available: … This request did not offer it".
+A call to a tool the conversation does not allow at all is answered "Tool not
+permitted: …" instead, as on any send.
 The app asks a local server (llama.cpp,
 Ollama, vLLM and similar) for its context window when you open a chat or
 choose its model (including a blank Model, which uses the model the server
@@ -167,9 +175,9 @@ with about 8,000 tokens (for example a llama.cpp server started with
 carries only a compact fallback: `find_tools` and `load_tools`, which must
 look a tool up and load it before the model can call it, and the reader for
 sub-agent reports. `load_tools` only works alone in its tool batch: when a
-model sends it beside other calls, nothing is loaded, the other calls still
-run, and the model is told to call `load_tools` alone next with the ids it
-asked for. When even those do not fit beside a long conversation,
+model sends it beside other calls, nothing is loaded, the other calls are
+handled separately (each gets its own result), and the model is told to call
+`load_tools` alone next with the ids it asked for. When even those do not fit beside a long conversation,
 the send carries the light set instead, if that fits — with plain chat's
 short prompt, and no sub-agents, skills or chat forks, so a model that names
 one anyway runs nothing — and otherwise no tools. With ask-you-a-question

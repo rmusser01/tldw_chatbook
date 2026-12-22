@@ -32,6 +32,7 @@ from uuid import uuid4
 
 if TYPE_CHECKING:
     from tldw_chatbook.Agents.workflow_models import WorkflowTaskClaim
+    from tldw_chatbook.Chat.console_tool_chip import ToolSurfaceSelection
     from tldw_chatbook.Agents.local_tool_provider import RunAdmittedWorkspaceRoot
     from tldw_chatbook.Agents.run_log_paging import RunLogPage, RunLogPageCursor
     from tldw_chatbook.Agents.execution_capacity import ExecutionOwner, OwnedOperation, RuntimeCapacity
@@ -4041,6 +4042,9 @@ class _StreamingModelAdapter:
                     with self._live_usage_sequence_lock:
                         self._failed_live_usage_sequences.discard(usage_sequence)
 
+    # TASK-47849: AgentService asks this seam for calls a tool-less request hears.
+    chat_call.answers_unoffered_calls = True  # type: ignore[attr-defined]
+
     def _chat_call_impl(
         self,
         *,
@@ -6411,7 +6415,7 @@ class ConsoleAgentBridge:
         turn_skill_bindings: tuple[str, ...] = (),
         on_request_tools: Callable[[tuple[str, ...], tuple[str, ...]], None]
         | None = None,
-        on_tool_surface_selected: Callable[[Any], None] | None = None,
+        on_tool_surface_selected: Callable[[ToolSurfaceSelection], None] | None = None,
         turn_bundle_block: str = "",
         request_skill_install_confirm: Callable[[str], bool] | None = None,
         request_skill_script_confirm: Callable[[dict], dict] | None = None,
@@ -6680,7 +6684,7 @@ class ConsoleAgentBridge:
         code_review_provider: Any | None = None,
         on_request_tools: Callable[[tuple[str, ...], tuple[str, ...]], None]
         | None = None,
-        on_tool_surface_selected: Callable[[Any], None] | None = None,
+        on_tool_surface_selected: Callable[[ToolSurfaceSelection], None] | None = None,
         session_disabled_tools: Collection[str] = (),
         _workflow_preparation: Any | None = None,
         native_provider_dispatched: Callable[[], None] | None = None,

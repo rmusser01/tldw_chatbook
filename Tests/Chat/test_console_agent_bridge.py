@@ -11331,7 +11331,7 @@ def test_live_usage_tool_call_progress_publishes_the_tool_and_its_growth():
     )
 
 
-def _progress_adapter_run(gateway, monkeypatch, resolution=None):
+def _progress_adapter_run(gateway, monkeypatch, resolution=None, **call_kwargs):
     """One primary chat_call against ``gateway`` under a 0.1 s stall window."""
     monkeypatch.setattr(console_agent_bridge, "_stall_timeout_seconds", lambda: 0.1)
     store = ConsoleChatStore()
@@ -11356,7 +11356,9 @@ def _progress_adapter_run(gateway, monkeypatch, resolution=None):
     try:
         with adapter.run_scope("run", "primary"):
             return (
-                adapter.chat_call(messages_payload=[{"role": "user", "content": "hi"}]),
+                adapter.chat_call(
+                    messages_payload=[{"role": "user", "content": "hi"}], **call_kwargs
+                ),
                 events,
                 store.get_message(assistant.id).content,
             )
@@ -11398,35 +11400,59 @@ def test_streamed_tool_call_progress_keeps_the_turn_alive_past_the_stall_window(
     assert {event.text for event in progress} == {"fs_write"}
 
 
-@pytest.mark.bootstrap_profile
-def test_a_tool_call_the_request_never_offered_reaches_the_agent(monkeypatch):
-    """TASK-47849: the agent seam asks the real gateway for every call, so a
-    model's fs_write on a request with no tools comes back as a tool call
-    instead of an empty reply the loop counts as an empty turn."""
-
+def _prose_and_fs_write(prose):
     def chat_api_call(**kwargs):
         assert "tools" not in kwargs
+        if prose:
+            yield {"choices": [{"delta": {"content": prose}}]}
         opening = {"index": 0, "id": "w1", "type": "function"}
         yield {"choices": [{"delta": {"tool_calls": [
             {**opening, "function": {"name": "fs_write", "arguments": "{}"}}
         ]}}]}
 
-    gateway = ConsoleProviderGateway(chat_api_call_fn=chat_api_call)
-    resolution = _test_resolution(
-        provider="vllm",
-        execution_key="vllm",
-        readiness_key="vllm",
-        base_url="http://127.0.0.1:9188/v1",
-        model="m",
-        streaming=True,
-    )
+    return ConsoleProviderGateway(chat_api_call_fn=chat_api_call)
+
+
+_VLLM_STREAMING = dict(
+    provider="vllm",
+    execution_key="vllm",
+    readiness_key="vllm",
+    base_url="http://127.0.0.1:9188/v1",
+    model="m",
+    streaming=True,
+)
+
+
+@pytest.mark.bootstrap_profile
+def test_a_tool_call_the_request_never_offered_reaches_the_agent(monkeypatch):
+    """TASK-47849: a tool-less agent request asks the real gateway for every
+    call, so a model's fs_write comes back as a tool call instead of an empty
+    reply the loop counts as an empty turn."""
     response, _events, content = _progress_adapter_run(
-        gateway, monkeypatch, resolution=resolution
+        _prose_and_fs_write(""),
+        monkeypatch,
+        resolution=_test_resolution(**_VLLM_STREAMING),
+        accept_tool_calls=True,
     )
 
     (call,) = response["choices"][0]["message"]["tool_calls"]
     assert call["function"] == {"name": "fs_write", "arguments": "{}"}
     assert content == ""
+
+
+@pytest.mark.bootstrap_profile
+def test_a_request_that_does_not_accept_calls_keeps_its_prose(monkeypatch):
+    """TASK-47849 review: every agent call used to ask for calls, so a fenced
+    request with tools wiped prose streamed beside a structured call the loop
+    then dropped, and the run completed with a blank reply."""
+    response, _events, content = _progress_adapter_run(
+        _prose_and_fs_write("Here is my answer."),
+        monkeypatch,
+        resolution=_test_resolution(**_VLLM_STREAMING),
+    )
+
+    assert "tool_calls" not in response["choices"][0]["message"]
+    assert content == "Here is my answer."
 
 
 @pytest.mark.bootstrap_profile

@@ -5444,8 +5444,14 @@ class ConsoleProviderGateway:
                     raise
                 self._note_provider_outcome(_trace_signals, None)
                 response.raise_for_status()
+                try:  # decoded once; a non-JSON body carries no calls
+                    decoded = response.json()
+                except json.JSONDecodeError:
+                    if call_signals is not None or native_prefill_request is not None:
+                        raise
+                    decoded = None
                 if call_signals is not None or native_prefill_request is not None:
-                    payload_response = response.json()
+                    payload_response = decoded
                     if isinstance(payload_response, Mapping):
                         if (
                             native_prefill_request is not None
@@ -5461,7 +5467,7 @@ class ConsoleProviderGateway:
                         _record_gateway_native_usage(payload_response)
                 structured_event = (
                     _structured_local_thinking(
-                        response.json(), provider=provider, model=model, protocol=protocol
+                        decoded or {}, provider=provider, model=model, protocol=protocol
                     )
                     if thinking_stream_disposition == "displayable" or local_structured_thinking
                     else None
@@ -5489,7 +5495,7 @@ class ConsoleProviderGateway:
                 if payload.get("tools") or accept_tool_calls:
                     accumulator = _ToolCallAccumulator()
                     accumulator.feed_payload(
-                        response.json(), native=native_prefill_request is not None
+                        decoded, native=native_prefill_request is not None
                     )
                     if native_prefill_request is not None:
                         accumulator.validated_native_calls()
@@ -6005,9 +6011,9 @@ class ConsoleProviderGateway:
                 yielded too instead of dropped (TASK-47849).
 
         Yields:
-            Assistant-visible content chunks, and -- only when ``tools`` was
-            passed and the provider returned native tool-calls -- a final
-            ``ProviderToolCalls``.
+            Assistant-visible content chunks, and -- when ``tools`` was passed
+            or ``accept_tool_calls`` is set, and the provider returned native
+            tool-calls -- a final ``ProviderToolCalls``.
         """
 
         from .reasoning_prefill import PrefillUnsupportedError
@@ -7279,7 +7285,9 @@ class ConsoleProviderGateway:
                         if visible
                         else False
                     )
-                    if structured_seen and synthetic:
+                    if synthetic and (
+                        structured_seen or (accumulator is not None and accumulator.calls())
+                    ):  # TASK-47849: no fallback copy beside a collected call
                         continue
                     if signals is not None and visible:
                         # M3: the fallback UI copy this loop can receive
@@ -7330,6 +7338,8 @@ class ConsoleProviderGateway:
                     else ()
                 )
                 if unoffered:
+                    if signals is not None:
+                        signals.record_exchange_tool_calls(unoffered)
                     enqueue(_QueueItem.native_tool_calls(unoffered, None))
                 elif request.tools and accumulator is not None:
                     calls = accumulator.calls()

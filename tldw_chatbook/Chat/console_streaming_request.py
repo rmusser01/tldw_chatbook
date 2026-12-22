@@ -80,6 +80,7 @@ def chat_call_impl(
         if per_call_kwargs.get(kwarg) is not None
     }
     api_base_url = per_call_kwargs.pop("api_base_url", None)
+    accept_tool_calls = bool(per_call_kwargs.pop("accept_tool_calls", False))
     execution_provider = str(per_call_kwargs.pop("execution_provider", "") or "")
     # Any keys still in per_call_kwargs stay ignored, exactly as before.
     # Same-target decision keys on the parent's RAW selection identity,
@@ -612,8 +613,9 @@ def chat_call_impl(
 
         if isinstance(self._gateway, bridge.ConsoleProviderGateway):
             stream_kwargs["emission_observer"] = observe_emission
-            # TASK-47849: the loop answers a call to a tool it never offered.
-            stream_kwargs["accept_tool_calls"] = True
+            # TASK-47849: the loop answers a call on a request that offered
+            # no tools; a fenced request with tools never hears structured ones.
+            stream_kwargs["accept_tool_calls"] = accept_tool_calls
             observer = getattr(self, "_first_skill_cost_observer", None)
             if (
                 route is bridge.ConsoleRequestRoute.AGENT_FIRST

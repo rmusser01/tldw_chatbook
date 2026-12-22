@@ -2788,7 +2788,7 @@ def test_load_tools_beside_another_call_says_what_to_resend(db):
     load, find = results
     expected = (
         "Nothing was loaded: call load_tools alone in its own tool batch. "
-        "The other 1 call(s) in this batch still ran; see their own results. "
+        "The other 1 call(s) in this batch were handled separately; see their own results. "
         'Next turn, call load_tools alone with ids ["fake:t0"].'
     )
     assert expected in load["result"]
@@ -2814,7 +2814,7 @@ _UNOFFERED_T0 = (
 )
 
 
-def _run_no_tools(db, replies, native, allowed_tools=("t0",)):
+def _run_no_tools(db, replies, shape, allowed_tools=("t0",)):
     registry = ToolCatalogRegistry()
     registry.register_provider(FakeBigProvider())
     config = AgentConfig(
@@ -2822,7 +2822,7 @@ def _run_no_tools(db, replies, native, allowed_tools=("t0",)):
         system_prompt="s",
         allowed_tools=allowed_tools,
         budget=RunBudget(max_steps=10),
-        native_tools=native,
+        native_tools=shape == "native",
     )
     chat = ScriptedChat(replies)
     service = AgentService(db=db, registry=registry, chat_call=chat)
@@ -2836,17 +2836,35 @@ def _run_no_tools(db, replies, native, allowed_tools=("t0",)):
     return db.get_run(run_id), outcome, chat
 
 
-def _hallucinated_t0(native):
-    if native:
-        return {"content": "", "tool_calls": [native_call("t0", {}, "c1")]}
-    return fence("t0", {})
+#: How a model calls a tool: native, a fence in its text, or (review round 1)
+#: structured tool-call data on a fenced request.
+_SHAPES = ("native", "fenced", "fenced-structured")
 
 
-@pytest.mark.parametrize("native", [True, False])
-def test_a_call_to_a_tool_the_request_never_offered_is_answered(db, native):
+def _hallucinated(shape, *names):
+    """One reply calling ``names`` (default t0) in ``shape``."""
+    names = names or ("t0",)
+    if shape == "fenced":
+        (name,) = names
+        return fence(name, {})
+    calls = [native_call(name, {}, f"c{i}") for i, name in enumerate(names)]
+    return {"content": "", "tool_calls": calls}
+
+
+def _results(run):
+    return [s["result"] for s in run["steps"] if s["kind"] == "tool_result"]
+
+
+def _stop_summary(run):
+    (error,) = [s for s in run["steps"] if s["kind"] == "error"]
+    return error["summary"]
+
+
+@pytest.mark.parametrize("shape", _SHAPES)
+def test_a_call_to_a_tool_the_request_never_offered_is_answered(db, shape):
     """TASK-47849: a model called fs_write on a request with no tools. The
     call is answered as unavailable, so the model can reply in text."""
-    run, outcome, chat = _run_no_tools(db, [_hallucinated_t0(native), "in text"], native)
+    run, outcome, chat = _run_no_tools(db, [_hallucinated(shape), "in text"], shape)
 
     assert outcome.status == RUN_DONE and outcome.final_text == "in text"
     assert "tools" not in chat.calls[0]
@@ -2856,32 +2874,69 @@ def test_a_call_to_a_tool_the_request_never_offered_is_answered(db, native):
     assert _UNOFFERED_T0 in json.dumps(chat.calls[1]["messages_payload"])
 
 
-@pytest.mark.parametrize("native", [True, False])
-def test_a_second_turn_of_unoffered_calls_stops_and_names_the_tool(db, native):
+@pytest.mark.parametrize("shape", _SHAPES)
+def test_a_second_turn_of_unoffered_calls_stops_and_names_the_tool(db, shape):
     """TASK-47849 AC#2: the stop names the tool and why it was unavailable."""
-    replies = [_hallucinated_t0(native), _hallucinated_t0(native), "unused"]
-    run, outcome, chat = _run_no_tools(db, replies, native)
+    replies = [_hallucinated(shape), _hallucinated(shape), "unused"]
+    run, outcome, chat = _run_no_tools(db, replies, shape)
 
     assert outcome.status == RUN_STUCK
     assert len(chat.calls) == 2
-    (error,) = [s for s in run["steps"] if s["kind"] == "error"]
-    assert error["summary"] == (
+    assert _stop_summary(run) == (
         "Agent stopped: the model called t0 2 turns in a row, but this request "
         "offered no tools, so nothing ran."
     )
 
 
-@pytest.mark.parametrize("native", [True, False])
-def test_a_tool_the_run_never_allowed_keeps_its_not_permitted_refusal(db, native):
+@pytest.mark.parametrize("shape", ["native", "fenced"])
+def test_the_stop_names_every_tool_the_streak_called(db, shape):
+    """TASK-47849 review: the stop named only the last turn's tools."""
+    replies = [_hallucinated(shape, "t0"), _hallucinated(shape, "t1"), "unused"]
+    run, outcome, _chat = _run_no_tools(db, replies, shape, allowed_tools=("t0", "t1"))
+
+    assert outcome.status == RUN_STUCK
+    assert _stop_summary(run).startswith("Agent stopped: the model called t0, t1 2 turns")
+
+
+@pytest.mark.parametrize("shape", _SHAPES)
+def test_an_empty_reply_between_unoffered_calls_restarts_the_streak(db, shape):
+    """TASK-47849 review: an empty turn ends the streak of unoffered calls,
+    as a text turn does, so the next such call is a first one again."""
+    replies = [_hallucinated(shape), "", _hallucinated(shape), "in text"]
+    _run, outcome, _chat = _run_no_tools(db, replies, shape)
+
+    assert outcome.status == RUN_DONE and outcome.final_text == "in text"
+
+
+@pytest.mark.parametrize("shape", ["native", "fenced-structured"])
+def test_a_mixed_batch_answers_each_call_and_counts_the_allowed_one(db, shape):
+    """TASK-47849 review: one allowed and one never-allowed call on a
+    tool-less request: each keeps its own answer, and only the allowed tool
+    counts toward (and is named by) the stop. (t9 then t8: the same pair
+    twice is the cycle breaker's.)"""
+    replies = [_hallucinated(shape, "t0", "t9"), _hallucinated(shape, "t0", "t8"), "unused"]
+    run, outcome, _chat = _run_no_tools(db, replies, shape)
+
+    assert outcome.status == RUN_STUCK
+    assert _results(run) == [
+        _UNOFFERED_T0,
+        "ERROR: Tool not permitted: t9",
+        _UNOFFERED_T0,
+        "ERROR: Tool not permitted: t8",
+    ]
+    assert _stop_summary(run).startswith("Agent stopped: the model called t0 2 turns")
+
+
+@pytest.mark.parametrize("shape", _SHAPES)
+def test_a_tool_the_run_never_allowed_keeps_its_not_permitted_refusal(db, shape):
     """TASK-47849 review: a tool-less sub-agent calling calculator heard
     "Tool not permitted" before; the unoffered-tool answer must not replace
     it, and repeated refusals stay the existing breakers' business."""
-    replies = [_hallucinated_t0(native), _hallucinated_t0(native), "in text"]
-    run, outcome, _chat = _run_no_tools(db, replies, native, allowed_tools=("t1",))
+    replies = [_hallucinated(shape), _hallucinated(shape), "in text"]
+    run, outcome, _chat = _run_no_tools(db, replies, shape, allowed_tools=("t1",))
 
     assert outcome.status == RUN_DONE
-    results = [s["result"] for s in run["steps"] if s["kind"] == "tool_result"]
-    assert results == ["ERROR: Tool not permitted: t0"] * 2
+    assert _results(run) == ["ERROR: Tool not permitted: t0"] * 2
 
 
 # --- Q7: disclosure (initial active set, find_tools, load_tools) must

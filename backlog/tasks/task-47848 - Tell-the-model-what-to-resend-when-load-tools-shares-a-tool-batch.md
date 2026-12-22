@@ -19,7 +19,7 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 The refusal states that nothing was loaded, that the other calls in the batch ran, and to call load_tools alone next with the requested ids listed
+- [x] #1 The refusal states that nothing was loaded, that the other calls in the batch were handled separately (each has its own result), and to call load_tools alone next with the requested ids listed (amended 2026-12-22, review round 1: the other calls may be refused, denied, held by an emergency stop or not dispatched after a Stop, so 'ran' was not always true)
 - [x] #2 The pinned test is updated deliberately and still enforces the alone-in-batch rule
 <!-- AC:END -->
 
@@ -40,6 +40,8 @@ The alone-in-batch rule is unchanged (Agents/agent_runtime.py _phase_prepare set
 Tests: the pinned test_load_tools_replaces_the_working_set_only_when_alone_in_its_batch now asserts the new copy for a mixed batch and a two-load batch, that the working set and the committed names stay unchanged, and that a lone call still loads. A new loop-level test (Tests/Agents/test_agent_service.py::test_load_tools_beside_another_call_says_what_to_resend) runs a native two-call batch through AgentService and checks the find_tools call ran and the refusal text reached the next request; it is red on cea07dab0e. Fenced text tool calls carry one call per reply, so the batch case is native-only.
 
 agent_runtime.py measured 4,207; +4 -> 4,211, pin raised with a dated comment (owner rule). User guide: Docs/User_Guide/console/agent-runs-and-tools.md (compact fallback paragraph).
+
+**Review round 1 (2026-12-22).** 'still ran' was not always true: the other calls can be refused, denied, held by an emergency stop, or never dispatched after a Stop. AC #1 was amended first, then the copy now reads 'The other N call(s) in this batch were handled separately; see their own results.' (same pinned tests, updated deliberately; the user guide sentence too).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

@@ -47,9 +47,9 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 - Loop: ModelTurn.offered_tool_names records the names each request offered (agent_request_execution.call_model, both protocols; None for a restored batch). On a request that offered none, _phase_prepare answers each call with 'Tool not available: <name>. This request offered no tools, so nothing ran. Answer in plain text.', for both native and fenced calls. _phase_unoffered_tool_breaker ends the run on a second such turn in a row, with 'Agent stopped: the model called <name> 2 turns in a row, but this request offered no tools, so nothing ran.' The 'Agent stopped:' copy is shown as is by _agent_failure_visible_copy.
 
 **Decisions.**
-- The check covers only a request that offered no tools. When some tools were offered, the existing refusals already answer the model by name ('Tool not permitted', or 'schema not loaded, call load_tools'), and their load_tools hint is still useful.
+- The check covered only a request that offered no tools. When some tools were offered, the existing refusals answered the model by name ('Tool not permitted', or 'schema not loaded, call load_tools'). Corrected in review round 1: that load_tools hint was wrong on a request that does not offer load_tools (the light set, full mode's light rung), so those requests now answer 'Tool not available' too (below).
 - The second-turn stop reuses EMERGENCY_STOP_HELD_TURN_LIMIT (2), mirroring the emergency-stop breaker. The first refusal is the model's chance to answer in text, and the old behaviour also ended after two turns.
-- Known ceiling: a fenced (native-off) run still ignores a structured tool call, because call_model reads tool_calls only on the native protocol.
+- Known ceiling (closed in review round 1, below): a fenced (native-off) run still ignored a structured tool call, because call_model read tool_calls only on the native protocol.
 
 **Tests (red at cea07dab0e or by mutation).**
 - Gateway: generic route; direct llama.cpp streaming and non-streaming (Tests/Chat/test_console_provider_gateway.py).
@@ -64,6 +64,14 @@ The unoffered answer, and the second-turn stop, now cover only tools the run all
 
 - Regression test: Tests/Agents/test_agent_service.py::test_a_tool_the_run_never_allowed_keeps_its_not_permitted_refusal, native and fenced. It fails without the fix and passes with it.
 - agent_runtime.py pin: 4,248 -> 4,257 (+9), dated.
+
+**Review round 1 (2026-12-22).**
+- Fenced runs (Major). A fenced request that offered no tools now turns a structured call into an id-less fence call (agent_request_execution.call_model), so the loop answers it and counts it toward the stop, as on the native path. The seam asks the gateway for such calls only when the request offered no tools: AgentService passes `accept_tool_calls` when its schemas are empty and its chat_call opts in (`answers_unoffered_calls`, set on the Console adapter's chat_call and on the plugin-checked wrapper, which the old isinstance check missed). A fenced request that offers tools never hears structured calls, so prose streamed beside one is no longer wiped for a call the loop drops. Prose beside an answered call is replaced by the next turn's reply, as on the native path.
+- Gateway. On the generic route, no fallback copy ('Provider returned no assistant content.' or the unsupported-shape copy) is yielded beside a collected call; the filter uses the synthetic flag, not string equality. The unoffered branch records the call for the Inspector. The direct llama.cpp completion decodes its body once; a non-JSON body is no reply for the agent seam, as for a plain caller (callers with signals or a native prefill still raise, as before).
+- Loop. The stop names every tool of the streak; an empty turn restarts the streak; a turn the emergency stop held does not count. A request that offered some tools, but neither the one called nor load_tools, answers 'Tool not available: X. This request did not offer it, so nothing ran. Use only the tools this request offered.' (decided in the runtime's _phase_prepare, so agent_service.py does not grow); such turns do not count toward the stop, which stays specific to tool-less requests.
+- Types and names: the Tools chip pipeline is typed ToolSurfaceSelection, and its names no longer say count (tool_surface, console_tool_surfaces, _publish_tool_surface, _console_tool_surface). chat_screen.py shrank by 3 lines.
+- Tests (each red at d9f67084fe or by mutation, in a throwaway worktree): Tests/Agents/test_agent_service.py (fenced-structured shape for answered/stopped/never-allowed; streak union; empty-turn reset; mixed batch), Tests/Agents/test_emergency_stop_tool_hold.py::test_a_held_turn_does_not_count_toward_the_unoffered_tool_stop, Tests/Chat/test_console_provider_gateway.py (no fallback copy beside a call, Inspector record, non-JSON body), Tests/Chat/test_console_light_surface_context_meter.py (real-gateway fenced send, both shapes; fenced send with tools keeps its prose; the light send's left-out tool is not available).
+- Pins: agent_runtime.py 4,257 -> 4,282 (+25), console_provider_gateway.py 8,380 -> 8,390 (+10), both dated.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

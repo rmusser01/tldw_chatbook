@@ -1188,6 +1188,7 @@ class LoopState:
     #: stop held (``_phase_emergency_stop_breaker``).
     consecutive_stop_held_turns: int = 0
     consecutive_unoffered_turns: int = 0  # TASK-47849
+    unoffered_streak_names: tuple[str, ...] = ()
     context_trace_reserved: bool = False
     # --- This turn. ---
     turn: ModelTurn | None = None
@@ -1462,9 +1463,12 @@ def _dispatch_load_tools(call: ToolCall, state: LoopState) -> Any:
     else:
         ids = []
     if not state.load_batch_exclusive:
-        # TASK-47848: say nothing loaded, that the rest ran, and what to resend.
+        # TASK-47848: say nothing loaded, that the rest are separate, what to resend.
         others = sum(other.name != LOAD_TOOLS_NAME for other in state.calls)
-        ran = f" The other {others} call(s) in this batch still ran; see their own results."
+        ran = (
+            f" The other {others} call(s) in this batch were handled separately;"
+            " see their own results."
+        )
         resend = f"with ids {json.dumps(ids)}" if ids else "with the ids you need"
         error = (
             "Nothing was loaded: call load_tools alone in its own tool batch."
@@ -3037,6 +3041,7 @@ def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
     # of the transcript and the run log.
     if not str(turn.text or "").strip():
         state.consecutive_empty_turns += 1
+        state.consecutive_unoffered_turns, state.unoffered_streak_names = 0, ()
         if state.consecutive_empty_turns >= EMPTY_TURN_LIMIT:
             state.add(
                 STEP_ERROR,
@@ -3184,11 +3189,9 @@ def _phase_prepare(state: LoopState) -> RunOutcome | object | None:
         if held is not None:
             scope_refusals[id(call)] = held
             continue
-        if _unoffered(state, call):
-            scope_refusals[id(call)] = (
-                f"Tool not available: {call.name}. This request offered no tools, "
-                "so nothing ran. Answer in plain text."
-            )
+        unoffered = _unoffered_refusal(state, call)
+        if unoffered is not None:
+            scope_refusals[id(call)] = unoffered
             continue
         try:
             deps.validate_tool_call(call)
@@ -4194,16 +4197,29 @@ def _phase_emergency_stop_breaker(state: LoopState) -> RunOutcome | None:
     )
 
 
-def _unoffered(state: LoopState, call: ToolCall) -> bool:
-    """TASK-47849: a call to a run tool on a request that offered no tools.
+def _unoffered_refusal(state: LoopState, call: ToolCall) -> str | None:
+    """TASK-47849: the answer to a call of a run tool its request did not offer.
 
-    A tool the run does not allow keeps its "Tool not permitted" refusal.
+    A tool the run does not allow keeps its "Tool not permitted" refusal, and
+    a request that offered load_tools keeps its load-it-first hint. ``None``
+    when the turn's offer is unknown (a restored batch).
     """
-    turn = state.turn
+    offered = None if state.turn is None else state.turn.offered_tool_names
+    if (
+        offered is None
+        or call.name in offered
+        or LOAD_TOOLS_NAME in offered
+        or call.name not in state.config.allowed_tools
+    ):
+        return None
+    if not offered:
+        return (
+            f"Tool not available: {call.name}. This request offered no tools, "
+            "so nothing ran. Answer in plain text."
+        )
     return (
-        turn is not None
-        and turn.offered_tool_names == frozenset()
-        and call.name in state.config.allowed_tools
+        f"Tool not available: {call.name}. This request did not offer it, so "
+        "nothing ran. Use only the tools this request offered."
     )
 
 
@@ -4211,19 +4227,28 @@ def _phase_unoffered_tool_breaker(state: LoopState) -> RunOutcome | None:
     """After the batch: a second turn of calls no request offered ends the run.
 
     The first such turn hands the refusal to the model, its chance to answer
-    in text; a second one shows it will keep calling (TASK-47849).
+    in text; a second one shows it will keep calling (TASK-47849). Only a
+    request that offered no tools at all counts; the stop names every tool
+    the streak called.
     """
-    unoffered = [call.name for call in state.calls if _unoffered(state, call)]
-    if not unoffered or state.stop_held:
-        state.consecutive_unoffered_turns = 0
+    turn = state.turn
+    names = (
+        []
+        if state.stop_held or turn is None or turn.offered_tool_names != frozenset()
+        else [call.name for call in state.calls if _unoffered_refusal(state, call)]
+    )
+    if not names:
+        state.consecutive_unoffered_turns, state.unoffered_streak_names = 0, ()
         return None
     state.consecutive_unoffered_turns += 1
+    state.unoffered_streak_names = tuple(
+        dict.fromkeys((*state.unoffered_streak_names, *names))
+    )
     if state.consecutive_unoffered_turns < EMERGENCY_STOP_HELD_TURN_LIMIT:
         return None
     state.coherent_len = len(state.messages)
-    names = ", ".join(dict.fromkeys(unoffered))
     summary = (
-        f"Agent stopped: the model called {names} "
+        f"Agent stopped: the model called {', '.join(state.unoffered_streak_names)} "
         f"{state.consecutive_unoffered_turns} turns in a row, but this request "
         "offered no tools, so nothing ran."
     )

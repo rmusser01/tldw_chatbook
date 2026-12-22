@@ -835,8 +835,8 @@ async def _run_agent_reply(
             change_review_skipped_roots=(turn_context.change_review_skipped_roots),
             on_request_tools=on_request_tools,
             on_tool_surface_selected=(
-                lambda count: reply_loop.call_soon_threadsafe(
-                    self._publish_selected_tool_count, session_id, count
+                lambda selection: reply_loop.call_soon_threadsafe(
+                    self._publish_tool_surface, session_id, selection
                 )
             ),
             turn_skill_bindings=skill_bindings,

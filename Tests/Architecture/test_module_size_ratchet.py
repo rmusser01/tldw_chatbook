@@ -2050,7 +2050,11 @@ _BUDGETS: dict[str, int] = {
     # seam's accept_tool_calls flag reaches both llama.cpp paths and the
     # generic route, so a call to a tool the request never offered is yielded
     # instead of dropped.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8380,
+    # 2026-12-22, TASK-47849 review round 1 (same rule): 8380 -> 8390 (+10),
+    # exact. No fallback copy beside a collected unoffered call (+2), the
+    # Inspector records that call (+2), and the direct llama.cpp completion
+    # decodes its body once, so a non-JSON body is no reply there too (+6).
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8390,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,
@@ -2443,7 +2447,11 @@ _BUDGETS: dict[str, int] = {
     # such turn ends the run with copy that names the tool.
     # 2026-12-21, TASK-47849 review fix (same rule): 4248 -> 4257 (+9), exact.
     # A tool the run never allowed keeps its "Tool not permitted" refusal.
-    "tldw_chatbook/Agents/agent_runtime.py": 4257,
+    # 2026-12-22, TASK-47849 review round 1 (same rule): 4257 -> 4282 (+25),
+    # exact. The stop names every tool of the streak, an empty turn restarts
+    # it, a request offering neither the tool nor load_tools answers "Tool not
+    # available", and the TASK-47848 copy no longer says the other calls ran.
+    "tldw_chatbook/Agents/agent_runtime.py": 4282,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.
