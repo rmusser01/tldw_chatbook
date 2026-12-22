@@ -4,32 +4,42 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
 
 * Rule A: a value is hidden only under a key whose last word names a secret
   (``is_secret_name``).
-* Rule B (rounds 15 to 18): quoted or not, a span is hidden only when its
+* Rule B (rounds 15 to 19): quoted or not, a span is hidden only when its
   value is one inert token (``_INERT_RE``): no whitespace of any kind, no
   shell metacharacter, no quote or backslash (a hidden one changes how the
   rest of the line reads), no ``$(``, ``${`` or backtick, and no leading path
   (``/``, ``./``, ``../``, ``~``, ``C:/``), ``$`` or ``!``, at its start or
-  after any ``=`` in it (round 18: ``Bearer GIT_SSH=/abs/x`` hid as a token,
-  and git ran ``/abs/x``). Every text-mode span goes through that check in
+  after any ``=`` or ``:`` in it (round 18: ``Bearer GIT_SSH=/abs/x`` hid as
+  a token, and git ran ``/abs/x``; round 19: ``PATH=ab:/abs/bin`` put a shim
+  on git's PATH). Every text-mode span goes through that check in
   ``_literal_span`` (values, URL userinfo, curl's ``-u``, an Authorization
-  header's credential), and so do every word of a token, each value the URL
-  stage masks, and an unverified key block's runs and short last line (which
-  shows if it holds ``/``); only a verified key block (Rule C b) and the
-  fixed-shape BEGIN/END markers are exempt. A URL is masked where each value
-  stands and never re-serialized (``urlencode`` turned ``&/abs/x&`` into
-  ``&%2Fabs%2Fx=&``), its scheme shows (git runs ``git-remote-<scheme>``), it
-  is read with tabs and line breaks dropped as urlsplit reads it, over lines
-  too, and a nested URL that hides anything is masked whole; no value hides
-  past a tab or line break after its ``=``, where a shell splits words (round
-  18: bash ran the word after ``&token=<TAB>``). An argv element reads as
-  text does, masked in place, and is never hidden whole (rounds 17 to 18: git
-  ran the ``--upload-pack`` marker beside a credential); only a key block
-  that decodes hides there, and Rule A adds a secret flag's value, a
-  secret-named ``key=value``, the part after the first ``:`` of the element
-  after curl's ``-u`` or ``--user``, and the glued ``-pPASSWORD`` of the
-  mysql family (elsewhere ``-p2222`` is a port). Position rule: a key that is
-  also a command (the closed ``_COMMAND_SECRETS`` list: ``pwd``, ``passwd``,
-  ``pass``, ``jwt``...) is hidden only at the start of its statement
+  header's credential, a token68 that ends its word), and so do every word of
+  a token, each value the URL stage masks, and an unverified key block's runs
+  and short last line (which shows if it holds ``/``); only a verified key
+  block (Rule C b) and the fixed-shape BEGIN/END markers are exempt. A URL is
+  masked where each value stands and never re-serialized (``urlencode``
+  turned ``&/abs/x&`` into ``&%2Fabs%2Fx=&``), its scheme shows (git runs
+  ``git-remote-<scheme>``), it is read with tabs and line breaks dropped as
+  urlsplit reads it, over lines too, and a nested URL that hides anything is
+  masked whole; no value hides past a tab or line break after its ``=``,
+  where a shell splits words (round 18: bash ran the word after
+  ``&token=<TAB>``). Curl's ``-u`` hides only in a statement whose command
+  word is curl (``_CURL_STATEMENT_RE``, round 19: GNU sed ran
+  ``sed -u s:.*:/x:e``). An argv element reads as text does, masked in place,
+  and is never hidden whole (rounds 17 to 18: git ran the ``--upload-pack``
+  marker beside a credential); only a key block that decodes hides there, and
+  Rule A adds, each only as one inert word (round 19: argv runs, and
+  ``sh -c "GH_TOKEN=abc; /abs/x"`` hid the command), a secret flag's value, a
+  secret-named ``key=value``, the part after the first ``:`` of curl's ``-u``
+  or ``--user`` value, and the glued ``-pPASSWORD`` of the mysql family
+  (elsewhere ``-p2222`` is a port). The program is the first element, or a
+  ``program`` or ``command`` key beside ``argv``, ``args`` or ``arguments``.
+  A flag takes no value when it is a glued ``-xVALUE``
+  (``env -uGH_TOKEN /abs/x`` hid the path), when a word of it is ``no``,
+  ``skip``, ``ask``, ``prompt`` or ``stdin``, or when it is mysql's bare
+  ``--password``, which prompts. Position rule: a key that is also a command
+  (the closed ``_COMMAND_SECRETS`` list: ``pwd``, ``passwd``, ``pass``,
+  ``jwt``...) is hidden only at the start of its statement
   (``_starts_statement``), where it names a variable: after a line start,
   ``;``, ``&``, ``|`` or ``(`` (not a redirect's ``>|``, ``>&``, ``<&``),
   reserved words such as ``then``, ``!``, ``time`` or ``coproc``, a
@@ -41,29 +51,33 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
   the command after it the "value"
   (``NOTE="see password="; /abs/marker; echo "done"``). Accepted ceilings:
   (i) a single token used as a command name is hidden: npm's
-  ``"scripts": {"token": "reboot"}``, a key block's short last line without
-  ``/``, a name given by ``eval`` or a function, any secret word that is a
-  command on the user's PATH but not in the closed list (``alias jwt=reboot``
-  hid until round 17 added jwt-cli's ``jwt``), and a relative ``dir/file``,
-  which runs only an executable an attacker already placed (base64 values
-  hold ``/``, so it cannot be refused); (ii) a hidden token glued onto a
-  visible word runs with it (``/abs/dir/"password="x"`` runs
-  ``/abs/dir/password=x``), though the visible ``/abs/dir/`` shows that
-  something runs; (iii) a BEGIN marker glued to an assignment
-  (``x=-----BEGIN RSA PRIVATE KEY``) makes its label's first word a command,
-  so only the real labels are read, and none of them names a standard
-  command. Details' Show hidden values reads each. The price, in the text
-  view only: a passphrase with a space, ``&``, ``()``, a quote or a
-  backslash, a bearer token or unverified key line starting with a path, a
-  URL's values past a ``;``, ``|`` or ``$(`` or with a tab or line break
-  after the ``=`` (``api_key=S<TAB>K`` shows ``K``), and a command-named key
-  anywhere but a statement's start (a JSON key after a comma, a YAML
-  ``- pwd:`` item, ``case a in a) pwd=x``, a line after a comment that ends
-  in ``\\`` such as ``# C:\\dir\\``, after a CR-only line end, or after a run
-  of 256 or more ``\\``, read as continued since its parity is not counted)
-  show; a verified key block stays hidden whole, and a tool argument named as
-  a secret is hidden whole (Rule A). In argv, ``-pX`` hides only when the
-  first element names mysql, mysqldump, mariadb or mysqladmin.
+  ``"scripts": {"token": "reboot"}``, an argv ``--token reboot``, a key
+  block's short last line without ``/``, a name given by ``eval`` or a
+  function, any secret word that is a command on the user's PATH but not in
+  the closed list (``alias jwt=reboot`` hid until round 17 added jwt-cli's
+  ``jwt``), and a relative ``dir/file``, which runs only an executable an
+  attacker already placed (base64 values hold ``/``, so it cannot be
+  refused); (ii) a hidden token glued onto a visible word runs with it
+  (``/abs/dir/"password="x"`` runs ``/abs/dir/password=x``), though the
+  visible ``/abs/dir/`` shows that something runs; (iii) a BEGIN marker glued
+  to an assignment (``x=-----BEGIN RSA PRIVATE KEY``) makes its label's first
+  word a command, so only the real labels are read, and none of them names a
+  standard command. Details' Show hidden values reads each. The price, in the
+  text view only: a passphrase with a space, ``&``, ``()``, a quote or a
+  backslash, a bearer token or unverified key line starting with a path, in
+  argv a value with a space, a path or a line break (``--password 'a b'``),
+  ``sshpass -pSECRET`` and curl's glued ``-uuser:pass``, curl's ``-u``
+  outside a curl statement or after a wrapper's own options
+  (``sudo -u root curl``, ``env curl``), a URL's values past a ``;``, ``|``
+  or ``$(`` or with a tab or line break after the ``=`` (``api_key=S<TAB>K``
+  shows ``K``), and a command-named key anywhere but a statement's start (a
+  JSON key after a comma, a YAML ``- pwd:`` item, ``case a in a) pwd=x``, a
+  line after a comment that ends in ``\\`` such as ``# C:\\dir\\``, after a
+  CR-only line end, or after a run of 256 or more ``\\``, read as continued
+  since its parity is not counted) show; a verified key block stays hidden
+  whole, and a tool argument named as a secret is hidden whole (Rule A). In
+  argv, ``-pX`` hides only when the program is mysql, mysqldump, mariadb or
+  mysqladmin.
 * Rule C (round 14): a hidden span crosses a line break only for
   (a) a JSON value on the line after its key, in a file named ``.json``,
   ``.jsonc`` or ``.json5`` (a JSON string holds no raw line break, so it
@@ -284,9 +298,10 @@ _DESCRIPTIVE_WORDS = frozenset(
 #: ``~``, ``C:/``) or ``!``, a YAML tag or git alias; ``$`` counts only where
 #: it expands (``$X``, ``$(``, ``${``). A backslash path cannot be inert at
 #: all, so the lookahead needs only the ``/`` forms. Round 18: the same leads
-#: are refused after any ``=`` in it (``GIT_SSH=/abs/x`` runs ``/abs/x``).
+#: are refused after any ``=`` in it (``GIT_SSH=/abs/x`` runs ``/abs/x``), and
+#: round 19 after any ``:`` (``PATH=ab:/abs/bin`` put the shim on git's PATH).
 _INERT_LEAD = r"(?![$/!~]|\.{1,2}/|[A-Za-z]:/)"
-_INERT_RE = re.compile(rf"{_INERT_LEAD}(?:[^\s`|;&<>()$'\"\\=]|\$(?![({{])|={_INERT_LEAD})++")
+_INERT_RE = re.compile(rf"{_INERT_LEAD}(?:[^\s`|;&<>()$'\"\\=:]|\$(?![({{])|[=:]{_INERT_LEAD})++")
 _RUNS_RE = re.compile(r"\$[({]|`")  # a tool argument that runs or expands (structured mode)
 #: A JSON value on the line after its key (round 10) is hidden only when
 #: its key leads its line, as in a JSON object (after ``#`` it is a comment).
@@ -393,18 +408,37 @@ _SECTION_RE = re.compile(r"(?m)^[ \t]*+\[\[?[A-Za-z0-9_.\"'][^\]\r\n]{0,127}\]\]
 _CONFIG_SUFFIXES = (".env", ".ini", ".cfg", ".conf", ".toml", ".yaml", ".yml", ".json", ".properties")
 _JSON_SUFFIXES = (".json", ".jsonc", ".json5")  # Rule C (a)
 _LINE_BREAK_RE = re.compile(r"[\r\n\x85\u2028\u2029]")  # YAML 1.1 reads NEL, LS and PS as breaks too
+#: curl's ``-u user:password`` (round 7); never an expansion. Round 19: only
+#: in a curl statement (``_CURL_STATEMENT_RE``): GNU sed ran ``sed -u
+#: s:.*:/x:e``, and ``docker run -u 1000:1000`` and ``date -u +%H:%M`` hid.
+#: It starts with its ``-`` so the scan skips ahead to one.
+_CURL_USER_RE = re.compile(
+    r"-(?<=\s-)(?:u|-user)[ =]"
+    r"(?P<info>[^\s\"'`$|;&<>():]{1,256}+:[^\s\"'`$|;&<>()]{1,256}+)(?=[\s\"']|\Z)"
+)
+#: A statement whose command word is curl, read to its end: from where
+#: ``_starts_statement`` starts one (or a backtick), past ``then``-style
+#: words, ``sudo``, a ``$`` prompt and ``NAME=x``, over quotes and ``\``
+#: line ends. Each alternative starts on its own character, so it is linear.
+_CURL_STATEMENT_RE = re.compile(
+    r"(?m)(?:^|(?<![\\<>])[;&|(`])[ \t]*+"
+    rf"(?:(?:then|do|else|elif|if|while|until|!|time|sudo|\$)[ \t]++|{_ASSIGN_WORD})*+"
+    r"(?:[^\s;&|()<>`'\"\\]*/)?curl(?:\.exe)?(?=[ \t\\])"
+    r"(?:[^;&|()`\r\n\\\"']++|\\[\s\S]|\"(?:[^\"\\]|\\[\s\S])*+\"|'[^']*+')*+"
+)
 _SPAN_PATTERNS = (  # token patterns are run separately: they extend
     # Userinfo up to the LAST @ before the host: a password may hold an @.
     # Round 18: only ``info`` hides; the scheme picks a ``git-remote-*``.
     re.compile(r"(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://(?P<info>[^\s/@:]*+:[^\s/]*)@"),
-    # curl's ``-u user:password`` (round 7); never an expansion.
-    re.compile(
-        r"(?:(?<=\s-u )|(?<=\s-u=)|(?<=\s--user )|(?<=\s--user=))"
-        r"(?P<info>[^\s\"'`$|;&<>():]{1,256}+:[^\s\"'`$|;&<>()]{1,256}+)(?=[\s\"']|\Z)"
-    ),
+    _CURL_USER_RE,
     # An Authorization header's credential after its scheme, GitHub's
     # ``token`` too (round 18: ``-H "Authorization: token X"`` showed X).
-    re.compile(r"(?i)\bauthorization[ \t]*+:[ \t]*+(?:bearer|basic|token)[ \t]++(?P<info>[^\s\"'`$|;&<>()\\]{1,256}+)"),
+    # Round 19: an RFC 7235 token68 that ends its word, as a b64token does
+    # (``token PATH=ab:/abs/bin`` hid ``PATH=...``, and git ran the shim).
+    re.compile(
+        r"(?i)\bauthorization[ \t]*+:[ \t]*+(?:bearer|basic|token)[ \t]++"
+        r"(?P<info>[A-Za-z0-9._~+/-]{1,256}+=*+)(?![A-Za-z0-9._~+/=-])"
+    ),
     _ASSIGNMENT_RE,
     # A value named by its sibling (round 9): Kubernetes ``- name: X`` then
     # ``value: y``, and JSON ``{"name": "X", "value": "y"}``.
@@ -432,6 +466,7 @@ _TOKEN_TAIL_RE = re.compile(r"[A-Za-z0-9_-]*+")
 _LINE_START_RE = re.compile(r"\n")
 _URL_SPAN_RE = re.compile(r"(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://[^\s\"'<>`]++")
 _URL_EDGE = "".join(map(chr, range(0x21)))  # urlsplit strips these at the ends
+_INNER_SPACE_RE = re.compile(r"[^\S\t\r\n]")  # what ``str.isspace`` reads, but tabs and line breaks
 
 
 class SpanRedaction(NamedTuple):
@@ -818,10 +853,12 @@ def _redact_spans(
     stop = len(text) if limit is None else limit
     section = None if config else _SECTION_RE.search(text)
     config_from = 0 if config else section.start() if section else len(text) + 1
+    curl = [m.span() for m in _CURL_STATEMENT_RE.finditer(text)] if "curl" in text else []
     found = (
         _literal_span(m, m.start() >= config_from, in_json)
         for pattern in _SPAN_PATTERNS
         for m in pattern.finditer(text)
+        if pattern is not _CURL_USER_RE or _within(curl, m.start())  # curl's ``-u`` (round 19)
     )
     spans = [
         span
@@ -853,6 +890,8 @@ def _redact_spans(
     out, pos = [], 0
     for start, end in urls:
         url = shown[start:end]
+        if "=" not in url and ("@" not in url or url[url.find("//") + 2 : url.rfind("@")] == REDACTED):
+            continue  # no value, and no userinfo or one hidden already (round 19: a URL flood parsed each)
         try:
             urlsplit(url)
         except ValueError:
@@ -874,6 +913,12 @@ def _redact_spans(
     return SpanRedaction(shown, secrets, lines)
 
 
+def _within(spans: list[tuple[int, int]], at: int) -> bool:
+    """Whether ``at`` lies inside one of the ordered, disjoint ``spans``."""
+    index = bisect_left(spans, (at,)) - 1
+    return index >= 0 and at < spans[index][1]
+
+
 def _url_over_lines(shown: str, secrets: int) -> tuple[str, int]:
     """Round 18: a text that is one URL over lines, read as urlsplit reads it
     (``https:\\n//u:p@h`` showed ``p``), windowed or not; no value hides past
@@ -891,9 +936,7 @@ def _is_entire_url(value: str) -> bool:
     URL, but other whitespace inside means text that merely starts like a
     scheme (YAML ``name: x``): urlsplit would join its lines (TASK-47887).
     """
-    return bool(_URI_PREFIX_RE.match(value)) and not any(
-        char.isspace() and char not in "\t\r\n" for char in value.strip(_URL_EDGE)
-    )
+    return bool(_URI_PREFIX_RE.match(value)) and not _INNER_SPACE_RE.search(value.strip(_URL_EDGE))
 
 
 def _is_one_url(value: str) -> bool:
@@ -1004,17 +1047,23 @@ def redact_for_review(
             for key, item in value.items()
         )
         out = {}
+        # Round 19 (m1): the program an argv list is for, when it is named.
+        program = next((value[name] for name in ("program", "command") if isinstance(value.get(name), str)), None)
         for key, item in value.items():
             hidden = (
                 is_secret_name(key)
                 or (named and str(key).lower() == "value")
                 or (secret and not set(_key_words(key)) & (_COMMAND_WORDS | _DESCRIPTIVE_WORDS))
             )
-            if key == "argv" and not hidden and isinstance(item, (list, tuple)) and all(isinstance(a, str) for a in item):
-                # Round 18: as Details and the target read it (``redact_args``).
+            if (
+                key in ("argv", "args", "arguments") and not hidden
+                and isinstance(item, (list, tuple)) and all(isinstance(a, str) for a in item)
+            ):
+                # Round 18: as Details and the target read it (``redact_args``);
+                # round 19 (m2): ``args`` and ``arguments`` too.
                 out[key] = [
                     shown[:limit] + "\u2026" if limit is not None and len(arg) > limit else shown
-                    for arg, shown in zip(item, redact_args(item, secret_name=is_secret_name, limit=limit))
+                    for arg, shown in zip(item, redact_args(item, secret_name=is_secret_name, limit=limit, program=program))
                 ]
                 continue
             out[key] = redact_for_review(
@@ -1046,10 +1095,37 @@ def redact_for_review(
 
 
 _MYSQL_PROGRAMS = frozenset({"mysql", "mysqldump", "mariadb", "mysqladmin"})  # where ``-pX`` is a password
+#: A secret flag with one of these words takes no value (round 19:
+#: ``--ask-pass /abs/evil.yml`` hid the playbook; ``--password-stdin`` too).
+_NO_VALUE_WORDS = frozenset({"no", "skip", "ask", "prompt", "stdin"})
+
+
+def _takes_secret(flag: str, secret_name: Callable[[str], bool], mysql: bool) -> bool:
+    """Whether ``flag`` takes the next argument as its secret (round 19).
+
+    Not a glued ``-xVALUE``, a single dash whose name starts with a
+    one-letter word (``env -uGH_TOKEN``, ``sudo -pToken``: each hid the
+    program after it) or is one word that names a secret without its first
+    letter (``sshpass -psecret``); not a flag that says it takes none; and
+    not mysql's bare ``--password``, which prompts.
+    """
+    name = flag.lstrip("-")
+    if not (flag.startswith("-") and secret_name(name)) or (mysql and flag == "--password"):
+        return False
+    words = _key_words(name)
+    glued = flag[1:2] != "-" and (
+        len(words[0].rstrip("0123456789")) == 1
+        or (len(words) == 1 and words[0] not in _SECRET_WORDS and secret_name(name[1:]))
+    )
+    return not glued and not _NO_VALUE_WORDS.intersection(words)
 
 
 def redact_args(
-    args: Sequence[str], *, secret_name: Callable[[str], bool] = is_secret_key, limit: int | None = None
+    args: Sequence[str],
+    *,
+    secret_name: Callable[[str], bool] = is_secret_key,
+    limit: int | None = None,
+    program: str | None = None,
 ) -> list[str]:
     """Redact CLI arg values: `--api-key VALUE` pairs and `key=value` forms.
 
@@ -1061,54 +1137,56 @@ def redact_args(
 
     Residual: a credential shorter than the flag-name bound and shaped exactly
     like a flag name is still read as a flag. Any other element reads as
-    text (``redact_text_spans``), masked in place (round 18).
+    text (``redact_text_spans``), masked in place (round 18). Argv runs, so
+    a value hides whole only as one inert word (Rule B, round 19).
 
     Args:
         args: Raw CLI argument tokens, e.g. as launched for a local MCP
             server profile (`command` + `args`).
         limit: As ``redact_text_spans`` reads each element.
+        program: The program ``args`` are for, when they do not start with
+            it (a tool's ``program`` or ``command`` key, round 19).
 
     Returns:
         A new list of the same length with secret-looking values replaced
         by `REDACTED`; non-secret tokens are returned unchanged.
     """
     redacted: list[str] = []
-    secret_flag = ""  # the secret flag just read, whose value this arg may be
-    mysql = bool(args) and str(args[0]).rsplit("/", 1)[-1] in _MYSQL_PROGRAMS
+    armed = False  # whether this arg may be a secret flag's value
+    command = _file_name(args[0] if program is None and args else program).removesuffix(".exe")
+    mysql, curl = command in _MYSQL_PROGRAMS, command == "curl"
     previous = ""
     for arg in args:
         text = str(arg)
-        user, previous = previous in ("-u", "--user"), text
-        if secret_flag:
-            flag, secret_flag = secret_flag, ""
-            if not _is_plausible_flag(text) and not _is_public_key(text, _names_ssh(flag)):
-                # Covers the ordinary `--api-key VALUE` case AND a secret that
-                # happens to start with "-" (`--api-key -9f3a...`), which the
-                # old startswith("-") test let through unredacted.
+        user, previous = curl and previous in ("-u", "--user"), text
+        if armed:
+            armed = False
+            # One inert word hides (a path, ``a b`` or a line break shows);
+            # a flag-shaped one names another flag and is read as its own.
+            if _INERT_RE.fullmatch(text) and not _is_plausible_flag(text):
                 redacted.append(REDACTED)
                 continue
-            # The previous flag was never given a value (this arg really does
-            # name another flag) - fall through and re-evaluate `text` so it
-            # isn't silently swallowed as a secret value.
         inline = _INLINE_ARG_RE.fullmatch(text)
         key, value = inline.group("key", "value") if inline else ("", "")
-        name, _, password = text.partition(":")
-        if inline and secret_name(key) and not _is_public_key(value.strip("'\""), _names_ssh(key)):
+        password = (value if curl and key in ("-u", "--user") else text if user else "").partition(":")[2]
+        if inline and secret_name(key) and _INERT_RE.fullmatch(value):
             redacted.append(f"{key}={REDACTED}")
             continue
-        if user and password and _INERT_RE.fullmatch(password):
-            redacted.append(f"{name}:{REDACTED}")  # curl's ``-u user:password`` (round 18)
+        if password and _INERT_RE.fullmatch(password):
+            redacted.append(text[: -len(password)] + REDACTED)  # curl's ``-u user:password`` (round 18)
         elif mysql and text.startswith("-p") and _INERT_RE.fullmatch(text, 2):
             redacted.append(f"-p{REDACTED}")  # ``-pPASSWORD``: a port elsewhere (``ssh -p2222``)
             continue  # its value is glued on: the next element is not one
         else:
             # Round 18: each element reads as text does (Rules B and C, the
-            # position rule), masked in place: ``-H "X-Api-Key: S"`` showed S.
+            # position rule), masked in place: ``-H "X-Api-Key: S"`` showed S,
+            # and so does a secret-named ``key=value`` that is not one inert
+            # word (round 19: ``GH_TOKEN=abc; /abs/x`` hid the command).
             # A public key under a secret name is read without its name.
-            head = f"{key}=" if inline and secret_name(key) else ""
+            public = inline and secret_name(key) and _is_public_key(value.strip("'\""), _names_ssh(key))
+            head = f"{key}=" if public else ""
             redacted.append(head + redact_text_spans(text[len(head):], limit=limit, argv=True).text)
-        if not inline and text.startswith("-") and secret_name(text.lstrip("-")):
-            secret_flag = text
+        armed = not inline and _takes_secret(text, secret_name, mysql)
     return redacted
 
 
@@ -1162,11 +1240,10 @@ def _url_secret_spans(url: str, remaining_depth: int, inert: bool = False) -> li
             start = pos + len(key) + len(eq)
             pos += len(piece) + 1
             value = value.rstrip(_URL_EDGE)
+            if not value or value == REDACTED:
+                continue  # nothing, or a value span mode hid already
             plain = unquote_plus(value)
-            if value and (
-                is_secret_key(unquote_plus(key))
-                or _redact_value(plain, remaining_url_depth=remaining_depth - 1) != plain
-            ):
+            if is_secret_key(unquote_plus(key)) or _redact_value(plain, remaining_url_depth=remaining_depth - 1) != plain:
                 spans.append((start, start + len(value), start - 1))
     if url != raw:  # map back past the tabs and line breaks urlsplit drops
         kept = [i for i, char in enumerate(raw) if char not in "\t\r\n"]

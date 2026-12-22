@@ -662,7 +662,11 @@ set the clipboard. Each credential in the content is hidden as `***` in the
 preview and in **Details**. That covers API keys and tokens to their last
 character, a URL's password or secret query value, `curl -u`'s password, an
 `Authorization:` header's credential after `Bearer`, `Basic` or `token`, and
-the value of a secret-named key. Two rules decide that last case:
+the value of a secret-named key. `curl -u` counts only where `curl` is the
+command (also after `sudo`, a `$ ` prompt, `NAME=x` or a backtick, and over
+`\` line ends), so `sed -u s:a:b:` and `docker run -u 1000:1000` show. A
+header's credential is one base64-style word that ends there, so
+`Authorization: token PATH=ab:/abs/bin` shows. Two rules decide the last case:
 
 - The key's last word must name a secret, such as `DB_PASSWORD`, `api_key`,
   `clientSecret`, `pin` or `passcode`. Trailing words such as `_PROD`,
@@ -703,8 +707,9 @@ the value of a secret-named key. Two rules decide that last case:
   or backslash (a hidden one would change how the rest of the line reads),
   not a path starting with `/`, `./`, `../`, `~` (`~/`, `~root/`, `~+/`) or a
   drive (`C:/`), not starting with `$` or `!` (a git alias `!cmd`, or
-  history expansion), none of those right after an `=` inside it either
-  (`GIT_SSH=/abs/helper` names a program git runs), and not a YAML tag such as
+  history expansion), none of those right after an `=` or `:` inside it
+  either (`GIT_SSH=/abs/helper` names a program git runs, and
+  `PATH=ab:/abs/bin` puts one on its path), and not a YAML tag such as
   `!!python/name:os.system`. Its shape does not matter: `12345678`, `yes`
   and `my.secret.value` are all hidden, and so are `password="hunter2"` and
   `api_key='sk-…'`. A quoted passphrase with a space, such as
@@ -763,11 +768,22 @@ the value of a secret-named key. Two rules decide that last case:
   key that checks out as one is replaced by `***` where it stands, and the
   rest of the argument stays readable. An argument that is only a token
   still shows as `***`; a `-----BEGIN … PRIVATE KEY-----` header with no real
-  key after it shows as written. An argument named as a secret
-  (`--api-key …`) is still hidden whole, and so is the password of the
-  argument after `curl -u` or `--user` (`admin:***`), and, in a list that
-  starts with `mysql`, `mysqldump`, `mariadb` or `mysqladmin`, a glued
-  `-pPASSWORD` (for any other program `-p2222` is a port, so it shows). A query
+  key after it shows as written. The argument after a secret-named flag
+  (`--api-key …`), the value of a secret-named `key=value` argument, the
+  password of curl's `-u` or `--user` argument (`admin:***`; for other
+  programs `-u` is something else, so `date -u +%H:%M` shows), and, for
+  `mysql`, `mysqldump`, `mariadb` or `mysqladmin`, a glued `-pPASSWORD` (for
+  any other program `-p2222` is a port, so it shows) are hidden whole, but
+  only when they are one inert word, as above: arguments run, so in
+  `sh -c "GH_TOKEN=abc; /abs/x"` only `abc` is hidden, and a path, or a value
+  with a space or a line break, shows. The program is the first argument, or
+  the tool's `program` or `command` argument when the list (`argv`, `args` or
+  `arguments`) leaves it out. A flag with its value glued on
+  (`env -uGH_TOKEN`, `sudo -pToken`), a flag that takes no value
+  (`--no-password`, `--skip-password`, `--ask-pass`, `--prompt-password`,
+  `--password-stdin`) and mysql's bare `--password` (it prompts) hide nothing
+  after them. The limit: one word after a secret flag is hidden even when it
+  is a command name (`--token reboot`). A query
   value is hidden only up to a `;`, `|`, `(` or backtick in it, and a user
   name and password that hold one, or a `&`, show whole: a shell splits the
   URL there and runs the rest.

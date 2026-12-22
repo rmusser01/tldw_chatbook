@@ -267,7 +267,10 @@ def _display_target(arguments: Mapping[str, object], provider_kind: str) -> str:
     ):
         if key in arguments:
             return str(redact_for_review({key: arguments[key]})[key])
-    safe = redact_for_review(arguments)  # argv as redact_args reads it (round 6, round 18)
+    # Argv as redact_args reads it (round 6, round 18); round 19 (m3): only
+    # what the preview's bytes can show, read as a cut text is (no secret
+    # across the cut shows; a megabyte argument cost about a second).
+    safe = redact_for_review(arguments, limit=_PARAMETER_PREVIEW_BYTES)
     text = display_literal(json.dumps(safe, ensure_ascii=False, default=str))
     encoded = text.encode("utf-8")
     if len(encoded) > _PARAMETER_PREVIEW_BYTES:

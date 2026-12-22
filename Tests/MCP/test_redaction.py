@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -241,6 +243,12 @@ _ADVERSARIAL = {
     'password = "': 'password = "\nx\n' * 4096,
     '"password":': '"password":\n' * 5461,
     "name: value": "- name: DB_PASSWORD\n  value:" * 2340,
+    # Round 19: curl statements, for ``-u`` (quotes, prefixes, long words).
+    'curl "': ';curl "' * 9362,
+    "sudo": "sudo " * 13107 + "curl -u a:b",
+    "x=a": "x=a " * 16384 + "curl -u a:b",
+    "curl a/": ";" + "a/" * 32768 + "curl",
+    "$(curl": "$(curl " * 9362,
 }
 
 
@@ -258,7 +266,8 @@ def test_every_redaction_pattern_is_linear_on_adversarial_input(label):
         *getattr(redaction, "_SPAN_PATTERNS", ()),
         *getattr(redaction, "_TOKEN_PATTERNS", ()),
         redaction._URL_SPAN_RE,
-        *(getattr(redaction, name) for name in ("_KEY_BEGIN_RE", "_KEY_RUN_RE") if hasattr(redaction, name)),
+        *(getattr(redaction, name) for name in ("_KEY_BEGIN_RE", "_KEY_RUN_RE", "_CURL_STATEMENT_RE")
+          if hasattr(redaction, name)),
     )
     checks = [(pattern.pattern[:40], pattern.findall) for pattern in free_text]
     checks += [("redact_text_spans", redaction.redact_text_spans)]
@@ -495,12 +504,14 @@ def test_an_argv_element_reads_as_text_on_every_surface():
 
     argv = ["-H", "X-Api-Key: SECRET123", "-u", "admin:SECRET123", "--password", "SECRET123", "https://h"]
     safe = ["-H", "X-Api-Key: ***", "-u", "admin:***", "--password", "***", "https://h"]
-    assert redact_args(argv, secret_name=is_secret_name) == safe
-    assert redact_for_review({"argv": argv}) == {"argv": safe}
+    assert redact_args(["curl", *argv], secret_name=is_secret_name) == ["curl", *safe]
+    assert redact_args(argv, secret_name=is_secret_name, program="curl") == safe  # round 19 (m1)
+    assert redact_for_review({"program": "curl", "argv": argv}) == {"program": "curl", "argv": safe}
     assert "SECRET" not in _display_target({"program": "curl", "argv": argv}, "mcp")
     assert "SECRET" not in _display_target({"command": "curl", "argv": argv}, "virtual_cli")
     assert "SECRET" not in summarize_arguments({"program": "curl", "argv": argv})
-    assert redact_args(["--user", "admin:S1"]) == ["--user", "admin:***"]
+    assert redact_args(["curl", "--user", "admin:S1"]) == ["curl", "--user", "admin:***"]
+    assert redact_args(["--user", "admin:S1"]) == ["--user", "admin:S1"]  # round 19 (M2): curl's alone
     # The summary keeps what each element's first ``limit`` characters show.
     long = ["x token=" + "a" * 100 + " visible", "k" * 30 + "_token=abc"]
     assert redact_for_review({"argv": long}, limit=20) == {"argv": ["x token=***\u2026", "k" * 20 + "\u2026"]}
@@ -538,6 +549,10 @@ def test_a_url_over_lines_reads_as_urlsplit_reads_it():
     assert redact_text_spans("x evil://u:SECRET1@h/x").text == "x evil://***@h/x"
     pad = "&a=1" * 20_000  # past one window: read whole, as one URL is
     assert redact_text_spans(url + "?" + pad).text == "https:\n//***@h/x?" + pad
+    # Any other whitespace in it makes it text, as a space does (round 19
+    # reads that with a regex, not a loop): only urlsplit drops tabs and breaks.
+    for space in " \x0b\x0c\xa0\u2028\u3000":
+        assert redact_text_spans(f"{url}{space}y").text == f"{url}{space}y", repr(space)
 
 
 def test_an_inert_word_starts_no_path_after_an_equals_sign():
@@ -549,6 +564,50 @@ def test_an_inert_word_starts_no_path_after_an_equals_sign():
         assert not _INERT_RE.fullmatch(word), word
     for word in ("a=b", "a=b=c", "dXNlcjpTRUNSRVQxMjM=", "ab==", "a$b", "a/b"):
         assert _INERT_RE.fullmatch(word), word
+
+
+def test_an_inert_word_starts_no_path_after_a_colon():
+    """Round 19 (M3): ``Authorization: token PATH=ab:/abs/bin`` hid, and git
+    ran the shim on that PATH; a path lead is refused after a ``:`` too."""
+    from tldw_chatbook.MCP.redaction import _INERT_RE
+
+    for word in ("x:/a", "x:./a", "x:../a", "x:~a", "x:!a", "x:$a", "x:C:/a", "PATH=ab:/x", "a:b:/c"):
+        assert not _INERT_RE.fullmatch(word), word
+    for word in ("user:pass", "a:b:c", "a::b", "x:y=z", "u:p@ss"):
+        assert _INERT_RE.fullmatch(word), word
+
+
+def test_an_argv_value_hides_only_as_one_inert_word_by_either_name_rule():
+    """Round 19 (M1, M4): argv runs, so Rule A hides there only what passes
+    Rule B. ``sh -c "GH_TOKEN=abc; /abs/marker"`` showed ``GH_TOKEN=***``
+    and ran; ``env -uGH_TOKEN /abs/marker`` hid the path, and env ran it;
+    ``--password-stdin`` and ``--ask-password`` take no value at all."""
+    from tldw_chatbook.MCP.redaction import is_secret_name
+
+    m = "/abs/v3/marker"
+    for secret_name in (is_secret_key, is_secret_name):
+        for argv in (["env", "-uGH_TOKEN", "x"], ["sudo", "-pToken", "x"], ["sshpass", "-PSECRET", "x"],
+                     ["docker", "login", "--password-stdin", "x"], ["x", "--no-token", "y"], ["x", "--ask-password", "y"],
+                     ["x", "--token", m], ["x", "--token", "a b"], ["x", "--token", "a\nb"], ["x", f"API_KEY={m}"]):
+            assert redact_args(argv, secret_name=secret_name) == argv, (argv, secret_name)
+        assert redact_args(["x", "--token", "S1", "API_KEY=S1"], secret_name=secret_name) == ["x", "--token", "***", "API_KEY=***"]
+        assert redact_args(["sh", "-c", f"GH_TOKEN=abc; {m}"], secret_name=secret_name) == ["sh", "-c", f"GH_TOKEN=***; {m}"]
+
+
+def test_the_parameters_preview_reads_only_its_window(monkeypatch):
+    """Round 19 (m3): a megabyte argv element cost the one-line target about
+    a second of CPU; it reads only what its 256 bytes can show (and the
+    span pass's margin past them), and shows what it showed before."""
+    from tldw_chatbook.Chat.approval_presentation import _display_target
+    from tldw_chatbook.MCP import redaction
+
+    seen: list[int] = []
+    real = redaction._key_block_spans
+    monkeypatch.setattr(redaction, "_key_block_spans", lambda text, **kw: seen.append(len(text)) or real(text, **kw))
+    arguments = {"argv": ["x", "a=1 " * 250_000]}
+    target = _display_target(arguments, "mcp")
+    assert seen and max(seen) <= 256 + redaction._SPAN_MARGIN
+    assert target == "Parameters preview: " + json.dumps(arguments)[:256] + "\u2026 (parameters omitted)"
 
 
 def test_a_key_in_python_string_literals_is_hidden_whole(private_keys):
@@ -725,18 +784,20 @@ def test_a_public_key_shows_after_a_secret_flag_and_in_the_target():
     key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq attacker@evil"
     argv = ["--ssh-key", key, "--deploy-key=ssh-rsa AAAAB3NzaC1yc2E x@y"]
     assert redact_args(argv, secret_name=is_secret_name) == argv
-    # Round 11: only a whole public-key line is exempt, not its prefix.
-    assert redact_args(["--password", "ssh-rsa hunter2"], secret_name=is_secret_name) == ["--password", "***"]
+    # Round 11: only a whole public-key line is exempt, not its prefix
+    # (round 19: in argv a value with a space shows, by Rule B).
+    assert redact_args(["--password", "ssh-rsa hunter2"], secret_name=is_secret_name) == ["--password", "ssh-rsa hunter2"]
+    assert redact_args(["--password", "ssh-rsa"], secret_name=is_secret_name) == ["--password", "***"]
     # Round 12: an authorized_keys line with options is one, command and all.
     line = 'command="/usr/bin/backup",no-pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 x@y'
     assert redact_args(["--ssh-key", line, f"--ssh-key={line}"], secret_name=is_secret_name)[1:] == [line, f"--ssh-key={line}"]
     # Round 13: comment lines sit between keys only under an SSH name.
     keys = "# hunter2\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5 u"
-    assert redact_args(["--password", keys, f"--password={keys}"], secret_name=is_secret_name)[1:] == ["***", "--password=***"]
+    assert redact_args(["--password", keys], secret_name=is_secret_name)[1:] == [keys]  # round 19: over lines
     assert redact_args(["--ssh-key", keys, f"--ssh-key={keys}"], secret_name=is_secret_name)[1:] == [keys, f"--ssh-key={keys}"]
     # Round 14: an SSH name that names a secret is no SSH name.
     for flag in ("--ssh-password", "--ssh-private-key", "--ssh-token"):
-        assert redact_args([flag, keys, f"{flag}={keys}"], secret_name=is_secret_name)[1:] == ["***", f"{flag}=***"]
+        assert redact_args([flag, "hunter2", f"{flag}=hunter2"], secret_name=is_secret_name)[1:] == ["***", f"{flag}=***"]
     assert key in _display_target({"name": "web-1", "ssh_keys": [key]}, "mcp")
 
 

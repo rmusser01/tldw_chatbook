@@ -290,6 +290,50 @@ Round 18 (2026-12-22, the round-17/17b review of 081c696c8a: 2 Major, 3 Minor, a
     - `test_the_longest_decision_label_paints_on_one_line` is the paint-timing flake on record. Alone it failed 2 of 17 runs on this code and 1 of 13 on HEAD's sources.
   - The eight redaction-user files on the final code gave 1316 passed and 1 failed. The failure was a `test_mcp_workbench` timing test at load 45-52, and a rerun of that file failed a different one. Each passes alone 3 of 3 and both were green in the wide run.
   - Ratchets 265 passed. ruff F, ruff_gate, the markup check and preflight pass.
+Round 19 (2026-12-22, the round-18 review of 8dc003d9de: 4 Major, 4 Minor; one commit). Root decision: argv runs, so in argv a Rule A value also passes Rule B. A structured non-argv secret key (`{"password": "x y"}`) still hides whole.
+- M1: a secret-named `key=value` argv element hid whole, script included (`sh -c "GH_TOKEN=abc; /abs/x"`). Its value now hides only when it is one inert word. Otherwise the element reads as text, and `GH_TOKEN=***; /abs/x` shows the command.
+- M2: `-u`/`--user` hid the part after `:` for any program. GNU sed ran `sed -u s:.*:/x:e`, and `docker run -u 1000:1000` and `date -u +%H:%M` were over-hidden.
+  - In argv it counts only for curl, meaning the program's basename without `.exe`.
+  - In text it counts only inside a statement whose command word is curl (`_CURL_STATEMENT_RE`). That covers `sudo`, a `$ ` prompt, `NAME=x`, a backtick, quotes and `\` line ends. `_within` bisects the statement spans.
+  - The password still passes `_INERT_RE`, so `curl -u admin:ab:/abs/x` shows.
+- M3: the Authorization credential is an RFC 7235 token68 that ends its word, and `_INERT_RE` refuses a path lead after any `:`, as after `=`. `Authorization: token PATH=ab:/abs/bin` now shows, and `password: abc:def` still hides.
+- M4: a secret flag armed the next element, program included (`env -uGH_TOKEN /abs/x`, `sudo -pToken`, `sshpass -pSECRET`). `_takes_secret` now arms nothing in these cases:
+  - a glued `-xVALUE` (a one-letter first word, or one word whose remainder is secret, so `-token` and `-accessToken` still arm);
+  - a flag with a no, skip, ask, prompt or stdin word;
+  - mysql's bare `--password` (m4), which prompts.
+  - A `--` flag is never glued. An armed value hides only when it is inert.
+  - Ceiling (i) adds `--token reboot`.
+- m1/m2: `redact_for_review` routes `argv`, `args` and `arguments` lists through `redact_args`. A `program` or `command` key beside the list names the program (`program=`).
+- m3 (perf): the profile found no double parse. The cost was span mode on argv (the round-18 design) plus the literal and URL stages reading the same values.
+  - The one-line parameters preview redacts with `limit=_PARAMETER_PREVIEW_BYTES`, the windowed cut the summary uses, so no secret across the cut shows.
+  - The URL stage skips a URL with no `=` and no userinfo, or whose userinfo is already `***`, and it skips a value already hidden.
+  - `_CURL_USER_RE` starts on its `-`.
+  - The virtual-CLI and destination targets stay complete by design (`test_virtual_cli_targets_preserve_complete_captured_argv`), so they and Details still pay the full span-mode cost.
+- Changed expectations (test_redaction.py):
+  - `test_an_argv_element_reads_as_text_on_every_surface` now names curl as the program (argv[0], `program="curl"`, `{"program": "curl", ...}`), and a lone `["--user", "admin:S1"]` shows.
+  - `test_a_public_key_shows_after_a_secret_flag_and_in_the_target`: `["--password", "ssh-rsa hunter2"]` now shows, because it is not one word. The flag loop uses `hunter2`.
+- Docs: the docstring's Rule B and price list, the `redact_args` docstring, and the User Guide (curl scope, token68, the `:` lead, the argv flag rules, program/command).
+- Corpus: MUST_HIDE 198 -> 209, MUST_SHOW 313 -> 325, STRUCTURED 83 -> 113. Every review repro is a MUST_SHOW or STRUCTURED row. `test_structured` also checks an argv row's MCP and virtual-CLI targets. There are new unit tests for the `:` lead, argv Rule B by both name rules, and the preview window.
+- Verified on fix/console-ux-E-chrome, 2026-12-22.
+  - Tests first: 44 reds on HEAD's sources (817 tests). The rows that pass there pin the perf changes: colon-less userinfo, a quoted `;` in a curl statement, `--` flags, other whitespace in a URL over lines.
+  - Mutations: 43 of 43 red. Four first survivors got rows:
+    - `_within`'s index guard: `date -u 1:2 && curl -u admin:S1 https://h`;
+    - the double-quote alternative: `curl -d "a;b" -u admin:S1 https://h`;
+    - glue on `--` flags: `ngrok --authtoken S1 --s3-secret-key S2 --p12-password S3`;
+    - `_INNER_SPACE_RE`: form feed, NBSP and U+3000 in a URL over lines.
+  - CPU (best of 3, thread time, load about 40-90 with a test run beside it), 1 MB URL-dense argv element, r18 -> r19 (17b `redact_args` 0.17-0.29 s):
+    - One-line parameters preview: 0.58-0.92 -> 0.01 s (query, userinfo, plain URL).
+    - `redact_args`: query 0.74 -> 0.65, userinfo 0.62 -> 0.52, plain 0.40 -> 0.29.
+    - Virtual-CLI target: 0.80 -> 0.71, 0.75 -> 0.50, 0.49 -> 0.36.
+    - Details: 0.81 -> 0.69, 0.69 -> 0.48, 0.62 -> 0.47.
+    - The summary is 0.01 both ways.
+    - Over 20k elements, `redact_args` takes 0.19-0.70 s (r18 0.21-0.89, 17b 0.10-0.35), and a 1 MB token flood 0.36 s (r18 0.43, 17b 0.19).
+    - Span mode at 1 MB takes 0.33-0.61 s (r18 0.35-0.77); the userinfo flood fell from 0.75 to 0.50.
+    - The virtual-CLI target and Details stay above 17b because argv runs the span rules (round 18's design), and that target is complete by design.
+  - The affected files (round 18's 85 paths, the atomic-writes file and the three redaction files) gave 5868 passed and 41 failed: 37 known base reds and four UI timing failures at load 85-90.
+    - The four failures are the corrupt-overrides and details-modal wiring tests, the inspector's test-unavailable retry, and the workbench's state column. Each passes alone 3 of 3.
+    - Listing the redaction files beside `Tests/MCP` made pytest drop the rest of that directory (the task-15860 lesson). `Tests/MCP` then ran alone: 2778 passed and 14 failed, which is 11 known base reds and three timeout-floor tests that pass alone 3 of 3 (load 65).
+  - Ratchets 265 passed. ruff F, ruff_gate, the markup check and preflight pass.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
