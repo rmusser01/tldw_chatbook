@@ -2,7 +2,7 @@
 
 ```text
 ADR required: yes
-ADR path: backlog/decisions/415-harness-defaults-pit-of-success-and-lessons-archive.md
+ADR path: backlog/decisions/421-harness-defaults-pit-of-success-and-lessons-archive.md
 Reason: Establishes the cross-module run_test eager-factory contract, pit-of-success BaseAppScreen/Static repaint primitives backed by AST guards, and the permanent active-rulebook vs archive split for backlog/docs/lessons-*.md.
 ```
 
@@ -144,5 +144,5 @@ Reason: Establishes the cross-module run_test eager-factory contract, pit-of-suc
 - Modify: `backlog/tasks/task-45709 - Drain-recurring-prose-lessons-into-harness-defaults-and-pit-of-success-APIs.md`
 
 **Steps:**
-1. Update `backlog/tasks/task-45709*.md`: set `status: Done`, check ACs `#1`–`#4`, add `ADR-415`, spec, plan, and concise implementation notes / verification evidence.
+1. Update `backlog/tasks/task-45709*.md`: set `status: Done`, check ACs `#1`–`#4`, add `ADR-421`, spec, plan, and concise implementation notes / verification evidence.
 2. Run the full targeted verification matrix in the worktree (including `scripts/check_backlog_task_files.py`, `scripts/check_ui_pr_gate_census.py`, `Tests/Architecture/test_layer_direction.py`, `test_module_size_ratchet.py`, `test_screen_size_ratchet.py`, `test_worker_exclusive_group_inventory.py`, `test_timer_path_static_update_inventory.py`, `test_lessons_docs_hygiene.py`, `test_text_selection_crash_guard.py`, `test_config_test_support.py`, `test_pit_of_success_primitives.py`, `test_timer_path_layout_cost.py`, `test_console_hook_review_send_freeze.py`, and `ruff check`).

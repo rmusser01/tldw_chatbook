@@ -294,12 +294,19 @@ def test_matcher_rejects_errors_without_traceback():
 
 
 @pytest.mark.asyncio
-async def test_guarded_run_test_installs_eager_task_factory_and_restores_on_exit():
-    """TextualAppGuards.run_test() defaults to asyncio.eager_task_factory and restores."""
+async def test_guarded_run_test_preserves_lazy_default_and_supports_opt_in_eager():
+    """TextualAppGuards.run_test() keeps stock lazy default and opts into eager cleanly."""
     loop = asyncio.get_running_loop()
     assert loop.get_task_factory() is None
     app = _FullGuardsApp()
     async with app.run_test(size=(60, 10)) as pilot:
+        await pilot.pause()
+        assert loop.get_task_factory() is None
+    assert loop.get_task_factory() is None
+
+    async with _FullGuardsApp().run_test(
+        size=(60, 10), eager_task_factory=True
+    ) as pilot:
         await pilot.pause()
         if hasattr(asyncio, "eager_task_factory"):
             assert loop.get_task_factory() is asyncio.eager_task_factory
@@ -308,12 +315,13 @@ async def test_guarded_run_test_installs_eager_task_factory_and_restores_on_exit
 
 @pytest.mark.asyncio
 async def test_guarded_run_test_restores_task_factory_after_exception():
-    """An exception inside run_test() propagates intact and still restores previous."""
+    """An exception inside run_test(eager_task_factory=True) still restores previous."""
     loop = asyncio.get_running_loop()
     assert loop.get_task_factory() is None
-    app = _FullGuardsApp()
     with pytest.raises(RuntimeError, match="boom-inside-run-test"):
-        async with app.run_test(size=(60, 10)) as pilot:
+        async with _FullGuardsApp().run_test(
+        size=(60, 10), eager_task_factory=True
+    ) as pilot:
             await pilot.pause()
             if hasattr(asyncio, "eager_task_factory"):
                 assert loop.get_task_factory() is asyncio.eager_task_factory
@@ -450,7 +458,9 @@ async def test_guarded_run_test_nested_restores_outer_then_none():
     """Nested run_test() restores outer eager factory, then restores None on outer exit."""
     loop = asyncio.get_running_loop()
     assert loop.get_task_factory() is None
-    async with _FullGuardsApp().run_test(size=(60, 10)) as outer_pilot:
+    async with _FullGuardsApp().run_test(
+        size=(60, 10), eager_task_factory=True
+    ) as outer_pilot:
         await outer_pilot.pause()
         if hasattr(asyncio, "eager_task_factory"):
             assert loop.get_task_factory() is asyncio.eager_task_factory

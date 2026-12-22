@@ -1,6 +1,6 @@
-# ADR-415: Harness Defaults, Pit-of-Success Textual Primitives, and Active/Archive Lessons Split
+# ADR-421: Harness Defaults, Pit-of-Success Textual Primitives, and Active/Archive Lessons Split
 
-> Renumbered from ADR-386 on 2026-12-20 when unstacking PR #4220 onto `dev` (ADR-386 was taken by `386-calendar-local-server-interop-and-screen.md`).
+> Renumbered from ADR-386 → ADR-415 → ADR-421 on 2026-12-22 after `dev` claimed `415`/`416` (`415-calendar-local-caldav-import.md`, `416-calendar-console-agent-tools.md`) and open PRs claimed `417`–`420`.
 
 Status: Accepted 2026-12-14
 Date: 2026-12-14
@@ -19,10 +19,10 @@ Relying on prose reminders and growing AST allowlists scales poorly. Every recur
 
 ## Decision
 
-1. **Align `TldwCli.run_test()` with `App.run_async()` via `TextualAppGuards`:**
+1. **Provide opt-in `App.run_async()` eager-task parity on `TldwCli.run_test()` via `TextualAppGuards`:**
    - Add `EagerTaskFactoryRunTestGuard` to `tldw_chatbook/Utils/text_selection_crash_guard.py` (composed into `TextualAppGuards`, adding 0 lines to `app.py` and 0 boot-path modules per ADR-097).
-   - `run_test(*, ..., eager_task_factory: bool | None = None, **kwargs)` defaults (`None`) to installing `asyncio.eager_task_factory` when `loop.get_task_factory() is None` and no explicit `"lazy"` context override is active, restoring the prior factory in `finally:`.
-   - Expose `eager_task_factory_loop(mode="eager" | "lazy")` in `Tests/textual_test_harness.py` coordinated via a shared `ContextVar` so bare `App` harnesses and explicit `"lazy"` scheduling tests both work deterministically without silently converting `"lazy"` tests into `"eager"`.
+   - `run_test(*, ..., eager_task_factory: bool | None = None, **kwargs)` supports explicit `eager_task_factory=True` (installs `asyncio.eager_task_factory`, matching `App.run_async()`), explicit `eager_task_factory=False` (forces stock lazy `None`), and `None` (follows any active `eager_task_factory_loop(...)` override or preserves the running loop's existing factory, always restoring the prior factory in `finally:`). Keeping `None` non-invasive avoids perturbing legacy `run_test()` suites whose mock `async def` services or splash-transition polls depend on Textual's stock lazy `run_test()` scheduling (empirically verified in PR #4220 CI run 50797709252 across 6 existing UI/perf tests).
+   - Expose `eager_task_factory_loop(mode="eager" | "lazy")` in `Tests/textual_test_harness.py` coordinated via a shared `ContextVar` so bare `App` harnesses and dual-mode eager/lazy regression suites both work deterministically.
 
 2. **Make stale config-source bindings loud and rebindable in `Tests/Backup_Recovery/config_test_support.py`:**
    - Preserve the existing custody-lifetime contract (tests that deliberately exercise retired bindings remain unaffected).
@@ -46,6 +46,6 @@ Relying on prose reminders and growing AST allowlists scales poorly. Every recur
 
 ## Consequences
 
-- `TldwCli.run_test()` exercises `asyncio.eager_task_factory` by default, closing the production/test divergence while preserving explicit `"lazy"` test coverage.
+- `TldwCli.run_test(eager_task_factory=True)` and `eager_task_factory_loop("eager")` give any test one-line `asyncio.eager_task_factory` parity with `App.run_async()` without silently breaking legacy `run_test()` suites.
 - New screens and timer paths fall into the pit of success (`run_exclusive_worker`, `repaint_static`) with runtime and AST enforcement, shrinking boilerplate and manual census rows.
 - Contributors and agents load a concise, indexed active rulebook from `backlog/docs/lessons-index.md` and `AGENTS.md`, while CI prevents future prose sprawl via `test_lessons_docs_hygiene.py`.

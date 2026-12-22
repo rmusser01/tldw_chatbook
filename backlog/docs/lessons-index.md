@@ -1,6 +1,6 @@
 # Lessons Learned Index
 
-Governance: [ADR-415](../decisions/415-harness-defaults-pit-of-success-and-lessons-archive.md) (enforced by `Tests/Architecture/test_lessons_docs_hygiene.py`).
+Governance: [ADR-421](../decisions/421-harness-defaults-pit-of-success-and-lessons-archive.md) (enforced by `Tests/Architecture/test_lessons_docs_hygiene.py`).
 
 Active rulebooks under `backlog/docs/lessons-*.md` hold concise, high-signal traps that cannot yet be enforced mechanically (strictly **≤ 250 lines** each). Full chronological postmortems, commit hashes, and multi-round reproducers live verbatim in [lessons-archive/](lessons-archive/).
 
@@ -38,7 +38,7 @@ These recurring traps are retired from active prose because runtime defaults, pi
 
 | Retired Prose Rule | Mechanical Guard / Default |
 | --- | --- |
-| `run_test()` vs `App.run_async()` `asyncio.eager_task_factory` divergence (TASK-38948) | `TextualAppGuards.run_test` (`tldw_chatbook/Utils/text_selection_crash_guard.py`) + `eager_task_factory_loop()` (`Tests/textual_test_harness.py`) |
+| `run_test()` vs `App.run_async()` `asyncio.eager_task_factory` divergence (TASK-38948) | `TextualAppGuards.run_test(..., eager_task_factory=True)` (`tldw_chatbook/Utils/text_selection_crash_guard.py`) + `eager_task_factory_loop()` (`Tests/textual_test_harness.py`) |
 | Silent stale `config` module bindings after `select_config_source` (TASK-38111) | `StaleConfigBindingError`, `find_stale_config_bindings`, `assert_no_stale_config_bindings`, and `select_config_source(..., rebind_modules=..., check_stale=...)` (`Tests/Backup_Recovery/config_test_support.py`) |
 | Exclusive worker `"default"` group cross-cancellation | `BaseAppScreen.run_exclusive_worker` + `BaseAppScreen.run_worker` runtime guard (`tldw_chatbook/UI/Navigation/base_app_screen.py`) + `Tests/Architecture/test_worker_exclusive_group_inventory.py` |
 | Timer-path `Static.update()` layout reflow & `Content.__eq__` style-blind trap (TASK-36012) | `repaint_static` (`tldw_chatbook/UI/Navigation/base_app_screen.py`) + `Tests/Architecture/test_timer_path_static_update_inventory.py` |

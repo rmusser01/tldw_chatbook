@@ -1,4 +1,4 @@
-"""Hygiene guards for active `backlog/docs/lessons-*.md` rulebooks (ADR-415).
+"""Hygiene guards for active `backlog/docs/lessons-*.md` rulebooks (ADR-421).
 
 Keeps active lessons prose concise, subsystem-indexed, and link-valid while
 long-form chronological postmortems live under `backlog/docs/lessons-archive/`.
@@ -154,7 +154,7 @@ def test_active_lessons_and_index_respect_line_budget() -> None:
     )
     assert oversized == [], (
         f"Active lessons files must stay <= {MAX_ACTIVE_LESSONS_LINES} lines "
-        "(ADR-415; move verbose chronological narratives to "
+        "(ADR-421; move verbose chronological narratives to "
         "backlog/docs/lessons-archive/):\n"
         + "\n".join(
             f"  {path.relative_to(REPO_ROOT).as_posix()}: {count} lines"
@@ -199,7 +199,7 @@ def test_agents_md_references_lessons_index() -> None:
     text = AGENTS_MD.read_text(encoding="utf-8")
     assert "backlog/docs/lessons-index.md" in text, (
         "AGENTS.md must reference backlog/docs/lessons-index.md as the "
-        "canonical entry point for active lessons (ADR-415)."
+        "canonical entry point for active lessons (ADR-421)."
     )
 
 
@@ -207,7 +207,7 @@ def test_extract_relative_markdown_targets_filters_external_anchors_and_code() -
     sample = "\n".join(
         [
             "See [active](lessons-textual.md#focus) and [dir](lessons-archive/).",
-            'With title: [adr](../decisions/415-harness-defaults-pit-of-success-and-lessons-archive.md "ADR").',
+            'With title: [adr](../decisions/421-harness-defaults-pit-of-success-and-lessons-archive.md "ADR").',
             "Encoded spaces: [task](../tasks/task-42%20-%20Demo.md).",
             "Code label: [`code-label`](target.md) and parens [ver](foo_(v2).md).",
             "Inline fence mention ``` should not swallow [after](after-inline.md).",
@@ -224,7 +224,7 @@ def test_extract_relative_markdown_targets_filters_external_anchors_and_code() -
     assert extract_relative_markdown_targets(sample) == [
         "lessons-textual.md",
         "lessons-archive/",
-        "../decisions/415-harness-defaults-pit-of-success-and-lessons-archive.md",
+        "../decisions/421-harness-defaults-pit-of-success-and-lessons-archive.md",
         "../tasks/task-42 - Demo.md",
         "target.md",
         "foo_(v2).md",

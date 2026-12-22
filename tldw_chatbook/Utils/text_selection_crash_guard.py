@@ -605,13 +605,15 @@ class EagerTaskFactoryRunTestGuard:
         eager_task_factory: bool | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[Any]:
-        """Run ``App.run_test`` with ``asyncio.eager_task_factory`` by default.
+        """Run ``App.run_test`` with opt-in ``asyncio.eager_task_factory`` parity.
 
         Args:
-            eager_task_factory: ``True`` forces eager task creation, ``False``
-                forces stock lazy creation (``None`` factory), and ``None``
-                (default) installs eager creation unless a custom factory is
-                already set or ``_TASK_FACTORY_OVERRIDE_MODE`` is ``"lazy"``.
+            eager_task_factory: ``True`` installs ``asyncio.eager_task_factory``
+                (matching ``App.run_async()``), ``False`` forces stock lazy
+                creation (``None`` factory), and ``None`` (default) follows any
+                active :func:`eager_task_factory_loop` override or preserves
+                the running loop's existing factory so legacy ``run_test()``
+                suites are not perturbed globally.
             **kwargs: Forwarded unchanged to ``super().run_test(**kwargs)``.
         """
         loop = asyncio.get_running_loop()
@@ -626,13 +628,15 @@ class EagerTaskFactoryRunTestGuard:
             loop.set_task_factory(None)
             changed = True
         elif eager_task_factory is None:
-            if (
-                previous is None
-                and _TASK_FACTORY_OVERRIDE_MODE.get() != "lazy"
-                and eager_factory is not None
-            ):
-                loop.set_task_factory(eager_factory)
-                changed = True
+            override = _TASK_FACTORY_OVERRIDE_MODE.get()
+            if override == "eager" and eager_factory is not None:
+                if previous is not eager_factory:
+                    loop.set_task_factory(eager_factory)
+                    changed = True
+            elif override == "lazy":
+                if previous is not None:
+                    loop.set_task_factory(None)
+                    changed = True
         else:
             raise TypeError(
                 f"eager_task_factory must be bool or None, got {eager_task_factory!r}"

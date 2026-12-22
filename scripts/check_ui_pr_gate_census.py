@@ -1692,6 +1692,9 @@ MINIMUM_FILES = 3335
 # buttons painted whole at 80x24) as three node ids of the node-split
 # recovery-reason file; 3335 + 3.
 MINIMUM_FILES = 3338
+# TASK-45709 (rebased onto dev ea7c6ad61f, 2026-12-22): enroll
+# Tests/UI/test_pit_of_success_primitives.py in the UI PR gate; 3338 + 1.
+MINIMUM_FILES = 3339
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
