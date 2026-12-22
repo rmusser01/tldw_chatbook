@@ -441,10 +441,12 @@ class CommandExecutor:
         transport = capture.transport
         pid = transport.get_pid()
         if os.name == "nt":
-            if job.win_job_api is not None and job.win_job_handle:
+            win_job_api = getattr(job, "win_job_api", None)
+            win_job_handle = getattr(job, "win_job_handle", 0)
+            if win_job_api is not None and win_job_handle:
                 try:
                     await asyncio.to_thread(
-                        job.win_job_api.terminate_job, job.win_job_handle
+                        win_job_api.terminate_job, win_job_handle
                     )
                 except OSError:
                     pass
@@ -473,25 +475,28 @@ class CommandExecutor:
                 pipe.close()
         while time.monotonic() < job.cleanup_deadline:
             if os.name == "nt":
-                if capture.exited.done() and transport.get_returncode() is not None:
-                    if job.win_job_api is not None and job.win_job_handle:
+                win_job_api = getattr(job, "win_job_api", None)
+                win_job_handle = getattr(job, "win_job_handle", 0)
+                if (
+                    win_job_api is not None
+                    and win_job_handle
+                    and capture.exited.done()
+                    and transport.get_returncode() is not None
+                ):
+                    try:
+                        empty = await asyncio.to_thread(
+                            win_job_api.wait_for_job_empty,
+                            win_job_handle,
+                            0.05,
+                        )
+                    except OSError:
+                        empty = False
+                    if empty:
                         try:
-                            empty = await asyncio.to_thread(
-                                job.win_job_api.wait_for_job_empty,
-                                job.win_job_handle,
-                                0.05,
-                            )
+                            win_job_api.close_handle(win_job_handle)
                         except OSError:
-                            empty = False
-                        if empty:
-                            try:
-                                job.win_job_api.close_handle(job.win_job_handle)
-                            except OSError:
-                                pass
-                            job.win_job_handle = 0
-                            transport.close()
-                            return True
-                    else:
+                            pass
+                        job.win_job_handle = 0
                         transport.close()
                         return True
             elif (

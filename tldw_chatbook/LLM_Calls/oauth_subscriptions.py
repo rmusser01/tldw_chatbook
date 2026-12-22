@@ -602,7 +602,12 @@ def resolve_oauth_subscription_bearer(
     api_settings = app_config.get("api_settings")
     if not isinstance(api_settings, Mapping):
         return None
-    section = api_settings.get(provider_key)
+    from tldw_chatbook.config import ProviderSettingsError, provider_settings_for_key
+
+    try:
+        section = provider_settings_for_key(api_settings, provider_key)
+    except ProviderSettingsError:
+        return None
     if not isinstance(section, Mapping):
         return None
     if str(section.get("auth_source") or "").strip().lower() != "oauth_subscription":
@@ -729,5 +734,6 @@ __all__ = [
     "generate_pkce_pair",
     "get_oauth_provider_config",
     "poll_device_token",
+    "resolve_oauth_subscription_bearer",
     "start_device_flow",
 ]
