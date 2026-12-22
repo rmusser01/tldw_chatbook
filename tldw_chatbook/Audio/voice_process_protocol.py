@@ -20,7 +20,7 @@ import threading
 from types import MappingProxyType
 
 
-from .voice_process_types import VoiceTransportFailure
+from .voice_process_types import VoiceTerminalDisposition, VoiceTransportFailure
 
 
 HEADER_LIMIT = 4096
@@ -31,6 +31,7 @@ _PREFIX = struct.Struct("!II")
 _PARENT = "parent_to_child"
 _CHILD = "child_to_parent"
 _BOTH = (_PARENT, _CHILD)
+_DISPOSITIONS = frozenset(item.value for item in VoiceTerminalDisposition)
 _COMMON = frozenset({"version", "op", "generation", "request_id", "sequence"})
 _TURN = frozenset({"turn_id", "revision", "epoch"})
 _REASONS = frozenset(
@@ -368,7 +369,7 @@ def _check_scalar(value: object, kind: str) -> None:
         "fault": _FAULTS,
         "diagnostic": _DIAGNOSTICS,
         "decision": {"provisional", "waiting for stable turn"},
-        "disposition": {"promoted", "recovery", "failed"},
+        "disposition": _DISPOSITIONS,
         "lane": _BUDGETS.keys(),
         "provider": LOCAL_STT_PROVIDERS,
         "terminal_kind": {"promote", "accepted"},

@@ -889,18 +889,8 @@ async def test_cancelled_preparation_observer_cannot_release_slot_before_actual_
     await h.effects.aclose()
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("result", [True, "private forged assistant", object()])
-async def test_unclaimed_lookalike_success_fails_and_next_turn_draft_survives(result):
-    h = Harness(promote=lambda **kwargs: result)
-    prepared = await h.prepare()
-    h.effects.start_attempt(
-        key(), prepared.header["request_handle"], prepared.header["context_handle"]
-    )
-    await h.effects.wait_attempt(key())
-    next_key = StreamKey(1, "a" * 32, "provider", "turn-b", 2, 2)
-    h.effects.receive_draft(wire(next_key, "draft", payload=b"distinct next turn"))
-    proposal = wire(
+def _winning_proposal(prepared):
+    return wire(
         key(),
         "terminal_propose",
         payload=b"private transcript",
@@ -912,6 +902,74 @@ async def test_unclaimed_lookalike_success_fails_and_next_turn_draft_survives(re
         answer_sha256=hashlib.sha256(b"private response").hexdigest(),
         answer_chars=16,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cited", [False, True])
+async def test_terminal_result_distinguishes_saved_recovery_without_receipt(cited):
+    from tldw_chatbook.Audio.voice_process_protocol import read_record
+    from tldw_chatbook.Audio.voice_process_types import VoiceTerminalDisposition
+    from tldw_chatbook.Chat.console_voice_promotion import VoicePairSavedWithCitations
+
+    store, session_id, context, commit, registry, _, events = _winning_case()
+
+    def reconcile(**kwargs):
+        events.append("pair")
+        if cited:
+            raise VoicePairSavedWithCitations(commit.terminal_receipt_id)
+        raise RuntimeError("unconfirmed")
+
+    store.persistence.commit_completed_voice_pair = reconcile
+    owner = VoicePromotionOwner(lambda: store)
+    winner = VoiceWinningPromotion(owner, trace_registry=registry)
+
+    def promote(*, snapshot, transcript, assistant_text, on_claim, **kwargs):
+        return winner.promote(
+            replace(context, user_text=transcript, assistant_text=assistant_text),
+            snapshot,
+            on_claim=on_claim,
+        )
+
+    h = Harness(promote=promote)
+    try:
+        prepared = await h.prepare()
+        h.effects.start_attempt(
+            key(), prepared.header["request_handle"], prepared.header["context_handle"]
+        )
+        await h.effects.wait_attempt(key())
+        result = await h.effects.terminal(_winning_proposal(prepared))
+        assert result.header["op"] == "terminal_result"
+        assert not result.payload
+        encoded = encode_record(result, "parent_to_child")
+        decoded = read_record(io.BytesIO(encoded).read, "parent_to_child")
+        expected = (
+            VoiceTerminalDisposition.SAVED_RECOVERY
+            if cited
+            else VoiceTerminalDisposition.RECOVERY
+        )
+        assert VoiceTerminalDisposition(decoded.header["disposition"]) is expected
+        assert commit.terminal_receipt_id.encode() not in encoded
+        assert context.promotion_id.encode() not in encoded
+        assert events == (["pair"] if cited else ["pair", "pair"])
+        assert store.active_leaf(session_id) is None
+        recovery = owner.recovery_for_session(session_id)
+        assert recovery is not None and owner.discard_recovery(recovery)
+    finally:
+        await h.effects.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("result", [True, "private forged assistant", object()])
+async def test_unclaimed_lookalike_success_fails_and_next_turn_draft_survives(result):
+    h = Harness(promote=lambda **kwargs: result)
+    prepared = await h.prepare()
+    h.effects.start_attempt(
+        key(), prepared.header["request_handle"], prepared.header["context_handle"]
+    )
+    await h.effects.wait_attempt(key())
+    next_key = StreamKey(1, "a" * 32, "provider", "turn-b", 2, 2)
+    h.effects.receive_draft(wire(next_key, "draft", payload=b"distinct next turn"))
+    proposal = _winning_proposal(prepared)
     outcome = await h.effects.terminal(proposal)
     assert outcome.header["disposition"] == "failed"
     assert not any(r.header["op"] == "terminal_claim" for r in h.controls)
@@ -1108,18 +1166,7 @@ async def test_promotion_claim_survives_child_death_and_rejects_answer_substitut
         key(), prepared.header["request_handle"], prepared.header["context_handle"]
     )
     await h.effects.wait_attempt(key())
-    proposal = wire(
-        key(),
-        "terminal_propose",
-        payload=b"private transcript",
-        kind="promote",
-        request_handle=prepared.header["request_handle"],
-        context_handle=prepared.header["context_handle"],
-        last_sequence=1,
-        boundary_id="b" * 32,
-        answer_sha256=hashlib.sha256(b"private response").hexdigest(),
-        answer_chars=16,
-    )
+    proposal = _winning_proposal(prepared)
     with pytest.raises(ProtocolError):
         await h.effects.terminal(
             Record(dict(proposal.header, answer_chars=17), proposal.payload)

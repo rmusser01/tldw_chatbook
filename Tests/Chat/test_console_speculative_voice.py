@@ -2190,7 +2190,16 @@ async def test_speech_during_promotion_waits_for_active_leaf_publication() -> No
 
 
 @pytest.mark.asyncio
-async def test_promotion_failure_preserves_buffered_speech_as_separate_draft() -> None:
+@pytest.mark.parametrize("saved", [False, True])
+async def test_promotion_failure_preserves_buffered_speech_as_separate_draft(
+    saved,
+) -> None:
+    from tldw_chatbook.Chat.console_voice_promotion import (
+        VoicePromotionOutcome,
+        VoicePromotionOutcomeStatus,
+        derive_voice_promotion_identities,
+    )
+
     coordinator, scheduler, effects = await _coordinator()
     effects.promotion_future = asyncio.get_running_loop().create_future()
     try:
@@ -2208,12 +2217,26 @@ async def test_promotion_failure_preserves_buffered_speech_as_separate_draft() -
             _revision(pending_turn, 1, "next request", later.ended_ns)
         )
 
-        effects.promotion_future.set_exception(RuntimeError("publication failed"))
+        if saved:
+            ids = derive_voice_promotion_identities("promotion")
+            effects.promotion_future.set_result(
+                VoicePromotionOutcome(
+                    VoicePromotionOutcomeStatus.RECOVERY,
+                    "promotion",
+                    "session",
+                    _cited_receipt_id=ids.terminal_receipt_id,
+                )
+            )
+        else:
+            effects.promotion_future.set_exception(RuntimeError("publication failed"))
         await coordinator.flush()
 
         next_turn = coordinator.snapshot.turn_id
         assert next_turn is not None and next_turn != old_turn
         assert coordinator.snapshot.state is SpeculativeVoiceState.DRAFT_SUSPENDED
+        assert coordinator.snapshot.last_promotion_disposition.value == (
+            "saved_recovery" if saved else "failed"
+        )
         assert coordinator.snapshot.failure_class == "promotion_failed"
         assert coordinator.snapshot.last_admitted_sequence == later.sequence
         assert effects.drafts[-1] == (

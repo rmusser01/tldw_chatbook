@@ -1529,3 +1529,46 @@ def test_voice_promotion_response_rule_residue_refuses_without_mutation(
         assert service.commit_completed_voice_pair(destination=destination, context=context).already_committed
     assert _promotion_persistence_snapshot(db_instance, conversation_id=conversation_id, promotion_id=context.promotion_id) == before
     assert tuple(tuple(row) for row in connection.execute(f'SELECT * FROM "{table}"')) == rows
+
+
+@pytest.mark.parametrize("conflict", ["user", "tools", "leaf", "marks", "undo"])
+def test_voice_citations_cannot_mask_other_conflicts(db_instance, conflict):
+    conversation_id, root_id, destination, context = _voice_promotion_case(db_instance)
+    service = ChatPersistenceService(db_instance)
+    commit = service.commit_completed_voice_pair(
+        destination=destination, context=context
+    )
+    with db_instance.transaction() as cursor:
+        cursor.execute(
+            "INSERT INTO research_chat_message_details(message_id, citations_json) VALUES (?, ?)",
+            (commit.assistant_message_id, "{}"),
+        )
+        if conflict == "user":
+            cursor.execute(
+                "INSERT INTO research_chat_message_details(message_id, citations_json) VALUES (?, ?)",
+                (commit.user_message_id, "{}"),
+            )
+        elif conflict == "tools":
+            cursor.execute("UPDATE research_chat_message_details SET tools_json = '[]'")
+        elif conflict == "leaf":
+            cursor.execute(
+                "UPDATE conversations SET active_leaf_message_id = ? WHERE id = ?",
+                (root_id, conversation_id),
+            )
+        elif conflict == "marks":
+            cursor.execute("DELETE FROM conversation_local_marks")
+        else:
+            cursor.execute(
+                "INSERT INTO chat_sync_undo_receipts (receipt_id, conversation_id, anchor_id) "
+                "VALUES ('undo', ?, ?)",
+                (conversation_id, root_id),
+            )
+            cursor.execute(
+                "INSERT INTO chat_sync_undo_items (receipt_id, message_id, tombstone_version) "
+                "VALUES ('undo', ?, 1)",
+                (commit.assistant_message_id,),
+            )
+
+    with pytest.raises(RuntimeError, match="conflict") as error:
+        service.commit_completed_voice_pair(destination=destination, context=context)
+    assert type(error.value) is RuntimeError

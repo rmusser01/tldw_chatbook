@@ -672,7 +672,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-14, rebased onto dev a687dcc72b (22,428 measured): TASK-34100.28's
     # +4 on top, 22,432, exact.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/Chat/console_chat_store.py": 22428,
+    # TASK-48053 shares receipt validation with the promotion owner.
+    "tldw_chatbook/Chat/console_chat_store.py": 22411,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -2506,7 +2507,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-24, TASK-42517 review: 4265 -> 4266 (+1), v86's mix-in result
     # revision classified as a forbidden voice-promotion revision locator.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/Chat/chat_persistence_service.py": 4229,
+    # TASK-48053 shares the exact pair checks for citation-aware recovery.
+    "tldw_chatbook/Chat/chat_persistence_service.py": 4227,
     "tldw_chatbook/UI/Screens/evals_screen.py": 4211,
     # 2026-11-02, TASK-37655 review (owner rule: a fix over a size ratchet
     # raises the row with a dated comment): dev 88af9f9379's 4,304 + 1 = 4,305. The

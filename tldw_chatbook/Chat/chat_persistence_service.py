@@ -703,7 +703,11 @@ class ChatPersistenceService:
         ``root_fork`` marker when the destination is a root fork, otherwise
         ``None`` (TASK-33628.12).
         """
-        from tldw_chatbook.Chat.console_voice_promotion import CompletedVoicePairCommit
+        from tldw_chatbook.Chat.console_voice_promotion import (
+            CompletedVoicePairCommit,
+            VoicePairSavedWithCitations,
+        )
+
         message_ids = (identities.user_message_id, identities.assistant_message_id)
         messages = cursor.execute(
             """SELECT id, conversation_id, parent_message_id, sender, content,
@@ -732,15 +736,13 @@ class ChatPersistenceService:
             locators=_VOICE_PROMOTION_FORBIDDEN_MESSAGE_LOCATORS,
             identifiers=message_ids,
         )
-        unseen_mark = self.local_marks.console_unseen_mark_type(
-            identities.terminal_receipt_id
-        )
+        receipt_id = identities.terminal_receipt_id
+        unseen_mark = self.local_marks.console_unseen_mark_type(receipt_id)
         complete_mark = self.local_marks.console_terminal_outcome_mark_type(
-            identities.terminal_receipt_id, "complete"
+            receipt_id, "complete"
         )
         outcome_prefix = (
-            f"{self.local_marks.CONSOLE_TERMINAL_OUTCOME_PREFIX}"
-            f"{identities.terminal_receipt_id}:%"
+            f"{self.local_marks.CONSOLE_TERMINAL_OUTCOME_PREFIX}{receipt_id}:%"
         )
         marks = cursor.execute(
             """SELECT conversation_id, mark_type,
@@ -753,61 +755,46 @@ class ChatPersistenceService:
         if not messages and not revisions and not marks and not message_sidecar:
             return None
 
+        user_id, assistant_id = message_ids
         by_id = {row["id"]: row for row in messages}
-        user = by_id.get(identities.user_message_id)
-        assistant = by_id.get(identities.assistant_message_id)
+        user = by_id.get(user_id)
+        assistant = by_id.get(assistant_id)
+        pristine = all(
+            row["conversation_id"] == conversation_id
+            and row["image_data"] is None
+            and row["image_mime_type"] is None
+            and row["attachment_display_name"] is None
+            and isinstance(row["timestamp"], datetime)
+            and row["last_modified"] == row["timestamp"]
+            and row["ranking"] is None
+            and row["deleted"] == 0
+            and row["client_id"] == self.db.client_id
+            and row["version"] == 1
+            and row["feedback"] is None
+            and row["variant_of"] is None
+            and row["variant_number"] == 1
+            and row["is_selected_variant"] == 1
+            and row["total_variants"] == 1
+            and row["provider_continuation_json"] is None
+            and row["thinking_blocks_json"] is None
+            for row in messages
+        )
         user_matches = bool(
             user is not None
-            and user["conversation_id"] == conversation_id
             and user["parent_message_id"] == expected_leaf_message_id
-            and user["sender"] == "user"
-            and user["role"] == "user"
+            and user["sender"] == user["role"] == "user"
             and user["content"] == context.user_text
-            and user["image_data"] is None
-            and user["image_mime_type"] is None
-            and user["attachment_display_name"] is None
-            and isinstance(user["timestamp"], datetime)
-            and user["last_modified"] == user["timestamp"]
-            and user["ranking"] is None
-            and user["deleted"] == 0
-            and user["client_id"] == self.db.client_id
-            and user["version"] == 1
-            and user["feedback"] is None
-            and user["variant_of"] is None
-            and user["variant_number"] == 1
-            and user["is_selected_variant"] == 1
-            and user["total_variants"] == 1
             and user["usage_json"] is None
             and user["metadata_json"] == user_metadata_json
-            and user["provider_continuation_json"] is None
-            and user["thinking_blocks_json"] is None
             and user["assistant_generation_state"] is None
         )
         assistant_matches = bool(
             assistant is not None
-            and assistant["conversation_id"] == conversation_id
-            and assistant["parent_message_id"] == identities.user_message_id
-            and assistant["sender"] == "assistant"
-            and assistant["role"] == "assistant"
+            and assistant["parent_message_id"] == user_id
+            and assistant["sender"] == assistant["role"] == "assistant"
             and assistant["content"] == context.assistant_text
-            and assistant["image_data"] is None
-            and assistant["image_mime_type"] is None
-            and assistant["attachment_display_name"] is None
-            and isinstance(assistant["timestamp"], datetime)
-            and assistant["last_modified"] == assistant["timestamp"]
-            and assistant["ranking"] is None
-            and assistant["deleted"] == 0
-            and assistant["client_id"] == self.db.client_id
-            and assistant["version"] == 1
-            and assistant["feedback"] is None
-            and assistant["variant_of"] is None
-            and assistant["variant_number"] == 1
-            and assistant["is_selected_variant"] == 1
-            and assistant["total_variants"] == 1
             and assistant["usage_json"] == context.usage_json
             and assistant["metadata_json"] == assistant_metadata_json
-            and assistant["provider_continuation_json"] is None
-            and assistant["thinking_blocks_json"] is None
             and assistant["assistant_generation_state"] == "complete"
         )
         revisions_by_message = {row["source_message_id"]: row for row in revisions}
@@ -818,10 +805,7 @@ class ChatPersistenceService:
                 message_id=message_id,
                 role=role,
             )
-            for message_id, role in (
-                (identities.user_message_id, "user"),
-                (identities.assistant_message_id, "assistant"),
-            )
+            for message_id, role in ((user_id, "user"), (assistant_id, "assistant"))
         )
         revision_ids = tuple(row["revision_id"] for row in revisions)
         revision_sidecar = self._voice_promotion_locator_exists(
@@ -853,32 +837,46 @@ class ChatPersistenceService:
         ).fetchone()
         if not (
             len(messages) == 2
+            and pristine
             and user_matches
             and assistant_matches
             and revisions_match
-            and not message_sidecar
             and not revision_sidecar
             and actual_marks == expected_marks
             and mark_timestamps_match
             and conversation is not None
             and not conversation["deleted"]
-            and conversation["active_leaf_message_id"]
-            == identities.assistant_message_id
+            and conversation["active_leaf_message_id"] == assistant_id
         ):
+            raise RuntimeError("Voice promotion persistence conflict.")
+        if message_sidecar:
+            # A later assistant citation preserves the receipt but forbids replay.
+            details = cursor.execute(
+                """SELECT message_id, citations_json IS NOT NULL AND tools_json IS NULL
+                     FROM research_chat_message_details WHERE message_id IN (?, ?)""",
+                message_ids,
+            ).fetchall()
+            if (
+                len(details) == 1
+                and tuple(details[0]) == (assistant_id, 1)
+                and not self._voice_promotion_locator_exists(
+                    cursor,
+                    locators=_VOICE_PROMOTION_FORBIDDEN_MESSAGE_LOCATORS
+                    - {("research_chat_message_details", "message_id")},
+                    identifiers=message_ids,
+                )
+            ):
+                raise VoicePairSavedWithCitations(receipt_id)
             raise RuntimeError("Voice promotion persistence conflict.")
         return CompletedVoicePairCommit(
             conversation_id=conversation_id,
-            user_message_id=identities.user_message_id,
-            assistant_message_id=identities.assistant_message_id,
-            terminal_receipt_id=identities.terminal_receipt_id,
-            active_leaf_message_id=identities.assistant_message_id,
+            user_message_id=user_id,
+            assistant_message_id=assistant_id,
+            terminal_receipt_id=receipt_id,
+            active_leaf_message_id=assistant_id,
             already_committed=True,
-            user_revision_id=revisions_by_message[identities.user_message_id][
-                "revision_id"
-            ],
-            assistant_revision_id=revisions_by_message[identities.assistant_message_id][
-                "revision_id"
-            ],
+            user_revision_id=revisions_by_message[user_id]["revision_id"],
+            assistant_revision_id=revisions_by_message[assistant_id]["revision_id"],
         )
 
     @staticmethod
