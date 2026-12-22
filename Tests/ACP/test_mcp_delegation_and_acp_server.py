@@ -405,20 +405,27 @@ def test_mcp_server_register_agent_delegation_tool_finalizes_with_gateway_runtim
 
     monkeypatch.setattr(ad, "execute_delegated_agent_turn", _fake_exec)
 
+    from mcp_unified.gateway import GatewayRequestContext
+
     runtime = ChatbookGatewayRuntime(name="test", version="0.1.0", tool_descriptors=[])
     dummy = object.__new__(TldwMCPServer)
     dummy.mcp = runtime
     dummy._register_agent_delegation_tool()
     runtime.finalize()
 
-    tool_names = [t["name"] for t in runtime.list_tools()]
+    ctx = GatewayRequestContext(request_id="test-delegation")
+    tool_names = [t["name"] for t in asyncio.run(runtime.list_tools(ctx))]
     assert "delegate_agent_turn" in tool_names
 
     raw = asyncio.run(
-        runtime.call_tool("delegate_agent_turn", {"prompt": "summarize", "cwd": str(tmp_path)})
+        runtime.call_tool(
+            "delegate_agent_turn",
+            {"prompt": "summarize", "cwd": str(tmp_path)},
+            ctx,
+        )
     )
-    assert raw["isError"] is False
-    parsed = json.loads(raw["content"][0]["text"])
+    assert isinstance(raw, str)
+    parsed = json.loads(raw)
     assert parsed["answer"] == "delegated:summarize"
     assert parsed["status"] == "done"
 

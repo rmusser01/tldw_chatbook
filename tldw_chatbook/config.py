@@ -4603,7 +4603,7 @@ def _load_cli_config_bootstrap_unlocked(
     _CONFIG_SCHEMA_CONFLICT = None
 
     # Start with the programmatic defaults defined in CONFIG_TOML_CONTENT
-    loaded_config = copy.deepcopy(DEFAULT_CONFIG_FROM_TOML)
+    loaded_config = _merge_user_config_over_shipped_defaults({})
     bootstrap_succeeded = False
     migration_settled = True  # a created file carries the current version
     application_directory = application_owned_config_directory(config_path)
@@ -4666,7 +4666,7 @@ def _load_cli_config_bootstrap_unlocked(
                 "password; the running settings were kept until it is saved again."
             )
         else:
-            loaded_config = copy.deepcopy(DEFAULT_CONFIG_FROM_TOML)
+            loaded_config = _merge_user_config_over_shipped_defaults({})
     except (FileNotFoundError, PrivatePathError) as exc:
         if isinstance(exc, PrivatePathError) and (
             application_directory is None or exc.result.reason != "missing_parent"

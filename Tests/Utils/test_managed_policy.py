@@ -196,6 +196,12 @@ def test_runtime_config_load_and_warm_cache_honor_managed_defaults_and_locked(
     assert merged["chat_defaults"]["model"] == "org-default-model"
     # [locked] overrides user config:
     assert merged["tools"]["allow_raw_cli"] is False
+    # Deep copy isolation: nested tables/lists must never alias DEFAULT_CONFIG_FROM_TOML:
+    assert merged["api_settings"]["openai"] is not cfg_mod.DEFAULT_CONFIG_FROM_TOML["api_settings"]["openai"]
+    first_list_key = next(
+        k for k, v in cfg_mod.DEFAULT_CONFIG_FROM_TOML["providers"].items() if isinstance(v, list)
+    )
+    assert merged["providers"][first_list_key] is not cfg_mod.DEFAULT_CONFIG_FROM_TOML["providers"][first_list_key]
 
     # User value still overrides [defaults]:
     merged_user = cfg_mod._merge_user_config_over_shipped_defaults(

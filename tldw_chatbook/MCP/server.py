@@ -1236,18 +1236,14 @@ class TldwMCPServer:
                     if arguments.get("cwd") is not None
                     else None
                 ),
-                mode=str(arguments.get("mode") or "read_only"),  # type: ignore[arg-type] - validated fail-closed inside execute_delegated_agent_turn
-                timeout_s=raw_timeout,  # type: ignore[arg-type] - validated fail-closed inside execute_delegated_agent_turn
+                mode=str(arguments.get("mode") or "read_only"),  # type: ignore[arg-type]  # validated fail-closed inside execute_delegated_agent_turn
+                timeout_s=raw_timeout,  # type: ignore[arg-type]  # validated fail-closed inside execute_delegated_agent_turn
             )
             result = execute_delegated_agent_turn(req, policy)
             payload = json.dumps(result.to_mcp_dict(), ensure_ascii=False)
-            if result.status == "done":
-                return ToolResult(ok=True, content=payload)
-            return ToolResult(
-                ok=False,
-                content=payload,
-                error=result.error or f"delegated turn ended with status {result.status}",
-            )
+            # Always return structured DelegationResult JSON via ok=True so
+            # ChatbookGatewayRuntime never discards status/run_id/error/usage.
+            return ToolResult(ok=True, content=payload)
 
         self.mcp.register_local_tools(
             [

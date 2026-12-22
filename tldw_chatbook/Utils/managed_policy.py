@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import copy
 from dataclasses import dataclass, field
 import hashlib
 import hmac
@@ -181,13 +182,13 @@ def load_managed_policy_file(path: Path | str) -> ManagedPolicyOverlay | None:
     return _parse_policy_mapping(raw, source_path=str(target))
 
 
-def _deep_merge(base: dict[str, Any], overlay: Mapping[str, Any]) -> dict[str, Any]:
-    out = dict(base)
+def _deep_merge(base: Mapping[str, Any], overlay: Mapping[str, Any]) -> dict[str, Any]:
+    out = copy.deepcopy(dict(base))
     for k, v in overlay.items():
         if isinstance(v, Mapping) and isinstance(out.get(k), Mapping):
-            out[k] = _deep_merge(dict(out[k]), v)
+            out[k] = _deep_merge(out[k], v)
         else:
-            out[k] = dict(v) if isinstance(v, Mapping) else v
+            out[k] = copy.deepcopy(dict(v)) if isinstance(v, Mapping) else copy.deepcopy(v)
     return out
 
 

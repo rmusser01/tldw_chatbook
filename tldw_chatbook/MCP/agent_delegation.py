@@ -153,7 +153,7 @@ def delegation_policy_from_env(
             if str(p).strip()
         )
     raw_max_timeout = mcp_cfg.get("delegation_max_timeout_s", mcp_cfg.get("max_timeout_s"))
-    max_timeout_s = DEFAULT_DELEGATION_TIMEOUT_S
+    max_timeout_s = MAX_DELEGATION_TIMEOUT_S
     if isinstance(raw_max_timeout, (int, float)) and not isinstance(raw_max_timeout, bool) and math.isfinite(raw_max_timeout) and raw_max_timeout > 0:
         max_timeout_s = min(float(raw_max_timeout), MAX_DELEGATION_TIMEOUT_S)
     raw_max_turns = mcp_cfg.get("delegation_max_turns", mcp_cfg.get("max_turns"))
@@ -161,7 +161,7 @@ def delegation_policy_from_env(
     if isinstance(raw_max_turns, int) and not isinstance(raw_max_turns, bool) and raw_max_turns > 0:
         max_turns = min(raw_max_turns, 64)
     raw_max_tokens = mcp_cfg.get("delegation_max_tokens", mcp_cfg.get("max_tokens"))
-    max_tokens: int | None = None
+    max_tokens: int = 32768
     if isinstance(raw_max_tokens, int) and not isinstance(raw_max_tokens, bool) and raw_max_tokens > 0:
         max_tokens = raw_max_tokens
     return DelegationPolicy(
