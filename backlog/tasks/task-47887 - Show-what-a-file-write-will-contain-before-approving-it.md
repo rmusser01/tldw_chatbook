@@ -388,6 +388,47 @@ Round 20 (2026-12-22, the round-19 review of 33ee46199f: 1 Major, 2 Minor, 3 nit
     - the control-plane lifecycle-deadline test fails alone 2 of 3 on 33ee46199f's sources too;
     - the control-plane timeout-seals test fails alone 1 of 3 here, and passed 3 of 3 alone in the wide run's re-check (it uses no redaction).
   - Ratchets 265 passed. ruff F, ruff_gate, the markup check and preflight (scratch HOME) pass. `/verify` was not run: the round forbids launching the app.
+Round 21 (2026-12-22, the round-20 review of 72a3eb194a: 1 Major, 1 Minor, a nit; one commit).
+- M1: `..` inside a word climbed from a directory that exists to any path. `Docs/../../.../marker` and `.git/../../.../marker` ran under `env -i /bin/sh -c`, yet hid as `"token": "***"`, `askPass = ***`, `Authorization: token ***`, argv `--token ***` and YAML `token: ***`.
+  - `_INERT_RE` now takes `/` only as `/(?!\.\.)`, as the reviewer gave it, so no inert word holds `/..`.
+  - A `/` or `.` alone still counts: `x/.y`, `a.b/c`, `a..b`, `x:..`, base64 with `/+=`, JWTs and `ghp_abc/def` still hide.
+  - `x/...` now shows (the price).
+  - Ceiling (i) now reads "a relative `dir/file` that never climbs".
+- m1: GNU env's `-a`/`--argv0` and BSD env's `-L` and `-U` take a value, so env's letters are `uCSPaLU`.
+  - The other tables were checked and are complete: sudo 1.9 (the macOS 1.9.17p2 man page, plus `-a`, `-c`, `-r`, `-t`), GNU and BSD xargs (`-E -I -J -L -n -P -R -S -s`, GNU `-a -d`), bash's `exec -a`, and `command` and `nohup` with none.
+  - A bug of round 20's found on the way: a cluster's first value letter takes the rest of the cluster. So `env -uC` names `C` and takes no word, where round 20 read `-uC sed` as taking `sed` and hid sed's script. It is fixed in text (`_short_value`) and argv alike.
+- Nit: `_WRAPPER_FLAGS` lists each wrapper's long options that take no word:
+  - sudo 1.9: 18, `--preserve-env`'s optional `=list` included;
+  - GNU env: 9, the optional-argument signal options included;
+  - GNU xargs: 12, `--eof`, `--replace` and `--max-lines` included.
+  - getopt takes a unique prefix, so a prefix of a listed option takes no word either (`sudo --back curl`). No value-taking name is a prefix of a listed one, and an ambiguous prefix runs nothing.
+  - An unknown long option without `=` keeps round 20's rule (the next word is its value).
+  - Rows in both directions: `sudo --preserve-env sed curl -u s:x:reboot:e` shows, and `sudo --login curl -u admin:S1 h` hides the password.
+- Docs: the docstring's Rule B, its wrapper sentence, ceiling (i) and price list, and the User Guide (`/..`, how wrapper options are read).
+- Corpus: MUST_HIDE 225 -> 240, MUST_SHOW 351 -> 373, STRUCTURED 132 -> 145. The repros are MUST_SHOW rows on their own surface plus plain and config, and one `/..` row each on plain, config, run.sh, Authorization, YAML, package.json and gitconfig, plus argv. MUST_HIDE pins base64 with `/`, a JWT (value and Authorization), `ghp_abc/def`, `x/.y`, `a.b/c`, `x:..` and `a..b`. There is a new unit test for `_INERT_RE` (`/..` refused, `.` and `/` alone allowed), and three new adversarial inputs.
+- Verified on fix/console-ux-E-chrome, 2026-12-22.
+  - Tests first: on 72a3eb194a's redaction.py, 40 of 1085 are red. The rows that pass there are the M1 pins (base64, JWTs, `x/.y` and the like, plus the plain-text `dotdot.txt` repro, which nothing hid), and the `--login-c` rows (a value-taking name, read as round 20 read it).
+  - Mutations: 18 of 18 red. They covered:
+    - M1: re-allowing `/..`; refusing `/` entirely (the base64 pins catch the over-fix); refusing only `/...`.
+    - m1: dropping each of env's `a`, `L` and `U`; round 20's cluster rule, in text and in argv.
+    - Nit: dropping sudo's `login` and `preserve-env`, env's `ignore-environment`, and xargs' `null` and `replace`; removing the no-value check in text and in argv; exact names only (no prefixes) in text and in argv; dropping the name-end check from the text lookahead (`--login-c` then read as `--login`).
+    - The two argv mutations were re-run after a line split in `_program_at`, and both stayed red.
+  - CPU (thread time, best of 3, load about 62-70), span mode at 1 MB, r20 -> r21:
+    - word 0.41 -> 0.40, `token=x` 0.56 -> 0.57, `token=ab/cd+ef/g` 0.49 -> 0.52, `curl -u` 0.56 both ways;
+    - a `sudo -u root curl` flood 0.55 both ways, a `sudo --login curl` flood 0.48 -> 0.53, a URL query 0.74 -> 0.76, userinfo 0.55 -> 0.58;
+    - 20k argv wrapper words 0.19 -> 0.21 s.
+    - The new wrapper inputs are linear from 64 KB to 256 KB: `sudo --login` 0.03 -> 0.11 s, a near-miss `--no-updatex` 0.03 -> 0.12 s, `env -u...C` 0.02 -> 0.07 s.
+  - Affected files (round 18's 85 paths, the atomic-writes file and `Tests/UI/test_mcp_servers_mode.py`): 7981 passed, 57 failed, at load 62-85.
+    - 48 of the failures are known base reds.
+    - Nine are timing failures. Re-run alone 3 times, seven passed every time.
+    - The control-plane `[hang]` audit-owner test failed 2 of 3, and it fails 2 of 3 on 72a3eb194a's redaction.py too (a process that has not exited; the file uses no redaction).
+    - The corrupt-overrides wiring test failed 1 of 3; it flaked in round 20 too.
+    - This run came before a line split in `_program_at` (same logic). The redaction suites, the two argv mutations, `Tests/MCP` and the ratchets ran after the split.
+  - `Tests/MCP` alone: 2897 passed, 17 failed.
+    - 11 are known base reds.
+    - Six are timing failures. Five pass alone 3 of 3. The `[hang]` test fails alone 1 of 3 here and 2 of 3 on 72a3eb194a's redaction.py.
+  - Ratchets 265 passed (serially). ruff F, ruff_gate, the markup check and preflight (scratch HOME) pass on the final code. `/verify` was not run; the coordinator runs it after a clean review.
+- Left open: a long option missing from the tables (one a later sudo, env or xargs adds) is still read as taking the next word. Followed by a real program and then `curl`, it would hide that program's `-u` value.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

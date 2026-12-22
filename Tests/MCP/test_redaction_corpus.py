@@ -79,6 +79,9 @@ _DESCRIPTION_OPENER = 'DESCRIPTION="Deploy helper for the build box.\npassword="
 _NOTE_OPENER = 'NOTE="Release notes follow.\npassword = """\n/abs/path/marker\n"""\n'
 # Round 14 repros: shell inside data files, where the reviewer's marker ran.
 _M = "/abs/path/marker"
+# Round 21 (M1): ``..`` inside a word climbs from a directory that exists
+# to any path; sh ran both forms with nothing placed.
+_CLIMB, _CLIMB_GIT = ("Docs/" + "../" * 14 + "abs/path/marker", ".git/" + "../" * 14 + "abs/path/marker")
 _CI_RUN = (
     "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n"
     f'          DESC="build notes\n          password="\n          {_M}\n          "\n          echo built\n'
@@ -345,6 +348,16 @@ MUST_HIDE = [
         "env curl", "env NAME=x curl", "env -i curl", "env -u HOME curl", "sudo -u root curl", "sudo -E curl",
         "sudo -Eu root curl", "xargs -n1 curl", "xargs -I {} curl", "exec -a name curl", "sudo -- curl",
         "sudo --user=root curl")],
+    # Round 21 (nit): a long wrapper option known to take no value takes no
+    # word after it.
+    *[(f"{lead} -u admin:S1 https://h", f"{lead} -u *** https://h") for lead in (
+        "sudo --login curl", "sudo --preserve-env curl", "env --ignore-environment curl", "xargs --null curl",
+        "xargs --replace curl", "sudo --back curl", "env --ignore-env curl")],  # getopt takes a unique prefix
+    # Round 21 (M1): an inert word may hold ``/`` and ``.``, only never ``/..``.
+    *[(f"token={value}", "token=***") for value in (
+        "ab/cd+ef/gh==", "eyJ" + "hbGciOi" + ".eyJzdWIiOi" + ".c2lnbmF0dXJl", "ghp_abc/def", "x/.y", "a.b/c", "x:..",
+        "a..b")],
+    ("Authorization: Bearer eyJ" + "hbGciOi" + ".eyJzdWIiOi" + ".c2lnbmF0dXJl", "Authorization: ***"),
 ]
 
 MUST_SHOW = [
@@ -622,6 +635,29 @@ MUST_SHOW = [
     *[(text, "s:a:b:", PLAIN, "run.sh") for text in (
         "nohup sed -u s:a:b: f", "sudo -u root sed -u s:a:b: f", "env -i sed -u s:a:b: f", "xargs sed -u s:a:b:",
         "sudo -u curl sed -u s:a:b: f", "env -u curl sed -u s:a:b: f", "sudo --user curl sed -u s:a:b: f")],
+    # Round 21 (M1): ``/..`` climbs to any path, so it shows on every surface
+    # (the three repros ran under ``env -i /bin/sh -c``).
+    ('{"scripts": {"token": "%s"}}' % _CLIMB, _CLIMB, "package.json", PLAIN, CONFIG),
+    ("[core]\n\taskPass = %s\n" % _CLIMB_GIT, _CLIMB_GIT, "gitconfig", PLAIN, CONFIG),
+    (f"{_CLIMB}\n{_CLIMB_GIT}\n", f"{_CLIMB}\n{_CLIMB_GIT}\n", "dotdot.txt", PLAIN, CONFIG, "run.sh"),
+    *[(text, _CLIMB, *paths) for text, paths in (
+        (f"token={_CLIMB}", (PLAIN, CONFIG, "run.sh")), (f"Authorization: token {_CLIMB}", (PLAIN, CONFIG)),
+        (f"token: {_CLIMB}", ("deploy.yaml", PLAIN)), (f"password: {_CLIMB}", (PLAIN, CONFIG)))],
+    ("token=x/...", "x/..."),  # the price: harmless, and it shows
+    # Round 21 (m1): GNU env's ``-a`` and BSD env's ``-L`` and ``-U`` take a
+    # value, and a cluster's first value letter takes the rest (``-uC``), so
+    # the program is ``sed`` in each (GNU env 9.7 ran the first).
+    *[(text, "s:a:b:", PLAIN, "run.sh") for text in (
+        "env -a curl sed -u s:a:b: f", "env -L curl sed -u s:a:b: f", "env -U curl sed -u s:a:b: f",
+        "env -uC sed curl -u s:a:b: f", "sudo -uC sed curl -u s:a:b: f")],
+    ("env -a curl sed -u s:x:etc/../tmp/marker:e /tmp/f", "s:x:etc/../tmp/marker:e", PLAIN, "run.sh"),
+    # Round 21 (nit): a long option known to take no value is no value's
+    # flag, so the next word is the program.
+    *[(text, "s:a:b:", PLAIN, "run.sh") for text in (
+        "sudo --preserve-env sed curl -u s:a:b: f", "sudo --login sed curl -u s:a:b: f",
+        "env --ignore-environment sed curl -u s:a:b: f", "xargs --null sed curl -u s:a:b:",
+        "sudo --back sed curl -u s:a:b: f", "xargs --nu sed curl -u s:a:b:", "sudo --login-c curl sed -u s:a:b: f")],
+    ("sudo --preserve-env sed curl -u s:x:reboot:e", "s:x:reboot:e", PLAIN, "run.sh"),
     # m3, the price: a comment's last ``\`` reads as a continuation, and a
     # CR alone ends no line (bash agrees on CR), so these show.
     *[(text, "hunter2", "run.sh") for text in ("# C:\\dir\\\npwd=hunter2", "echo a\rpwd=hunter2")],
@@ -849,6 +885,15 @@ STRUCTURED = [
     # bounds the spoof (``{`` is refused, so the sed script shows).
     ({"program": "curl", "argv": ["sed", "-u", "{s:.*:,x}/tmp/marker:e", "f"]}, None),
     ({"program": "curl", "argv": ["sed", "-u", "s:a:{env,/tmp/marker}:e", "f"]}, None),
+    # Round 21: the same in argv (M1's climb, m1's letters, the nit's flags).
+    *[({"argv": argv}, None) for argv in (
+        ["x", "--token", _CLIMB], ["env", "-a", "curl", "sed", "-u", "s:a:b:"], ["env", "-L", "curl", "sed", "-u", "s:a:b:"],
+        ["env", "-U", "curl", "sed", "-u", "s:a:b:"], ["env", "-uC", "sed", "curl", "-u", "s:a:b:"],
+        ["sudo", "--preserve-env", "sed", "curl", "-u", "s:a:b:"], ["env", "--ignore-environment", "sed", "curl", "-u", "s:a:b:"],
+        ["xargs", "--null", "sed", "curl", "-u", "s:a:b:"], ["sudo", "--back", "sed", "curl", "-u", "s:a:b:"],
+        ["sudo", "--login-c", "curl", "sed", "-u", "s:a:b:"])],
+    *[({"argv": [*lead, "-u", "a:SECRET1", "https://h"]}, {"argv": [*lead, "-u", "a:***", "https://h"]}) for lead in (
+        ["sudo", "--login", "curl"], ["env", "--ignore-environment", "curl"], ["xargs", "--null", "curl"])],
     # Round 16 (M1): an MCP command or url argument keeps its URL as written.
     *[({name: _URL.format(word).strip().removeprefix(prefix)},
        {name: _URL.format(word).strip().removeprefix(prefix).replace("SECRET123", "***")})

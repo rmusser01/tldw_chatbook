@@ -668,9 +668,14 @@ command (also after a `$ ` prompt, `NAME=x` or a backtick, after `sudo`,
 `"curl"` or `'curl'`, and over `\` line ends), so `sed -u s:a:b:`,
 `nohup sed -u s:a:b:` and `docker run -u 1000:1000` show. The command ends at
 `$(` or a backtick, even inside double quotes, so in
-`curl "$(sed -u s:a:b: f)"` the `sed` part shows. A long wrapper option
-without `=` is read as taking the next word, so `sudo --preserve-env curl -u`
-shows its password, and so does `curl` after any other wrapper (`nice curl`). A
+`curl "$(sed -u s:a:b: f)"` the `sed` part shows. Wrapper options are read
+as the wrapper reads them: an option that takes a value takes the next word
+(`sudo -u curl sed -u s:a:b:` runs `sed`, so it shows), a short cluster's
+first value letter takes the rest (`env -uC` names `C`), and a long option
+known to take no value takes none, abbreviated too (`sudo --login curl` and
+`sudo --back curl` hide the password). A long option it does not know, without
+`=`, is read as taking the next word, so `sudo --unknown curl -u` shows its
+password, and so does `curl` after any other wrapper (`nice curl`). A
 header's credential is one base64-style word that ends there, so
 `Authorization: token PATH=ab:/abs/bin` shows. Two rules decide the last case:
 
@@ -719,7 +724,9 @@ header's credential is one base64-style word that ends there, so
   drive (`C:/`), not starting with `$` or `!` (a git alias `!cmd`, or
   history expansion), none of those right after an `=` or `:` inside it
   either (`GIT_SSH=/abs/helper` names a program git runs, and
-  `PATH=ab:/abs/bin` puts one on its path), and not a YAML tag such as
+  `PATH=ab:/abs/bin` puts one on its path), no `/..` anywhere in it
+  (`Docs/../../abs/x` climbs from a folder that exists to any path; a value
+  such as `x/...` shows for the same reason), and not a YAML tag such as
   `!!python/name:os.system`. Its shape does not matter: `12345678`, `yes`
   and `my.secret.value` are all hidden, and so are `password="hunter2"` and
   `api_key='sk-…'`. A password that holds `$`, `{`, `*`, `?` or `[`, such as
@@ -751,8 +758,9 @@ header's credential is one base64-style word that ends there, so
   value, such as npm's `"scripts": {"token": "reboot"}`; the list of
   command names is fixed, so a secret word that is a command only on your
   `PATH` is hidden too (as `alias jwt=reboot` was before `jwt` joined the
-  list); a relative path such as `dir/file` is hidden, as it runs
-  only a program someone already placed there; and a hidden word glued onto
+  list); a relative path such as `dir/file` that never climbs (no `/..`) is
+  hidden, as it runs only a program someone already placed there; and a
+  hidden word glued onto
   a visible path runs with it (`/abs/dir/"password="x"` runs
   `/abs/dir/password=x`), though the visible `/abs/dir/` shows that
   something runs. **Show hidden values** in **Details** reads each.

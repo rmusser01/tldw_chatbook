@@ -253,6 +253,9 @@ _ADVERSARIAL = {
     "sudo -u": "sudo -u x " * 7281 + "curl -u a:b",
     "env -Eu": "env -" + "E" * 65536 + "u x curl",
     "xargs --x": "xargs --x " * 6553 + "curl",
+    "sudo --login": "sudo --login " * 5041 + "curl -u a:b",
+    "sudo --no-updatex": "sudo --no-updatex x " * 3276 + "curl",
+    "env -uuC": "env -" + "u" * 65536 + "C x curl",
     "$'": ";curl $'\\'" * 7281,
     'curl "$': ';curl "$' * 9362,
 }
@@ -593,6 +596,18 @@ def test_an_inert_word_expands_to_nothing():
                  "x[a]", "a$IFS", "a$b", "pa$$w0rd", "a$", "x=$y", "=env", "x:{a,b}"):
         assert not _INERT_RE.fullmatch(word), word
     for word in ("abc==", "a,b", "a}b", "a]b", "a@b", "a%b", "a^b", "a#b", "a~b", "x=y==", "a:b", "a-b_c.d+e/f"):
+        assert _INERT_RE.fullmatch(word), word
+
+
+def test_an_inert_word_never_climbs():
+    """Round 21 (M1): ``Docs/../../abs/m`` hid as one word, and sh ran the
+    marker: ``..`` after a ``/`` climbs from a directory that exists to any
+    path. A ``.`` or ``/`` alone still counts (base64, JWTs)."""
+    from tldw_chatbook.MCP.redaction import _INERT_RE
+
+    for word in ("Docs/../../abs/m", ".git/../m", "x/..", "x/...", "a=b/../c", "a:b/../c", "a/b/.."):
+        assert not _INERT_RE.fullmatch(word), word
+    for word in ("x:..", "PATH=x:..", "x/.y", "a.b/c", "ab/cd+ef==", "ghp_abc/def", "a..b", "a/.b/c", "eyJ.eyJ.sig"):
         assert _INERT_RE.fullmatch(word), word
 
 
