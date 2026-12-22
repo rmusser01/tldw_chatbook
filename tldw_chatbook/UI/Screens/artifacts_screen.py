@@ -1908,7 +1908,7 @@ class ArtifactsScreen(BaseAppScreen):
                 from ...Subscriptions.radar_briefing import refresh_for_export
 
                 current = await refresh_for_export(
-                    getattr(self.app_instance, "subscriptions_db", None), report
+                    self.app_instance.subscriptions_db, report
                 )
                 document = briefing_markdown_document(current)
             except BriefingExportError as exc:

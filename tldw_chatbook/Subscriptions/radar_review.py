@@ -223,10 +223,10 @@ class ReviewSession:
 
     def _owners(self):
         return (
-            getattr(self.app, "workspace_registry_service", None),
-            getattr(self.app, "notes_scope_service", None),
-            getattr(self.app, "media_reading_scope_service", None),
-            getattr(self.app, "notes_user_id", "") or "",
+            self.app.workspace_registry_service,
+            self.app.notes_scope_service,
+            self.app.media_reading_scope_service,
+            self.app.notes_user_id or "",
             self.app.service_policy_enforcer,
         )
 
