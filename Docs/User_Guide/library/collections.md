@@ -86,7 +86,7 @@ right.
   The row you have loaded in the reader is prefixed `Loaded in Reader`; a
   row you just clicked whose detail is still arriving reads `Selected ·
   loading`.
-- **Empty state**, one of three sentences — never more than one, and never
+- **Empty state**, one of three messages — never more than one, and never
   the wrong one. Each names the control that narrowed the list and the way
   back out of it.
   - A filter is set (search text, domain, tags or a date bound): "No captures match these filters · clear them to see
@@ -95,8 +95,9 @@ right.
     saved search carrying its own status / favourite predicate): "Nothing in
     this scope yet · choose All Captures in the rail to see everything
     saved."
-  - Neither: "No saved captures yet · press Quick Capture above to save a
-    page by URL."
+  - Neither: "No saved captures yet · captures are web pages saved by URL:
+    press Quick Capture above to save one. To keep a Library file for later,
+    use Read later in Media."
 
   A filter set *inside* a scope takes the filter sentence: it is the
   narrowing the reader can undo from the canvas. None of the three appears
@@ -171,7 +172,7 @@ capture with focus in it.
 
 | Control | What it does |
 |---|---|
-| Quick Capture | Opens the save form: a URL box, optional Title, optional comma-separated Tags, and a note box, then **Save capture** / **Cancel**. |
+| Quick Capture | Opens the save form: a URL box, optional Title, optional comma-separated Tags, and a "Note (optional)" box, then **Save capture** / **Cancel**. |
 | Filters / Apply filters / Clear | Apply domain, tags and a saved-date range. Clear removes those fields and text search while keeping the selected scope. Both return to page 1; Clear resets relevance sorting to saved desc. |
 | Sort: … | Cycles the sort order in place; the label always names the order in force. |
 | Filter captures | Free-text search inside the current scope. |
@@ -215,10 +216,13 @@ Profiles with no legacy records never see any of this.
 
 ## Common tasks
 
-1. **Save a page to read later** — Open Collections, press **Quick
-   Capture**, paste the URL (a title, tags and a note are optional), then
-   press **Save capture**. The new capture is selected and the app starts
-   extracting its readable text in the background.
+1. **Save a page to read later** — Quick Capture saves a web page by its
+   URL. Open Collections, press **Quick Capture**, paste the URL (a title,
+   tags and a note are optional), then press **Save capture**. The new
+   capture is selected and the app starts extracting its readable text in
+   the background. A file that is already in your Library is not captured
+   here: open it in Media and press **Read later**, and find it again in
+   Media ▸ Sets ▸ **Review read-later**.
 2. **Read something you saved** — Click a row. The reader loads it in
    **Read** mode. Use **Mark Read** when you are done, or **Move to
    Archive** to file it away (with **Undo** available on the receipt).

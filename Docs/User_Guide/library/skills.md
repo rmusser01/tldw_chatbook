@@ -59,7 +59,11 @@ The list canvas, top to bottom:
   `· trusted`, `· needs review`, or `· locked` — and a dimmer description
   line underneath. A state the app does not recognise shows the glyph with
   no word, rather than claiming a trust it cannot vouch for. The words are the row's real signal; the glyph repeats
-  them for scanning, and the canvas legend defines no trust glyph.
+  them for scanning, and the canvas legend defines no trust glyph. A copy
+  of a built-in says that it replaces the built-in before its trust state,
+  so a list narrowed beside an open skill keeps that part (the glyph still
+  shows the trust state). The row of the skill open in the work pane is
+  marked with a leading › ; back on the list, no row is.
 - **Empty state** — "No skills yet — use Create ▸ New skill in the rail,
   or Import skill… above." (a filter with no matches shows "No skills match your
   filter." instead).
@@ -96,27 +100,96 @@ trust? Every skill will need re-approval. Your skills are not deleted."
 
 Some skills ship with the app — today, **Character Creator**
 (`character-creator`), which guides the Console assistant through creating
-and editing character cards. A built-in row reads **Built-in** after its
-trust word and always shows ✓: built-ins are checked against the copy
-shipped with the app, so they never need review and work before skill trust
-is set up.
+and editing character cards. A built-in row reads **✓ character-creator ·
+Built-in**: built-ins are checked against the copy shipped with the app, so
+they never need review and work before skill trust is set up. A built-in you
+have turned off shows no ✓ and reads **character-creator · Disabled ·
+Built-in**: **Disabled** comes first, so a narrow list cuts the badge before
+the state.
 
 Selecting a built-in opens a **read-only preview**, not the editor — the
 heading reads "*name* · Built-in (read-only)" above the rendered skill, with
-two controls:
+two controls. Under them, before you press anything, the preview says what
+Customize will do:
 
-- **Customize** copies the skill into your own skills ("Copied to your skills
-  — edit your copy."). Your copy then replaces the built-in everywhere (its
-  row reads **overrides built-in**) and, like any skill you add, it needs
-  review before the assistant can use it once trust is set up. Delete your
-  copy to go back to the built-in.
-- **Enabled** turns the built-in off or on for the assistant, the `$name`
-  command and the Console, without a restart. A disabled built-in stays in
-  the list as **Built-in · Disabled** so you can turn it back on. The setting
-  is saved as `disabled_builtins` under `[skills]` in `config.toml`.
+> Customize makes your own copy, which replaces this built-in until you
+> reset it. Your copy needs review before the assistant can use it.
+
+Your copy is a skill you added, so, unlike the built-in, it needs review
+before the assistant can use it.
+
+- **Customize** copies the skill into your own skills and opens your copy
+  in **Trust** ("Copied to your skills — edit your copy. It needs review
+  before the assistant can use it."). Set up or unlock skill trust there if
+  it asks, then review and approve your copy. Your copy then replaces the
+  built-in everywhere: its row reads **replaces built-in** and is the one
+  marked **›**.
+  The open copy shows **Reset to built-in…** right away (see below).
+  - If you moved on while the copy was being made (to another skill, or
+    away from Skills, say to Notes), you stay where you are, with any
+    unsaved edits as you left them, and your copy is not opened. The
+    notice reads "Your copy was made — pick it from the Skills list to open
+    it."
+  - If nothing is copied, the built-in's preview stays open and the notice
+    says why: the built-in failed its integrity check, or a skill or folder
+    of that name is already in your skills folder (Customize never writes
+    into a folder that is there, even one the list doesn't show), or the
+    copy could not be written. If the copy was made but couldn't be opened,
+    the notice says so and the list refreshes to show it.
+- **Enabled: ✓ on ⇄ off** turns the built-in off or on for the assistant,
+  the `$name` command and the Console, without a restart. The ✓ marks the
+  current value, so the control reads **Enabled: on ⇄ ✓ off** while the
+  built-in is off, and one press (**Enter** or a click) switches it. A
+  disabled built-in stays in the list as **Disabled · Built-in** so you can
+  turn it back on. The setting is saved as `disabled_builtins` under
+  `[skills]` in `config.toml`; if it can't be saved, the change still holds
+  for this session and a notice says "Changed for this session, but could
+  not be saved."
 
 A built-in can't be edited or deleted in place — Customize is the way to
 change one.
+
+**Going back to the built-in.** Opening your copy shows "Replaces the
+built-in." with **Reset to built-in…** next to it, in every mode (Overview,
+Edit, Trust, Files), and saving your copy keeps it there. Reset asks first,
+naming what goes:
+
+> Reset "character-creator" to the built-in? This deletes your copy, its
+> saved edits and any unsaved changes, and cannot be undone.
+
+A built-in ships only its `SKILL.md`, so any other file in your copy is one
+you added, and the question names those too (up to three, then how many
+more). With a `notes.md` added, it reads:
+
+> Reset "character-creator" to the built-in? This deletes your copy, its
+> saved edits, any unsaved changes and 1 file you added (notes.md), and
+> cannot be undone.
+
+If the built-in is turned off, the question ends with "The built-in is
+turned off; turn it on to use it."
+
+**Cancel** is on the left and has focus, so **Enter** right away keeps your
+copy; **Reset** is on the right. **Escape** cancels too. Cancelling leaves
+your copy exactly as it was, including anything you were typing. While the
+question is open, **Save** is held, as it is during Delete's question:
+the Save button is hidden and **Ctrl+S** says "Save unavailable — finish or
+cancel the reset first." **Reset** deletes your copy and opens the built-in
+again, with focus on **Customize**, and the notice reads: "character-creator"
+is the built-in again — your copy was deleted. (It adds the turned-off
+sentence above when that applies.) If your copy was already deleted
+somewhere else, the built-in opens the same way and the notice says "your
+copy was already deleted". If your copy changed somewhere else after you
+opened it, nothing is deleted, your copy stays open, and the notice reads
+"This skill changed elsewhere — refresh and try again."; any other failure
+reads "Couldn’t reset this skill to the built-in.".
+
+With skill trust set up, Reset deletes the copy's "always allow scripts"
+grant with it. The trust approval of the copy's files stays on record, so a
+later Customize whose files match the ones you last approved is trusted at
+once and opens in **Edit** (the preview still says it needs review, since
+it can't know that in advance); any other files need review as usual. A
+skill of your own that does not replace a built-in, a plugin's skill and a
+built-in never show Reset.
 
 ### Pager
 

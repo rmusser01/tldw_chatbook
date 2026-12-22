@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  ┌──────────────────────────────────────────────────────┐  I  Reviewing: Read later — 1 of 1 · 0 reviewed · not  │
+│   a  │ Media (3)┃     Sets     ┃                            │  t  yet reviewed                                       │
+│   v  │ Media · 3 of 3 · all types · sort: Newest            │  e       ‹ Back                                        │
+│      │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter   │  m  Reading list                                       │
+│      │  ▊  Title/keyword…                  ▎                │  s  file:///Users/macbook-dev/Documents/GitHub/tldw_ch │
+│      │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                │     atbook/.worktrees/task-34000-polish-4b/.superpower │
+│      │    type: All types    sort: Newest                   │     s/sdd/2026-12-13-task-34000-polish-4/scratch/live- │
+│      │                                                      │     4b/docs/Reading list.md                            │
+│      │    Export…     Trash     Select                      │       Find  Note  Remove later                         │
+│      │    Review these▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎                       │
+│ ---> │  · Reading list▊                                                                      ▎ Highlights  Info      │
+│      │      plaintext ▊  Review sets                                                         ▎Raw                    │
+│      │    Paper retrie▊   ✓ Read later — 1 of 1 · 0 reviewed · 2026-12-15      Dismiss       ▎─────────────────────┐ │
+│      │      plaintext ▊                        04:36                                         ▎                     │ │
+│      │    Team handboo▊                              Review read-later (1)      Close        ▎                     │ │
+│      │      plaintext ▊                                                                      ▎                     │ │
+│      │                ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                     │ │
+│      │                                                      │     │   Body of Reading list.                        │ │
+│ ---> │                                                      │     │                                                │ │
+│      │                                                      │     │                                                │ │
+│      │                                                      │     │                                                │ │
+│      │                                                      │     │                                                │ │
+│      │                                                      │     │                                                │ │
+│      │                                                      │     │                                                │ │
+│      │                                                      │     │                                                │ │
+│      │                                                      │     │                                                │ │
+│      │                                                      │     │                                                │ │
+│      │                       1-3 of 3                       │     └────────────────────────────────────────────────┘ │
+│      └──────────────────────────────────────────────────────┘                                                        │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | ] finish review | [ prev in set | m toggle reviewed | F1 · Ctrl+P · Ctrl+Q

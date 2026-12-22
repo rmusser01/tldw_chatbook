@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+  N    I  Reviewing: Read later — 1 of 1 · 0 reviewed · this item is not in the
+  a    t  set
+  v    e       ‹ Back
+       m  Paper retrieval practice
+       s  file:///Users/macbook-dev/Documents/GitHub/tldw_chatbook/.worktrees/ta
+          sk-34000-polish-4b/.superpowers/sdd/2026-12-13-task-34000-polish-4/scr
+--->      atch/live-4b/docs/Paper retrieval practice.md
+            Find  Note  Remove later  Use in Console  More
+            Read (selected)  Analysis  Highlights  Info
+     --->  Rendered (selected) |      Raw
+          ┌────────────────────────────────────────────────────────────────────┐
+          │                            ╭─────────────────────────────────────╮ │
+--->      │                            │                                     │ │
+          │   Paper retrieval practice │ Saved for later · find it in Media  │ │
+          │                            │ ▸ Sets ▸ Review read-later (2).     │ │
+          │   Body of Paper retrieval p│                                     │ │
+          │                            ╰─────────────────────────────────────╯ │
+          └────────────────────────────────────────────────────────────────────┘
+
+  F6 next pane | ] next (marks reviewed) | F1 · Ctrl+P · Ctrl+Q

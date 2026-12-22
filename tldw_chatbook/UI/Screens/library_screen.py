@@ -53,7 +53,6 @@ from textual.widgets import (
     SelectionList,
     Select,
     Static,
-    Switch,
     TextArea,
 )
 
@@ -327,6 +326,7 @@ from ...Library.library_shell_state import (
     LIBRARY_MEDIA_CHANGE_IN_PROGRESS_COPY,
     LIBRARY_SKILL_SAVE_DELETE_ARMED_COPY,
     LIBRARY_SKILL_SAVE_PLUGIN_OWNED_COPY,
+    LIBRARY_SKILL_SAVE_RESET_ARMED_COPY,
     LIBRARY_CANVAS_KIND_NOTES_CREATE,
     LIBRARY_ROW_BROWSE_COLLECTIONS,
     LIBRARY_ROW_BROWSE_CONVERSATIONS,
@@ -1697,6 +1697,8 @@ class LibraryScreen(BaseAppScreen):
     _library_notes_filter_row_handoff: tuple[str, bool] | None = None
     #: TASK-38981: ``(destination, item id)`` of a stage pick still to land.
     _library_stage_pick_landing: tuple[str, str] | None = None
+    #: TASK-32910: Home's read-it-later link, still to open the Read later set.
+    _pending_library_read_later_review: bool = False
 
     # Baseline workbench geometry so the screen renders correctly even without
     # the app stylesheet (e.g. harness tests). The agentic-terminal TCSS uses
@@ -8614,6 +8616,8 @@ class LibraryScreen(BaseAppScreen):
             return "conflict"
         if state.confirming_delete:
             return LIBRARY_SKILL_SAVE_DELETE_ARMED_COPY
+        if getattr(state, "builtin_reset_confirming", False):
+            return LIBRARY_SKILL_SAVE_RESET_ARMED_COPY
         if state.mutation_in_flight:
             return LIBRARY_EDITOR_SAVE_BUSY_COPY
         return ""
@@ -9686,6 +9690,7 @@ class LibraryScreen(BaseAppScreen):
                 exclusive=True,
                 group="library_nav_open_source",
             )
+        self._start_pending_library_read_later_review()
         if self._pending_library_character_navigation is not None:
             self.run_worker(
                 self._unavailable_navigation._open_pending_library_character_navigation(
@@ -11698,9 +11703,28 @@ class LibraryScreen(BaseAppScreen):
                     self, character_admission
                 )
                 return
+        # TASK-34000.36 AC#7: a first visit's Media page is requested by the
+        # resume kick (``_refresh_library_visit_surfaces``), which may have
+        # read the row before this worker switched it, or never runs (Library
+        # was current). Request a page never requested, once, as that kick
+        # would. While suspended the coming resume kick reads Media itself,
+        # and a loaded or loading page is left alone.
+        browse = self._library_media_browse_controller
+        if (
+            not self._library_screen_suspended
+            and self._pending_library_source_open is None
+            and browse.freshness == "uninitialized"
+            and not browse.loading
+            and self._library_media_list_surface_active(require_focus=False)
+        ):
+            self._request_library_media_browse(
+                browse.mutation_refresh_scope, focus_identity=None
+            )
+            self._request_library_media_facets()
         # task-32245: a deep link owes its destination the same entry focus a
         # rail-row press does.
         self._arm_library_row_entry_focus(target_row_id)
+        self._start_pending_library_read_later_review()
         if character_admission is not None:
             await (
                 self._unavailable_navigation._open_pending_library_character_navigation(
@@ -18749,7 +18773,14 @@ class LibraryScreen(BaseAppScreen):
             context_payload,
             query="",
             sort=controller.visible_result.scope.sort,
-            selected_name=self._skills_state.selected_skill_name,
+            # TASK-34000.36 AC#4: "›" marks the skill the work pane shows, so
+            # back on the list (an empty pane) no row keeps it.
+            selected_name=(
+                self._skills_state.selected_skill_name
+                if self._skills_state.selected_skill_name
+                and self._skills_state.view in ("editor", "preview")
+                else ""
+            ),
         )
         return dataclasses.replace(
             state,
@@ -23943,6 +23974,7 @@ class LibraryScreen(BaseAppScreen):
         self._skills_state.scroll_pending = False
         self._skills_state.editor_armed = False
         self._skills_state.builtin_preview = None
+        self._skills_state.builtin_reset_confirming = False
 
     @on(Button.Pressed, "#library-skill-builtin-customize")
     def handle_library_skill_builtin_customize(self, event: Button.Pressed) -> None:
@@ -23950,11 +23982,15 @@ class LibraryScreen(BaseAppScreen):
             event
         )
 
-    @on(Switch.Changed, "#library-skill-builtin-enabled")
-    def handle_library_skill_builtin_enabled(self, event: Switch.Changed) -> None:
+    @on(Button.Pressed, "#library-skill-builtin-enabled")
+    def handle_library_skill_builtin_enabled(self, event: Button.Pressed) -> None:
         return self._skills_controller.builtin.handle_library_skill_builtin_enabled(
             event
         )
+
+    @on(Button.Pressed, ".library-skill-reset-builtin-action")
+    def handle_library_skill_reset_builtin(self, event: Button.Pressed) -> None:
+        return self._skills_controller.builtin.handle_library_skill_reset_builtin(event)
 
     def _consume_library_skill_scroll_pending(self) -> bool:
         return self._skills_controller._consume_library_skill_scroll_pending()
@@ -24114,6 +24150,7 @@ class LibraryScreen(BaseAppScreen):
             and (self._skills_state.dirty or not self._skills_state.selected_skill_name)
             and not self._skills_state.conflict
             and not self._skills_state.confirming_delete
+            and not getattr(self._skills_state, "builtin_reset_confirming", False)
             and not self._skills_state.mutation_in_flight
         )
 
@@ -25243,7 +25280,7 @@ class LibraryScreen(BaseAppScreen):
             group="library_skill_review_open",
         )
 
-    async def _open_library_skill_editor_for_review(self, skill_name: str) -> None:
+    async def _open_library_skill_editor_for_review(self, skill_name: str) -> bool:
         return await self._skills_controller._open_library_skill_editor_for_review(
             skill_name
         )
@@ -31092,7 +31129,7 @@ class LibraryScreen(BaseAppScreen):
 
         Args:
             name: Human label for the set.
-            origin: ``'browse'`` or ``'selection'``.
+            origin: ``'browse'``, ``'selection'`` or ``'read_later'``.
             pairs: Ordered ``(backing_media_id, title)`` pairs.
         """
         from tldw_chatbook.Library.review_set_state import (
@@ -31122,6 +31159,10 @@ class LibraryScreen(BaseAppScreen):
                 f"Review set capped at the first {REVIEW_SET_CAP} items.",
                 severity="warning",
             )
+            if origin == "read_later":
+                # Read later's one cap notice this session, latched only once
+                # it is shown: a build that failed said nothing (TASK-34000.36).
+                self._read_later_cap_noticed = True
         elif self._active_review_set_banner() is None:
             # task-31635 (critique #5 item 17, ruling): the Reader this
             # create is about to open paints "Reviewing: <name> — 1 of N ·
@@ -31190,7 +31231,12 @@ class LibraryScreen(BaseAppScreen):
             rows = await self._run_library_service_call(
                 self._collect_review_set_picker_rows, isolate_in_worker=True
             )
-            decision = await self._push_review_set_picker(rows)
+            # TASK-34000.36 L-34: the picker's action shows the count Read
+            # later's confirmation quotes, from the one counter both read.
+            read_later_count = await self._media_controller._library_read_later_count()
+            decision = await self._push_review_set_picker(
+                rows, read_later_count=read_later_count
+            )
             if decision is None:
                 return
             from tldw_chatbook.Widgets.Library.library_review_set_picker import (
@@ -31199,10 +31245,13 @@ class LibraryScreen(BaseAppScreen):
                 PICKER_READ_LATER,
             )
 
+            from ..Library_Modules.library_read_later_door import (
+                open_read_later_review_set,
+            )
+
             action, set_id = decision
             if action == PICKER_READ_LATER:
-                pairs = await self._review_read_later_pairs()
-                self._create_and_open_review_set("Read later", "read_later", pairs)
+                await open_read_later_review_set(self)
                 return
             if action == PICKER_DISMISS:
                 dismissed_row = next((row for row in rows if row[0] == set_id), None)
@@ -31227,6 +31276,14 @@ class LibraryScreen(BaseAppScreen):
                 self._sync_library_media_viewer_or_recompose()
                 return
             if action != PICKER_OPEN:
+                return
+            chosen = await self._run_library_service_call(
+                service.get_review_set, set_id, isolate_in_worker=True
+            )
+            if chosen is not None and chosen.origin == "read_later":
+                # TASK-34000.36 fix round 3 (N2): a Read later set's own row
+                # resumes it as every other Read later door does.
+                await open_read_later_review_set(self, set_id)
                 return
             landing = await self._run_library_service_call(
                 self._activate_review_set, set_id, isolate_in_worker=True
@@ -31293,6 +31350,23 @@ class LibraryScreen(BaseAppScreen):
         finally:
             self._review_dismiss_undo_in_flight = False
 
+    def _start_pending_library_read_later_review(self) -> None:
+        """Consume Home's read-it-later link once the Library can open a set."""
+        if not self._pending_library_read_later_review:
+            return
+        self._pending_library_read_later_review = False
+        from ..Library_Modules.library_read_later_door import open_read_later_review_set
+
+        # Final review I1: an ambient landing like the auto-resume, so it
+        # runs in the resume group -- row presses and open-by-id cancel it
+        # (task-31273), and it never cancels a "Review these" build.
+        self.run_worker(
+            open_read_later_review_set(self),
+            exclusive=True,
+            group=_REVIEW_SET_RESUME_WORKER_GROUP,
+            exit_on_error=False,
+        )
+
     async def _review_read_later_pairs(self) -> list[tuple[int, str]]:
         """Build ordered (backing_id, title) pairs from the read-later queue.
 
@@ -31351,13 +31425,23 @@ class LibraryScreen(BaseAppScreen):
         return build_picker_rows(sets, lambda candidate: candidate in live_ids)
 
     async def _push_review_set_picker(
-        self, rows: list[tuple[str, str, str, bool]]
+        self,
+        rows: list[tuple[str, str, str, bool]],
+        *,
+        read_later_count: int | None = None,
     ) -> tuple[str, str] | None:
         """Push the picker modal and await its decision.
 
+        Args:
+            rows: The pre-computed ``(set_id, name, progress, active)`` rows.
+            read_later_count: The read-later count for the picker's "Review
+                read-later (N)" action, or ``None`` to show no number
+                (TASK-34000.36 L-34).
+
         Returns:
-            ``("open", set_id)`` | ``("dismiss", set_id)``, or ``None`` on
-            cancel (or when the host cannot push modals).
+            ``("open", set_id)`` | ``("dismiss", set_id)`` |
+            ``("read_later", "")``, or ``None`` on cancel (or when the host
+            cannot push modals).
         """
         push_screen_wait = getattr(self.app, "push_screen_wait", None)
         if not callable(push_screen_wait):
@@ -31366,7 +31450,9 @@ class LibraryScreen(BaseAppScreen):
             LibraryReviewSetPickerDialog,
         )
 
-        return await push_screen_wait(LibraryReviewSetPickerDialog(rows))
+        return await push_screen_wait(
+            LibraryReviewSetPickerDialog(rows, read_later_count=read_later_count)
+        )
 
     def _activate_review_set(self, set_id: str) -> int | None:
         """Activate ``set_id`` and return its landing backing id (off-loop).
@@ -31470,7 +31556,21 @@ class LibraryScreen(BaseAppScreen):
             )
             if landing is None:
                 return
-            _set_id, backing_id = landing
+            set_id, backing_id, origin = landing
+            from ..Library_Modules import library_read_later_door as read_later
+
+            cap_notice = None
+            if origin == "read_later":
+                # TASK-34000.36 fix round 3 (N2): an active Read later set
+                # catches up with the read-later store on Media entry too.
+                # Final review M3 / nits N1: with nothing saved for later, the
+                # stale set (only it) stops being active and nothing opens.
+                caught_up = await read_later.resume_read_later_review_set(
+                    self, set_id, retire_when_empty=True
+                )
+                if caught_up is None:
+                    return
+                backing_id, cap_notice = caught_up
             if (
                 self._library_selected_row_id != LIBRARY_ROW_BROWSE_MEDIA
                 or self._media_state.view != "list"
@@ -31486,7 +31586,10 @@ class LibraryScreen(BaseAppScreen):
             # ruling at the critique #3 close): open the cursor item on
             # EVERY entry. The gate restored the banner but not the item on
             # re-entry -- the status line pointed at an off-set document.
+            read_later.leave_media_select_mode_for_reader(self)  # R5
             self._open_library_media_viewer(f"local:media:{backing_id}")
+            if cap_notice:
+                read_later.say_read_later_cap_notice(self, cap_notice)
         except Exception:
             # task-30042: resuming failed on a real error -- surface it; the
             # user has an active set they can no longer see.
@@ -31496,13 +31599,14 @@ class LibraryScreen(BaseAppScreen):
                 severity="error",
             )
 
-    def _resolve_active_review_set_landing(self) -> tuple[str, int] | None:
+    def _resolve_active_review_set_landing(self) -> tuple[str, int, str] | None:
         """Resolve the active set's live cursor item (runs off the loop).
 
         Returns:
-            ``(set_id, backing_media_id)`` for the item the Reader should
-            resume at, or ``None`` when no set is active or every pinned
-            item is a tombstone.
+            ``(set_id, backing_media_id, origin)`` for the item the Reader
+            should resume at, or ``None`` when no set is active or every
+            pinned item is a tombstone. The origin spares the auto-resume a
+            second read to learn it (TASK-34000.36 final review, M4).
         """
         from tldw_chatbook.Library.review_set_state import resolve_cursor
 
@@ -31528,7 +31632,7 @@ class LibraryScreen(BaseAppScreen):
         # cannot yank a subsequent entry back to the stale position.
         if resolved != review_set.cursor:
             service.set_cursor(review_set.set_id, resolved)
-        return review_set.set_id, landing.backing_media_id
+        return review_set.set_id, landing.backing_media_id, review_set.origin
 
     def _library_media_list_surface_active(self, *, require_focus: bool = True) -> bool:
         return self._media_controller._library_media_list_surface_active(
