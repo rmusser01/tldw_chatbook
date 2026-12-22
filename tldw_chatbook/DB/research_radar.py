@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from ..Research_Interop.radar import Publication as Publication
-from ..Research_Interop.radar import OPENALEX_PREFIX, RadarProfile, openalex_key
+from ..Research_Interop.radar_models import Publication as Publication
+from ..Research_Interop.radar_models import OPENALEX_PREFIX, RadarProfile, openalex_key
 from ..Utils.input_validation import validate_text_input
 
 if TYPE_CHECKING:
