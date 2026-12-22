@@ -284,18 +284,20 @@ def test_the_preview_and_details_stay_fast_on_a_megabyte_of_adversarial_text(uni
         ("Details", lambda: list(iter_redacted_details([{"content": text}])), 0.7),
         ("preview", lambda: _write_preview(call, "create"), 0.5),
     ):
-        # Best of three: a superlinear pattern is slow every time, a busy
-        # machine only sometimes.
+        # Best of three CPU times: a superlinear pattern is slow every time.
         best = min(_seconds(run) for _ in range(3))
         assert best < bound, f"{name} took {best:.2f}s"
 
 
 def _seconds(run) -> float:
+    """CPU seconds of this thread: a superlinear pattern costs CPU, while a
+    busy machine only adds wall-clock time (wall-clock bounds failed at load
+    60-110 for every revision, round 8)."""
     import time
 
-    start = time.perf_counter()
+    start = time.thread_time()
     run()
-    return time.perf_counter() - start
+    return time.thread_time() - start
 
 
 # -- TASK-47887 security re-review: private keys as ssh-keygen writes them ---
