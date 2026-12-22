@@ -125,7 +125,7 @@ class ConsoleAccessButton(Button):
             session.workspace_id,
             session.project_instruction_state,
             epoch=epoch,
-            agent_enabled=None,
+            agent_enabled=False if session.assistant_kind == "character" else None,
         )
 
     def selection_changed(self) -> None:

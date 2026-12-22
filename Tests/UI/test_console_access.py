@@ -300,3 +300,23 @@ async def test_request_tools_follow_live_admission_and_ignore_late_updates():
         await wait_for(pilot, lambda: "selected on send" in modal.view.details)
         assert "updated" not in modal.view.details
         assert "one" not in runs
+
+
+@pytest.mark.parametrize("kind, enabled", [("character", False), ("generic", None)])
+def test_character_chat_has_no_tools_before_the_controller_exists(kind, enabled):
+    session = NS(
+        id="one",
+        workspace_id="one",
+        assistant_kind=kind,
+        project_instruction_state=None,
+    )
+    screen = NS(
+        _console_chat_controller=None,
+        _console_chat_store=NS(
+            active_session_id="one",
+            active_session_epoch=lambda: 0,
+            sessions=lambda: [session],
+        ),
+    )
+    request = ConsoleAccessButton._selection(NS(owner_screen=screen))
+    assert request.agent_enabled is enabled
