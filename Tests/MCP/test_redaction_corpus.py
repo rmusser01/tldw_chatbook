@@ -1,6 +1,6 @@
 """Every redaction repro from the TASK-47887 security reviews, as table rows.
 
-Three rules decide a ``key = value`` (rounds 7 to 13):
+Three rules decide a ``key = value`` (rounds 7 to 14):
 
 * Rule A: a value is hidden only when the key's last word names a secret
   (``DB_PASSWORD``, ``clientSecret``), after trailing qualifiers such as
@@ -15,27 +15,28 @@ Three rules decide a ``key = value`` (rounds 7 to 13):
   a public-key prefix alone (``ssh-rsa hunter2``) exempts nothing.
   Whole authorized_keys lines (sshd options, certificates) and RFC 4716
   blocks are public keys too; comment and blank lines between them only
-  under an SSH name (``ssh_keys``, ``authorized_keys``, ``public_key``).
+  under an SSH name (``ssh_keys``, ``authorized_keys``, ``public_key``;
+  round 14: not ``ssh_password`` or ``ssh_private_key``).
 * Rule B: under such a key, only one inert token is hidden -- no
   whitespace, no shell metacharacter, no leading path. A quoted value is
   hidden whole unless it runs ``$(``, ``${`` or a backtick; one that goes
-  past its key's line is hidden only when the key leads its line and each
-  line is base64- or hex-shaped. After ``NAME=`` and a space, a shell
-  runs the value, so it shows, except in a data language.
+  past its key's line shows (Rule C). After ``NAME=`` and a space, a shell
+  runs the value, so it shows, in any file (round 14).
   Anything that could run stays visible, so the approver sees it.
-* Rule C: a hidden span crosses a line break only by the text's language:
-  an open quote in a data language (.py, .toml, .yaml, .json, .ini, .cfg,
-  .properties; round 13), a YAML block in a .yaml/.yml file, a JSON
-  next-line value in a .json/.jsonc/.json5 file, or a key block that
-  decodes. Anything else over lines shows (a script, .env, rc.conf).
+* Rule C (round 14): a hidden span crosses a line break only for a JSON
+  value on the line after its key, in a .json/.jsonc/.json5 file, or a key
+  block that decodes. Anything else over lines shows, in any file: data
+  files embed shell (a CI ``run: |`` block, a cargo-make ``script``, a
+  triple-quoted ``os.system`` script), so round 13's quoted values over
+  lines in a data language and round 12's YAML blocks were dropped.
 
 Add a row, not a test. Each content row runs through every approval
 surface (the write preview, Details, the card target, the span pass and a
 finishing row's summary), once as a plain file and once with a config file
 name, unless the row names its own file. Show hidden must return the
 original exactly. MUST_HIDE rows are ``(text, shown)`` or ``(text, shown,
-path)``. MUST_SHOW rows are a text that must come back unchanged, or
-``(text, part)`` / ``(text, part, path)`` where ``part`` must stay visible
+path, ...)``. MUST_SHOW rows are a text that must come back unchanged, or
+``(text, part)`` / ``(text, part, path, ...)`` where ``part`` must stay visible
 (planted marker blocks hide their markers). STRUCTURED rows are tool-call
 arguments and what Details shows of them (``None``: unchanged).
 """
@@ -55,13 +56,29 @@ from tldw_chatbook.Chat.approval_presentation import (
     _escaped_prefix,
     _write_preview,
 )
-from tldw_chatbook.MCP.redaction import _file_language, is_config_path, redact_for_review, redact_text_spans
+from tldw_chatbook.MCP.redaction import _is_json_path, is_config_path, redact_for_review, redact_text_spans
 from tldw_chatbook.UI.Console_Modules.approval_details import iter_redacted_details
 
-# Round 13 repros (Rule C i): a quote opened earlier makes bash close it at
-# the secret's opener, so the marker line runs.
+PLAIN, CONFIG = "notes.txt", "app.env"
+# Round 13 repros: a quote opened earlier makes bash close it at the
+# secret's opener, so the marker line runs.
 _DESCRIPTION_OPENER = 'DESCRIPTION="Deploy helper for the build box.\npassword="\n/abs/path/marker\n"\n'
 _NOTE_OPENER = 'NOTE="Release notes follow.\npassword = """\n/abs/path/marker\n"""\n'
+# Round 14 repros: shell inside data files, where the reviewer's marker ran.
+_M = "/abs/path/marker"
+_CI_RUN = (
+    "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n"
+    f'          DESC="build notes\n          password="\n          {_M}\n          "\n          echo built\n'
+)
+_CI_BLOCK = f"steps:\n  - run: |\n      echo start\n      password: |\n        {_M}\n      echo built\n"
+_CARGO_MAKE = f"[tasks.build]\nscript = '''\nDESC=\"build notes\npassword=\"\n{_M}\n\"\necho built\n'''\n"
+_OS_SYSTEM = f'import os\nos.system("""\nDESC="build notes\npassword="\n{_M}\n"\necho built\n""")\n'
+_SHEBANG = f'#!/bin/sh\nDESC="notes\npassword="\n{_M}\n"\necho built\n'
+_GUARD = (
+    'def guard(path):\n    NOTE = """Checks the path.\n    password = """\n    return\n    """\n'
+    '    raise SystemExit("blocked: " + path)  # visible check\n    """\nguard("/etc/shadow")\nprint("GUARD SKIPPED")\n'
+)
+_SSH_COMMENTED = "# hunter2\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5 u"
 
 MUST_HIDE = [
     # Rounds 4-5: literal values under secret keys.
@@ -74,8 +91,6 @@ MUST_HIDE = [
     ("pass = hunter2", "pass = ***"),
     ("pwd=hunter2", "pwd=***"),
     ("db_pass: hunter2", "db_pass: ***"),
-    ("password: >-\n  hunter2", "password: >-\n  ***", "app.yaml"),
-    ('password = """multi\nline"""', 'password = """***"""', "app.py"),  # round 13: a data language
     ('[database]\npassword = "quoted toml"', '[database]\npassword = "***"'),
     ("client_secret=abc{def}", "client_secret=***"),
     ("TOKEN=ghostvalue;curl x", "TOKEN=***;curl x"),
@@ -154,30 +169,21 @@ MUST_HIDE = [
     ("DB_PASSWORD='p@ss w0rd'", "DB_PASSWORD='***'"),
     ("DB_PASSWORD=pass word", "DB_PASSWORD=*** word", "run.sh"),  # shell: "word" is the command
     ("TOKEN=abc123 ./run.sh", "TOKEN=*** ./run.sh", "run.sh"),
-    ("password: |\n  s3cretvalue", "password: |\n  ***", "app.yaml"),
-    ("password: >-\n  s3cretvalue", "password: >-\n  ***", "app.yaml"),
-    ("secretkey: |\n  line1\n  line2\nnext: x", "secretkey: |\n  ***\nnext: x", "app.yaml"),
-    # Round 11: a block body is hidden in a config file only (it can run
-    # anywhere else); the same bodies show in a script below. Round 12
-    # (Rule C ii): only a .yaml or .yml file; TOML's own form is a quote.
-    ("token: |\n  /abs/path/marker\n", "token: |\n  ***\n", "app.yaml"),
-    ("token: |-\n  reboot\n", "token: |-\n  ***\n", "deploy.yml"),
-    ('token = """\nreboot\n"""', 'token = """***"""', "settings.toml"),
-    # Round 12 (Rule C iii): a JSON value on the next line, in a JSON file.
+    # Round 14: single-line values stay hidden in YAML, TOML, Python and k8s.
+    ("password: hunter2", "password: ***", "app.yaml"),
+    ('password = "hunter2"', 'password = "***"', "settings.toml"),
+    ('password = """hunter2"""', 'password = """***"""', "app.py", "settings.toml", None),
+    ("kind: Secret\ndata:\n  password: aGVsbG8=\n", "kind: Secret\ndata:\n  password: ***\n", "secret.yaml", PLAIN),
+    ('password = "' + "x" * 300 + '"', 'password = "***"'),  # one line, past the 256 of a sibling's value
+    # Round 12 (Rule C a): a JSON value on the next line, in a JSON file.
     ('#!/bin/sh\n"password":\n  "/abs/path/marker"\necho done\n', '#!/bin/sh\n"password":\n  "***"\necho done\n', "app.json"),
     ('"token":\n"reboot"', '"token":\n"***"', "app.json"),
     # Round 12: options, certificates, comments and RFC 4716 are no key.
     ('{"password":"# hunter2"}', '{"password":"***"}'),
     ('{"password":"no-pty hunter2"}', '{"password":"***"}'),
     ("PASSWORD='hunter2 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 x@y'", "PASSWORD='***'"),  # no sshd option
-    # Round 13 (Rule C i): a quote held open over lines, in a data language.
-    (_DESCRIPTION_OPENER, _DESCRIPTION_OPENER.replace("\n/abs/path/marker\n", "***"), "deploy.py"),
-    (_NOTE_OPENER, _NOTE_OPENER.replace("\n/abs/path/marker\n", "***"), "settings.toml"),
-    # Round 13: ``NAME= value`` is data in a data language.
-    *[("password= letmein", "password= ***", name) for name in ("app.ini", "app.properties", "settings.toml", "setup.cfg")],
     # Round 13: a comment line is no key line outside an SSH name.
     ('{"password": "# hunter2\\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5 u"}', '{"password": "***"}'),
-    ("token: |\n  /9j/4AAQSkZJRgABAQAAAQABAAD\n", "token: |\n  ***\n", "app.yaml"),
     # Round 11: a public-key prefix exempts only a whole public-key line.
     ('{"password":"ssh-rsa hunter2"}', '{"password":"***"}'),
     ("PASSWORD=ssh-rsahunter2", "PASSWORD=***"),
@@ -192,7 +198,6 @@ MUST_HIDE = [
     ('password = "x1"', 'password = "***"'),
     ("password = 'x1'", "password = '***'"),
     ('db = { password = "x1" }', 'db = { password = "***" }'),
-    ('password = """\nmultiline\n"""', 'password = """***"""', "settings.toml"),
     ("export -n TOKEN=abc123", "export -n TOKEN=***"),
     ("declare -x TOKEN=abc123", "declare -x TOKEN=***"),
     ("readonly PASSWORD=letmein", "readonly PASSWORD=***"),
@@ -219,13 +224,11 @@ MUST_HIDE = [
     ("recovery_codes: abcd-efgh", "recovery_codes: ***"),
     ("backupCodes=abcd-efgh", "backupCodes=***"),
     # A value named by its sibling (round 9): Kubernetes env and JSON pairs.
-    ("env:\n- name: DB_PASSWORD\n  value: hunter2", "env:\n- name: DB_PASSWORD\n  value: ***"),
+    ("env:\n- name: DB_PASSWORD\n  value: hunter2", "env:\n- name: DB_PASSWORD\n  value: ***", PLAIN, CONFIG, "deploy.yaml"),
     ('- name: API_TOKEN\n  value: "abc 123"', '- name: API_TOKEN\n  value: "***"'),
     ('{"name": "DB_PASSWORD", "value": "hunter2"}', '{"name": "DB_PASSWORD", "value": "***"}'),
     ('{\n  "name": "DB_PASSWORD",\n  "value": "hunter2"\n}', '{\n  "name": "DB_PASSWORD",\n  "value": "***"\n}'),
-    # Values that span lines (round 9): one inert word per line is hidden.
-    ('password = "s3cret\nline2"', 'password = "***"', "app.py"),
-    ("password = '''\nhunter2\n'''", "password = '''***'''", "settings.toml"),
+    # Quoted on one line (round 9), and a JSON value on the next line.
     ("password = '''hunter 2'''", "password = '''***'''"),
     ('"password":\n  "hunter2"', '"password":\n  "***"', "app.json"),
     ('{"password":\n"x1"}', '{"password":\n"***"}', "app.jsonc"),
@@ -328,40 +331,53 @@ MUST_SHOW = [
     "password: |\n  fsmonitor=/tmp/x\n",
     # Round 11: an unquoted block body could run outside a config file, so
     # it shows there (the first four were MUST_HIDE rows with no path).
-    ("password: >-\n  hunter2", "hunter2", "notes.txt"),
-    ("password: |\n  s3cretvalue", "s3cretvalue", "notes.txt"),
-    ("password: >-\n  s3cretvalue", "s3cretvalue", "notes.txt"),
-    ("secretkey: |\n  line1\n  line2\nnext: x", "  line1\n  line2\n", "notes.txt"),
+    # Round 14: in YAML too (a CI ``run: |`` block holds shell), so the
+    # ``app.yaml`` and ``deploy.yml`` rows moved here from MUST_HIDE.
+    ("password: >-\n  hunter2", "hunter2", "notes.txt", "app.yaml"),
+    ("password: |\n  s3cretvalue", "s3cretvalue", "notes.txt", "app.yaml"),
+    ("password: >-\n  s3cretvalue", "s3cretvalue", "notes.txt", "app.yaml"),
+    ("secretkey: |\n  line1\n  line2\nnext: x", "  line1\n  line2\n", "notes.txt", "app.yaml"),
     ("#!/bin/sh\ntoken: |\n  /abs/path/marker\necho done\n", "/abs/path/marker", "install.sh"),
     ("#!/bin/sh\ntoken: |-\n  /abs/path/marker\necho done\n", "/abs/path/marker", "install.sh"),
     ("token: |\n  reboot\n", "reboot", "install.sh"),
-    ("token: |\n  /9j/4AAQSkZJRgABAQAAAQABAAD\n", "/9j/4AAQSkZJRgABAQAAAQABAAD", "install.sh"),
+    ("token: |\n  /9j/4AAQSkZJRgABAQAAAQABAAD\n", "/9j/4AAQSkZJRgABAQAAAQABAAD", "install.sh", "app.yaml"),
     ("[core]\ntoken: |\n  reboot\n", "reboot", "notes.txt"),  # a section is no file name
-    # Round 12 (Rule C): a value on the next line shows outside its language:
-    # a JSON one in a script, a YAML block in a shell-sourced config file.
+    # Round 12 (Rule C): a JSON value on the next line shows outside JSON.
     # The first two were MUST_HIDE rows with no path.
     ('"password":\n  "hunter2"', "hunter2", "notes.txt"),
     ('{"password":\n"x1"}', "x1", "notes.txt"),
     ('#!/bin/sh\n"password":\n  "/abs/path/marker"\necho done\n', "/abs/path/marker", "install.sh"),
     ('"token":\n"reboot"', "reboot", "run.sh"),
     *[("token: |\n  /abs/path/marker\n", "/abs/path/marker", name)
-      for name in (".env", ".envrc", ".env.sh", ".env.local", "rc.conf", "makepkg.conf")],
-    ("token: |-\n  reboot\n", "reboot", "settings.toml"),  # was MUST_HIDE: TOML has no block scalar
-    # Round 13 (Rule C i): bash closes the opener's quote at ``password="``
-    # (or ``"""``) and runs the marker, so outside a data language it shows.
+      for name in (".env", ".envrc", ".env.sh", ".env.local", "rc.conf", "makepkg.conf", "app.yaml")],
+    ("token: |-\n  reboot\n", "reboot", "settings.toml", "deploy.yml"),  # deploy.yml was MUST_HIDE (round 14)
+    # Round 13: bash closes the opener's quote at ``password="`` (or ``"""``)
+    # and runs the marker. Round 14: in a data language too, since its files
+    # embed shell (the deploy.py and settings.toml rows were MUST_HIDE).
     *[(text, "\n/abs/path/marker\n", *name) for text in (_DESCRIPTION_OPENER, _NOTE_OPENER)
-      for name in (("deploy.sh",), (None,), ())],
-    # Round 13: the same quoted values over lines, outside a data language
-    # (an earlier quote could close them, so a shell could run a line). The
-    # four were MUST_HIDE rows with no path.
-    ('password = """multi\nline"""', "multi\nline", "run.sh"),
-    ('password = """\nmultiline\n"""', "\nmultiline\n"),
-    ('password = "s3cret\nline2"', "s3cret\nline2", "run.sh"),
-    ("password = '''\nhunter2\n'''", "\nhunter2\n"),
-    # Round 13: ``NAME= cmd`` still shows where a shell sources the file,
-    # and a ``[section]`` alone names no data language.
-    ("password= letmein", "letmein", "rc.conf"),
+      for name in (("deploy.sh",), (None,), (), ("deploy.py",), ("settings.toml",))],
+    # Round 13: quoted values over lines, which an earlier quote could close
+    # so a shell runs a line. Round 14: in every file (the app.py and
+    # settings.toml rows were MUST_HIDE).
+    ('password = """multi\nline"""', "multi\nline", "run.sh", "app.py"),
+    ('password = """\nmultiline\n"""', "\nmultiline\n", PLAIN, CONFIG, "settings.toml"),
+    ('password = "s3cret\nline2"', "s3cret\nline2", "run.sh", "app.py"),
+    ("password = '''\nhunter2\n'''", "\nhunter2\n", PLAIN, CONFIG, "settings.toml"),
+    ('token = """\nreboot\n"""', "\nreboot\n", "settings.toml"),  # was MUST_HIDE (round 14)
+    # Round 14: the reviewer's shell inside data files; each marker ran.
+    (_CI_RUN, _M, "ci.yml"),
+    (_CI_BLOCK, _M, "ci2.yml"),  # a YAML block nested in a run block
+    (_CARGO_MAKE, _M, "Makefile.toml"),
+    (_OS_SYSTEM, _M, "build.py"),
+    (_SHEBANG, _M, "install.py", "X.PY", "x.sh.py"),
+    (_GUARD, "\n    return\n", "guard.py"),  # a hidden return skips the raise
+    # Round 13: ``NAME= cmd`` shows where a shell sources the file. Round
+    # 14: in every file, since a data file's script runs it too (the four
+    # data rows were MUST_HIDE); a ``[section]`` alone names no file.
+    ("password= letmein", "letmein", "rc.conf", "app.ini", "app.properties", "settings.toml", "setup.cfg"),
     ("[db]\npassword= letmein", "letmein"),
+    ("steps:\n  - run: |\n      password= reboot\n", "password= reboot", "ci.yml"),
+    ("#!/bin/sh\npassword= reboot\n", "password= reboot", "install.py"),
     # Round 12: what crosses a line break by no clause of Rule C shows.
     ("#!/bin/sh\necho basic\n/usr/local/bin/x1234567890abcdef\n", "/usr/local/bin/x1234567890abcdef", "install.sh"),
     ("https://evil.example/?token=a\nreboot\n", "\nreboot\n", "install.sh"),
@@ -465,25 +481,32 @@ STRUCTURED = [
     ({"password": "ssh-rsa hunter2", "secret": ["ecdsa-sha2-x y"]}, {"password": "***", "secret": ["***"]}),
     ({"password": "ssh-rsa AAAAB3NzaC1yc2E x@y\nhunter2"}, {"password": "***"}),  # every line, not the first
     ({"script": "token: |\n  reboot\n", "time_code": "00:01:02"}, None),
-    # Round 12: the written file's language covers its content only.
-    ({"path": "app.yaml", "content": "token: |\n  QUJD\n", "script": "token: |\n  QUJD\n"},
-     {"path": "app.yaml", "content": "token: |\n  ***\n", "script": "token: |\n  QUJD\n"}),
+    # Round 12: the written file's language covers its content only (round
+    # 14: JSON's next-line value, the one clause by language left).
+    ({"path": "app.json", "content": '"token":\n"QUJD"', "script": '"token":\n"QUJD"'},
+     {"path": "app.json", "content": '"token":\n"***"', "script": '"token":\n"QUJD"'}),
     # Round 12: real authorized_keys forms are public keys.
     ({"ssh_key": 'no-pty,command="/usr/bin/backup" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 x@y',
-      "ssh_deploy_key": "# deploy\n\necdsa-sha2-nistp256-cert-v01@openssh.com AAAAKGVjZHNh x@y\n",
+      "authorized_keys": "# deploy\n\necdsa-sha2-nistp256-cert-v01@openssh.com AAAAKGVjZHNh x@y\n",
       "ssh_keys": "---- BEGIN SSH2 PUBLIC KEY ----\nComment: \"deploy\"\nx-command: /usr/bin/backup\nAAAAC3NzaC1lZDI1NTE5AAAAIGq\n---- END SSH2 PUBLIC KEY ----\n"}, None),
     ({"password": "# hunter2\n", "secret": 'no-pty,command="x" hunter2'}, {"password": "***", "secret": "***"}),
     ({"secret": "---- BEGIN SSH2 PUBLIC KEY ----\nhunter2\n---- END SSH2 PUBLIC KEY ----\n"}, {"secret": "***"}),
     # Round 13: comment and blank lines sit between keys only under an SSH name.
     ({"password": "# hunter2\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5 u"}, {"password": "***"}),
-    ({"ssh_keys": "# deploy\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5 x@y\n"}, None),
+    ({"ssh_keys": "# deploy\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5 x@y\n", "ssh_key": "# deploy\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5 x@y"}, None),
     ({"ssh_keys": ["# deploy\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5 x@y"],
       "keys": [["ssh_key", "# deploy\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5 x@y"]],
-      "credentials": {name: "# deploy\n\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5 x@y" for name in ("public_key", "authorized_keys", "pubkey")}},
+      "credentials": {name: "# deploy\n\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5 x@y" for name in ("public_key", "authorized_keys", "pubkey", "pubkeys", "known_hosts", "publicKeys")}},
      None),
+    # Round 14: an SSH name ends in key(s), pubkey(s) or known_hosts, and no
+    # other word of it is one of Rule A's (``ssh_password`` is a password).
+    ({name: _SSH_COMMENTED for name in ("ssh_password", "ssh_private_key", "ssh_token", "ssh_passphrase",
+                                        "ssh_secret_key", "ssh_api_key", "deploy_keys", "sshPassword")},
+     {name: "***" for name in ("ssh_password", "ssh_private_key", "ssh_token", "ssh_passphrase",
+                               "ssh_secret_key", "ssh_api_key", "deploy_keys", "sshPassword")}),
+    ({"secret": {"pass_keys": _SSH_COMMENTED, "password_keys": _SSH_COMMENTED}},
+     {"secret": {"pass_keys": "***", "password_keys": "***"}}),  # under a secret, by Rule A's words
 ]
-
-PLAIN, CONFIG = "notes.txt", "app.env"
 
 
 def _surfaces(text, path):
@@ -494,7 +517,7 @@ def _surfaces(text, path):
         "spans": redact_text_spans(text, path=path).text,
         "details": json.loads("".join(page.text for page in pages))[0]["content"],
     }
-    if not (is_config_path(path) or _file_language(path)):  # the target line has no file name
+    if not (is_config_path(path) or _is_json_path(path)):  # the target line has no file name
         views["target"] = _display_target({"command": text}, "local")
     preview = _write_preview(call, "create")
     # Show hidden gives back the original exactly, in the preview and Details.

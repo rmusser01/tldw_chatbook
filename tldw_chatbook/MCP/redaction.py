@@ -6,23 +6,22 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
   (``is_secret_name``).
 * Rule B: under such a key, only one inert token, or a quoted string that
   runs nothing, is hidden; anything that could run stays visible.
-* Rule C (round 12): a hidden span crosses a line break only where the
-  text's own language makes the next line part of a value:
-  (i) a quote opened on the key's line is still open, the key leads its
-  line and each line is base64- or hex-shaped, in a file named in a data
-  language (``_DATA_SUFFIXES``: a shell sources none of them, and an
-  earlier open quote cannot close the value early, as bash does in round
-  13's ``DESCRIPTION="…`` then ``password="``);
-  (ii) a YAML block scalar, in a file named ``.yaml`` or ``.yml``;
-  (iii) a JSON value on the line after its key, in a file named ``.json``,
-  ``.jsonc`` or ``.json5``;
-  (iv) a BEGIN..END block whose body decodes to exactly a key (``_is_key``).
-  Anything else that would cross a line shows. In text with no file name, a
-  script, ``.env``, ``.envrc``, ``rc.conf`` or another ``.conf``, only a
-  verified key block crosses one; a YAML block or a JSON next-line value
-  shows outside its own language (in ``.ini`` or ``.toml`` too).
-  Accepted ceiling of (iv): a crafted key whose base64 line is a 64-character
+  Accepted ceiling: a single token used as a command name is hidden too,
+  such as npm's ``"scripts": {"token": "reboot"}`` or the same value on the
+  line after its key (Rule C a); Details' Show hidden values reads it.
+* Rule C (round 14): a hidden span crosses a line break only for
+  (a) a JSON value on the line after its key, in a file named ``.json``,
+  ``.jsonc`` or ``.json5`` (a JSON string holds no raw line break, so it
+  cannot carry a script over lines), or
+  (b) a BEGIN..END block whose body decodes to exactly a key (``_is_key``).
+  Accepted ceiling of (b): a crafted key whose base64 line is a 64-character
   path to an executable the attacker already placed hides that line.
+  Every other hidden span is on one line. Rounds 12 and 13 also let a
+  quoted value over lines in a data language (``.py``, ``.toml``, ``.yaml``
+  ...) and a YAML block scalar hide lines; both were dropped, because data
+  files embed shell (a CI ``run: |`` block, a cargo-make ``script``,
+  ``os.system`` of a triple-quoted string, a ``.py`` with an sh shebang),
+  and in Python a hidden ``return`` skips the visible code after it.
 """
 
 from __future__ import annotations
@@ -40,15 +39,12 @@ _MAX_URL_NESTING = 8
 #: Span mode reads this far past its limit, so a secret that crosses the
 #: limit is still found whole and hidden whole.
 _SPAN_MARGIN = 16 * 1024
-#: ... and at most this far on to an open triple-quoted value's close
-#: (round 11: a megabyte to the close cost the UI-thread summary 364 ms).
-_READ_ON_CHARS = 64 * 1024
 #: Without a limit, long text is read in windows of about this size, so no
 #: single regex pass holds the GIL for long (security re-review round 8: a
 #: ticker on another thread stalled 263 ms while Details read 2 x 1 MB).
 _WINDOW_CHARS = 64 * 1024
-#: A span that can cross a line (a quoted value over lines, a value on the
-#: line after its key or its ``name``) starts and ends this close to a cut.
+#: A span that can cross a line (a JSON value on the line after its key, a
+#: value on the line after its ``name``) starts and ends this close to a cut.
 _CUT_MARGIN = 2048
 _MAX_CROSSINGS = 16  # past that many spans across candidate cuts, read the rest whole
 
@@ -161,11 +157,11 @@ _PEM_HEADER_RE = re.compile(
 _ARMOR_HEADER_RE = re.compile(r"[A-Za-z][A-Za-z-]{0,31}: [^\r\n]{0,200}")
 _ARMOR_CHECKSUM_RE = re.compile(r"=[A-Za-z0-9+/]{4}")
 #: Secret-named assignments in free text: ``DB_PASSWORD=x``, ``"api_key":
-#: "x"``, ``password: |`` blocks, ``--password x``, ``setx TOKEN x``.
+#: "x"``, ``--password x``, ``setx TOKEN x``.
 #: ``_literal_span`` applies the round-7 rules (security re-review): Rule
 #: A, the key's last word names a secret (``is_secret_name``); Rule B, the
 #: value is one inert token, or a quoted string that runs nothing; and Rule
-#: C for a value on later lines (round 12, in the module docstring).
+#: C for a JSON value on the next line (in the module docstring).
 #: The lookahead is a cheap superset of Rule A. Keys and values are bounded
 #: and a bare value holds no ``=``, so every start is cheap.
 _ASSIGNMENT_RE = re.compile(
@@ -173,11 +169,9 @@ _ASSIGNMENT_RE = re.compile(
     r"(?=[a-z0-9_.-]{0,256}?(?:pass|pwd|secret|token|key|pin|credential|auth|cookie|session|bearer|jwt|otp|code))"
     r"(?P<key>(?P<flag>--?)?[a-z0-9_.-]{1,256}+)"
     r"(?:[\"']?(?P<pad>[ \t]*+)(?P<op>[:=])[ \t]*+|(?(setx)[ \t]++|(?(flag)[ \t]++|(?!))))"
-    # A value over lines is read ahead, not consumed, so a refused one leaves
-    # the lines inside it to the next match (round 9).
-    r"(?:\"\"\"(?=(?P<tq>(?:[^\"]++|\"(?!\"\"))*+)\"\"\")|'''(?=(?P<tsq>(?:[^']++|'(?!''))*+)''')"
-    r"|\"(?P<dq>[^\"\r\n]{1,256}+)\"|\"(?=(?P<mdq>[^\"]{1,1024}+)\")"
-    r"|'(?P<sq>[^'\r\n]{1,256}+)'|(?P<block>[|>][+-]?[0-9]?[ \t]*+(?:#[^\r\n]*+)?)(?=\r?\n)"
+    # Round 14 (Rule C): a quoted value ends on its key's line.
+    r"(?:\"\"\"(?P<tq>(?:[^\"\r\n]|\"(?!\"\")){1,1024}+)\"\"\"|'''(?P<tsq>(?:[^'\r\n]|'(?!'')){1,1024}+)'''"
+    r"|\"(?P<dq>[^\"\r\n]{1,1024}+)\"|'(?P<sq>[^'\r\n]{1,256}+)'"
     r"|\r?\n[ \t]{0,256}+\"(?P<ndq>[^\"\r\n]{1,256}+)\""  # JSON: the value on the next line
     r"|(?P<bare>[^\s\"'`;|&<>()\[\],=:][^\s\"'`;|&<>()\[\],=]{0,255}+={0,2})"
     r"(?=[\s,;)\]}&|<>\"']|\Z))"
@@ -228,11 +222,9 @@ _DESCRIPTIVE_WORDS = frozenset(
 #: where it expands (``$X``, ``$(``, ``${``).
 _INERT_RE = re.compile(r"(?![$/!]|\./|~/)(?:[^\s`|;&<>()$]|\$(?![({]))++")
 _RUNS_RE = re.compile(r"\$[({]|`")  # a quoted value that runs or expands
-#: A value that crosses lines (round 10) is hidden only when its key leads
-#: its line, as in ``export``, a YAML list or a JSON object (after ``#`` it
-#: is a comment: ``# password: "`` opens no value), and only when each line
-#: of it is base64- or hex-shaped (``fsmonitor=/tmp/x`` or ``reboot``
-#: after a commented key would run).
+#: A JSON value on the line after its key (round 10) is hidden only when
+#: its key leads its line, as in a JSON object (after ``#`` it is a
+#: comment), and only when that line is base64- or hex-shaped.
 _LINE_LEAD_RE = re.compile(r"[ \t]*+(?:export[ \t]++|[-{,][ \t]*+)*+[\"']?")
 _ENCODED_LINE_RE = re.compile(r"[A-Za-z0-9+/_-]++={0,2}+")
 #: A public key grants access and is no secret, so it is never hidden
@@ -273,11 +265,19 @@ def _is_public_key(value: str, ssh: bool = False) -> bool:
 
 
 def _names_ssh(key: object) -> bool:
-    """Whether a key names SSH public keys: ``ssh_keys``, ``authorized_keys``,
-    ``known_hosts``, ``public_key``, ``pubkey`` (round 13)."""
-    words = [word.rstrip("s") for word in _key_words(key)]
-    return bool({"ssh", "pubkey"} & set(words)) or any(
-        pair in (("public", "key"), ("authorized", "key"), ("known", "host")) for pair in zip(words, words[1:])
+    """Whether a key names SSH public keys (round 14): its last word is
+    ``key(s)`` or ``pubkey(s)``, or it ends ``known_hosts``, and no other
+    word is one of Rule A's (``ssh_keys``, ``public_key`` and
+    ``authorized_keys`` do; ``ssh_password``, ``ssh_private_key`` and
+    ``ssh_api_key`` do not)."""
+    *others, last = _key_words(key) or [""]
+    if others[-1:] == ["known"] and last == "hosts":
+        others.pop()
+    elif last not in ("key", "keys", "pubkey", "pubkeys"):
+        return False
+    return not any(
+        word in _SECRET_WORDS or word.endswith(_SECRET_WORD_ENDINGS) or (word in _KEY_QUALIFIERS and word != "ssh")
+        for word in others
     )
 
 
@@ -289,12 +289,7 @@ _VALUE_END_RE = re.compile(r"[ \t]*+(?:[,}\]#;\r\n]|\Z)")
 #: An INI/TOML section header: every line after it is a config line.
 _SECTION_RE = re.compile(r"(?m)^[ \t]*+\[\[?[A-Za-z0-9_.\"'][^\]\r\n]{0,127}\]\]?[ \t]*+\r?$")
 _CONFIG_SUFFIXES = (".env", ".ini", ".cfg", ".conf", ".toml", ".yaml", ".yml", ".json", ".properties")
-#: Data languages (Rule C i, round 13): a shell sources none of them, so a
-#: quote there is a quote. ``.conf`` (rc.conf, makepkg.conf) and ``.env*``
-#: are shell-sourced and stay out.
-_DATA_SUFFIXES = (".py", ".toml", ".yaml", ".yml", ".json", ".jsonc", ".json5", ".ini", ".cfg", ".properties")
-#: A file's language: YAML (Rule C ii), JSON (iii), another data language, or none.
-_LANGUAGES = {"yaml": (".yaml", ".yml"), "json": (".json", ".jsonc", ".json5"), "data": _DATA_SUFFIXES}
+_JSON_SUFFIXES = (".json", ".jsonc", ".json5")  # Rule C (a)
 _LINE_BREAK_RE = re.compile(r"[\r\n]")
 _SPAN_PATTERNS = (  # token patterns are run separately: they extend
     # Userinfo up to the LAST @ before the host: a password may hold an @.
@@ -328,7 +323,7 @@ _SPAN_PATTERNS = (  # token patterns are run separately: they extend
     ),
 )
 _TOKEN_TAIL_RE = re.compile(r"[A-Za-z0-9_-]*+")
-_LINE_START_RE = re.compile(r"\n(?=\S)")
+_LINE_START_RE = re.compile(r"\n")
 _URL_SPAN_RE = re.compile(r"(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://[^\s\"'<>`]++")
 _URL_EDGE = "".join(map(chr, range(0x21)))  # urlsplit strips these at the ends
 
@@ -401,19 +396,18 @@ def is_config_path(path: object) -> bool:
     return name.startswith(".env") or name.endswith(_CONFIG_SUFFIXES)
 
 
-def _file_language(path: object) -> str | None:
-    """The language a file's name says it is in, for Rule C."""
-    name = _file_name(path)
-    return next((language for language, suffixes in _LANGUAGES.items() if name.endswith(suffixes)), None)
+def _is_json_path(path: object) -> bool:
+    """Whether a written file's name says it is JSON (Rule C a)."""
+    return _file_name(path).endswith(_JSON_SUFFIXES)
 
 
-def _literal_span(match: re.Match[str], config: bool, language: str | None = None) -> tuple[int, int] | None:
+def _literal_span(match: re.Match[str], config: bool, in_json: bool = False) -> tuple[int, int] | None:
     """The span a pattern hides; for an assignment, per Rules A, B and C.
 
     ``config`` says the line is a config line (a ``[section]`` came before,
     or the file's name says so), where a bare name is a value, not code.
-    ``language`` is the written file's (``_file_language``): a value on a
-    later line is hidden only in its own (Rule C).
+    ``in_json`` says the written file is JSON, the one place a value on the
+    line after its key is hidden (Rule C a).
     """
     kind = match.lastgroup
     if kind is None:
@@ -423,29 +417,14 @@ def _literal_span(match: re.Match[str], config: bool, language: str | None = Non
     value = match.group(kind)
     start, end = match.span(kind)
     op = match.group("op")
-    if _is_public_key(value) or (
-        op == "=" and language is None and not match.group("pad") and match.string[match.end("op")] in " \t"
-    ):
-        return None  # a shell runs ``NAME= cmd``, quoted or not (round 12); a data language does not (13)
-    if kind in ("dq", "sq", "tq", "tsq", "mdq", "ndq"):
-        if _RUNS_RE.search(value) or (kind == "ndq" and (op != ":" or language != "json")):
-            return None  # Rule C (iii): a next-line value in JSON only
-        if "\n" in value or kind == "ndq":
-            # Rule C (i), on a later line (rounds 9 and 10): a quote opened
-            # in a comment (``# password: "``), or a ``password:`` a shell
-            # runs as a command, must not hide the code after it.
-            # Round 13: in a data language only, where no earlier quote can
-            # close it (bash read ``DESCRIPTION="…`` then ``password="``).
-            lines = filter(None, map(str.strip, value.splitlines()))
-            ok = language is not None and _leads_its_line(match) and all(map(_ENCODED_LINE_RE.fullmatch, lines))
-            return (start, end) if ok else None
+    if _is_public_key(value) or (op == "=" and not match.group("pad") and match.string[match.end("op")] in " \t"):
+        return None  # a shell runs ``NAME= cmd``, quoted or not, in any file's script (rounds 12, 14)
+    if kind in ("dq", "sq", "tq", "tsq", "ndq"):
+        if _RUNS_RE.search(value) or (kind == "ndq" and (op != ":" or not in_json)):
+            return None  # Rule C (a): a next-line value in JSON only
+        if kind == "ndq" and not (_leads_its_line(match) and _ENCODED_LINE_RE.fullmatch(value.strip())):
+            return None  # a commented key, or a line that could run (round 10)
         return start, end
-    if kind == "block":  # a YAML block scalar follows a colon only
-        # Rule C (ii): unquoted, its body runs in a shell script (round 11:
-        # ``token: |`` then ``  /abs/path/marker`` in install.sh, round 12:
-        # in a .env a shell sources), so it is hidden in a YAML file only.
-        ok = language == "yaml" and op == ":" and _leads_its_line(match)
-        return _block_body(match) if ok else None
     while value.endswith("}") and value.count("}") > value.count("{"):
         value, end = value[:-1], end - 1  # the brace closes code around it
     if not _INERT_RE.fullmatch(value) or (op is None and value.startswith("-")):
@@ -467,30 +446,6 @@ def _leads_its_line(match: re.Match[str]) -> bool:
     lo = max(0, at - 256)
     line = max(text.rfind("\n", lo, at), text.rfind("\r", lo, at)) + 1
     return (line > 0 or lo == 0) and _LINE_LEAD_RE.fullmatch(text, line, at) is not None
-
-
-def _block_body(match: re.Match[str]) -> tuple[int, int] | None:
-    """The indented body of a ``key: |`` block scalar, when every line of it
-    is base64- or hex-shaped (round 10); otherwise nothing, so code in it
-    stays visible."""
-    text = match.string
-    column = match.start() - max(text.rfind("\n", 0, match.start()), text.rfind("\r", 0, match.start())) - 1
-    first = last = None
-    pos = match.end()
-    while (line_start := text.find("\n", pos) + 1) > 0:
-        pos = text.find("\n", line_start)
-        pos = len(text) if pos < 0 else pos
-        line = text[line_start:pos].rstrip()
-        content = line.lstrip(" \t")
-        if not content:
-            continue
-        if len(line) - len(content) <= column:
-            break
-        if not _ENCODED_LINE_RE.fullmatch(content):
-            return None
-        first = line_start + len(line) - len(content) if first is None else first
-        last = line_start + len(line)
-    return None if first is None else (first, last)
 
 
 def _ssh_strings(data: bytes, pos: int, count: int) -> int:
@@ -555,7 +510,7 @@ def _key_body_spans(
     lines are any one width, as ssh-keygen's 70 is not whole quads. PGP
     armor headers stay visible: they are free text.
     """
-    # ponytail: Rule C (iv) trusts a body that decodes to exactly a key, so a
+    # ponytail: Rule C (b) trusts a body that decodes to exactly a key, so a
     # crafted key whose base64 line is a 64-character path to an executable
     # already in place hides that line; reading the key's fields would close it.
     rows, start = [], begin.end()
@@ -634,26 +589,20 @@ def redact_text_spans(text: str, *, limit: int | None = None, path: object = Non
     whole (security re-review: hidden spans shrink the text, so a cut on the
     output could show part of a secret). ``path`` names the file the text
     is written to: its name says whether every line is a config line
-    (``is_config_path``) and which language it is in (Rule C).
+    (``is_config_path``) and whether it is JSON (Rule C a).
     """
-    config, language = is_config_path(path), _file_language(path)
-    if (
-        limit is None
-        and len(text) > _WINDOW_CHARS
-        and '"""' not in text  # a quoted or commented one would flip any parity count
-        and "'''" not in text
-        and not _is_one_url(text)
-    ):
+    config, in_json = is_config_path(path), _is_json_path(path)
+    if limit is None and len(text) > _WINDOW_CHARS and not _is_one_url(text):
         parts = []
         for window in _windows(text):
-            parts.append(_redact_spans(window, None, config, False, language))
+            parts.append(_redact_spans(window, None, config, False, in_json))
             config = config or _SECTION_RE.search(window) is not None  # carries on
         return SpanRedaction(
             "".join(part.text for part in parts),
             sum(part.secrets for part in parts),
             sum(part.lines for part in parts),
         )
-    return _redact_spans(text, limit, config, True, language)
+    return _redact_spans(text, limit, config, True, in_json)
 
 
 def _windows(text: str) -> Iterator[str]:
@@ -667,10 +616,11 @@ def _windows(text: str) -> Iterator[str]:
 
 def _window_cut(text: str, start: int) -> int | None:
     """The first line start past ``start + _WINDOW_CHARS`` that no hidden
-    span crosses, or None. The line is unindented (so it ends any YAML block
-    scalar), outside a BEGIN..END block, read as ``_key_block_spans`` reads
-    one (an END must match its BEGIN's label, and a block without one runs
-    to the next BEGIN), and not inside a span that crosses lines. Every
+    span crosses, or None. The line is outside a BEGIN..END block, read as
+    ``_key_block_spans`` reads one (an END must match its BEGIN's label, and
+    a block without one runs to the next BEGIN), and not inside a span that
+    crosses lines (round 14: indented or not; no hidden YAML block needs a
+    flush line any more). Every
     search is bounded, so the scan stays linear (round 9: a flood of BEGIN
     lines searched to the end of the text once per line)."""
     pos, crossings = start + _WINDOW_CHARS, 0
@@ -704,33 +654,18 @@ def _crossing_end(text: str, cut: int) -> int | None:
     lo, hi = max(0, cut - _CUT_MARGIN), min(len(text), cut + _CUT_MARGIN)
     for pattern in _SPAN_PATTERNS[2:]:  # the assignment and name/value patterns
         for match in pattern.finditer(text, lo, hi):
-            # What it read ahead counts (a name after its value, a closing
-            # quote right at the cut: round 10).
+            # What it read ahead counts (a name after its value: round 10).
             end = max(group_end for _, group_end in match.regs)
             if match.start() < cut <= end:
                 return end
     return None
 
 
-def _redact_spans(
-    text: str, limit: int | None, config: bool, entire: bool, language: str | None = None
-) -> SpanRedaction:
+def _redact_spans(text: str, limit: int | None, config: bool, entire: bool, in_json: bool = False) -> SpanRedaction:
     """``redact_text_spans`` in one pass; ``entire`` lets a text that is
     one URL be read as one (a window of a longer text never is)."""
     if limit is not None:
-        read = end = limit + _SPAN_MARGIN
-        tail = ""
-        # A read that ends inside a triple-quoted value reads on to its
-        # close (round 10: the start of a long one showed), up to
-        # _READ_ON_CHARS. A close past that is taken as being at the cut, so
-        # the value is hidden from its opener to the cut (round 11).
-        for quote in ('"""', "'''"):
-            close = text.find(quote, read) if text.find(quote, 0, read) >= 0 else -1
-            if 0 <= close <= read + _READ_ON_CHARS - 3:
-                end = max(end, close + 3)
-            elif close >= 0:
-                end, tail = max(end, read + _READ_ON_CHARS), tail + quote
-        text = text[:end] + tail
+        text = text[: limit + _SPAN_MARGIN]
     stop = len(text) if limit is None else limit
     tokens = [  # Rule C: no clause lets a token cross a line (``basic`` then a command)
         m.span() for pattern in _TOKEN_PATTERNS for m in pattern.finditer(text)
@@ -739,7 +674,7 @@ def _redact_spans(
     section = None if config else _SECTION_RE.search(text)
     config_from = 0 if config else section.start() if section else len(text) + 1
     found = (
-        _literal_span(m, m.start() >= config_from, language)
+        _literal_span(m, m.start() >= config_from, in_json)
         for pattern in _SPAN_PATTERNS
         for m in pattern.finditer(text)
     )

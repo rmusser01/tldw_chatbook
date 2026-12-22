@@ -479,42 +479,35 @@ def test_a_key_across_a_window_cut_stays_hidden_whole(private_keys, monkeypatch,
         (_PAD + "name: DB_PASSWORD" + " " * 60 + "\nvalue: s3cret-value\n" + "x\n" * 2000, "s3cret-value"),
         # Round 10: a pair with its value first (its name lies past the match).
         (_PAD + "value: s3cret-value" + " " * 60 + "\nname: DB_PASSWORD\n" + "x\n" * 2000, "s3cret-value"),
+        # Round 14: a cut may land on an indented line, inside a k8s pair.
+        (_PAD + "- name: DB_PASSWORD" + " " * 60 + "\n  value: s3cret-value\n" + "x\n" * 2000, "s3cret-value"),
     ],
-    ids=["section", "unterminated-begin", "mismatched-end", "url-window", "name-value", "value-name"],
+    ids=["section", "unterminated-begin", "mismatched-end", "url-window", "name-value", "value-name", "k8s-indented"],
 )
 def test_nothing_a_span_covers_is_cut_by_a_window(monkeypatch, text, secret):
     assert secret not in _windowed(text, monkeypatch)
 
 
-@pytest.mark.parametrize(
-    "text, path, secret",
-    [
-        (_PAD + "password: |\n" + "  s3cretvalue\n" * 10 + "x\n" * 2000, "app.yaml", "s3cretvalue"),
-        (_PAD + '"password":' + " " * 60 + '\n"s3cretvalue"\n' + "x\n" * 2000, "app.json", "s3cretvalue"),
-        # Round 9 and 10 (round 13: a data language only): a quoted value over
-        # lines, and a quote that closes right at a cut.
-        (_PAD + 'password = "' + "s" * 60 + "\n" + "s3cret-line\n" * 10 + '"\n' + "x\n" * 2000, "app.py", "s3cret-line"),
-        (_PAD + 'password = "' + "s" * 52 + '\n"\n' + "x\n" * 2000, "settings.toml", "s" * 52),
-    ],
-    ids=["yaml-block", "json-next-line", "dq-lines", "close-at-cut"],
-)
-def test_a_value_on_later_lines_is_not_cut_by_a_window_in_its_language(monkeypatch, text, path, secret):
-    """Rule C (round 12): a block body only in YAML, a next-line value only
-    in JSON, a quoted value over lines only in a data language (round 13);
-    anywhere else, a script or a shell-sourced .env, they show."""
-    assert secret not in _windowed(text, monkeypatch, path=path)
-    assert secret in _windowed(text, monkeypatch, path=".env")
-    assert secret in _windowed(text, monkeypatch)
+@pytest.mark.parametrize("indent", ["", "  "], ids=["flush", "indented"])
+def test_a_json_value_on_the_next_line_is_not_cut_by_a_window(monkeypatch, indent):
+    """Rule C (a): a next-line value is hidden in JSON only; anywhere else, a
+    script or a shell-sourced .env, it shows. Round 14: a cut may land on an
+    indented line (only a YAML block, now dropped, needed a flush one)."""
+    text = _PAD + '"password":' + " " * 60 + f'\n{indent}"s3cretvalue"\n' + "x\n" * 2000
+    assert "s3cretvalue" not in _windowed(text, monkeypatch, path="app.json")
+    assert "s3cretvalue" in _windowed(text, monkeypatch, path=".env")
+    assert "s3cretvalue" in _windowed(text, monkeypatch)
 
 
 def test_the_written_files_language_covers_only_its_content_in_the_summary():
-    """Round 12 (Minor 5): with ``path: app.yaml``, a sibling argument is
-    judged as text with no file name, so its block body shows."""
+    """Round 12 (Minor 5): with ``path: app.json``, a sibling argument is
+    judged as text with no file name, so its next-line value shows."""
     from tldw_chatbook.Chat.approval_formatting import summarize_arguments
 
-    body = "token: |\n  QUJD\n"
-    shown = summarize_arguments({"path": "app.yaml", "content": body, "script": body})
-    assert '"content":"token: |\\n  ***\\n"' in shown and '"script":"token: |\\n  QUJD\\n"' in shown, shown
+    body = '"token":\n"QUJD"'
+    shown = summarize_arguments({"path": "app.json", "content": body})
+    sibling = summarize_arguments({"path": "app.json", "script": body})  # one each: the summary clips
+    assert '"content":"\\"token\\":\\n\\"***\\""' in shown and '"script":"\\"token\\":\\n\\"QUJD\\""' in sibling
 
 
 def test_a_token_or_url_across_a_line_break_shows():
@@ -527,40 +520,10 @@ def test_a_token_or_url_across_a_line_break_shows():
     assert redact_text_spans("https://h.example/?token=a\nreboot\n").text == "https://h.example/?token=%2A%2A%2A\nreboot\n"
 
 
-def _encoded_lines(count):
-    import base64
-
-    return [base64.b64encode(f"line {index:04d} of a secret".encode() * 2).decode() for index in range(count)]
-
-
-@pytest.mark.parametrize("surface", ["summary", "preview", "summary-far", "preview-far"])
-def test_a_triple_quoted_value_past_the_read_is_read_to_its_close(surface):
-    """Round 10 (Minor 3): a limited read ended inside a long ``'''`` value,
-    so its start showed: the summary of ``SECRET = '''`` and 400 base64
-    lines, and 47 lines of a 26 KB value starting near 62K in the preview."""
-    from types import SimpleNamespace
-
-    from tldw_chatbook.Chat.approval_formatting import summarize_row_arguments
-    from tldw_chatbook.Chat.approval_presentation import _write_preview
-
-    if surface.startswith("summary"):
-        lines = _encoded_lines(3000 if surface.endswith("far") else 400)
-        text = "SECRET = '''\n" + "\n".join(lines) + "\n'''\n"
-        shown = summarize_row_arguments({"arguments": {"path": "a.py", "content": text}})  # a data language
-        assert shown.startswith('{"path":"a.py","content":"SECRET = \'\'\'***'), shown
-    else:
-        lines = _encoded_lines(3000 if surface.endswith("far") else 460)
-        text = "x = 1\n" * 10_333 + "SECRET = '''\n" + "\n".join(lines) + "\n'''\n"
-        call = SimpleNamespace(tool_name="fs_write", arguments={"path": "a.py", "content": text})
-        shown = _write_preview(call, "create")["text"]
-        assert "SECRET = '''***" in shown
-    assert [line for line in lines if line[:16] in shown] == []
-
-
 def test_a_far_closing_quote_costs_the_summary_no_whole_read():
-    """Round 11 (Minor 2): the read on to a closing quote is capped, so a
-    megabyte between the quotes costs the UI-thread summary no full pass
-    (364 ms; a close past the cap hides from the opener to the cut)."""
+    """Round 11 (Minor 2): a megabyte between triple quotes cost the
+    UI-thread summary a full pass (364 ms). Round 14: nothing reads past the
+    margin, since no quoted value runs past its line."""
     from tldw_chatbook.Chat.approval_formatting import summarize_row_arguments
 
     text = 'x = """' + "a\n" * 500_000 + '"""'
@@ -586,6 +549,9 @@ def test_a_public_key_shows_after_a_secret_flag_and_in_the_target():
     keys = "# hunter2\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5 u"
     assert redact_args(["--password", keys, f"--password={keys}"], secret_name=is_secret_name)[1:] == ["***", "--password=***"]
     assert redact_args(["--ssh-key", keys, f"--ssh-key={keys}"], secret_name=is_secret_name)[1:] == [keys, f"--ssh-key={keys}"]
+    # Round 14: an SSH name that names a secret is no SSH name.
+    for flag in ("--ssh-password", "--ssh-private-key", "--ssh-token"):
+        assert redact_args([flag, keys, f"{flag}={keys}"], secret_name=is_secret_name)[1:] == ["***", f"{flag}=***"]
     assert key in _display_target({"name": "web-1", "ssh_keys": [key]}, "mcp")
 
 
@@ -601,21 +567,16 @@ def test_a_url_over_lines_is_read_line_by_line(monkeypatch):
     "text",
     [
         _PAD + 'password = """\n' + "s3cret-line\n" * 10 + '"""\n' + "x\n" * 2000,
-        # Round 9: a """ inside quotes or a comment no longer flips a parity
-        # count, so the secret lines after it are hidden (they all showed).
+        # Round 9: a """ inside quotes or a comment.
         "x = \'\"\"\"\'\n" + _PAD + 'password = """\n' + "s3cret-line\n" * 60 + '"""\n' + "x\n" * 2000,
         _PAD + "password = \'\'\'\n" + "s3cret-line\n" * 60 + "\'\'\'\n" + "x\n" * 2000,
     ],
     ids=["triple-quoted", "quoted-triple-quote", "literal-triple-quote"],
 )
-def test_a_text_with_a_triple_quote_is_read_in_one_pass(monkeypatch, text):
-    from tldw_chatbook.MCP import redaction
-
-    sizes: list[int] = []
-    real = redaction._redact_spans
-    monkeypatch.setattr(redaction, "_redact_spans", lambda text, *a: sizes.append(len(text)) or real(text, *a))
-    shown = redaction.redact_text_spans(text, path="a.py").text  # round 13: a data language
-    assert sizes == [len(text)] and "s3cret-line" not in shown
+def test_a_text_with_a_triple_quote_is_read_in_windows(monkeypatch, text):
+    """Round 14: no quoted value runs past its line, so a triple quote no
+    longer makes long text one pass (rounds 9-13), and its lines show."""
+    assert "s3cret-line" in _windowed(text, monkeypatch, path="a.py")
 
 
 def test_a_flood_of_begin_lines_stays_linear():

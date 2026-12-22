@@ -689,36 +689,40 @@ the value of a secret-named key. Two rules decide that last case:
   `command="…"` (which then show too). RFC 4716
   `---- BEGIN SSH2 PUBLIC KEY ----` blocks count too. `#` comment lines and
   blank lines may sit between keys only under an SSH name such as `ssh_keys`,
-  `authorized_keys`, `known_hosts`, `public_key` or `pubkey`. So
-  `ssh-rsa hunter2`, a comment on its own, and a `password` whose first
-  line is a comment are still hidden.
+  `authorized_keys`, `known_hosts`, `public_key` or `pubkey`: its last word
+  is `key`, `keys`, `pubkey` or `pubkeys` (or it ends in `known_hosts`), and
+  no other word in it names a secret, so `ssh_password`, `ssh_private_key`
+  and `ssh_api_key` are not SSH names. So `ssh-rsa hunter2`, a comment on its
+  own, and a `password` whose first line is a comment are still hidden.
 - The value must be one inert word: no spaces, no shell characters such as
   `|`, `;`, `&`, `$(` or a backtick, not a path starting with `/`, `./` or
   `~/`, and not a YAML tag such as `!!python/name:os.system`. Its shape does
   not matter: `12345678`, `yes` and `my.secret.value` are
   all hidden. A quoted value is hidden whole unless it runs `$(...)`, `${...}`
   or a backtick. After `NAME=` with a space before the value
-  (`TOKEN= reboot`), a shell runs the value, so it shows, except in a file
-  named in a data language (`*.py`, `*.toml`, `*.yaml`, `*.yml`, `*.json`,
-  `*.jsonc`, `*.json5`, `*.ini`, `*.cfg`, `*.properties`), where the line is
-  data. A value that goes on past its line (a quoted string over several
-  lines, or a TOML `'''` string) is hidden only in a file named in a data
-  language. In a script, `.env`, `rc.conf` or text with no file name it shows,
-  since a quote opened earlier could close it there and a shell would run the
-  lines. Even then it is hidden only when its key starts the line (after nothing but spaces, `export`, `-`, `{` or `,`) and
-  each of its lines is base64- or hex-shaped. A quote opened in a comment
-  (`# password: "`) therefore cannot hide the lines after it, such as a git
-  `fsmonitor=` or a lone `reboot`. Anything that could run stays readable in full, so you see it:
-  `token: x $(curl … | sh)` and `password: correct horse` both show as
-  written.
-- Nothing else hidden runs past the end of its line. A YAML `key: |` block is
-  hidden only in a file named `*.yaml` or `*.yml`, and JSON's `"password":`
-  with the value on the next line only in a `*.json`, `*.jsonc` or `*.json5`
-  file. Each also needs base64- or hex-shaped lines. Anywhere else (a script,
-  `.env`, `.envrc`, `rc.conf`, `*.conf`, `*.ini`, `*.toml`, or text with no file
-  name) their lines show, since a shell could run them. A private-key block
-  is the one exception, as described below. A token after `Bearer` or
-  `Basic` on the next line, or a URL over several lines, shows too.
+  (`TOKEN= reboot`), a shell runs the value, so it shows, in any file: a
+  YAML, TOML or Python file can hold a shell script too. A quoted value that
+  goes on past its line (a string over several lines, or a TOML or Python
+  `'''` or `"""` string over several lines) shows in every file. Data files
+  carry shell scripts, such as a CI `run: |` block, a cargo-make `script` or
+  Python's `os.system("""…""")`, where a quote opened earlier could close the
+  value and a shell would run its lines; and in Python a hidden `return`
+  would skip the code after it. A quoted value on one line, such as
+  `password = """hunter2"""`, is hidden. Anything that could run stays
+  readable in full, so you see it: `token: x $(curl … | sh)` and
+  `password: correct horse` both show as written. One limit: a single word
+  used as a command name is hidden like any other value, such as npm's
+  `"scripts": {"token": "reboot"}`; **Show hidden values** in **Details**
+  reads it.
+- Nothing hidden runs past the end of its line, with two exceptions. JSON's
+  `"password":` with the value on the next line is hidden in a file named
+  `*.json`, `*.jsonc` or `*.json5`, when its key starts the line and the
+  value is base64- or hex-shaped: a JSON string cannot hold a line break, so
+  it cannot carry a script. Anywhere else that value shows. A private-key
+  block is the other exception, as described below. A YAML `key: |` block
+  shows in every file, as a CI `run: |` block holds shell. A token after
+  `Bearer` or `Basic` on the next line, or a URL over several lines, shows
+  too.
 
 In code (`password = value` with spaces around `=`, or `api_key=api_key,` in a
 call), a variable name without a digit (`getpass`, `self.token`, `None`) stays
@@ -726,7 +730,7 @@ readable. Lines after an INI or TOML `[section]` header, and every line of a
 file named `.env`, `*.ini`, `*.cfg`, `*.conf`, `*.toml`, `*.yaml`, `*.yml`,
 `*.json` or `*.properties`, are config lines, where a plain word is a value
 and is hidden (a `key=value` right after a URL's `?` or `&` is a query value
-either way). This covers flow mappings (`{user: a, password: letmein}`), JSON numbers, TOML `"""`
+either way). This covers flow mappings (`{user: a, password: letmein}`), JSON numbers, one-line TOML `"""`
 strings, and shell forms such as `export`, `local`, `set "…"` and `setx`. A
 private-key block is hidden whole only when its body decodes
 to exactly one key, and the size line then gives the lines hidden ("1 hidden
