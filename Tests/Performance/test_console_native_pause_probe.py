@@ -272,9 +272,12 @@ class Observation:
 
     def count(self, phase, label, thread=None):
         """Calls of ``label`` in ``phase``, on ``thread`` ("main"/"worker") or any."""
+        # Worker threads still record under the lock while the budgets are read.
+        with self.lock:
+            rows = list(self.rows.items())
         return sum(
             row[0]
-            for (p, t, seam, _), row in self.rows.items()
+            for (p, t, seam, _), row in rows
             if p == phase and seam == label and thread in (None, t)
         )
 

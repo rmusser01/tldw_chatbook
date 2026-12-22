@@ -71,5 +71,10 @@ Delivered in PR #4185 (branch `arch/bl-pause-probe`). Commits are named by subje
 - Round 2: 3 Minor, 2 nits.
 - Round 3: clean.
 
+**Rebase onto dev ea7c6ad61f (2026-12-22).**
+- On the rebased head, the probe plus wall-clock run went 9/10 at load average about 80. `test_native_console_pause_probe` raised `RuntimeError: dictionary changed size during iteration` in `count()`.
+- The observer's writers add rows under `self.lock` from worker threads, but `count()` read `self.rows` without it while the send budgets were checked. `count()` now copies the rows under the lock. The report builder already held the lock.
+- After the fix the probe file passes 9/9.
+
 **Filed:** TASK-46513, the first Send imports `Canvas.native_authority` on the UI loop. One run at load 33–38 measured a 1.12 s stall.
 <!-- SECTION:NOTES:END -->
