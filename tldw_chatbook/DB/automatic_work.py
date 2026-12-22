@@ -44,6 +44,7 @@ if TYPE_CHECKING:
 # A persisted monotonic reading is comparable only within this process. Store
 # its owner so separate DB handles share the original anchor without a cache.
 _CLOCK_OWNER_ID = uuid4().hex
+QUEUED_WORK_SUBMISSION_PREFIX = "queued-user:"
 
 # TASK-33621.153 (owner decision 2026-11-12): a chain paused with one of these
 # codes waits for the user, and that wait does not count against its elapsed
@@ -335,6 +336,7 @@ class AutomaticWorkLedger:
                     "review_boundary_already_claimed",
                     "review_boundary_unavailable",
                     "workflow_authority_changed",
+                    "queued_lineage_chat_start",
                 }:
                     self._leave_clock_hold(conn, root_id, reason)
                     conn.execute(
@@ -638,6 +640,8 @@ class AutomaticWorkLedger:
         """Idempotently establish an immutable allowance for accepted user work."""
         _identity(conversation_id)
         _identity(root_submission_id)
+        if root_submission_id.startswith(QUEUED_WORK_SUBMISSION_PREFIX):
+            raise ValueError("queued work requires native acceptance")
         limits = limits if limits is not None else AutomaticWorkLimits.from_settings()
         if not isinstance(limits, AutomaticWorkLimits):
             raise TypeError("limits must be AutomaticWorkLimits")
@@ -650,12 +654,16 @@ class AutomaticWorkLedger:
             )
 
     @staticmethod
-    def _check_runtime_owner(conn: sqlite3.Connection, owner_id: str) -> None:
+    def _check_runtime_owner(
+        conn: sqlite3.Connection, owner_id: str, *, required: bool = False
+    ) -> None:
         """Refuse revoked execution authority within the admission transaction."""
         _identity(owner_id)
         current = conn.execute(
             "SELECT owner_id FROM automatic_work_runtime_owner WHERE singleton=1"
         ).fetchone()
+        if current is None and required:
+            raise AutomaticWorkRefused("runtime_owner_missing")
         if current is not None and current["owner_id"] != owner_id:
             raise AutomaticWorkRefused("runtime_owner_replaced")
 
@@ -683,6 +691,16 @@ class AutomaticWorkLedger:
         """Return the canonical allowance identity without renewing limits."""
         with self._db.connection() as conn:
             return str(self._allowance_chain(conn, chain_id)["id"])
+
+    @staticmethod
+    def _require_chat_start_root(root: sqlite3.Row) -> None:
+        if root["root_submission_id"].startswith(QUEUED_WORK_SUBMISSION_PREFIX):
+            raise AutomaticWorkRefused("queued_lineage_chat_start")
+
+    def require_chat_start_source(self, chain_id: str) -> None:
+        """Check the immutable allowance before a tool requests start approval."""
+        with self._db.connection() as conn:
+            self._require_chat_start_root(self._allowance_chain(conn, chain_id))
 
     @staticmethod
     def _reservation(
@@ -1177,6 +1195,8 @@ class AutomaticWorkLedger:
             source_chain_id = source["work_chain_id"]
         with self._admission_transaction(source_chain_id) as conn:
             self._check_runtime_owner(conn, owner_id)
+            root = self._allowance_chain(conn, source_chain_id)
+            self._require_chat_start_root(root)
             existing = conn.execute(
                 "SELECT * FROM automatic_chat_start_attempts WHERE id=?", (attempt_id,)
             ).fetchone()
@@ -1221,7 +1241,6 @@ class AutomaticWorkLedger:
             )
             if self._target_active(conn, target_conversation_id):
                 raise AutomaticWorkRefused("conversation_wake_active")
-            root = self._allowance_chain(conn, source_chain_id)
             chain_id, reservation_id = uuid4().hex, uuid4().hex
             now = self._wall_clock()
             conn.execute(
@@ -1281,6 +1300,9 @@ class AutomaticWorkLedger:
             attempt = self._chat_start_attempt(conn, attempt_id, owner_id)
             if attempt["state"] != "prepared":
                 return False
+            self._require_chat_start_root(
+                self._allowance_chain(conn, attempt["source_chain_id"])
+            )
             self._check_admission(conn, chain_id, kind="generation", limits=limits)
             reservation = self._reservation(
                 conn, attempt["generation_reservation_id"], owner_id

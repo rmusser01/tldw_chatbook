@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -23,10 +22,7 @@ from tldw_chatbook.Chat.console_chat_models import (
 )
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore as _ConsoleChatStore
 from tldw_chatbook.Chat.console_dispatch_checkpoint import (
-    ConsoleDispatchCheckpoint,
     ConsoleDispatchCheckpointState,
-    ConsoleDispatchResultStatus,
-    ConsoleDispatchWriteResult,
     ConsoleEgressClass,
     ConsoleResolvedDestination,
 )
@@ -108,132 +104,6 @@ class RecordingPromptHistory:
 
     async def append(self, text: str) -> None:
         self.items.append(text)
-
-
-class RecordingPersistence:
-    def __init__(self) -> None:
-        self.created_messages: list[dict] = []
-        self._policy_snapshot = None
-        self.console_library_policy_repository = SimpleNamespace(read=self._read_policy)
-        self.console_dispatch_repository = self
-        self._checkpoint = None
-        # TASK-42155: a durable send saves its prompt mix-in attempt before the
-        # provider is entered; a memory-flagged db runs that save inline.
-        self.db = SimpleNamespace(is_memory_db=True)
-
-    def save_conversation_mixin_attempt(
-        self, conversation_id, *, batch, native_message_ids, pending_assistant=None
-    ):
-        del conversation_id, batch, native_message_ids, pending_assistant
-
-    def _read_policy(self, conversation_id):
-        del conversation_id
-        return SimpleNamespace(durable_policy=object(), snapshot=self._policy_snapshot)
-
-    def _cas_state(self, transition):
-        checkpoint = self._checkpoint
-        if checkpoint is None:
-            return ConsoleDispatchWriteResult(
-                ConsoleDispatchResultStatus.NOT_FOUND, None, None, None
-            )
-        checkpoint = replace(
-            checkpoint,
-            state=transition.new_state,
-            checkpoint_revision=checkpoint.checkpoint_revision + 1,
-            assistant_message_version=checkpoint.assistant_message_version + 1,
-            attempt_id=transition.new_attempt_id,
-        )
-        self._checkpoint = checkpoint
-        return ConsoleDispatchWriteResult(
-            ConsoleDispatchResultStatus.COMMITTED,
-            checkpoint,
-            checkpoint.assistant_message_version,
-            "fake-payload-hash",
-        )
-
-    cas_state = _cas_state
-
-    def settle_with_assistant(self, settlement):
-        checkpoint = self._checkpoint
-        if checkpoint is None:
-            return ConsoleDispatchWriteResult(
-                ConsoleDispatchResultStatus.NOT_FOUND, None, None, None
-            )
-        self._checkpoint = None
-        return ConsoleDispatchWriteResult(
-            ConsoleDispatchResultStatus.COMMITTED,
-            None,
-            checkpoint.assistant_message_version + 1,
-            "fake-terminal-hash",
-        )
-
-    def commit_durable_turn(self, *, acceptance, policy_candidate, conversation_kwargs):
-        del conversation_kwargs
-        self._policy_snapshot = ConsoleLibraryPolicySnapshot(
-            auto_retrieve=policy_candidate.auto_retrieve,
-            assistant_access=policy_candidate.assistant_access,
-            policy_revision=1,
-            source="durable",
-        )
-        self.created_messages.extend(
-            (
-                {
-                    "sender": "user",
-                    "content": acceptance.user_content,
-                    "message_id": acceptance.user_message_id,
-                },
-                {
-                    "sender": "assistant",
-                    "content": "",
-                    "message_id": acceptance.assistant_message_id,
-                },
-            )
-        )
-        checkpoint = ConsoleDispatchCheckpoint(
-            assistant_message_id=acceptance.assistant_message_id,
-            user_message_id=acceptance.user_message_id,
-            conversation_id=acceptance.conversation_id,
-            preparation_id=acceptance.preparation_id,
-            attempt_id=acceptance.attempt_id,
-            state=ConsoleDispatchCheckpointState.ACCEPTED,
-            checkpoint_revision=1,
-            user_message_version=1,
-            assistant_message_version=1,
-            origin=acceptance.origin,
-            queue_entry_id=acceptance.queue_entry_id,
-            frozen_authority=acceptance.frozen_authority,
-            resolved_destination=acceptance.resolved_destination,
-            reconstructability=acceptance.reconstructability,
-        )
-        self._checkpoint = checkpoint
-        return checkpoint
-
-    def create_conversation(self, **kwargs):
-        return "conversation-1"
-
-    def create_message(
-        self,
-        *,
-        conversation_id,
-        sender,
-        content,
-        image_data,
-        image_mime_type,
-        message_id=None,
-        parent_message_id=None,
-        feedback=None,
-    ):
-        self.created_messages.append(
-            {
-                "sender": sender,
-                "content": content,
-                "message_id": message_id,
-            }
-        )
-        return f"persisted-{len(self.created_messages)}"
-
-    def update_message_content(self, **kwargs):
-        return True
 
 
 class RefuseSecondGateway(SequencedGateway):
@@ -980,28 +850,24 @@ async def test_rag_capture_receives_manual_then_queued_origin_for_owner_session(
 
 
 @pytest.mark.asyncio
-async def test_accepted_queued_prompts_use_normal_persistence_exactly_once():
+async def test_accepted_queued_prompts_use_normal_persistence_exactly_once(tmp_path):
     gateway = SequencedGateway()
-    persistence = RecordingPersistence()
-    store = ConsoleChatStore(persistence=persistence)
-    session = store.ensure_session(title="Persistent queue")
-    controller = ConsoleChatController(store=store, provider_gateway=gateway)
-    task = asyncio.create_task(
-        controller.run_prompt_chain("one", session_id=session.id)
-    )
-    await gateway.started[0].wait()
-    await _queue(controller, session.id, "two")
-    gateway.release[0].set()
-    await gateway.started[1].wait()
-    gateway.release[1].set()
-    await task
+    db, store, controller, session_id = _durable_controller(tmp_path, gateway)
+    task = asyncio.create_task(controller.run_prompt_chain("one", session_id=session_id))
+    try:
+        await asyncio.wait_for(gateway.started[0].wait(), timeout=10)
+        await _queue(controller, session_id, "two")
+        gateway.release[0].set()
+        await asyncio.wait_for(gateway.started[1].wait(), timeout=10)
+        gateway.release[1].set()
+        await asyncio.wait_for(task, timeout=10)
 
-    persisted_users = [
-        item["content"]
-        for item in persistence.created_messages
-        if item["sender"] == "user"
-    ]
-    assert persisted_users == ["one", "two"]
+        conversation = next(session for session in store.sessions() if session.id == session_id)
+        rows = db.get_messages_for_conversation(conversation.persisted_conversation_id)
+        assert [row["content"] for row in rows if row["role"] == "user"] == ["one", "two"]
+    finally:
+        await _release_all(gateway, task)
+        db.close_connection()
 
 
 @pytest.mark.asyncio

@@ -47,6 +47,7 @@ from tldw_chatbook.Chat.console_prompt_mixins import (
     MixinPreferenceConflictError,
     decode_mixin_preferences,
 )
+from tldw_chatbook.Chat.console_queued_delegation import TemporarySaveFence
 from tldw_chatbook.Chat.console_received_intent import (
     ConsoleReceivedIntentInputMixin,
     _replace_session_draft_locked,
@@ -274,6 +275,7 @@ from tldw_chatbook.Chat.library_activity import (
     project_library_activity,
 )
 from tldw_chatbook.Chat.message_metadata import (
+    MESSAGE_ORIGIN_QUEUED_DELEGATION,
     AgentHandoffLaunchMetadata,
     CharacterEmoteEventMetadata,
     CharacterEmoteMetadata,
@@ -1562,6 +1564,8 @@ class ConsoleChatSession:
     ephemeral_endpoint_policy: ConsoleEphemeralEndpointPolicy | None = None
     draft: str = ""
     draft_revision: int = 0
+    queued_target_definition_id: str | None = None
+    queued_target_revision: int = 0
     _draft_authored_token: tuple[int, int] | None = field(default=None, repr=False)
     attachment_revision: int = 0
     #: Session-lifetime evidence that the composer has held user-authored text.
@@ -2000,6 +2004,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         self._ephemeral_promotion_reservations: dict[
             str, _ConsoleEphemeralPromotionReservation
         ] = {}
+        self.temporary_save_fence = TemporarySaveFence(self)
         self._capture_policy_revision = 0
         self._capture_policy_lock = threading.RLock()
         self._capture_policy_mutation: object | None = None
@@ -13663,9 +13668,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             self.sync_v2_chat_producer is None
             or self.sync_v2_server_profile_id is None
             or session.persisted_conversation_id is None
-            or message.persisted_message_id is None
-            or message.status != "complete"
-            or not message.content
+            or not self._is_sync_eligible_message(message)
         ):
             return None
         writer = getattr(self.sync_v2_chat_producer, "enqueue_chat_message", None)
@@ -13683,7 +13686,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             "message_id": message.persisted_message_id,
             "role": message.role.value,
             "content": message.content,
-            "parent_message_id": self._previous_persisted_message_id(message),
+            "parent_message_id": self._nearest_persisted_ancestor_id(
+                session.id, message, for_sync=True
+            ),
             "sequence": self._sync_message_sequence(message),
             "variant_turn_id": variant_metadata["variant_turn_id"],
             "variant_index": variant_metadata["variant_index"],
@@ -18701,6 +18706,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 raise RuntimeError("Temporary chat save is already in progress.")
             if not session.ephemeral:
                 return None
+            self.temporary_save_fence.require_unheld(session)
             reservation = _ConsoleEphemeralPromotionReservation(
                 session_id=session.id,
                 session=session,
@@ -18778,6 +18784,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             persistence adapter is configured.
 
         Raises:
+            TemporarySaveBlocked: If queued background work holds the chat.
             RuntimeError: If atomic promotion is unavailable or an unresolved
                 operation owns the session.
             Exception: Any atomic persistence failure, before live publication.
@@ -18786,6 +18793,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         if not session.ephemeral:
             self.retry_pending_workspace_projection(session_id)
             return None
+        self.temporary_save_fence.require_unheld(session)
         self.invalidate_response_rule_source(session_id, "saved")
         if self.persistence is None:
             return None
@@ -20061,7 +20069,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         )
 
     def _nearest_persisted_ancestor_id(
-        self, session_id: str, message: ConsoleChatMessage
+        self, session_id: str, message: ConsoleChatMessage, *, for_sync: bool = False
     ) -> str | None:
         """Return the persisted id of ``message``'s nearest PERSISTED ancestor.
 
@@ -20089,7 +20097,11 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         while current is not None and current not in visited:
             visited.add(current)
             ancestor = nodes.get(current)
-            if ancestor is not None and ancestor.persisted_message_id is not None:
+            if (
+                ancestor is not None
+                and ancestor.persisted_message_id is not None
+                and (not for_sync or not self._is_delegated_message(ancestor))
+            ):
                 return ancestor.persisted_message_id
             current = self._native_parent_by_message.get(current)
         return None
@@ -21410,9 +21422,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         if (
             self.sync_v2_chat_producer is None
             or self.sync_v2_server_profile_id is None
-            or message.persisted_message_id is None
-            or message.status != "complete"
-            or not message.content
+            or not self._is_sync_eligible_message(message)
         ):
             return
         session_id = self._message_session_index.get(message.id)
@@ -21435,7 +21445,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 message_id=message.persisted_message_id,
                 role=message.role.value,
                 content=message.content,
-                parent_message_id=self._previous_persisted_message_id(message),
+                parent_message_id=self._nearest_persisted_ancestor_id(
+                    session_id, message, for_sync=True
+                ),
                 sequence=self._sync_message_sequence(message),
                 variant_turn_id=variant_metadata["variant_turn_id"],
                 variant_index=variant_metadata["variant_index"],
@@ -21519,6 +21531,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             message.persisted_message_id is not None
             and message.status == "complete"
             and bool(message.content)
+            and not ConsoleChatStore._is_delegated_message(message)
         )
 
     def _previous_persisted_message_id(self, message: ConsoleChatMessage) -> str | None:
@@ -21544,6 +21557,13 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         if session_id is None:
             return None
         return self._nearest_persisted_ancestor_id(session_id, message)
+
+    @staticmethod
+    def _is_delegated_message(message: ConsoleChatMessage) -> bool:
+        return (
+            message.metadata is not None
+            and message.metadata.origin == MESSAGE_ORIGIN_QUEUED_DELEGATION
+        )
 
     @staticmethod
     def _sync_variant_metadata(

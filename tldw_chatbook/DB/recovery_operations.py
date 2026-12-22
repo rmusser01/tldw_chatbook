@@ -20,6 +20,10 @@ from tldw_chatbook.Backup_Recovery.models import (
     storage_logical_id,
 )
 from tldw_chatbook.Backup_Recovery.profile_paths import database_path, user_data_dir
+from tldw_chatbook.DB.agent_runs_schema import (
+    QUEUED_RUNS_SCHEMA_VERSION,
+    queued_receipt_migration,
+)
 from tldw_chatbook.DB.recovery_core_schema import _installed_schema_order
 from tldw_chatbook.DB.recovery_sqlite import (
     _SQLiteDeclaration,
@@ -358,6 +362,7 @@ class _AgentRunsAdapter(_SQLiteDeclaration):
                 (28, 29, WORKFLOW_WINDOW_MIGRATION),
                 (29, 30, WORKFLOW_REPAIR_INPUT_MIGRATION),
                 (30, 31, WORKFLOW_RECOVERY_REVIEW_MIGRATION),
+                (31, QUEUED_RUNS_SCHEMA_VERSION, queued_receipt_migration()),
             ),
         )
 
@@ -1412,7 +1417,7 @@ def recovery_adapters() -> tuple[OwnerAdapter, ...]:
             "db.agent_runs",
             None,
             "agent_runs.db",
-            (18, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31),
+            (18, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, QUEUED_RUNS_SCHEMA_VERSION),
             (*_AGENT_RUNS_SCHEMA, *_LEGACY_WORKFLOW_SCHEMAS),
             ("db.chachanotes.primary",),
             optional_default=True,
@@ -1983,6 +1988,14 @@ _AGENT_RUNS_SCHEMA += tuple(
     if version == 30
 )
 
+_AGENT_RUNS_SCHEMA += tuple(
+    (
+        QUEUED_RUNS_SCHEMA_VERSION,
+        _migrate_installed_catalog(catalog, queued_receipt_migration()),
+    )
+    for version, catalog in _AGENT_RUNS_SCHEMA
+    if version == 31
+)
 
 # Standalone pre-integration workflow versions used a different v25 meaning.
 # Freeze their exact catalogs separately; numeric labels never choose this bridge.

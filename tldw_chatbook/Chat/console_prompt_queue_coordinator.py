@@ -585,12 +585,15 @@ class ConsolePromptQueueCoordinator:
             reasoning_prefill=None,
             reasoning_prefill_target=None,
             staged_evidence_launch=None,
+            target_definition_id=None,
+            target_revision=0,
         )
         admitted = self.registry.admit(
             session_id,
             text=str(text),
             expected_revision=snapshot.revision,
             custody_request=next_request,
+            _machine=True,
         )
         if not admitted.applied:
             return None
@@ -984,6 +987,8 @@ class ConsolePromptQueueCoordinator:
             reasoning_prefill=None,
             reasoning_prefill_target=None,
             staged_evidence_launch=None,
+            target_definition_id=None,
+            target_revision=0,
             configuration=(
                 replace(
                     parent_request.configuration,
@@ -1005,6 +1010,7 @@ class ConsolePromptQueueCoordinator:
             text=text,
             expected_revision=snapshot.revision,
             custody_request=next_request,
+            _machine=True,
         )
         if not admitted.applied:
             return None
@@ -1593,6 +1599,7 @@ class ConsolePromptQueueCoordinator:
         text: str,
         expected_revision: int,
         custody_request: ConsoleTurnCustodyRequest | None = None,
+        target_display_name: str = "",
     ) -> PromptQueueMutationResult:
         """Admit text only behind an accepted turn or an existing queue."""
         if self._maintenance_paused:
@@ -1610,11 +1617,48 @@ class ConsolePromptQueueCoordinator:
             text=text,
             expected_revision=expected_revision,
             custody_request=custody_request,
+            _target_display_name=target_display_name,
         )
         if result.applied:
             self._invalidate_machine_admission(session_id)
             self._changed(session_id)
         return result
+
+    def set_target(
+        self,
+        session_id: str,
+        *,
+        entry_id: str,
+        definition_id: str | None,
+        display_name: str,
+        expected_revision: int,
+    ) -> PromptQueueMutationResult:
+        """Retarget only an entry outside the coordinator's machine custody."""
+        if self._maintenance_paused:
+            return self._maintenance_refusal(session_id)
+        if entry_id in self._machine_entries:
+            return PromptQueueMutationResult(
+                QueueMutationStatus.INVALID, self.registry.snapshot(session_id)
+            )
+        result = self.registry.set_target(
+            session_id,
+            entry_id=entry_id,
+            definition_id=definition_id,
+            display_name=display_name,
+            expected_revision=expected_revision,
+        )
+        if result.applied:
+            self._changed(session_id)
+        return result
+
+    def can_delegate(self, session_id: str, entry_id: str) -> bool:
+        """Check provenance in the live queue, independent of presentation."""
+        prompt = self.registry.claimed_or_waiting_prompt(session_id, entry_id)
+        return bool(
+            prompt is not None
+            and prompt.entry_source == "user"
+            and entry_id not in self._machine_entries
+        )
 
     def request_pause_after_turn(
         self, session_id: str, *, expected_revision: int
@@ -1978,6 +2022,21 @@ class ConsolePromptQueueCoordinator:
                 self._pause_after_exception(session_id)
                 return
             claim = claim_result.claim
+            if claim.prompt.target_definition_id is not None:
+                entry_id = claim.prompt.entry_id
+                if not self.can_delegate(session_id, entry_id):
+                    self.registry.return_claim_to_head(
+                        session_id, entry_id=entry_id,
+                        reason=PromptQueuePauseReason.DISPATCH_REFUSED,
+                        expected_revision=claim_result.snapshot.revision,
+                    )
+                    self._changed(session_id)
+                else:
+                    # Task 4 connects the named dispatch path.
+                    self._return_claim(
+                        session_id, entry_id, PromptQueuePauseReason.DISPATCH_REFUSED
+                    )
+                return
             chain.current_entry_id = claim.prompt.entry_id
             chain.machine_entry_id = (
                 claim.prompt.entry_id

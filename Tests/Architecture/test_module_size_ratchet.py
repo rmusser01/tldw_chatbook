@@ -566,7 +566,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-14, rebased onto dev a687dcc72b (29,243 measured): TASK-34100.28's
     # +13 on top, 29,256, exact.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29248,
+    # 2026-12-22, queued delegation (TASK-41278..41280; growth by the change's own
+    # lines, owner rule 2026-10-04): 29248 -> 29259, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29259,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -673,7 +675,9 @@ _BUDGETS: dict[str, int] = {
     # +4 on top, 22,432, exact.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # TASK-48053 shares receipt validation with the promotion owner.
-    "tldw_chatbook/Chat/console_chat_store.py": 22411,
+    # 2026-12-22, queued delegation (TASK-41278..41280; growth by the change's own
+    # lines, owner rule 2026-10-04): 22411 -> 22431, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22431,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1495,7 +1499,9 @@ _BUDGETS: dict[str, int] = {
     # comment): +2, the store's @declare_store backup-participant declaration and import.
     # 2026-12-05, dev ratchet catch-up (PR #3973, rebased onto dev
     # 93a831b28e): 4,006 -> 4,077, dev's exact measurement.
-    "tldw_chatbook/DB/AgentRuns_DB.py": 4077,
+    # 2026-12-22, queued delegation (TASK-41278..41280; growth by the change's own
+    # lines, owner rule 2026-10-04): 4077 -> 3926, exact.
+    "tldw_chatbook/DB/AgentRuns_DB.py": 3926,
     #: 2026-10-31, PR #3155 / TASK-18925: explicit user size-limit waiver.
     #: The OS notification defaults add 12 lines; pin the exact measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -2017,7 +2023,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-43744 review (same owner rule; dev 6b4da075a2 measures
     # exactly its row): "Save this chat" runs its promotion through
     # run_owned_db_call so the worker handle retires: 7012 + 6 = 7018.
-    "tldw_chatbook/UI/Console_Modules/session.py": 6980,
+    # 2026-12-22, queued delegation (TASK-41280): 6980 -> 6979, exact.
+    "tldw_chatbook/UI/Console_Modules/session.py": 6979,
     # 2026-12-19, TASK-47810: 6996 -> 6992, measured; the lost-claim refusal is
     # the Scheduling claim's own `refuse()`, not an upward import.
     "tldw_chatbook/DB/Subscriptions_DB.py": 6992,

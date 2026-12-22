@@ -224,6 +224,23 @@ def test_draft_after_promotion_survives_old_acceptance_clear(input_store):
     assert store.session_draft(session.id) == "accepted new suffix"
 
 
+def test_retargeting_invalidates_received_input_and_exact_draft_clear(input_store):
+    store, session = input_store
+    store.set_session_draft(session.id, "queued work")
+    store.set_session_queue_target(session.id, "agent-1")
+    captured = store.session_input_snapshot(session.id)
+    assert captured.target_definition_id == "agent-1"
+    store.set_session_queue_target(session.id, "agent-2")
+
+    assert not store.session_inputs_are_current(captured)
+    assert not store.commit_session_input_draft(captured)
+    current = store.session_input_snapshot(session.id)
+    assert current.draft_revision == captured.draft_revision
+    assert current.target_revision > captured.target_revision
+    assert current.draft == captured.draft
+    assert current.target_definition_id == "agent-2"
+
+
 def test_received_intent_contains_detached_selection_and_no_view_callback(input_store):
     from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
     from tldw_chatbook.Chat.console_configuration_preparation import (

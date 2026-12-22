@@ -525,6 +525,8 @@ async def _run_received_intent_bound(runtime, record, source):
         raise RuntimeError(ATTACHMENT_REFUSAL_COPY)
 
     if intent.queue_revision is not None:
+        from .console_prompt_queue import NAMED_QUEUE_REQUIRES_ACTIVE_QUEUE
+
         # ADR-356 rule 4 (TASK-41643): a wrapped class method is stock; an
         # override on this controller is refused before it is called.
         method = controller.queue_prompt
@@ -550,10 +552,12 @@ async def _run_received_intent_bound(runtime, record, source):
             require_received_source(runtime, record, source)
 
         kwargs["_before_admission"] = before_admission
+        if intent.inputs.target_definition_id is not None:
+            kwargs["_captured_inputs"] = intent.inputs
         queued = await method(record.session_id, **kwargs)
         if queued.applied:
             try:
-                committed = store.commit_session_input_draft(intent.inputs)
+                committed = store.commit_session_input_draft(intent.inputs, queued=True)
                 if committed or intent._pressed_inputs is not None:
                     runtime._project_received_input(record, draft_committed=committed)
             except Exception:  # noqa: BLE001, S110 - presentation cannot retract an already accepted domain outcome.
@@ -565,6 +569,8 @@ async def _run_received_intent_bound(runtime, record, source):
             from .console_prompt_queue import queue_refusal_copy
 
             raise RuntimeError(queue_refusal_copy(queued))  # TASK-33621.230
+        if intent.inputs.target_definition_id is not None:
+            raise RuntimeError(NAMED_QUEUE_REQUIRES_ACTIVE_QUEUE)
         claim = store.claim_received_turn(
             record.session_id,
             record.turn_id,
@@ -630,6 +636,10 @@ def accept_received_intent(
             tool_override_send_refusal_reason(intent.inputs.tool_overrides)
             or "Tool overrides prevent sending."
         )
+    if intent.queue_revision is None and intent.inputs.target_definition_id is not None:
+        from .console_prompt_queue import NAMED_QUEUE_REQUIRES_ACTIVE_QUEUE
+
+        raise RuntimeError(NAMED_QUEUE_REQUIRES_ACTIVE_QUEUE)
     if _configuration_preparation is not None:
         from .console_configuration_preparation import (
             require_received_configuration_preparation,

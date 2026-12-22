@@ -50,7 +50,7 @@ def test_v24_upgrade_reopen_and_repeat_preserves_history(tmp_path, standalone):
             ("legacy", "preserved result")
         ]
         assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone() == (
-            31,
+            AgentRunsDB._CURRENT_SCHEMA_VERSION,
         )
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         actual = tuple(
@@ -60,7 +60,7 @@ def test_v24_upgrade_reopen_and_repeat_preserves_history(tmp_path, standalone):
             )
         )
         assert actual in [
-            schema for version, schema in _AGENT_RUNS_SCHEMA if version == 31
+            schema for version, schema in _AGENT_RUNS_SCHEMA if version == AgentRunsDB._CURRENT_SCHEMA_VERSION
         ]
 
 
@@ -105,6 +105,9 @@ def test_standalone_and_constructor_workflow_catalogs_match_exactly(tmp_path):
             Path(
                 "tldw_chatbook/DB/migrations/agent_runs_v30_to_v31_workflow_recovery_review.sql"
             ).read_text()
+        )
+        conn.executescript(
+            Path("tldw_chatbook/DB/migrations/agent_runs_queued_delegation.sql").read_text()
         )
     catalogs = []
     for path in paths:
@@ -153,14 +156,20 @@ def test_real_v24_goal_and_fleet_rows_survive_workflow_upgrade(tmp_path, standal
             "INSERT INTO automatic_work_reservations(id,chain_id,owner_id,kind,amount,state,created_at,updated_at) VALUES ('old-charge','fleet-chain','owner','tokens',17,'committed',1,1)"
         )
         conn.commit()
-        before = {
-            table: conn.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
+        columns = {
+            table: ", ".join(
+                row[1] for row in conn.execute(f"PRAGMA table_info({table})")
+            )
             for table in (
                 "agent_runs",
                 "goal_runs",
                 "automatic_work_chains",
                 "automatic_work_reservations",
             )
+        }
+        before = {
+            table: conn.execute(f"SELECT {fields} FROM {table} ORDER BY rowid").fetchall()
+            for table, fields in columns.items()
         }
     if standalone:
         with closing(sqlite3.connect(path)) as conn:
@@ -172,8 +181,8 @@ def test_real_v24_goal_and_fleet_rows_survive_workflow_upgrade(tmp_path, standal
     AgentRunsDB(path).close()
     with closing(sqlite3.connect(path)) as conn:
         assert {
-            table: conn.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
-            for table in before
+            table: conn.execute(f"SELECT {fields} FROM {table} ORDER BY rowid").fetchall()
+            for table, fields in columns.items()
         } == before
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
 
@@ -210,7 +219,7 @@ def test_v28_repair_metadata_upgrade_preserves_existing_history(tmp_path, standa
             "SELECT result FROM agent_runs WHERE id='old'"
         ).fetchone() == ("unchanged",)
         assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone() == (
-            31,
+            AgentRunsDB._CURRENT_SCHEMA_VERSION,
         )
         assert "repair_instruction_sha256" in {
             row[1] for row in conn.execute("PRAGMA table_info(workflow_phase_attempts)")
@@ -261,7 +270,7 @@ def test_v29_recovery_marker_is_additive_and_failure_rolls_back(
     AgentRunsDB(path).close()
     with closing(sqlite3.connect(path)) as conn:
         assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone() == (
-            31,
+            AgentRunsDB._CURRENT_SCHEMA_VERSION,
         )
         assert conn.execute(
             "SELECT result FROM agent_runs WHERE id='old'"
@@ -356,6 +365,7 @@ def test_shipped_dev25_review_rows_survive_native_workflow_upgrade(
     owner = next(
         item for item in recovery_adapters() if item.owner_id == "db.agent_runs"
     )
+    expected_version = 31 if upgrade == "standalone" else AgentRunsDB._CURRENT_SCHEMA_VERSION
     if upgrade == "recovery":
         assert validate_candidate(owner, path, Event(), migrate=True) == ()
     elif upgrade == "standalone":
@@ -376,7 +386,7 @@ def test_shipped_dev25_review_rows_survive_native_workflow_upgrade(
         AgentRunsDB(path).close()
     with closing(sqlite3.connect(path)) as conn:
         assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone() == (
-            31,
+            expected_version,
         )
         assert {
             table: conn.execute(
@@ -392,7 +402,7 @@ def test_shipped_dev25_review_rows_survive_native_workflow_upgrade(
             )
         )
         assert actual in [
-            catalog for version, catalog in _AGENT_RUNS_SCHEMA if version == 31
+            catalog for version, catalog in _AGENT_RUNS_SCHEMA if version == expected_version
         ]
     with closing(AgentRunsDB(path)) as db:
         workflow = db.workflow_runs.create(
@@ -422,7 +432,7 @@ def test_standalone_legacy_workflow_history_remains_unreviewed_after_integration
         AgentRunsDB(path).close()
     with closing(sqlite3.connect(path)) as conn:
         assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone() == (
-            31,
+            AgentRunsDB._CURRENT_SCHEMA_VERSION,
         )
         assert (
             conn.execute(
@@ -650,7 +660,7 @@ def test_concurrent_workflow_upgrade_rechecks_after_the_writer_lock(
         first.result(timeout=10)
 
     with closing(sqlite3.connect(path)) as conn:
-        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone() == (31,)
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone() == (AgentRunsDB._CURRENT_SCHEMA_VERSION,)
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         catalog = tuple(
             row[0]
@@ -659,7 +669,7 @@ def test_concurrent_workflow_upgrade_rechecks_after_the_writer_lock(
             )
         )
         assert catalog in [
-            installed for version, installed in _AGENT_RUNS_SCHEMA if version == 31
+            installed for version, installed in _AGENT_RUNS_SCHEMA if version == AgentRunsDB._CURRENT_SCHEMA_VERSION
         ]
         if lineage == "shipped-v25":
             assert conn.execute("SELECT id,result FROM agent_runs").fetchall() == [

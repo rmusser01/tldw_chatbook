@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from Tests.DB.test_automatic_work_migration import _drop_later_history
 from tldw_chatbook.Agents.agent_models import AgentDefinition, definition_from_row
 from tldw_chatbook.Chat.console_raw_cli import local_command_resume_marker
 from tldw_chatbook.DB.AgentRuns_DB import (
@@ -1273,56 +1272,60 @@ def test_definitions_survive_reopen_and_migration_is_idempotent(request, tmp_pat
 
 
 def _seed_v18_definitions(path):
-    """Build the complete production schema, seed prior data, then restore v18."""
-    database = AgentRunsDB(path, client_id="build-v18-predecessor")
-    try:
-        live_id = database.create_agent_definition(_defn(name="live-agent"))
-        disabled_id = database.create_agent_definition(
-            _defn(name="disabled-agent", enabled=False)
-        )
-        deleted_id = database.create_agent_definition(_defn(name="deleted-agent"))
-        database.soft_delete_agent_definition(deleted_id)
-        with database.transaction() as conn:
-            conn.execute(
-                """INSERT INTO automatic_work_chains
-                   (id, conversation_id, root_submission_id, limits_json,
-                    status, created_at, last_observed_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                ("chain", "migration-conversation", "root", "{}", "active", 1.0, 1.0),
-            )
-            conn.execute(
-                """INSERT INTO automatic_work_runtime_owner(singleton, owner_id)
-                   VALUES (?, ?)""",
-                (1, "migration-owner"),
-            )
-        run_id = database.create_run(
-            conversation_id="migration-conversation",
-            agent_kind="primary",
-            work_chain_id="chain",
-        )
-        database.append_steps(
-            run_id, [{"index": 0, "kind": "model", "summary": "existing"}]
-        )
-    finally:
-        database.close()
+    """Build the frozen v18 catalog and seed it through its original columns."""
+    from tldw_chatbook.DB.recovery_operations import _AGENT_RUNS_SCHEMA
 
+    live_id, disabled_id, deleted_id = "live", "disabled", "deleted"
+    schema = next(sql for version, sql in _AGENT_RUNS_SCHEMA if version == 18)
     conn = sqlite3.connect(path)
     try:
-        conn.execute("ALTER TABLE agent_definitions DROP COLUMN max_wall_seconds")
-        conn.execute("DELETE FROM schema_version WHERE version >= ?", (19,))
-        conn.execute("DROP TABLE agent_worktrees")
-        # 175ea27008 (workflow admission): the workflow steps re-run once their
-        # version rows are gone, and a step creates tables without IF NOT
-        # EXISTS. A genuine pre-workflow database has none of these tables.
-        _drop_later_history(conn)
-        conn.commit()
-        columns = {
-            row[1] for row in conn.execute("PRAGMA table_info(agent_definitions)")
-        }
-        assert "max_wall_seconds" not in columns
-        assert (
-            conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 18
+        conn.execute("PRAGMA foreign_keys=ON")
+        # Creating the AUTOINCREMENT table also creates sqlite_sequence.
+        for statement in sorted(
+            schema, key=lambda sql: not sql.startswith("CREATE TABLE")
+        ):
+            if not statement.startswith("CREATE TABLE sqlite_sequence"):
+                conn.execute(statement)
+        conn.execute("INSERT INTO schema_version VALUES (18)")
+        conn.executemany(
+            """INSERT INTO agent_definitions
+               (id, name, enabled, deleted, created_at, updated_at)
+               VALUES (?, ?, ?, ?, 'then', 'then')""",
+            [
+                (live_id, "live-agent", 1, 0),
+                (disabled_id, "disabled-agent", 0, 0),
+                (deleted_id, "deleted-agent", 1, 1),
+            ],
         )
+        conn.execute(
+            """INSERT INTO automatic_work_chains
+               (id, conversation_id, root_submission_id, limits_json,
+                status, created_at, last_observed_at)
+               VALUES ('chain', 'migration-conversation', 'root', '{}', 'active', 1.0, 1.0)"""
+        )
+        conn.execute(
+            """INSERT INTO automatic_work_runtime_owner(singleton, owner_id)
+               VALUES (1, 'migration-owner')"""
+        )
+        conn.execute(
+            """INSERT INTO agent_runs
+               (id, conversation_id, agent_kind, status, result, created_at, updated_at,
+                work_chain_id)
+               VALUES ('migration-run', 'migration-conversation', 'primary',
+                       'done', 'existing result', 'then', 'then', 'chain')"""
+        )
+        conn.execute(
+            """INSERT INTO agent_run_steps(run_id, seq, payload, created_at)
+               VALUES (?, ?, ?, 'then')""",
+            ("migration-run", 0, '{"index":0,"kind":"model","summary":"existing"}'),
+        )
+        conn.execute(
+            """INSERT INTO agent_run_steps(run_id, seq, payload, created_at)
+               VALUES ('migration-run', 10000010, ?, 'then')""",
+            ('{"index":10000010,"kind":"agent_run_completed","status":"done"}',),
+        )
+        conn.commit()
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         return live_id, disabled_id, deleted_id, _snapshot_v18_data(conn)
     finally:
         conn.close()
@@ -1338,12 +1341,28 @@ def _snapshot_v18_data(conn):
                    FROM agent_definitions ORDER BY id"""
             )
         ],
-        "agent_runs": [tuple(row) for row in conn.execute("SELECT * FROM agent_runs")],
+        "agent_runs": [
+            tuple(row)
+            for row in conn.execute(
+                """SELECT id, conversation_id, parent_run_id, agent_kind, task, status,
+                          steps, result, budget, created_at, updated_at,
+                          assistant_message_id, agent_definition, definition_fingerprint,
+                          wake_delivered_at, resumed_from_run_id, spawn_event_id,
+                          budget_tokens, work_chain_id
+                   FROM agent_runs ORDER BY id"""
+            )
+        ],
         "agent_run_steps": [
             tuple(row) for row in conn.execute("SELECT * FROM agent_run_steps")
         ],
         "automatic_work_chains": [
-            tuple(row) for row in conn.execute("SELECT * FROM automatic_work_chains")
+            tuple(row)
+            for row in conn.execute(
+                """SELECT id, conversation_id, root_submission_id, limits_json, status,
+                          pause_reason, created_at, started_at, deadline_at, clock_owner_id,
+                          started_monotonic, last_observed_at
+                   FROM automatic_work_chains ORDER BY id"""
+            )
         ],
         "automatic_work_runtime_owner": [
             tuple(row)
@@ -2219,29 +2238,42 @@ def test_pre_v21_db_gains_v21_columns_on_open(tmp_path):
 
 def test_v20_routing_upgrade_preserves_wall_caps_worktrees_and_owner_data(tmp_path):
     path = tmp_path / "routing-v20.db"
-    database = AgentRunsDB(path)
-    definition_id = database.create_agent_definition(_defn(max_wall_seconds=12.5))
-    run_id = database.create_run(conversation_id="c", agent_kind="primary")
-    with database.connection() as conn:
-        for column in ("provider", "params_json"):
-            conn.execute(f"ALTER TABLE agent_definitions DROP COLUMN {column}")
-        for column in (
-            "resolved_provider",
-            "resolved_model",
-            "resolved_base_url",
-            "resolved_params_json",
+    definition_id, _, _, _ = _seed_v18_definitions(path)
+    run_id = "migration-run"
+    migrations = Path(__file__).parents[2] / "tldw_chatbook/DB/migrations"
+    conn = sqlite3.connect(path)
+    try:
+        for name in (
+            "agent_runs_v18_to_v19_definition_wall_seconds.sql",
+            "agent_runs_v19_to_v20_worktree_recovery.sql",
         ):
-            conn.execute(f"ALTER TABLE agent_runs DROP COLUMN {column}")
-        conn.execute("DELETE FROM schema_version WHERE version > 20")
-        # 175ea27008 (workflow admission): the workflow steps re-run once their
-        # version rows are gone, and a step creates tables without IF NOT
-        # EXISTS. A genuine pre-workflow database has none of these tables.
-        _drop_later_history(conn)
+            conn.executescript((migrations / name).read_text(encoding="utf-8"))
+        conn.execute(
+            "UPDATE agent_definitions SET max_wall_seconds=? WHERE id=?",
+            (12.5, definition_id),
+        )
+        conn.execute(
+            """INSERT INTO agent_worktrees
+               (run_id, workspace_id, binding_id, locator_fingerprint, repo_root,
+                repo_identity, git_common_dir, git_common_identity, child_path,
+                child_identity, branch, base_sha, execution_id, created_at, updated_at)
+               VALUES (?, 'workspace', 'binding', 'locator', 'repo', 'repo-identity',
+                       'common', 'common-identity', 'child', 'child-identity',
+                       'branch', 'base', 'execution', 'then', 'then')""",
+            (run_id,),
+        )
+        conn.commit()
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone() == (
+            20,
+        )
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         before = _snapshot_v18_data(conn)
+        worktrees = conn.execute("SELECT * FROM agent_worktrees").fetchall()
         worktree_schema = conn.execute(
             "SELECT sql FROM sqlite_master WHERE name = 'agent_worktrees'"
         ).fetchone()[0]
-    database.close()
+    finally:
+        conn.close()
     for _ in range(2):
         database = AgentRunsDB(path)
         try:
@@ -2251,10 +2283,10 @@ def test_v20_routing_upgrade_preserves_wall_caps_worktrees_and_owner_data(tmp_pa
             assert database.get_agent_definition(definition_id)["provider"] == ""
             assert database.get_run_resolved_target(run_id) is None
             with database.connection() as conn:
-                after = _snapshot_v18_data(conn)
-                # The new snapshot columns append to the historical run shape.
-                after["agent_runs"] = [row[:-4] for row in after["agent_runs"]]
-                assert after == before
+                assert _snapshot_v18_data(conn) == before
+                assert [
+                    tuple(row) for row in conn.execute("SELECT * FROM agent_worktrees")
+                ] == worktrees
                 assert (
                     conn.execute(
                         "SELECT sql FROM sqlite_master WHERE name = 'agent_worktrees'"

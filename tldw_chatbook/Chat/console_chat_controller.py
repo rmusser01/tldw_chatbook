@@ -6357,6 +6357,7 @@ class ConsoleChatController:
         expected_revision: int,
         configuration: ConsoleTurnConfigurationSnapshot | None = None,
         _before_admission: Callable[[], None] | None = None,
+        _captured_inputs=None,
     ) -> PromptQueueMutationResult:
         """Attempt atomic text-only admission behind queue-owned work."""
 
@@ -6387,6 +6388,7 @@ class ConsoleChatController:
                 refusal := self._tool_override_refusal_for_session(session_id)
             ):
                 return self._invalid_queue_mutation(session_id, refusal)
+            target_id = _captured_inputs.target_definition_id if _captured_inputs else None
             captured_mixins = None
             mixin_current = None
             if configuration is None:
@@ -6415,8 +6417,6 @@ class ConsoleChatController:
                 return self._invalid_queue_mutation(
                     session_id, "Queue configuration belongs to a different session."
                 )
-            if _before_admission is not None:
-                _before_admission()
             one_shot_prefill, one_shot_prefill_revision = (
                 self.store.session_one_shot_prefill_snapshot(session_id)
             )
@@ -6430,6 +6430,8 @@ class ConsoleChatController:
                 configuration=configuration,
                 one_shot_prefill=one_shot_prefill,
                 one_shot_prefill_revision=one_shot_prefill_revision,
+                target_definition_id=target_id,
+                target_revision=_captured_inputs.target_revision if _captured_inputs else 0,
             )
             try:
                 await self.prepare_reasoning_prefill_admission(session_id, configuration)
@@ -6447,12 +6449,20 @@ class ConsoleChatController:
             session = next(item for item in self.store.sessions() if item.id == session_id)
             try:
                 with seal_pending_queue_capture(self, session, configuration):
-                    result = self.prompt_queue_coordinator.admit(
-                        session_id,
-                        text=clean_text,
-                        expected_revision=expected_revision,
-                        custody_request=request,
-                    )
+                    if target_id is not None and (
+                        _captured_inputs.session_id != session_id
+                        or not self.store.session_inputs_are_current(_captured_inputs)
+                    ):
+                        result = self._invalid_queue_mutation(
+                            session_id, "Console agent selection changed. Send again."
+                        )
+                    else:
+                        result = self.prompt_queue_coordinator.admit(
+                            session_id,
+                            text=clean_text,
+                            expected_revision=expected_revision,
+                            custody_request=request,
+                        )
             except BaseException:
                 if self.prompt_queue_registry.custody_request(session_id, request.turn_id) is None:
                     self.release_reasoning_prefill(session_id, request.turn_id)
@@ -6467,7 +6477,6 @@ class ConsoleChatController:
             if result.applied and self.response_rules is not None:
                 self.response_rules.invalidate(session_id, "user_input")
             return result
-
 
     def edit_queued_prompt(
         self,
@@ -7870,12 +7879,16 @@ class ConsoleChatController:
             or not preparation.transient_user_message_id
         ):
             return self._prepared_action_refusal(preparation)
+        from .console_queued_delegation import TemporarySaveBlocked
+
         try:
             await self._run_durable_db_call(
                 self.store.promote_ephemeral_session,
                 preparation.session_id,
                 preparation.transient_user_message_id,
             )
+        except TemporarySaveBlocked as error:
+            return self._prepared_action_refusal(preparation, f"{error} Nothing was sent.")
         except Exception:
             return self._prepared_action_refusal(
                 preparation,
@@ -17070,18 +17083,18 @@ class ConsoleChatController:
         """Observe run rows with no registry lock; never reuse across phases."""
         if observation is None:
             return None
-        payload = observation.payload
+        payload, db = observation.payload, observation.runs_db
         try:
             from tldw_chatbook.DB.base_db import operation_owned_connection
 
-            with operation_owned_connection(observation.runs_db):
-                row = observation.runs_db.get_run(payload.get("source_run_id"))
+            with operation_owned_connection(db):
+                row = db.get_run(payload.get("source_run_id"))
+                if row and row.get("work_chain_id") and payload.get("mode") == "start":
+                    db.automatic_work.require_chat_start_source(row["work_chain_id"])
                 parent_id = payload.get("source_parent_run_id")
-                parent = (
-                    observation.runs_db.get_run(parent_id)
-                    if payload.get("source_agent_kind") == "subagent" and parent_id
-                    else None
-                )
+                parent = None
+                if parent_id and payload.get("source_agent_kind") == "subagent":
+                    parent = db.get_run(parent_id)
             fields = ("conversation_id", "agent_kind", "parent_run_id", "status")
             return replace(
                 observation,

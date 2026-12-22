@@ -81,6 +81,63 @@ def _admit(
     return result.entry_id
 
 
+def test_target_edit_loses_to_claim_revision(registry):
+    _begin(registry)
+    entry_id = _admit(registry, "private task")
+    snapshot = registry.snapshot("session-a")
+    named = registry.set_target(
+        "session-a", entry_id=entry_id, definition_id="agent-1",
+        display_name="Researcher", expected_revision=snapshot.revision,
+    )
+    assert named.applied
+    assert named.snapshot.entries[0].target_definition_id == "agent-1"
+    assert named.snapshot.entries[0].can_edit_target
+    edited = registry.edit(
+        "session-a", entry_id=entry_id, text="new private task",
+        expected_revision=named.snapshot.revision,
+    )
+    assert edited.snapshot.entries[0].target_definition_id == "agent-1"
+    claimed = registry.claim_next("session-a", expected_revision=edited.snapshot.revision)
+    assert claimed.claim.prompt.target_definition_id == "agent-1"
+    assert not claimed.snapshot.entries[0].can_edit_target
+    for revision, status in (
+        (edited.snapshot.revision, QueueMutationStatus.STALE_REVISION),
+        (claimed.snapshot.revision, QueueMutationStatus.LOCKED),
+    ):
+        refused = registry.set_target(
+            "session-a", entry_id=entry_id, definition_id=None,
+            display_name="Main", expected_revision=revision,
+        )
+        assert refused.status is status
+
+
+def test_rename_keeps_id_but_recreated_name_does_not_retarget(registry, tmp_path):
+    from contextlib import closing
+
+    from tldw_chatbook.Agents.agent_models import AgentDefinition
+    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+
+    _begin(registry)
+    entry_id = _admit(registry, "task")
+    with closing(AgentRunsDB(tmp_path / "runs.sqlite")) as runs:
+        researcher = AgentDefinition(name="researcher", instructions="Research the task.")
+        original = runs.create_agent_definition(researcher)
+        result = registry.set_target(
+            "session-a", entry_id=entry_id, definition_id=original,
+            display_name="Researcher",
+            expected_revision=registry.snapshot("session-a").revision,
+        )
+        assert result.applied
+        runs.update_agent_definition(original, replace(researcher, name="editor"))
+        target = result.snapshot.entries[0].target_definition_id
+        assert runs.get_agent_definition(target)["name"] == "editor"
+        runs.soft_delete_agent_definition(original)
+        new = runs.create_agent_definition(researcher)
+        assert new != target and runs.get_agent_definition(target) is None
+        current = registry.snapshot("session-a").entries[0]
+        assert current.target_definition_id == original
+
+
 def test_entries_are_immutable_redacted_and_fifo_with_stable_ids(
     registry: ConsolePromptQueueRegistry,
 ) -> None:

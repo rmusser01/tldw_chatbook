@@ -110,7 +110,19 @@ TEMPLATE_KINDS: frozenset[str] = frozenset({"", "character_greeting"})
 #: the row's visible copy.
 MESSAGE_ORIGIN_AGENT_WAKE = "agent_wake"
 MESSAGE_ORIGIN_AGENT_CHAT_START = "agent_chat_start"
+MESSAGE_ORIGIN_QUEUED_DELEGATION = "queued_delegation"
 MESSAGE_ORIGIN_UNTRUSTED = "untrusted"
+
+
+def is_delegated_message_json(raw: str | None) -> bool:
+    """Recognize a local delegation marker without decoding unrelated metadata."""
+    if not raw:
+        return False
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError, RecursionError):
+        return False
+    return isinstance(data, dict) and data.get("origin") == MESSAGE_ORIGIN_QUEUED_DELEGATION
 
 #: ``MessageMetadata.origin`` value for a row written by the run-hooks
 #: layer (spec 2026-09-11, Task 7): the SYSTEM-class transcript row a
@@ -143,6 +155,7 @@ MESSAGE_ORIGINS: frozenset[str] = frozenset(
         "goal_iteration",
         MESSAGE_ORIGIN_HOOK,
         MESSAGE_ORIGIN_AGENT_CHAT_START,
+        MESSAGE_ORIGIN_QUEUED_DELEGATION,
         MESSAGE_ORIGIN_UNTRUSTED,
     }
 )

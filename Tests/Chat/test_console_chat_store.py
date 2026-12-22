@@ -3797,6 +3797,35 @@ def test_persist_session_if_needed_flushes_pinned_prefill():
     assert persistence.updated_pinned_prefills == [("conv-1", "Voice:")]
 
 
+def test_delegated_message_stays_local_during_immediate_chat_sync():
+    from tldw_chatbook.Chat.message_metadata import MessageMetadata
+
+    sync = FakeChatSyncProducer()
+    store = ConsoleChatStore(
+        persistence=FakePersistence(),
+        sync_v2_chat_producer=sync,
+        sync_v2_server_profile_id="server-a",
+    )
+    session = store.ensure_session(title="Chat")
+
+    def append(content, metadata=None):
+        return store.append_message(
+            session.id, role=ConsoleMessageRole.USER, content=content,
+            metadata=metadata, persist=True,
+        )
+
+    first = append("ordinary request")
+    delegated = append("delegated request", MessageMetadata(origin="queued_delegation"))
+    last = append("ordinary followup")
+    assert delegated.persisted_message_id is not None
+    assert last.parent_message_id == delegated.persisted_message_id
+    assert [item["message_id"] for item in sync.enqueued] == [
+        first.persisted_message_id, last.persisted_message_id,
+    ]
+    assert sync.enqueued[-1]["parent_message_id"] == first.persisted_message_id
+    assert sync.enqueued[-1]["sequence"] == 2
+
+
 def test_store_enqueues_chat_sync_after_user_message_is_durable():
     persistence = FakePersistence()
     sync_producer = FakeChatSyncProducer()

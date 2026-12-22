@@ -333,6 +333,64 @@ async def test_queue_input_edit_during_original_hook_admission_refuses_before_mu
     assert not store.messages_for_session(session.id)
 
 
+async def test_named_draft_carries_exact_target_into_queue_and_resets(received_workspace):
+    case = received_workspace
+    store, session = case.store, case.session
+    store.set_session_draft(session.id, "named task")
+    store.set_session_queue_target(session.id, "definition-id")
+    registry = case.controller.prompt_queue_registry
+    before = registry.begin_chain(
+        session.id, context_epoch=store.conversation_context_epoch(session.id),
+        expected_revision=registry.snapshot(session.id).revision,
+    ).snapshot
+    intent = _stock_intent(case, queue_revision=before.revision)
+
+    case.runtime.accept_received_intent(intent)
+    result = await _outcome(case.runtime._turn_custody[intent.turn_id])
+
+    assert result.applied
+    entry, = registry.snapshot(session.id).entries
+    prompt = registry.claimed_or_waiting_prompt(session.id, entry.entry_id)
+    assert prompt.target_definition_id == prompt.custody_request.target_definition_id == "definition-id"
+    assert prompt.custody_request.target_revision == intent.inputs.target_revision
+    assert store.session_draft(session.id) == ""
+    assert store.session_input_snapshot(session.id).target_definition_id is None
+
+
+async def test_named_draft_never_reroutes_to_main_when_queue_ends(
+    received_workspace, monkeypatch
+):
+    case = received_workspace
+    runtime, store, session, controller = (
+        case.runtime, case.store, case.session, case.controller
+    )
+    store.set_session_draft(session.id, "named task")
+    store.set_session_queue_target(session.id, "definition-id")
+    registry = controller.prompt_queue_registry
+    before = registry.begin_chain(
+        session.id, context_epoch=store.conversation_context_epoch(session.id),
+        expected_revision=registry.snapshot(session.id).revision,
+    ).snapshot
+    original_admission = controller.hook_admission_reason
+
+    async def finish_queue():
+        reason = await original_admission()
+        assert reason is None
+        assert registry.finalize_empty_chain(
+            session.id, expected_revision=before.revision
+        ).applied
+        return None
+
+    monkeypatch.setattr(controller, "hook_admission_reason", finish_queue)
+    intent = _stock_intent(case, queue_revision=before.revision)
+    runtime.accept_received_intent(intent)
+    assert isinstance(await _outcome(runtime._turn_custody[intent.turn_id]), RuntimeError)
+    assert not store.messages_for_session(session.id)
+    assert store.session_draft(session.id) == "named task"
+    assert store.session_input_snapshot(session.id).target_definition_id == "definition-id"
+    assert registry.snapshot(session.id).total_count == 0
+
+
 async def test_late_custom_queue_wrapper_is_refused_before_call_or_admission(
     received_workspace, monkeypatch
 ):

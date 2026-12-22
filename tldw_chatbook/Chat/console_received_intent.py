@@ -44,6 +44,8 @@ class ConsoleSessionInputSnapshot:
     tool_overrides: ConsoleSessionToolOverrides = field(
         default_factory=ConsoleSessionToolOverrides, repr=False
     )
+    target_definition_id: str | None = None
+    target_revision: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +131,19 @@ def _input_session_locked(
 
 class ConsoleReceivedIntentInputMixin:
     """Input checks on the store's existing session objects and admission lock."""
+
+    def set_session_queue_target(
+        self: ConsoleChatStore, session_id: str, definition_id: str | None
+    ) -> None:
+        """Set the authored target in the same custody as the unsent draft."""
+        from .console_turn_preparation import _validate_optional_identifier
+
+        _validate_optional_identifier(definition_id, "queue target")
+        with self._preparation_lock:
+            session = self._session_or_raise(session_id)
+            if session.queued_target_definition_id != definition_id:
+                session.queued_target_definition_id = definition_id
+                session.queued_target_revision += 1
 
     def set_session_draft(
         self,
@@ -250,6 +265,8 @@ class ConsoleReceivedIntentInputMixin:
                 _attachment_ids=tuple(item.attachment_id for item in attachments),
                 prompt_mixin_preferences=session.prompt_mixin_preferences.preferences,
                 tool_overrides=session.tool_overrides,
+                target_definition_id=session.queued_target_definition_id,
+                target_revision=session.queued_target_revision,
             )
 
     def session_inputs_are_current(
@@ -285,6 +302,8 @@ class ConsoleReceivedIntentInputMixin:
                 == snapshot.generation_settings_revision
                 and session.context_policy_revision == snapshot.context_policy_revision
                 and session.identity_revision == snapshot.identity_revision
+                and session.queued_target_definition_id == snapshot.target_definition_id
+                and session.queued_target_revision == snapshot.target_revision
                 and (
                     not include_draft
                     or (session.draft_revision == snapshot.draft_revision
@@ -303,7 +322,7 @@ class ConsoleReceivedIntentInputMixin:
             )
 
     def commit_session_input_draft(
-        self: ConsoleChatStore, snapshot: ConsoleSessionInputSnapshot
+        self: ConsoleChatStore, snapshot: ConsoleSessionInputSnapshot, *, queued: bool = False
     ) -> bool:
         """Clear only the exact accepted authored draft, after input transfer.
 
@@ -319,11 +338,16 @@ class ConsoleReceivedIntentInputMixin:
                 session is None
                 or session.draft_revision != snapshot.draft_revision
                 or session.draft != snapshot.draft
+                or session.queued_target_definition_id != snapshot.target_definition_id
+                or session.queued_target_revision != snapshot.target_revision
             ):
                 return False
             changed = _replace_session_draft_locked(session, "")
             if not changed:
                 session.draft_revision += 1
+            if queued and session.queued_target_definition_id is not None:
+                session.queued_target_definition_id = None
+                session.queued_target_revision += 1
         # Original handoff effects stay outside the input/admission lock.
         self._publish_session_draft_handoff(session, "")
         return True

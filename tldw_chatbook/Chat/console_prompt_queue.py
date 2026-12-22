@@ -16,6 +16,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from enum import Enum
+from typing import Literal
 
 from rich.cells import cell_len, split_graphemes
 
@@ -26,6 +27,8 @@ from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
 MAX_CONSOLE_QUEUE_ENTRIES = 10
 MAX_CONSOLE_QUEUED_PROMPT_LENGTH = 100_000
 PROMPT_PREVIEW_CELL_BUDGET = 96
+MAIN_QUEUE_TARGET_LABEL = "Main agent"
+NAMED_QUEUE_REQUIRES_ACTIVE_QUEUE = "The queue ended. Your draft and agent selection are still here."
 _ELLIPSIS = "\N{HORIZONTAL ELLIPSIS}"
 
 # OSC comes first so the generic two-byte escape form cannot consume only its
@@ -218,6 +221,9 @@ class QueuedPrompt:
         default=None, repr=False
     )
     mcp_capture_witness: object | None = field(default=None, repr=False, compare=False)
+    target_definition_id: str | None = None
+    target_display_name: str = MAIN_QUEUE_TARGET_LABEL
+    entry_source: Literal["user", "machine"] = "user"
 
     def __repr__(self) -> str:
         return (
@@ -225,6 +231,26 @@ class QueuedPrompt:
             f"entry_id={self.entry_id!r}, text=<redacted>, preview=<redacted>, "
             f"insertion_order={self.insertion_order}, admitted_at={self.admitted_at!r})"
         )
+
+
+def valid_queue_target(definition_id: str | None) -> bool:
+    from .console_turn_preparation import _validate_optional_identifier
+
+    try:
+        _validate_optional_identifier(definition_id, "queue target")
+    except ValueError:
+        return False
+    return True
+
+
+def queue_target_label(definition_id: str | None, display_name: str) -> str:
+    if definition_id is None:
+        return MAIN_QUEUE_TARGET_LABEL
+    return (
+        make_prompt_preview(display_name)
+        if isinstance(display_name, str) and display_name.strip()
+        else "Named agent"
+    )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -251,6 +277,10 @@ class PromptQueueEntrySnapshot:
     insertion_order: int
     position: int
     phase: PromptQueueEntryPhase
+    target_definition_id: str | None = None
+    target_display_name: str = MAIN_QUEUE_TARGET_LABEL
+    can_edit_target: bool = False
+    wait_reason: Literal["fleet", "runtime_child", "primary", "configuration", "context_review", "uncertain"] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -461,40 +491,12 @@ class ConsolePromptQueueRegistry:
             self._empty_snapshots[session_id] = cached
         return cached
 
-    @staticmethod
-    def _entry_view_key(
-        prompt: QueuedPrompt,
-        phase: PromptQueueEntryPhase,
-        position: int,
-    ) -> tuple[str, str, int, PromptQueueEntryPhase, int]:
-        return (
-            prompt.entry_id,
-            prompt.preview,
-            prompt.insertion_order,
-            phase,
-            position,
-        )
-
     def _snapshot(self, state: _SessionQueueState) -> PromptQueueSnapshot:
         cached = state.snapshot_cache
         if cached is not None and cached.revision == state.revision:
             return cached
 
-        reusable: dict[
-            tuple[str, str, int, PromptQueueEntryPhase, int],
-            PromptQueueEntrySnapshot,
-        ] = {}
-        if cached is not None:
-            for entry in cached.entries:
-                reusable[
-                    (
-                        entry.entry_id,
-                        entry.preview,
-                        entry.insertion_order,
-                        entry.phase,
-                        entry.position,
-                    )
-                ] = entry
+        reusable = {entry: entry for entry in cached.entries} if cached else {}
 
         projected: list[PromptQueueEntrySnapshot] = []
         prompts: list[tuple[QueuedPrompt, PromptQueueEntryPhase]] = []
@@ -504,17 +506,17 @@ class ConsolePromptQueueRegistry:
             (prompt, PromptQueueEntryPhase.WAITING) for prompt in state.waiting
         )
         for position, (prompt, phase) in enumerate(prompts):
-            key = self._entry_view_key(prompt, phase, position)
-            projected.append(
-                reusable.get(key)
-                or PromptQueueEntrySnapshot(
-                    entry_id=prompt.entry_id,
-                    preview=prompt.preview,
-                    insertion_order=prompt.insertion_order,
-                    position=position,
-                    phase=phase,
-                )
+            entry = PromptQueueEntrySnapshot(
+                entry_id=prompt.entry_id,
+                preview=prompt.preview,
+                insertion_order=prompt.insertion_order,
+                position=position,
+                phase=phase,
+                target_definition_id=prompt.target_definition_id,
+                target_display_name=prompt.target_display_name,
+                can_edit_target=prompt.entry_source == "user" and phase is PromptQueueEntryPhase.WAITING,
             )
+            projected.append(reusable.get(entry, entry))
 
         snapshot = PromptQueueSnapshot(
             session_id=state.session_id,
@@ -704,6 +706,9 @@ class ConsolePromptQueueRegistry:
         self,
         text: str,
         custody_request: ConsoleTurnCustodyRequest | None = None,
+        *,
+        machine: bool = False,
+        target_display_name: str = "",
     ) -> QueuedPrompt | None:
         entry_id = custody_request.turn_id if custody_request is not None else self._id_factory()
         if (
@@ -727,6 +732,12 @@ class ConsolePromptQueueRegistry:
             admitted_at=float(admitted_at),
             custody_request=custody_request,
             mcp_capture_witness=witness,
+            target_definition_id=custody_request.target_definition_id if custody_request else None,
+            target_display_name=queue_target_label(
+                custody_request.target_definition_id if custody_request else None,
+                target_display_name,
+            ),
+            entry_source="machine" if machine else "user",
         )
         self._active_entry_ids.add(entry_id)
         return prompt
@@ -806,6 +817,8 @@ class ConsolePromptQueueRegistry:
         text: str,
         expected_revision: int,
         custody_request: ConsoleTurnCustodyRequest | None = None,
+        _machine: bool = False,
+        _target_display_name: str = "",
     ) -> PromptQueueMutationResult:
         self._assert_owner_thread()
         session_id = self._session_id(session_id)
@@ -848,9 +861,14 @@ class ConsolePromptQueueRegistry:
             return self._result(QueueMutationStatus.INVALID, session_id, state=state)
         if not self._valid_custody_request(session_id, text, custody_request):
             return self._result(QueueMutationStatus.INVALID, session_id, state=state)
+        target_id = custody_request.target_definition_id if custody_request else None
+        if not valid_queue_target(target_id) or (_machine and target_id is not None):
+            return self._result(QueueMutationStatus.INVALID, session_id, state=state)
         if state.total_count >= MAX_CONSOLE_QUEUE_ENTRIES:
             return self._result(QueueMutationStatus.FULL, session_id, state=state)
-        prompt = self._new_prompt(text, custody_request)
+        prompt = self._new_prompt(
+            text, custody_request, machine=_machine, target_display_name=_target_display_name
+        )
         if prompt is None:
             return self._result(QueueMutationStatus.INVALID, session_id, state=state)
         state.waiting.append(prompt)
@@ -911,12 +929,16 @@ class ConsolePromptQueueRegistry:
                 witness = existing.mcp_capture_witness
             else:
                 witness = pending_mcp_witness(next_request.configuration)
-        state.waiting[index] = QueuedPrompt(
-            entry_id=existing.entry_id,
+        if next_request is not None:
+            next_request = replace(
+                next_request,
+                target_definition_id=existing.target_definition_id,
+                target_revision=existing.custody_request.target_revision if existing.custody_request else 0,
+            )
+        state.waiting[index] = replace(
+            existing,
             text=text,
             preview=make_prompt_preview(text),
-            insertion_order=existing.insertion_order,
-            admitted_at=existing.admitted_at,
             custody_request=next_request,
             mcp_capture_witness=witness,
         )
@@ -927,6 +949,42 @@ class ConsolePromptQueueRegistry:
             state=state,
             entry_id=entry_id,
         )
+
+    def set_target(
+        self,
+        session_id: str,
+        *,
+        entry_id: str,
+        definition_id: str | None,
+        display_name: str,
+        expected_revision: int,
+    ) -> PromptQueueMutationResult:
+        """Change a waiting user entry's target using the current revision."""
+        with self._lock:
+            session_id, state, refusal = self._check(session_id, expected_revision)
+            if refusal is not None:
+                return refusal
+            assert state is not None
+            if self._is_claimed(state, entry_id):
+                return self._result(QueueMutationStatus.LOCKED, session_id, state=state)
+            index = self._waiting_index(state, entry_id)
+            if index is None:
+                return self._result(QueueMutationStatus.NOT_FOUND, session_id, state=state)
+            prompt = state.waiting[index]
+            if prompt.entry_source != "user" or not valid_queue_target(definition_id):
+                return self._result(QueueMutationStatus.INVALID, session_id, state=state)
+            label = queue_target_label(definition_id, display_name)
+            if (prompt.target_definition_id, prompt.target_display_name) == (definition_id, label):
+                return self._result(QueueMutationStatus.UNCHANGED, session_id, state=state)
+            request = prompt.custody_request
+            state.waiting[index] = replace(
+                prompt,
+                target_definition_id=definition_id,
+                target_display_name=label,
+                custody_request=replace(request, target_definition_id=definition_id) if request else None,
+            )
+            self._bump(state)
+            return self._result(QueueMutationStatus.APPLIED, session_id, state=state, entry_id=entry_id)
 
     def move(
         self,
@@ -1064,6 +1122,16 @@ class ConsolePromptQueueRegistry:
                 and state.claimed is not None
                 and state.claimed.prompt is prompt
             )
+
+    def claimed_or_waiting_prompt(self, session_id: str, entry_id: str) -> QueuedPrompt | None:
+        self._assert_owner_thread()
+        state = self._states.get(session_id)
+        if state is None:
+            return None
+        if self._is_claimed(state, entry_id):
+            return state.claimed.prompt
+        index = self._waiting_index(state, entry_id)
+        return state.waiting[index] if index is not None else None
 
     def bind_claimed_preparation(
         self,
