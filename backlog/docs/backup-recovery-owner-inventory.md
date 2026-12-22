@@ -2859,10 +2859,19 @@ private staged copies. Model lease rows retain their existing cohort status.
 | tldw_chatbook/Backup_Recovery/archive_writer.py | _package | write | 1 | disposable | private output staging |
 | tldw_chatbook/Backup_Recovery/capture.py | _capture_under_maintenance | create_private_file | 1 | disposable | private capture manifest |
 | tldw_chatbook/Backup_Recovery/capture.py | _capture_under_maintenance | write | 1 | disposable | private capture manifest |
+| tldw_chatbook/Backup_Recovery/credentials.py | _apply_caldav_remap | delete_password | 1 | unsupported | staged credential remap rollback |
+| tldw_chatbook/Backup_Recovery/credentials.py | _apply_caldav_remap._write_slot | set_password | 1 | unsupported | staged credential remap |
 | tldw_chatbook/Backup_Recovery/credentials.py | _read | open_private_binary | 1 | generic_boundary | staged credential input |
+| tldw_chatbook/Backup_Recovery/credentials.py | _rewrite_caldav_db_refs | connect_private_sqlite | 1 | disposable | staged credential reconstruction |
+| tldw_chatbook/Backup_Recovery/credentials.py | _rewrite_caldav_db_refs | open | 1 | disposable | staged credential reconstruction |
+| tldw_chatbook/Backup_Recovery/credentials.py | _rewrite_caldav_db_refs | open_private_binary | 1 | generic_boundary | staged credential input |
+| tldw_chatbook/Backup_Recovery/credentials.py | _rewrite_caldav_db_refs | os.replace | 1 | disposable | staged credential reconstruction |
+| tldw_chatbook/Backup_Recovery/credentials.py | _rewrite_caldav_db_refs | write | 1 | disposable | staged credential reconstruction |
 | tldw_chatbook/Backup_Recovery/credentials.py | _rewrite_database | connect_private_sqlite | 1 | disposable | staged credential reconstruction |
 | tldw_chatbook/Backup_Recovery/credentials.py | _rewrite_database | os.replace | 1 | disposable | staged credential reconstruction |
 | tldw_chatbook/Backup_Recovery/credentials.py | _write | atomic_private_write_text | 1 | disposable | staged credential rewrite |
+| tldw_chatbook/Backup_Recovery/credentials.py | apply_replacement_credential | set_password | 1 | unsupported | recovery credential replacement |
+| tldw_chatbook/Backup_Recovery/credentials.py | verify_rollback_credential | set_password | 1 | unsupported | recovery credential rollback |
 | tldw_chatbook/DB/recovery_workflow_schema.py | open_installed_schema | connect_private_sqlite | 1 | memory | recovery.validation_schema, installed DDL only |
 | tldw_chatbook/Backup_Recovery/rag_projection_validation.py | _native_validate | PersistentClient | 1 | disposable | backup_rag_projection_validation |
 | tldw_chatbook/Backup_Recovery/rag_projection_validation.py | _preflight | connect_private_sqlite | 1 | disposable | backup_rag_projection_validation |
@@ -3647,6 +3656,8 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/Audio/wav_writer.py | patch_wav_header | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Audio/wav_writer.py | patch_wav_header | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Audio/wav_writer.py | wav_needs_patch | open | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Calendar_Interop/caldav_credentials.py | CalDavCredentialStore.delete_credentials | delete_password | 1 | unsupported | calendar; OS keyring CalDAV credential slot |
+| tldw_chatbook/Calendar_Interop/caldav_credentials.py | CalDavCredentialStore.store_credentials | set_password | 1 | unsupported | calendar; OS keyring CalDAV credential slot |
 | tldw_chatbook/Canvas/archive.py | _stream_repository_source | mkdir | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Canvas/archive.py | _stream_repository_source | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Canvas/archive.py | _stream_repository_source | write | 1 | unsupported | miscellaneous |
