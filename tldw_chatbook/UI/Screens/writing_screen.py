@@ -2037,7 +2037,7 @@ class WritingScreen(BaseAppScreen):
         if callable(handoff_fn):
             handoff_fn(payload, action_label="Open in Console")
 
-    # --- Background helpers (ADR-414) ---
+    # --- Background helpers (ADR-417) ---
 
     def _current_viewport_width(self) -> int:
         return self.size.width if self.size.width > 0 else 120

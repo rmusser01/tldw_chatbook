@@ -1326,7 +1326,7 @@ class _Restrictions:
                 and second == "research_runs"
             ):
                 return sqlite3.SQLITE_OK
-            # ADR-414: writing.local v0 -> v1 creates writing_helper_jobs and its scope index.
+            # ADR-417: writing.local v0 -> v1 creates writing_helper_jobs and its scope index.
             if (
                 self.migration_owner == "writing.local"
                 and database == "main"

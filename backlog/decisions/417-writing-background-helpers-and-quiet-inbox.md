@@ -1,8 +1,8 @@
-# ADR-414: Writing Background Helpers, `writing.local` Schema v1, and Quiet Inbox
+# ADR-417: Writing Background Helpers, `writing.local` Schema v1, and Quiet Inbox
 
 Status: Accepted
 Date: 2026-12-14
-Renumbering-Provenance: Originally drafted as ADR-383; renumbered to ADR-414 under the 2026-10-25 oldest-Date ownership rule because ADR-383 belongs to 383-console-audio-notifications.md.
+Renumbering-Provenance: Originally drafted as ADR-383 (then renumbered to ADR-414); renumbered to ADR-417 under the 2026-10-25 oldest-Date ownership rule because ADR-383 belongs to 383-console-audio-notifications.md and ADR-414 belongs to 414-static-typecheck-gate.md.
 Related ADRs: [ADR-376](376-writing-destination-and-two-mode-harness.md), [ADR-150](150-design-token-system-and-design-language.md), [ADR-299](299-tui-keybinding-and-footer-hint-conventions.md)
 Related Spec: [Writing Background Helpers & Quiet Inbox — Design Spec (Spec 2)](../../Docs/superpowers/specs/2026-12-14-writing-background-helpers-design.md)
 Related Plan: [Writing Background Helpers & Quiet Inbox Implementation Plan](../../Docs/superpowers/plans/2026-12-14-writing-background-helpers.md)

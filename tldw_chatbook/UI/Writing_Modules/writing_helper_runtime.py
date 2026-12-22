@@ -1,4 +1,4 @@
-"""App-lived background execution runtime for Writing harness helper jobs (ADR-414).
+"""App-lived background execution runtime for Writing harness helper jobs (ADR-417).
 
 Owns bounded concurrency, isolated per-job provider completions, research
 source retrieval (Project corpus, Library RAG, Web search), explicit Story

@@ -7,7 +7,7 @@
 
 ```text
 ADR required: yes
-ADR path: backlog/decisions/414-writing-background-helpers-and-quiet-inbox.md
+ADR path: backlog/decisions/417-writing-background-helpers-and-quiet-inbox.md
 Reason: Adds a persistent writing_helper_jobs SQLite table (schema v0 -> v1 with Backup/Recovery migration contract in Writing_Interop/recovery.py) and introduces the app-lived WritingHelperRuntime background execution boundary.
 ```
 
@@ -248,7 +248,7 @@ CREATE INDEX IF NOT EXISTS idx_writing_helper_jobs_scope
 ## 7. File Map
 
 ### New Files
-1. `backlog/decisions/414-writing-background-helpers-and-quiet-inbox.md` — ADR for `writing_helper_jobs` v1 schema, Backup/Recovery migration, and bounded helper runtime.
+1. `backlog/decisions/417-writing-background-helpers-and-quiet-inbox.md` — ADR for `writing_helper_jobs` v1 schema, Backup/Recovery migration, and bounded helper runtime.
 2. `tldw_chatbook/UI/Writing_Modules/writing_helper_models.py` — immutable request/result/job dataclasses, strict Character/World-info/Citation allowlist normalizers, JSON fence-strip/repair parser, deterministic `[S1]` citation extractor.
 3. `tldw_chatbook/UI/Writing_Modules/writing_helper_runtime.py` — `WritingHelperRuntime` (bounded semaphore=2 runner, per-job isolated gateway calls, Research/Character/World-info/Custom pipelines, Save/Retry/Cancel/Discard orchestration, subscriber updates, shutdown).
 4. `tldw_chatbook/Widgets/Writing/writing_helper_modals.py` — `WritingHelperDispatchModal` and `WritingHelperReviewModal` (`SafeModalDismissMixin`).
