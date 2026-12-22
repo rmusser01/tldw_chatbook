@@ -1246,7 +1246,8 @@ async def test_show_hidden_values_reveals_one_rows_arguments_until_details_close
         await pilot.press("enter")
         await settle()
         assert [leak for leak in leaks if leak not in page.text] == []
-        assert str(values.label) == "Hide values again" and app.focused is values
+        # Disabled while it loads, it hands focus to the page (round 11).
+        assert str(values.label) == "Hide values again" and app.focused is page
         assert str(status.render()).endswith(" · Hidden values shown")
 
         # Another row: the reveal resets, and its values stay hidden until
@@ -1272,4 +1273,51 @@ async def test_show_hidden_values_reveals_one_rows_arguments_until_details_close
         other_row.press()
         await settle()
         assert [leak for leak in leaks if leak in page.text] == []
+        assert str(values.label) == "Show hidden values"
+
+
+@pytest.mark.asyncio
+async def test_show_hidden_values_waits_for_the_next_rows_page():
+    """TASK-47887 round 11: opening another row reset the reveal, but until
+    its first page painted the button still said "Hide values again", and a
+    click then revealed the new row. Disabling it while it had focus left
+    nothing focused."""
+    from textual.widgets import TextArea
+
+    payload = _write_and_http_payload()
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        card.set_batch(payload["calls"], timeout_seconds=0, round_id="w", view=payload["view"])
+        await pilot.pause()
+        page = card.query_one("#approval-details-page", TextArea)
+        values = card.query_one("#approval-details-values", Button)
+        write_row, other_row = card.query(".approval-details-open")
+
+        async def settle() -> None:
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+
+        other_row.press()
+        await settle()
+        values.focus()
+        await pilot.press("enter")
+        assert app.focused is page  # never nothing
+        await settle()
+        assert str(values.label) == "Hide values again" and app.focused is page
+
+        held: list = []
+        spawn = card._details._spawn_worker
+        card._details._spawn_worker = held.append  # keep the next row loading
+        write_row.press()
+        await pilot.pause()
+        assert str(values.label) == "Show hidden values" and values.disabled
+        values.press()
+        await pilot.pause()
+        assert card._details.reveal_values is False
+        card._details._spawn_worker = spawn
+        for work in held:
+            spawn(work)
+        await settle()
+        assert "S3cr3t" not in page.text and not values.disabled
         assert str(values.label) == "Show hidden values"

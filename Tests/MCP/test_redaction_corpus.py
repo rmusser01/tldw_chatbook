@@ -1,6 +1,6 @@
 """Every redaction repro from the TASK-47887 security reviews, as table rows.
 
-Two rules decide a ``key = value`` (rounds 7 to 10):
+Two rules decide a ``key = value`` (rounds 7 to 11):
 
 * Rule A: a value is hidden only when the key's last word names a secret
   (``DB_PASSWORD``, ``clientSecret``), after trailing qualifiers such as
@@ -11,12 +11,14 @@ Two rules decide a ``key = value`` (rounds 7 to 10):
   its singular, except ``tokens`` and ``pins``. A key that ends in a
   command or descriptive word (``credential_process``, ``token_url``) is
   never a secret. A ``value`` beside a secret ``name``, either side, is a
-  secret. A public key (``ssh-ed25519 ...``) never is.
+  secret. A whole public-key line (``ssh-ed25519 AAAA...``) never is;
+  a public-key prefix alone (``ssh-rsa hunter2``) exempts nothing.
 * Rule B: under such a key, only one inert token is hidden -- no
   whitespace, no shell metacharacter, no leading path. A quoted value is
   hidden whole unless it runs ``$(``, ``${`` or a backtick; one that goes
   past its key's line is hidden only when the key leads its line and each
-  line is base64- or hex-shaped.
+  line is base64- or hex-shaped. A YAML block body (``key: |``) is
+  hidden in a file named as config only: anywhere else it could run.
   Anything that could run stays visible, so the approver sees it.
 
 Add a row, not a test. Each content row runs through every approval
@@ -59,7 +61,7 @@ MUST_HIDE = [
     ("pass = hunter2", "pass = ***"),
     ("pwd=hunter2", "pwd=***"),
     ("db_pass: hunter2", "db_pass: ***"),
-    ("password: >-\n  hunter2", "password: >-\n  ***"),
+    ("password: >-\n  hunter2", "password: >-\n  ***", "app.yaml"),
     ('password = """multi\nline"""', 'password = """***"""'),
     ('[database]\npassword = "quoted toml"', '[database]\npassword = "***"'),
     ("client_secret=abc{def}", "client_secret=***"),
@@ -139,9 +141,20 @@ MUST_HIDE = [
     ("DB_PASSWORD='p@ss w0rd'", "DB_PASSWORD='***'"),
     ("DB_PASSWORD=pass word", "DB_PASSWORD=*** word", "run.sh"),  # shell: "word" is the command
     ("TOKEN=abc123 ./run.sh", "TOKEN=*** ./run.sh", "run.sh"),
-    ("password: |\n  s3cretvalue", "password: |\n  ***"),
-    ("password: >-\n  s3cretvalue", "password: >-\n  ***"),
-    ("secretkey: |\n  line1\n  line2\nnext: x", "secretkey: |\n  ***\nnext: x"),
+    ("password: |\n  s3cretvalue", "password: |\n  ***", "app.yaml"),
+    ("password: >-\n  s3cretvalue", "password: >-\n  ***", "app.yaml"),
+    ("secretkey: |\n  line1\n  line2\nnext: x", "secretkey: |\n  ***\nnext: x", "app.yaml"),
+    # Round 11: a block body is hidden in a config file only (it can run
+    # anywhere else); the same bodies show in a script below.
+    ("token: |\n  /abs/path/marker\n", "token: |\n  ***\n", "app.yaml"),
+    ("token: |-\n  reboot\n", "token: |-\n  ***\n", "settings.toml"),
+    ("token: |\n  /9j/4AAQSkZJRgABAQAAAQABAAD\n", "token: |\n  ***\n", "app.yaml"),
+    # Round 11: a public-key prefix exempts only a whole public-key line.
+    ('{"password":"ssh-rsa hunter2"}', '{"password":"***"}'),
+    ("PASSWORD=ssh-rsahunter2", "PASSWORD=***"),
+    ('{"secret":"ecdsa-sha2-hunter2 and more"}', '{"secret":"***"}'),
+    ("--password 'ssh-rsa hunter2'", "--password '***'"),
+    ("onetime_code: 1234", "onetime_code: ***"),
     ("db: {user: a, password: letmein}", "db: {user: a, password: ***}"),
     ("- password: letmein", "- password: ***"),
     ('{"password": "x1"}', '{"password": "***"}'),
@@ -284,6 +297,20 @@ MUST_SHOW = [
     # ... and only a base64- or hex-shaped line of one is hidden.
     'password: "\nPATH=/tmp/evil:$PATH\n"',
     "password: |\n  fsmonitor=/tmp/x\n",
+    # Round 11: an unquoted block body could run outside a config file, so
+    # it shows there (the first four were MUST_HIDE rows with no path).
+    ("password: >-\n  hunter2", "hunter2", "notes.txt"),
+    ("password: |\n  s3cretvalue", "s3cretvalue", "notes.txt"),
+    ("password: >-\n  s3cretvalue", "s3cretvalue", "notes.txt"),
+    ("secretkey: |\n  line1\n  line2\nnext: x", "  line1\n  line2\n", "notes.txt"),
+    ("#!/bin/sh\ntoken: |\n  /abs/path/marker\necho done\n", "/abs/path/marker", "install.sh"),
+    ("#!/bin/sh\ntoken: |-\n  /abs/path/marker\necho done\n", "/abs/path/marker", "install.sh"),
+    ("token: |\n  reboot\n", "reboot", "install.sh"),
+    ("token: |\n  /9j/4AAQSkZJRgABAQAAAQABAAD\n", "/9j/4AAQSkZJRgABAQAAAQABAAD", "install.sh"),
+    ("[core]\ntoken: |\n  reboot\n", "reboot", "notes.txt"),  # a section is no file name
+    # Round 11: each line a whole public key; and a time code is no secret.
+    'ssh_keys = """\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5 x@y\nssh-rsa AAAAB3NzaC1yc2E z@w\n"""',
+    "time_code: 00:01:02:03",
     # Round 10: a public key is never hidden, whatever its key's name.
     'ssh_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq attacker@evil"',
     "deploy_key: 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC attacker@evil'",
@@ -363,12 +390,17 @@ STRUCTURED = [
     # Round 10: a public key shows under any name (a create-server field
     # that grants root must be readable).
     ({"name": "web-1", "ssh_keys": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 attacker@evil"]}, None),
-    ({"ssh_key": "ssh-rsa AAAAB3NzaC1yc2E x@y", "deploy_keys": ["ecdsa-sha2-nistp256 AAAA x@y"]}, None),
+    ({"ssh_key": "ssh-rsa AAAAB3NzaC1yc2E x@y", "deploy_keys": ["ecdsa-sha2-nistp256 AAAAE2VjZHNh x@y"]}, None),
     # Round 10: pins and token counts show; a pair is one only in a list of pairs.
     ({"pins": {"numpy": "1.26.4"}, "gpio_pins": [17, 27]}, None),
     ({"argv": ["passwd", "root"], "command": ["pass", "init"]}, None),
     ({"access_tokens": ["abc"], "tokens": 5}, {"access_tokens": ["***"], "tokens": 5}),
     ({"totp": "123456", "2fa_code": 654321}, {"totp": "***", "2fa_code": "***"}),
+    # Round 11: a public-key prefix alone exempts nothing; a block body with
+    # no file name shows; a time code is no secret.
+    ({"password": "ssh-rsa hunter2", "secret": ["ecdsa-sha2-x y"]}, {"password": "***", "secret": ["***"]}),
+    ({"password": "ssh-rsa AAAAB3NzaC1yc2E x@y\nhunter2"}, {"password": "***"}),  # every line, not the first
+    ({"script": "token: |\n  reboot\n", "time_code": "00:01:02"}, None),
 ]
 
 PLAIN, CONFIG = "notes.txt", "app.env"
@@ -394,8 +426,8 @@ def _surfaces(text, path):
         # clipped, so it must be a prefix of what the span pass shows.
         row = summarize_row_arguments({"arguments": {"content": text}})
         body = row.removeprefix('{"content":').removesuffix("}").removesuffix("\u2026")
-        body = body.removesuffix('"').removesuffix("\\u2026")
-        assert json.dumps(views["spans"]).startswith(body), (path, row)
+        body = body.removesuffix('"').removesuffix("\u2026")  # a real ellipsis (round 11)
+        assert json.dumps(views["spans"]).replace("\\u2026", "\u2026").startswith(body), (path, row)
     return preview["text"], views
 
 

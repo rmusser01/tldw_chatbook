@@ -922,9 +922,17 @@ class ChatApprovalCard(Container):
 
     def _paint_details_loading(self) -> None:
         self.query_one("#approval-details-status", Static).update("Preparing details")
-        self.query_one("#approval-details-page", TextArea).load_text("")
-        for name in ("previous", "next"):
-            self.query_one(f"#approval-details-{name}", Button).disabled = True
+        page = self.query_one("#approval-details-page", TextArea)
+        page.load_text("")
+        # Round 11: the label follows this row's reveal at once, and nothing
+        # can be pressed until its page paints; focus moves to the page, as
+        # a disabled button would leave nothing focused.
+        self.query_one("#approval-details-values", Button).label = _VALUES_LABELS[self._details.reveal_values]
+        buttons = [self.query_one(f"#approval-details-{name}", Button) for name in ("previous", "next", "values")]
+        if any(button.has_focus for button in buttons):
+            page.focus()
+        for button in buttons:
+            button.disabled = True
 
     def _paint_details_page(self, page: ApprovalDetailsPage) -> None:
         self._details_page_index = page.index

@@ -191,7 +191,7 @@ def test_a_summary_cut_after_a_hidden_value_still_says_it_was_cut():
     """Hiding shrinks text, so a cut summary can fit its budget; the mark
     must still say more follows."""
     rendered = _summarize_arguments({"content": "DB_PASSWORD=" + "a" * 100 + "\n" + "more " * 100})
-    assert rendered == '{"content":"DB_PASSWORD=***\\u2026"}', rendered
+    assert rendered == '{"content":"DB_PASSWORD=***…"}', rendered  # a real ellipsis (round 11)
 
 
 @pytest.mark.unit

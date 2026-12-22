@@ -440,7 +440,7 @@ def test_a_short_line_after_a_hidden_run_is_hidden(private_keys):
 _PAD = ("p" * 63 + "\n") * 1023  # the first window cut lands 64 characters later
 
 
-def _windowed(text, monkeypatch):
+def _windowed(text, monkeypatch, config=False):
     """The windowed result, after checking it read windows and matches the
     one-pass result (``limit`` takes the one-pass path)."""
     from tldw_chatbook.MCP import redaction
@@ -448,9 +448,9 @@ def _windowed(text, monkeypatch):
     sizes: list[int] = []
     real = redaction._redact_spans
     monkeypatch.setattr(redaction, "_redact_spans", lambda text, *a: sizes.append(len(text)) or real(text, *a))
-    windowed = redaction.redact_text_spans(text)
+    windowed = redaction.redact_text_spans(text, config=config)
     assert len(sizes) > 1 and max(sizes) < len(text)
-    same = windowed == redaction.redact_text_spans(text, limit=len(text))
+    same = windowed == redaction.redact_text_spans(text, limit=len(text), config=config)
     assert same  # a bool: pytest's diff of two megabyte strings takes minutes
     return windowed.text
 
@@ -465,7 +465,6 @@ def test_a_key_across_a_window_cut_stays_hidden_whole(private_keys, monkeypatch,
 @pytest.mark.parametrize(
     "text, secret",
     [
-        (_PAD + "password: |\n" + "  s3cretvalue\n" * 10 + "x\n" * 2000, "s3cretvalue"),
         ("[db]\n" + _PAD + "x\n" * 99 + "password = letmein\n" + "x\n" * 2000, "letmein"),  # config carries on
         # No cut after an open block: the first cut lands before it.
         (_PAD + "x\n" * 99 + "# -----BEGIN PRIVATE KEY\n" + _PAD * 2 + "A" * 64 + "\n", "A" * 64),
@@ -485,11 +484,18 @@ def test_a_key_across_a_window_cut_stays_hidden_whole(private_keys, monkeypatch,
         (_PAD + 'password = "' + "s" * 52 + '\n"\n' + "x\n" * 2000, "s" * 52),
         (_PAD + "value: s3cret-value" + " " * 60 + "\nname: DB_PASSWORD\n" + "x\n" * 2000, "s3cret-value"),
     ],
-    ids=["block-scalar", "section", "unterminated-begin", "mismatched-end", "url-window", "dq-lines", "next-line",
+    ids=["section", "unterminated-begin", "mismatched-end", "url-window", "dq-lines", "next-line",
          "name-value", "close-at-cut", "value-name"],
 )
 def test_nothing_a_span_covers_is_cut_by_a_window(monkeypatch, text, secret):
     assert secret not in _windowed(text, monkeypatch)
+
+
+def test_a_block_scalar_in_a_config_file_is_not_cut_by_a_window(monkeypatch):
+    """A block body is hidden in a config file only (round 11)."""
+    text = _PAD + "password: |\n" + "  s3cretvalue\n" * 10 + "x\n" * 2000
+    assert "s3cretvalue" not in _windowed(text, monkeypatch, config=True)
+    assert "s3cretvalue" in _windowed(text, monkeypatch)
 
 
 def _encoded_lines(count):
@@ -498,7 +504,7 @@ def _encoded_lines(count):
     return [base64.b64encode(f"line {index:04d} of a secret".encode() * 2).decode() for index in range(count)]
 
 
-@pytest.mark.parametrize("surface", ["summary", "preview"])
+@pytest.mark.parametrize("surface", ["summary", "preview", "summary-far", "preview-far"])
 def test_a_triple_quoted_value_past_the_read_is_read_to_its_close(surface):
     """Round 10 (Minor 3): a limited read ended inside a long ``'''`` value,
     so its start showed: the summary of ``SECRET = '''`` and 400 base64
@@ -508,18 +514,29 @@ def test_a_triple_quoted_value_past_the_read_is_read_to_its_close(surface):
     from tldw_chatbook.Chat.approval_formatting import summarize_row_arguments
     from tldw_chatbook.Chat.approval_presentation import _write_preview
 
-    if surface == "summary":
-        lines = _encoded_lines(400)
+    if surface.startswith("summary"):
+        lines = _encoded_lines(3000 if surface.endswith("far") else 400)
         text = "SECRET = '''\n" + "\n".join(lines) + "\n'''\n"
         shown = summarize_row_arguments({"arguments": {"content": text}})
         assert shown.startswith('{"content":"SECRET = \'\'\'***'), shown
     else:
-        lines = _encoded_lines(460)
+        lines = _encoded_lines(3000 if surface.endswith("far") else 460)
         text = "x = 1\n" * 10_333 + "SECRET = '''\n" + "\n".join(lines) + "\n'''\n"
         call = SimpleNamespace(tool_name="fs_write", arguments={"path": "a.py", "content": text})
         shown = _write_preview(call, "create")["text"]
         assert "SECRET = '''***" in shown
     assert [line for line in lines if line[:16] in shown] == []
+
+
+def test_a_far_closing_quote_costs_the_summary_no_whole_read():
+    """Round 11 (Minor 2): the read on to a closing quote is capped, so a
+    megabyte between the quotes costs the UI-thread summary no full pass
+    (364 ms; a close past the cap hides from the opener to the cut)."""
+    from tldw_chatbook.Chat.approval_formatting import summarize_row_arguments
+
+    text = 'x = """' + "a\n" * 500_000 + '"""'
+    best = min(_seconds(lambda: summarize_row_arguments({"arguments": {"content": text}})) for _ in range(3))
+    assert best < 0.1, f"the summary took {best:.2f}s"
 
 
 def test_a_public_key_shows_after_a_secret_flag_and_in_the_target():
@@ -531,6 +548,8 @@ def test_a_public_key_shows_after_a_secret_flag_and_in_the_target():
     key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq attacker@evil"
     argv = ["--ssh-key", key, "--deploy-key=ssh-rsa AAAAB3NzaC1yc2E x@y"]
     assert redact_args(argv, secret_name=is_secret_name) == argv
+    # Round 11: only a whole public-key line is exempt, not its prefix.
+    assert redact_args(["--password", "ssh-rsa hunter2"], secret_name=is_secret_name) == ["--password", "***"]
     assert key in _display_target({"name": "web-1", "ssh_keys": [key]}, "mcp")
 
 

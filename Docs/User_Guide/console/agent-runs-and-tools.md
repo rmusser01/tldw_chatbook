@@ -680,17 +680,19 @@ the value of a secret-named key. Two rules decide that last case:
   `credential_process` only mentions one, so its value stays readable. A
   `value` next to a secret `name`, before or after it, is a secret too:
   Kubernetes `- name: DB_PASSWORD` then `value: hunter2`, and JSON
-  `{"name": "DB_PASSWORD", "value": "hunter2"}`. A public key (`ssh-ed25519`,
-  `ssh-rsa`, `ecdsa-sha2-…`, `sk-ssh-…`) is never hidden, whatever its key is
-  named, since it grants access rather than being a secret.
+  `{"name": "DB_PASSWORD", "value": "hunter2"}`. A public key is never hidden,
+  whatever its key is named, since it grants access rather than being a
+  secret. It must be a whole public-key line: its type (`ssh-ed25519`,
+  `ssh-rsa`, `ssh-dss`, `ecdsa-sha2-nistp256`, `sk-…@openssh.com`), an
+  `AAAA…` body and an optional comment, so `ssh-rsa hunter2` is still hidden.
 - The value must be one inert word: no spaces, no shell characters such as
   `|`, `;`, `&`, `$(` or a backtick, not a path starting with `/`, `./` or
   `~/`, and not a YAML tag such as `!!python/name:os.system`. Its shape does
   not matter: `12345678`, `yes` and `my.secret.value` are
   all hidden. A quoted value is hidden whole unless it runs `$(...)`, `${...}`
   or a backtick. A value that goes on past its line (a quoted string over
-  several lines, a TOML `'''` string, a YAML `key: |` block, or JSON's
-  `"password":` with the value on the next line) is hidden only when its key
+  several lines, a TOML `'''` string, or JSON's `"password":` with the
+  value on the next line) is hidden only when its key
   starts the line (after nothing but spaces, `export`, `-`, `{` or `,`) and
   each of its lines is base64- or hex-shaped. A quote opened in a comment
   (`# password: "`) therefore cannot hide the lines after it, such as a git
@@ -704,8 +706,10 @@ readable. Lines after an INI or TOML `[section]` header, and every line of a
 file named `.env`, `*.ini`, `*.cfg`, `*.conf`, `*.toml`, `*.yaml`, `*.yml`,
 `*.json` or `*.properties`, are config lines, where a plain word is a value
 and is hidden (a `key=value` right after a URL's `?` or `&` is a query value
-either way). This covers YAML `key: |` blocks (when each line is base64- or
-hex-shaped), flow mappings (`{user: a, password: letmein}`), JSON numbers, TOML `"""`
+either way). This covers YAML `key: |` blocks, which are hidden only in a file
+named as config (an unquoted body runs in a shell script, so in `install.sh`
+or text with no file name it shows) and only when each line is base64- or
+hex-shaped, as well as flow mappings (`{user: a, password: letmein}`), JSON numbers, TOML `"""`
 strings, and shell forms such as `export`, `local`, `set "…"` and `setx`. A
 private-key block is hidden whole only when its body decodes
 to exactly one key, and the size line then gives the lines hidden ("1 hidden
@@ -743,7 +747,9 @@ Press **Show hidden values** to see that row's arguments exactly as the agent
 sent them, headers and nested values included; the status then reads "Hidden
 values shown", and **Hide values again** hides them. It applies to the open
 row only. Closing Details or opening another row's Details hides them again,
-and it does not change the write preview or its **Show hidden** button.
+and it does not change the write preview or its **Show hidden** button. While
+a page is being prepared the button can't be pressed, and focus moves to the
+page text.
 
 If the card cannot show a request at all, it clears the previous request's rows
 and denies the round at once, and says so ("Couldn't show this request, so it

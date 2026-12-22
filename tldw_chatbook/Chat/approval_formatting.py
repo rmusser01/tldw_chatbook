@@ -111,6 +111,9 @@ def _is_destination_key(key: Any) -> bool:
     return bool(tokens & _DESTINATION_TOKENS)
 
 
+_ESCAPED_ELLIPSIS_RE = re.compile(r"(?<!\\)((?:\\\\)*+)\\u2026")  # not an escaped backslash's
+
+
 def summarize_arguments(arguments: Mapping[str, Any] | None) -> str:
     """Return ONE payload as a compact, ``markup=False``-safe summary.
 
@@ -151,6 +154,9 @@ def summarize_arguments(arguments: Mapping[str, Any] | None) -> str:
             text = json.dumps(value, default=str, separators=(",", ":"))
         except Exception:  # noqa: BLE001
             text = json.dumps(str(value))
+        # The redaction marks a cut text with an ellipsis; show it as one,
+        # not as ``\u2026`` (round 11). Other non-ASCII stays escaped.
+        text = _ESCAPED_ELLIPSIS_RE.sub("\\1\u2026", text)
         if len(text) > budget:
             return text[: max(1, budget - 1)] + "…"
         return text
