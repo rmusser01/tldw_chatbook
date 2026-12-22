@@ -535,11 +535,11 @@ def test_complete_details_pages_redact_captured_nested_urls_and_preserve_origina
     assert "synthetic-url-credential" not in text
     assert "synthetic-uri-credential" not in text
     records = json.loads(text)
-    safe_url = prefix + "last.md?api_key=%2A%2A%2A&page=2"
+    safe_url = prefix + "last.md?api_key=***&page=2"  # as written (round 16)
     assert records[0]["captured_targets"] == [safe_url]
     assert records[1]["url"] == safe_url
     assert records[1]["nested"]["items"] == [
-        "postgres://database.test/catalog?password=%2A%2A%2A&page=3",
+        "postgres://database.test/catalog?password=***&page=3",
         {"destination": safe_url},
     ]
     assert records[1]["content"] == arguments["content"]

@@ -698,9 +698,11 @@ the value of a secret-named key. Two rules decide that last case:
   the next point).
 - The value, quoted or not, must be one inert word: no whitespace of any
   kind (the Unicode line breaks NEL, LS and PS included), no shell
-  characters such as `|`, `;`, `&`, `(`, `$(`, `${` or a backtick, not a path
-  starting with `/`, `./` or `~/`, not starting with `$` or `!` (a git alias
-  `!cmd`, or history expansion), and not a YAML tag such as
+  characters such as `|`, `;`, `&`, `(`, `$(`, `${` or a backtick, no quote
+  or backslash (a hidden one would change how the rest of the line reads),
+  not a path starting with `/`, `./`, `../`, `~` (`~/`, `~root/`, `~+/`) or a
+  drive (`C:/`), not starting with `$` or `!` (a git alias `!cmd`, or
+  history expansion), and not a YAML tag such as
   `!!python/name:os.system`. Its shape does not matter: `12345678`, `yes`
   and `my.secret.value` are all hidden, and so are `password="hunter2"` and
   `api_key='sk-…'`. A quoted passphrase with a space, such as
@@ -710,16 +712,26 @@ the value of a secret-named key. Two rules decide that last case:
   and a quoted path such as git's `askPass = "/abs/helper"` runs too. After
   `NAME=` with a space before the value (`TOKEN= reboot`), a shell runs the
   value, so it shows, in any file: a YAML, TOML or Python file can hold a
-  shell script too. Nothing on an `alias` line is hidden
-  (`alias pwd='reboot'`), as the names it defines run. A quoted value that
-  goes on past its line shows in every file. Anything that could run stays
-  readable in full, so you see it: `token: x $(curl … | sh)` shows as
-  written. Two limits: a single word used as a command name is hidden like
-  any other value, such as npm's `"scripts": {"token": "reboot"}`, and a
-  hidden word glued onto a visible path runs with it
-  (`/abs/dir/"password="x"` runs `/abs/dir/password=x`), though the visible
-  `/abs/dir/` shows that something runs. **Show hidden values** in
-  **Details** reads both.
+  shell script too. A key that is also a command name (`pwd`, `passwd`,
+  `pass`, `htpasswd`, `smbpasswd` and the like) is hidden only at the start
+  of its statement, where it names a variable: at a line start (unless the
+  line before ends in `\`), after `;`, `&`, `|` or `(`, after `NAME=x`
+  prefixes, or after `export`, `local`, `declare`, `readonly` or `typeset`.
+  After any other word, such as `alias` in any spelling, `eval`, `case …)`
+  or a command it is an argument of, its value shows, so
+  `alias pwd='reboot'` shows. ODBC's `Server=x;Uid=sa;Pwd=hunter2;` is still
+  hidden, and so are secrets on an alias line
+  (`alias db='mysql --password=hunter2'`). A quoted value that goes on past
+  its line shows in every file. Anything that could run stays readable in
+  full, so you see it: `token: x $(curl … | sh)` shows as written. The
+  limits: a single word used as a command name is hidden like any other
+  value, such as npm's `"scripts": {"token": "reboot"}`; so is an alias of
+  a key that names no command (`alias password='reboot'` runs only if you
+  type `password`); a relative path such as `dir/file` is hidden, as it runs
+  only a program someone already placed there; and a hidden word glued onto
+  a visible path runs with it (`/abs/dir/"password="x"` runs
+  `/abs/dir/password=x`), though the visible `/abs/dir/` shows that
+  something runs. **Show hidden values** in **Details** reads each.
 - Nothing hidden runs past the end of its line, with two exceptions. JSON's
   `"password":` with the value on the next line is hidden in a file named
   `*.json`, `*.jsonc` or `*.json5`, when its key starts the line and the
@@ -728,10 +740,12 @@ the value of a secret-named key. Two rules decide that last case:
   block is the other exception, as described below. A YAML `key: |` block
   shows in every file, as a CI `run: |` block holds shell. A token after
   `Bearer` or `Basic` on the next line, or one that starts with `/`, and a
-  URL over several lines, show too. In a URL, a query value is hidden only
-  up to a `;`, `|`, `(` or backtick in it, and a user name and password
-  that hold one, or a `&`, show whole: a shell splits the URL there and
-  runs the rest.
+  URL over several lines, show too. A URL is shown exactly as written: each
+  secret value in it is replaced by `***` where it stands, and nothing else
+  changes (a nested URL that holds a secret is replaced whole). A query
+  value is hidden only up to a `;`, `|`, `(` or backtick in it, and a user
+  name and password that hold one, or a `&`, show whole: a shell splits the
+  URL there and runs the rest.
 
 In code (`password = value` with spaces around `=`, or `api_key=api_key,` in a
 call), a variable name without a digit (`getpass`, `self.token`, `None`) stays
@@ -745,10 +759,11 @@ private-key block is hidden whole only when its body decodes
 to exactly one key, and the size line then gives the lines hidden ("1 hidden
 (28 lines)"). Otherwise only its BEGIN and END lines, any long base64 runs, and
 a short line right after a run (a key's last line) are hidden, so a planted
-marker cannot hide the code next to it; a run or line that starts with `/`
-shows, since it could be a path that runs. Only the real key labels count
-(`PRIVATE KEY`, with `RSA`, `DSA`, `EC`, `ENCRYPTED`, `OPENSSH`, `ANY` or
-`SM2` before it, and `PGP PRIVATE KEY BLOCK`): glued to `x=`, a label's
+marker cannot hide the code next to it; a run that starts with a path, or a
+short last line that holds `/`, shows, since it could be a path that runs.
+Only the real key labels count (`PRIVATE KEY`, with `RSA`, `DSA`, `EC`,
+`ENCRYPTED`, `OPENSSH`, `ANY` or `SM2` before it, and
+`PGP PRIVATE KEY BLOCK`): glued to `x=`, a label's
 first word runs as a command, so a block with a made-up label is no key and
 shows. A block of short lines forged to decode
 like a key is still hidden whole; its line count shows, and **Show hidden**

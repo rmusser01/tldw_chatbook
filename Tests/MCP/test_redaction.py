@@ -122,7 +122,7 @@ def test_redact_args_leaves_non_secret_short_inline_flag_unchanged():
 def test_redact_inline_url_keeps_the_next_positional_argument():
     prefix = "--endpoint=https://example.test/callback?access_token="
     args = [prefix + "synthetic-assignment-credential&page=2", "keep-this"]
-    assert redact_args(args) == [prefix + "%2A%2A%2A&page=2", "keep-this"]
+    assert redact_args(args) == [prefix + "***&page=2", "keep-this"]
 
 
 def test_redact_args_reevaluates_flag_after_consecutive_secret_flags():
@@ -156,7 +156,7 @@ def test_mapping_recursively_redacts_url_query_credentials_without_mutation(url)
     )
     assert all("synthetic-credential" not in value for value in values)
     assert all("page=2" in value for value in values)
-    assert all("%2A%2A%2A" in value for value in values)
+    assert all("=***&page=2" in value for value in values)  # in place (round 16)
     assert data == {"url": url, "nested": {"items": [url, ({"uri": url},)]}}
     assert isinstance(redacted["nested"]["items"][1], tuple)
 
@@ -333,11 +333,14 @@ def private_keys() -> dict[str, str]:
         return key.private_bytes(s.Encoding.PEM, fmt, encryption).decode()
 
     # Round 15: in a block that does not decode, a line that starts with "/"
-    # shows (it could be a path that runs), so the tests that break the PKCS#8
-    # key get one with no "/" where a line starts or where they split a line.
+    # shows (it could be a path that runs), and so does a short last line
+    # holding one (round 16), so the tests that break the PKCS#8 key get one
+    # with no "/" where a line starts, where they split a line, or in the
+    # short lines they make (the third line's first 8, the last line).
     while True:
         rsa_key = rsa.generate_private_key(public_exponent=65537, key_size=1024)
-        if all("/" not in line[:1] + line[8:9] for line in pem(rsa_key, s.PrivateFormat.PKCS8).splitlines()):
+        lines = pem(rsa_key, s.PrivateFormat.PKCS8).splitlines()
+        if all("/" not in line[:1] + line[8:9] for line in lines) and "/" not in lines[2][:8] + lines[-2]:
             break
 
     return {
@@ -365,6 +368,23 @@ def test_a_real_private_key_is_hidden_whole(private_keys, name):
     shown, secrets, lines = redact_text_spans(f"before\n{key}after\n")
     assert (shown, secrets) == ("before\n***\nafter\n", 1)
     assert lines == key.count("\n")
+
+
+def test_a_url_is_masked_where_it_stands_and_never_rewritten():
+    """Round 16 (M1): ``urlencode`` re-serialized ``&/abs/marker&`` as
+    ``&%2Fabs%2Fmarker=&``, so the approver read a different command. The
+    log and argv paths share ``redact_url``."""
+    url = "https://u:p@h.example/x?q=a+b%20c&/abs/marker&access_token=S3cret#frag&token=t"
+    safe = "https://***@h.example/x?q=a+b%20c&/abs/marker&access_token=***#frag&token=***"
+    assert redact_url(url) == safe
+    assert redact_url(url.replace("u:p@", "")) == safe.replace("***@", "")
+    assert redact_url("https://h.example/?%74oken=abc&a=1") == "https://h.example/?%74oken=***&a=1"  # read as decoded
+    assert redact_url("https://h.example/?token=abc \n") == "https://h.example/?token=*** \n"  # its edge stays
+    url, safe = url.replace("u:p@", ""), safe.replace("***@", "")  # userinfo hides an argument whole
+    assert redact_args(["curl", url, f"--url={url}"]) == ["curl", safe, f"--url={safe}"]
+    assert redact_url("https://h.example/?next=https%3A%2F%2Fi.example%2F%3Ftoken%3Dabc&b=1") == (
+        "https://h.example/?next=***&b=1"  # a nested URL that hides something is masked whole
+    )
 
 
 def test_a_verified_key_with_a_made_up_label_hides_no_command(private_keys):
@@ -482,6 +502,14 @@ def _windowed(text, monkeypatch, path=None):
     return windowed.text
 
 
+def test_a_window_never_starts_on_a_continued_line(monkeypatch):
+    """Round 16: ``alias \\`` then ``pwd=reboot`` is one statement, so its
+    second line starts none; a window cut there would read it as a start."""
+    line = "x" * 56 + " alias \\\n"  # its line break is the first window cut
+    assert len(_PAD + line) == 64 * 1024 + 1
+    assert "pwd=reboot" in _windowed(_PAD + line + "pwd=reboot\n" + "x\n" * 2000, monkeypatch)
+
+
 @pytest.mark.parametrize("name", ["rsa", "pkcs8", "encrypted"])
 def test_a_key_across_a_window_cut_stays_hidden_whole(private_keys, monkeypatch, name):
     key = private_keys[name]
@@ -544,7 +572,7 @@ def test_a_token_or_url_across_a_line_break_shows():
 
     assert redact_text_spans("echo basic\n/usr/local/bin/x1234567890abcdef\n").text.endswith("/x1234567890abcdef\n")
     assert redact_text_spans("Authorization: Basic dXNlcjpwYXNzd29yZDEy\n").text == "Authorization: ***\n"
-    assert redact_text_spans("https://h.example/?token=a\nreboot\n").text == "https://h.example/?token=%2A%2A%2A\nreboot\n"
+    assert redact_text_spans("https://h.example/?token=a\nreboot\n").text == "https://h.example/?token=***\nreboot\n"
 
 
 def test_a_far_closing_quote_costs_the_summary_no_whole_read():

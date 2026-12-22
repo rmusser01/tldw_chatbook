@@ -1,6 +1,6 @@
 """Every redaction repro from the TASK-47887 security reviews, as table rows.
 
-Three rules decide a ``key = value`` (rounds 7 to 15):
+Three rules decide a ``key = value`` (rounds 7 to 16):
 
 * Rule A: a value is hidden only when the key's last word names a secret
   (``DB_PASSWORD``, ``clientSecret``), after trailing qualifiers such as
@@ -17,13 +17,16 @@ Three rules decide a ``key = value`` (rounds 7 to 15):
   blocks are public keys too; comment and blank lines between them only
   under an SSH name (``ssh_keys``, ``authorized_keys``, ``public_key``;
   round 14: not ``ssh_password`` or ``ssh_private_key``).
-* Rule B (round 15): under such a key, quoted or not, only one inert
+* Rule B (rounds 15, 16): under such a key, quoted or not, only one inert
   token is hidden -- no whitespace of any kind, no shell metacharacter, no
-  ``$(``, ``${`` or backtick, no leading path, ``$`` or ``!``. A quoted
+  quote or backslash, no ``$(``, ``${`` or backtick, no leading path
+  (``/``, ``./``, ``../``, ``~``, ``C:/``), ``$`` or ``!``. A quoted
   passphrase with a space shows. A value that goes past its key's line
   shows (Rule C). After ``NAME=`` and a space, a shell runs the value, so
-  it shows, in any file (round 14), and nothing on an ``alias`` command is
-  hidden. URL userinfo, query values, token words and an unverified key
+  it shows, in any file (round 14). A key that is also a command (``pwd``,
+  ``passwd``...) hides only at its statement's start (round 16), so
+  ``alias pwd=reboot`` shows in every spelling. URL userinfo, query values
+  (masked where they stand), every token word and an unverified key
   block's runs pass the same check. Anything that could run stays visible.
 * Rule C (round 14): a hidden span crosses a line break only for a JSON
   value on the line after its key, in a .json/.jsonc/.json5 file, or a key
@@ -86,6 +89,23 @@ _SSH_COMMENTED = "# hunter2\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5 u"
 _PAR_SH = f'#!/bin/sh\nNOTE="see password="; {_M}; echo "done"\n'
 _PAR_PY = f'import os\nNOTE = """see password = """; os.system("{_M}"); END = """x"""\n'
 _NELS = {"ci_NEL.yml": "\x85", "ci_LS.yml": "\u2028", "ci_PS.yml": "\u2029"}
+# Round 16 repros. ``_REL`` is the reviewer's relative path to the marker.
+_REL = "../" * 14 + "tmp/run-501/pipe/marker"
+_URL = "curl -s -m 1 http://127.0.0.1:9/x?q=1&{}&access_token=SECRET123\n"
+#: Secret names that are also commands (``is_secret_name`` of every
+#: executable in /bin, /usr/bin, /sbin and /usr/sbin on macOS 26, and of
+#: common Linux packages); each one defines a command after ``alias``.
+_COMMAND_SECRETS = (
+    "pwd", "passwd", "kpasswd", "ldappasswd", "firmwarepasswd", "htpasswd", "slappasswd", "unsetpassword",
+    "pass", "gpasswd", "chpasswd", "chgpasswd", "mkpasswd", "makepasswd", "smbpasswd", "vncpasswd",
+    "tigervncpasswd", "lppasswd", "yppasswd", "mosquitto_passwd", "wpa_passphrase", "systemd-ask-password",
+)
+_ALIAS_FORMS = (  # the reviewer's alias_forms.txt; each ran the marker when ``pwd`` ran
+    "'alias' pwd={}", '"alias" pwd={}', "a\\lias pwd={}", "al''ias pwd={}", "if alias pwd={}; then :; fi",
+    "case a in a) alias pwd={};; esac", "! alias pwd={}", "time alias pwd={}",
+    "while alias pwd={}; do break; done", "if false; then :; elif alias pwd={}; then :; fi",
+    "LC_ALL=C alias pwd={}", "command -p alias pwd={}", "builtin -- alias pwd={}", "eval alias pwd={}",
+)
 
 MUST_HIDE = [
     # Rounds 4-5: literal values under secret keys.
@@ -100,7 +120,6 @@ MUST_HIDE = [
     ("export GITHUB_TOKEN=abc123 && make", "export GITHUB_TOKEN=*** && make", "run.sh"),
     ("--password hunter2", "--password ***"),
     ("curl -u admin:hunter2 https://h", "curl -u *** https://h"),
-    ("password=hunter2\\", "password=***"),
     ('auth_token: "abc$def"', 'auth_token: "***"'),
     ("{'token': a8$x}", "{'token': ***}"),
     ("pass = 'hunter2'", "pass = '***'"),
@@ -171,6 +190,26 @@ MUST_HIDE = [
     ("DB_PASSWORD=hunter2 # prod", "DB_PASSWORD=*** # prod"),
     ("DB_PASSWORD=pass word", "DB_PASSWORD=*** word", "run.sh"),  # shell: "word" is the command
     ("TOKEN=abc123 ./run.sh", "TOKEN=*** ./run.sh", "run.sh"),
+    # Round 16 (M1): a URL keeps every character as written; only a secret
+    # value is masked, where it stands (the stage re-serialized the URL, so
+    # ``&/abs/marker&`` read as ``&%2Fabs%2Fmarker=&`` and the marker ran).
+    *[("#!/bin/sh\n" + _URL.format(word) + "wait\n",
+       "#!/bin/sh\n" + _URL.format(word).replace("SECRET123", "***") + "wait\n", name)
+      for word, name in ((_M, "url.sh"), ("pipe/marker", "url2.sh"))],
+    ("see https://h.example/?q=a+b%20c&token=abc123 ok", "see https://h.example/?q=a+b%20c&token=*** ok"),
+    # m1: only a command-named key's place matters (round 16): these are
+    # secrets on an ``alias`` line, and ODBC's ``Pwd`` follows ``;``.
+    ("alias db='mysql --password=hunter2'", "alias db='mysql --password=***'", ".bashrc", PLAIN),
+    ("alias gh='GITHUB_TOKEN=abc123xyz gh'", "alias gh='GITHUB_TOKEN=*** gh'", ".bashrc", PLAIN),
+    ("# Prod DB (alias prod) password: hunter2", "# Prod DB (alias prod) password: ***"),
+    ('echo "x; alias y"; DB_PASSWORD=hunter2', 'echo "x; alias y"; DB_PASSWORD=***'),
+    ("Server=x;Uid=sa;Pwd=hunter2;", "Server=x;Uid=sa;Pwd=***;"),
+    *[(text, text.replace("hunter2", "***"), "run.sh", PLAIN) for text in (
+        "pwd=hunter2", "PWD=hunter2", "  passwd: hunter2", "export PWD=hunter2", "local -r pwd=hunter2",
+        "declare -x pass=hunter2", "readonly pwd=hunter2", "typeset pwd=hunter2", "LC_ALL=C A=1 pwd=hunter2",
+        "a; pwd=hunter2", "a && pwd=hunter2", "x=$(pwd=hunter2 cmd)", "(pwd=hunter2)", '{"pwd": "hunter2"}',
+        "{ pwd=hunter2; }", "a | pwd=hunter2", '[{"pwd": "hunter2"}]', "alias password=hunter2")],
+    ('{"name": "pwd", "value": "hunter2"}', '{"name": "pwd", "value": "***"}'),  # a pair is no statement
     # Round 15: a quoted single token stays hidden, in any file.
     ("api_key='sk-proj-abcdefghijklmnopqrstuvwx'", "api_key='***'", PLAIN, CONFIG, "run.sh"),
     ('password="hunter2"', 'password="***"', PLAIN, CONFIG, "run.sh", "app.py"),
@@ -429,6 +468,36 @@ MUST_SHOW = [
     # A BEGIN marker glued to ``x=`` makes its label's first word a command
     # (macOS finds ``REBOOT`` as ``reboot``), so only real labels are read.
     ("x=-----BEGIN REBOOT PRIVATE KEY\n", "REBOOT", "run.sh"),
+    # Round 16 (M2): a relative ``../``, ``~user/``, ``~+/``, a backslash or
+    # a drive path is no inert token; each of the reviewer's ran.
+    (f'[core]\n\taskPass = "{_REL}"\n', _REL, "gitconfig"),
+    ('[core]\n\taskPass = "C:/tools/marker.exe"\n', "C:/tools/marker.exe", "gitconfig"),
+    (f"#!/bin/sh\nx=basic {_REL}\n", _REL, "tok.sh"),
+    *[(f"token={value}\n", value, "run.sh") for value in (
+        "../x/marker", "~root/marker", "~+/marker", "..\\..\\x.exe", "C:/x/marker.exe", "c:\\x.exe", "~marker")],
+    # A key block's short last line after a run is a guess when the block
+    # does not verify; one with "/" could be a relative path, so it shows.
+    ("#!/bin/sh\n: -----BEGIN RSA PRIVATE KEY-----\n: QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlq\n"
+     "pipe/marker\n: -----END RSA PRIVATE KEY-----\n", "\npipe/marker\n", "tail.sh"),
+    # m2: a hidden ``'``, ``"`` or ``\`` changes how the line reads: the
+    # marker looked quoted, and ran.
+    (f"#!/bin/sh\necho 'see password='x\"' \"; {_M}; : \"'\"\n", "password='x\"' \"", "desync.sh"),
+    *[(f"token={value}\n", value, "run.sh") for value in ('"a\'b"', "'a\"b'", "a\\b")],
+    "password=hunter2\\",  # was MUST_HIDE: a backslash escapes what follows it
+    # M3: a command-named key shows unless it starts its statement (after
+    # ``export``, ``local``... too): ``alias`` in any spelling, an argument.
+    *[(form.format(_REL), _REL, "alias_forms.txt") for form in _ALIAS_FORMS],
+    *[(form.format("reboot"), "reboot", ".bashrc") for form in _ALIAS_FORMS],
+    *[(f"alias {word}=reboot\n", "reboot", ".bashrc") for word in _COMMAND_SECRETS],
+    *[(text, "reboot", ".bashrc") for text in (
+        "alias x={ pwd=reboot", "alias x= { pwd=reboot", "cmd pwd=reboot", "alias x=y, pwd=reboot",
+        "sudo pwd=reboot", "env pwd=reboot", '{"user": "a", "pwd": "reboot"}', "- pwd: reboot",
+        # A closing ``)`` or backtick, an escaped ``;`` or a continued line
+        # is no statement start: bash ran each (so ``case a in a) pwd=x``
+        # and a backtick-opened ``pwd=x`` show too).
+        "$(echo alias) pwd=reboot", "`echo alias` pwd=reboot", "alias x=\\; pwd=reboot", "alias \\\npwd=reboot",
+        "alias \\\r\npwd=reboot",
+        "case a in a) pwd=reboot;; esac", "x=`pwd=reboot y`")],
     # Round 14: the reviewer's shell inside data files; each marker ran.
     (_CI_RUN, _M, "ci.yml"),
     (_CI_BLOCK, _M, "ci2.yml"),  # a YAML block nested in a run block
@@ -565,6 +634,10 @@ STRUCTURED = [
      None),
     # Round 15 (M1): an MCP command argument, read as text.
     ({"command": 'NOTE="see password="; /abs/path/marker; echo "done"'}, None),
+    # Round 16 (M1): an MCP command or url argument keeps its URL as written.
+    *[({name: _URL.format(word).strip().removeprefix(prefix)},
+       {name: _URL.format(word).strip().removeprefix(prefix).replace("SECRET123", "***")})
+      for word in (_M, "pipe/marker") for name, prefix in (("command", ""), ("url", "curl -s -m 1 "))],
     # Round 14: an SSH name ends in key(s), pubkey(s) or known_hosts, and no
     # other word of it is one of Rule A's (``ssh_password`` is a password).
     ({name: _SSH_COMMENTED for name in ("ssh_password", "ssh_private_key", "ssh_token", "ssh_passphrase",

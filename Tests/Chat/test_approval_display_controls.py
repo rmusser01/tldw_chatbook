@@ -376,7 +376,7 @@ def test_write_preview_keeps_the_lines_of_yaml_that_starts_like_a_url():
     content = "name: x\nurl: https://h.example/?token=abc\nother: y\n"
     (call,) = _write_calls(("ci.yml", content, "create"))
     preview = call["write_preview"]
-    assert preview["text"] == "name: x\nurl: https://h.example/?token=%2A%2A%2A\nother: y\n"
+    assert preview["text"] == "name: x\nurl: https://h.example/?token=***\nother: y\n"
     assert preview["facts"].endswith(" · 1 hidden · Show hidden below")
 
 
