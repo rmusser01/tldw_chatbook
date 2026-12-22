@@ -2818,14 +2818,14 @@ _UNOFFERED_STOP = (
 )
 
 
-def _run_no_tools(db, replies, shape, allowed_tools=("t0",)):
+def _run_no_tools(db, replies, shape, allowed_tools=("t0",), max_steps=10):
     registry = ToolCatalogRegistry()
     registry.register_provider(FakeBigProvider())
     config = AgentConfig(
         model="m",
         system_prompt="s",
         allowed_tools=allowed_tools,
-        budget=RunBudget(max_steps=10),
+        budget=RunBudget(max_steps=max_steps),
         native_tools=shape == "native",
     )
     chat = ScriptedChat(replies)
@@ -2952,6 +2952,48 @@ def test_an_answer_beside_calls_that_never_ran_survives_any_stop(db, batch):
     assert outcome.final_text == "The answer is 42."
     stop = _stop_summary(run)
     assert stop.startswith("Agent stopped: it kept calling t0") == (batch == "cycle")
+
+
+def test_a_stop_mid_batch_ends_on_that_batch_s_answer(db):
+    """TASK-47849 review round 4: the kept answer was taken only after the
+    batch, so the cycle detector stopping mid-batch ended on the previous
+    batch's "42"."""
+    replies = [
+        {"content": "The answer is 42.", "tool_calls": [native_call("t0", {}, "c1")]},
+        {
+            "content": "Correction: the answer is 43.",
+            "tool_calls": [native_call("t0", {}, "c2"), native_call("t0", {}, "c3")],
+        },
+        "unused",
+    ]
+    run, outcome, _chat = _run_no_tools(db, replies, "native")
+
+    assert outcome.status == RUN_STUCK
+    assert outcome.final_text == "Correction: the answer is 43."
+    assert _stop_summary(run).startswith("Agent stopped: it kept calling t0")
+
+
+@pytest.mark.parametrize("batch", ["repeats", "then-t0"])
+def test_a_call_that_ran_lets_older_prose_go_at_a_mid_batch_stop(db, batch):
+    """TASK-47849 review round 4: check_agents ran, then the cycle detector
+    stopped mid-batch (on check_agents itself, or on a repeated unoffered t0),
+    and the run ended on the previous batch's "42" as if nothing had run."""
+    if batch == "repeats":
+        prose = "Checking."
+        calls = [native_call("check_agents", {}, f"k{i}") for i in range(3)]
+    else:
+        prose = ""
+        calls = [native_call("check_agents", {}, "k1")]
+        calls += [native_call("t0", {"y": 1}, f"c{i}") for i in range(3)]
+    replies = [
+        {"content": "The answer is 42.", "tool_calls": [native_call("t0", {}, "c0")]},
+        {"content": prose, "tool_calls": calls},
+        "unused",
+    ]
+    run, outcome, _chat = _run_no_tools(db, replies, "native", max_steps=200)
+
+    assert outcome.status == RUN_STUCK and outcome.final_text == ""
+    assert "check_agents" in [s.get("tool_name") for s in run["steps"]]
 
 
 def test_a_fence_beside_a_structured_call_is_answered_too(db):

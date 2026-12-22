@@ -1200,9 +1200,9 @@ class LoopState:
     consecutive_stop_held_turns: int = 0
     consecutive_unoffered_turns: int = 0  # TASK-47849
     unoffered_streak_names: tuple[str, ...] = ()
-    #: TASK-47849 review rounds 2-3: the prose of the latest turn on a request
-    #: that offered no tools in which nothing ran; a stuck run or a
-    #: fallback-copy reply ends on it. A call that runs, or steering, clears it.
+    #: TASK-47849 review rounds 2-4: the prose of the newest batch a request
+    #: that offered no tools proposed; a stuck run or a fallback-copy reply
+    #: ends on it. A call that runs, or steering, clears it.
     kept_answer: str = ""
     context_trace_reserved: bool = False
     # --- This turn. ---
@@ -1221,7 +1221,6 @@ class LoopState:
     verdicts: dict[str, ToolReviewValue] = field(default_factory=dict)
     #: This batch's calls the emergency stop held, keyed by ``id(call)``.
     stop_held: set[int] = field(default_factory=set)
-    batch_dispatched: bool = False  # a call of this batch ran (TASK-47849)
 
 
 def _dispatch_spawn(call: ToolCall, state: LoopState) -> Any:
@@ -3207,7 +3206,13 @@ def _phase_prepare(state: LoopState) -> RunOutcome | object | None:
     # `_dispatch_call` asks again before each call executes.
     held = _emergency_stop_refusal(state)
     state.stop_held = {id(call) for call in calls} if held is not None else set()
-    state.batch_dispatched = False
+    turn = state.turn
+    if (
+        turn is not None
+        and turn.offered_tool_names == frozenset()
+        and not (held is not None or turn.synthetic_text)
+    ):  # TASK-47849: kept before any call, so every stop ends on this batch's prose
+        state.kept_answer = text_beside_tool_fence(turn.text) or state.kept_answer
     for call in calls:
         if held is not None:
             scope_refusals[id(call)] = held
@@ -3903,8 +3908,10 @@ def _execute_call(state: LoopState, call: ToolCall) -> tuple[ToolResult, str, st
                 )
             else:
                 result = deps.invoke_tool(call)
-    # TASK-47849: a refusal from the tool's own gate ("Tool not permitted") ran nothing.
-    state.batch_dispatched |= result.dispatch_state != "not_started"
+    # TASK-47849: a call that ran lets older prose go; a refusal from the
+    # tool's own gate ("Tool not permitted") ran nothing.
+    if result.dispatch_state != "not_started":
+        state.kept_answer = ""
 
     tool_outcome = (
         TOOL_OUTCOME_SUCCESS
@@ -4263,12 +4270,6 @@ def _phase_unoffered_tool_breaker(state: LoopState) -> RunOutcome | None:
         if state.stop_held or turn is None or turn.offered_tool_names != frozenset()
         else [call.name for call in state.calls if _unoffered_refusal(state, call)]
     )
-    if state.batch_dispatched:  # a call ran: never resurrect older prose
-        state.kept_answer = ""
-    elif turn is not None and turn.offered_tool_names == frozenset() and not (
-        state.stop_held or turn.synthetic_text
-    ):
-        state.kept_answer = text_beside_tool_fence(turn.text) or state.kept_answer
     if not names:
         state.consecutive_unoffered_turns, state.unoffered_streak_names = 0, ()
         return None
