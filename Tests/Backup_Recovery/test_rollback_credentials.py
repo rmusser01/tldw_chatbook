@@ -752,3 +752,133 @@ def test_missing_previously_applied_carried_scope_refuses(
                 "terminal",
                 _records(tmp_path, operation)[-1].event,
             )
+
+
+_CALDAV_REF = "caldav:" + "1" * 32
+_CALDAV_KEY = ("tldw_chatbook.calendar.caldav", _CALDAV_REF)
+
+
+@pytest.mark.parametrize("wal", ["frames", "empty"])
+def test_caldav_rollback_refuses_uncheckpointed_calendar_wal(
+    tmp_path, monkeypatch, helper_resource_root, wal
+):
+    """TASK-48342: a restored WAL would replay over the remapped account row.
+
+    The original database and its WAL are retained under unrelated hashed names,
+    so nothing beside the retained database shows that frames are missing.
+    """
+    from types import SimpleNamespace
+
+    from Tests.Calendar.test_local_caldav_db_and_recovery import _FakeCalDavKeyring
+    from tldw_chatbook.Backup_Recovery import credentials
+    from tldw_chatbook.Backup_Recovery.models import StorageItem
+    from tldw_chatbook.Backup_Recovery.restore_plan import plan_restore
+    from tldw_chatbook.Backup_Recovery.staging import stage_restore
+    from tldw_chatbook.Calendar_Interop.local_calendar_db import LocalCalendarDB
+
+    monkeypatch.setattr(crypto, "_package_resource_root", lambda: helper_resource_root)
+    backend = _FakeCalDavKeyring()
+    backend.values[_CALDAV_KEY] = "captured-old-secret"
+    monkeypatch.setattr(
+        credentials, "_credential_store", lambda: SimpleNamespace(_keyring=backend)
+    )
+
+    def calendar(live):
+        source = live / "data" / "Local" / "tldw_chatbook_calendar.db"
+        source.parent.mkdir(mode=0o700, parents=True)
+        store = LocalCalendarDB(source)
+        store.create_external_account(
+            provider="caldav",
+            display_name="Work",
+            server_url="https://cal.example.com/dav/",
+            username="alice",
+            secret_ref=_CALDAV_REF,
+        )
+        store.close()
+        # A crash leaves the last account update in the WAL only. The identity
+        # fields match, so the archive comparison alone cannot notice it.
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import os,sqlite3,sys; os.umask(0o077); "
+                "c=sqlite3.connect(sys.argv[1]); c.execute('PRAGMA journal_mode=WAL'); "
+                "c.execute('PRAGMA wal_autocheckpoint=0'); "
+                "c.execute(\"UPDATE external_calendar_accounts SET display_name='WAL-only'\"); "
+                "c.commit(); "
+                "sys.argv[2]=='empty' and c.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone(); "
+                "os._exit(0)",
+                str(source),
+                wal,
+            ],
+            check=True,
+            timeout=60,
+        )
+        for suffix in ("", "-wal", "-shm"):
+            Path(str(source) + suffix).chmod(0o600)
+        assert bool(Path(str(source) + "-wal").stat().st_size) is (wal == "frames")
+        key = "profile:profile:calendar.local"
+        return (
+            StorageItem(
+                "calendar.local", key, source, "included", (), shared_group="calendar"
+            ),
+            *(
+                StorageItem(
+                    "sqlite.transient",
+                    "calendar" + suffix,
+                    Path(str(source) + suffix),
+                    "intentionally_excluded",
+                    (key,),
+                )
+                for suffix in ("-wal", "-shm")
+            ),
+        )
+
+    with replacement_case(
+        tmp_path, monkeypatch, prepared=False, extras=calendar
+    ) as case:
+        archive = replacement._acquired_source(case[0], case[1], Event())
+        plan = plan_restore(
+            archive,
+            mode="replace",
+            destinations=dict((*case[1].destinations, *case[1].selectors)),
+            target=case[1].target,
+            profile_names=dict(case[1].profile_names),
+            acknowledged_credential_issues=("credential_format_unreadable",),
+        )
+        candidate = stage_restore(archive, plan, tmp_path / "reviewed", Event())
+
+        def stopped(*args, **kwargs):
+            raise KeyboardInterrupt("actual publication completed")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(publication, "finalize_candidate", stopped)
+            with pytest.raises(KeyboardInterrupt):
+                replacement.replace(
+                    plan,
+                    candidate,
+                    control_root=tmp_path / "control",
+                    rollback_password=b"rollback",
+                    cancel=Event(),
+                )
+        # The old slot changed, so this rollback must remap the account.
+        backend.values[_CALDAV_KEY] = "someone-elses-new-secret"
+        before = dict(backend.values)
+        pending, _ = bootstrap._records(tmp_path / "bootstrap")
+        operation = pending[0]["operation_id"]
+
+        def mapped(*args, **kwargs):
+            raise RuntimeError("original accepted for remapping")
+
+        monkeypatch.setattr(credentials, "_rewrite_caldav_db_refs", mapped)
+        with (
+            pytest.raises(ValueError, match="^credential_sidecar_unprocessed$")
+            if wal == "frames"
+            else pytest.raises(RuntimeError, match="^original accepted")
+        ):
+            _recover(tmp_path, operation)
+        assert backend.values == before
+        assert not any(
+            row.event in {"rollback_credentials_planned", "rollback_started"}
+            for row in _records(tmp_path, operation)
+        )

@@ -148,6 +148,23 @@ def _verify_caldav_archive_identity(
         raise ValueError("rollback_credential_scope_changed")
 
 
+def _has_uncheckpointed_wal(leaf: Path, target: Path, artifacts) -> bool:
+    """Whether committed rows of an original database are outside its main file.
+
+    A file replacement retains the WAL as its own artifact under an unrelated
+    name, so looking beside ``leaf`` finds it only in a retained directory or
+    before the move. An empty WAL holds no rows and is an ordinary leftover.
+    """
+    wal = str(target) + "-wal"
+    if any(
+        item.target == wal and item.previous is not None and item.previous.size
+        for item in artifacts
+    ):
+        return True
+    beside = Path(str(leaf) + "-wal")
+    return beside.exists() and beside.stat().st_size > 0
+
+
 def _reference_mapping(material, prepared, plan, records):
     from .archive_reader import verify_sealed
 
@@ -202,7 +219,11 @@ def _reference_mapping(material, prepared, plan, records):
             # Raw file SHA-256 comparison is skipped for SQLite calendar.local
             # because live SQLite bytes can legitimately differ after a WAL
             # checkpoint or backup copy. Verify that the active account row's
-            # identity fields match the sealed archive copy instead.
+            # identity fields match the sealed archive copy instead. That read,
+            # and the remapped copy made from this file, ignore the WAL, which
+            # rollback then restores over the remapped rows (TASK-48342).
+            if _has_uncheckpointed_wal(leaf, original.path, prepared.artifacts):
+                raise ValueError("credential_sidecar_unprocessed")
             _verify_caldav_archive_identity(
                 Path(material.root) / payload.payload, leaf, record["username"]
             )
