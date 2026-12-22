@@ -74,6 +74,7 @@ Add two pure, deterministic helpers to `tldw_chatbook/Calendar_Interop/recurrenc
 ### 2.2 Atomic DB Transaction Support (`Calendar_Interop/local_calendar_db.py`)
 
 **Audit Fix #2:** Extract `LocalCalendarDB.create_item_in_tx(self, conn: sqlite3.Connection, ..., timestamp: str | None = None) -> CalendarItemRow` from `LocalCalendarDB.create_item(...)`, and have `create_item(...)` delegate to `create_item_in_tx(...)` inside `with self.transaction() as conn:`.
+Also add `LocalCalendarDB.touch_item_updated_at_in_tx(self, conn: sqlite3.Connection, item_id: int, *, timestamp: str | None = None) -> CalendarItemRow` (since `update_item_in_tx(conn, item_id, {})` returns early without bumping `updated_at`), so recurrence-only master mutations (`EXDATE` / `UNTIL`) advance `calendar_items.updated_at` cleanly for downstream sync/mirroring change detection.
 - `SCHEMA_VERSION` remains `2`. No table or column additions; zero `Calendar_Interop/recovery.py` or `Backup_Recovery` edits.
 
 ### 2.3 Local Service Occurrence Exception Methods (`Calendar_Interop/local_calendar_service.py`)
@@ -89,16 +90,19 @@ Add three atomic methods to `LocalCalendarService`:
      - Normalizes the exclusion token using the effective timezone (`rec.timezone or current.timezone or cal.timezone`): `YYYY-MM-DD` for `all_day`, UTC ISO timestamp for timed.
      - Deduplicates against existing `exdate` (comparing civil date for `all_day`, UTC instant for timed) and appends if not already present.
      - Removes any matching timestamp from `rdate` (so cancelling an `RDATE`-sourced occurrence works cleanly without reappearing).
-     - Calls `self.db.upsert_recurrence_in_tx(...)` and `self.db.update_item_in_tx(conn, item_id, {}, timestamp=now)` (or touches `updated_at`) and returns `_item_row_to_response_in_tx(conn, updated)`.
+     - Calls `self.db.upsert_recurrence_in_tx(...)` and `self.db.touch_item_updated_at_in_tx(conn, item_id, timestamp=now)` and returns `_item_row_to_response_in_tx(conn, updated)`.
 
 2. **`async def edit_occurrence_single(self, item_id: int, occurrence_start: str, payload: CalendarItemUpdateRequest | Mapping[str, Any]) -> CalendarItemResponse`**
    - Enforces `calendar.items.update.local`.
    - Validates `occurrence_start` and coerces `payload` as `CalendarItemUpdateRequest`.
    - Inside one `with self.db.transaction() as conn:`:
      - Loads master item + recurrence (`_ensure_mutable_item`, requires recurrence).
-     - Appends normalized `occurrence_start` to master's `exdate` (and removes from `rdate` if matching) via `upsert_recurrence_in_tx`.
-     - Computes detached item fields by merging master defaults (title, description, location, timezone, all_day, status, merged tags, calendar_id) with the clicked occurrence's temporal anchor and any patch overrides from `payload`. Preserves duration if `start_at` changed without an explicit `end_at` when appropriate, and validates via `_validate_temporal_fields`.
-     - Builds detached metadata copying master metadata (excluding transient view keys) plus:
+     - Appends normalized `occurrence_start` to master's `exdate` (and removes from `rdate` if matching) via `upsert_recurrence_in_tx`, and bumps master's timestamp via `touch_item_updated_at_in_tx(conn, item_id, timestamp=now)`.
+     - Computes detached item fields by merging master defaults (title, description, location, timezone, all_day, status, merged base+overlay tags, calendar_id) with the clicked occurrence's temporal anchor:
+       - If the master is a `due_at`-only recurring `todo` (`current.start_at is None` and `current.due_at is not None`), anchor defaults to `start_at=None, end_at=None, due_at=occurrence_start`.
+       - Otherwise anchor defaults to `start_at=occurrence_start`, with `end_at` derived from `occurrence_start + master_duration` (preserving civil day span for `all_day` and UTC elapsed duration for timed items).
+       - Overlay any fields explicitly in `payload.model_fields_set`. If `start_at` is in `fields_set` and `end_at` is NOT in `fields_set` (and master had an `end_at`), shift `end_at` by the master's duration relative to the new `start_at` so `end_at` never falls before `start_at`. Validate via `_validate_temporal_fields`.
+     - Builds detached metadata copying master metadata (stripping transient view keys `item_start_at`, `item_due_at`) plus:
        ```python
        {
            "recurrence_exception_of": item_id,
@@ -112,16 +116,16 @@ Add three atomic methods to `LocalCalendarService`:
    - Enforces `calendar.items.update.local`.
    - Validates `occurrence_start` and coerces `payload` as `CalendarItemUpdateRequest`.
    - Inside one `with self.db.transaction() as conn:`:
-     - Loads master item + recurrence (`_ensure_mutable_item`, requires recurrence with non-empty `rrule`).
+     - Loads master item + recurrence (`_ensure_mutable_item`, requires recurrence). If `rec.rrule is None`, raises `CalendarValidationError("Cannot split a recurrence without an RRULE; edit this occurrence or the entire series instead.")`.
      - Resolves master anchor (`current.start_at` for events, `current.start_at or current.due_at` for recurring todos) and parses `LocalRecurrenceRule.from_rrule(rec.rrule, strict=False)` (so `complex_clauses` triggers `CalendarValidationError` inside `split_rrule_at`).
      - Calls `parent_rule, child_rule = split_rrule_at(...)`.
      - **If `parent_rule is None`** (`split_start <= anchor_start`): delegates to in-place update of the master item (applying scalar patch fields, tag overlays, and optional `payload.recurrence` if provided) inside the same transaction and returns the updated master response.
      - **Otherwise:**
        - Partitions `rec.rdate` and `rec.exdate` around `split_start` (`exclude_equal_from_after=True` for `exdate`).
-       - Updates master recurrence with `rrule=parent_rule.to_rrule()`, `rdate=before_rdates or None`, `exdate=before_exdates or None`.
-       - Builds new series fields from master + occurrence start + `payload` overrides, validating via `_validate_temporal_fields`.
-       - Computes child recurrence: if `payload` explicitly supplied a new `recurrence`, validate and use it; otherwise use `rrule=child_rule.to_rrule()`, `rdate=after_rdates or None`, `exdate=after_exdates or None`, `timezone=rec.timezone`.
-       - Builds child metadata with `"recurrence_split_from": item_id` and `"recurrence_split_at": normalized_occurrence_start`.
+       - Updates master recurrence with `rrule=parent_rule.to_rrule()`, `rdate=before_rdates or None`, `exdate=before_exdates or None`, and calls `touch_item_updated_at_in_tx(conn, item_id, timestamp=now)`.
+       - Builds new series fields from master + occurrence anchor (with the same `due_at`-only todo & `start_at`-shift duration rules as `edit_occurrence_single`) + `payload` overrides, validating via `_validate_temporal_fields`.
+       - Computes child recurrence: if `payload` explicitly supplied a new `recurrence`, validate and use it; otherwise if `child_rule.freq == "WEEKLY"` and `child_rule.byday` is non-empty and the edited occurrence moved to a different weekday (`new_weekday != old_weekday`), replace `old_weekday` with `new_weekday` in `child_rule.byday` (deduplicated) so `recurrence.py`'s `WEEKLY;BYDAY` loop never skips the new `d0`. Emit `rrule=child_rule.to_rrule()`, `rdate=after_rdates or None`, `exdate=after_exdates or None`, `timezone=rec.timezone`.
+       - Builds child metadata (stripping transient view keys) with `"recurrence_split_from": item_id` and `"recurrence_split_at": normalized_occurrence_start`.
        - Inserts the new recurring series atomically via `self.db.create_item_in_tx(conn, ..., copied_from_item_id=item_id, recurrence=child_rec_payload, timestamp=now)`.
        - Returns `_item_row_to_response_in_tx(conn, created)`.
 
@@ -147,7 +151,7 @@ Zero Textual imports. Update `CalendarViewMode`:
 CalendarViewMode = Literal["agenda", "week", "month", "day", "free_busy", "sync"]
 ```
 
-Add pure data structures and builders:
+Add pure data structures and builders, backed by an internal multi-day span helper (`_expand_item_days_in_range`) that respects RFC 5545 half-open `[start_date, end_date)` all-day semantics (matching `recurrence.py::all_day_overlaps_window`, where `end_at=None` or `end_at <= start_at` means 1 day) and expands cross-midnight / multi-day timed events across every civil day they cover in `tz_name`:
 
 1. **Month view builders:**
    - `month_grid_bounds(anchor: date) -> tuple[date, date]`:
@@ -159,7 +163,7 @@ Add pure data structures and builders:
    - `@dataclass(frozen=True, slots=True) class MonthDayCell`:
      - `day: date`, `in_month: bool`, `is_today: bool`, `items: tuple[CalendarViewItemResponse, ...]`
    - `build_month_grid(anchor: date, items: Sequence[CalendarViewItemResponse], tz_name: str, *, today: date | None = None) -> list[list[MonthDayCell]]`:
-     - Uses `group_items_by_day(items, tz_name)` and returns `4..6` weeks of 7 `MonthDayCell`s.
+     - Expands multi-day all-day and timed items across every covered civil day within `[grid_start, grid_end]` and returns `4..6` weeks of 7 `MonthDayCell`s.
 
 2. **Day schedule builders:**
    - `@dataclass(frozen=True, slots=True) class DayScheduleSlot`:
@@ -204,7 +208,8 @@ Add pure data structures and builders:
 
 ### 4.1 Occurrence Scope Modal & `CalendarItemModal` Updates (`UI/Calendar/calendar_modals.py`)
 
-1. **`CalendarOccurrenceScopeModal(ModalScreen[str | None])`**
+1. **`CalendarOccurrenceScopeModal(_CalendarSafeModal[str | None])`**
+   - Subclasses `_CalendarSafeModal[str | None]` (preserving `SAFE_MODAL_CONTENT`, backdrop click dismissal, `dismiss_safe_once`, and `confirm_quit_screens` parity with all other Calendar modals).
    - Reusable modal for recurring occurrence edits and deletes:
      - `mode: Literal["edit", "delete"]`
      - `item_title: str`
@@ -251,7 +256,7 @@ Add pure data structures and builders:
      - Heading: `"Edit This and Following Occurrences"`.
      - Banner (`#calendar-item-occurrence-banner`): explains changes split the recurring series starting at this occurrence.
      - Prefills `start_at`, `end_at`, `due_at` from the clicked occurrence's own values (`item.start_at`, `item.end_at`, `item.due_at`), handling recurring `todo` occurrences anchored on `due_at` cleanly.
-     - Allows optional `RRULE` override (blank preserves the split rule).
+     - Renders `#calendar-item-rrule` (optional `RRULE` override; blank preserves the split rule); `_read_current_fields()` reads `#calendar-item-rrule` when `edit_scope == "following"` and `_save_edit()` sets `recurrence=CalendarRecurrenceRequest(rrule=fields["rrule"], timezone=...)` on the returned `CalendarItemUpdateRequest` when non-empty.
    - When `edit_scope == "series"` and `capability_notice` is provided (server mode):
      - Appends/displays `capability_notice` inside `#calendar-item-occurrence-banner` so the user clearly understands why per-occurrence editing is unavailable on the connected server.
 
@@ -282,10 +287,10 @@ New lazily-imported module (zero top-level import from `calendar_screen.py`, zer
 
 Update `compose_content` in `UI/Calendar/calendar_screen_view.py` and `tldw_chatbook/css/features/_calendar.tcss`:
 
-- Change `#calendar-header` from a single overflowing `Horizontal` to a `Vertical` (`#calendar-header`, `height: auto`) containing two compact `Horizontal` rows:
-  1. `#calendar-header-top`: `Calendar` title (`#calendar-header-title`), source badge (`#calendar-source-badge`), and range label (`#calendar-range-label`).
-  2. `#calendar-header-actions`: view buttons (`Agenda`, `Week`, `Month`, `Day`, `Free`, `Sync` — ids `#calendar-btn-agenda`, `#calendar-btn-week`, `#calendar-btn-month`, `#calendar-btn-day`, `#calendar-btn-free-busy`, `#calendar-btn-sync`), window buttons (`<`, `Today`, `>`), and actions (`Source`, `+ Item`, `Refresh`).
-- At 80 columns, concise button labels with compact `$ds-control-height-compact` / `$ds-space-inline` fit cleanly without clipping `+ Item` or `Refresh` (verified by a dedicated `80x24` Textual Pilot layout test).
+- Change `#calendar-header` from a single overflowing `Horizontal` to a `Vertical` (`#calendar-header`, `height: auto`) containing two compact 1-line `Horizontal` rows sized explicitly against `\$ds-control-action-min-width: 6` and `\$ds-space-inline: 1` (`76` usable columns inside inset padding at 80 cols):
+  1. `#calendar-header-top`: `Calendar` title (`#calendar-header-title`), source badge (`#calendar-source-badge`), `#calendar-range-label` (`w-fill`, ≥30 cols), plus right-aligned action buttons `Source` (`#calendar-btn-source`, hidden when unconfigured), `+ Item` (`#calendar-btn-new-item`), and `Refresh` (`#calendar-btn-refresh`) (`28` cols).
+  2. `#calendar-header-views`: view buttons (`Agenda`, `Week`, `Month`, `Day`, `Free`, `Sync` — ids `#calendar-btn-agenda`, `#calendar-btn-week`, `#calendar-btn-month`, `#calendar-btn-day`, `#calendar-btn-free-busy`, `#calendar-btn-sync`) plus window navigation buttons (`<`, `Today`, `>`) (`67` cols ≤ `76` cols, leaving 9 cols of headroom).
+- Every button fits inside `80x24` with zero clipping while keeping the header strictly 2 compact lines tall (verified by a dedicated `80x24` Textual Pilot layout test).
 - All new CSS classes in `tldw_chatbook/css/features/_calendar.tcss` use the `calendar-` prefix and `$ds-*` tokens exclusively (zero hex literals), and `python tldw_chatbook/css/build_css.py` regenerates `screen_feature_calendar.tcss`.
 
 ### 4.4 Keybindings & Navigation Semantics (**Audit Fix #6**)
@@ -298,10 +303,13 @@ Update `compose_content` in `UI/Calendar/calendar_screen_view.py` and `tldw_chat
   - `5` → `set_view('day')`
   - `6` → `set_view('free_busy')`
   - Footer spec: `("1-6", "view", "set_view")` (plus `("enter", "open day", "drill_into_day")` shown dynamically when in Month view via `check_action`).
-- **Month drill-down (`Enter`):**
+- **Month drill-down (`Enter`) & unified `_ITEM_VIEW_MODES`:**
+  - Define `_ITEM_VIEW_MODES: frozenset[str] = frozenset({"agenda", "week", "month", "day", "free_busy"})` and use it across all action-gating, toolbar-enabling, filter-rail, inspector, and mutation sites so all 5 item views behave consistently.
   - `Binding("enter", "drill_into_day", "Open day", show=False)` on `CalendarScreen`.
-  - `check_action`: returns `False` whenever `screen._view_mode != "month"` or `screen._route_disabled` or focus is on an `Input` or `Button` (`"drill_into_day"` is also listed in `_INPUT_BLOCKED_ACTIONS`).
+  - `check_action`: returns `False` whenever `screen._view_mode != "month"` or `screen._route_disabled` or focus is on an `Input`, `Button`, `Select`, or `Checkbox` (`"drill_into_day"` is also listed in `_INPUT_BLOCKED_ACTIONS`).
   - Action `drill_into_day`: sets `screen._anchor_date = focused_day`, switches `screen._view_mode = "day"`, and refreshes the view.
+  - `open_new_item_flow` seeds `default_date` from the focused day across Week (`active_day_index`), Month (`_anchor_date`), Day (`_anchor_date`), and Free-busy (`active_day`).
+  - After `edit_occurrence_single` and `edit_occurrence_following`, set `screen._reselect_calendar_item_id = created.id` so the newly detached occurrence or split series is selected immediately after refresh.
 - **Window navigation (`[` / `]`):**
   - `agenda`: ±7 days
   - `week` / `free_busy`: ±7 days

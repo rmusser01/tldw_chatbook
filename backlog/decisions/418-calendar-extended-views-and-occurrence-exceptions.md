@@ -4,7 +4,7 @@ Status: Proposed 2026-12-22
 Date: 2026-12-22
 Task: `TASK-47974`
 Spec: [Calendar Extended Views and Occurrence Exceptions Design](../../Docs/superpowers/specs/2026-12-22-calendar-extended-views-design.md)
-Plan: TBD (`Docs/superpowers/plans/2026-12-22-calendar-extended-views.md`)
+Plan: [Calendar Extended Views and Occurrence Exceptions Plan](../../Docs/superpowers/plans/2026-12-22-calendar-extended-views.md)
 Amends: [ADR-386](386-calendar-local-server-interop-and-screen.md)
 Preserves: [ADR-097](097-startup-import-and-lazy-screen-budget.md), [ADR-126](126-complete-local-backup-and-recovery.md), [ADR-150](150-design-token-system-and-design-language.md), [ADR-161](161-component-pattern-library.md), [ADR-299](299-tui-keybinding-and-footer-hint-conventions.md), [ADR-353](353-sqlite-store-kernel.md)
 
@@ -15,21 +15,21 @@ ADR-386 shipped Chatbook's Calendar v1 workbench (`CalendarScreen`) with Agenda 
 ## Decision
 
 1. **Client-side Month, Day, and Free-busy views computed over `get_agenda` with `local` and `server` parity.**
-   - Compute Month (`4`), Day (`5`), and Free-busy (`6`) view models purely in `UI/Calendar/calendar_models.py` (zero Textual imports) from bounded `scope.get_agenda(...)` windows:
+   - Compute Month (`4`), Day (`5`), and Free-busy (`6`) view models purely in `UI/Calendar/calendar_models.py` (zero Textual imports) from bounded `scope.get_agenda(...)` windows, expanding multi-day all-day items (`[start_date, end_date)` half-open per RFC 5545 / `recurrence.py::all_day_overlaps_window`) and cross-midnight timed items across every civil day they cover:
      - **Month (`4`)**: Monday–Sunday calendar grid covering the full month of `_anchor_date` (28–42 days, well within `MAX_QUERY_WINDOW_DAYS = 90`). `h`/`l` moves focused day ±1 day; `j`/`k` cycles items within the focused day; `[`/`]` shifts ±1 month; `Enter` drills into Day (`5`) on the focused date.
      - **Day (`5`)**: Single civil day (`_anchor_date`) with an All-day strip plus chronological timed schedule and explicit `Free` gap rows between non-cancelled timed events. `[`/`]` shifts ±1 day; `j`/`k` cycles selectable items.
      - **Free-busy (`6`)**: 7-day availability overview (`_week_start()`..`+6d`, Mon–Sun) merging overlapping non-cancelled busy intervals (excluding `status in {"cancelled", "canceled"}` and untimed `todo` items) and computing explicit free windows across default `08:00–20:00` working hours, while surfacing out-of-hours busy items explicitly. `[`/`]` shifts ±7 days; `h`/`l` moves focused day; `j`/`k` cycles busy items.
    - Keep `3` pinned to `Sync` (preserving existing keybindings and test contracts); add `4` Month, `5` Day, `6` Free-busy and update footer hint spec to `("1-6", "view", "set_view")`.
-   - Gate `Binding("enter", "drill_into_day", "Open day", show=False)` strictly to `screen._view_mode == "month"` in `check_action` and include `"drill_into_day"` in `_INPUT_BLOCKED_ACTIONS` so `Enter` on buttons, inputs, or modals is never hijacked.
+   - Gate `Binding("enter", "drill_into_day", "Open day", show=False)` strictly to `screen._view_mode == "month"` (and not when focus is on `Input`, `Button`, `Select`, or `Checkbox`) in `check_action` and include `"drill_into_day"` in `_INPUT_BLOCKED_ACTIONS` so `Enter` on buttons, inputs, selects, checkboxes, or modals is never hijacked.
 
 2. **Zero SQLite schema bump (`SCHEMA_VERSION` stays `2`) via `EXDATE` + detached exception items and atomic `create_item_in_tx`.**
    - Represent local recurrence exceptions without adding tables or columns to `LocalCalendarDB` (preserving `SCHEMA_VERSION == 2` and avoiding `Calendar_Interop/recovery.py` / `Backup_Recovery` churn):
-     - **Cancel single occurrence (`cancel_occurrence`)**: Atomically append the normalized occurrence start (`YYYY-MM-DD` for `all_day`, UTC ISO instant for timed) to the master item's `calendar_recurrences.exdate` (deduplicated; if the occurrence came from `rdate`, remove it from `rdate` as well so it cannot reappear).
-     - **Edit single occurrence (`edit_occurrence_single`)**: Inside one `with self.db.transaction() as conn:` transaction, add the original occurrence start to the master's `exdate` (and remove from `rdate` if present) and insert a new non-recurring `tldw` item via `LocalCalendarDB.create_item_in_tx` linked via `copied_from_item_id = master.id` and provenance metadata (`recurrence_exception_of`, `recurrence_original_start`), carrying merged local tags.
+     - **Cancel single occurrence (`cancel_occurrence`)**: Atomically append the normalized occurrence start (`YYYY-MM-DD` for `all_day`, UTC ISO instant for timed) to the master item's `calendar_recurrences.exdate` (deduplicated; if the occurrence came from `rdate`, remove it from `rdate` as well so it cannot reappear) and bump the master's `updated_at` via `LocalCalendarDB.touch_item_updated_at_in_tx`.
+     - **Edit single occurrence (`edit_occurrence_single`)**: Inside one `with self.db.transaction() as conn:` transaction, add the original occurrence start to the master's `exdate` (and remove from `rdate` if present), bump `master.updated_at` via `touch_item_updated_at_in_tx`, anchor omitted temporal fields on `occurrence_start` (preserving master duration on `start_at`-only moves and `start_at=None` for recurring `due_at`-only todos), and insert a new non-recurring `tldw` item via `LocalCalendarDB.create_item_in_tx` linked via `copied_from_item_id = master.id` and provenance metadata (`recurrence_exception_of`, `recurrence_original_start`), carrying merged local tags.
      - **Edit this and following (`edit_occurrence_following`)**: Compute `(parent_rule, child_rule)` via `split_rrule_at(...)` in `Calendar_Interop/recurrence.py`:
-       - Reject rules with `complex_clauses` fail-closed with `CalendarValidationError`.
+       - Reject rules with `complex_clauses` and `RDATE`-only recurrences (`rec.rrule is None`) fail-closed with `CalendarValidationError`.
        - When `split_start <= anchor_start`, treat as a whole-series edit in place rather than emitting an invalid `UNTIL < d0`.
-       - Otherwise, inside one DB transaction, truncate the master's `RRULE` to `UNTIL` immediately before `split_start` (stripping `COUNT`), partition `rdate`/`exdate` around `split_start`, and insert a new recurring `tldw` series starting at the edited occurrence with `child_rule` (computing `consumed_before_split` directly from rule expansion strictly before `split_start` so `COUNT` remains exact even in the presence of `RDATE`s and `EXDATE`s) linked via `copied_from_item_id = master.id` and `recurrence_split_from` metadata.
+       - Otherwise, inside one DB transaction, truncate the master's `RRULE` to `UNTIL` immediately before `split_start` (stripping `COUNT`), partition `rdate`/`exdate` around `split_start`, bump `master.updated_at` via `touch_item_updated_at_in_tx`, adjust `child_rule.byday` if a `WEEKLY;BYDAY=...` occurrence was moved to a new weekday without a custom `RRULE` (so the edited occurrence never vanishes), and insert a new recurring `tldw` series starting at the edited occurrence with `child_rule` (computing `consumed_before_split` directly from rule expansion strictly before `split_start` so `COUNT` remains exact even in the presence of `RDATE`s and `EXDATE`s) linked via `copied_from_item_id = master.id` and `recurrence_split_from` metadata.
 
 3. **Explicit capability gating for `server` mode without breaking `get_capabilities`.**
    - Keep `CalendarScopeService.get_capabilities(mode="server")` unchanged (returning `[]` when healthy) so existing server capability tests and recovery banners remain backwards-compatible.
@@ -39,7 +39,7 @@ ADR-386 shipped Chatbook's Calendar v1 workbench (`CalendarScreen`) with Agenda 
 
 4. **Lazy UI module boundary and `80x24` two-row header layout (ADR-097, ADR-150, ADR-161).**
    - Place `CalendarMonthView`, `CalendarDayView`, and `CalendarFreeBusyView` in a dedicated lazily-imported `UI/Calendar/calendar_extended_views.py` so `calendar_screen.py` adds zero top-level imports and zero repeating timers.
-   - Split `#calendar-header` into a top title/source/range row (`#calendar-header-top`) and a compact toolbar action row (`#calendar-header-actions`) styled exclusively with `$ds-*` tokens in `tldw_chatbook/css/features/_calendar.tcss` (rebuilt via `python tldw_chatbook/css/build_css.py`) so all 6 view tabs and navigation/action buttons remain usable at `80x24` without clipping.
+   - Split `#calendar-header` into two 1-line compact rows (`#calendar-header-top` holding title, source badge, range label, `Source`, `+ Item`, and `Refresh`; `#calendar-header-views` holding `Agenda`, `Week`, `Month`, `Day`, `Free`, `Sync`, `<`, `Today`, and `>`) styled exclusively with `$ds-*` tokens in `tldw_chatbook/css/features/_calendar.tcss` (rebuilt via `python tldw_chatbook/css/build_css.py`) so every button fits within `80x24` (`≤ 67` cols inside the `76`-col inset width) without clipping.
 
 ## Alternatives Considered
 
