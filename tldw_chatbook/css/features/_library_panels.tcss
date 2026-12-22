@@ -348,7 +348,7 @@
 #library-collections-capture-unknown,
 #library-collections-capture-retry-warning {
     margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
     text-style: bold;
 }
 
@@ -738,7 +738,7 @@
 }
 
 .library-notes-tree-needs-attention {
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
 }
 
 .library-notes-folder-row.is-selected,
@@ -1163,7 +1163,7 @@
 #library-skill-warnings {
     width: $ds-width-full;
     height: auto;
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
     margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
 }
 

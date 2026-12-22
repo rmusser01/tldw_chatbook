@@ -748,7 +748,7 @@ class LibrarySkillsTrustHeader(Vertical):
             yield Button(
                 _RESET_TRUST_BUTTON_LABEL,
                 id="library-skills-trust-reset",
-                classes="library-canvas-action library-media-action-danger",
+                classes="library-canvas-action library-media-action-danger library-skills-trust-reset-trigger",
                 compact=True,
             )
             if self.confirming_reset:
@@ -763,13 +763,16 @@ class LibrarySkillsTrustHeader(Vertical):
                     yield Button(
                         "Reset",
                         id="library-skills-trust-reset-confirm",
-                        classes=("library-canvas-action library-media-action-danger"),
+                        classes=(
+                            "library-canvas-action library-media-action-danger "
+                            "library-skills-trust-reset-confirm-btn"
+                        ),
                         compact=True,
                     )
                     yield Button(
                         "Cancel",
                         id="library-skills-trust-reset-cancel",
-                        classes="library-canvas-action",
+                        classes="library-canvas-action library-skills-trust-reset-cancel-btn",
                         compact=True,
                     )
 
@@ -1294,6 +1297,8 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
             "#library-skill-conflict-copy": self.conflict,
             "#library-skill-save-status": not self.conflict,
         }
+        for hints in self.query("#library-skill-editor-hints"):
+            hints.display = not self.conflict and not self.confirming_delete
         for selector, visible in visibility.items():
             self.query_one(selector).display = visible
         save.label = "Save skill" if self.is_create else "Save changes"
@@ -1883,7 +1888,8 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
                     id="library-skill-supporting",
                     markup=False,
                 )
-            yield Static(self.warnings, id="library-skill-warnings", markup=False)
+        # LIB-14: render shadowing/needs-review warnings in BOTH Basic and Advanced modes.
+        yield Static(self.warnings, id="library-skill-warnings", markup=False)
         conflict_copy = Static(
             "This skill changed elsewhere — Reload discards your edit and refetches it.",
             id="library-skill-conflict-copy",
@@ -2125,12 +2131,40 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
                 with reset_toolbar:
                     yield Button(
                         _RESET_TRUST_BUTTON_LABEL,
-                        id="library-skills-trust-reset",
-                        classes="library-canvas-action library-media-action-danger",
+                        id="library-skill-work-trust-reset",
+                        classes=(
+                            "library-canvas-action library-media-action-danger "
+                            "library-skills-trust-reset-trigger"
+                        ),
                         compact=True,
                     )
                 if self.confirming_reset:
-                    yield from self._compose_trust_reset_confirm_row()
+                    yield Static(
+                        _TRUST_RESET_CONFIRM_COPY,
+                        id="library-skill-work-trust-reset-confirm-copy",
+                        markup=False,
+                    )
+                    confirm_bar = Horizontal(classes="ds-toolbar")
+                    confirm_bar.add_class("h-auto")
+                    with confirm_bar:
+                        yield Button(
+                            "Reset",
+                            id="library-skill-work-trust-reset-confirm",
+                            classes=(
+                                "library-canvas-action library-media-action-danger "
+                                "library-skills-trust-reset-confirm-btn"
+                            ),
+                            compact=True,
+                        )
+                        yield Button(
+                            "Cancel",
+                            id="library-skill-work-trust-reset-cancel",
+                            classes=(
+                                "library-canvas-action "
+                                "library-skills-trust-reset-cancel-btn"
+                            ),
+                            compact=True,
+                        )
             if skill_trust_needs_setup(editor_state.trust_status):
                 yield Static(
                     _TRUST_SETUP_EXPLANATION_COPY,
