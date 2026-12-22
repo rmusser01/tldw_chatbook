@@ -274,6 +274,7 @@ pre-upgrade backup for rollback to an older app. There is no down migration.
 
 - TASK-48216 adds v11 indexes (`subscriptions_v10_to_v11_radar_indexes.sql`) on every Radar foreign key that a reader item or work deletion probes. `radar_collection.collect` reads up to `PAGES_PER_CHECK` pages per provider and `Window.narrow` halves a window whose total keeps moving. `mark_attempted` closes a due interval even when a check makes no request.
 - `radar_analysis` disables transport retries inside one charged attempt, gives reasoning models a larger reserved reply and stops a source after `UNUSABLE_LIMIT` malformed replies in a row. `radar_history.notices_for` matches notices by paper across watches. `radar_briefing.with_warning` applies current warnings to kept, cast and tool copies.
+- The Radar steps make an old Subscriptions backup cross up to nine migrations. Recovery validation (`Backup_Recovery/sqlite_validation.py::_check`) scans all rows of the source and of the result only, and gives each scan its own step budget. The steps between still get their catalog, stamp and domain checks.
 
 ## Governing decisions and docs
 
