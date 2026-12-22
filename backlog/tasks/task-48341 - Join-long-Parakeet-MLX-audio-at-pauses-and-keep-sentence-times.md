@@ -1,14 +1,14 @@
 ---
 id: TASK-48341
 title: Join long Parakeet MLX audio at pauses and keep sentence times
-status: In Progress
+status: Done
 created_date: 2026-12-22 18:49
 labels:
 - stt
 - audio
 - bug
 priority: high
-updated_date: 2026-12-22 19:00
+updated_date: 2026-12-22 19:31
 ---
 
 ## Description
@@ -56,12 +56,13 @@ Also changed: when a temporary chunk could not be written, the old code transcri
 Verification (macOS, base origin/dev 6527c65bef): the 13 cases in Tests/Local_Ingestion/test_parakeet_mlx_chunk_joins.py pass; before the fix 10 of the first 12 failed (1800 words spoken, 1811 returned, one segment per chunk). Forcing a hard cut, or the old 0.5 s window, turns 3 of them red. The managed, lazy-load and buffer Parakeet MLX files pass (56). `parakeet_mlx` and `mlx` are not installed here, so the three Tests/Transcription/test_mlx_parakeet_*.py files ran with a stub `mlx`: 41 pass, and test_model_reload_on_config_change and test_precision_options fail with and without this change. `test_extreme_audio_lengths` described an hour of audio with 100 samples; its data now matches its length.
 
 Limits: not run against the real model or a real recording. Audio with no pause inside the search window can still be split mid-word, but is not repeated.
+Preflight: every check passes, with the diagnostic inventory regenerated after reading its drift (two log statements removed, one added; they carry a chunk count and a number of seconds). Tests/STT/test_boundaries.py::test_contracts_import_without_runtime_or_legacy_dependencies fails locally; the module it imports loads nothing from Local_Ingestion.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-
+Long Parakeet MLX transcripts no longer repeat or cut words at chunk joins when the recording has pauses, and their segments are the model's own sentences with times from the start of the recording.
 <!-- SECTION:FINAL_SUMMARY:END -->
 
 ## Definition of Done
