@@ -14341,6 +14341,13 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             self.invalidate_response_rule_source(session_id, "branch_changed")
         if not self._persist_active_leaf(session_id, message_id):
             raise RuntimeError("Conversation cursor change was refused.")
+        self._apply_active_leaf(session_id, message_id)
+
+    def _apply_active_leaf(self, session_id: str, message_id: str | None) -> None:
+        """``set_active_leaf``'s in-memory half: the view and the branch-change
+        signals, with no cursor write (TASK-33621.195: a window adopting rows
+        another window saved follows the cursor that window wrote)."""
+        nodes = self._nodes_by_session.get(session_id, {})
         previous_leaf = self._active_leaf_by_session.get(session_id)
         self._active_leaf_by_session[session_id] = message_id
         self._recompute_active_path(session_id)

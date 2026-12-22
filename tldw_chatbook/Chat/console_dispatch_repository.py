@@ -2565,8 +2565,8 @@ def adopt_rows_saved_elsewhere(
     the owner's reply and of the saved cursor's leaf, each up to the first row
     this tree has (review r4: a whole-tree read took seconds on the UI
     thread). They join the tree parents first, built as a chat open builds
-    them, and the owner's rows keep their persisted ids (TASK-33662), and the
-    active path follows the saved cursor.
+    them, and the owner's rows keep their persisted ids (TASK-33662). The view
+    then follows the saved cursor as a branch change does.
     """
     from .console_conversation_hydration import console_messages_from_conversation_tree
 
@@ -2615,10 +2615,11 @@ def adopt_rows_saved_elsewhere(
         store._register_tree_node(session_id, added, parent_native_id=parent)
         store._restored_tree_message_ids.add(added.id)
         native[saved_id] = added.id
-    if native.get(leaf):
-        store._active_leaf_by_session[session_id] = native[leaf]
-    store._recompute_active_path(session_id)
-    store._bump_payload_revision(session_id)
+    current = store._active_leaf_by_session.get(session_id)
+    target = native.get(leaf) or current
+    if target != current:
+        store.invalidate_response_rule_source(session_id, "branch_changed")
+    store._apply_active_leaf(session_id, target)
 
 
 def refresh_dispatch_liveness(store: Any, session_id: str) -> bool:

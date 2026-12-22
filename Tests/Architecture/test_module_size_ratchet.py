@@ -692,6 +692,9 @@ _BUDGETS: dict[str, int] = {
     # raise by the change's own lines): dev measures 22,428; the held-elsewhere
     # read, the liveness refresh and the lock release at each settlement add 54: 22,482, exact.
     # 2026-12-21, PR #3839 rebased onto dev e5e4419746 (same rule): 22,428 measured, +54: 22,482.
+    # 2026-12-22, PR #3839 review r4 (same rule, on dev 6c94ae77cb, 22,428 measured):
+    # +7, set_active_leaf's in-memory half is its own method, which the
+    # adoption of another window's rows runs too: +61, 22,489, exact.
     "tldw_chatbook/Chat/console_chat_store.py": 22411,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,

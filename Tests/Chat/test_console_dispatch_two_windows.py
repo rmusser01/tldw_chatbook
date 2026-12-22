@@ -366,7 +366,8 @@ async def test_a_window_opened_before_a_reply_recovers_it_when_its_writer_dies(
     in B's own tree and the poll reloaded only the owner. ``finished``: A lives
     and settles, and B's poll shows the saved reply (it showed nothing).
     Review r4: only the missing rows are read, never the whole tree (a long
-    chat's tree read took seconds on the UI thread).
+    chat's tree read took seconds on the UI thread). B's view moves to A's branch as a branch change does (the
+    context epoch and the response-rule source); it stayed silent.
     """
     from tldw_chatbook.Chat.console_chat_models import CONSOLE_DISPATCH_UNKNOWN_COPY
     from tldw_chatbook.Chat.console_dispatch_repository import dispatch_locks_for
@@ -387,9 +388,20 @@ async def test_a_window_opened_before_a_reply_recovers_it_when_its_writer_dies(
         "get_message_tree_rows_for_conversation_page",
         lambda *a, **k: tree_reads.append(a) or whole_tree(*a, **k),
     )
+    epoch = other.store.conversation_context_epoch(other.session_id)
+    invalidated: list[str] = []
+    real_invalidate = other.store.invalidate_response_rule_source
+
+    def invalidate(session_id, reason):
+        invalidated.append(reason)
+        return real_invalidate(session_id, reason)
+
+    other.store.invalidate_response_rule_source = invalidate
     try:
         assert poll_dispatch_liveness(screen) is True
         assert tree_reads == []
+        assert other.store.conversation_context_epoch(other.session_id) > epoch
+        assert invalidated == ["branch_changed"]
         if press == "finished":
             saved = next(m for m in _path(other) if m.persisted_message_id == reply)
             assert (saved.content, saved.assistant_generation_state) == (
