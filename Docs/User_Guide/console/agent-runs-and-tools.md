@@ -682,23 +682,35 @@ the value of a secret-named key. Two rules decide that last case:
   Kubernetes `- name: DB_PASSWORD` then `value: hunter2`, and JSON
   `{"name": "DB_PASSWORD", "value": "hunter2"}`. A public key is never hidden,
   whatever its key is named, since it grants access rather than being a
-  secret. It must be a whole public-key line: its type (`ssh-ed25519`,
-  `ssh-rsa`, `ssh-dss`, `ecdsa-sha2-nistp256`, `sk-…@openssh.com`), an
-  `AAAA…` body and an optional comment, so `ssh-rsa hunter2` is still hidden.
+  secret. It must be whole public keys as `authorized_keys` holds them: each
+  line has a type (`ssh-ed25519`, `ssh-rsa`, `ssh-dss`, `ecdsa-sha2-nistp256`,
+  `sk-…@openssh.com`, or a `…-cert-v01@openssh.com` certificate), an `AAAA…`
+  body and an optional comment, perhaps after options such as `no-pty` or
+  `command="…"` (which then show too). `#` comment lines, blank lines and
+  RFC 4716 `---- BEGIN SSH2 PUBLIC KEY ----` blocks are allowed. So
+  `ssh-rsa hunter2` and a comment on its own are still hidden.
 - The value must be one inert word: no spaces, no shell characters such as
   `|`, `;`, `&`, `$(` or a backtick, not a path starting with `/`, `./` or
   `~/`, and not a YAML tag such as `!!python/name:os.system`. Its shape does
   not matter: `12345678`, `yes` and `my.secret.value` are
   all hidden. A quoted value is hidden whole unless it runs `$(...)`, `${...}`
-  or a backtick. A value that goes on past its line (a quoted string over
-  several lines, a TOML `'''` string, or JSON's `"password":` with the
-  value on the next line) is hidden only when its key
-  starts the line (after nothing but spaces, `export`, `-`, `{` or `,`) and
+  or a backtick. After `NAME=` with a space before the value
+  (`TOKEN= reboot`), a shell runs the value, so it always shows. A value that
+  goes on past its line (a quoted string over several lines, or a TOML `'''`
+  string) is hidden only when its key starts the line (after nothing but spaces, `export`, `-`, `{` or `,`) and
   each of its lines is base64- or hex-shaped. A quote opened in a comment
   (`# password: "`) therefore cannot hide the lines after it, such as a git
   `fsmonitor=` or a lone `reboot`. Anything that could run stays readable in full, so you see it:
   `token: x $(curl … | sh)` and `password: correct horse` both show as
   written.
+- Nothing else hidden runs past the end of its line. A YAML `key: |` block is
+  hidden only in a file named `*.yaml` or `*.yml`, and JSON's `"password":`
+  with the value on the next line only in a `*.json`, `*.jsonc` or `*.json5`
+  file. Each also needs base64- or hex-shaped lines. Anywhere else (a script,
+  `.env`, `.envrc`, `rc.conf`, `*.conf`, `*.ini`, `*.toml`, or text with no file
+  name) their lines show, since a shell could run them. A private-key block
+  is the one exception, as described below. A token after `Bearer` or
+  `Basic` on the next line, or a URL over several lines, shows too.
 
 In code (`password = value` with spaces around `=`, or `api_key=api_key,` in a
 call), a variable name without a digit (`getpass`, `self.token`, `None`) stays
@@ -706,10 +718,7 @@ readable. Lines after an INI or TOML `[section]` header, and every line of a
 file named `.env`, `*.ini`, `*.cfg`, `*.conf`, `*.toml`, `*.yaml`, `*.yml`,
 `*.json` or `*.properties`, are config lines, where a plain word is a value
 and is hidden (a `key=value` right after a URL's `?` or `&` is a query value
-either way). This covers YAML `key: |` blocks, which are hidden only in a file
-named as config (an unquoted body runs in a shell script, so in `install.sh`
-or text with no file name it shows) and only when each line is base64- or
-hex-shaped, as well as flow mappings (`{user: a, password: letmein}`), JSON numbers, TOML `"""`
+either way). This covers flow mappings (`{user: a, password: letmein}`), JSON numbers, TOML `"""`
 strings, and shell forms such as `export`, `local`, `set "…"` and `setx`. A
 private-key block is hidden whole only when its body decodes
 to exactly one key, and the size line then gives the lines hidden ("1 hidden
@@ -739,7 +748,9 @@ pair in a list of pairs such as `[["Authorization", "Bearer …"]]` (a lone
 (`{"name": "password", "value": "Enter your password"}`). A row's one-line
 summary while the card finishes hides secrets the same way. The target line
 hides a token in a path but keeps the rest, so `***/../.ssh/authorized_keys`
-still shows the traversal.
+still shows the traversal. The written file's name sets how the written
+content reads, and only that argument's: any other argument is read as text
+with no file name.
 
 Any value Details hides can be read. The status line under the page says how
 many values that row hides ("Page 1 · End of arguments · 3 values hidden").
@@ -748,8 +759,9 @@ sent them, headers and nested values included; the status then reads "Hidden
 values shown", and **Hide values again** hides them. It applies to the open
 row only. Closing Details or opening another row's Details hides them again,
 and it does not change the write preview or its **Show hidden** button. While
-a page is being prepared the button can't be pressed, and focus moves to the
-page text.
+a page is being prepared, its buttons can't be pressed and focus moves to the
+page text. Once the page shows, focus goes back to the button you pressed, or
+to **Close** if that button can no longer be pressed.
 
 If the card cannot show a request at all, it clears the previous request's rows
 and denies the round at once, and says so ("Couldn't show this request, so it

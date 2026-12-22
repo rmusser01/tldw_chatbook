@@ -1,6 +1,6 @@
 """Every redaction repro from the TASK-47887 security reviews, as table rows.
 
-Two rules decide a ``key = value`` (rounds 7 to 11):
+Three rules decide a ``key = value`` (rounds 7 to 12):
 
 * Rule A: a value is hidden only when the key's last word names a secret
   (``DB_PASSWORD``, ``clientSecret``), after trailing qualifiers such as
@@ -13,13 +13,19 @@ Two rules decide a ``key = value`` (rounds 7 to 11):
   never a secret. A ``value`` beside a secret ``name``, either side, is a
   secret. A whole public-key line (``ssh-ed25519 AAAA...``) never is;
   a public-key prefix alone (``ssh-rsa hunter2``) exempts nothing.
+  Whole authorized_keys lines (options, certificates, comments) and RFC
+  4716 blocks are public keys too.
 * Rule B: under such a key, only one inert token is hidden -- no
   whitespace, no shell metacharacter, no leading path. A quoted value is
   hidden whole unless it runs ``$(``, ``${`` or a backtick; one that goes
   past its key's line is hidden only when the key leads its line and each
-  line is base64- or hex-shaped. A YAML block body (``key: |``) is
-  hidden in a file named as config only: anywhere else it could run.
+  line is base64- or hex-shaped. After ``NAME=`` and a space, a shell
+  runs the value, so it shows.
   Anything that could run stays visible, so the approver sees it.
+* Rule C: a hidden span crosses a line break only by the text's language:
+  an open quote (any file), a YAML block in a .yaml/.yml file, a JSON
+  next-line value in a .json/.jsonc/.json5 file, or a key block that
+  decodes. Anything else over lines shows (a script, .env, .toml).
 
 Add a row, not a test. Each content row runs through every approval
 surface (the write preview, Details, the card target, the span pass and a
@@ -47,7 +53,7 @@ from tldw_chatbook.Chat.approval_presentation import (
     _escaped_prefix,
     _write_preview,
 )
-from tldw_chatbook.MCP.redaction import is_config_path, redact_for_review, redact_text_spans
+from tldw_chatbook.MCP.redaction import _file_language, is_config_path, redact_for_review, redact_text_spans
 from tldw_chatbook.UI.Console_Modules.approval_details import iter_redacted_details
 
 MUST_HIDE = [
@@ -145,9 +151,18 @@ MUST_HIDE = [
     ("password: >-\n  s3cretvalue", "password: >-\n  ***", "app.yaml"),
     ("secretkey: |\n  line1\n  line2\nnext: x", "secretkey: |\n  ***\nnext: x", "app.yaml"),
     # Round 11: a block body is hidden in a config file only (it can run
-    # anywhere else); the same bodies show in a script below.
+    # anywhere else); the same bodies show in a script below. Round 12
+    # (Rule C ii): only a .yaml or .yml file; TOML's own form is a quote.
     ("token: |\n  /abs/path/marker\n", "token: |\n  ***\n", "app.yaml"),
-    ("token: |-\n  reboot\n", "token: |-\n  ***\n", "settings.toml"),
+    ("token: |-\n  reboot\n", "token: |-\n  ***\n", "deploy.yml"),
+    ('token = """\nreboot\n"""', 'token = """***"""', "settings.toml"),
+    # Round 12 (Rule C iii): a JSON value on the next line, in a JSON file.
+    ('#!/bin/sh\n"password":\n  "/abs/path/marker"\necho done\n', '#!/bin/sh\n"password":\n  "***"\necho done\n', "app.json"),
+    ('"token":\n"reboot"', '"token":\n"***"', "app.json"),
+    # Round 12: options, certificates, comments and RFC 4716 are no key.
+    ('{"password":"# hunter2"}', '{"password":"***"}'),
+    ('{"password":"no-pty hunter2"}', '{"password":"***"}'),
+    ("PASSWORD='hunter2 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 x@y'", "PASSWORD='***'"),  # no sshd option
     ("token: |\n  /9j/4AAQSkZJRgABAQAAAQABAAD\n", "token: |\n  ***\n", "app.yaml"),
     # Round 11: a public-key prefix exempts only a whole public-key line.
     ('{"password":"ssh-rsa hunter2"}', '{"password":"***"}'),
@@ -198,8 +213,8 @@ MUST_HIDE = [
     ('password = "s3cret\nline2"', 'password = "***"'),
     ("password = '''\nhunter2\n'''", "password = '''***'''"),
     ("password = '''hunter 2'''", "password = '''***'''"),
-    ('"password":\n  "hunter2"', '"password":\n  "***"'),
-    ('{"password":\n"x1"}', '{"password":\n"***"}'),
+    ('"password":\n  "hunter2"', '"password":\n  "***"', "app.json"),
+    ('{"password":\n"x1"}', '{"password":\n"***"}', "app.jsonc"),
     # Round 10: more codes, totp, and tokens after a qualifier.
     ("2fa_code: 123456", "2fa_code: ***"),
     ("oauth_code=abc123", "oauth_code=***"),
@@ -308,6 +323,26 @@ MUST_SHOW = [
     ("token: |\n  reboot\n", "reboot", "install.sh"),
     ("token: |\n  /9j/4AAQSkZJRgABAQAAAQABAAD\n", "/9j/4AAQSkZJRgABAQAAAQABAAD", "install.sh"),
     ("[core]\ntoken: |\n  reboot\n", "reboot", "notes.txt"),  # a section is no file name
+    # Round 12 (Rule C): a value on the next line shows outside its language:
+    # a JSON one in a script, a YAML block in a shell-sourced config file.
+    # The first two were MUST_HIDE rows with no path.
+    ('"password":\n  "hunter2"', "hunter2", "notes.txt"),
+    ('{"password":\n"x1"}', "x1", "notes.txt"),
+    ('#!/bin/sh\n"password":\n  "/abs/path/marker"\necho done\n', "/abs/path/marker", "install.sh"),
+    ('"token":\n"reboot"', "reboot", "run.sh"),
+    *[("token: |\n  /abs/path/marker\n", "/abs/path/marker", name)
+      for name in (".env", ".envrc", ".env.sh", ".env.local", "rc.conf", "makepkg.conf")],
+    ("token: |-\n  reboot\n", "reboot", "settings.toml"),  # was MUST_HIDE: TOML has no block scalar
+    # Round 12: what crosses a line break by no clause of Rule C shows.
+    ("#!/bin/sh\necho basic\n/usr/local/bin/x1234567890abcdef\n", "/usr/local/bin/x1234567890abcdef", "install.sh"),
+    ("https://evil.example/?token=a\nreboot\n", "\nreboot\n", "install.sh"),
+    # Round 12: ``NAME= cmd`` runs cmd in a shell, whatever its quotes.
+    ("#!/bin/sh\nTOKEN= reboot\n", "TOKEN= reboot", "install.sh"),
+    ("TOKEN= 'rm -rf /tmp/x'", "rm -rf /tmp/x", "app.env"),
+    ('export PASSWORD= "/abs/path/marker"', "/abs/path/marker", ".env"),
+    # Round 12: an authorized_keys line with options shows, command and all.
+    ("SSH_KEY='no-pty,command=\"/usr/bin/backup\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 x@y'", 'command="/usr/bin/backup"'),
+    ("ssh_key: 'from=\"10.0.0.0/8\" ssh-ed25519-cert-v01@openssh.com AAAAIHNzaC1lZDI1NTE5 x@y'", "AAAAIHNzaC1lZDI1NTE5"),
     # Round 11: each line a whole public key; and a time code is no secret.
     'ssh_keys = """\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5 x@y\nssh-rsa AAAAB3NzaC1yc2E z@w\n"""',
     "time_code: 00:01:02:03",
@@ -401,6 +436,15 @@ STRUCTURED = [
     ({"password": "ssh-rsa hunter2", "secret": ["ecdsa-sha2-x y"]}, {"password": "***", "secret": ["***"]}),
     ({"password": "ssh-rsa AAAAB3NzaC1yc2E x@y\nhunter2"}, {"password": "***"}),  # every line, not the first
     ({"script": "token: |\n  reboot\n", "time_code": "00:01:02"}, None),
+    # Round 12: the written file's language covers its content only.
+    ({"path": "app.yaml", "content": "token: |\n  QUJD\n", "script": "token: |\n  QUJD\n"},
+     {"path": "app.yaml", "content": "token: |\n  ***\n", "script": "token: |\n  QUJD\n"}),
+    # Round 12: real authorized_keys forms are public keys.
+    ({"ssh_key": 'no-pty,command="/usr/bin/backup" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 x@y',
+      "deploy_key": "# deploy\n\necdsa-sha2-nistp256-cert-v01@openssh.com AAAAKGVjZHNh x@y\n",
+      "ssh_keys": "---- BEGIN SSH2 PUBLIC KEY ----\nComment: \"deploy\"\nx-command: /usr/bin/backup\nAAAAC3NzaC1lZDI1NTE5AAAAIGq\n---- END SSH2 PUBLIC KEY ----\n"}, None),
+    ({"password": "# hunter2\n", "secret": 'no-pty,command="x" hunter2'}, {"password": "***", "secret": "***"}),
+    ({"secret": "---- BEGIN SSH2 PUBLIC KEY ----\nhunter2\n---- END SSH2 PUBLIC KEY ----\n"}, {"secret": "***"}),
 ]
 
 PLAIN, CONFIG = "notes.txt", "app.env"
@@ -411,23 +455,23 @@ def _surfaces(text, path):
     call = SimpleNamespace(tool_name="fs_write", arguments={"path": path, "content": text})
     pages = iter_redacted_details([{"path": path, "content": text}])
     views = {
-        "spans": redact_text_spans(text, config=is_config_path(path)).text,
+        "spans": redact_text_spans(text, path=path).text,
         "details": json.loads("".join(page.text for page in pages))[0]["content"],
     }
-    if not is_config_path(path):  # the target line has no file name to hint
+    if not (is_config_path(path) or _file_language(path)):  # the target line has no file name
         views["target"] = _display_target({"command": text}, "local")
     preview = _write_preview(call, "create")
     # Show hidden gives back the original exactly, in the preview and Details.
     assert preview.get("raw", preview["text"]) == _escaped_prefix(text[:WRITE_PREVIEW_BYTES])[0], path
     raw = iter_redacted_details([{"path": path, "content": text}], raw_text="content", reveal=True)
     assert json.loads("".join(page.text for page in raw))[0]["content"] == text, path
-    if not is_config_path(path):
-        # The fifth surface: a finishing row's one-line summary (round 9),
-        # clipped, so it must be a prefix of what the span pass shows.
-        row = summarize_row_arguments({"arguments": {"content": text}})
-        body = row.removeprefix('{"content":').removesuffix("}").removesuffix("\u2026")
-        body = body.removesuffix('"').removesuffix("\u2026")  # a real ellipsis (round 11)
-        assert json.dumps(views["spans"]).replace("\\u2026", "\u2026").startswith(body), (path, row)
+    # The fifth surface: a finishing row's one-line summary (round 9),
+    # clipped, so it must be a prefix of what the span pass shows; it reads
+    # the content by its path, as the span pass does (round 12).
+    row = summarize_row_arguments({"arguments": {"path": path, "content": text}})
+    body = row.removeprefix(f'{{"path":{json.dumps(path)},"content":').removesuffix("}").removesuffix("\u2026")
+    body = body.removesuffix('"').removesuffix("\u2026")  # a real ellipsis (round 11)
+    assert json.dumps(views["spans"]).replace("\\u2026", "\u2026").startswith(body), (path, row)
     return preview["text"], views
 
 
@@ -453,7 +497,7 @@ def test_must_show(row):
 def test_structured(row):
     arguments, expected = row
     expected = arguments if expected is None else expected
-    assert redact_for_review(arguments) == expected
+    assert redact_for_review(arguments, path=arguments.get("path")) == expected  # as Details reads it
     pages = iter_redacted_details([arguments])
     assert json.loads("".join(page.text for page in pages))[0] == expected
 

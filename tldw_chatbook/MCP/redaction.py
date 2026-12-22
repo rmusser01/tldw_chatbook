@@ -1,4 +1,24 @@
-"""Secret redaction applied at every MCP display and log boundary."""
+"""Secret redaction applied at every MCP display and log boundary.
+
+The approval card's span mode (TASK-47887 security reviews) has three rules:
+
+* Rule A: a value is hidden only under a key whose last word names a secret
+  (``is_secret_name``).
+* Rule B: under such a key, only one inert token, or a quoted string that
+  runs nothing, is hidden; anything that could run stays visible.
+* Rule C (round 12): a hidden span crosses a line break only where the
+  text's own language makes the next line part of a value:
+  (i) a quote opened on the key's line is still open, the key leads its
+  line and each line is base64- or hex-shaped (any file);
+  (ii) a YAML block scalar, in a file named ``.yaml`` or ``.yml``;
+  (iii) a JSON value on the line after its key, in a file named ``.json``,
+  ``.jsonc`` or ``.json5``;
+  (iv) a BEGIN..END block whose body decodes to exactly a key (``_is_key``).
+  Anything else that would cross a line shows: text with no file name, a
+  script, ``.env``, ``.envrc``, ``rc.conf``, ``.conf``, ``.ini``, ``.toml``.
+  Accepted ceiling of (iv): a crafted key whose base64 line is a 64-character
+  path to an executable the attacker already placed hides that line.
+"""
 
 from __future__ import annotations
 
@@ -137,9 +157,10 @@ _ARMOR_HEADER_RE = re.compile(r"[A-Za-z][A-Za-z-]{0,31}: [^\r\n]{0,200}")
 _ARMOR_CHECKSUM_RE = re.compile(r"=[A-Za-z0-9+/]{4}")
 #: Secret-named assignments in free text: ``DB_PASSWORD=x``, ``"api_key":
 #: "x"``, ``password: |`` blocks, ``--password x``, ``setx TOKEN x``.
-#: ``_literal_span`` applies the two round-7 rules (security re-review):
-#: Rule A, the key's last word names a secret (``is_secret_name``); Rule B,
-#: the value is one inert token, or a quoted string that runs nothing.
+#: ``_literal_span`` applies the round-7 rules (security re-review): Rule
+#: A, the key's last word names a secret (``is_secret_name``); Rule B, the
+#: value is one inert token, or a quoted string that runs nothing; and Rule
+#: C for a value on later lines (round 12, in the module docstring).
 #: The lookahead is a cheap superset of Rule A. Keys and values are bounded
 #: and a bare value holds no ``=``, so every start is cheap.
 _ASSIGNMENT_RE = re.compile(
@@ -213,15 +234,33 @@ _ENCODED_LINE_RE = re.compile(r"[A-Za-z0-9+/_-]++={0,2}+")
 #: (round 10: a create-server ``ssh_keys`` value that grants root showed as
 #: ``***`` with no way to read it). Only a whole public-key line counts
 #: (round 11: ``ssh-rsa hunter2`` is a password with a prefix).
+#: Round 12: as in authorized_keys, with sshd's options before it (whose
+#: ``command="…"`` shows with the line; any other word first is no key) and
+#: certificate types.
+_KEY_OPTION = (
+    r"(?i:agent-forwarding|cert-authority|command|environment|expiry-time|from|no-agent-forwarding"
+    r"|no-port-forwarding|no-pty|no-touch-required|no-user-rc|no-x11-forwarding|permitlisten|permitopen"
+    r"|port-forwarding|principals|pty|restrict|tunnel|user-rc|verify-required|x11-forwarding)"
+    r'(?:="(?:[^"\\]|\\.)*+")?'
+)
 _PUBLIC_KEY_RE = re.compile(
-    r"(?:ssh-(?:ed25519|rsa|dss)|ecdsa-sha2-nistp[0-9]++|sk-[^\s@]++@openssh\.com) AAAA[A-Za-z0-9+/]++={0,3}+(?: \S.*)?"
+    rf"(?:{_KEY_OPTION}(?:,{_KEY_OPTION})*+ )?"
+    r"(?:(?:ssh-(?:ed25519|rsa|dss)|ecdsa-sha2-nistp[0-9]++)(?:-cert-v01@openssh\.com)?|sk-[^\s@]++@openssh\.com)"
+    r" AAAA[A-Za-z0-9+/]++={0,3}+(?: \S.*)?"
+)
+_SSH2_BLOCK_RE = re.compile(  # RFC 4716: headers, then the key's base64
+    r"(?m)^[ \t]*+---- BEGIN SSH2 PUBLIC KEY ----[ \t]*+\r?\n(?:[ \t]*+[!-9;-~]{1,64}+: [^\r\n]*+\r?\n)*+"
+    r"[ \t]*+AAAA[A-Za-z0-9+/]*+={0,3}+[ \t]*+\r?\n(?:[ \t]*+[A-Za-z0-9+/]++={0,3}+[ \t]*+\r?\n)*+"
+    r"[ \t]*+---- END SSH2 PUBLIC KEY ----[ \t]*+$"
 )
 
 
 def _is_public_key(value: str) -> bool:
-    """Whether every line of ``value`` is one whole public key."""
-    lines = value.strip().splitlines()
-    return bool(lines) and all(_PUBLIC_KEY_RE.fullmatch(line.strip()) for line in lines if line.strip())
+    """Whether ``value`` holds public keys and nothing else: key lines,
+    ``#`` comments and blank lines, and RFC 4716 blocks; at least one key."""
+    rest, blocks = _SSH2_BLOCK_RE.subn("", value) if "---- BEGIN SSH2" in value else (value, 0)
+    lines = [line for line in map(str.strip, rest.splitlines()) if line and not line.startswith("#")]
+    return bool(blocks or lines) and all(_PUBLIC_KEY_RE.fullmatch(line) for line in lines)
 
 
 #: In code (``password = getpass``), a name without a digit is a variable.
@@ -232,6 +271,8 @@ _VALUE_END_RE = re.compile(r"[ \t]*+(?:[,}\]#;\r\n]|\Z)")
 #: An INI/TOML section header: every line after it is a config line.
 _SECTION_RE = re.compile(r"(?m)^[ \t]*+\[\[?[A-Za-z0-9_.\"'][^\]\r\n]{0,127}\]\]?[ \t]*+\r?$")
 _CONFIG_SUFFIXES = (".env", ".ini", ".cfg", ".conf", ".toml", ".yaml", ".yml", ".json", ".properties")
+_LANGUAGES = {"yaml": (".yaml", ".yml"), "json": (".json", ".jsonc", ".json5")}  # Rule C (ii), (iii)
+_LINE_BREAK_RE = re.compile(r"[\r\n]")
 _SPAN_PATTERNS = (  # token patterns are run separately: they extend
     # Userinfo up to the LAST @ before the host: a password may hold an @.
     re.compile(r"(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://[^\s/@:]*+:[^\s/]*@"),
@@ -326,19 +367,30 @@ def _key_words(key: object) -> list[str]:
     return [word.lower() for word in _KEY_WORD_RE.findall(str(key))]
 
 
+def _file_name(path: object) -> str:
+    return str(path or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+
+
 def is_config_path(path: object) -> bool:
-    """Whether a written file's name makes every line a config line."""
-    name = str(path or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+    """Whether a written file's name makes every line a config line: one
+    ``key = value`` there is a value, not code (single lines only)."""
+    name = _file_name(path)
     return name.startswith(".env") or name.endswith(_CONFIG_SUFFIXES)
 
 
-def _literal_span(match: re.Match[str], config: bool, file_config: bool = False) -> tuple[int, int] | None:
-    """The span a pattern hides; for an assignment, per Rules A and B.
+def _file_language(path: object) -> str | None:
+    """The language a file's name says it is in, for Rule C."""
+    name = _file_name(path)
+    return next((language for language, suffixes in _LANGUAGES.items() if name.endswith(suffixes)), None)
+
+
+def _literal_span(match: re.Match[str], config: bool, language: str | None = None) -> tuple[int, int] | None:
+    """The span a pattern hides; for an assignment, per Rules A, B and C.
 
     ``config`` says the line is a config line (a ``[section]`` came before,
     or the file's name says so), where a bare name is a value, not code.
-    ``file_config`` says the file's name says so: only there can no YAML
-    block body run (round 11).
+    ``language`` is the written file's (``_file_language``): a value on a
+    later line is hidden only in its own (Rule C).
     """
     kind = match.lastgroup
     if kind is None:
@@ -347,27 +399,27 @@ def _literal_span(match: re.Match[str], config: bool, file_config: bool = False)
         return None
     value = match.group(kind)
     start, end = match.span(kind)
-    if _is_public_key(value):
-        return None
+    op = match.group("op")
+    if _is_public_key(value) or (op == "=" and not match.group("pad") and match.string[match.end("op")] in " \t"):
+        return None  # a shell runs ``NAME= cmd``, quoted or not (round 12)
     if kind in ("dq", "sq", "tq", "tsq", "mdq", "ndq"):
-        if _RUNS_RE.search(value) or (kind == "ndq" and match.group("op") != ":"):
-            return None
+        if _RUNS_RE.search(value) or (kind == "ndq" and (op != ":" or language != "json")):
+            return None  # Rule C (iii): a next-line value in JSON only
         if "\n" in value or kind == "ndq":
-            # On a later line (rounds 9 and 10): a quote opened in a comment
-            # (``# password: "``), or a ``password:`` a shell runs as a
-            # command, must not hide the code after it.
+            # Rule C (i), on a later line (rounds 9 and 10): a quote opened
+            # in a comment (``# password: "``), or a ``password:`` a shell
+            # runs as a command, must not hide the code after it.
             lines = filter(None, map(str.strip, value.splitlines()))
             return (start, end) if _leads_its_line(match) and all(map(_ENCODED_LINE_RE.fullmatch, lines)) else None
         return start, end
     if kind == "block":  # a YAML block scalar follows a colon only
-        # Unquoted, its body runs in a shell script (round 11: ``token: |``
-        # then ``  /abs/path/marker`` in install.sh), so it is hidden in a
-        # file named as config only.
-        ok = file_config and match.group("op") == ":" and _leads_its_line(match)
+        # Rule C (ii): unquoted, its body runs in a shell script (round 11:
+        # ``token: |`` then ``  /abs/path/marker`` in install.sh, round 12:
+        # in a .env a shell sources), so it is hidden in a YAML file only.
+        ok = language == "yaml" and op == ":" and _leads_its_line(match)
         return _block_body(match) if ok else None
     while value.endswith("}") and value.count("}") > value.count("{"):
         value, end = value[:-1], end - 1  # the brace closes code around it
-    op = match.group("op")
     if not _INERT_RE.fullmatch(value) or (op is None and value.startswith("-")):
         return None  # what could run stays visible; so does a flag after a flag
     query = match.string[match.start() - 1 : match.start()] in ("?", "&")  # a URL's value
@@ -475,6 +527,9 @@ def _key_body_spans(
     lines are any one width, as ssh-keygen's 70 is not whole quads. PGP
     armor headers stay visible: they are free text.
     """
+    # ponytail: Rule C (iv) trusts a body that decodes to exactly a key, so a
+    # crafted key whose base64 line is a 64-character path to an executable
+    # already in place hides that line; reading the key's fields would close it.
     rows, start = [], begin.end()
     for brk in _KEY_BREAK_RE.finditer(text, start, body_end):
         rows.append((start, text[start : brk.start()].strip(" \t\"'")))
@@ -540,7 +595,7 @@ def _key_block_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def redact_text_spans(text: str, *, limit: int | None = None, config: bool = False) -> SpanRedaction:
+def redact_text_spans(text: str, *, limit: int | None = None, path: object = None) -> SpanRedaction:
     """Hide each credential-shaped span of free text, and count them.
 
     For file content shown before a write: one key in a comment hides that
@@ -549,26 +604,28 @@ def redact_text_spans(text: str, *, limit: int | None = None, config: bool = Fal
     first ``limit`` characters is returned, cut on original offsets, and
     only ``_SPAN_MARGIN`` more is read so a secret across the cut is found
     whole (security re-review: hidden spans shrink the text, so a cut on the
-    output could show part of a secret). ``config`` reads every line as a
-    config line (a written file's name says so: ``is_config_path``).
+    output could show part of a secret). ``path`` names the file the text
+    is written to: its name says whether every line is a config line
+    (``is_config_path``) and which language it is in (Rule C).
     """
+    config, language = is_config_path(path), _file_language(path)
     if (
         limit is None
         and len(text) > _WINDOW_CHARS
         and '"""' not in text  # a quoted or commented one would flip any parity count
         and "'''" not in text
-        and not _is_entire_url(text)
+        and not _is_one_url(text)
     ):
-        parts, file_config = [], config
+        parts = []
         for window in _windows(text):
-            parts.append(_redact_spans(window, None, config, False, file_config))
+            parts.append(_redact_spans(window, None, config, False, language))
             config = config or _SECTION_RE.search(window) is not None  # carries on
         return SpanRedaction(
             "".join(part.text for part in parts),
             sum(part.secrets for part in parts),
             sum(part.lines for part in parts),
         )
-    return _redact_spans(text, limit, config, True, config)
+    return _redact_spans(text, limit, config, True, language)
 
 
 def _windows(text: str) -> Iterator[str]:
@@ -628,7 +685,7 @@ def _crossing_end(text: str, cut: int) -> int | None:
 
 
 def _redact_spans(
-    text: str, limit: int | None, config: bool, entire: bool, file_config: bool = False
+    text: str, limit: int | None, config: bool, entire: bool, language: str | None = None
 ) -> SpanRedaction:
     """``redact_text_spans`` in one pass; ``entire`` lets a text that is
     one URL be read as one (a window of a longer text never is)."""
@@ -647,11 +704,14 @@ def _redact_spans(
                 end, tail = max(end, read + _READ_ON_CHARS), tail + quote
         text = text[:end] + tail
     stop = len(text) if limit is None else limit
-    tokens = [m.span() for pattern in _TOKEN_PATTERNS for m in pattern.finditer(text)]
+    tokens = [  # Rule C: no clause lets a token cross a line (``basic`` then a command)
+        m.span() for pattern in _TOKEN_PATTERNS for m in pattern.finditer(text)
+        if not _LINE_BREAK_RE.search(text, *m.span())
+    ]
     section = None if config else _SECTION_RE.search(text)
     config_from = 0 if config else section.start() if section else len(text) + 1
     found = (
-        _literal_span(m, m.start() >= config_from, file_config)
+        _literal_span(m, m.start() >= config_from, language)
         for pattern in _SPAN_PATTERNS
         for m in pattern.finditer(text)
     )
@@ -679,7 +739,7 @@ def _redact_spans(
     # spans already hidden; a URL that holds a hidden span counts with it.
     urls = (
         [(0, len(shown))]
-        if entire and _is_entire_url(shown)
+        if entire and _is_one_url(shown)
         else [match.span() for match in _URL_SPAN_RE.finditer(shown)]
     )
     out, pos = [], 0
@@ -716,6 +776,13 @@ def _is_entire_url(value: str) -> bool:
     return bool(_URI_PREFIX_RE.match(value)) and not any(
         char.isspace() and char not in "\t\r\n" for char in value.strip(_URL_EDGE)
     )
+
+
+def _is_one_url(value: str) -> bool:
+    """Whether span mode reads ``value`` as one URL: on one line only (Rule
+    C: urlsplit drops line breaks, so a URL read over lines hid the lines
+    after it, ``reboot`` included)."""
+    return not _LINE_BREAK_RE.search(value) and _is_entire_url(value)
 
 
 def is_secret_key(key: str) -> bool:
@@ -797,7 +864,7 @@ def redact_mapping(data: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def redact_for_review(
-    value: Any, *, config: bool = False, secret: bool = False, limit: int | None = None
+    value: Any, *, path: object = None, secret: bool = False, limit: int | None = None
 ) -> Any:
     """A deep copy of tool-call arguments for the approval card, by Rules A
     and B at every level (round 7): a string is hidden whole only under a key
@@ -808,7 +875,9 @@ def redact_for_review(
     ``value`` whose sibling ``name`` or ``key`` names a secret is one, and so
     is the second item of a ``[secret_name, x]`` pair (round 9). With
     ``limit``, text keeps only what its first ``limit`` characters show, and
-    ends with an ellipsis when it was cut.
+    ends with an ellipsis when it was cut. ``path`` names the file a text,
+    or a mapping's ``content`` member, is written to; any other member is
+    read as text with no file name (round 12).
     """
     if isinstance(value, Mapping):
         named = any(
@@ -818,7 +887,7 @@ def redact_for_review(
         return {
             key: redact_for_review(
                 item,
-                config=config,
+                path=path if key == "content" else None,
                 limit=limit,
                 secret=is_secret_name(key)
                 or (named and str(key).lower() == "value")
@@ -831,11 +900,11 @@ def redact_for_review(
         # ``{"argv": ["passwd", "root"]}`` shows.
         pairs = all(isinstance(item, (list, tuple)) and len(item) == 2 for item in value)
         items = [
-            redact_for_review(item, config=config, limit=limit, secret=secret)
+            redact_for_review(item, path=path, limit=limit, secret=secret)
             if not (pairs and isinstance(item[0], str) and is_secret_name(item[0]))
             else type(item)(
-                (redact_for_review(item[0], config=config, limit=limit),
-                 redact_for_review(item[1], config=config, limit=limit, secret=True))
+                (redact_for_review(item[0], path=path, limit=limit),
+                 redact_for_review(item[1], path=path, limit=limit, secret=True))
             )
             for item in value
         ]
@@ -843,7 +912,7 @@ def redact_for_review(
     if isinstance(value, str):
         if secret and value and not _RUNS_RE.search(value) and not _is_public_key(value):
             return REDACTED
-        shown = redact_text_spans(value, config=config, limit=limit).text
+        shown = redact_text_spans(value, path=path, limit=limit).text
         return shown + "\u2026" if limit is not None and len(value) > limit else shown
     if secret and value is not None and not isinstance(value, bool):
         return REDACTED  # a number; a typed true, false or null is no secret

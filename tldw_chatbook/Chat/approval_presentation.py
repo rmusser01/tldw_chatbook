@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any, Literal
 from unicodedata import category
 
 from tldw_chatbook.MCP.redaction import (
-    is_config_path,
     is_secret_name,
     redact_args,
     redact_for_review,
@@ -148,8 +147,8 @@ def _write_preview(call: MCPPendingCall, disposition: str) -> dict[str, str] | N
         return None
     lines = content.count("\n") + (not content.endswith("\n") and bool(content))
     size = len(content.encode("utf-8", "surrogatepass"))
-    config = is_config_path((call.arguments or {}).get("path"))  # round 7: .env, .ini, ...
-    redacted = redact_text_spans(content, limit=WRITE_PREVIEW_BYTES, config=config)
+    # Its file's name says how its lines read (round 7: .env; round 12: Rule C).
+    redacted = redact_text_spans(content, limit=WRITE_PREVIEW_BYTES, path=(call.arguments or {}).get("path"))
     text, cut = _escaped_prefix(redacted.text)
     cut = cut or len(content) > WRITE_PREVIEW_BYTES
     action = _WRITE_ACTIONS.get(disposition, "Writes the file")

@@ -660,6 +660,7 @@ class ChatApprovalCard(Container):
         self._view_retired = False
         self._presentation_state: dict[str, Any] | None = None
         self._restore_details_scroll: tuple[float, float] | None = None
+        self._details_refocus: Button | None = None  # the Details button a load took focus from
         self._batch_view: ApprovalBatchView | None = None
         self._draft: ApprovalDraft | None = None
         self._presentation_revision: int | None = None
@@ -926,10 +927,12 @@ class ChatApprovalCard(Container):
         page.load_text("")
         # Round 11: the label follows this row's reveal at once, and nothing
         # can be pressed until its page paints; focus moves to the page, as
-        # a disabled button would leave nothing focused.
+        # a disabled button would leave nothing focused, and back once the
+        # page paints (round 12).
         self.query_one("#approval-details-values", Button).label = _VALUES_LABELS[self._details.reveal_values]
         buttons = [self.query_one(f"#approval-details-{name}", Button) for name in ("previous", "next", "values")]
-        if any(button.has_focus for button in buttons):
+        self._details_refocus = next((button for button in buttons if button.has_focus), None)
+        if self._details_refocus is not None:
             page.focus()
         for button in buttons:
             button.disabled = True
@@ -989,12 +992,16 @@ class ChatApprovalCard(Container):
         values = self.query_one("#approval-details-values", Button)
         values.label = _VALUES_LABELS[shown]
         values.disabled = not (shown or page.hidden)
+        refocus, self._details_refocus = self._details_refocus, None
+        if refocus is not None and self.app.focused in (None, area, refocus):
+            # The button pressed, or Close when that one is now disabled.
+            (self.query_one("#approval-details-close", Button) if refocus.disabled else refocus).focus()
 
     def _close_details(self, *, restore_focus: bool = False) -> None:
         if self._details is not None:
             self._details.close()
         self._details_identity = None
-        self._restore_details_scroll = None
+        self._restore_details_scroll = self._details_refocus = None
         for button in self.query("#approval-details-navigation Button"):
             button.display = False
         try:

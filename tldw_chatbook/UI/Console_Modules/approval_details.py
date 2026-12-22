@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING
 from unicodedata import category
 
 from tldw_chatbook.MCP.redaction import (
-    is_config_path,
     is_secret_name,
     redact_args,
     redact_for_review,
@@ -83,7 +82,7 @@ def iter_redacted_details(
         safe = redact_for_review(
             {key: "" if key == raw_text and isinstance(raw, str) else value
              for key, value in arguments.items()},
-            config=is_config_path(arguments.get("path")),
+            path=arguments.get("path"),
         )
         if isinstance(raw, str):
             safe[raw_text] = raw

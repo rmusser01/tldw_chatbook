@@ -1246,8 +1246,9 @@ async def test_show_hidden_values_reveals_one_rows_arguments_until_details_close
         await pilot.press("enter")
         await settle()
         assert [leak for leak in leaks if leak not in page.text] == []
-        # Disabled while it loads, it hands focus to the page (round 11).
-        assert str(values.label) == "Hide values again" and app.focused is page
+        # Disabled while it loads, it hands focus to the page and gets it
+        # back once the page paints (rounds 11 and 12).
+        assert str(values.label) == "Hide values again" and app.focused is values
         assert str(status.render()).endswith(" · Hidden values shown")
 
         # Another row: the reveal resets, and its values stay hidden until
@@ -1302,9 +1303,9 @@ async def test_show_hidden_values_waits_for_the_next_rows_page():
         await settle()
         values.focus()
         await pilot.press("enter")
-        assert app.focused is page  # never nothing
+        assert app.focused in (page, values)  # never nothing, loading or painted
         await settle()
-        assert str(values.label) == "Hide values again" and app.focused is page
+        assert str(values.label) == "Hide values again" and app.focused is values  # round 12
 
         held: list = []
         spawn = card._details._spawn_worker
@@ -1315,9 +1316,47 @@ async def test_show_hidden_values_waits_for_the_next_rows_page():
         values.press()
         await pilot.pause()
         assert card._details.reveal_values is False
+        write_row.focus()  # moved on while it loaded: the paint leaves it there
+        await pilot.pause()
         card._details._spawn_worker = spawn
         for work in held:
             spawn(work)
         await settle()
         assert "S3cr3t" not in page.text and not values.disabled
-        assert str(values.label) == "Show hidden values"
+        assert str(values.label) == "Show hidden values" and app.focused is write_row  # round 12
+
+
+@pytest.mark.asyncio
+async def test_details_paging_keeps_focus_on_the_pressed_button():
+    """TASK-47887 round 12: every page load moved focus to the page text.
+    Once a page paints, focus is back on the button pressed, or on Close
+    when that button is now disabled; never on nothing."""
+    payload = _owner_payload(args={"path": "a.md", "content": "synthetic-body-" * 1000})
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        card.set_batch(payload["calls"], timeout_seconds=0, round_id="p", view=payload["view"])
+        await pilot.pause()
+
+        async def settle() -> None:
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+
+        card.query(".approval-details-open").first().press()
+        await settle()
+        nxt = card.query_one("#approval-details-next", Button)
+        previous = card.query_one("#approval-details-previous", Button)
+        close = card.query_one("#approval-details-close", Button)
+        nxt.focus()
+        pages = 1
+        while not nxt.disabled:
+            await pilot.press("enter")
+            assert app.focused is not None
+            await settle()
+            pages += 1
+            assert app.focused is (nxt if not nxt.disabled else close), pages
+        assert pages > 2
+        previous.focus()
+        await pilot.press("enter")
+        await settle()
+        assert app.focused is previous

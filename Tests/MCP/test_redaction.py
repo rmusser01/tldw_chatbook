@@ -440,7 +440,7 @@ def test_a_short_line_after_a_hidden_run_is_hidden(private_keys):
 _PAD = ("p" * 63 + "\n") * 1023  # the first window cut lands 64 characters later
 
 
-def _windowed(text, monkeypatch, config=False):
+def _windowed(text, monkeypatch, path=None):
     """The windowed result, after checking it read windows and matches the
     one-pass result (``limit`` takes the one-pass path)."""
     from tldw_chatbook.MCP import redaction
@@ -448,9 +448,9 @@ def _windowed(text, monkeypatch, config=False):
     sizes: list[int] = []
     real = redaction._redact_spans
     monkeypatch.setattr(redaction, "_redact_spans", lambda text, *a: sizes.append(len(text)) or real(text, *a))
-    windowed = redaction.redact_text_spans(text, config=config)
+    windowed = redaction.redact_text_spans(text, path=path)
     assert len(sizes) > 1 and max(sizes) < len(text)
-    same = windowed == redaction.redact_text_spans(text, limit=len(text), config=config)
+    same = windowed == redaction.redact_text_spans(text, limit=len(text), path=path)
     assert same  # a bool: pytest's diff of two megabyte strings takes minutes
     return windowed.text
 
@@ -477,25 +477,53 @@ def test_a_key_across_a_window_cut_stays_hidden_whole(private_keys, monkeypatch,
         ("a b\n" + _PAD + "y" * 60 + "\nhttps://h.example/?\naccess_token=s3cr3t\n" + "x\n" * 2000, "s3cr3t"),
         # Round 9: values that span lines, and a value named by its sibling.
         (_PAD + 'password = "' + "s" * 60 + "\n" + "s3cret-line\n" * 10 + '"\n' + "x\n" * 2000, "s3cret-line"),
-        (_PAD + '"password":' + " " * 60 + '\n"s3cret-value"\n' + "x\n" * 2000, "s3cret-value"),
         (_PAD + "name: DB_PASSWORD" + " " * 60 + "\nvalue: s3cret-value\n" + "x\n" * 2000, "s3cret-value"),
         # Round 10: a quote that closes right at a cut, and a pair with its
         # value first (its name lies past the match).
         (_PAD + 'password = "' + "s" * 52 + '\n"\n' + "x\n" * 2000, "s" * 52),
         (_PAD + "value: s3cret-value" + " " * 60 + "\nname: DB_PASSWORD\n" + "x\n" * 2000, "s3cret-value"),
     ],
-    ids=["section", "unterminated-begin", "mismatched-end", "url-window", "dq-lines", "next-line",
+    ids=["section", "unterminated-begin", "mismatched-end", "url-window", "dq-lines",
          "name-value", "close-at-cut", "value-name"],
 )
 def test_nothing_a_span_covers_is_cut_by_a_window(monkeypatch, text, secret):
     assert secret not in _windowed(text, monkeypatch)
 
 
-def test_a_block_scalar_in_a_config_file_is_not_cut_by_a_window(monkeypatch):
-    """A block body is hidden in a config file only (round 11)."""
-    text = _PAD + "password: |\n" + "  s3cretvalue\n" * 10 + "x\n" * 2000
-    assert "s3cretvalue" not in _windowed(text, monkeypatch, config=True)
+@pytest.mark.parametrize(
+    "text, path",
+    [
+        (_PAD + "password: |\n" + "  s3cretvalue\n" * 10 + "x\n" * 2000, "app.yaml"),
+        (_PAD + '"password":' + " " * 60 + '\n"s3cretvalue"\n' + "x\n" * 2000, "app.json"),
+    ],
+    ids=["yaml-block", "json-next-line"],
+)
+def test_a_value_on_later_lines_is_not_cut_by_a_window_in_its_language(monkeypatch, text, path):
+    """Rule C (round 12): a block body only in YAML, a next-line value only
+    in JSON; anywhere else, a script or a shell-sourced .env, they show."""
+    assert "s3cretvalue" not in _windowed(text, monkeypatch, path=path)
+    assert "s3cretvalue" in _windowed(text, monkeypatch, path=".env")
     assert "s3cretvalue" in _windowed(text, monkeypatch)
+
+
+def test_the_written_files_language_covers_only_its_content_in_the_summary():
+    """Round 12 (Minor 5): with ``path: app.yaml``, a sibling argument is
+    judged as text with no file name, so its block body shows."""
+    from tldw_chatbook.Chat.approval_formatting import summarize_arguments
+
+    body = "token: |\n  QUJD\n"
+    shown = summarize_arguments({"path": "app.yaml", "content": body, "script": body})
+    assert '"content":"token: |\\n  ***\\n"' in shown and '"script":"token: |\\n  QUJD\\n"' in shown, shown
+
+
+def test_a_token_or_url_across_a_line_break_shows():
+    """Rule C (round 12): no clause lets a token after ``basic`` or a URL
+    read across lines hide the next line (a shell runs it)."""
+    from tldw_chatbook.MCP.redaction import redact_text_spans
+
+    assert redact_text_spans("echo basic\n/usr/local/bin/x1234567890abcdef\n").text.endswith("/x1234567890abcdef\n")
+    assert redact_text_spans("Authorization: Basic dXNlcjpwYXNzd29yZDEy\n").text == "Authorization: ***\n"
+    assert redact_text_spans("https://h.example/?token=a\nreboot\n").text == "https://h.example/?token=%2A%2A%2A\nreboot\n"
 
 
 def _encoded_lines(count):
@@ -550,14 +578,18 @@ def test_a_public_key_shows_after_a_secret_flag_and_in_the_target():
     assert redact_args(argv, secret_name=is_secret_name) == argv
     # Round 11: only a whole public-key line is exempt, not its prefix.
     assert redact_args(["--password", "ssh-rsa hunter2"], secret_name=is_secret_name) == ["--password", "***"]
+    # Round 12: an authorized_keys line with options is one, command and all.
+    line = 'command="/usr/bin/backup",no-pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 x@y'
+    assert redact_args(["--ssh-key", line, f"--ssh-key={line}"], secret_name=is_secret_name)[1:] == [line, f"--ssh-key={line}"]
     assert key in _display_target({"name": "web-1", "ssh_keys": [key]}, "mcp")
 
 
-def test_a_text_that_is_one_url_is_read_in_one_pass():
-    from tldw_chatbook.MCP.redaction import redact_text_spans
-
+def test_a_url_over_lines_is_read_line_by_line(monkeypatch):
+    """Rule C (round 12): a URL over lines was read as one, and urlsplit
+    dropped the line breaks, so every line after it vanished into a value."""
     text = "https://h.example/?q=1\n" + "x\n" * 40_000 + "&access_token=s3cr3t"
-    assert redact_text_spans(text) == redact_text_spans(text, limit=len(text))
+    shown = _windowed(text, monkeypatch)
+    assert shown.endswith("x\n&access_token=***") and shown.count("\n") == text.count("\n")
 
 
 @pytest.mark.parametrize(

@@ -11,7 +11,7 @@ import json
 import re
 from typing import Any, Mapping
 
-from tldw_chatbook.MCP.redaction import is_config_path, redact_for_review
+from tldw_chatbook.MCP.redaction import redact_for_review
 
 RATIONALE_DISPLAY_CAP = 240
 CONTEXT_LABEL = "Agent stated reason:"
@@ -138,7 +138,7 @@ def summarize_arguments(arguments: Mapping[str, Any] | None) -> str:
     try:
         arguments = dict(arguments or {})
         redacted = redact_for_review(
-            arguments, config=is_config_path(arguments.get("path")), limit=_ARGS_SUMMARY_LIMIT
+            arguments, path=arguments.get("path"), limit=_ARGS_SUMMARY_LIMIT
         )
     except Exception:  # noqa: BLE001 -- a bad arg must never crash rendering
         return "{\u2026}"  # never the raw arguments: they were not redacted
