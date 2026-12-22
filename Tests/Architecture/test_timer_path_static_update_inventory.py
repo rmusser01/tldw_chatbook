@@ -154,6 +154,65 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
     #    SchedulesWorkbench._update_static_content were drained onto
     #    `repaint_static(..., layout=True)` (TASK-45709 / ADR-415) and no
     #    longer require manual CLASSIFIED_SITES entries.
+    # -- tldw_chatbook/UI/Watchlists_Modules/radar_review_dialog.py
+    (
+        "tldw_chatbook/UI/Watchlists_Modules/radar_review_dialog.py",
+        "ReviewDialog._clear",
+        "self.query_one('#review-result', Static)",
+    ): (
+        "NOT-PER-TICK: the 5 s recheck only reads. It paints when the saved "
+        "evidence stopped matching, and that clears the comparison and the pair, "
+        "without which _recheck starts nothing. Cleared or new text changes "
+        "height, so it keeps the layout pass."
+    ),
+    (
+        "tldw_chatbook/UI/Watchlists_Modules/radar_review_dialog.py",
+        "ReviewDialog._clear_draft",
+        "self.query_one('#review-diff', Static)",
+    ): (
+        "NOT-PER-TICK: the 5 s recheck only reads. It paints when the saved "
+        "evidence stopped matching, and that clears the comparison and the pair, "
+        "without which _recheck starts nothing. Cleared or new text changes "
+        "height, so it keeps the layout pass."
+    ),
+    (
+        "tldw_chatbook/UI/Watchlists_Modules/radar_review_dialog.py",
+        "ReviewDialog._message",
+        "self.query_one('#review-status', Static)",
+    ): (
+        "NOT-PER-TICK: the 5 s recheck only reads. It paints when the saved "
+        "evidence stopped matching, and that clears the comparison and the pair, "
+        "without which _recheck starts nothing. Cleared or new text changes "
+        "height, so it keeps the layout pass."
+    ),
+    (
+        "tldw_chatbook/UI/Watchlists_Modules/radar_review_dialog.py",
+        "ReviewDialog._show_pair",
+        "self.query_one('#pair-result', Static)",
+    ): (
+        "NOT-PER-TICK: the 5 s recheck only reads. It paints when the saved "
+        "evidence stopped matching, and that clears the comparison and the pair, "
+        "without which _recheck starts nothing. Cleared or new text changes "
+        "height, so it keeps the layout pass."
+    ),
+    (
+        "tldw_chatbook/UI/Watchlists_Modules/radar_review_dialog.py",
+        "ReviewDialog._run_action",
+        "self.query_one('#review-diff', Static)",
+    ): (
+        "NOT-PER-TICK: the 5 s recheck runs this method with action 'validate', "
+        "which returns before this line. Only the button that asked for the text "
+        "reaches it, and the new text changes height."
+    ),
+    (
+        "tldw_chatbook/UI/Watchlists_Modules/radar_review_dialog.py",
+        "ReviewDialog._run_action",
+        "self.query_one('#review-result', Static)",
+    ): (
+        "NOT-PER-TICK: the 5 s recheck runs this method with action 'validate', "
+        "which returns before this line. Only the button that asked for the text "
+        "reaches it, and the new text changes height."
+    ),
     # -- tldw_chatbook/UI/Screens/scheduling/briefing_summary.py
     (
         "tldw_chatbook/UI/Screens/scheduling/briefing_summary.py",
@@ -1484,6 +1543,19 @@ EXPECTED_CLOCK_ROOTS: frozenset[tuple[str, str, str | None, str]] = frozenset(
             "tldw_chatbook/Widgets/Console/console_access.py",
             "ConsoleAccessButton",
             "_poll_access",
+        ),
+        (
+            "set_interval",
+            "tldw_chatbook/UI/Watchlists_Modules/radar_review_dialog.py",
+            "ReviewDialog",
+            "_recheck",
+        ),
+        # Starts a worker at most once a minute. It paints nothing.
+        (
+            "set_interval",
+            "tldw_chatbook/app.py",
+            "TldwCli",
+            "_tick_radar_analysis",
         ),
         (
             "_create_interval",
