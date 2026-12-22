@@ -12,7 +12,7 @@ labels:
   - permissions
 dependencies: []
 references:
-  - backlog/decisions/417-console-effective-access.md
+  - backlog/decisions/424-console-effective-access.md
   - Docs/superpowers/plans/2026-12-13-console-effective-access.md
   - Docs/Architecture/console.md
   - tldw_chatbook/Widgets/Console/console_status_chips.py
@@ -56,7 +56,7 @@ Keep the current run’s effective access visible. When a change applies only to
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: yes
-ADR path: backlog/decisions/417-console-effective-access.md
+ADR path: backlog/decisions/424-console-effective-access.md
 Reason: The status bar combines run authority and mutable permission settings.
 
 1. Test and implement a read-only comparison of admitted access, current restrictions and next-run settings.
@@ -71,7 +71,7 @@ See Docs/superpowers/plans/2026-12-13-console-effective-access.md.
 <!-- SECTION:NOTES:BEGIN -->
 Pinned Access beside the Console status text and added a keyboard-accessible details dialog. The dialog loads its own stylesheet on first open to preserve the [ADR-097](../decisions/097-boot-budget-ratchets.md) startup budget. The dialog compares current and next-run settings, identifies temporary grant owners and links to Permissions, Profiles and Privacy & Security. Narrow terminals use RO and RW and retain the shell and kill-switch warnings.
 
-Chat/console_effective_access.py projects the selected chat’s live state. The controller and agent reply capture the actual admission and release it with the owning stream. Selected folders now retain exclusions frozen before their first tool call. The display reads the strict permission snapshot, never repairs a damaged store and never probes SSH. See backlog/decisions/417-console-effective-access.md and Docs/Architecture/console.md.
+Chat/console_effective_access.py projects the selected chat’s live state. The controller and agent reply capture the actual admission and release it with the owning stream. Selected folders now retain exclusions frozen before their first tool call. The display reads the strict permission snapshot, never repairs a damaged store and never probes SSH. See backlog/decisions/424-console-effective-access.md and Docs/Architecture/console.md.
 
 The access timer awaits each off-loop read. It reuses one immutable permission snapshot for display until the store, file stamp, configuration generation or recovery epoch changes. Shell arming and temporary grants stay live. Corrupt permissions show as unavailable. Both idle scenarios measured zero storage admissions with unchanged thresholds.
 

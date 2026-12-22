@@ -12,9 +12,9 @@ labels:
   - tools
 dependencies: []
 references:
-  - backlog/decisions/416-console-request-tool-visibility.md
+  - backlog/decisions/423-console-request-tool-visibility.md
   - backlog/decisions/104-token-budgeted-agent-tool-disclosure.md
-  - backlog/decisions/417-console-effective-access.md
+  - backlog/decisions/424-console-effective-access.md
 parent_task_id: TASK-659
 ---
 
@@ -35,8 +35,8 @@ Show which tools the selected chat offers the main agent and explain why the lis
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: yes
-ADR path: backlog/decisions/416-console-request-tool-visibility.md
-Reason: Extend the read-only view in ADR-417 across the request boundary, preserving ADR-104 discovery.
+ADR path: backlog/decisions/423-console-request-tool-visibility.md
+Reason: Extend the read-only view in ADR-424 across the request boundary, preserving ADR-104 discovery.
 
 1. Reproduce missing request tool names in the service, bridge and Access details.
 2. Observe only names in the main agent request after assembly. Bind updates to one live chat admission and retain the existing first-request count.
@@ -49,7 +49,7 @@ Reason: Extend the read-only view in ADR-417 across the request boundary, preser
 <!-- SECTION:NOTES:BEGIN -->
 Console Access details now shows the agent runtime and the latest main request’s runtime and catalog tools. Agents/agent_request_execution.py publishes names only through AgentService and the Console bridge. Chat/console_effective_access.py binds updates to a single admission. Chat/console_chat_controller.py distinguishes direct replies and Widgets/Console/console_access.py clears stale views. Helper calls and late callbacks cannot replace a new run’s names.
 
-Followed backlog/decisions/416-console-request-tool-visibility.md and Docs/superpowers/plans/2026-12-19-console-request-tool-visibility.md. Updated the Console guide, architecture and parent criterion to reflect ADR-104 discovery. No change to permission enforcement, schema selection, dependencies or licensing.
+Followed backlog/decisions/423-console-request-tool-visibility.md and Docs/superpowers/plans/2026-12-19-console-request-tool-visibility.md. Updated the Console guide, architecture and parent criterion to reflect ADR-104 discovery. No change to permission enforcement, schema selection, dependencies or licensing.
 
 130 targeted runtime, bridge, budget and UI tests passed, plus 8 Settings checks and 11 architecture checks. Ruff gate and touched-file suppression check passed. No new formatting or Bandit findings. Repository-wide screen preload remains over its limit of 558. Isolated before and after censuses were identical at 562 modules and 428086 lines. The global suppression gate reports 16 files outside this change. No baselines changed.
 <!-- SECTION:NOTES:END -->

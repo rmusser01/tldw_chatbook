@@ -149,7 +149,7 @@ not supply the earlier ordinary physical execution owner or its borrowers
 
 `max_live_subagents` (default 3), `subagents_outlive_turn`, `prune_stale_tool_results` and related prune keys, run-log eviction keys. Run ceilings come from `[console] agent_max_*` (see [console.md](./console.md)).
 
-Settings → Console Behavior reads and writes `[console] agent_max_subagents` (2 launches per run, zero disables launches) and `agent_max_subagent_result_chars` (4,000 characters, minimum 1). The resolver in `Chat/console_agent_bridge.py` reads both for the next budget. The display estimates ordinary provider turns across the primary run and its helper launches. Fleet admission and automatic work retain their separate limits. See [ADR-415](../../backlog/decisions/415-console-helper-limits.md).
+Settings → Console Behavior reads and writes `[console] agent_max_subagents` (2 launches per run, zero disables launches) and `agent_max_subagent_result_chars` (4,000 characters, minimum 1). The resolver in `Chat/console_agent_bridge.py` reads both for the next budget. The display estimates ordinary provider turns across the primary run and its helper launches. Fleet admission and automatic work retain their separate limits. See [ADR-422](../../backlog/decisions/422-console-helper-limits.md).
 
 The seven editable limits also accept sparse overrides in
 `[console.workspace_budgets."<workspace ID>"]`. The Settings scope selector
