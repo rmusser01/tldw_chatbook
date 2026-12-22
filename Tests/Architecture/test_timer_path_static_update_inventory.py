@@ -276,6 +276,23 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
         "behaviour change for a gain that is one coalesced layout pass per "
         "second."
     ),
+    # -- tldw_chatbook/Widgets/Console/console_access.py
+    (
+        "tldw_chatbook/Widgets/Console/console_access.py",
+        "ConsoleAccessModal.update_view",
+        "self.query_one('#access-details', Static)",
+    ): (
+        "NOT-PER-TICK: ConsoleAccessButton._publish returns when the polled view "
+        "equals the shown one; changed copy varies in height, so it needs layout."
+    ),
+    (
+        "tldw_chatbook/Widgets/Console/console_access.py",
+        "ConsoleAccessModal.update_view",
+        "self.query_one('#access-changes', Static)",
+    ): (
+        "NOT-PER-TICK: ConsoleAccessButton._publish returns when the polled view "
+        "equals the shown one; changed copy varies in height, so it needs layout."
+    ),
     # -- tldw_chatbook/Widgets/Console/console_composer_bar.py
     (
         "tldw_chatbook/Widgets/Console/console_composer_bar.py",
@@ -1476,6 +1493,13 @@ CLASSIFIED_ROOTS: dict[tuple[str, str, str], str] = {}
 EXPECTED_CLOCK_ROOTS: frozenset[tuple[str, str, str | None, str]] = frozenset(
     {
         # kind, file, class, callback
+        # TASK-659.1: reads access off-loop; repaints only when it changed.
+        (
+            "set_interval",
+            "tldw_chatbook/Widgets/Console/console_access.py",
+            "ConsoleAccessButton",
+            "_poll_access",
+        ),
         (
             "_create_interval",
             "tldw_chatbook/UI/Console_Modules/fleet.py",

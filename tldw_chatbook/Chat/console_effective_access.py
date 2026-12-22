@@ -434,9 +434,15 @@ def read_access(
     app: Any, request: AccessRequest, *, policy_reader: AccessPolicyReader | None = None
 ) -> AccessView:
     """Read live state off-loop. Return display strings without authority or paths."""
-    registry = getattr(app, "workspace_registry_service", None)
-    service = getattr(app, "unified_mcp_service", None)
-    runtime = getattr(app, "raw_cli_runtime", None)
+    from ..app_services import (
+        read_mcp_service,
+        read_raw_cli_runtime,
+        read_workspace_registry,
+    )
+
+    registry = read_workspace_registry(app)
+    service = read_mcp_service(app)
+    runtime = read_raw_cli_runtime(app)
     run = request.run
     with operation_owned_connection(getattr(registry, "db", None)):
         upcoming_profile = _read(lambda: _profile(registry, request.workspace_id))
