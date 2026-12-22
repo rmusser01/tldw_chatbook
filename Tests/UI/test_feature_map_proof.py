@@ -33,6 +33,8 @@ def test_strip_remote_fonts_drops_cdnjs_and_keeps_local() -> None:
 
 
 def test_evaluate_visual_invariants_flags_broken_text_repr_screen_and_landmarks() -> None:
+    import json
+
     from scripts.feature_map_runtime import evaluate_visual_invariants
 
     good_state = {
@@ -56,6 +58,19 @@ def test_evaluate_visual_invariants_flags_broken_text_repr_screen_and_landmarks(
         )
         == []
     )
+    # Laid out at full size, but wholly below a 52-row screen.
+    offscreen = json.loads(json.dumps(good_state))
+    offscreen["viewport"] = {"width": 235, "height": 52}
+    offscreen["landmarks"]["#console-native-composer"]["region"]["y"] = 52
+    assert evaluate_visual_invariants(
+        "Console ready to send",
+        offscreen,
+        expected_screen="ChatScreen",
+        required_selectors=("#console-native-composer",),
+    ) == [
+        "required landmark is off screen: #console-native-composer "
+        "({'x': 1, 'y': 52, 'width': 200, 'height': 5})"
+    ]
 
     bad_failures = evaluate_visual_invariants(
         "Traceback (most recent call last): <Widget object at 0x1234abcd>",
@@ -158,6 +173,8 @@ def test_run_journeys_cli_unlinks_stale_artifacts_before_spawn(
     stale_proof = journey_dir / "proof.json"
     stale_svg = journey_dir / "frame.svg"
     stale_txt = journey_dir / "frame.txt"
+    stale_summary = tmp_path / "summary.json"
+    stale_summary.write_text('{"all_passed": true}', encoding="utf-8")
     stale_proof.write_text(
         json.dumps({"journey_id": "home", "passed": True, "failures": []}),
         encoding="utf-8",
@@ -171,6 +188,7 @@ def test_run_journeys_cli_unlinks_stale_artifacts_before_spawn(
         observed_during_spawn["proof_exists"] = stale_proof.exists()
         observed_during_spawn["svg_exists"] = stale_svg.exists()
         observed_during_spawn["txt_exists"] = stale_txt.exists()
+        observed_during_spawn["summary_exists"] = stale_summary.exists()
         return subprocess.CompletedProcess(
             args=["python"], returncode=1, stdout="", stderr="simulated crash"
         )
@@ -182,6 +200,7 @@ def test_run_journeys_cli_unlinks_stale_artifacts_before_spawn(
         "proof_exists": False,
         "svg_exists": False,
         "txt_exists": False,
+        "summary_exists": False,
     }
     assert summary["all_passed"] is False
     assert summary["failed"] == 1
@@ -198,10 +217,18 @@ def test_run_journeys_cli_handles_corrupt_proof_json_without_aborting_batch(
     from scripts import feature_map
 
     calls: list[str] = []
+    child_temp_dirs: list[Path] = []
 
-    def fake_subprocess_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    def fake_subprocess_run(
+        cmd: list[str], *, env: dict[str, str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
         jid = cmd[cmd.index("--_run-one") + 1]
         calls.append(jid)
+        child_temp_dirs.append(Path(env["TMPDIR"]))
+        if jid == "library":
+            # A killed child cannot remove its own profile.
+            (child_temp_dirs[-1] / "profile").mkdir()
+            raise subprocess.TimeoutExpired(cmd, 90.0, stderr=b"stuck opening Library")
         jdir = tmp_path / jid
         jdir.mkdir(parents=True, exist_ok=True)
         if jid == "home":
@@ -214,14 +241,18 @@ def test_run_journeys_cli_handles_corrupt_proof_json_without_aborting_batch(
         return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(feature_map.subprocess, "run", fake_subprocess_run)  # type: ignore[attr-defined]
-    summary = feature_map.run_journeys_cli(["home", "console"], out_dir=tmp_path)
+    summary = feature_map.run_journeys_cli(["home", "library", "console"], out_dir=tmp_path)
 
-    assert calls == ["home", "console"]
-    assert summary["total"] == 2
-    assert summary["failed"] == 1
+    assert calls == ["home", "library", "console"]
+    assert summary["total"] == 3
+    assert summary["failed"] == 2
     assert summary["passed"] == 1
     assert "corrupt proof.json" in summary["journeys"][0]["failures"][0]
-    assert summary["journeys"][1]["passed"] is True
+    assert summary["journeys"][1]["failures"] == [
+        "timed out after 90.0s: stuck opening Library"
+    ]
+    assert summary["journeys"][2]["passed"] is True
+    assert not any(directory.exists() for directory in child_temp_dirs)
 
 
 def test_run_single_journey_capture_error_never_masks_drive_exception(
@@ -230,6 +261,11 @@ def test_run_single_journey_capture_error_never_masks_drive_exception(
     import json
     from contextlib import asynccontextmanager
     from scripts import feature_map
+    from Tests import real_profile_guard
+
+    # run_single_journey drains the guard; in this process that would hide
+    # another test's refusals from the session-end check.
+    monkeypatch.setattr(real_profile_guard, "take_violations", list)  # type: ignore[attr-defined]
 
     @asynccontextmanager
     async def fake_boot(**_kwargs: object):

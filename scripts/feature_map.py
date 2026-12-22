@@ -428,6 +428,9 @@ def run_journeys_cli(
         f"{REPO_ROOT}{os.pathsep}{existing_pp}" if existing_pp else str(REPO_ROOT)
     )
 
+    # An interrupted batch must not leave the previous run's verdict behind.
+    (out_dir / "summary.json").unlink(missing_ok=True)
+
     results: list[dict[str, Any]] = []
     size_arg = f"{size[0]}x{size[1]}"
     for jid in journey_ids:
@@ -447,15 +450,21 @@ def run_journeys_cli(
         for artifact in (proof_path, journey_dir / "frame.svg", journey_dir / "frame.txt"):
             artifact.unlink(missing_ok=True)
         try:
-            proc = subprocess.run(
-                cmd,
-                cwd=REPO_ROOT,
-                env=child_env,
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
-                check=False,
-            )
+            # The parent owns the child's temp directory: a child killed at the
+            # timeout cannot remove its own profile.
+            with tempfile.TemporaryDirectory(
+                prefix="fmap-", ignore_cleanup_errors=True
+            ) as child_tmp:
+                proc = subprocess.run(
+                    cmd,
+                    cwd=REPO_ROOT,
+                    env=child_env
+                    | {"TMPDIR": child_tmp, "TEMP": child_tmp, "TMP": child_tmp},
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout_s,
+                    check=False,
+                )
             if proof_path.is_file():
                 try:
                     parsed = json.loads(proof_path.read_text(encoding="utf-8"))
@@ -514,14 +523,20 @@ def run_journeys_cli(
                     "state": {},
                     "metrics": {},
                 }
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as timeout_exc:
+            # The partial output is bytes on POSIX even with text=True.
+            partial = timeout_exc.stderr or timeout_exc.stdout or b""
+            if isinstance(partial, bytes):
+                partial = partial.decode("utf-8", errors="replace")
             entry = {
                 "schema_version": SCHEMA_VERSION,
                 "journey_id": jid,
                 "destination": JOURNEYS[jid].destination,
                 "passed": False,
                 "duration_s": round(time.monotonic() - started, 3),
-                "failures": [f"timed out after {timeout_s}s"],
+                "failures": [
+                    f"timed out after {timeout_s}s: {partial.strip()[-400:]}"
+                ],
                 "real_profile_violations": [],
                 "artifacts": {},
                 "state": {},

@@ -280,6 +280,7 @@ def evaluate_visual_invariants(
         )
 
     landmarks = state.get("landmarks") or {}
+    viewport = state.get("viewport")
     for selector in required_selectors:
         info = landmarks.get(selector)
         if not info or not info.get("found"):
@@ -291,6 +292,11 @@ def evaluate_visual_invariants(
         region = info.get("region")
         if not region or region.get("width", 0) <= 0 or region.get("height", 0) <= 0:
             failures.append(f"required landmark has zero rendered size: {selector} ({region})")
+        elif viewport and not (
+            -region["width"] < region["x"] < viewport["width"]
+            and -region["height"] < region["y"] < viewport["height"]
+        ):
+            failures.append(f"required landmark is off screen: {selector} ({region})")
 
     lower_text = plain_text.lower()
     for token in required_text:

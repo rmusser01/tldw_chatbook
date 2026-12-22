@@ -124,10 +124,11 @@ async def _file_notes(app, pilot) -> Path:
     )
     screen.query_one("#library-notes-source-files", Button).press()
     await _wait(
-        pilot, lambda: bool(screen.query("#file-notes-choose-root")), "Choose folder"
+        pilot, lambda: bool(screen.query("#file-notes-empty-choose")), "Choose folder"
     )
     workspace = screen.query_one(LibraryFileNotesWorkspace)
-    workspace.query_one("#file-notes-choose-root", Button).focus()
+    # Before a folder is linked, the empty state's button is the visible one.
+    workspace.query_one("#file-notes-empty-choose", Button).focus()
     await pilot.press("enter")
     await _wait(
         pilot,

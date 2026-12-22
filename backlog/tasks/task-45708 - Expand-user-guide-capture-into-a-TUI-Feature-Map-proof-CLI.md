@@ -64,4 +64,12 @@ Implemented the shared TUI Feature Map proof engine, CLI, and real-`TldwCli` hea
 - `.venv/bin/python scripts/check_ui_pr_gate_census.py`: OK (2147 entries, floor 2147).
 - `.venv/bin/ruff check scripts/feature_map_runtime.py scripts/feature_map.py scripts/capture_user_guide.py Tests/UI/test_feature_map_proof.py`: All checks passed.
 - `.venv/bin/python scripts/check_backlog_task_files.py`: Verified readable frontmatter and owned-section markers.
+
+**Local review fixes (2026-12-22):**
+- `library-file-notes` (and the `file-notes` screenshot target) press `#file-notes-empty-choose`: `dev` hides `#file-notes-choose-root` until a folder is linked, so the journey always timed out.
+- A required landmark laid out wholly outside the viewport now fails the layout check.
+- The parent owns each child's temp directory, so a timed-out journey leaves no profile behind, and its failure carries the tail of the child's output.
+- A rerun removes the previous `summary.json` before the first journey.
+- The in-process journey test no longer drains the session's `real_profile_guard` record.
+- Evidence: all 10 journeys passed on the real `TldwCli` (run with `--timeout 240` on a heavily loaded Mac), and `Tests/CI` gave 2537 passed.
 <!-- SECTION:NOTES:END -->
