@@ -4,7 +4,7 @@
 
 ```text
 ADR required: yes
-ADR path: backlog/decisions/421-static-typecheck-gate.md
+ADR path: backlog/decisions/429-static-typecheck-gate.md
 Reason: Introduces pinned mypy==2.3.0 static type-checking in CI and preflight, --no-site-packages + --platform linux determinism rules, layer-ordered scope progression, and per-file ratcheting.
 ```
 
@@ -76,7 +76,7 @@ Create `Tests/lint/test_mypy_gate.py`:
 
 ```python
 #!/usr/bin/env python3
-"""Stdlib unit tests for Tests/lint/mypy_gate.py (TASK-45706, ADR-421)."""
+"""Stdlib unit tests for Tests/lint/mypy_gate.py (TASK-45706, ADR-429)."""
 
 from __future__ import annotations
 
@@ -328,7 +328,7 @@ Expected: FAIL (`ImportError: cannot import name 'mypy_gate'`)
 Edit `pyproject.toml` lines 706–716:
 
 ```toml
-# Typecheck gate (TASK-45706, ADR-421): syntax/uncoded errors must stay at zero;
+# Typecheck gate (TASK-45706, ADR-429): syntax/uncoded errors must stay at zero;
 # remaining errors in gated layers are ratcheted per file via
 # Tests/lint/mypy_baseline.tsv. CI pins mypy==2.3.0 (see .github/workflows/lint.yml).
 [tool.mypy]
@@ -364,7 +364,7 @@ Create `Tests/lint/mypy_gate.py`:
 
 ```python
 #!/usr/bin/env python3
-"""Per-file mypy ratchet gate (TASK-45706, ADR-421).
+"""Per-file mypy ratchet gate (TASK-45706, ADR-429).
 
 Reads ``[tool.mypy].files`` from ``pyproject.toml``, runs mypy with NDJSON
 output (pinned ``--python-version 3.12``, ``--platform linux``,
@@ -630,7 +630,7 @@ def write_baseline(
 ) -> None:
     """Write sorted per-file mypy ratchet baseline TSV."""
     lines = [
-        "# mypy per-file ratchet baseline (TASK-45706; ADR-421 backlog/decisions/421-static-typecheck-gate.md)",
+        "# mypy per-file ratchet baseline (TASK-45706; ADR-429 backlog/decisions/429-static-typecheck-gate.md)",
         f"# generated with: {mypy_version}",
         "# platform: linux; python_version: 3.12; no_site_packages: true",
         "# format: <posix_rel_path>\\t<code>\\t<count>",
@@ -911,7 +911,7 @@ Expected: All PASS.
 
 - [ ] **Step 5: Update `TASK-45706` (`status: Done`, checked ACs, Implementation Plan & Implementation Notes)**
 
-Update `backlog/tasks/task-45706 - Add-ratcheted-static-type-checking-gate-to-CI.md` with checked ACs (`#1`–`#4`), ADR-421 / spec / plan links, concise Implementation Notes, and `status: Done`, then re-run `.venv/bin/python scripts/check_backlog_task_files.py`.
+Update `backlog/tasks/task-45706 - Add-ratcheted-static-type-checking-gate-to-CI.md` with checked ACs (`#1`–`#4`), ADR-429 / spec / plan links, concise Implementation Notes, and `status: Done`, then re-run `.venv/bin/python scripts/check_backlog_task_files.py`.
 
 - [ ] **Step 6: Commit Task 3**
 

@@ -785,46 +785,78 @@ def _qualified_store_kernel_dispatch(source_path, symbol, call):
         return False
     return "if not self._kernel_sqlite_owner:" in source_path.read_text()
 
-# CalDAV credential recovery reads one fixed owner, always read-only: the exact
-# reviewed opens per function, and the owner binding the first one relies on.
+# CalDAV credential recovery reads one fixed owner, always read-only. Per
+# function: every reviewed open, then every statement that binds a name those
+# opens rely on. An extra open, a changed one or another binding is rejected.
 _CALDAV_VALIDATION_OPENS = {
     ("tldw_chatbook/Backup_Recovery/credentials", "_rewrite_caldav_db_refs"): (
-        {
+        [
             "open_recovery_validation(installed.owner_id, source_path, "
             "writable=False, with_restrictions=True)"
-        },
-        ["installed = _installed_owner(CALENDAR_CALDAV_OWNER)"],
+        ],
+        [
+            "installed = _installed_owner(CALENDAR_CALDAV_OWNER)",
+            "source_path = _staged_path(staging, source_path)",
+        ],
     ),
     (
         "tldw_chatbook/Backup_Recovery/rollback_credentials",
         "_verify_caldav_archive_identity",
     ): (
-        {
+        [
             "open_recovery_validation('calendar.local', archive_db, writable=False)",
             "open_recovery_validation('calendar.local', leaf, writable=False)",
-        },
+        ],
         [],
     ),
+}
+_CALDAV_VALIDATION_NAMES = {
+    "CALENDAR_CALDAV_OWNER",
+    "_installed_owner",
+    "_staged_path",
+    "archive_db",
+    "installed",
+    "leaf",
+    "open_recovery_validation",
+    "source_path",
 }
 
 
 def _qualified_caldav_validation(
-    source_path: Path, production_module: str, symbol: str, call: ast.Call
+    source_path: Path, production_module: str, symbol: str
 ) -> bool:
     if (production_module, symbol) not in _CALDAV_VALIDATION_OPENS:
         return False
     opens, bindings = _CALDAV_VALIDATION_OPENS[production_module, symbol]
-    function = next(
+    functions = [
         node
-        for node in _parse_source(source_path).body
-        if isinstance(node, ast.FunctionDef) and node.name == symbol
-    )
-    return ast.unparse(call) in opens and bindings == [
-        ast.unparse(node)
-        for node in ast.walk(function)
-        if isinstance(node, ast.Assign)
-        and any(ast.unparse(target) == "installed" for target in node.targets)
+        for node in ast.walk(_parse_source(source_path))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == symbol
     ]
+    if len(functions) != 1:
+        return False
+    nodes = list(ast.walk(functions[0]))
+    # Every form of assignment stores a Name, so the count covers them all.
+    stored = [
+        node.id
+        for node in nodes
+        if isinstance(node, ast.Name)
+        and not isinstance(node.ctx, ast.Load)
+        and node.id in _CALDAV_VALIDATION_NAMES
+    ]
+    statements = [ast.unparse(node) for node in nodes if isinstance(node, ast.Assign)]
+    return (
+        sorted(
+            ast.unparse(node)
+            for node in nodes
+            if isinstance(node, ast.Call)
+            and ast.unparse(node.func) == "open_recovery_validation"
+        )
+        == opens
+        and len(stored) == len(bindings)
+        and all(statements.count(binding) == 1 for binding in bindings)
+    )
 
 
 def _private_sqlite_seam_violations(
@@ -840,7 +872,7 @@ def _private_sqlite_seam_violations(
         if seam_name == "open_recovery_validation":
             if _qualified_fixed_validation_dispatch(source_path, production_module, symbol, call):
                 continue
-            if _qualified_caldav_validation(source_path, production_module, symbol, call):
+            if _qualified_caldav_validation(source_path, production_module, symbol):
                 continue
             if (
                 (production_module, symbol) in {
@@ -1543,14 +1575,26 @@ def test_validation_guard_rejects_unqualified_candidate_open(tmp_path):
     assert len(violations) == 1 and "unqualified recovery validation" in violations[0]
 
 
+_CALDAV_OPEN = "installed.owner_id, source_path, writable=False, with_restrictions=True"
+_CALDAV_OWNER = "    installed = _installed_owner(CALENDAR_CALDAV_OWNER)\n    row_ids"
+_CALDAV_STAGED = "        source_path = _staged_path(staging, source_path)\n"
+
+
 @pytest.mark.parametrize(
     "name,before,after",
     [
-        ("credentials", "installed.owner_id, source_path, writable=False", "owner, source_path, writable=False"),
-        ("credentials", "installed.owner_id, source_path, writable=False", "installed.owner_id, source_path, writable=True"),
-        ("credentials", "installed = _installed_owner(CALENDAR_CALDAV_OWNER)\n    row_ids", "installed = _installed_owner(owner)\n    row_ids"),
+        ("credentials", _CALDAV_OPEN, _CALDAV_OPEN.replace("installed.owner_id", "owner")),
+        ("credentials", _CALDAV_OPEN, _CALDAV_OPEN.replace("writable=False", "writable=True")),
+        ("credentials", _CALDAV_OPEN, _CALDAV_OPEN.replace(", with_restrictions=True", "")),
+        ("credentials", _CALDAV_OWNER, _CALDAV_OWNER.replace("CALENDAR_CALDAV_OWNER", "owner")),
+        ("credentials", _CALDAV_OWNER, "    (installed := owner)\n" + _CALDAV_OWNER),
+        ("credentials", _CALDAV_OWNER, "    _installed_owner = owner\n" + _CALDAV_OWNER),
+        ("credentials", _CALDAV_STAGED, "        source_path = Path(source_path)\n"),
+        ("credentials", _CALDAV_STAGED, _CALDAV_STAGED + "        source_path, _ = staging, 0\n"),
+        ("credentials", "def _apply_caldav_remap(", "def _rewrite_caldav_db_refs(): pass\n\n\ndef _apply_caldav_remap("),
         ("rollback_credentials", '"calendar.local", archive_db, writable=False', "owner, archive_db, writable=False"),
         ("rollback_credentials", '"calendar.local", leaf, writable=False', '"calendar.local", leaf, writable=True'),
+        ("rollback_credentials", '"calendar.local", leaf, writable=False', '"calendar.local", archive_db, writable=False'),
     ],
 )
 def test_caldav_validation_opens_reject_changed_authority(tmp_path, name, before, after):
@@ -1562,7 +1606,8 @@ def test_caldav_validation_opens_reject_changed_authority(tmp_path, name, before
     candidate = tmp_path / path.name
     candidate.write_text(source.replace(before, after))
     _, violations = _private_sqlite_seam_violations(candidate, module)
-    assert len(violations) == 1 and "unqualified recovery validation" in violations[0]
+    assert violations
+    assert all("unqualified recovery validation" in item for item in violations)
 
 
 def test_notes_sync_state_inventory_row_is_exact_and_backup_excluded() -> None:

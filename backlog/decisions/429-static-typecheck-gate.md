@@ -1,10 +1,10 @@
-# ADR-421: Ratcheted static type-checking gate (`mypy` per-file baseline)
+# ADR-429: Ratcheted static type-checking gate (`mypy` per-file baseline)
 
 > Renumbered from ADR-385 on 2026-12-20 when unstacking PR #4209 onto `dev` (ADR-385 was taken by `385-ratatui-terminal-client-host-process-and-terminal-handoff.md`).
 
 > Renumbered from ADR-414 on 2026-12-21. The [Sync owner decision](414-production-sync-owner-transactions.md) dated 2026-12-01 keeps that number under the [numbering rule](README.md#numbering-rule).
 
-> Renumbered from ADR-415 on 2026-12-22. The [local CalDAV import decision](415-calendar-local-caldav-import.md) already holds that number on `dev`; 417 to 420 are claimed by open branches.
+> Renumbered from ADR-415 on 2026-12-22. The [local CalDAV import decision](415-calendar-local-caldav-import.md) already holds that number on `dev`; 417 to 428 are claimed by open branches.
 
 Status: Accepted 2026-12-14  
 Date: 2026-12-14  
