@@ -4235,6 +4235,10 @@ App.-wide-viewport .portrait-regions-dialog {
   max-width: $ds-size-170;
 }
 
+App.-wide-viewport #radar-dialog {
+  width: $ds-percent-85;
+  max-width: $ds-size-150;
+}
 App.-wide-viewport #personal-context-review-modal {
   width: $ds-percent-85;
   max-width: $ds-size-150;
