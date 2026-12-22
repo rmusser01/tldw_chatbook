@@ -409,6 +409,14 @@ async def test_a_window_opened_before_a_reply_recovers_it_when_its_writer_dies(
                 "complete",
             )
             assert other.store.dispatch_recovery_for_session(other.session_id) is None
+            # Review r5: the adopted rows link to their saved parents, as a
+            # fresh open's do (Fork refuses a row that is not linked).
+            fresh = await relaunch(
+                second_window(console, databases), conversation_of(console)
+            )
+            assert [(m.persisted_message_id, m.parent_message_id) for m in _path(other)] == [
+                (m.persisted_message_id, m.parent_message_id) for m in _path(fresh)
+            ]
             return
         shown = other.store.dispatch_recovery_for_presentation(other.session_id)
         assert (shown.assistant_message_id, shown.visible_copy) == (
