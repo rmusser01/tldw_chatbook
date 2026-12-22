@@ -1,4 +1,4 @@
-# mypy per-file ratchet baseline (TASK-45706; ADR-415 backlog/decisions/415-static-typecheck-gate.md)
+# mypy per-file ratchet baseline (TASK-45706; ADR-421 backlog/decisions/421-static-typecheck-gate.md)
 # generated with: mypy 2.3.0
 # platform: linux; python_version: 3.12; no_site_packages: true
 # format: <posix_rel_path>\t<code>\t<count>

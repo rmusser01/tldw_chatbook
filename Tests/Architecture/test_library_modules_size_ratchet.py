@@ -1651,7 +1651,9 @@ _BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"
 # limits, don't contort code): ``_open_library_skill_editor_for_review``
 # returns whether it opened (``False`` on a dirty veto), so Customize can say
 # the copy was made but not opened: 3171 -> 3175 (measured).
-_BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_controller.py"] = 3175
+# 2026-12-22, #3345: two text-field helpers moved to ``library_skills_state``,
+# 3175 -> 3120 (measured).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_controller.py"] = 3120
 
 
 @lru_cache(maxsize=None)

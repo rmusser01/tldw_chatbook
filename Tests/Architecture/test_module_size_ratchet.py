@@ -1687,7 +1687,9 @@ _BUDGETS: dict[str, int] = {
     # re-review item 1 +7 (a kill-switch turn prunes the kept coordinator's
     # finished children), 10,523 -> 10,530, exact measurement.
     # TASK-38931: the extracted skill runner leaves the bridge at 10,374 lines.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10305,
+    # 2026-12-22, #3345 on top of #4318: this branch's 10,305 plus the calendar
+    # provider's own +25 from dev, exact measurement (dev's row is 10,374).
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10330,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current

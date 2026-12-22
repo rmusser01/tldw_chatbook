@@ -1075,6 +1075,8 @@ def _apply_caldav_remap(staging, record, target_ref, *, store=None):
             except Exception:  # noqa: BLE001 - best-effort cleanup; preserve original error
                 pass
         raise
+
+
 def _citation_context_values(connection):
     rows = connection.execute(
         "SELECT context_name,fingerprint_key_id FROM rag_identity_context"

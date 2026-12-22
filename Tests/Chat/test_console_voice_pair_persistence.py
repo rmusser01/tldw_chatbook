@@ -1572,6 +1572,8 @@ def test_voice_citations_cannot_mask_other_conflicts(db_instance, conflict):
     with pytest.raises(RuntimeError, match="conflict") as error:
         service.commit_completed_voice_pair(destination=destination, context=context)
     assert type(error.value) is RuntimeError
+
+
 @pytest.mark.parametrize("role", ["user", "assistant"])
 def test_voice_retry_rejects_stray_attachment_display_name(db_instance, role):
     conversation_id, _, destination, context = _voice_promotion_case(db_instance)
