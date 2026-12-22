@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from tldw_chatbook.ACP_Interop.acp_server import main
+from tldw_chatbook.Backup_Recovery.storage_admission import admit_startup
+
+admit_startup()
+
+from tldw_chatbook.ACP_Interop.acp_server import main  # noqa: E402
 
 if __name__ == "__main__":
     raise SystemExit(main())

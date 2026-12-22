@@ -46,14 +46,6 @@ def main_cli_runner() -> Any:
         release_startup_hold()
         return recovery_main(sys.argv[2:])
 
-    # TASK-48312 (ADR-428): real viewless ACP JSON-RPC stdio server entrypoint
-    if sys.argv[1:3] == ["acp", "serve"]:
-        from tldw_chatbook.ACP_Interop.acp_server import main as acp_serve_main
-        from tldw_chatbook.Utils.startup_logging import release_startup_hold
-
-        release_startup_hold()
-        raise SystemExit(acp_serve_main())
-
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("--recovery-profile")
     parser.add_argument("--recovery-control-root", type=Path)
@@ -106,6 +98,15 @@ def main_cli_runner() -> Any:
         stopped = startup_unlock()
         if stopped is not None:
             return stopped
+
+        # TASK-48312 (ADR-428): real viewless ACP JSON-RPC stdio server runs
+        # AFTER startup_unlock() so ADR-126 profile recovery admission holds.
+        if remaining[:2] == ["acp", "serve"]:
+            from tldw_chatbook.ACP_Interop.acp_server import main as acp_serve_main
+            from tldw_chatbook.Utils.startup_logging import release_startup_hold
+
+            release_startup_hold()
+            raise SystemExit(acp_serve_main())
 
         # TASK-48310 (ADR-428): headless print/json/rpc modes execute over the
         # viewless runtime seam without importing Textual or tldw_chatbook.app.

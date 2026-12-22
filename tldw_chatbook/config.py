@@ -4859,14 +4859,12 @@ def load_cli_config_and_ensure_existence(
         The installed configuration mapping (programmatic defaults merged
         with the on-disk config).
     """
-    # TASK-32804.1: serve a warm read without entering the admission
-    # handshake (see `_warm_config_cache_hit`). A miss or a forced reload
-    # falls through to the guarded bootstrap exactly as before.
+    from tldw_chatbook.Utils.managed_policy import apply_runtime_managed_policy_overlay
     if not force_reload:
         warm = _warm_config_cache_hit()
         if warm is not None:
             return warm
-    return _load_cli_config_bootstrap(force_reload=force_reload).config
+    return apply_runtime_managed_policy_overlay(_load_cli_config_bootstrap(force_reload=force_reload).config)
 
 
 def _setting_value_for_log(key: Any, value: Any) -> str:

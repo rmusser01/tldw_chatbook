@@ -1,6 +1,6 @@
 # ACP
 
-This document describes the ACP destination: what it actually is (a local Agent-Client-Protocol runtime launcher and session-readiness surface — **not** a wire-protocol client), the process manager, the Console-follow handoff, and its honest boundaries.
+This document describes Chatbook's ACP surfaces: the TUI destination workbench (a local Agent-Client-Protocol runtime launcher and session-readiness surface), the real ACP JSON-RPC 2.0 stdio server (`ACP_Interop/acp_server.py`), the process manager, the Console-follow handoff, and their boundaries.
 
 ## What ACP is here
 
@@ -30,8 +30,8 @@ ACP in this app has two complementary surfaces:
 
 ## Boundaries
 
-- ACP owns runtime launch/setup; the Console consumes session payloads read-only; Home consumes a boolean.
-- ACP does **not** expose the agent externally and shares no plumbing with the MCP hub beyond sitting beside it in the Console readiness card (only ACP and MCP may say "Connected", and only from real inputs — TASK-24601).
+- The TUI ACP destination (`UI/Screens/acp_screen.py`) owns runtime launch/setup; the Console consumes session payloads read-only; Home consumes a boolean.
+- External IDE/harness clients connect through the dedicated viewless stdio server (`ACP_Interop/acp_server.py`, `tldw-cli acp serve`, `python -m tldw_chatbook.ACP`), which is separate from the TUI launcher screen and shares no UI/MCP hub plumbing beyond sitting beside MCP in the Console readiness card (only ACP and MCP may say "Connected", and only from real inputs — TASK-24601).
 - Diffs and terminals are explicitly not implemented — the screen renders static "not supported by current runtime payload" copy.
 - Session payloads are in-memory only; nothing persists ACP session state across restarts.
 - The **server** ACP namespace (`tldw_api/client.py::call_server_acp_endpoint`, `/api/v1/acp/...`) is a separate seam with no production callers today — the local screen/manager is the live surface.

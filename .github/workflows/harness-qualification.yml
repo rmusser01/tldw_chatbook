@@ -5,6 +5,10 @@ on:
     branches: [dev]
     paths:
       - .github/workflows/harness-qualification.yml
+      - tldw_chatbook/cli.py
+      - tldw_chatbook/app_entry.py
+      - tldw_chatbook/ACP/**
+      - tldw_chatbook/ACP_Interop/acp_server.py
       - tldw_chatbook/Utils/process_tree.py
       - tldw_chatbook/Utils/platform_files.py
       - tldw_chatbook/Utils/managed_policy.py
@@ -13,13 +17,16 @@ on:
       - tldw_chatbook/Tools/sandbox_executor.py
       - tldw_chatbook/DB/agent_run_leases.py
       - tldw_chatbook/Chat/headless_cli.py
+      - tldw_chatbook/LLM_Calls/**
       - tldw_chatbook/MCP/agent_delegation.py
       - tldw_chatbook/MCP/interop_oauth_and_import.py
-      - tldw_chatbook/ACP_Interop/acp_server.py
       - tldw_chatbook/Skills_Interop/skill_script_runner.py
       - tldw_chatbook/Agents/hooks_v2/command_executor.py
       - tldw_chatbook/Agents/run_hooks.py
+      - tldw_chatbook/Agents/workflow_phase.py
+      - Packaging/fleet/**
       - Tests/Utils/test_process_tree_containment.py
+      - Tests/Utils/test_managed_policy.py
       - Tests/Tools/test_raw_shell_host_ergonomics.py
       - Tests/Tools/test_sandbox_executor.py
       - Tests/DB/test_agent_runs_multi_instance_leases.py
@@ -28,6 +35,7 @@ on:
       - Tests/MCP/test_antigravity_interop_and_mcp_oauth.py
       - Tests/Packaging/test_fleet_packaging_and_updates.py
       - Tests/CI/test_harness_qualification_workflow.py
+      - Tests/Skills/test_skill_script_runner.py
   workflow_dispatch:
 
 permissions:
@@ -58,8 +66,12 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install targeted test dependencies
         run: python -m pip install -e . pytest pytest-asyncio pytest-timeout packaging
-      - name: Verify CLI --version smoke test
-        run: python -m pytest --noconftest Tests/Packaging/test_fleet_packaging_and_updates.py -q -o addopts= --timeout=60
+      - name: Verify CLI --version and fleet packaging smoke test
+        run: >-
+          python -m pytest --noconftest
+          Tests/Packaging/test_fleet_packaging_and_updates.py
+          -q --import-mode=importlib -o addopts= --timeout=60
+          --junitxml=harness-packaging-${{ matrix.os }}.xml
       - name: Run cross-platform harness qualification suite
         run: >-
           python -m pytest
@@ -76,12 +88,16 @@ jobs:
           Tests/LLM_Calls/test_tldw_server_gateway.py
           Tests/LLM_Calls/test_deepseek_keyring_and_cooldown.py
           Tests/LLM_Calls/test_oauth_subscriptions.py
-          -q -o addopts= --timeout=120
+          Tests/Skills/test_skill_script_runner.py
+          Tests/Agents/test_hooks_v2_execution.py
+          -q --import-mode=importlib -o addopts= --timeout=120
           --junitxml=harness-qualification-${{ matrix.os }}.xml
       - name: Publish JUnit qualification evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: harness-qualification-${{ matrix.os }}-py${{ matrix.python-version }}
-          path: harness-qualification-${{ matrix.os }}.xml
+          path: |
+            harness-qualification-${{ matrix.os }}.xml
+            harness-packaging-${{ matrix.os }}.xml
           if-no-files-found: error

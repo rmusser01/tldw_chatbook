@@ -253,6 +253,7 @@ ROUTE_CLASSIFICATIONS = {
     "__main__.py": "enrolled_app",
     "MCP/server.py": "enrolled_mcp",
     "MCP/__main__.py": "enrolled_mcp",
+    "ACP/__main__.py": "enrolled_acp",
     "Web_Server/serve.py": "enrolled_web",
     "RAG_Search/backfill.py": "enrolled_headless",
     "Config_Files/create_custom_template.py": "enrolled_config",

@@ -251,3 +251,74 @@ def test_acp_json_rpc_server_multi_turn_model_switch_permissions_and_cancellatio
                 f.close()
             except Exception:
                 pass
+
+
+def test_delegation_refuses_empty_admitted_roots_even_when_cwd_omitted_and_acp_passes_history(
+    tmp_path: Path,
+):
+    from tldw_chatbook.MCP import agent_delegation as ad
+    from tldw_chatbook.ACP_Interop import acp_server as acp
+
+    no_roots_policy = ad.DelegationPolicy(enabled=True, admitted_roots=())
+    res = ad.execute_delegated_agent_turn(
+        ad.DelegationRequest(prompt="Inspect repo", cwd=None),
+        no_roots_policy,
+    )
+    assert res.status == "denied"
+    assert "No admitted workspace roots" in (res.error or "")
+
+    # Verify ACP passes multi-turn history into turn_runner and suppresses notification replies:
+    seen_histories = []
+
+    def recording_runner(req, _policy, _emit, _cancel, _drain):
+        seen_histories.append(list(req.history))
+        return HeadlessTurnOutcome(
+            run_id=req.run_id, status="done", final_text=f"reply:{req.prompt}"
+        )
+
+    import io
+    import json
+
+    rpc_in = io.StringIO(
+        "\n".join(
+            [
+                json.dumps({"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path)}}),
+                json.dumps({"jsonrpc": "2.0", "method": "initialize"}),  # notification (no id)
+            ]
+        )
+        + "\n"
+    )
+    rpc_out = io.StringIO()
+    srv = acp.AcpJsonRpcServer(stdin=rpc_in, stdout=rpc_out, turn_runner=recording_runner)
+    assert srv.serve_forever() == 0
+    frames = [json.loads(line) for line in rpc_out.getvalue().splitlines() if line.strip()]
+    assert len(frames) == 1
+    sid = frames[0]["result"]["sessionId"]
+
+    # Run two sequential prompts against the session and prove turn 2 receives turn 1 history:
+    rpc_in2 = io.StringIO(
+        "\n".join(
+            [
+                json.dumps({"jsonrpc": "2.0", "id": 2, "method": "session/prompt", "params": {"sessionId": sid, "prompt": "first"}}),
+            ]
+        )
+        + "\n"
+    )
+    srv._stdin = rpc_in2
+    srv.serve_forever()
+    rpc_in3 = io.StringIO(
+        "\n".join(
+            [
+                json.dumps({"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": sid, "prompt": "second"}}),
+                json.dumps({"jsonrpc": "2.0", "id": 4, "method": "shutdown"}),
+            ]
+        )
+        + "\n"
+    )
+    srv._stdin = rpc_in3
+    srv.serve_forever()
+    assert seen_histories[0] == []
+    assert seen_histories[1] == [
+        {"role": "user", "content": "first"},
+        {"role": "assistant", "content": "reply:first"},
+    ]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+import math
 import os
 from pathlib import Path
 import threading
@@ -80,19 +81,24 @@ class DelegationResult:
 
 def _validate_admitted_cwd(
     cwd: str | None, admitted_roots: tuple[Path, ...]
-) -> Path | None:
+) -> Path:
+    if not admitted_roots:
+        raise PermissionError(
+            "No admitted workspace roots are configured for delegate_agent_turn"
+        )
     if cwd is None:
-        return admitted_roots[0].resolve() if admitted_roots else None
+        default_root = Path(admitted_roots[0]).expanduser().resolve()
+        if not default_root.is_dir():
+            raise ValueError(
+                f"Default admitted workspace root does not exist or is not a directory: {default_root}"
+            )
+        return default_root
     raw = str(cwd).strip()
     if not raw:
         raise ValueError("cwd must be non-empty when provided")
     candidate = Path(raw).expanduser().resolve()
     if not candidate.is_dir():
         raise ValueError(f"cwd does not exist or is not a directory: {candidate}")
-    if not admitted_roots:
-        raise PermissionError(
-            "No admitted workspace roots are configured for delegate_agent_turn"
-        )
     for root in admitted_roots:
         resolved_root = Path(root).expanduser().resolve()
         if candidate == resolved_root or candidate.is_relative_to(resolved_root):
@@ -104,20 +110,48 @@ def _validate_admitted_cwd(
 
 def delegation_policy_from_env(
     env: Mapping[str, str] | None = None,
+    *,
+    app_config: Mapping[str, Any] | None = None,
 ) -> DelegationPolicy:
-    """Build a fail-closed ``DelegationPolicy`` from environment variables."""
+    """Build a fail-closed ``DelegationPolicy`` from env vars and ``[mcp]`` config."""
     src = os.environ if env is None else env
-    enabled = str(src.get("TLDW_MCP_ALLOW_AGENT_DELEGATION") or "").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-    )
+    mcp_cfg: Mapping[str, Any] = {}
+    if isinstance(app_config, Mapping):
+        raw_mcp = app_config.get("mcp")
+        if isinstance(raw_mcp, Mapping):
+            mcp_cfg = raw_mcp
+    elif env is None:
+        try:
+            from tldw_chatbook.config import get_runtime_config_snapshot
+
+            raw_mcp = get_runtime_config_snapshot().values.get("mcp")
+            if isinstance(raw_mcp, Mapping):
+                mcp_cfg = raw_mcp
+        except Exception:
+            mcp_cfg = {}
+
+    env_flag = str(src.get("TLDW_MCP_ALLOW_AGENT_DELEGATION") or "").strip().lower()
+    if env_flag in ("1", "true", "yes"):
+        enabled = True
+    elif env_flag in ("0", "false", "no"):
+        enabled = False
+    else:
+        enabled = bool(mcp_cfg.get("allow_agent_delegation", False))
+
     raw_roots = str(src.get("TLDW_MCP_ADMITTED_ROOTS") or "").strip()
-    roots = tuple(
-        Path(p.strip()).expanduser().resolve()
-        for p in raw_roots.split(os.pathsep)
-        if p.strip()
-    )
+    if raw_roots:
+        roots = tuple(
+            Path(p.strip()).expanduser().resolve()
+            for p in raw_roots.split(os.pathsep)
+            if p.strip()
+        )
+    else:
+        cfg_roots = mcp_cfg.get("admitted_roots") or ()
+        roots = tuple(
+            Path(str(p).strip()).expanduser().resolve()
+            for p in (cfg_roots if isinstance(cfg_roots, (list, tuple)) else ())
+            if str(p).strip()
+        )
     return DelegationPolicy(enabled=enabled, admitted_roots=roots)
 
 
@@ -185,8 +219,24 @@ def execute_delegated_agent_turn(
             error=str(exc),
         )
 
+    raw_timeout = request.timeout_s
+    if (
+        isinstance(raw_timeout, bool)
+        or not isinstance(raw_timeout, (int, float))
+        or not math.isfinite(raw_timeout)
+        or raw_timeout <= 0
+    ):
+        return DelegationResult(
+            run_id=run_id,
+            status="error",
+            answer="",
+            provider=request.provider,
+            model=request.model,
+            mode=request.mode,
+            error="timeout_s must be a finite positive number",
+        )
     effective_timeout = max(
-        0.1, min(float(request.timeout_s), float(policy.max_timeout_s))
+        0.1, min(float(raw_timeout), float(policy.max_timeout_s))
     )
     approval_mode = "sandbox-auto" if request.mode == "sandboxed" else "fail-closed"
     approval_policy = HeadlessApprovalPolicy(
@@ -200,6 +250,9 @@ def execute_delegated_agent_turn(
         cwd=resolved_cwd,
         approval_mode=approval_mode,
         run_id=run_id,
+        max_turns=policy.max_turns,
+        max_tokens=policy.max_tokens,
+        read_only=(request.mode == "read_only"),
     )
 
     tool_trace: list[dict[str, Any]] = []

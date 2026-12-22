@@ -133,3 +133,34 @@ def test_signed_tldw_server_policy_snapshot_caching_and_tamper_detection(tmp_pat
     cache_file.write_text(json.dumps(tampered), encoding="utf-8")
     with pytest.raises(mp.ManagedPolicySecurityError, match="signature"):
         mp.load_cached_policy_snapshot(cache_file, hmac_key=secret)
+
+
+def test_locked_keys_cannot_be_overridden_by_env_or_cli_and_support_prefix_queries(tmp_path: Path):
+    overlay = mp.ManagedPolicyOverlay(
+        locked={"sandbox": {"backend": "docker", "network_mode": "none"}},
+        organization_name="Acme Sec",
+    )
+    res = mp.resolve_layered_config(
+        builtin_defaults={"sandbox": {"backend": "host"}},
+        user_config={"sandbox": {"backend": "host"}},
+        managed_policy=overlay,
+        env_overrides={"sandbox": {"backend": "host"}},
+        cli_overrides={"sandbox": {"backend": "host"}},
+    )
+    assert res.effective["sandbox"]["backend"] == "docker"
+    assert res.is_locked("sandbox") is True
+    assert res.is_locked("sandbox.backend") is True
+    assert res.attribution_for("sandbox") == "Managed by Acme Sec"
+
+    # Expired snapshot is refused fail-closed:
+    secret = b"org-signing-key-32-bytes-minimum!"
+    expired_payload = json.dumps(
+        {"locked": {"sandbox": {"backend": "docker"}}, "expires_at": 1000.0, "server_id": "srv-1"}
+    ).encode("utf-8")
+    sig = mp.sign_policy_snapshot(expired_payload, hmac_key=secret)
+    with pytest.raises(mp.ManagedPolicySecurityError, match="expired"):
+        mp.verify_signed_policy_snapshot(expired_payload, sig, hmac_key=secret, now=2000.0)
+    with pytest.raises(mp.ManagedPolicySecurityError, match="server_id"):
+        mp.verify_signed_policy_snapshot(
+            expired_payload, sig, hmac_key=secret, now=500.0, expected_server_id="srv-other"
+        )

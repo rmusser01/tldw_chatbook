@@ -494,6 +494,11 @@ def _run_module_main() -> None:
     # (exit 2), same as the console-script path -- no guard: swallowing
     # SystemExit would print usage and then launch the TUI anyway.
     _main_args = _build_arg_parser().parse_args()
+    if getattr(_main_args, "version", False):
+        from tldw_chatbook.Utils.fleet_version_and_updates import format_version_line
+
+        print(format_version_line())
+        raise SystemExit(0)
 
     from tldw_chatbook.Utils.launch_options import is_headless_launch
 
@@ -542,6 +547,16 @@ def _run_module_main() -> None:
     from tldw_chatbook.Utils.optional_deps import apply_config_eager_flags
 
     apply_config_eager_flags()  # config-driven eager dependency check, before the UI loop
+    from tldw_chatbook.Utils.fleet_version_and_updates import (
+        start_nonblocking_update_check,
+    )
+
+    try:
+        from tldw_chatbook.config import get_runtime_config_snapshot
+
+        start_nonblocking_update_check(get_runtime_config_snapshot().values)
+    except Exception:
+        pass
     # Create instance with early logging flag
     app_instance = TldwCli()
     apply_launch_options(app_instance, _main_args)  # --focus, --no-splash
@@ -728,6 +743,11 @@ def main_cli_runner() -> object:
 
     # Parse command line arguments
     args = _build_arg_parser().parse_args()
+    if getattr(args, "version", False):
+        from tldw_chatbook.Utils.fleet_version_and_updates import format_version_line
+
+        print(format_version_line())
+        return 0
 
     from tldw_chatbook.Utils.launch_options import is_headless_launch
 
@@ -781,6 +801,16 @@ def main_cli_runner() -> object:
     from .Utils.optional_deps import apply_config_eager_flags
 
     apply_config_eager_flags()  # config-driven eager dependency check, before the UI loop
+    from tldw_chatbook.Utils.fleet_version_and_updates import (
+        start_nonblocking_update_check,
+    )
+
+    try:
+        from tldw_chatbook.config import get_runtime_config_snapshot
+
+        start_nonblocking_update_check(get_runtime_config_snapshot().values)
+    except Exception:
+        pass
     # Create instance with early logging flag
     app_instance = TldwCli()
     apply_launch_options(app_instance, args)  # --focus, --no-splash

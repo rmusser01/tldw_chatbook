@@ -47,12 +47,16 @@ class AcpJsonRpcServer:
         default_provider: str = "tldw_server",
         default_model: str | None = None,
         turn_runner: HeadlessTurnRunner = default_headless_turn_runner,
+        admitted_roots: tuple[Path, ...] = (),
+        sandbox_verified: bool = False,
     ) -> None:
         self._stdin = sys.stdin if stdin is None else stdin
         self._stdout = sys.stdout if stdout is None else stdout
         self._default_provider = default_provider
         self._default_model = default_model
         self._turn_runner = turn_runner
+        self._admitted_roots = tuple(Path(r).expanduser().resolve() for r in admitted_roots)
+        self._sandbox_verified = bool(sandbox_verified)
         self._write_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._sessions: dict[str, AcpSession] = {}
@@ -67,6 +71,8 @@ class AcpJsonRpcServer:
             self._stdout.flush()
 
     def _send_result(self, req_id: Any, result: Mapping[str, Any]) -> None:
+        if req_id is None:
+            return
         self._send({"jsonrpc": "2.0", "id": req_id, "result": dict(result)})
 
     def _send_error(self, req_id: Any, code: int, message: str) -> None:
@@ -82,7 +88,12 @@ class AcpJsonRpcServer:
         self._send({"jsonrpc": "2.0", "method": method, "params": dict(params)})
 
     def _request_permission(
-        self, session_id: str, tool_name: str, args: Mapping[str, Any]
+        self,
+        session_id: str,
+        tool_name: str,
+        args: Mapping[str, Any],
+        *,
+        cancel_event: threading.Event | None = None,
     ) -> bool:
         perm_id = f"perm-{uuid4().hex[:10]}"
         gate = threading.Event()
@@ -98,7 +109,13 @@ class AcpJsonRpcServer:
                 "arguments": dict(args),
             },
         )
-        gate.wait(timeout=30.0)
+        elapsed = 0.0
+        while elapsed < 30.0:
+            if cancel_event is not None and cancel_event.is_set():
+                break
+            if gate.wait(timeout=0.05):
+                break
+            elapsed += 0.05
         with self._state_lock:
             self._pending_permissions.pop(perm_id, None)
         return bool(holder[0])
@@ -110,18 +127,26 @@ class AcpJsonRpcServer:
         prompt: str,
         cancel_event: threading.Event,
     ) -> None:
+        with self._state_lock:
+            prior_history = tuple(dict(m) for m in session.history)
+            provider = session.provider
+            model = session.model
+            cwd = session.cwd
+            approval_mode = session.approval_mode
         policy = HeadlessApprovalPolicy(
-            mode=session.approval_mode,
+            mode=approval_mode,
+            sandbox_verified=self._sandbox_verified,
             rpc_approver=lambda tool_name, args: self._request_permission(
-                session.session_id, tool_name, args
+                session.session_id, tool_name, args, cancel_event=cancel_event
             ),
         )
         request = HeadlessTurnRequest(
             prompt=prompt,
-            provider=session.provider,
-            model=session.model,
-            cwd=session.cwd,
-            approval_mode=session.approval_mode,
+            provider=provider,
+            model=model,
+            cwd=cwd,
+            approval_mode=approval_mode,
+            history=prior_history,
         )
 
         def emit(event: HeadlessEvent) -> None:
@@ -192,9 +217,15 @@ class AcpJsonRpcServer:
                 )
                 continue
 
-            req_id = msg.get("id")
+            is_notification = "id" not in msg
+            req_id = None if is_notification else msg.get("id")
             method = msg["method"]
-            params = msg.get("params") if isinstance(msg.get("params"), Mapping) else {}
+            raw_params = msg.get("params")
+            if raw_params is not None and not isinstance(raw_params, Mapping):
+                if not is_notification:
+                    self._send_error(req_id, -32602, "params must be an object")
+                continue
+            params = raw_params if isinstance(raw_params, Mapping) else {}
 
             if method == "initialize":
                 self._send_result(
@@ -216,9 +247,28 @@ class AcpJsonRpcServer:
                 if isinstance(cwd_val, str) and cwd_val.strip():
                     resolved = Path(cwd_val).expanduser().resolve()
                     if not resolved.is_dir():
-                        self._send_error(req_id, -32602, f"Invalid cwd: {cwd_val}")
+                        if not is_notification:
+                            self._send_error(req_id, -32602, f"Invalid cwd: {cwd_val}")
+                        continue
+                    if self._admitted_roots and not any(
+                        resolved == r or resolved.is_relative_to(r)
+                        for r in self._admitted_roots
+                    ):
+                        if not is_notification:
+                            self._send_error(
+                                req_id, -32602, f"cwd {resolved} is outside admitted roots"
+                            )
                         continue
                     cwd_path = resolved
+                requested_mode = str(params.get("approvalMode") or "fail-closed")
+                if requested_mode == "sandbox-auto" and not self._sandbox_verified:
+                    if not is_notification:
+                        self._send_error(
+                            req_id,
+                            -32602,
+                            "approvalMode 'sandbox-auto' requires a verified active sandbox",
+                        )
+                    continue
                 sid = f"acp-{uuid4().hex[:12]}"
                 session = AcpSession(
                     session_id=sid,
@@ -226,7 +276,7 @@ class AcpJsonRpcServer:
                     provider=str(params.get("provider") or self._default_provider),
                     model=str(params.get("model") or self._default_model or "") or None,
                     approval_mode="sandbox-auto"
-                    if params.get("approvalMode") == "sandbox-auto"
+                    if requested_mode == "sandbox-auto"
                     else "fail-closed",
                 )
                 with self._state_lock:
@@ -245,7 +295,8 @@ class AcpJsonRpcServer:
                 with self._state_lock:
                     existing = self._sessions.get(sid)
                 if existing is None:
-                    self._send_error(req_id, -32602, f"Unknown sessionId: {sid}")
+                    if not is_notification:
+                        self._send_error(req_id, -32602, f"Unknown sessionId: {sid}")
                     continue
                 self._send_result(
                     req_id,
@@ -260,31 +311,49 @@ class AcpJsonRpcServer:
                 sid = str(params.get("sessionId") or "")
                 with self._state_lock:
                     existing = self._sessions.get(sid)
+                    if existing is not None:
+                        if params.get("provider"):
+                            existing.provider = str(params["provider"]).strip()
+                        if "model" in params:
+                            existing.model = str(params["model"]).strip() or None
+                        updated_provider = existing.provider
+                        updated_model = existing.model
                 if existing is None:
-                    self._send_error(req_id, -32602, f"Unknown sessionId: {sid}")
+                    if not is_notification:
+                        self._send_error(req_id, -32602, f"Unknown sessionId: {sid}")
                     continue
-                if params.get("provider"):
-                    existing.provider = str(params["provider"]).strip()
-                if "model" in params:
-                    existing.model = str(params["model"]).strip() or None
                 self._send_result(
                     req_id,
                     {
                         "sessionId": existing.session_id,
-                        "provider": existing.provider,
-                        "model": existing.model,
+                        "provider": updated_provider,
+                        "model": updated_model,
                     },
                 )
             elif method == "session/prompt":
                 sid = str(params.get("sessionId") or "")
                 prompt = str(params.get("prompt") or "").strip()
                 with self._state_lock:
+                    self._active_threads = [
+                        t for t in self._active_threads if t.is_alive()
+                    ]
                     existing = self._sessions.get(sid)
+                    already_active = sid in self._active_cancels
                 if existing is None:
-                    self._send_error(req_id, -32602, f"Unknown sessionId: {sid}")
+                    if not is_notification:
+                        self._send_error(req_id, -32602, f"Unknown sessionId: {sid}")
                     continue
                 if not prompt:
-                    self._send_error(req_id, -32602, "prompt must be non-empty")
+                    if not is_notification:
+                        self._send_error(req_id, -32602, "prompt must be non-empty")
+                    continue
+                if already_active:
+                    if not is_notification:
+                        self._send_error(
+                            req_id,
+                            -32000,
+                            f"Session {sid} already has an active prompt; cancel or wait first",
+                        )
                     continue
                 cancel_event = threading.Event()
                 worker = threading.Thread(

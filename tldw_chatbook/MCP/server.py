@@ -601,6 +601,7 @@ class TldwMCPServer:
             self._register_resources()
             self._register_prompts()
             self._register_local_agent_tools()
+            self._register_agent_delegation_tool()
             self.mcp.finalize()
         except BaseException:
             self.storage.close()  # main() never gets a server to close
@@ -727,35 +728,6 @@ class TldwMCPServer:
             except Exception as e:
                 logger.error(f"Error in chat_with_llm: {e}")
                 return {"error": str(e)}
-
-        # Opt-in bounded agentic delegation tool (TASK-48312, ADR-428)
-        @self.mcp.tool()
-        async def delegate_agent_turn(
-            prompt: str,
-            provider: str = "tldw_server",
-            model: Optional[str] = None,
-            cwd: Optional[str] = None,
-            mode: str = "read_only",
-            timeout_s: float = 120.0,
-        ) -> Dict[str, Any]:
-            """Delegate a bounded agentic turn to Claude, DeepSeek, or ChatGPT via Chatbook."""
-            from .agent_delegation import (
-                DelegationRequest,
-                delegation_policy_from_env,
-                execute_delegated_agent_turn,
-            )
-
-            policy = delegation_policy_from_env()
-            req = DelegationRequest(
-                prompt=prompt,
-                provider=provider,
-                model=model,
-                cwd=cwd,
-                mode="sandboxed" if mode == "sandboxed" else "read_only",
-                timeout_s=timeout_s,
-            )
-            result = await asyncio.to_thread(execute_delegated_agent_turn, req, policy)
-            return result.to_mcp_dict()
 
         # Character chat tool
         @self.mcp.tool()
@@ -1227,6 +1199,43 @@ class TldwMCPServer:
                 "Standalone MCP ChaChaNotes handles did not quiesce: {}",
                 type(exc).__name__,
             )
+
+    def _register_agent_delegation_tool(self):
+        """Register opt-in ``delegate_agent_turn`` only when explicitly enabled.
+
+        Kept outside ``_register_tools`` so the AST-walked built-in tool
+        manifest and ``LocalMCPRuntimeDelegate`` remain untouched when disabled.
+        """
+        from .agent_delegation import (
+            DelegationRequest,
+            delegation_policy_from_env,
+            execute_delegated_agent_turn,
+        )
+
+        if not delegation_policy_from_env().enabled:
+            return
+
+        @self.mcp.tool()
+        async def delegate_agent_turn(
+            prompt: str,
+            provider: str = "tldw_server",
+            model: Optional[str] = None,
+            cwd: Optional[str] = None,
+            mode: str = "read_only",
+            timeout_s: float = 120.0,
+        ) -> Dict[str, Any]:
+            """Delegate a bounded agentic turn to Claude, DeepSeek, or ChatGPT via Chatbook."""
+            policy = delegation_policy_from_env()
+            req = DelegationRequest(
+                prompt=prompt,
+                provider=provider,
+                model=model,
+                cwd=cwd,
+                mode=mode,  # type: ignore[arg-type] - validated fail-closed inside execute_delegated_agent_turn
+                timeout_s=timeout_s,
+            )
+            result = await asyncio.to_thread(execute_delegated_agent_turn, req, policy)
+            return result.to_mcp_dict()
 
 
 async def main() -> int:
