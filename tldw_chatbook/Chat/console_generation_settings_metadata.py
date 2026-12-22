@@ -15,6 +15,10 @@ from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
 
 CONSOLE_GENERATION_SETTINGS_METADATA_KEY = "console_generation_settings"
 CONSOLE_GENERATION_SETTINGS_VERSION = 1
+#: A2 review round 1: the generation fields the user set on the chat, so a
+#: value equal to its default still reads as the chat's own. A sibling of the
+#: v1 key, which older builds validate by its exact shape; omitted when empty.
+CONSOLE_GENERATION_EXPLICIT_FIELDS_KEY = "console_generation_explicit_fields"
 
 _MAX_PROVIDER_CHARS = 128
 _MAX_MODEL_CHARS = 256
@@ -149,6 +153,7 @@ class ConsoleGenerationSettingsSnapshot:
     thinking_effort: str | None
     thinking_budget_tokens: int | None
     streaming: bool
+    explicit_fields: tuple[str, ...] = ()
 
 
 class ConsoleGenerationSettingsReadStatus(str, Enum):
@@ -233,6 +238,7 @@ def snapshot_from_session_settings(
             thinking_effort=settings.thinking_effort,
             thinking_budget_tokens=settings.thinking_budget_tokens,
             streaming=settings.streaming,
+            explicit_fields=settings.explicit_fields,
         )
     )
 
@@ -293,6 +299,9 @@ def parse_console_generation_settings(
         thinking_effort=persisted.thinking_effort,
         thinking_budget_tokens=persisted.thinking_budget_tokens,
         streaming=persisted.streaming,
+        explicit_fields=_explicit_fields(
+            outer.get(CONSOLE_GENERATION_EXPLICIT_FIELDS_KEY)
+        ),
     )
     return ConsoleGenerationSettingsReadResult(
         ConsoleGenerationSettingsReadStatus.VALID,
@@ -337,7 +346,20 @@ def merge_console_generation_settings(
         "thinking_budget_tokens": validated.thinking_budget_tokens,
         "streaming": validated.streaming,
     }
+    if validated.explicit_fields:
+        outer[CONSOLE_GENERATION_EXPLICIT_FIELDS_KEY] = list(validated.explicit_fields)
+    else:
+        outer.pop(CONSOLE_GENERATION_EXPLICIT_FIELDS_KEY, None)
     return outer
+
+
+def _explicit_fields(value: object) -> tuple[str, ...]:
+    """The safe field names in a stored record; anything else reads as none."""
+    if not isinstance(value, list):
+        return ()
+    return tuple(
+        sorted({name for name in value if isinstance(name, str) and name in _SAFE_FIELDS})
+    )
 
 
 def strict_json_metadata_object(
@@ -477,6 +499,7 @@ def _validated_snapshot(
             minimum=1024,
         ),
         streaming=_strict_bool(snapshot.streaming, "streaming"),
+        explicit_fields=_explicit_fields(list(snapshot.explicit_fields)),
     )
 
 

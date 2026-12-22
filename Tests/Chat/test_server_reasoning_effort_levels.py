@@ -70,8 +70,9 @@ async def test_reported_levels_narrow_the_offer_after_the_chat_open_probe():
         "llama_cpp", EDITOR_LEVELS, endpoint=ENDPOINT + "/v1/chat/completions"
     )
 
-    # "none" is the thinking-off switch (enable_thinking=false), not a level.
-    assert offered == ("none", "low", "medium", "xhigh")
+    # "none" is the thinking-off switch (enable_thinking=false), not a level;
+    # "high" stays, sent as the listed "xhigh" (A2 review round 1).
+    assert offered == ("none", "low", "medium", "high", "xhigh")
     # Another server, or a caller that does not know its endpoint, is unchanged.
     assert reasoning_effort_values_sent("llama_cpp", EDITOR_LEVELS) == TODAY
     assert (
@@ -94,7 +95,7 @@ async def test_the_send_time_props_read_records_the_levels_too():
 
     assert reasoning_effort_values_sent(
         "llama_cpp", EDITOR_LEVELS, endpoint=ENDPOINT
-    ) == ("none", "low", "xhigh")
+    ) == ("none", "low", "high", "xhigh")
 
 
 @pytest.mark.asyncio
@@ -114,7 +115,7 @@ async def test_nothing_reported_keeps_todays_list(caps):
 
 @pytest.mark.asyncio
 async def test_a_later_report_without_levels_forgets_the_old_ones():
-    await _window_probe(_props({"reasoning_effort_levels": ["low"]}))
+    await _window_probe(_props({"reasoning_effort_levels": ["low", "xhigh"]}))
     await _window_probe(_props({}))  # the server restarted with another model
 
     assert (
@@ -125,7 +126,9 @@ async def test_a_later_report_without_levels_forgets_the_old_ones():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "saved,sent", [("high", None), ("xhigh", "xhigh"), ("none", "none"), (None, None)]
+    "saved,sent",
+    [("high", "xhigh"), ("xhigh", "xhigh"), ("none", "none"), (None, None),
+     ("minimal", None)],
 )
 async def test_a_send_carries_only_a_level_the_server_accepts(saved, sent):
     """Every Console route builds its selection here, so none sends "high"."""
@@ -134,7 +137,7 @@ async def test_a_send_carries_only_a_level_the_server_accepts(saved, sent):
     )
     from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
 
-    await _window_probe(_props({"reasoning_effort_levels": ["low", "medium", "xhigh"]}))
+    await _window_probe(_props({"reasoning_effort_levels": ["low", "xhigh"]}))
     settings = ConsoleSessionSettings(
         provider="llama_cpp", model="m", base_url=ENDPOINT, reasoning_effort=saved
     )
@@ -154,7 +157,7 @@ async def test_a_send_carries_only_a_level_the_server_accepts(saved, sent):
     )
 
     assert selection.reasoning_effort == sent
-    assert other_server.reasoning_effort == saved
+    assert other_server.reasoning_effort == saved  # the payload drops minimal
 
 
 @pytest.mark.asyncio
@@ -165,5 +168,150 @@ async def test_the_settings_model_default_selector_offers_the_reported_levels():
     assert options("llama_cpp", "m", {}, ENDPOINT) == TODAY
     await _window_probe(_props({"reasoning_effort_levels": ["low", "medium", "xhigh"]}))
 
-    assert options("llama_cpp", "m", {}, ENDPOINT) == ("none", "low", "medium", "xhigh")
+    assert options("llama_cpp", "m", {}, ENDPOINT) == (
+        "none", "low", "medium", "high", "xhigh"
+    )
     assert options("llama_cpp", "m", {}) == TODAY
+
+
+# --- A2 review round 1 -------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_high_is_kept_and_sent_as_xhigh_where_only_xhigh_is_listed():
+    """Live (llama.cpp b10430 + Qwen3.8) the template aliases high to xhigh."""
+    await _window_probe(_props({"reasoning_effort_levels": ["low", "medium", "xhigh"]}))
+
+    assert support.server_sent_effort("high", ENDPOINT) == "xhigh"
+    assert support.server_effort_note("high", ENDPOINT) == " (sent as xhigh)"
+    for level in ("low", "medium", "xhigh", "none"):
+        assert support.server_sent_effort(level, ENDPOINT) == level
+        assert support.server_effort_note(level, ENDPOINT) == ""
+    assert support.server_sent_effort("minimal", ENDPOINT) is None
+    # No xhigh listed: high is rejected, as before.
+    await _window_probe(_props({"reasoning_effort_levels": ["low", "medium"]}))
+    assert support.server_sent_effort("high", ENDPOINT) is None
+    # Nothing reported: sent as chosen.
+    assert support.server_sent_effort("high", "http://127.0.0.1:9090") == "high"
+
+
+@pytest.mark.asyncio
+async def test_the_settings_selector_labels_high_with_what_is_sent(monkeypatch):
+    from tldw_chatbook.UI.Screens.settings_screen import SettingsScreen
+
+    await _window_probe(_props({"reasoning_effort_levels": ["low", "medium", "xhigh"]}))
+    screen = SettingsScreen.__new__(SettingsScreen)
+    monkeypatch.setattr(screen, "_app_config_mapping", lambda: {}, raising=False)
+    monkeypatch.setattr(
+        screen,
+        "_provider_display_setting_values",
+        lambda: {"endpoint": ENDPOINT},
+        raising=False,
+    )
+
+    options = screen._model_profile_enum_options(
+        "llama_cpp", "m", "model_profile_reasoning_effort", None
+    )
+
+    assert ("high (sent as xhigh)", "high") in options
+    assert ("xhigh", "xhigh") in options
+
+
+def _router(reports: dict[str, dict]):
+    """A llama.cpp router: each model's own /props?model= answer."""
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/props"
+        return httpx.Response(200, json=reports[request.url.params.get("model", "")])
+
+    return httpx.MockTransport(reply)
+
+
+async def _probe_model(transport, model: str) -> None:
+    async with httpx.AsyncClient(transport=transport) as client:
+        await ContextWindowCache().resolve(
+            ContextWindowTarget("llama_cpp", "llama_cpp", ENDPOINT, model), client
+        )
+
+
+def _selection(model: str, **values):
+    from tldw_chatbook.Chat.console_chat_controller import (
+        build_console_provider_selection_from_settings,
+    )
+    from tldw_chatbook.Chat.console_session_settings import (
+        build_default_console_session_settings,
+    )
+    from dataclasses import replace
+
+    config = {"api_settings": {"llama_cpp": {"api_url": ENDPOINT, "max_tokens": 4096}}}
+    settings = replace(
+        build_default_console_session_settings(config, "llama_cpp", model), **values
+    )
+    return build_console_provider_selection_from_settings(
+        settings, app_config=config, workspace_context=None
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_router_keeps_each_models_report_apart():
+    """Keyed by server, a 131k reasoner's report reached an 8k model's chat."""
+    transport = _router(
+        {
+            "qwen": {
+                "default_generation_settings": {"n_ctx": 131072},
+                "chat_template_caps": {"reasoning_effort_levels": ["low", "xhigh"]},
+            },
+            "small": {
+                "default_generation_settings": {"n_ctx": 8192},
+                "chat_template_caps": {"supports_tools": True},
+            },
+        }
+    )
+    await _probe_model(transport, "qwen")
+    await _probe_model(transport, "small")
+
+    assert _selection("qwen").max_tokens == support.REASONING_DEFAULT_MAX_TOKENS
+    assert _selection("small").max_tokens == 4096
+    assert _selection("qwen", reasoning_effort="medium").reasoning_effort is None
+    assert _selection("small", reasoning_effort="medium").reasoning_effort == "medium"
+    assert reasoning_effort_values_sent(
+        "llama_cpp", EDITOR_LEVELS, endpoint=ENDPOINT, model="small"
+    ) == TODAY
+
+
+@pytest.mark.asyncio
+async def test_a_model_swap_uses_the_new_models_levels():
+    """The first send after a swap read the old model's levels (stale)."""
+    reports = {
+        "a": _props({"reasoning_effort_levels": ["low", "medium"]}),
+        "b": _props({"reasoning_effort_levels": ["low", "xhigh"]}),
+    }
+    transport = _router(reports)
+    await _probe_model(transport, "a")
+
+    # Swapped to b before its probe answered: a's levels do not apply.
+    assert _selection("b", reasoning_effort="xhigh").reasoning_effort == "xhigh"
+    # The swap's warm reads b (the settings write warms the new target).
+    await _probe_model(transport, "b")
+    assert _selection("b", reasoning_effort="medium").reasoning_effort is None
+    assert _selection("a", reasoning_effort="medium").reasoning_effort == "medium"
+
+
+@pytest.mark.asyncio
+async def test_the_send_time_read_names_the_model():
+    seen = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        seen.append(dict(request.url.params))
+        return httpx.Response(
+            200, json=_props({"reasoning_effort_levels": ["low", "medium"]})
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+        await read_local_reasoning_metadata(
+            client, ENDPOINT + "/props", headers=None, model="b"
+        )
+
+    assert seen == [{"model": "b", "autoload": "false"}]
+    assert support.server_sent_effort("xhigh", ENDPOINT, "b") is None
+    assert support.server_sent_effort("xhigh", ENDPOINT, "a") == "xhigh"

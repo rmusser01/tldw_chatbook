@@ -823,7 +823,11 @@ def build_console_provider_selection_from_settings(
         presence_penalty=settings.presence_penalty,
         frequency_penalty=settings.frequency_penalty,
         # TASK-47850: never send a level the server reported it rejects.
-        reasoning_effort=server_accepted_effort(settings.reasoning_effort, core.base_url),
+        reasoning_effort=server_accepted_effort(
+            settings.reasoning_effort,
+            core.base_url,
+            core.explicit_model or core.configured_model,
+        ),
         reasoning_summary=settings.reasoning_summary,
         verbosity=settings.verbosity,
         thinking_effort=settings.thinking_effort,

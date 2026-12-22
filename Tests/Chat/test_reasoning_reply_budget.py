@@ -308,3 +308,137 @@ def test_the_generic_local_stop_names_the_budget_sent(monkeypatch):
             provider_name="llama.cpp",
         )
     assert "Raise Max tokens above 32,768" in caught.value.console_copy
+
+
+# --- Review round 1: user-set is told apart from inherited by presence --------
+#
+# The THIS_CHAT layer was detected by value equality with the default chain,
+# so a chat set to 4,096 read as the provider table's value and was sent
+# 32,768 while its field showed 4,096.
+
+
+@pytest.mark.asyncio
+async def test_a_chat_set_to_the_factory_value_is_sent_that_value():
+    await _probe()
+
+    assert _sent(FACTORY, max_tokens=4096, explicit_fields=("max_tokens",)) == 4096
+    # An untouched field still gets the reasoning default.
+    assert _sent(FACTORY) == support.REASONING_DEFAULT_MAX_TOKENS
+
+
+def _max_tokens_submission(store, session_id, *, value, dirty, submission_id):
+    from tldw_chatbook.Chat.console_context_policy import (
+        ConsoleContextPolicyOverrides,
+    )
+    from tldw_chatbook.Chat.console_settings_apply import (
+        ConsoleSettingsAction,
+        ConsoleSettingsDraftState,
+        ConsoleSettingsFieldDraft,
+        ConsoleSettingsFieldProvenance,
+        ConsoleSettingsSubmission,
+        ConsoleSettingsSurface,
+    )
+
+    settings = store.session_settings(session_id)
+    return ConsoleSettingsSubmission(
+        submission_id=submission_id,
+        action=ConsoleSettingsAction.APPLY_TO_CHAT,
+        surface=ConsoleSettingsSurface.FULL_SETTINGS,
+        origin=store.capture_console_settings_origin(session_id),
+        draft=ConsoleSettingsDraftState(
+            # As both surfaces build it: the chat's settings, marks included.
+            settings=replace(settings, max_tokens=value),
+            context_policy_overrides=ConsoleContextPolicyOverrides(),
+            field_drafts=(
+                ConsoleSettingsFieldDraft(
+                    name="max_tokens",
+                    effective_value=value,
+                    profile_override=value if dirty else None,
+                    provenance=(
+                        ConsoleSettingsFieldProvenance.EXPLICIT
+                        if dirty
+                        else ConsoleSettingsFieldProvenance.INHERITED
+                    ),
+                    dirty=dirty,
+                ),
+            ),
+            model_drafts=(),
+            endpoint_draft=None,
+        ),
+        user_display_name_override=None,
+        default_field_mask=frozenset(),
+    )
+
+
+def test_applying_a_typed_max_tokens_records_it_as_this_chats():
+    """Both settings surfaces commit here; a typed field is the chat's own."""
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+
+    store = ConsoleChatStore()
+    session = store.create_session(
+        settings=build_default_console_session_settings(FACTORY, "llama_cpp", "m")
+    )
+
+    store.commit_console_settings_live(
+        _max_tokens_submission(
+            store, session.id, value=4096, dirty=False, submission_id="untouched"
+        )
+    )
+    assert store.session_settings(session.id).explicit_fields == ()
+
+    store.commit_console_settings_live(
+        _max_tokens_submission(
+            store, session.id, value=4096, dirty=True, submission_id="typed"
+        )
+    )
+    assert store.session_settings(session.id).explicit_fields == ("max_tokens",)
+
+    # A later Apply that leaves the field alone keeps it the chat's.
+    store.commit_console_settings_live(
+        _max_tokens_submission(
+            store, session.id, value=4096, dirty=False, submission_id="later"
+        )
+    )
+    assert store.session_settings(session.id).explicit_fields == ("max_tokens",)
+
+
+def test_the_chats_own_fields_survive_a_save_and_restore():
+    from tldw_chatbook.Chat.console_conversation_hydration import (
+        hydrate_console_generation_settings,
+    )
+    from tldw_chatbook.Chat.console_generation_settings_metadata import (
+        merge_console_generation_settings,
+        parse_console_generation_settings,
+        snapshot_from_session_settings,
+    )
+
+    settings = replace(
+        build_default_console_session_settings(FACTORY, "llama_cpp", "m"),
+        explicit_fields=("max_tokens",),
+    )
+    metadata = merge_console_generation_settings({}, snapshot_from_session_settings(settings))
+
+    # Older builds read the v1 key's exact shape; the record is a sibling.
+    assert "explicit_fields" not in metadata["console_generation_settings"]
+    parsed = parse_console_generation_settings(metadata)
+    assert parsed.snapshot.explicit_fields == ("max_tokens",)
+    restored = hydrate_console_generation_settings(FACTORY, {"metadata": metadata})
+    assert restored.settings.explicit_fields == ("max_tokens",)
+    # Nothing set: the metadata is exactly what earlier builds wrote.
+    plain = merge_console_generation_settings(
+        {}, snapshot_from_session_settings(replace(settings, explicit_fields=()))
+    )
+    assert set(plain) == {"console_generation_settings"}
+
+
+def test_the_max_tokens_field_learns_what_an_inherited_value_sends():
+    from tldw_chatbook.Chat.console_provider_support import (
+        reasoning_max_tokens_default,
+    )
+
+    assert reasoning_max_tokens_default("llama_cpp", "m", ENDPOINT, 4096) is None
+    support.note_reasoning_observed("llama_cpp", "m")
+
+    assert reasoning_max_tokens_default("llama_cpp", "m", ENDPOINT, 4096) == 32768
+    assert reasoning_max_tokens_default("llama_cpp", "m", ENDPOINT, 8192) is None
+    assert reasoning_max_tokens_default("openai", "m", ENDPOINT, 4096) is None

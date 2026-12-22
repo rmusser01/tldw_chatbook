@@ -815,15 +815,12 @@ async def test_overlapping_sends_share_one_reasoning_metadata_refresh():
 
     async def handler(request):
         nonlocal calls
-        if request.url.path == "/props" and not request.url.params:
-            # The reasoning template probe carries no query params; the
-            # context-window probe carries model/autoload (a separate
-            # consumer with its own single-flight cache).
+        if request.url.path == "/props":
+            # A2 review round 1: the reasoning read and the context-window
+            # probe (a separate consumer with its own single-flight cache)
+            # now ask the same /props?model=&autoload=false, so both count.
             calls += 1
             entered.set()
-            await release.wait()
-            return httpx.Response(503)
-        if request.url.path == "/props":
             await release.wait()
             return httpx.Response(503)
         return httpx.Response(200, json={"data": [{"id": "selected"}]})
@@ -842,11 +839,11 @@ async def test_overlapping_sends_share_one_reasoning_metadata_refresh():
         assert first.ready and second.ready
         in_flight = dict(gateway._reasoning_metadata_refreshes)
         assert len(in_flight) <= 1
-        third = await asyncio.wait_for(gateway.resolve_for_send(selection), 0.5)
+        await asyncio.wait_for(gateway.resolve_for_send(selection), 0.5)
         assert gateway._reasoning_metadata_refreshes.keys() <= set(in_flight)
         release.set()
         await asyncio.gather(*list(gateway._reasoning_metadata_refreshes.values()))
-        assert calls == 1
+        assert calls == 2  # one reasoning read and one window probe, never more
 
 
 def _stranded_ciphertext() -> str:
@@ -965,11 +962,24 @@ async def _settle_window_warms(gateway):
         await asyncio.gather(*pending)
 
 
+@pytest.fixture
+def _window_probe_only(monkeypatch):
+    """Leave only the window probe on the wire. Since A2 review round 1 the
+    reasoning read asks the same ``/props?model=&autoload=false``, so these
+    tests, which count window probes, take it out instead."""
+    from tldw_chatbook.Chat import console_context_window as window
+
+    async def unavailable(*_args, **_kwargs):
+        raise httpx.ConnectError("the reasoning read is not under test")
+
+    monkeypatch.setattr(window, "read_local_reasoning_metadata", unavailable)
+
+
 def _llama_server(probed, *, models=(), delay=0.0):
     async def handler(request):
         if request.url.path == "/props":
             await asyncio.sleep(delay)
-            if "autoload" in request.url.params:  # the window probe, not templates
+            if "autoload" in request.url.params:  # the window probe
                 probed.append(request.url.params.get("model"))
             return httpx.Response(
                 200, json={"default_generation_settings": {"n_ctx": 262144}}
@@ -980,6 +990,7 @@ def _llama_server(probed, *, models=(), delay=0.0):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("_window_probe_only")
 async def test_choosing_a_model_or_opening_a_chat_starts_the_window_probe():
     """TASK-47843 AC#2: the window was probed only after a send, so a chat's
     first send after its model was chosen, or after it opened, always planned
@@ -1027,6 +1038,7 @@ async def test_choosing_a_model_or_opening_a_chat_starts_the_window_probe():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("_window_probe_only")
 async def test_a_chat_opened_before_first_paint_is_probed_after_it():
     """ADR-097: serving-metadata discovery stays off the ``_ui_ready`` census
     (Tests/Performance/test_ui_ready_module_census.py). A chat restored while
@@ -1127,6 +1139,7 @@ async def test_a_stale_window_lasts_three_ttls_after_the_servers_last_report(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("_window_probe_only")
 async def test_a_settings_write_on_a_worker_loop_warms_on_the_app_loop():
     """TASK-47843 review: a settings write made inside a worker thread's own
     ``asyncio.run`` loop warmed on that short-lived loop; the loop closed,
@@ -1200,6 +1213,7 @@ def _llama_chat(model):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("_window_probe_only")
 async def test_the_warm_coalesces_and_skips_a_fresh_or_unchanged_target(monkeypatch):
     """P0 review round 2: every chat switch and every settings write (system
     prompt, display name, prefill) ran ``resolve_for_send``, an uncached

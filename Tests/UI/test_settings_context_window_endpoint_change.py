@@ -94,3 +94,35 @@ async def test_choosing_another_model_without_an_endpoint_edit_says_nothing_new(
         assert _text(screen, "#settings-model-context-window-status") == (
             "unknown here · the Console reads it from the server"
         )
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_revert_forgets_the_note_with_the_endpoint_edit(request):
+    """A2 review round 1: the remembered override outlived Revert, so the
+    note stayed on a card whose Endpoint was back to the saved one."""
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+    host = _SettingsCssHarness(_llama_app(), "settings")
+    async with host.run_test(size=_SIZE) as pilot:
+        screen = await _open(host, pilot)
+        await _endpoint(host, pilot, screen, "http://127.0.0.1:9931")
+        await _pick(pilot, screen, "Qwen3.5-27B-Q4_K_M.gguf")
+        assert "saved for qwen-27b" in _text(
+            screen, "#settings-model-context-window-status"
+        )
+
+        await pilot.click("#settings-revert-category")
+        for _ in range(20):
+            await pilot.pause()
+            if isinstance(host.screen, ConfirmationDialog):
+                break
+        await pilot.click("#confirm-button")
+        for _ in range(8):
+            await pilot.pause()
+        assert screen._provider_draft_value("endpoint") is None
+        await _pick(pilot, screen, "Qwen3.5-27B-Q4_K_M.gguf")
+
+        assert _text(screen, "#settings-model-context-window-status") == (
+            "unknown here · the Console reads it from the server"
+        )
