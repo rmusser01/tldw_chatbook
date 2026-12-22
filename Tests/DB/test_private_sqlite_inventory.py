@@ -785,6 +785,48 @@ def _qualified_store_kernel_dispatch(source_path, symbol, call):
         return False
     return "if not self._kernel_sqlite_owner:" in source_path.read_text()
 
+# CalDAV credential recovery reads one fixed owner, always read-only: the exact
+# reviewed opens per function, and the owner binding the first one relies on.
+_CALDAV_VALIDATION_OPENS = {
+    ("tldw_chatbook/Backup_Recovery/credentials", "_rewrite_caldav_db_refs"): (
+        {
+            "open_recovery_validation(installed.owner_id, source_path, "
+            "writable=False, with_restrictions=True)"
+        },
+        ["installed = _installed_owner(CALENDAR_CALDAV_OWNER)"],
+    ),
+    (
+        "tldw_chatbook/Backup_Recovery/rollback_credentials",
+        "_verify_caldav_archive_identity",
+    ): (
+        {
+            "open_recovery_validation('calendar.local', archive_db, writable=False)",
+            "open_recovery_validation('calendar.local', leaf, writable=False)",
+        },
+        [],
+    ),
+}
+
+
+def _qualified_caldav_validation(
+    source_path: Path, production_module: str, symbol: str, call: ast.Call
+) -> bool:
+    if (production_module, symbol) not in _CALDAV_VALIDATION_OPENS:
+        return False
+    opens, bindings = _CALDAV_VALIDATION_OPENS[production_module, symbol]
+    function = next(
+        node
+        for node in _parse_source(source_path).body
+        if isinstance(node, ast.FunctionDef) and node.name == symbol
+    )
+    return ast.unparse(call) in opens and bindings == [
+        ast.unparse(node)
+        for node in ast.walk(function)
+        if isinstance(node, ast.Assign)
+        and any(ast.unparse(target) == "installed" for target in node.targets)
+    ]
+
+
 def _private_sqlite_seam_violations(
     source_path: Path,
     production_module: str,
@@ -797,6 +839,8 @@ def _private_sqlite_seam_violations(
     for symbol, seam_name, call in calls:
         if seam_name == "open_recovery_validation":
             if _qualified_fixed_validation_dispatch(source_path, production_module, symbol, call):
+                continue
+            if _qualified_caldav_validation(source_path, production_module, symbol, call):
                 continue
             if (
                 (production_module, symbol) in {
@@ -1496,6 +1540,28 @@ def test_validation_guard_rejects_unqualified_candidate_open(tmp_path):
     _, violations = _private_sqlite_seam_violations(
         source, "tldw_chatbook/Backup_Recovery/sqlite_validation"
     )
+    assert len(violations) == 1 and "unqualified recovery validation" in violations[0]
+
+
+@pytest.mark.parametrize(
+    "name,before,after",
+    [
+        ("credentials", "installed.owner_id, source_path, writable=False", "owner, source_path, writable=False"),
+        ("credentials", "installed.owner_id, source_path, writable=False", "installed.owner_id, source_path, writable=True"),
+        ("credentials", "installed = _installed_owner(CALENDAR_CALDAV_OWNER)\n    row_ids", "installed = _installed_owner(owner)\n    row_ids"),
+        ("rollback_credentials", '"calendar.local", archive_db, writable=False', "owner, archive_db, writable=False"),
+        ("rollback_credentials", '"calendar.local", leaf, writable=False', '"calendar.local", leaf, writable=True'),
+    ],
+)
+def test_caldav_validation_opens_reject_changed_authority(tmp_path, name, before, after):
+    module = f"tldw_chatbook/Backup_Recovery/{name}"
+    path = PROJECT_ROOT / f"{module}.py"
+    assert _private_sqlite_seam_violations(path, module)[1] == []
+    source = path.read_text()
+    assert source.count(before) == 1
+    candidate = tmp_path / path.name
+    candidate.write_text(source.replace(before, after))
+    _, violations = _private_sqlite_seam_violations(candidate, module)
     assert len(violations) == 1 and "unqualified recovery validation" in violations[0]
 
 
