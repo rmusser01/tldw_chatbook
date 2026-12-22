@@ -1500,9 +1500,10 @@ def test_a_tool_the_light_send_left_out_is_not_available(tmp_path):
     assert outcome.status == RUN_DONE
 
 
-def _fenced_real_gateway_send(tmp_path, window, prose):
+def _fenced_real_gateway_send(tmp_path, window, prose, then="final"):
     """One fenced Console send through the REAL gateway: the first reply is
-    ``prose`` plus a structured read_file call, the next one is "final"."""
+    ``prose`` plus a structured read_file call; the later ones are ``then``
+    as text, another call (``"call"``), or nothing (``""``)."""
     from Tests.Chat.test_console_agent_bridge import _test_resolution
     from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
 
@@ -1511,13 +1512,14 @@ def _fenced_real_gateway_send(tmp_path, window, prose):
 
     def chat_api_call(**kwargs):
         requests.append(kwargs)
-        if len(requests) > 1:
-            yield {"choices": [{"delta": {"content": "final"}}]}
+        if len(requests) > 1 and then != "call":
+            if then:
+                yield {"choices": [{"delta": {"content": then}}]}
             return
-        if prose:
+        if prose and len(requests) == 1:
             yield {"choices": [{"delta": {"content": prose}}]}
-        call = {"index": 0, "id": "w1", "type": "function"}
-        function = {"name": "read_file", "arguments": "{}"}
+        call = {"index": 0, "id": f"w{len(requests)}", "type": "function"}
+        function = {"name": "read_file", "arguments": '{"path": "%d"}' % len(requests)}
         yield {"choices": [{"delta": {"tool_calls": [{**call, "function": function}]}}]}
 
     bridge, _gateway, session, assistant = _production_bridge(tmp_path, [])
@@ -1542,7 +1544,8 @@ def _fenced_real_gateway_send(tmp_path, window, prose):
         local_provider=_AskUserProvider(),
         on_tool_surface_selected=selected.append,
     )
-    return outcome, requests, selected[0], bridge._store.get_message(assistant).content
+    store = bridge._store
+    return outcome, requests, selected[0], store.get_message(assistant).content, store, assistant
 
 
 @pytest.mark.parametrize("prose", ["", "Here is my answer."], ids=["call", "prose-and-call"])
@@ -1554,7 +1557,7 @@ def test_a_fenced_tool_less_send_answers_a_structured_call(tmp_path, prose):
     next turn's reply is the one shown."""
     from tldw_chatbook.Agents.agent_models import RUN_DONE
 
-    outcome, requests, selection, shown = _fenced_real_gateway_send(tmp_path, 4096, prose)
+    outcome, requests, selection, shown, *_ = _fenced_real_gateway_send(tmp_path, 4096, prose)
 
     assert selection.sent == 0
     assert len(requests) == 2 and "tools" not in requests[0]
@@ -1569,7 +1572,7 @@ def test_a_fenced_send_with_tools_keeps_its_prose_beside_a_structured_call(tmp_p
     the streamed prose is wiped and the run completes with a blank reply."""
     from tldw_chatbook.Agents.agent_models import RUN_DONE
 
-    outcome, requests, selection, shown = _fenced_real_gateway_send(
+    outcome, requests, selection, shown, *_ = _fenced_real_gateway_send(
         tmp_path, 8192, "Here is my answer."
     )
 
@@ -2107,3 +2110,30 @@ def test_an_open_chat_picks_up_a_gate_flip_at_its_next_send(
     assert _send(bridge, session, assistant, _roomy_native()).status == "done"
 
     assert (tool in _native_names(gateway, 1)) is turn_on
+
+
+@pytest.mark.parametrize("then", ["call", ""], ids=["call", "empty"])
+def test_an_answer_beside_an_unoffered_call_stays_visible(tmp_path, then):
+    """TASK-47849 review round 2: on a tool-less send, "The answer is 42."
+    beside a call was the reply before the call was answered. The stream
+    reset wiped it, so a second call left only the stop copy and an empty
+    reply left only the gateway's fallback copy."""
+    from tldw_chatbook.Agents.agent_models import RUN_DONE, RUN_STUCK
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+
+    outcome, requests, _selection, _shown, store, assistant = _fenced_real_gateway_send(
+        tmp_path, 4096, "The answer is 42.", then
+    )
+
+    assert "tools" not in requests[0]
+    assert outcome.final_text == "The answer is 42."
+    if then:
+        assert outcome.status == RUN_STUCK
+        copy = ConsoleChatController._agent_failure_visible_copy(outcome)
+        assert copy.endswith("nothing ran.\n\nThe answer is 42.")
+        return
+    assert outcome.status == RUN_DONE
+    completed = ConsoleChatController._complete_agent_message(
+        SimpleNamespace(store=store), assistant, False, outcome
+    )
+    assert completed.content == "The answer is 42."

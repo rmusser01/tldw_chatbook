@@ -1599,3 +1599,76 @@ def test_chat_create_pin_gating_matrix():
         s for s in primary if s.name == "new_chat"
     ]
     assert _chat_create_runtime_schemas(AGENT_KIND_PRIMARY, None, None) == []
+
+
+# --- TASK-47849 review round 2: the answer beside an unoffered call. ---
+
+_NONE_OFFERED = frozenset()
+_FALLBACK = "Provider returned no assistant content."
+
+
+def _calc_turn(i, offered, text=""):
+    return ModelTurn(
+        text=text + fence("calculator", {"expression": f"{i}+1"}),
+        offered_tool_names=offered,
+    )
+
+
+def test_fallback_copy_does_not_replace_the_answer_beside_an_unoffered_call():
+    """The model answered beside a call; its next reply was empty, which the
+    gateway turns into fallback copy. The run ends on the answer."""
+    out = run([
+        _calc_turn(0, _NONE_OFFERED, "The answer is 42.\n"),
+        ModelTurn(text=_FALLBACK, offered_tool_names=_NONE_OFFERED, synthetic_text=True),
+    ])
+
+    assert out.status == RUN_DONE and out.final_text == "The answer is 42."
+    assert out.console_replace_stream is True
+    assert out.final_messages[-1] == {"role": "assistant", "content": "The answer is 42."}
+
+
+@pytest.mark.parametrize("ending", ["fallback", "stop"])
+def test_a_tool_that_ran_after_the_answer_lets_it_go(ending):
+    """A call that ran after the answer moves the run on; neither the fallback
+    copy nor a later stop brings the older answer back."""
+    ran = []
+    last = (
+        [ModelTurn(text=_FALLBACK, offered_tool_names=_NONE_OFFERED, synthetic_text=True)]
+        if ending == "fallback"
+        else [_calc_turn(2, _NONE_OFFERED), _calc_turn(3, _NONE_OFFERED)]
+    )
+    out = run(
+        [
+            _calc_turn(0, _NONE_OFFERED, "The answer is 42.\n"),
+            _calc_turn(1, frozenset({"calculator"})),
+            *last,
+        ],
+        invoke=lambda call: ran.append(call) or ToolResult(ok=True, content="2"),
+    )
+
+    assert len(ran) == 1
+    if ending == "fallback":
+        assert out.status == RUN_DONE and out.final_text == _FALLBACK
+        assert out.console_replace_stream is False
+    else:
+        assert out.status == RUN_STUCK and out.final_text == ""
+
+
+def test_a_fence_in_a_turn_is_never_its_calls_rationale():
+    """A turn with a fence beside a structured call: the rationale is the
+    prose before the fence, not the fence's raw text."""
+    ran = []
+    call = ToolCall(name="calculator", args={"expression": "1+1"}, call_id="x1")
+    out = run(
+        [
+            ModelTurn(
+                text="Adding.\n" + fence("calculator", {"expression": "2+2"}),
+                tool_calls=(call,),
+            ),
+            ModelTurn(text="2"),
+        ],
+        invoke=lambda c: ran.append(c) or ToolResult(ok=True, content="2"),
+    )
+
+    assert out.status == RUN_DONE
+    assert [c.rationale for c in ran] == ["Adding."]

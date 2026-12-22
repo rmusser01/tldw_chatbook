@@ -27168,6 +27168,9 @@ class ConsoleChatController:
                 assistant_message_id,
                 "No response was generated.",
             )
+        elif getattr(outcome, "console_replace_stream", False):  # TASK-47849
+            self.store.reset_stream_content(assistant_message_id)
+            self.store.append_stream_chunk(assistant_message_id, final_text)
         if variant_mode:
             return self.store.finalize_variant_stream(assistant_message_id)
         return self.store.mark_message_complete(assistant_message_id)

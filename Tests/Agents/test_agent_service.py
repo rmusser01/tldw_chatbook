@@ -2812,6 +2812,10 @@ _UNOFFERED_T0 = (
     "Tool not available: t0. This request offered no tools, so nothing ran. "
     "Answer in plain text."
 )
+_UNOFFERED_STOP = (
+    "Agent stopped: the model called t0 on 2 turns without answering in text, "
+    "but this request offered no tools, so nothing ran."
+)
 
 
 def _run_no_tools(db, replies, shape, allowed_tools=("t0",)):
@@ -2851,6 +2855,13 @@ def _hallucinated(shape, *names):
     return {"content": "", "tool_calls": calls}
 
 
+def _answered(shape, prose):
+    """One reply carrying ``prose`` beside a t0 call in ``shape``."""
+    if shape == "fenced":
+        return f"{prose}\n{fence('t0', {})}"
+    return {"content": prose, "tool_calls": [native_call("t0", {}, "c9")]}
+
+
 def _results(run):
     return [s["result"] for s in run["steps"] if s["kind"] == "tool_result"]
 
@@ -2882,10 +2893,7 @@ def test_a_second_turn_of_unoffered_calls_stops_and_names_the_tool(db, shape):
 
     assert outcome.status == RUN_STUCK
     assert len(chat.calls) == 2
-    assert _stop_summary(run) == (
-        "Agent stopped: the model called t0 2 turns in a row, but this request "
-        "offered no tools, so nothing ran."
-    )
+    assert _stop_summary(run) == _UNOFFERED_STOP
 
 
 @pytest.mark.parametrize("shape", ["native", "fenced"])
@@ -2895,17 +2903,47 @@ def test_the_stop_names_every_tool_the_streak_called(db, shape):
     run, outcome, _chat = _run_no_tools(db, replies, shape, allowed_tools=("t0", "t1"))
 
     assert outcome.status == RUN_STUCK
-    assert _stop_summary(run).startswith("Agent stopped: the model called t0, t1 2 turns")
+    assert _stop_summary(run).startswith("Agent stopped: the model called t0, t1 on 2 turns")
 
 
 @pytest.mark.parametrize("shape", _SHAPES)
-def test_an_empty_reply_between_unoffered_calls_restarts_the_streak(db, shape):
-    """TASK-47849 review: an empty turn ends the streak of unoffered calls,
-    as a text turn does, so the next such call is a first one again."""
-    replies = [_hallucinated(shape), "", _hallucinated(shape), "in text"]
+def test_an_empty_reply_between_unoffered_calls_does_not_restart_the_streak(db, shape):
+    """TASK-47849 review round 2: calls and empty replies in turn never
+    stopped (13 model calls in the probe): each empty reply restarted the
+    streak, and each call the empty count. Neither answers in text."""
+    replies = [_hallucinated(shape), ""] * 6 + ["final"]
+    run, outcome, chat = _run_no_tools(db, replies, shape)
+
+    assert outcome.status == RUN_STUCK and len(chat.calls) == 3
+    assert _stop_summary(run) == _UNOFFERED_STOP
+
+
+@pytest.mark.parametrize("ending", ["repeat", "empties"])
+@pytest.mark.parametrize("shape", _SHAPES)
+def test_an_answer_beside_an_unoffered_call_survives_the_stop(db, shape, ending):
+    """TASK-47849 review round 2: "The answer is 42." beside a call was the
+    reply before the call was answered; a second call or two empty replies
+    then ended the run on the stop copy alone."""
+    later = [_hallucinated(shape)] if ending == "repeat" else ["", ""]
+    replies = [_answered(shape, "The answer is 42."), *later, "unused"]
     _run, outcome, _chat = _run_no_tools(db, replies, shape)
 
+    assert outcome.status == RUN_STUCK
+    assert outcome.final_text == "The answer is 42."
+
+
+def test_a_fence_beside_a_structured_call_is_answered_too(db):
+    """TASK-47849 review round 2: a fenced tool-less turn carrying a fence and
+    structured call data answered only the structured call; the fence's call
+    went unanswered."""
+    text = "Let me write it.\n" + fence("t1", {"p": 1})
+    replies = [{"content": text, "tool_calls": [native_call("t0", {}, "c1")]}, "in text"]
+    run, outcome, _chat = _run_no_tools(
+        db, replies, "fenced-structured", allowed_tools=("t0", "t1")
+    )
+
     assert outcome.status == RUN_DONE and outcome.final_text == "in text"
+    assert _results(run) == [_UNOFFERED_T0, _UNOFFERED_T0.replace("t0", "t1")]
 
 
 @pytest.mark.parametrize("shape", ["native", "fenced-structured"])
@@ -2924,7 +2962,7 @@ def test_a_mixed_batch_answers_each_call_and_counts_the_allowed_one(db, shape):
         _UNOFFERED_T0,
         "ERROR: Tool not permitted: t8",
     ]
-    assert _stop_summary(run).startswith("Agent stopped: the model called t0 2 turns")
+    assert _stop_summary(run).startswith("Agent stopped: the model called t0 on 2 turns")
 
 
 @pytest.mark.parametrize("shape", _SHAPES)

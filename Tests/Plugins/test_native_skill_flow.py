@@ -835,6 +835,98 @@ async def test_real_agent_final_send_bounds_aggregate_plugin_file_results(
 
 
 @pytest.mark.asyncio
+async def test_a_plugin_checked_send_answers_a_call_it_never_offered(
+    native_console, tmp_path, monkeypatch
+):
+    """TASK-47849 review round 2: with a plugin skill available the run's chat
+    call is the plugin-checked wrapper, not the adapter's own. It must accept
+    a call on a request that offered no tools as the adapter does, or the
+    gateway drops the call and the loop never answers it."""
+    import asyncio
+    import threading
+
+    from Tests.Chat.test_console_agent_bridge import _run, _test_resolution
+    from Tests.Chat.test_console_light_surface_context_meter import _AskUserProvider
+    from tldw_chatbook.Agents.activation import worker_guard
+    from tldw_chatbook.Agents.agent_models import RUN_DONE
+    from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+    from tldw_chatbook.Utils.token_counter import ContextWindowResolution
+
+    rig = native_console
+    await rig.install()
+    maximum = rig.service.capture_maximum("workspace-a")
+    maximum["plugin_run_id"] = "pending:unoffered"
+    checks = []
+    check = rig.service.check_entries_from_agent
+    monkeypatch.setattr(
+        rig.service,
+        "check_entries_from_agent",
+        lambda entries: checks.append(entries) or check(entries),
+    )
+    requests = []
+
+    def chat_api_call(**kwargs):
+        requests.append(kwargs)
+        if len(requests) > 1:
+            yield {"choices": [{"delta": {"content": "In text."}}]}
+            return
+        function = {"name": "calculator", "arguments": "{}"}
+        call = {"index": 0, "id": "w1", "type": "function", "function": function}
+        yield {"choices": [{"delta": {"tool_calls": [call]}}]}
+
+    gateway = ConsoleProviderGateway(chat_api_call_fn=chat_api_call)
+    db = AgentRunsDB(tmp_path / "unoffered.sqlite", client_id="plugins")
+    assistant = rig.store.append_message(
+        rig.session.id, role=ConsoleMessageRole.ASSISTANT, content=""
+    )
+    bridge = ConsoleAgentBridge(
+        agent_runs_db=db,
+        store=rig.store,
+        provider_gateway=gateway,
+        skills_service=rig.skills,
+        light_tool_surface=lambda: True,
+    )
+    bridge._native_tools_enabled = lambda: False
+    resolution = _test_resolution(
+        provider="vllm",
+        execution_key="vllm",
+        readiness_key="vllm",
+        base_url="http://127.0.0.1:9188/v1",
+        model="m",
+        streaming=True,
+        max_tokens=1024,
+        context_window=ContextWindowResolution(4096, "server metadata", True),
+    )
+    try:
+        outcome = await asyncio.to_thread(
+            worker_guard(bridge)(_run),
+            bridge,
+            rig.store,
+            rig.session,
+            assistant.id,
+            conversation_id="plugin-unoffered",
+            resolution=resolution,
+            skills_context=maximum,
+            workspace_id="workspace-a",
+            plugin_cancel_root=threading.Event().set,
+            local_provider=_AskUserProvider(),
+        )
+    finally:
+        db.close()
+    assert len(requests) == 2
+    assert "tool_call" not in requests[0]["system_message"]  # a tool-less request
+    assert requests[1]["messages_payload"][-1]["content"] == (
+        "Tool result for calculator: Tool not available: calculator. This "
+        "request offered no tools, so nothing ran. Answer in plain text."
+    )
+    assert outcome.status == RUN_DONE and outcome.final_text == "In text."
+    assert checks, "the plugin-checked chat call never ran"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("workspace", ["global", "workspace-default", ""])
 async def test_activation_rejects_reserved_scope_without_global_fallback(
     native_console, workspace

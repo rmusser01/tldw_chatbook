@@ -1189,6 +1189,9 @@ class LoopState:
     consecutive_stop_held_turns: int = 0
     consecutive_unoffered_turns: int = 0  # TASK-47849
     unoffered_streak_names: tuple[str, ...] = ()
+    #: Review round 2: the prose of the latest turn whose calls were all
+    #: answered "not available"; a stop or a fallback-copy reply ends on it.
+    kept_answer: str = ""
     context_trace_reserved: bool = False
     # --- This turn. ---
     turn: ModelTurn | None = None
@@ -2684,8 +2687,9 @@ def _phase_model_turn(state: LoopState) -> RunOutcome | object | None:
     calls = list(turn.tool_calls)
     if calls:
         # ADR-332: native turns -- the assistant text of the same
-        # turn is the rationale for every call in it.
-        calls = list(with_preamble_rationale(calls, turn.text))
+        # turn (less any fence call in it) is the rationale for every call.
+        preamble, _fence = split_visible_text_and_tool_call(turn.text)
+        calls = list(with_preamble_rationale(calls, preamble))
     state.calls = calls
     return None
 
@@ -3041,7 +3045,6 @@ def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
     # of the transcript and the run log.
     if not str(turn.text or "").strip():
         state.consecutive_empty_turns += 1
-        state.consecutive_unoffered_turns, state.unoffered_streak_names = 0, ()
         if state.consecutive_empty_turns >= EMPTY_TURN_LIMIT:
             state.add(
                 STEP_ERROR,
@@ -3053,7 +3056,7 @@ def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
                     f"retrying a deterministic fault"
                 ),
             )
-            return _loop_outcome(state, RUN_STUCK)
+            return _loop_outcome(state, RUN_STUCK, final_text=state.kept_answer)
         _trace(
             state,
             STEP_MODEL_ERROR,
@@ -3152,11 +3155,13 @@ def _phase_record_model_turn(state: LoopState) -> RunOutcome | None:
         # Emptiness was already classified by `_phase_settle_text_turn`
         # (review I2), so a turn reaching here has real text.
         state.consecutive_empty_turns = 0
+        kept = turn.synthetic_text and state.kept_answer  # fallback copy loses
         return _loop_outcome(
             state,
             RUN_DONE,
-            final_text=turn.text,
-            assistant_message=turn.assistant_message,
+            final_text=kept or turn.text,
+            assistant_message=None if kept else turn.assistant_message,
+            console_replace_stream=bool(kept),
         )
     if not state.restoring_batch:
         assistant_row = dict(
@@ -4227,9 +4232,10 @@ def _phase_unoffered_tool_breaker(state: LoopState) -> RunOutcome | None:
     """After the batch: a second turn of calls no request offered ends the run.
 
     The first such turn hands the refusal to the model, its chance to answer
-    in text; a second one shows it will keep calling (TASK-47849). Only a
-    request that offered no tools at all counts; the stop names every tool
-    the streak called.
+    in text; a second one shows it will keep calling (TASK-47849), and an
+    empty reply between them does not reset the count. Only a request that
+    offered no tools at all counts; the stop names every tool the streak
+    called and ends on the prose kept beside them.
     """
     turn = state.turn
     names = (
@@ -4237,6 +4243,11 @@ def _phase_unoffered_tool_breaker(state: LoopState) -> RunOutcome | None:
         if state.stop_held or turn is None or turn.offered_tool_names != frozenset()
         else [call.name for call in state.calls if _unoffered_refusal(state, call)]
     )
+    if turn is not None and len(names) == len(state.calls) and not turn.synthetic_text:
+        visible, _fence = split_visible_text_and_tool_call(turn.text)
+        state.kept_answer = visible.strip() or state.kept_answer
+    elif not state.stop_held:  # a call went another way: never resurrect older prose
+        state.kept_answer = ""
     if not names:
         state.consecutive_unoffered_turns, state.unoffered_streak_names = 0, ()
         return None
@@ -4249,12 +4260,12 @@ def _phase_unoffered_tool_breaker(state: LoopState) -> RunOutcome | None:
     state.coherent_len = len(state.messages)
     summary = (
         f"Agent stopped: the model called {', '.join(state.unoffered_streak_names)} "
-        f"{state.consecutive_unoffered_turns} turns in a row, but this request "
-        "offered no tools, so nothing ran."
+        f"on {state.consecutive_unoffered_turns} turns without answering in text, "
+        "but this request offered no tools, so nothing ran."
     )
     state.add(STEP_ERROR, summary=summary)
     _emit_record(state.deps, "error", content=summary, status=RUN_STUCK)
-    return _loop_outcome(state, RUN_STUCK)
+    return _loop_outcome(state, RUN_STUCK, final_text=state.kept_answer)
 
 
 def _phase_denial_breaker(state: LoopState) -> RunOutcome | None:

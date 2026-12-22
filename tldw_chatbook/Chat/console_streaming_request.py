@@ -327,6 +327,7 @@ def chat_call_impl(
     gate = bridge.StreamGate()
     any_streamed = False
     received_item = False
+    text_kinds: set[bool] = set()  # review round 2: synthetic or not, per text chunk
     native_calls: list[dict] = []
     terminal_metadata: ProviderTurnMetadata | None = None
     prepared_input_tokens: int | None = None
@@ -793,6 +794,8 @@ def chat_call_impl(
                 if stream_cut():
                     break
                 continue
+            if isinstance(chunk, str) and chunk.strip():
+                text_kinds.add(synthetic)
             visible = gate.feed(chunk)
             if (
                 isinstance(chunk, str)
@@ -1094,6 +1097,7 @@ def chat_call_impl(
     result = bridge._StreamingProviderResponse(
         response, terminal_metadata, call_envelope, prepared_input_tokens
     )
+    result.synthetic_text = text_kinds == {True}  # only the gateway's fallback copy
     if not is_subagent:
         self._failed_call_rollback = None
     return result

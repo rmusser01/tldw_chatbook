@@ -154,12 +154,15 @@ a plain request with no tools. If the model calls one of the conversation's
 tools anyway (models do invent calls), nothing runs, whether it sends the call
 as structured tool-call data or writes it into its text: the call is answered
 "Tool not available: … This request offered no tools", so the model can answer
-in text, and any text it sent beside the call is replaced by its next reply,
-as for any tool turn. If it calls one again on the next turn, the run stops
-with "Agent stopped: the model called <tools> 2 turns in a row, but this
-request offered no tools, so nothing ran.", naming every tool it called in
-those turns. A request that offers some tools, but neither the one called nor
-`load_tools`, answers "Tool not available: … This request did not offer it".
+in text. Text it sent beside the call is kept: its next answer in text replaces
+it, but if the model then sends nothing, the run ends on that text rather
+than on "Provider returned no assistant content.". If it calls one again
+without answering in text, even after an empty reply, the run stops with
+"Agent stopped: the model called <tools> on 2 turns without answering in
+text, but this request offered no tools, so nothing ran.", naming every tool
+it called in those turns, followed by the text it kept. A request that offers
+some tools, but neither the one called nor `load_tools`, answers "Tool not
+available: … This request did not offer it".
 A call to a tool the conversation does not allow at all is answered "Tool not
 permitted: …" instead, as on any send.
 The app asks a local server (llama.cpp,

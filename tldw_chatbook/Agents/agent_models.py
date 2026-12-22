@@ -857,6 +857,7 @@ class ModelTurn:
     for in-memory child continuation. ``offered_tool_names`` names every tool
     the request offered (``None`` when unknown, as for a restored batch); the
     loop answers a call on a request that offered none (TASK-47849).
+    ``synthetic_text`` marks text that is only the gateway's fallback copy.
     """
 
     text: str = ""
@@ -865,6 +866,7 @@ class ModelTurn:
     tokens: int = 0
     provider_continuation: ProviderContinuationCheckpoint | None = None
     offered_tool_names: frozenset[str] | None = None
+    synthetic_text: bool = False
 
 
 DEFAULT_DENIAL_CIRCUIT_BREAKER_LIMIT = 3
@@ -1436,6 +1438,11 @@ class RunOutcome:
     # Console words it from its cause and numbers, as for console_copy.
     console_context_overflow: ContextBudgetExceeded | None = field(
         default=None, repr=False, compare=False, kw_only=True
+    )
+    # TASK-47849 review round 2: final_text is an answer kept from an earlier
+    # turn, not the fallback copy the last turn streamed.
+    console_replace_stream: bool = field(
+        default=False, repr=False, compare=False, kw_only=True
     )
 
 

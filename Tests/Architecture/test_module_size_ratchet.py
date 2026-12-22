@@ -2451,7 +2451,10 @@ _BUDGETS: dict[str, int] = {
     # exact. The stop names every tool of the streak, an empty turn restarts
     # it, a request offering neither the tool nor load_tools answers "Tool not
     # available", and the TASK-47848 copy no longer says the other calls ran.
-    "tldw_chatbook/Agents/agent_runtime.py": 4282,
+    # 2026-12-22, TASK-47849 review round 2 (same rule): 4282 -> 4293 (+11),
+    # exact. The prose beside answered calls outlives a stop or fallback copy,
+    # an empty reply no longer restarts the streak, and a fence is no rationale.
+    "tldw_chatbook/Agents/agent_runtime.py": 4293,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.
