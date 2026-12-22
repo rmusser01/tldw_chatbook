@@ -4016,7 +4016,7 @@ class ConsoleProviderGateway:
             )
 
         model = self._first_model_id(response)
-        note_server_default_model(base_url, model)  # A2 review round 2
+        note_server_default_model(base_url, model, response)  # A2 review rounds 2-3
         if model is None:
             return ConsoleProviderResolution(
                 provider="llama_cpp",
@@ -4336,13 +4336,16 @@ class ConsoleProviderGateway:
         Returns:
             The chosen window key and the app config, or None when the
             family's server reports no window, or ``last`` is this target
-            and, on open, its window is fresh or being probed.
+            and, on open, its window is fresh or being probed. A blank
+            Model is never skipped.
         """
         from .console_context_window import SERVER_REPORTED_WINDOW_FAMILIES
 
         chosen = self._context_window_target(settings)
+        # A2 review round 3: a blank Model always re-resolves, which re-notes
+        # the server's model (a router reload) before the chat's next send.
         if chosen.family not in SERVER_REPORTED_WINDOW_FAMILIES or (
-            last is not None and last[0] == chosen.key
+            last is not None and last[0] == chosen.key and chosen.model
             and not (opened and self._get_context_windows().needs_refresh(last[1]))
         ):
             return None

@@ -1081,7 +1081,10 @@ Chats saved before this version did not record which fields you set, so a
 4,096 they stored reads as the provider table's: set Max tokens again on such
 a chat to keep a 4,096 cap.
 For a router, each model's own `/props` answer counts, so one model's report
-never sets another model's budget. When a reply still runs out, the error
+never sets another model's budget; a model the Console has not read yet keeps
+the 4,096 and the full Reasoning effort list until its own answer arrives. A
+chat with a blank Model uses the model the server lists first, read again each
+time the chat opens. When a reply still runs out, the error
 names the budget the request carried ("Raise Max tokens above 32,768"), which
 can differ from the 4,096 the Max tokens field shows.
 

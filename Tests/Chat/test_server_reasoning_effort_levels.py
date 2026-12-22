@@ -359,26 +359,76 @@ async def test_a_chat_with_no_model_reads_the_report_its_send_recorded():
     ) == ("none", "low", "medium")
 
 
+def _listing(*models: str) -> httpx.Response:
+    return httpx.Response(200, json={"data": [{"id": name} for name in models]})
+
+
 @pytest.mark.asyncio
-async def test_a_model_that_reports_no_reasoning_never_reads_the_no_model_report():
-    """A2 review round 2: a per-model "no reasoning" dropped its key, so the
-    lookup fell back to what a no-model read stored for the default model."""
+@pytest.mark.parametrize(
+    ("shape", "unread_gets_it"),
+    [
+        ("plain", True),  # nothing says router, no listing known
+        ("one-listed", True),  # /v1/models lists exactly one model
+        ("router-role", False),  # the no-model /props answered as a router
+        ("two-listed", False),  # /v1/models lists two models
+    ],
+)
+async def test_the_no_model_report_stands_only_for_a_one_model_server(
+    shape, unread_gets_it
+):
+    """A2 review rounds 2-3. Round 2: a per-model "no reasoning" dropped its
+    key, so the lookup fell back to the no-model report. Round 3: on a router
+    a model whose own read had not landed got that report too, so an unknown
+    8k model was sent 32,768; one under-budgeted send is the lesser harm."""
+    no_model = _props({"supports_reasoning_effort": True,
+                       "reasoning_effort_levels": ["low", "xhigh"]})
+    if shape == "router-role":
+        no_model["role"] = "router"
     transport = _router(
         {
-            "": _props({"supports_reasoning_effort": True,
-                        "reasoning_effort_levels": ["low", "xhigh"]}),
+            "": no_model,
             "small": {
                 "default_generation_settings": {"n_ctx": 8192},
                 "chat_template_caps": {"supports_tools": True},
             },
         }
     )
+    if shape == "one-listed":
+        support.note_server_default_model(ENDPOINT, "qwen", _listing("qwen"))
+    if shape == "two-listed":
+        support.note_server_default_model(ENDPOINT, "qwen", _listing("qwen", "small"))
     await _probe_model(transport, "")
-    assert _selection("other").max_tokens == support.REASONING_DEFAULT_MAX_TOKENS
-
     await _probe_model(transport, "small")
 
+    # A model that reported no reasoning never reads the no-model report.
     assert _selection("small").max_tokens == 4096
     assert _selection("small", reasoning_effort="medium").reasoning_effort == "medium"
-    # A model never read still gets the no-model report.
-    assert _selection("other").max_tokens == support.REASONING_DEFAULT_MAX_TOKENS
+    # A model never read gets it only where it is the server's one model.
+    unread = _selection("other", reasoning_effort="medium")
+    assert unread.max_tokens == (
+        support.REASONING_DEFAULT_MAX_TOKENS if unread_gets_it else 4096
+    )
+    assert unread.reasoning_effort == (None if unread_gets_it else "medium")
+
+
+@pytest.mark.asyncio
+async def test_a_scheme_less_loopback_editor_reads_the_sends_report(monkeypatch):
+    """A2 review round 3: the editors named the server by the raw Endpoint
+    text, the send by its normalized URL, so a typed 127.0.0.1:8080 missed."""
+    from tldw_chatbook.UI.Screens.settings_screen import SettingsScreen
+
+    await _window_probe(_props({"reasoning_effort_levels": ["low", "medium", "xhigh"]}))
+    screen = SettingsScreen.__new__(SettingsScreen)
+    monkeypatch.setattr(screen, "_app_config_mapping", lambda: {}, raising=False)
+    monkeypatch.setattr(
+        screen,
+        "_provider_display_setting_values",
+        lambda: {"endpoint": "127.0.0.1:8080"},
+        raising=False,
+    )
+
+    options = screen._model_profile_enum_options(
+        "llama_cpp", "m", "model_profile_reasoning_effort", None
+    )
+
+    assert ("high (sent as xhigh)", "high") in options
