@@ -102,8 +102,9 @@ to the dry-run path first.
 - One unrelated flake showed up in the cap-only run:
   `Tests/Notes/test_notes_sync_refused_files_integrity.py::test_discovery_file_gate_preserves_a_bound_note_and_healthy_action`.
   - It failed at line 91 (`assert [] == [update_note]`), on a different case each time.
-  - It failed 4 times in 25 runs with the change and 0 times in 35 without it, and the last 8 runs with the change
-    passed. A workflow edit cannot reach that test.
+  - It fails on dev too: the same 23-file batch on dev ea7c6ad61f, `-n 4`, failed it once in two runs
+    (`[link-link_or_reparse]`). Run alone, it passed 35 times in 35 without the change and failed 4 times in 25 with
+    it, all under a load average of 40-60. The test reads nothing this change edits.
 
 **Files:**
 - `.github/workflows/derived-artifacts.yml`
