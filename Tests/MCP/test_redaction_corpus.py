@@ -1,6 +1,6 @@
 """Every redaction repro from the TASK-47887 security reviews, as table rows.
 
-Three rules decide a ``key = value`` (rounds 7 to 16):
+Three rules decide a ``key = value`` (rounds 7 to 17):
 
 * Rule A: a value is hidden only when the key's last word names a secret
   (``DB_PASSWORD``, ``clientSecret``), after trailing qualifiers such as
@@ -17,17 +17,20 @@ Three rules decide a ``key = value`` (rounds 7 to 16):
   blocks are public keys too; comment and blank lines between them only
   under an SSH name (``ssh_keys``, ``authorized_keys``, ``public_key``;
   round 14: not ``ssh_password`` or ``ssh_private_key``).
-* Rule B (rounds 15, 16): under such a key, quoted or not, only one inert
+* Rule B (rounds 15 to 17): under such a key, quoted or not, only one inert
   token is hidden -- no whitespace of any kind, no shell metacharacter, no
   quote or backslash, no ``$(``, ``${`` or backtick, no leading path
   (``/``, ``./``, ``../``, ``~``, ``C:/``), ``$`` or ``!``. A quoted
   passphrase with a space shows. A value that goes past its key's line
   shows (Rule C). After ``NAME=`` and a space, a shell runs the value, so
   it shows, in any file (round 14). A key that is also a command (``pwd``,
-  ``passwd``...) hides only at its statement's start (round 16), so
-  ``alias pwd=reboot`` shows in every spelling. URL userinfo, query values
-  (masked where they stand), every token word and an unverified key
-  block's runs pass the same check. Anything that could run stays visible.
+  ``passwd``, ``jwt``...) hides only at its statement's start (round 16),
+  so ``alias pwd=reboot`` shows in every spelling; a redirect's ``>|`` or
+  ``>&`` starts nothing, and reserved words (``then``, ``!``, ``time``)
+  keep a start (round 17). URL userinfo, query values (masked where they
+  stand, read as urlsplit reads them), an argv element's userinfo, every
+  token word and an unverified key block's runs pass the same check.
+  Anything that could run stays visible.
 * Rule C (round 14): a hidden span crosses a line break only for a JSON
   value on the line after its key, in a .json/.jsonc/.json5 file, or a key
   block that decodes. Anything else over lines shows, in any file: data
@@ -99,6 +102,7 @@ _COMMAND_SECRETS = (
     "pwd", "passwd", "kpasswd", "ldappasswd", "firmwarepasswd", "htpasswd", "slappasswd", "unsetpassword",
     "pass", "gpasswd", "chpasswd", "chgpasswd", "mkpasswd", "makepasswd", "smbpasswd", "vncpasswd",
     "tigervncpasswd", "lppasswd", "yppasswd", "mosquitto_passwd", "wpa_passphrase", "systemd-ask-password",
+    "jwt", "totp", "otp", "bearer",  # round 17: developer CLIs
 )
 _ALIAS_FORMS = (  # the reviewer's alias_forms.txt; each ran the marker when ``pwd`` ran
     "'alias' pwd={}", '"alias" pwd={}', "a\\lias pwd={}", "al''ias pwd={}", "if alias pwd={}; then :; fi",
@@ -210,6 +214,16 @@ MUST_HIDE = [
         "a; pwd=hunter2", "a && pwd=hunter2", "x=$(pwd=hunter2 cmd)", "(pwd=hunter2)", '{"pwd": "hunter2"}',
         "{ pwd=hunter2; }", "a | pwd=hunter2", '[{"pwd": "hunter2"}]', "alias password=hunter2")],
     ('{"name": "pwd", "value": "hunter2"}', '{"name": "pwd", "value": "***"}'),  # a pair is no statement
+    # Round 17 (m3): reserved words keep a statement's start (bash 5.2 runs
+    # each as an assignment), and an even run of ``\`` ends its line.
+    *[(text, text.replace("hunter2", "***"), "run.sh", PLAIN) for text in (
+        "then pwd=hunter2", "do pwd=hunter2", "else pwd=hunter2", "elif pwd=hunter2; then :; fi",
+        "if pwd=hunter2; then :; fi", "while pwd=hunter2; do break; done", "until pwd=hunter2; do :; done",
+        "! pwd=hunter2", "time pwd=hunter2", "time -p pwd=hunter2", "if true; then { pwd=hunter2; }; fi",
+        "echo a\\\\\npwd=hunter2", "echo a\\\\\r\npwd=hunter2", "alias \\\n:; pwd=hunter2",
+        # M1: ``|&`` is a pipe (``2>&1 |``), so a statement starts after it:
+        # bash 5.2 and zsh define no alias here.
+        "alias x=1 |& pwd=hunter2")],
     # Round 15: a quoted single token stays hidden, in any file.
     ("api_key='sk-proj-abcdefghijklmnopqrstuvwx'", "api_key='***'", PLAIN, CONFIG, "run.sh"),
     ('password="hunter2"', 'password="***"', PLAIN, CONFIG, "run.sh", "app.py"),
@@ -497,7 +511,17 @@ MUST_SHOW = [
         # and a backtick-opened ``pwd=x`` show too).
         "$(echo alias) pwd=reboot", "`echo alias` pwd=reboot", "alias x=\\; pwd=reboot", "alias \\\npwd=reboot",
         "alias \\\r\npwd=reboot",
-        "case a in a) pwd=reboot;; esac", "x=`pwd=reboot y`")],
+        "case a in a) pwd=reboot;; esac", "x=`pwd=reboot y`",
+        # Round 17 (M1): a redirect's ``|`` or ``&`` is no start; bash 5.2
+        # defined ``pwd`` for each of these.
+        "alias >|x=1 pwd=reboot", "alias >& x=1 pwd=reboot", "alias 1>|x=1 pwd=reboot", "alias 2>&1 pwd=reboot",
+        "alias <&0 pwd=reboot", "alias x=1 &>/dev/null pwd=reboot",
+        "alias 2>&x=1 pwd=reboot", "alias <&x=1 pwd=reboot",  # bash refuses these, but a redirect starts nothing
+        # m3: a lead word is a whole word, and an odd run of ``\`` continues.
+        "timex pwd=reboot", "echo a\\\\\\\npwd=reboot")],
+    # m3, the price: a comment's last ``\`` reads as a continuation, and a
+    # CR alone ends no line (bash agrees on CR), so these show.
+    *[(text, "hunter2", "run.sh") for text in ("# C:\\dir\\\npwd=hunter2", "echo a\rpwd=hunter2")],
     # Round 14: the reviewer's shell inside data files; each marker ran.
     (_CI_RUN, _M, "ci.yml"),
     (_CI_BLOCK, _M, "ci2.yml"),  # a YAML block nested in a run block
@@ -634,6 +658,11 @@ STRUCTURED = [
      None),
     # Round 15 (M1): an MCP command argument, read as text.
     ({"command": 'NOTE="see password="; /abs/path/marker; echo "done"'}, None),
+    # Round 17 (m1): an argv element hides only its inert userinfo (git ran
+    # the reviewer's ``--upload-pack`` without a shell); any other shows.
+    ({"argv": ["git", f"--upload-pack={_M} #x://a:b@h", "origin"]},
+     {"argv": ["git", f"--upload-pack={_M} #x://***@h", "origin"]}),
+    ({"argv": ["git", f"--upload-pack={_M} #x://a:$(b)@h", "--upload-pack=https://a:$(reboot)@h"]}, None),
     # Round 16 (M1): an MCP command or url argument keeps its URL as written.
     *[({name: _URL.format(word).strip().removeprefix(prefix)},
        {name: _URL.format(word).strip().removeprefix(prefix).replace("SECRET123", "***")})

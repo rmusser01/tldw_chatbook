@@ -713,21 +713,26 @@ the value of a secret-named key. Two rules decide that last case:
   `NAME=` with a space before the value (`TOKEN= reboot`), a shell runs the
   value, so it shows, in any file: a YAML, TOML or Python file can hold a
   shell script too. A key that is also a command name (`pwd`, `passwd`,
-  `pass`, `htpasswd`, `smbpasswd` and the like) is hidden only at the start
-  of its statement, where it names a variable: at a line start (unless the
-  line before ends in `\`), after `;`, `&`, `|` or `(`, after `NAME=x`
-  prefixes, or after `export`, `local`, `declare`, `readonly` or `typeset`.
-  After any other word, such as `alias` in any spelling, `eval`, `case …)`
-  or a command it is an argument of, its value shows, so
-  `alias pwd='reboot'` shows. ODBC's `Server=x;Uid=sa;Pwd=hunter2;` is still
+  `pass`, `htpasswd`, `smbpasswd`, `jwt`, `totp` and the like) is hidden
+  only at the start of its statement, where it names a variable: at a line
+  start (unless the line before ends in an odd number of `\`), after `;`,
+  `&`, `|` or `(` (but not a redirect such as `>|`, `>&`, `2>&1` or
+  `<&0`), after the shell words `then`, `do`, `else`, `elif`, `if`,
+  `while`, `until`, `!` or `time`, after `NAME=x` prefixes, or after
+  `export`, `local`, `declare`, `readonly` or `typeset`. After any other
+  word, such as `alias` in any spelling, `eval`, `case …)` or a command it
+  is an argument of, its value shows, so `alias pwd='reboot'` shows. A line
+  after a comment that ends in `\` (`# C:\dir\`) and a line after a lone
+  carriage return show such a value too. ODBC's `Server=x;Uid=sa;Pwd=hunter2;` is still
   hidden, and so are secrets on an alias line
   (`alias db='mysql --password=hunter2'`). A quoted value that goes on past
   its line shows in every file. Anything that could run stays readable in
   full, so you see it: `token: x $(curl … | sh)` shows as written. The
   limits: a single word used as a command name is hidden like any other
-  value, such as npm's `"scripts": {"token": "reboot"}`; so is an alias of
-  a key that names no command (`alias password='reboot'` runs only if you
-  type `password`); a relative path such as `dir/file` is hidden, as it runs
+  value, such as npm's `"scripts": {"token": "reboot"}`; the list of
+  command names is fixed, so a secret word that is a command only on your
+  `PATH` is hidden too (as `alias jwt=reboot` was before `jwt` joined the
+  list); a relative path such as `dir/file` is hidden, as it runs
   only a program someone already placed there; and a hidden word glued onto
   a visible path runs with it (`/abs/dir/"password="x"` runs
   `/abs/dir/password=x`), though the visible `/abs/dir/` shows that
@@ -742,7 +747,10 @@ the value of a secret-named key. Two rules decide that last case:
   `Bearer` or `Basic` on the next line, or one that starts with `/`, and a
   URL over several lines, show too. A URL is shown exactly as written: each
   secret value in it is replaced by `***` where it stands, and nothing else
-  changes (a nested URL that holds a secret is replaced whole). A query
+  changes (a nested URL that holds a secret is replaced whole). A tab or
+  line break inside a URL does not stop its password being hidden. In a
+  command's argument list, a `user:password@` inside an argument hides only
+  itself, so the rest of the argument stays readable. A query
   value is hidden only up to a `;`, `|`, `(` or backtick in it, and a user
   name and password that hold one, or a `&`, show whole: a shell splits the
   URL there and runs the rest.

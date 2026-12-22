@@ -4,7 +4,7 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
 
 * Rule A: a value is hidden only under a key whose last word names a secret
   (``is_secret_name``).
-* Rule B (rounds 15, 16): quoted or not, a span is hidden only when its
+* Rule B (rounds 15 to 17): quoted or not, a span is hidden only when its
   value is one inert token (``_INERT_RE``): no whitespace of any kind, no
   shell metacharacter, no quote or backslash (a hidden one changes how the
   rest of the line reads), no ``$(``, ``${`` or backtick, and no leading
@@ -15,34 +15,42 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
   (which shows if it holds ``/``); only a verified key block (Rule C b) and
   the fixed-shape BEGIN/END markers are exempt. A URL is masked where each
   value stands and never re-serialized (``urlencode`` turned ``&/abs/x&``
-  into ``&%2Fabs%2Fx=&``), and a nested URL that hides anything is masked
-  whole. Position rule: a key that is also a command (``_COMMAND_SECRETS``:
-  ``pwd``, ``passwd``, ``pass``...) is hidden only at the start of its
-  statement (``_STATEMENT_LEAD_RE``), where it names a variable; after any
-  other word (``alias`` in any spelling, ``eval``, a command it is an
-  argument of) its value shows, so ``alias pwd='reboot'`` shows. Rounds 7
-  to 14 hid any quoted value without ``$(``, ``${`` or a backtick, so a
-  quote opened earlier on the line made the command after it the "value"
+  into ``&%2Fabs%2Fx=&``), read with tabs and line breaks dropped as
+  urlsplit reads it, and a nested URL that hides anything is masked whole.
+  An argv element hides only an inert ``user:pass@`` (round 17: git ran the
+  ``--upload-pack`` marker beside one). Position rule: a key that is also a
+  command (the closed ``_COMMAND_SECRETS`` list: ``pwd``, ``passwd``,
+  ``pass``, ``jwt``...) is hidden only at the start of its statement
+  (``_starts_statement``), where it names a variable: after a line start,
+  ``;``, ``&``, ``|`` or ``(`` (not a redirect's ``>|``, ``>&``, ``<&``),
+  reserved words such as ``then``, ``!`` or ``time``, and ``NAME=x`` or
+  ``export``-style words. After any other word (``alias`` in any spelling,
+  ``eval``, a command it is an argument of) its value shows, so
+  ``alias pwd='reboot'`` shows. Rounds 7 to 14 hid any quoted value without
+  ``$(``, ``${`` or a backtick, so a quote opened earlier on the line made
+  the command after it the "value"
   (``NOTE="see password="; /abs/marker; echo "done"``). Accepted ceilings:
   (i) a single token used as a command name is hidden: npm's
   ``"scripts": {"token": "reboot"}``, a key block's short last line without
-  ``/``, a name given by ``eval`` or a function, an alias of a key that is
-  no command (``alias password='reboot'`` runs only when someone types
-  ``password``), and a relative ``dir/file``, which runs only an executable
-  an attacker already placed (base64 values hold ``/``, so it cannot be
-  refused); (ii) a hidden token glued onto a visible word runs with it
-  (``/abs/dir/"password="x"`` runs ``/abs/dir/password=x``), though the
-  visible ``/abs/dir/`` shows that something runs; (iii) a BEGIN marker
-  glued to an assignment (``x=-----BEGIN RSA PRIVATE KEY``) makes its
-  label's first word a command, so only the real labels are read, and none
-  of them names a standard command. Details' Show hidden values reads each.
-  The price, in the text view only: a passphrase with a space, ``&``,
-  ``()``, a quote or a backslash, a bearer token or unverified key line
-  starting with a path, a URL's values past a ``;``, ``|`` or ``$(``, and a
-  command-named key anywhere but a statement's start (a JSON key after a
-  comma, a YAML ``- pwd:`` item, ``case a in a) pwd=x``) show; a verified
-  key block stays hidden whole, and a tool argument named as a secret is
-  hidden whole (Rule A).
+  ``/``, a name given by ``eval`` or a function, any secret word that is a
+  command on the user's PATH but not in the closed list
+  (``alias jwt=reboot`` hid until round 17 added jwt-cli's ``jwt``), and a
+  relative ``dir/file``, which runs only an executable an attacker already
+  placed (base64 values hold ``/``, so it cannot be refused); (ii) a hidden
+  token glued onto a visible word runs with it (``/abs/dir/"password="x"``
+  runs ``/abs/dir/password=x``), though the visible ``/abs/dir/`` shows that
+  something runs; (iii) a BEGIN marker glued to an assignment
+  (``x=-----BEGIN RSA PRIVATE KEY``) makes its label's first word a command,
+  so only the real labels are read, and none of them names a standard
+  command. Details' Show hidden values reads each. The price, in the text
+  view only: a passphrase with a space, ``&``, ``()``, a quote or a
+  backslash, a bearer token or unverified key line starting with a path, a
+  URL's values past a ``;``, ``|`` or ``$(``, and a command-named key
+  anywhere but a statement's start (a JSON key after a comma, a YAML
+  ``- pwd:`` item, ``case a in a) pwd=x``, a line after a comment that ends
+  in ``\\`` such as ``# C:\\dir\\``, or after a CR-only line end) show; a
+  verified key block stays hidden whole, and a tool argument named as a
+  secret is hidden whole (Rule A).
 * Rule C (round 14): a hidden span crosses a line break only for
   (a) a JSON value on the line after its key, in a file named ``.json``,
   ``.jsonc`` or ``.json5`` (a JSON string holds no raw line break, so it
@@ -157,13 +165,15 @@ _TOKEN_PATTERNS = (
         r"[A-Za-z0-9._~+/=-]{16,}"
     ),
 )
+# Credentials embedded in a connection URI: scheme://user:password@host
+# (round 17: named, so an argv element masks only an inert ``info``).
+_USERINFO_RE = re.compile(r"(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://(?P<info>[^\s:/@]++:[^\s/@]++)@")
 _SECRET_VALUE_PATTERNS = (
     # PEM/PGP private key block. The header ends `-----` for PEM but
     # `KEY BLOCK-----` for PGP, so the anchor stops at PRIVATE KEY.
     re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY"),
     *_TOKEN_PATTERNS,
-    # Credentials embedded in a connection URI: scheme://user:password@host
-    re.compile(r"(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://[^\s:/@]++:[^\s/@]++@"),
+    _USERINFO_RE,
 )
 
 # -- Span mode: the approval write preview and Details (TASK-47887) -----------
@@ -270,28 +280,38 @@ _LINE_LEAD_RE = re.compile(r"[ \t]*+(?:export[ \t]++|[-{,][ \t]*+)*+[\"']?")
 #: every executable in /bin, /usr/bin, /sbin and /usr/sbin on macOS 26, and
 #: of common Linux packages (shadow, coreutils, apache2-utils, samba, krb5,
 #: ldap-utils, slapd, cups, NIS, TigerVNC, pass, makepasswd, mosquitto,
-#: wpa_supplicant, systemd). ``alias pwd=reboot`` makes ``pwd`` run reboot.
+#: wpa_supplicant, systemd), and developer CLIs (round 17: jwt-cli's
+#: ``jwt``, ``totp``, ``otp``, ``bearer``). ``alias pwd=reboot`` makes
+#: ``pwd`` run reboot. The list is closed: another secret word that is a
+#: command on the user's PATH is ceiling (i).
 _COMMAND_SECRETS = frozenset({
     "pwd", "passwd", "kpasswd", "ldappasswd", "firmwarepasswd", "htpasswd", "slappasswd", "unsetpassword",
     "pass", "gpasswd", "chpasswd", "chgpasswd", "mkpasswd", "makepasswd", "smbpasswd", "vncpasswd",
     "tigervncpasswd", "lppasswd", "yppasswd", "mosquitto_passwd", "wpa_passphrase", "systemd-ask-password",
+    "jwt", "totp", "otp", "bearer",
 })
 #: Such a key is hidden only where it starts its statement, so it names a
-#: variable: a line start (unless the line before ends in ``\``), or after an
-#: unescaped ``;``, ``&``, ``|`` or ``(``; then ``{`` or ``[`` words, any
-#: ``NAME=x`` prefixes, and ``export``, ``local``, ``declare``, ``readonly``
-#: or ``typeset`` with its options. Any other word before it (``alias`` in
-#: any spelling, ``eval``, a command it is an argument of) shows the value.
-#: A closing ``)`` or backtick is no start: ``$(echo alias) pwd=x`` and
+#: variable: a line start (unless the line before ends in an odd run of
+#: ``\``), or after a ``;``, ``&``, ``|`` or ``(`` that no ``\``, ``<`` or
+#: ``>`` comes right before (round 17: ``>|``, ``>&``, ``2>&1``, ``<&0``
+#: are redirects, and ``alias >|x pwd=x`` defines ``pwd``); then ``{`` or
+#: ``[`` and the reserved words ``then``, ``do``, ``else``, ``elif``,
+#: ``if``, ``while``, ``until``, ``!`` and ``time`` (``-p``), any ``NAME=x``
+#: prefixes, and ``export``, ``local``, ``declare``, ``readonly`` or
+#: ``typeset`` with its options. Any other word before it (``alias`` in any
+#: spelling, ``eval``, a command it is an argument of) shows the value. A
+#: closing ``)`` or backtick is no start: ``$(echo alias) pwd=x`` and
 #: ``\`echo alias\` pwd=x`` define ``pwd`` (bash ran both), as do ``x=\;``
 #: and ``x={`` before it. A match holds no line break, so the search reads
-#: the key's own line, at most 256 characters back.
+#: the key's own line, at most 256 characters back (``_starts_statement``).
 _ASSIGN_WORD = r"[A-Za-z_][A-Za-z0-9_]*+=[^\s;&|()<>`'\"\\]*+[ \t]++"
-_STATEMENT_LEAD_RE = re.compile(
-    r"(?m)(?:(?<!\\\n)(?<!\\\r\n)^|(?<!\\)[;&|(])[ \t]*+(?:[{\[][ \t]*+)*+"
+_STATEMENT_BODY = (
+    r"[ \t]*+(?:[{\[][ \t]*+|(?:then|do|else|elif|if|while|until|!|time(?:[ \t]++-p)?)[ \t]++)*+"
     rf"(?:{_ASSIGN_WORD})*+(?:(?:export|local|declare|readonly|typeset)(?:[ \t]++[-+][A-Za-z-]*+)*+[ \t]++(?:{_ASSIGN_WORD})*+)?"
     r"[\"']?\Z"
 )
+_STATEMENT_LEAD_RE = re.compile(r"(?m)(?:^|(?<![\\<>])[;&|(])" + _STATEMENT_BODY)
+_STATEMENT_MID_RE = re.compile(r"(?<![\\<>])[;&|(]" + _STATEMENT_BODY)  # on a continued line
 #: A public key grants access and is no secret, so it is never hidden
 #: (round 10: a create-server ``ssh_keys`` value that grants root showed as
 #: ``***`` with no way to read it). Only a whole public-key line counts
@@ -478,11 +498,8 @@ def _literal_span(match: re.Match[str], config: bool, in_json: bool = False) -> 
     if kind is None:  # URL userinfo, or curl's ``-u user:password``: Rule B only
         return match.span() if _INERT_RE.fullmatch(match.group()) else None
     key, at = match.group("key"), match.start("key")
-    lo = max(0, at - 256)
     if not is_secret_name(key) or (
-        match.re is _ASSIGNMENT_RE
-        and key.lower() in _COMMAND_SECRETS  # its statement lies on its line: start the search there
-        and not _STATEMENT_LEAD_RE.search(match.string, max(lo, match.string.rfind("\n", lo, at) + 1), at)
+        match.re is _ASSIGNMENT_RE and key.lower() in _COMMAND_SECRETS and not _starts_statement(match.string, at)
     ):
         return None  # Rule A; a command-named key off its statement's start defines a command (round 16)
     value = match.group(kind)
@@ -507,6 +524,19 @@ def _literal_span(match: re.Match[str], config: bool, in_json: bool = False) -> 
         if _REFERENCE_RE.fullmatch(value):
             return None  # code reads a variable: ``password = getpass``
     return start, end
+
+
+def _starts_statement(text: str, at: int) -> bool:
+    """Whether the key at ``at`` starts its statement (round 16). Its
+    statement lies on its line, so the search starts there, at most 256
+    characters back; the line continues the one before only after an odd
+    run of ``\\`` (round 17: ``\\\\`` is an escaped backslash)."""
+    lo = max(0, at - 256)
+    line = max(lo, text.rfind("\n", lo, at) + 1)
+    end = line - 1 - text.endswith("\r\n", 0, line)
+    run = text[max(0, end - 256):end] if line and text[line - 1] == "\n" else ""
+    lead = _STATEMENT_MID_RE if (len(run) - len(run.rstrip("\\"))) % 2 else _STATEMENT_LEAD_RE
+    return lead.search(text, line, at) is not None
 
 
 def _leads_its_line(match: re.Match[str]) -> bool:
@@ -842,8 +872,13 @@ def looks_like_secret_value(value: Any) -> bool:
     return any(pattern.search(value) for pattern in _SECRET_VALUE_PATTERNS)
 
 
-def _redact_value(value: Any, *, remaining_url_depth: int = _MAX_URL_NESTING) -> Any:
-    """Redact scalar credential shapes and URI credentials for display only."""
+def _redact_value(value: Any, *, remaining_url_depth: int = _MAX_URL_NESTING, inert: bool = False) -> Any:
+    """Redact scalar credential shapes and URI credentials for display only.
+
+    ``inert`` (an argv element, round 17): a program may run it through a
+    shell (git's ``--upload-pack``), so ``user:pass@`` never hides it whole
+    (``redact_args`` masks an inert one) and a URL is masked in place, inert
+    values only."""
     if isinstance(value, (bytes, bytearray)):
         # Decoded only to test the shape; the original is never returned once
         # it matches, and undecodable bytes are left alone.
@@ -852,6 +887,10 @@ def _redact_value(value: Any, *, remaining_url_depth: int = _MAX_URL_NESTING) ->
         except (UnicodeDecodeError, AttributeError):
             return value
         return REDACTED if looks_like_secret_value(probe) else value
+    if inert and isinstance(value, str):
+        if any(pattern.search(value) for pattern in _SECRET_VALUE_PATTERNS if pattern is not _USERINFO_RE):
+            return REDACTED
+        return _redact_url(value, remaining_url_depth, inert=True) if _URI_PREFIX_RE.match(value) else value
     if looks_like_secret_value(value):
         return REDACTED
     if isinstance(value, str) and _URI_PREFIX_RE.match(value):
@@ -997,6 +1036,9 @@ def redact_args(args: Sequence[str], *, secret_name: Callable[[str], bool] = is_
             # The previous flag was never given a value (this arg really does
             # name another flag) - fall through and re-evaluate `text` so it
             # isn't silently swallowed as a secret value.
+        # Round 17: ``user:pass@`` hides only itself, when inert, so
+        # ``--upload-pack=/abs/marker #x://a:b@h`` keeps the marker readable.
+        text = _mask(text, [m.span("info") for m in _USERINFO_RE.finditer(text) if _INERT_RE.fullmatch(m.group("info"))])
         inline = _INLINE_ARG_RE.fullmatch(text)
         if inline and secret_name(inline.group("key")) and not _is_public_key(
             inline.group("value").strip("'\""), _names_ssh(inline.group("key"))
@@ -1004,14 +1046,14 @@ def redact_args(args: Sequence[str], *, secret_name: Callable[[str], bool] = is_
             redacted.append(f"{inline.group('key')}={REDACTED}")
             continue
         # Check the whole token first so credential-shaped names stay masked.
-        safe = _redact_value(text)
+        safe = _redact_value(text, inert=True)
         if inline and safe == text:
             key, value = inline.group("key", "value")
             quote = value[0]
             if len(value) > 1 and quote in {"'", '"'} and value.endswith(quote):
-                value = f"{quote}{_redact_value(value[1:-1])}{quote}"
+                value = f"{quote}{_redact_value(value[1:-1], inert=True)}{quote}"
             else:
-                value = _redact_value(value)
+                value = _redact_value(value, inert=True)
             safe = f"{key}={value}"
         redacted.append(safe)
         if not inline and text.startswith("-") and secret_name(text.lstrip("-")):
@@ -1031,14 +1073,14 @@ def redact_url(url: str) -> str:
     return _redact_url(url, _MAX_URL_NESTING)
 
 
-def _redact_url(url: str, remaining_depth: int) -> str:
+def _redact_url(url: str, remaining_depth: int, inert: bool = False) -> str:
     if remaining_depth == 0:
         return REDACTED
     try:
         urlsplit(str(url))
     except ValueError:
-        return REDACTED
-    return _mask(str(url), _url_secret_spans(str(url), remaining_depth))
+        return str(url) if inert else REDACTED
+    return _mask(str(url), _url_secret_spans(str(url), remaining_depth, inert))
 
 
 #: RFC 3986 appendix B: the authority, query and fragment, where written.
@@ -1051,7 +1093,11 @@ def _url_secret_spans(url: str, remaining_depth: int, inert: bool = False) -> li
     or look like a secret, as written (round 16: ``urlencode`` re-serialized
     the rest, so ``&/abs/marker&`` showed as ``&%2Fabs%2Fmarker=&``). A value
     is judged as ``parse_qsl`` reads it; a nested URL that hides anything is
-    masked whole. ``inert`` keeps only Rule B values (span mode)."""
+    masked whole. ``inert`` keeps only Rule B values (span mode, argv). The
+    URL is read with tabs and line breaks dropped, as urlsplit reads it, and
+    the spans point into it as written (round 17: ``https:\\t//u:p@h`` hid
+    nothing)."""
+    raw, url = url, url.translate(_URL_DROPPED)  # read as urlsplit reads it (round 17)
     parts = _URL_PARTS_RE.match(url)
     spans = []
     if (netloc := parts.group("netloc")) and "@" in netloc:
@@ -1065,13 +1111,16 @@ def _url_secret_spans(url: str, remaining_depth: int, inert: bool = False) -> li
             start = pos + len(key) + len(eq)
             pos += len(piece) + 1
             value = value.rstrip(_URL_EDGE)
-            plain = unquote_plus(value.translate(_URL_DROPPED))
+            plain = unquote_plus(value)
             if value and (
-                is_secret_key(unquote_plus(key.translate(_URL_DROPPED)))
+                is_secret_key(unquote_plus(key))
                 or _redact_value(plain, remaining_url_depth=remaining_depth - 1) != plain
             ):
                 spans.append((start, start + len(value)))
-    return [(a, b) for a, b in spans if a < b and (not inert or _INERT_RE.fullmatch(url, a, b))]
+    if url != raw:  # map back past the tabs and line breaks urlsplit drops
+        kept = [i for i, char in enumerate(raw) if char not in "\t\r\n"]
+        spans = [(kept[a], kept[b - 1] + 1) for a, b in spans if a < b]
+    return [(a, b) for a, b in spans if a < b and (not inert or _INERT_RE.fullmatch(raw, a, b))]
 
 
 def _mask(text: str, spans: list[tuple[int, int]]) -> str:

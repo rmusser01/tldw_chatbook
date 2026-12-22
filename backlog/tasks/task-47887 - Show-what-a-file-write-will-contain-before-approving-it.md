@@ -209,6 +209,31 @@ Security re-review round 16 (2026-12-22, review of 75274c1ce3: 3 Major, 2 Minor;
   - CPU: 0.15-0.52 s/MB (round 15: 0.16-0.69), linear at 2 MB.
   - The affected files (86) gave 7636 passed and 47 failed. Of the 47, 45 are known base reds and 2 are the `external_catalog_worker_ownership` load flakes, which pass alone.
   - Ratchets 265 passed. ruff F, ruff_gate, the markup check and preflight pass.
+Security re-review round 17 (2026-12-22, review of dc8a660e49: 1 Major, 4 Minor; the reviewer confirmed the round-16 fixes, URL masking against its edge cases, the equivalent mutant and the position rule's other forms).
+- M1 (a redirect looked like a statement start): both statement regexes take `(?<![\\<>])` before `;`, `&`, `|` and `(`, so the `|` in `>|` and the `&` in `>&`, `2>&1` and `<&0` start nothing. bash 5.2 (Debian, in Docker, no network) defined `pwd` for `alias >|x=1 pwd=…`, `alias >& x=1 pwd=…`, `alias 1>|x=1 pwd=…`, `alias 2>&1 pwd=…`, `alias <&0 pwd=…` and `alias x=1 &>/dev/null pwd=…`, and all of these are MUST_SHOW rows. `2>&x=1` and `<&x=1` are ambiguous redirects that bash refuses; they are pinned as MUST_SHOW too. Deviation: `|&` is a pipe (the bash manual's shorthand for `2>&1 |`), so a statement does start after it. bash 5.2 and zsh both left `pwd` undefined for `alias x=1 |& pwd=…`, so that row is MUST_HIDE, not MUST_SHOW.
+- m1: in `redact_args`, `user:pass@` hid the whole argv element, and git ran the `--upload-pack` marker beside one. `_USERINFO_RE` (now named, with an `info` group) masks only an inert userinfo, in place. `_redact_value(..., inert=True)` is used for argv: there the userinfo pattern no longer hides an element whole, a URL is masked in place keeping only inert values, and a URL that does not parse shows. Each of the three `redact_args` sites passes it. Not changed: a token shape (`ghp_…`, `sk-…`) or a PEM header inside an argv element still hides the element whole.
+- m2: `_url_secret_spans` reads the URL with tabs and line breaks dropped, as urlsplit does, then maps each span back to the raw string. Tabs, CRs and LFs in the scheme, netloc and query are pinned (the MCP hub's Base URL line calls `redact_url`). The inert check reads the raw text, so a span holding one of them shows in span mode.
+- m3: `_STATEMENT_BODY` accepts a chain of the fixed words `then`, `do`, `else`, `elif`, `if`, `while`, `until`, `!` and `time` (with `-p`), mixed with `{`/`[`, before the env prefixes and declaration words. bash 5.2 ran `then`, `if`, `time`, `time -p` and `!` as assignments. `_starts_statement` holds the line logic. A line continues only after an odd run of `\` (counted over at most 256 characters, CRLF aware); bash 5.2 ended the line after `echo a\\`. A continued line uses `_STATEMENT_MID_RE`, which has no `^`. Two cases still show, and both are documented in the price list and pinned: a line after a comment that ends in `\` (`# C:\dir\`), and a line after a lone CR.
+- m4: `_COMMAND_SECRETS` adds `jwt`, `totp`, `otp` and `bearer`. The docstring calls the list closed, and states ceiling (i) as any secret word that is a command on the user's PATH but not in the list (`alias jwt=reboot` hid until this round). `alias <word>=reboot` rows were added for the four words.
+- Docstring: Rule B now covers URL reading, argv userinfo, the redirect exclusion, the reserved words, the closed list and ceiling (i). The price list gains the comment `\` line and the CR-only line end. The corpus docstring and the User Guide are updated to match.
+- Corpus (MUST_HIDE 168 -> 183, MUST_SHOW 283 -> 299, STRUCTURED 55 -> 57):
+  - MUST_HIDE: the nine reserved words, `time -p`, `then { pwd=…; }`, even `\\` runs (LF and CRLF), an anchor on a continued line, and `|&`.
+  - MUST_SHOW: the redirect forms, `timex`, an odd run of three, the two documented price cases, and `alias jwt|totp|otp|bearer=reboot`.
+  - STRUCTURED: the `--upload-pack` argv element, inert (masked) and not inert (shown).
+  - Unit tests: nine tab/CR/LF URL cases, and argv userinfo through `redact_args` and both `_display_target` forms (the `mcp` Parameters preview and `virtual_cli`).
+- Verified on fix/console-ux-E-chrome, 2026-12-22.
+  - Tests first: 26 reds on the round-16 module. The rows that pass there pin forms round 16 already got right (`2>&1`, `<&0`, `&>`, `|&`, six URL cases).
+  - Mutations: 37 of 38 red:
+    - each lookbehind character (`\`, `<`, `>`) and each of the nine reserved words;
+    - `time -p`, and words mixed with `{`;
+    - the continuation rules: the odd-run count (any run, never), the CRLF end, the 256 bound, MID made LEAD, MID never matching;
+    - the four new words;
+    - argv: no pre-mask, a pre-mask without the inert check, userinfo hiding whole, URL not inert, ValueError hiding, each of the three `redact_args` sites, inert not passed to the spans;
+    - URL: reading the raw string, no remap, a remap off by one at the end, the inert check on the cleaned text.
+  - The survivor, searching from the 256 window rather than the line start, is equivalent; the bound only buys speed (round 16: 0.95 -> 0.35 s/MB).
+  - CPU: the redirect and reserved-word floods take 0.26-0.42 s/MB and the `;pwd=x` flood 1.89 (round 16: 2.02), linear at 2 MB.
+  - The affected files gave 7678 passed and 48 failed: 45 known base reds, plus 3 flakes. Two are the `external_catalog_worker_ownership` flakes, which pass alone. The third, `test_approval_row_information_budget::test_the_longest_decision_label_paints_on_one_line`, is a paint-timing flake: alone it failed 2 of 5 runs on this module and 3 of 5 on the round-16 module.
+  - Ratchets 265 passed. ruff F, ruff_gate, the markup check and preflight pass.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

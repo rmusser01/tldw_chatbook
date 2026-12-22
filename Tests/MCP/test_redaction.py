@@ -387,6 +387,44 @@ def test_a_url_is_masked_where_it_stands_and_never_rewritten():
     )
 
 
+@pytest.mark.parametrize(
+    "url, safe",
+    [
+        ("https:\t//u:SECRET1@h/x", "https:\t//***@h/x"),  # in the scheme
+        ("ht\ntps://u:SECRET1@h/x", "ht\ntps://***@h/x"),
+        ("https:/\r/u:SECRET1@h/x", "https:/\r/***@h/x"),
+        ("https://u:SEC\tRET1@h/x", "https://***@h/x"),  # in the netloc
+        ("https://u\r:SECRET1@h/x", "https://***@h/x"),
+        ("https://u:SECRET1\n@h/x", "https://***\n@h/x"),
+        ("https://h/x?tok\nen=SECRET1&a=1", "https://h/x?tok\nen=***&a=1"),  # in the query
+        ("https://h/x?token=SEC\rRET1", "https://h/x?token=***"),
+        ("https://h/x?a=1\t&token=SECRET1", "https://h/x?a=1\t&token=***"),
+    ],
+)
+def test_a_url_is_read_without_the_tabs_and_line_breaks_urlsplit_drops(url, safe):
+    """Round 17: the parts were read from the raw string, so a tab or line
+    break that urlsplit drops hid nothing (the MCP hub's Base URL line)."""
+    assert redact_url(url) == safe
+
+
+def test_an_argv_element_hides_only_its_inert_userinfo():
+    """Round 17: ``user:pass@`` hid the whole element, and git ran the
+    ``--upload-pack`` marker beside it without a shell."""
+    from tldw_chatbook.Chat.approval_presentation import _display_target
+
+    argv = ["git", "--upload-pack=/abs/marker #x://a:b@h", "origin"]
+    assert redact_args(argv) == ["git", "--upload-pack=/abs/marker #x://***@h", "origin"]
+    assert "/abs/marker #x://***@h" in _display_target({"argv": argv}, "mcp")  # the Parameters preview
+    assert "/abs/marker #x://***@h" in _display_target({"argv": argv}, "virtual_cli")
+    shown = ["--upload-pack=/abs/marker #x://a:$(b)@h", "--upload-pack=https://a:$(reboot)@h",
+             "--upload-pack='https://a:$(reboot)@h'", "x://[ /abs/marker"]
+    assert redact_args(shown) == shown  # not inert, or no URL: nothing hides it
+    assert redact_args(["https://u:p@h/x?token=abc&q=1", "--url=https://u:p@h/?token=abc"]) == [
+        "https://***@h/x?token=***&q=1",
+        "--url=https://***@h/?token=***",
+    ]
+
+
 def test_a_verified_key_with_a_made_up_label_hides_no_command(private_keys):
     """Round 15: ``x=-----BEGIN REBOOT PRIVATE KEY-----`` runs ``REBOOT``
     (``reboot`` on a case-insensitive disk), whatever the body decodes to."""
