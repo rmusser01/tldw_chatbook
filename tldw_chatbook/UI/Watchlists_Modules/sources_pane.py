@@ -29,7 +29,7 @@ from ...Utils.prune_safe_select import PruneSafeSelect
 from ...Widgets.recompose_capture_guard import RecomposeCaptureGuard
 from .bulk_sources_modal import OpenBulkSourcesRequested
 from .humane_time import humane_timestamp
-from .inspector_pane import CheckNowRequested, PreviewRequested
+from .inspector_pane import CheckNowRequested, PreviewRequested, can_preview
 from .table_selection import IdSelectionModel, highlight_is_user_driven, row_with_id
 from .watchlists_help import SOURCE_HINT
 
@@ -739,7 +739,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 yield Button(
                     "Preview",
                     id="sources-preview-button",
-                    disabled=self.selected_source is None,
+                    disabled=not can_preview(self.selected_source),
                 )
                 # TASK-2309: busy state read at compose time too, not only via
                 # the surgical `_update_action_buttons` repaint below -- this
@@ -2330,7 +2330,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         except NoMatches:
             return
         disabled = self.selected_source is None
-        preview_button.disabled = disabled
+        preview_button.disabled = not can_preview(self.selected_source)
         # TASK-2309: Check now additionally disables, and relabels, while the
         # selected source has a check in flight -- the busy state a second,
         # confused click must see rather than silently queuing a duplicate

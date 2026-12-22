@@ -7,6 +7,7 @@ from threading import Event
 
 import pytest
 
+from Tests.DB.fixtures.subscriptions_v3 import remove_radar_indexes
 from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate
 from tldw_chatbook.DB.recovery_operations import recovery_adapters
 from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
@@ -145,7 +146,7 @@ def test_v4_upgrade_and_rollback(tmp_path, monkeypatch, recovery):
     with closing(SubscriptionsDB(path)) as db:
         assert db.get_subscription(1)["name"] == "Feed"
         assert db.get_briefing_schedule(1)["briefing_cadence_seconds"] == 86400
-        assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 10
+        assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
 
 
 def test_replay_preserves_source_local_review_states():
@@ -220,6 +221,7 @@ def test_v5_analysis_migration_preserves_authorized_profile_and_can_rollback(
                 "DROP TABLE radar_analysis_settings",
             ):
                 conn.execute(sql)
+            remove_radar_indexes(conn)
             conn.execute("UPDATE schema_version SET version=5")
     read = Path.read_text
 
@@ -244,7 +246,7 @@ def test_v5_analysis_migration_preserves_authorized_profile_and_can_rollback(
         owner = next(a for a in recovery_adapters() if a.owner_id == "db.subscriptions")
         assert validate_candidate(owner, path, Event(), migrate=True) == ()
     with closing(SubscriptionsDB(path)) as db:
-        assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 10
+        assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
         assert RadarStore(db).get(source).profile.query == "agent memory"
         assert not db.conn.execute("SELECT * FROM radar_analysis_settings").fetchall()
 
@@ -271,6 +273,7 @@ def test_v6_upgrade_preserves_prior_evidence_and_never_invents_coverage(
                     VALUES(?,?,?,'local','m',0,?,0)""",
                     (f"old-{number}", sid, item, status),
                 )
+            remove_radar_indexes(conn)
             conn.execute("DROP TABLE radar_passages")
             conn.execute("DROP TABLE radar_evidence")
             conn.execute("DROP TABLE radar_pairs")
@@ -281,7 +284,7 @@ def test_v6_upgrade_preserves_prior_evidence_and_never_invents_coverage(
         owner = next(a for a in recovery_adapters() if a.owner_id == "db.subscriptions")
         assert validate_candidate(owner, path, Event(), migrate=True) == ()
     with closing(SubscriptionsDB(path)) as db:
-        assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 10
+        assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
         assert db.conn.execute(
             "SELECT enabled FROM radar_analysis_settings WHERE source_id=?", (sid,)
         ).fetchone()[0]
@@ -316,7 +319,7 @@ def test_v6_upgrade_preserves_prior_evidence_and_never_invents_coverage(
         jobs = db.conn.execute(
             "SELECT job_key,status FROM radar_jobs ORDER BY item_id"
         ).fetchall()
-        assert len(jobs) == 2 and jobs[0][0] != "old-1" and jobs[0][1] == "running"
+        assert len(jobs) == 2 and jobs[0][0] != "old-1" and jobs[0][1] == "reserved"
         assert tuple(jobs[1]) == ("old-2", "done")
 
 
@@ -329,6 +332,7 @@ def test_v7_pair_upgrade_preserves_private_choices(tmp_path, recovery):
             conn.execute(
                 "INSERT INTO radar_days VALUES (?, '2026-01-01','scope',1,0)", (sid,)
             )
+            remove_radar_indexes(conn)
             conn.execute("DROP TABLE radar_passages")
             conn.execute("DROP TABLE radar_evidence")
             conn.execute("DROP TABLE radar_pairs")
@@ -337,7 +341,7 @@ def test_v7_pair_upgrade_preserves_private_choices(tmp_path, recovery):
         owner = next(a for a in recovery_adapters() if a.owner_id == "db.subscriptions")
         assert validate_candidate(owner, path, Event(), migrate=True) == ()
     with closing(SubscriptionsDB(path)) as db:
-        assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 10
+        assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
         assert db.conn.execute("SELECT complete FROM radar_days").fetchone()[0] == 1
         assert not db.conn.execute("SELECT * FROM radar_pairs").fetchall()
 
@@ -352,6 +356,7 @@ def test_v8_upgrade_keeps_legacy_evidence_unknown(tmp_path, recovery):
         sid = RadarStore(db).create("Lab", RadarProfile(query="sleep"))
         item = add(db, sid, "Old study", 1)
         with db.transaction() as conn:
+            remove_radar_indexes(conn)
             conn.execute("DROP TABLE radar_passages")
             conn.execute("DROP TABLE radar_evidence")
             conn.execute("UPDATE schema_version SET version=8")
@@ -359,7 +364,7 @@ def test_v8_upgrade_keeps_legacy_evidence_unknown(tmp_path, recovery):
         owner = next(a for a in recovery_adapters() if a.owner_id == "db.subscriptions")
         assert validate_candidate(owner, path, Event(), migrate=True) == ()
     with closing(SubscriptionsDB(path)) as db:
-        assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 10
+        assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
         assert "fingerprint unknown" in history(db, item)[0]["title"]
         assert not db.conn.execute("SELECT * FROM radar_evidence").fetchall()
         assert not db.conn.execute("PRAGMA foreign_key_check").fetchall()
@@ -371,13 +376,69 @@ def test_v9_upgrade_never_invents_report_passages(tmp_path, recovery):
     with closing(SubscriptionsDB(path)) as db:
         RadarStore(db).create("Lab", RadarProfile(query="sleep"))
         with db.transaction() as conn:
+            remove_radar_indexes(conn)
             conn.execute("DROP TABLE radar_passages")
             conn.execute("UPDATE schema_version SET version=9")
     if recovery:
         owner = next(a for a in recovery_adapters() if a.owner_id == "db.subscriptions")
         assert validate_candidate(owner, path, Event(), migrate=True) == ()
     with closing(SubscriptionsDB(path)) as db:
-        assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 10
+        assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
         assert db.conn.execute("SELECT count(*) FROM radar_profiles").fetchone()[0] == 1
         assert not db.conn.execute("SELECT * FROM radar_passages").fetchall()
         assert not db.conn.execute("PRAGMA foreign_key_check").fetchall()
+
+
+RADAR_CHILDREN = (
+    ("idx_radar_aliases_work", "radar_aliases", "work_id=?"),
+    ("idx_radar_choices_item", "radar_choices", "item_id=?"),
+    ("idx_radar_events_item", "radar_events", "item_id=?"),
+    ("idx_radar_evidence_change", "radar_evidence", "change_item=?"),
+    ("idx_radar_evidence_item", "radar_evidence", "item_id=?"),
+    ("idx_radar_jobs_item", "radar_jobs", "item_id=?"),
+    ("idx_radar_observations_item", "radar_observations", "item_id=?"),
+    (
+        "idx_radar_observations_record",
+        "radar_observations",
+        "provider=? AND record_id=?",
+    ),
+    ("idx_radar_pairs_first", "radar_pairs", "first_item=?"),
+    ("idx_radar_pairs_second", "radar_pairs", "second_item=?"),
+)
+
+
+@pytest.mark.parametrize("recovery", [True, False])
+def test_v10_upgrade_indexes_every_cascade_lookup(tmp_path, recovery):
+    """Deleting one item probes each child table. No probe may scan it."""
+    path = tmp_path / "v10.db"
+    with closing(SubscriptionsDB(path)) as db:
+        RadarStore(db).create("Lab", RadarProfile(query="sleep"))
+        with db.transaction() as conn:
+            remove_radar_indexes(conn)
+            conn.execute("UPDATE schema_version SET version=10")
+
+    def plan(conn, table, where):
+        args = (1,) * where.count("?")
+        return " ".join(
+            row[3]
+            for row in conn.execute(
+                f"EXPLAIN QUERY PLAN SELECT rowid FROM {table} WHERE {where}", args
+            )
+        )
+
+    with closing(sqlite3.connect(path)) as old:
+        for _, table, where in RADAR_CHILDREN:
+            assert "SCAN" in plan(old, table, where)
+    if recovery:
+        owner = next(a for a in recovery_adapters() if a.owner_id == "db.subscriptions")
+        assert validate_candidate(owner, path, Event(), migrate=True) == ()
+    with closing(SubscriptionsDB(path)) as db:
+        conn = db.conn
+        assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
+        assert conn.execute("SELECT count(*) FROM radar_profiles").fetchone()[0] == 1
+        # No profile ever runs ANALYZE, so the plan must hold without statistics.
+        assert not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='sqlite_stat1'"
+        ).fetchall()
+        for index, table, where in RADAR_CHILDREN:
+            assert index in plan(conn, table, where)

@@ -46,7 +46,7 @@ async def publish(db, wid, body, now):
 
 
 @pytest.mark.parametrize("provider", ["openalex", "crossref"])
-async def test_filtered_editorial_returns_only_known_source_notice(
+async def test_filtered_editorial_warns_every_watch_with_the_paper(
     setup, monkeypatch, provider
 ):
     db, service, sid, wid, clock = setup
@@ -77,7 +77,9 @@ async def test_filtered_editorial_returns_only_known_source_notice(
         kind = "correction"
     assert (await shared.check(service, sid))["stats"]["items_ingested"] == 1
     assert (await shared.check(service, sid))["stats"]["items_ingested"] == 0
-    assert set(radar_history.notices_for(db, [1, 2])) == {1}
+    # The notice warns about the paper in both watches (ADR-419). Each watch
+    # still keeps only the history that it observed.
+    assert set(radar_history.notices_for(db, [1, 2])) == {1, 2}
     assert kind in str(radar_history.history(db, 1))
     assert kind not in str(radar_history.history(db, 2))
     assert kind in radar_briefing.report_with_warnings(db, report)["body_markdown"]

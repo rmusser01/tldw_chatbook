@@ -34,6 +34,15 @@ from .watchlist_bundle_service import WatchlistBundleService
 from .watchlist_failure import _bounded_retry_after
 
 
+# Offset pages only add up while the provider's total holds still, so read a
+# window in one check where possible instead of one page per check interval.
+PAGES_PER_CHECK = 10
+# arXiv asks clients to leave three seconds between requests.
+PAGE_PAUSE = 3.0
+# A malformed record gets this many checks to be corrected before it is skipped.
+INVALID_CHECKS = 3
+
+
 def now_utc() -> datetime:
     return datetime.now(UTC)
 
@@ -71,6 +80,7 @@ class Window(BaseModel):
     failures: int = Field(default=0, ge=0, le=8)
     retry: AwareDatetime | None = None
     count: int = Field(default=0, ge=0)
+    skipped: int = Field(default=0, ge=0)
     expected_total: int | None = Field(default=None, ge=0)
     seen: list[str] = Field(default_factory=list)
 
@@ -82,6 +92,17 @@ class Window(BaseModel):
         self.page = 1
         self.expected_total = None
         self.seen = []
+
+    def narrow(self) -> None:
+        """Halve a window whose total keeps moving, so fewer pages must agree.
+
+        The end stays past the last complete date, so each success advances.
+        """
+        floor = self.start
+        if self.through:
+            floor = max(floor, self.through + timedelta(days=1))
+        middle = self.start + (self.end - self.start) // 2
+        self.end = min(self.end, max(floor, middle))
 
 
 def _retry_at(page: ProviderPage, now: datetime, failures: int) -> datetime | None:
@@ -233,9 +254,15 @@ async def fetch_page(
 ) -> ProviderPage:
     """Fetch at most one dated page without the interactive retry loop."""
     request = profile.model_copy(update={"providers": (provider,)})
+    skip = window.skipped or (
+        window.state == "invalid_record" and window.failures >= INVALID_CHECKS
+    )
     return (
         await preview_pages(
-            request, date_window=(window.start, window.end), page_number=window.page
+            request,
+            date_window=(window.start, window.end),
+            page_number=window.page,
+            **({"skip_invalid": True} if skip else {}),
         )
     )[0]
 
@@ -295,6 +322,9 @@ def _check_window(provider, window, page, limit):
         prefix
         + hashlib.sha256(json.dumps([page_key(provider, raw), ""]).encode()).hexdigest()
         for raw in page.items
+    } | {
+        prefix + hashlib.sha256(f"skipped {window.page} {n}".encode()).hexdigest()
+        for n in range(page.skipped)
     }
     if (
         any(not key.startswith(prefix) for key in window.seen)
@@ -303,6 +333,7 @@ def _check_window(provider, window, page, limit):
         or (window.page > 1 and window.expected_total != page.total)
     ):
         return ProviderPage(provider, "", "failed", reason="inconsistent_page")
+    window.skipped += page.skipped
     if page.status == "truncated":
         window.seen = [*window.seen, *sorted(keys)]
         window.expected_total = page.total
@@ -445,8 +476,11 @@ def _commit(
         inserted = 0
         for provider, window, page in pages:
             window.basis = DATE_BASIS[provider]
-            window.first_seen = None
-            window.provider_dates = _provider_dates(page)
+            # One check can hold several pages. Report them together.
+            earlier = updates.get(provider)
+            window.first_seen = earlier.first_seen if earlier else None
+            dates = _provider_dates(page) + (earlier.provider_dates if earlier else [])
+            window.provider_dates = sorted({min(dates), max(dates)}) if dates else []
             if page.status == "failed":
                 window.state = page.reason or "failed"
                 if window.state == "expired":
@@ -456,6 +490,9 @@ def _commit(
                         window.restart_pages()
                         window.replayed = True
                 elif window.state == "inconsistent_page":
+                    if window.page > 1:
+                        window.narrow()
+                    window.skipped = 0
                     window.restart_pages()
                 window.failures = min(window.failures + 1, 8)
                 window.retry = _retry_at(page, now, window.failures)
@@ -476,7 +513,7 @@ def _commit(
                     window.through = window.end
                     window.state = "stale" if window.end < now.date() else "complete"
             window.checked_at = now
-            window.count = page.count
+            window.count = page.count + (earlier.count if earlier else 0)
             updates[provider] = window
         progress = previous | updates
         for provider, window in updates.items():
@@ -497,7 +534,8 @@ def _commit(
                 conflicts=conflicts,
             )
         incomplete = bool(conflicts) or any(
-            w.state != "complete" or w.end > now.date() for w in progress.values()
+            w.state != "complete" or w.skipped or w.end > now.date()
+            for w in progress.values()
         )
         # A check during cooldown has incomplete coverage but no new failure.
         failed = bool(pages) and all(p.status == "failed" for _, _, p in pages)
@@ -505,6 +543,10 @@ def _commit(
         last_attempt = max(
             (w.checked_at for w in progress.values() if w.checked_at), default=now
         )
+        # A due check with nothing to request still counts as this interval's
+        # check. Otherwise the scheduler repeats it on every reload.
+        if not pages and mark_attempted(conn, source, saved.frequency, now):
+            last_attempt = now
         stats = dict(
             items_found=sum(p.count for _, _, p in pages),
             items_ingested=inserted,
@@ -522,6 +564,27 @@ def _commit(
                 error="Academic providers unavailable" if failed else None,
             )
         return stats, "failed" if failed else "completed"
+
+
+def mark_attempted(conn, source: int, frequency: int, now: datetime) -> bool:
+    """Close a due interval without touching errors. An early check changes nothing."""
+    return bool(
+        conn.execute(
+            """UPDATE subscriptions SET last_checked=? WHERE id=?
+            AND (last_checked IS NULL OR julianday(last_checked)<=julianday(?))""",
+            (
+                now.isoformat(),
+                source,
+                (now - timedelta(seconds=frequency)).isoformat(),
+            ),
+        ).rowcount
+    )
+
+
+def record_denied(db, source: int, frequency: int) -> None:
+    """A denied check waits for its next interval like any other."""
+    with db.transaction(immediate=True) as conn:
+        mark_attempted(conn, source, frequency, now_utc())
 
 
 async def collect(service, db, source: int, run: int):
@@ -543,6 +606,19 @@ async def collect(service, db, source: int, run: int):
         window = _window(saved.profile, prior, now.date())
         if window.state == "page_limit" or (window.retry and window.retry > now):
             return None
+        results = []
+        while True:
+            page = await request(provider, window)
+            page = _check_window(provider, window, page, saved.profile.limit)
+            results.append((provider, window, page))
+            if page.status != "truncated" or len(results) >= PAGES_PER_CHECK:
+                return results
+            window = window.model_copy(
+                update={"page": window.page + 1, "state": "truncated", "failures": 0}
+            )
+            await asyncio.sleep(PAGE_PAUSE)
+
+    async def request(provider, window):
         _check_owner(service, db, policy)
         authorize(policy)
         if not await run_db_off_loop(
@@ -551,19 +627,10 @@ async def collect(service, db, source: int, run: int):
             raise PermissionError("Detached academic subscription")
         _check_owner(service, db, policy)
         if window.page * saved.profile.limit > PAGE_DEPTH[provider]:
-            return (
-                provider,
-                window,
-                ProviderPage(provider, "", "failed", reason="page_limit"),
-            )
+            return ProviderPage(provider, "", "failed", reason="page_limit")
         from .radar_execution import invoke
 
-        page = await invoke(db, fetch_page, saved.profile, provider, window)
-        return (
-            provider,
-            window,
-            _check_window(provider, window, page, saved.profile.limit),
-        )
+        return await invoke(db, fetch_page, saved.profile, provider, window)
 
     pages = await asyncio.gather(
         *(
@@ -592,7 +659,7 @@ async def collect(service, db, source: int, run: int):
         run,
         saved,
         previous,
-        [p for p in pages if p],
+        [page for lane in pages if lane for page in lane],
         now,
         policy,
     )
@@ -624,7 +691,7 @@ def safe_coverage(stats: dict) -> dict:
         "next_check": due,
         "conflicts": conflicts,
         "incomplete": bool(conflicts)
-        or any(w["state"] != "complete" for w in result.values()),
+        or any(w["state"] != "complete" or w["skipped"] for w in result.values()),
     }
 
 
@@ -651,6 +718,10 @@ def run_detail(stats: dict) -> str:
         lines.append(
             f"Checked {w['checked_at'] or 'unknown'} · first seen (new items) {w['first_seen'] or 'none'} · provider dates {dates} · {basis}"
         )
+        if w["skipped"]:
+            lines.append(
+                f"Invalid records skipped after {INVALID_CHECKS} checks: {w['skipped']} · coverage incomplete"
+            )
         if w["state"] in PAGE_RECOVERY:
             lines.append(PAGE_RECOVERY[w["state"]])
         elif w["state"] == "page_limit":
@@ -696,6 +767,8 @@ def _provider_state(cursor, now, frequency, profile):
         return window.state
     if not window.checked_at or now - window.checked_at > timedelta(seconds=frequency):
         return "late"
+    if window.skipped:
+        return "skipped invalid records"
     return "checked" if window.count else "quiet"
 
 

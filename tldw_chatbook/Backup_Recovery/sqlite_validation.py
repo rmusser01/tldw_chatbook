@@ -1336,7 +1336,12 @@ class _Restrictions:
                     and first in radar_tables
                     or action == sqlite3.SQLITE_CREATE_INDEX
                     and second in radar_tables
-                    and first == f"sqlite_autoindex_{second}_1"
+                    and (
+                        first == f"sqlite_autoindex_{second}_1"
+                        or first.startswith("idx_radar_")
+                    )
+                    or action == sqlite3.SQLITE_REINDEX
+                    and first.startswith("idx_radar_")
                     or action == sqlite3.SQLITE_UPDATE
                     and first == "sqlite_master"
                     and second in {"type", "name", "tbl_name", "rootpage", "sql"}

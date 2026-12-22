@@ -35,18 +35,21 @@ def handle_radar(screen, event: Button.Pressed) -> None:
             source=sid,
             watchlist=screen._briefing_watchlist_id(),
             local=lambda: screen.runtime_backend == "local",
-            done=lambda source: _radar_saved(screen, source),
+            done=lambda source: _radar_saved(screen, source, created=source != sid),
         ),
         exclusive=True,
         group="wc_radar",
     )
 
 
-def _radar_saved(screen, source_id: int | None) -> None:
+def _radar_saved(screen, source_id: int | None, *, created: bool) -> None:
     if source_id is None or screen.runtime_backend != "local":
         return
     screen._refresh_local_wc_snapshot()
     screen._load_tree_data()
+    if not created:
+        screen._notify_watchlists("Academic watch updated.")
+        return
     screen._request_tree_scope(TreeScope(kind="all"))
     screen.active_section = "items"
     screen._notify_watchlists("Academic watch saved. Manage checks in Sources.")

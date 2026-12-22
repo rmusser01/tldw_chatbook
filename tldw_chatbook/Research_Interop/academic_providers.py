@@ -228,6 +228,7 @@ def search_arxiv(
     max_retries: int = DEFAULT_MAX_RETRIES,
     require_total: bool = False,
     date_window: tuple[datetime.date, datetime.date] | None = None,
+    skip_invalid: bool = False,
 ) -> dict[str, Any]:
     """Search arXiv over httpx with retry/backoff; returns the legacy runner
     shape with each item additionally carrying ``doi`` and ``source``."""
@@ -332,6 +333,9 @@ def search_arxiv(
         if date_window and (
             not doi or not re.search(r"v[1-9][0-9]*$", entry_id, re.IGNORECASE)
         ):
+            if skip_invalid:
+                items.append({})  # Keeps its result slot. checked_page skips it.
+                continue
             raise InvalidRecordError("Expected a versioned arXiv record")
         items.append(
             {
@@ -663,6 +667,7 @@ def search_openalex(
     max_retries: int = DEFAULT_MAX_RETRIES,
     require_total: bool = False,
     date_window: tuple[datetime.date, datetime.date] | None = None,
+    skip_invalid: bool = False,
 ) -> dict[str, Any]:
     """Search OpenAlex works (task-16792; server catalog parity).
 
@@ -739,9 +744,14 @@ def search_openalex(
             from .radar import openalex_key
 
             if not openalex_key(raw.get("id")):
+                if skip_invalid:
+                    items.append({})
+                    continue
                 raise InvalidRecordError("Invalid OpenAlex work identifier")
         location = raw.get("primary_location") or {}
-        doi = _clean_doi(raw.get("doi"), strict=bool(date_window))
+        doi = _clean_doi(
+            raw.get("doi"), strict=bool(date_window) and not skip_invalid
+        )
         items.append(
             {
                 "id": raw.get("id"),
@@ -813,6 +823,7 @@ def search_crossref(
     page: int = 1,
     require_total: bool = False,
     date_window: tuple[datetime.date, datetime.date] | None = None,
+    skip_invalid: bool = False,
     timeout: Any = DEFAULT_TIMEOUT_S,
     max_retries: int = DEFAULT_MAX_RETRIES,
 ) -> dict[str, Any]:
@@ -909,7 +920,17 @@ def search_crossref(
                 raise AcademicProviderError("Invalid publication relations")
         issued = raw.get("issued") or {}
         date_parts = (issued.get("date-parts") or [[None]])[0]
-        doi = _clean_doi(raw.get("DOI"), strict=bool(date_window))
+        doi = _clean_doi(
+            raw.get("DOI"), strict=bool(date_window) and not skip_invalid
+        )
+        updated = None
+        if date_window:
+            try:
+                updated = _deposit_date(raw.get("deposited"))
+            except InvalidRecordError:
+                if not skip_invalid:
+                    raise
+                updated = "invalid"
         items.append(
             {
                 "id": doi if date_window else raw.get("DOI"),
@@ -928,7 +949,7 @@ def search_crossref(
                         "relations": raw.get("relation") or {},
                         "updates": raw.get("update-to") or [],
                         "issued": date_parts,
-                        "updated": _deposit_date(raw.get("deposited")),
+                        "updated": updated,
                     }
                     if date_window
                     else {}

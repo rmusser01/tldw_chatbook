@@ -262,7 +262,7 @@ class WatchlistBundleService:
             )
             conn.executemany(
                 """UPDATE radar_jobs SET status='cancelled',lease=NULL
-                   WHERE source_id=? AND status NOT IN ('done','unusable')""",
+                   WHERE source_id=? AND status NOT IN ('done','unusable','failed')""",
                 ids,
             )
 

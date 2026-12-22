@@ -3484,7 +3484,9 @@ class ServiceWiringMixin(
     def _tick_radar_analysis(self) -> None:
         """Drain one authorized job without cancelling an active provider call."""
         worker = getattr(self, "_radar_analysis_worker", None)
-        if worker is not None and not worker.is_finished:
+        if getattr(self, "_shutting_down", False) or (
+            worker is not None and not worker.is_finished
+        ):
             return
         from .Subscriptions.radar_analysis import AnalysisQueue
 

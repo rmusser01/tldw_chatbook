@@ -20,6 +20,10 @@ from ...Subscriptions import radar_collection as radar
 from ...Subscriptions.db_offload import run_db_off_loop
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
 
+# Providers list papers days after the date they filter on. arXiv announces
+# Thursday and Friday submissions on Sunday or Monday, later around holidays.
+DEFAULT_OVERLAP = 7
+
 
 @dataclass(frozen=True)
 class Draft:
@@ -219,7 +223,7 @@ class RadarDialog(SafeModalDismissMixin, ModalScreen[int | None]):
                     (
                         "overlap",
                         "Overlap in days · 0–30 · default 1",
-                        str(profile.overlap_days if profile else 1),
+                        str(profile.overlap_days if profile else DEFAULT_OVERLAP),
                     ),
                     (
                         "limit",
@@ -258,7 +262,8 @@ class RadarDialog(SafeModalDismissMixin, ModalScreen[int | None]):
                         compact=True,
                     )
                 with VerticalGroup(id="radar-destination"):
-                    options = [(row["name"], row["id"]) for row in self.rows]
+                    # Select prompts parse markup; a list may be named "[/]".
+                    options = [(Text(row["name"]), row["id"]) for row in self.rows]
                     yield Static(
                         "Source label · appears in schedules", classes="form-label"
                     )
@@ -344,18 +349,20 @@ class RadarDialog(SafeModalDismissMixin, ModalScreen[int | None]):
             text("label") if wid is not None else "",
         )
 
-    def _notice(self, text):
+    def _notice(self, text, *, scroll=True):
         try:
             output = self.query_one("#radar-results", Static)
         except NoMatches:
             return  # The dialog closed while the request was in flight.
         output.update(text)
-        output.scroll_visible(animate=False)
+        if scroll:
+            output.scroll_visible(animate=False)
 
     def _changed(self):
         self.generation += 1
         if self.reviewed or self.previewing:
-            self._notice("Settings changed. Preview again.")
+            # Leave the field being typed in on screen.
+            self._notice("Settings changed. Preview again.", scroll=False)
         self.previewing = False
         self.reviewed = None
         self.query_one("#radar-save", Button).disabled = True
@@ -412,6 +419,14 @@ class RadarDialog(SafeModalDismissMixin, ModalScreen[int | None]):
     async def _perform_safe_cancel(self, *, source: str) -> None:
         if not self.saving:
             await super()._perform_safe_cancel(source=source)
+
+    async def confirm_quit(self) -> bool:
+        """Stay while a write runs, as Escape and Close do (ADR-299)."""
+        if not self.saving:
+            return True
+        from ...Widgets.quit_while_working import refuse_quit_while_working
+
+        return await refuse_quit_while_working(self, "The watch is still saving.")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
@@ -483,9 +498,12 @@ class RadarDialog(SafeModalDismissMixin, ModalScreen[int | None]):
             if generation == self.generation:
                 self._notice("Preview unavailable. Check local search permissions.")
             return
-        if generation != self.generation or not self.current():
+        if generation != self.generation:
             return
         self.previewing = False
+        if not self.current():
+            self._notice("Local context changed. Reopen Research Radar.")
+            return
         lines = [
             f"{window.start} to {window.end} · UTC · overlap {profile.overlap_days} days"
         ]
@@ -586,4 +604,5 @@ class RadarDialog(SafeModalDismissMixin, ModalScreen[int | None]):
                 "Save failed. Check permissions or reopen to load newer settings."
             )
             return
-        self.dismiss_safe_once(sid)
+        # The write is done. Close even if a quit prompt covers this dialog now.
+        self.dismiss_safe_once_when_on_top(sid)

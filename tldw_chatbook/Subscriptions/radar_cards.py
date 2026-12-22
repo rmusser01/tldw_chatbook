@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -10,6 +11,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 ABSTRACT_LIMIT = 5000
 Quote = Annotated[str, Field(max_length=480)]
 FIELDS = ("question", "method", "sample", "findings", "limitations")
+
+
+def unfenced(raw: str) -> str:
+    """Drop one Markdown fence around the whole reply. Its content is unchanged."""
+    match = re.fullmatch(r"```[\w-]*[ \t]*\n(.*?)\s*```", raw, re.DOTALL)
+    return match[1].strip() if match else raw
 
 
 class _Output(BaseModel):

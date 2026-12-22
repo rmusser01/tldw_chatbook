@@ -1411,13 +1411,21 @@ class LocalWatchlistsService:
         start_time = time.time()
         try:
             if str(subscription.get("source") or "").startswith("radar:"):
-                from .radar_collection import collect
+                from .radar_collection import collect, record_denied
 
                 scrub_failures = True
                 try:
                     stats, status = await collect(self, db, source_id, int(run_id))
                 except PermissionError:
                     stats, status = {"items_ingested": 0, "incomplete": True}, "failed"
+                    if self._db_instance is db:
+                        await run_db_off_loop(
+                            db,
+                            record_denied,
+                            db,
+                            source_id,
+                            int(subscription["check_frequency"]),
+                        )
                 except Exception:
                     if self._db_instance is db:
                         raise

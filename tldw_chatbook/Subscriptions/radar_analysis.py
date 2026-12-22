@@ -8,11 +8,13 @@ import json
 import math
 import time
 from collections.abc import Iterator
+from functools import lru_cache
 from uuid import uuid4
 
 from ..DB.research_radar import RadarStore
+from ..Utils.sensitive_llm_logging import sensitive_llm_request
 from .db_offload import run_db_off_loop
-from .radar_cards import ABSTRACT_LIMIT, PaperCard
+from .radar_cards import ABSTRACT_LIMIT, PaperCard, unfenced
 from .radar_history import notices_for
 
 SYSTEM = (
@@ -24,10 +26,32 @@ SYSTEM = (
     "Do not infer unavailable findings. No tools."
 )
 OUTPUT = 384
+# A model that always thinks spends its reply budget on that first.
+REASONING_OUTPUT = 4096
+# Distinct papers in a row with a paid but malformed reply.
+UNUSABLE_LIMIT = 3
 LEASE_SECONDS = 600
 MAX_ATTEMPTS = 3
 ADMISSION_LIMIT = 50
 DAY = 86400
+
+
+class WatchInactive(ValueError):
+    """The watch is paused, or no Watchlist contains it."""
+
+
+@lru_cache(maxsize=32)
+def _reply(endpoint: str, model: str) -> tuple[int, dict]:
+    """Choose the output limit and the least reasoning this model accepts."""
+    from ..Chat.console_setup_probe_profile import probe_reply_plan
+
+    plan = probe_reply_plan(endpoint, model)
+    controls = {
+        name: value
+        for name in ("reasoning_effort", "thinking_effort")
+        if (value := getattr(plan, name)) is not None
+    }
+    return (REASONING_OUTPUT if plan.thinks_anyway else OUTPUT), controls
 
 
 def default_route():
@@ -60,7 +84,7 @@ def _key(row):
         row["model"],
         SYSTEM,
         _prompt(row),
-        OUTPUT,
+        _reply(row["endpoint"], row["model"])[0],
     ]
     return hashlib.sha256(json.dumps(data).encode()).hexdigest()
 
@@ -178,7 +202,7 @@ class AnalysisQueue:
             raise ValueError("Invalid budget or model")
         with self.db.transaction(immediate=True) as conn:
             if not RadarStore(self.db).authorized(source):
-                raise ValueError("Resume a linked watch before enabling analysis")
+                raise WatchInactive("Resume a linked watch before enabling analysis")
             conn.execute(
                 """INSERT INTO radar_analysis_settings VALUES (?,?,?,?,?,1)
                 ON CONFLICT(source_id) DO UPDATE SET endpoint=excluded.endpoint, model=excluded.model,
@@ -199,7 +223,9 @@ class AnalysisQueue:
                 (source,),
             )
             conn.execute(
-                "UPDATE radar_jobs SET status='cancelled',lease=NULL WHERE source_id=? AND status NOT IN ('done','unusable')",
+                # Keep "failed", so Retry still finds it after analysis is enabled again.
+                """UPDATE radar_jobs SET status='cancelled',lease=NULL WHERE source_id=?
+                AND status NOT IN ('done','unusable','failed')""",
                 (source,),
             )
 
@@ -207,7 +233,7 @@ class AnalysisQueue:
         """Requeue current inputs only. Unusable responses consume a paid attempt."""
         with self.db.transaction(immediate=True) as conn:
             if not RadarStore(self.db).authorized(source):
-                return
+                raise WatchInactive("Resume a linked watch before retrying")
             current = {_key(row) for row in self._inputs(conn, source)}
             for job in self._jobs(conn, source):
                 key, status, attempts = job["job_key"], job["status"], job["attempts"]
@@ -348,6 +374,13 @@ class AnalysisQueue:
         route = self.route()
         price = self.pricing(route.endpoint, route.model) if route.ready else None
         with self.db.transaction(immediate=True) as conn:
+            # No lease or backoff reaches past one lease. A later time was written
+            # by a clock that has since been corrected, so treat it as due.
+            conn.execute(
+                """UPDATE radar_jobs SET available=? WHERE available>?
+                AND status NOT IN ('done','unusable','failed','cancelled')""",
+                (now, now + LEASE_SECONDS),
+            )
             if conn.execute(
                 "SELECT 1 FROM radar_jobs WHERE status IN ('reserved','running') AND available>?",
                 (now,),
@@ -370,19 +403,26 @@ class AnalysisQueue:
                 ORDER BY j.created,j.item_id""",
                 (now,),
             )
+            day = int(now // DAY)
+            sources = {}
             for row in self._eligible(rows):
                 job = dict(row)
                 source = job["source_id"]
-                if not RadarStore(self.db).authorized(source):
+                if source not in sources:
+                    sources[source] = RadarStore(self.db).authorized(source) and (
+                        conn.execute(
+                            "SELECT tokens,usd FROM radar_usage WHERE source_id=? AND day=?",
+                            (source, day),
+                        ).fetchone()
+                        or (0, 0)
+                    )
+                used = sources[source]
+                if not used:
                     continue
-                day = int(now // DAY)
-                used = conn.execute(
-                    "SELECT tokens,usd FROM radar_usage WHERE source_id=? AND day=?",
-                    (source, day),
-                ).fetchone() or (0, 0)
                 # Reserve one token per UTF-8 byte plus chat framing and the full output limit.
                 size = len((SYSTEM + _prompt(job)).encode()) + 128
-                tokens = size + OUTPUT
+                output = _reply(job["endpoint"], job["model"])[0]
+                tokens = size + output
                 key = _key(job)
                 if key != job["job_key"]:
                     reason = "cancelled"
@@ -400,14 +440,16 @@ class AnalysisQueue:
                     reason = "pricing"
                 else:
                     cost = (
-                        size * price.input_per_mtok + OUTPUT * price.output_per_mtok
+                        size * price.input_per_mtok + output * price.output_per_mtok
                     ) / 1_000_000
                     reason = "cost" if used[1] + cost > job["usd"] else ""
                 if reason:
-                    conn.execute(
-                        "UPDATE radar_jobs SET status=? WHERE job_key=?",
-                        (reason, job["job_key"]),
-                    )
+                    # A blocked backlog stays blocked all day. Write it once.
+                    if reason != job["status"]:
+                        conn.execute(
+                            "UPDATE radar_jobs SET status=? WHERE job_key=?",
+                            (reason, job["job_key"]),
+                        )
                     continue
                 conn.execute(
                     "INSERT OR IGNORE INTO radar_usage VALUES(?,?,0,0)",
@@ -451,7 +493,7 @@ class AnalysisQueue:
             # withdrawn in flight. Never publish its output or retry it as fresh.
             if notices_for(self.db, [job["item_id"]]):
                 status = "cancelled"
-            return bool(
+            recorded = bool(
                 conn.execute(
                     """UPDATE radar_jobs SET status=?,result=?,completed=?,available=?,lease=NULL
                 WHERE job_key=? AND lease=? AND status='running' AND available>?""",
@@ -466,6 +508,25 @@ class AnalysisQueue:
                     ),
                 ).rowcount
             )
+            if recorded and status == "unusable" and self._malformed_run(conn, job):
+                # This model keeps charging for replies nobody can use.
+                conn.execute(
+                    "UPDATE radar_analysis_settings SET enabled=0 WHERE source_id=?",
+                    (job["source_id"],),
+                )
+            return recorded
+
+    @staticmethod
+    def _malformed_run(conn, route) -> bool:
+        """Whether this route's latest finished papers were all malformed."""
+        latest = conn.execute(
+            """SELECT status FROM radar_jobs WHERE source_id=? AND endpoint=? AND model=?
+            AND status IN ('done','unusable') ORDER BY available DESC, rowid DESC LIMIT ?""",
+            (route["source_id"], route["endpoint"], route["model"], UNUSABLE_LIMIT),
+        ).fetchall()
+        return len(latest) == UNUSABLE_LIMIT and all(
+            row[0] == "unusable" for row in latest
+        )
 
     @staticmethod
     def _release_unsent(db, job, now):
@@ -531,13 +592,15 @@ class AnalysisQueue:
             from ..Chat.Chat_Functions import chat_api_call, extract_response_content
 
             call = self.chat or chat_api_call
+            output, controls = _reply(job["endpoint"], job["model"])
             options = dict(
                 api_endpoint=job["endpoint"],
                 model=job["model"],
                 system_message=SYSTEM,
                 messages_payload=[{"role": "user", "content": _prompt(job)}],
-                max_tokens=OUTPUT,
+                max_tokens=output,
                 streaming=False,
+                **controls,
             )
             decision = policy.require_allowed(action_id="chat.launch.local")
             if decision is False or getattr(decision, "allowed", True) is False:
@@ -545,8 +608,10 @@ class AnalysisQueue:
             async with asyncio.timeout(LEASE_SECONDS - 10):
                 from .radar_execution import invoke
 
-                response = await invoke(db, call, before_call=begin, **options)
-                result = extract_response_content(response).strip()
+                # One charge covers one request, so transport retries are off.
+                with sensitive_llm_request():
+                    response = await invoke(db, call, before_call=begin, **options)
+                result = unfenced(extract_response_content(response).strip())
                 if len(result) > 4000:
                     result = ""
         except Exception:  # noqa: BLE001 - raw provider errors never enter durable state
@@ -580,6 +645,15 @@ class AnalysisQueue:
                 elif job["status"] not in ("done", "cancelled"):
                     pending.append(job)
             active = RadarStore(self.db).authorized(source)
+            route = conn.execute(
+                "SELECT source_id,endpoint,model,enabled FROM radar_analysis_settings WHERE source_id=?",
+                (source,),
+            ).fetchone()
+            stopped = (
+                route is not None
+                and not route["enabled"]
+                and self._malformed_run(conn, route)
+            )
         arrivals = sum(now - 3600 < r["created"] <= now for r in rows)
         completed = sum(
             r["status"] == "done"
@@ -620,6 +694,11 @@ class AnalysisQueue:
                 else ""
             )
             + (f" · blocked by {', '.join(blockers)}" if blockers else "")
+            + (
+                f" · stopped after {UNUSABLE_LIMIT} malformed replies in a row · change the model, or Enable to try again"
+                if stopped
+                else ""
+            )
         )
 
     def results(self, item: int) -> str:

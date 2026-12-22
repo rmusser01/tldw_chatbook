@@ -398,3 +398,15 @@ idx_local_prompt_collections_deleted_name	plan-pinned	Tests/DB/test_sync_library
 idx_research_source_positions	plan-pinned	Tests/DB/test_sync_library_query_plans.py
 idx_research_studio_workspace	plan-pinned	Tests/DB/test_sync_library_query_plans.py
 media_original_changes_owner	plan-pinned	Tests/DB/test_sync_library_query_plans.py
+
+# TASK-48216: Radar foreign-key children, probed once per deleted item or work.
+idx_radar_aliases_work	plan-pinned	Tests/DB/test_radar.py::test_v10_upgrade_indexes_every_cascade_lookup
+idx_radar_choices_item	plan-pinned	Tests/DB/test_radar.py::test_v10_upgrade_indexes_every_cascade_lookup
+idx_radar_events_item	plan-pinned	Tests/DB/test_radar.py::test_v10_upgrade_indexes_every_cascade_lookup
+idx_radar_evidence_change	plan-pinned	Tests/DB/test_radar.py::test_v10_upgrade_indexes_every_cascade_lookup
+idx_radar_evidence_item	plan-pinned	Tests/DB/test_radar.py::test_v10_upgrade_indexes_every_cascade_lookup
+idx_radar_jobs_item	plan-pinned	Tests/DB/test_radar.py::test_v10_upgrade_indexes_every_cascade_lookup
+idx_radar_observations_item	plan-pinned	Tests/DB/test_radar.py::test_v10_upgrade_indexes_every_cascade_lookup
+idx_radar_observations_record	plan-pinned	Tests/DB/test_radar.py::test_v10_upgrade_indexes_every_cascade_lookup
+idx_radar_pairs_first	plan-pinned	Tests/DB/test_radar.py::test_v10_upgrade_indexes_every_cascade_lookup
+idx_radar_pairs_second	plan-pinned	Tests/DB/test_radar.py::test_v10_upgrade_indexes_every_cascade_lookup

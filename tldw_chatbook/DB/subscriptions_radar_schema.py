@@ -18,6 +18,7 @@ _MIGRATIONS = (
     (8, "subscriptions_v7_to_v8_radar_pairs.sql"),
     (9, "subscriptions_v8_to_v9_radar_evidence.sql"),
     (10, "subscriptions_v9_to_v10_radar_passages.sql"),
+    (11, "subscriptions_v10_to_v11_radar_indexes.sql"),
 )
 
 

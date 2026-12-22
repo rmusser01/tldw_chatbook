@@ -281,7 +281,7 @@ def test_current_hybrid_catalog_requires_its_exact_embedded_stamp(
     assert validate_candidate(owner, path, Event(), migrate=True) == ()
     with closing(sqlite3.connect(path)) as connection:
         assert connection.execute("SELECT version FROM schema_version").fetchall() == [
-            (10,)
+            (11,)
         ]
         assert connection.execute(
             "SELECT version FROM db_schema_version WHERE schema_name='rag_char_chat_schema'"

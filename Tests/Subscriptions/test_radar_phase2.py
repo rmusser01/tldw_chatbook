@@ -132,7 +132,7 @@ async def test_provider_matrix_and_crossref_bounds(monkeypatch):
 
 async def test_explicit_history_replay_and_preservation(setup, monkeypatch):
     db, service, sid, wid, clock = setup
-    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 10
+    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
     profile = radar.RadarProfile(query="agents", providers=("crossref",))
     RadarStore(db).edit(sid, 1, profile, frequency=3600, paused=False)
     papers = [
@@ -191,7 +191,7 @@ async def test_explicit_history_replay_and_preservation(setup, monkeypatch):
 
 async def test_optional_analysis_lease_limits_and_replay(setup, monkeypatch):
     db, service, sid, wid, clock = setup
-    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 10
+    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
     from tldw_chatbook.Subscriptions.radar_analysis import AnalysisQueue
 
     async def fetch(profile, provider, window):

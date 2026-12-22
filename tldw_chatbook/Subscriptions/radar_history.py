@@ -199,6 +199,12 @@ def notices_for(db, items: list[int]) -> dict[int, tuple]:
     grouped = {}
     for row in db.conn.execute(
         """WITH chosen AS (SELECT value FROM json_each(?)),
+        -- A correction or retraction names a public identifier, so it applies to
+        -- that paper in every watch. Other links stay with the watch that saw them.
+        editorial AS MATERIALIZED (
+            SELECT kind,origin,target,event_date,url FROM radar_events
+            WHERE kind IN ('correction','retraction')
+        ),
         revisions AS (
             SELECT change_item,item_id,source_id,provider,record_id,version,run_id,url
             FROM radar_evidence WHERE change_item IN chosen
@@ -214,7 +220,9 @@ def notices_for(db, items: list[int]) -> dict[int, tuple]:
         SELECT s.item_id,e.kind,e.origin,e.target,e.event_date,e.url FROM seed s
         JOIN radar_events e ON e.source_id=s.source_id
         AND e.target IN (s.doi,s.provider || ':' || s.record_id)
-        WHERE e.kind IN ('correction','retraction','revision')
+        WHERE e.kind='revision'
+        UNION SELECT s.item_id,e.kind,e.origin,e.target,e.event_date,e.url FROM seed s
+        JOIN editorial e ON e.target IN (s.doi,s.provider || ':' || s.record_id)
         UNION SELECT item_id,kind,origin,target,event_date,url FROM radar_events
         WHERE item_id IN chosen AND kind IN ('correction','retraction')
         UNION SELECT s.item_id,'superseded',s.version,n.version,n.observed_at,n.url FROM seed s
@@ -379,6 +387,19 @@ def record_evidence(conn, source, paper, raw, item, run, now) -> int:
                     now.isoformat(),
                 )
                 created = True
+    receipt = (item, paper.doi, paper.url, digest, abstract, change)
+    recent = [
+        tuple(row)
+        for row in conn.execute(
+            """SELECT rowid,item_id,doi,url,fingerprint,abstract,change_item
+            FROM radar_evidence WHERE source_id=? AND provider=? AND record_id=?
+            AND version=? ORDER BY run_id DESC LIMIT 2""",
+            identity,
+        )
+    ]
+    if change is None and [row[1:] for row in recent] == [receipt, receipt]:
+        # Unchanged text keeps its first and latest receipt, not one per check.
+        conn.execute("DELETE FROM radar_evidence WHERE rowid=?", (recent[0][0],))
     conn.execute(
         """INSERT INTO radar_evidence
         (source_id,provider,record_id,version,run_id,item_id,retrieved,doi,url,fingerprint,title,abstract,change_item)

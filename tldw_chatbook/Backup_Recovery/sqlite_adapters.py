@@ -238,6 +238,7 @@ class _SubscriptionsAdapter(_SQLiteDeclaration):
                 (7, 8, _schema._PAIRS_MIGRATION),
                 (8, 9, _schema._EVIDENCE_MIGRATION),
                 (9, 10, _schema._PASSAGE_MIGRATION),
+                (10, 11, _schema._RADAR_INDEX_MIGRATION),
             ),
         )
 
@@ -608,7 +609,7 @@ def recovery_adapters() -> tuple[_schema.OwnerAdapter, ...]:
             "db.subscriptions",
             "subscriptions_db_path",
             "tldw_chatbook_subscriptions.db",
-            (10, 9, 8, 7, 6, 5, 4, 3, 2),
+            (11, 10, 9, 8, 7, 6, 5, 4, 3, 2),
             _schema._SUBSCRIPTIONS_SCHEMA,
             (),
         ),

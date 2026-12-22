@@ -915,9 +915,13 @@ def _finish_success(
         else nullcontext()
     )
     with guard:
-        body = finalize(
-            recheck(db, selection.items, body), selection.items, _CITATION_ID_PATTERN
-        )
+        body = recheck(db, selection.items, body)
+        # Read citations before the evidence section names every selected paper.
+        citation_positions = {
+            item_id: position
+            for position, item_id in enumerate(extract_citation_ids(body))
+        }
+        body = finalize(body, selection.items, _CITATION_ID_PATTERN)
         if any(item.get("matches") for item in selection.items):
             from .radar_pairs import briefing_reviews
 
@@ -927,10 +931,6 @@ def _finish_success(
             if reviews:
                 body += "\n\n## Paper comparisons\n\n" + reviews
         body_markdown = _append_overflow(body, selection.overflow_count)
-        citation_positions = {
-            item_id: position
-            for position, item_id in enumerate(extract_citation_ids(body_markdown))
-        }
         sources: dict[int, dict[str, Any] | None] = {}
         provenance: list[BriefingProvenanceRow] = []
         for position, item in enumerate(selection.items):

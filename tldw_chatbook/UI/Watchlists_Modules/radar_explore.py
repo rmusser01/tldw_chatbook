@@ -120,7 +120,11 @@ class ExploreDialog(DetailDialog):
         if action == "close":
             self.dismiss_safe_once(None)
             return
-        if self.busy or not self.current():
+        if self.busy:
+            self.notify("Still working on the last request.")
+            return
+        if not self.current():
+            self.notify("Local context changed. Reopen Runs.")
             return
         clear = self.query_one("#explore-clear", Button)
         if action == "clear" and not self.confirm_clear:
