@@ -2441,7 +2441,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-21, TASK-47849 (same rule): 4211 -> 4248 (+37), exact. A call on
     # a request that offered no tools is answered as unavailable, and a second
     # such turn ends the run with copy that names the tool.
-    "tldw_chatbook/Agents/agent_runtime.py": 4248,
+    # 2026-12-21, TASK-47849 review fix (same rule): 4248 -> 4257 (+9), exact.
+    # A tool the run never allowed keeps its "Tool not permitted" refusal.
+    "tldw_chatbook/Agents/agent_runtime.py": 4257,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.

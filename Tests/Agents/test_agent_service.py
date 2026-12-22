@@ -2814,13 +2814,13 @@ _UNOFFERED_T0 = (
 )
 
 
-def _run_no_tools(db, replies, native):
+def _run_no_tools(db, replies, native, allowed_tools=("t0",)):
     registry = ToolCatalogRegistry()
     registry.register_provider(FakeBigProvider())
     config = AgentConfig(
         model="m",
         system_prompt="s",
-        allowed_tools=("t0",),
+        allowed_tools=allowed_tools,
         budget=RunBudget(max_steps=10),
         native_tools=native,
     )
@@ -2869,6 +2869,19 @@ def test_a_second_turn_of_unoffered_calls_stops_and_names_the_tool(db, native):
         "Agent stopped: the model called t0 2 turns in a row, but this request "
         "offered no tools, so nothing ran."
     )
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_a_tool_the_run_never_allowed_keeps_its_not_permitted_refusal(db, native):
+    """TASK-47849 review: a tool-less sub-agent calling calculator heard
+    "Tool not permitted" before; the unoffered-tool answer must not replace
+    it, and repeated refusals stay the existing breakers' business."""
+    replies = [_hallucinated_t0(native), _hallucinated_t0(native), "in text"]
+    run, outcome, _chat = _run_no_tools(db, replies, native, allowed_tools=("t1",))
+
+    assert outcome.status == RUN_DONE
+    results = [s["result"] for s in run["steps"] if s["kind"] == "tool_result"]
+    assert results == ["ERROR: Tool not permitted: t0"] * 2
 
 
 # --- Q7: disclosure (initial active set, find_tools, load_tools) must

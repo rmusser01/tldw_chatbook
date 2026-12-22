@@ -10,7 +10,7 @@ labels:
 priority: high
 assignee:
 - '@claude'
-updated_date: 2026-12-21 17:23
+updated_date: 2026-12-22 04:57
 ---
 
 ## Description
@@ -58,6 +58,12 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 - One fixture updated deliberately: test_service_native_turn_reaches_batch_barrier_only_with_exact_raw_arguments built its call model with no schemas yet meant its calculator call to run, so its turn now names calculator as offered.
 
 **Size and docs.** console_provider_gateway.py is +28 (8,380) and agent_runtime.py +37 (4,248); both pins were raised with dated comments. User guide: Docs/User_Guide/console/agent-runs-and-tools.md.
+**Sweep fix (2026-12-21).** The importer sweep caught two new failures in Tests/Plugins/test_native_components.py: test_native_agent_empty_tools_survives_real_spawn_and_resume and test_actual_managed_agent_keeps_empty_tools_and_untrusted_instructions. A sub-agent with no tools called calculator. Before this change it heard 'Tool not permitted'; now it heard 'Tool not available ... offered no tools', because the new check ran before the permission refusal. Both tests pass at cea07dab0e.
+
+The unoffered answer, and the second-turn stop, now cover only tools the run allows (`call.name in config.allowed_tools`). A tool the run never allowed keeps its 'Tool not permitted' refusal, and the existing breakers handle repeats of it.
+
+- Regression test: Tests/Agents/test_agent_service.py::test_a_tool_the_run_never_allowed_keeps_its_not_permitted_refusal, native and fenced. It fails without the fix and passes with it.
+- agent_runtime.py pin: 4,248 -> 4,257 (+9), dated.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

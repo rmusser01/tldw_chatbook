@@ -3184,7 +3184,7 @@ def _phase_prepare(state: LoopState) -> RunOutcome | object | None:
         if held is not None:
             scope_refusals[id(call)] = held
             continue
-        if _request_offered_no_tools(state):
+        if _unoffered(state, call):
             scope_refusals[id(call)] = (
                 f"Tool not available: {call.name}. This request offered no tools, "
                 "so nothing ran. Answer in plain text."
@@ -4194,9 +4194,17 @@ def _phase_emergency_stop_breaker(state: LoopState) -> RunOutcome | None:
     )
 
 
-def _request_offered_no_tools(state: LoopState) -> bool:
-    """TASK-47849: the model called a tool on a request that offered none."""
-    return state.turn is not None and state.turn.offered_tool_names == frozenset()
+def _unoffered(state: LoopState, call: ToolCall) -> bool:
+    """TASK-47849: a call to a run tool on a request that offered no tools.
+
+    A tool the run does not allow keeps its "Tool not permitted" refusal.
+    """
+    turn = state.turn
+    return (
+        turn is not None
+        and turn.offered_tool_names == frozenset()
+        and call.name in state.config.allowed_tools
+    )
 
 
 def _phase_unoffered_tool_breaker(state: LoopState) -> RunOutcome | None:
@@ -4205,14 +4213,15 @@ def _phase_unoffered_tool_breaker(state: LoopState) -> RunOutcome | None:
     The first such turn hands the refusal to the model, its chance to answer
     in text; a second one shows it will keep calling (TASK-47849).
     """
-    if not _request_offered_no_tools(state) or state.stop_held:
+    unoffered = [call.name for call in state.calls if _unoffered(state, call)]
+    if not unoffered or state.stop_held:
         state.consecutive_unoffered_turns = 0
         return None
     state.consecutive_unoffered_turns += 1
     if state.consecutive_unoffered_turns < EMERGENCY_STOP_HELD_TURN_LIMIT:
         return None
     state.coherent_len = len(state.messages)
-    names = ", ".join(dict.fromkeys(call.name for call in state.calls))
+    names = ", ".join(dict.fromkeys(unoffered))
     summary = (
         f"Agent stopped: the model called {names} "
         f"{state.consecutive_unoffered_turns} turns in a row, but this request "
