@@ -289,6 +289,8 @@ def reset_for_source_change(screen: CalendarScreen, next_source: str) -> None:
     screen._route_disabled = False
     screen._last_error = None
     screen._selected_item_id = None
+    screen._reselect_item_id = None
+    screen._reselect_calendar_item_id = None
     screen._selected_annotations = []
     screen._sync_accounts = []
     screen._sync_bindings = []

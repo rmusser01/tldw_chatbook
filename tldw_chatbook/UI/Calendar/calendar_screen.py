@@ -511,10 +511,15 @@ class CalendarScreen(BaseAppScreen):
         *,
         reselect_item_id: str | None = None,
         success_message: str | None = None,
+        expected_mode: str | None = None,
     ) -> None:
-        if not self.is_mounted:
+        if not self.is_mounted or not getattr(self, "is_running", True):
             return
-        self._run_mutation_worker(operation_factory, reselect_item_id, success_message)
+        if expected_mode is not None and self._effective_source_mode() != expected_mode:
+            return
+        self._run_mutation_worker(
+            operation_factory, reselect_item_id, success_message, expected_mode
+        )
 
     @work(exclusive=False, group="calendar-mutation")
     async def _run_mutation_worker(
@@ -522,9 +527,14 @@ class CalendarScreen(BaseAppScreen):
         operation_factory: Callable[[], Awaitable[Any]],
         reselect_item_id: str | None,
         success_message: str | None,
+        expected_mode: str | None = None,
     ) -> None:
         await _ops().run_mutation_worker(
-            self, operation_factory, reselect_item_id, success_message
+            self,
+            operation_factory,
+            reselect_item_id,
+            success_message,
+            expected_mode=expected_mode,
         )
 
     def _handle_operation_error(self, exc: Exception) -> None:

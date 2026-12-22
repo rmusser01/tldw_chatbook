@@ -50,6 +50,7 @@ def on_add_account_requested(
                 mode=mode,
             ),
             success_message=f"Added CalDAV account '{req.display_name}'",
+            expected_mode=mode,
         )
 
     screen.app.push_screen(
@@ -128,6 +129,7 @@ def on_account_action_requested(
                     mode=mode,
                 ),
                 success_message=f"Updated credentials for account #{event.account_id}",
+                expected_mode=mode,
             )
 
         screen.app.push_screen(
@@ -140,7 +142,7 @@ def on_account_action_requested(
             callback=_on_reauth_dismiss,
         )
         return
-    screen._account_action_worker(event.action, event.account_id)
+    screen._account_action_worker(event.action, event.account_id, expected_mode=mode)
 
 
 async def execute_account_action(
@@ -162,7 +164,7 @@ async def execute_account_action(
     try:
         if action == "verify":
             res = await scope.verify_external_calendar_account(account_id, mode=mode)
-            if not screen.is_mounted or screen._effective_source_mode() != mode:
+            if not is_screen_active(screen, mode):
                 return
             if getattr(res, "verified", False):
                 screen.notify(
@@ -178,10 +180,8 @@ async def execute_account_action(
             screen.refresh_calendar()
         elif action == "discover":
             res = await scope.discover_external_calendars(account_id, mode=mode)
-            if (
-                not screen.is_mounted
-                or screen._effective_source_mode() != mode
-                or not any(a.id == account_id for a in screen._sync_accounts)
+            if not is_screen_active(screen, mode) or not any(
+                a.id == account_id for a in screen._sync_accounts
             ):
                 return
             discovered = list(getattr(res, "items", ()) or ())
@@ -193,13 +193,13 @@ async def execute_account_action(
             )
         elif action == "revoke":
             await scope.revoke_external_calendar_account(account_id, mode=mode)
-            if not screen.is_mounted or screen._effective_source_mode() != mode:
+            if not is_screen_active(screen, mode):
                 return
             screen.notify(f"Revoked account #{account_id}", markup=False)
             screen.refresh_calendar()
         elif action == "delete":
             await scope.delete_external_calendar_account(account_id, mode=mode)
-            if not screen.is_mounted or screen._effective_source_mode() != mode:
+            if not is_screen_active(screen, mode):
                 return
             screen._sync_accounts = [
                 a for a in screen._sync_accounts if a.id != account_id
@@ -208,7 +208,7 @@ async def execute_account_action(
             screen.notify(f"Deleted account #{account_id}", markup=False)
             screen.refresh_calendar()
     except Exception as exc:  # noqa: BLE001
-        if screen.is_mounted and screen._effective_source_mode() == mode:
+        if is_screen_active(screen, mode):
             screen._handle_operation_error(exc)
 
 
@@ -236,6 +236,7 @@ def on_bind_remote_calendar_requested(
                 mode=mode,
             ),
             success_message="Bound remote CalDAV calendar",
+            expected_mode=mode,
         )
 
     screen.app.push_screen(
@@ -297,7 +298,7 @@ async def execute_binding_action(
     try:
         if action == "sync":
             res = await scope.trigger_external_calendar_sync(binding_id, mode=mode)
-            if not screen.is_mounted or screen._effective_source_mode() != mode:
+            if not is_screen_active(screen, mode):
                 return
             screen.notify(
                 f"Sync {getattr(res, 'status', 'queued')} for binding #{binding_id}",
@@ -305,24 +306,24 @@ async def execute_binding_action(
             )
         elif action == "enable":
             await scope.enable_external_calendar_binding(binding_id, mode=mode)
-            if not screen.is_mounted or screen._effective_source_mode() != mode:
+            if not is_screen_active(screen, mode):
                 return
             screen.notify(f"Enabled binding #{binding_id}", markup=False)
         elif action == "disable":
             await scope.disable_external_calendar_binding(binding_id, mode=mode)
-            if not screen.is_mounted or screen._effective_source_mode() != mode:
+            if not is_screen_active(screen, mode):
                 return
             screen.notify(f"Disabled binding #{binding_id}", markup=False)
         elif action == "delete":
             await scope.delete_external_calendar_binding(binding_id, mode=mode)
-            if not screen.is_mounted or screen._effective_source_mode() != mode:
+            if not is_screen_active(screen, mode):
                 return
             screen.notify(f"Deleted binding #{binding_id}", markup=False)
         else:
             return
         screen.refresh_calendar()
     except Exception as exc:  # noqa: BLE001
-        if screen.is_mounted and screen._effective_source_mode() == mode:
+        if is_screen_active(screen, mode):
             screen._handle_operation_error(exc)
 
 
@@ -358,7 +359,9 @@ def on_auto_sync_on_open_toggled(
 
 def maybe_trigger_auto_sync_on_open(screen: CalendarScreen) -> None:
     """Dispatch one non-blocking overdue auto-sync worker when opted in (no timers)."""
-    if not screen.is_mounted or screen._effective_source_mode() != "local":
+    from tldw_chatbook.UI.Calendar.calendar_screen_ops import is_screen_active
+
+    if not is_screen_active(screen, "local"):
         return
     if getattr(screen, "_auto_sync_in_flight", False):
         return
@@ -381,8 +384,9 @@ def maybe_trigger_auto_sync_on_open(screen: CalendarScreen) -> None:
 async def run_auto_sync_due_bindings(screen: CalendarScreen) -> None:
     """Execute due local CalDAV binding syncs in a worker thread once."""
     from tldw_chatbook.Calendar_Interop.errors import CalendarError
+    from tldw_chatbook.UI.Calendar.calendar_screen_ops import is_screen_active
 
-    if not screen.is_mounted or screen._effective_source_mode() != "local":
+    if not is_screen_active(screen, "local"):
         screen._auto_sync_in_flight = False
         return
     scope = screen._get_scope_service()
@@ -398,7 +402,7 @@ async def run_auto_sync_due_bindings(screen: CalendarScreen) -> None:
         logger.warning(
             "Auto-sync of overdue CalDAV bindings failed ({})", type(exc).__name__
         )
-        if screen.is_mounted and screen._effective_source_mode() == "local":
+        if is_screen_active(screen, "local"):
             screen.notify(
                 f"Auto-sync failed: {exc}",
                 severity="warning",
@@ -409,7 +413,7 @@ async def run_auto_sync_due_bindings(screen: CalendarScreen) -> None:
         logger.warning(
             "Auto-sync of overdue CalDAV bindings failed ({})", type(exc).__name__
         )
-        if screen.is_mounted and screen._effective_source_mode() == "local":
+        if is_screen_active(screen, "local"):
             screen.notify(
                 f"Auto-sync failed ({type(exc).__name__}).",
                 severity="warning",
@@ -418,7 +422,7 @@ async def run_auto_sync_due_bindings(screen: CalendarScreen) -> None:
         return
     finally:
         screen._auto_sync_in_flight = False
-    if not screen.is_mounted or screen._effective_source_mode() != "local":
+    if not is_screen_active(screen, "local"):
         return
     if outcomes:
         screen.refresh_calendar()
