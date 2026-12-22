@@ -817,7 +817,7 @@ async def _capture_hook(
                     cwd=cwd,
                     start_new_session=(sys.platform != "win32"),
                 )
-                if sys.platform == "win32":
+                if sys.platform == "win32" and native is not None:
                     from tldw_chatbook.Utils.process_tree import _WindowsJobApi
 
                     win_job_api = _WindowsJobApi()
