@@ -1,6 +1,6 @@
 # ADR-406 — Coordinate Console turn and step limits
 
-Accepted 2026-12-13 for TASK-659.5. Extends [ADR-405](405-workspace-console-run-budgets.md) and [ADR-415](415-console-helper-limits.md).
+Accepted 2026-12-13 for TASK-659.5. Extends [ADR-405](405-workspace-console-run-budgets.md) and [ADR-422](422-console-helper-limits.md).
 
 For N model turns, reserve three steps for each preceding single-tool round and one step for the final reply. The minimum is `3 × (N − 1) + 1`. The existing 199,999-step storage ceiling allows 66,667 such turns. Multiple tool calls in a round consume more steps. Other budgets can still end a run earlier.
 

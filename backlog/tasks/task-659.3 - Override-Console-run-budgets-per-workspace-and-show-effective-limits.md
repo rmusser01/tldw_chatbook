@@ -15,7 +15,7 @@ references:
   - backlog/decisions/405-workspace-console-run-budgets.md
   - Docs/superpowers/plans/2026-12-13-workspace-console-run-budgets.md
   - backlog/decisions/325-workspace-assistant-defaults.md
-  - backlog/decisions/415-console-helper-limits.md
+  - backlog/decisions/422-console-helper-limits.md
 parent_task_id: TASK-659
 ---
 

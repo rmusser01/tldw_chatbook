@@ -12,7 +12,7 @@ labels:
   - agents
 dependencies: []
 references:
-  - backlog/decisions/415-console-helper-limits.md
+  - backlog/decisions/422-console-helper-limits.md
   - Docs/superpowers/plans/2026-12-13-console-helper-limits.md
   - backlog/decisions/134-fleet-admission-and-automatic-work-budgets.md
   - Docs/Architecture/agent-runtime.md
@@ -36,7 +36,7 @@ Let people limit the helpers a Console run can launch and how much of each resul
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: yes
-ADR path: backlog/decisions/415-console-helper-limits.md
+ADR path: backlog/decisions/422-console-helper-limits.md
 Reason: Expose two existing runtime limits through saved Console settings.
 
 1. Test and wire the two integer settings into Console run budgets while retaining child and fleet restrictions.
@@ -49,7 +49,7 @@ See Docs/superpowers/plans/2026-12-13-console-helper-limits.md.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Implemented the two Console Behavior limits and a live estimate of ordinary provider turns in UI/Screens/settings_screen.py. The preview follows edits and reverts. config.py, default_config.toml and Chat/console_agent_bridge.py apply the saved values to the next run. Chat/console_fleet_wake.py preserves each helper’s result limit when grouping background completions. See backlog/decisions/415-console-helper-limits.md, the Console guide and the agent runtime reference.
+Implemented the two Console Behavior limits and a live estimate of ordinary provider turns in UI/Screens/settings_screen.py. The preview follows edits and reverts. config.py, default_config.toml and Chat/console_agent_bridge.py apply the saved values to the next run. Chat/console_fleet_wake.py preserves each helper’s result limit when grouping background completions. See backlog/decisions/422-console-helper-limits.md, the Console guide and the agent runtime reference.
 
 Verified 125 distinct targeted tests across configuration, runtime, fleet, Settings and keyboard journeys, including both themes at 80×24 and 170×48. Isolated the fleet probes and limited their short shutdown timeout to teardown. No new Ruff, formatting or Bandit findings, dependencies or license changes. Settings preimport passed. The separate first-send warmup check exceeds its 94-module limit on both HEAD and this checkout at 95 modules, with identical counts for every entry. Left that baseline and its limit unchanged.
 <!-- SECTION:NOTES:END -->

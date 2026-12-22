@@ -1620,7 +1620,9 @@ _BUDGETS: dict[str, int] = {
     # exact: 9,474.
     # 2026-12-18 rebase onto dev 9408f19d0d (dev's TASK-47119 config.py
     # change merged into this branch's version): exact: 9,475.
-    "tldw_chatbook/config.py": 9475,
+    # 2026-12-22, TASK-659 (owner rule 2026-10-04: raise by the change's own lines):
+    # +71, the helper limits, turn/step capacity and workspace budget overrides. Exact: 9,546.
+    "tldw_chatbook/config.py": 9546,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
     # 2026-11-07, TASK-36947.6 (owner rule 2026-10-04: raise by the change's own lines):
@@ -1695,7 +1697,9 @@ _BUDGETS: dict[str, int] = {
     # TASK-38931: the extracted skill runner leaves the bridge at 10,374 lines.
     # 2026-12-22, #3345 on top of #4318: this branch's 10,305 plus the calendar
     # provider's own +25 from dev, exact measurement (dev's row is 10,374).
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10330,
+    # 2026-12-24, TASK-659 (owner rule 2026-10-04: raise by the change's own lines):
+    # the workspace run budget and offered-tool observer, on dev's 10,330. Exact: 10,361.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10361,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current
@@ -2333,7 +2337,9 @@ _BUDGETS: dict[str, int] = {
     # Review r1, same day: a failed database read while deciding holds the
     # folder instead of answering completed: 6066 -> 6090 (+24).
     "tldw_chatbook/Notes/notes_sync_executor.py": 6090,
-    "tldw_chatbook/MCP/unified_control_plane_service.py": 6049,
+    # 2026-12-22, TASK-659 (owner rule 2026-10-04: raise by the change's own lines):
+    # +5, the timeout shared with Settings. Exact: 6,054.
+    "tldw_chatbook/MCP/unified_control_plane_service.py": 6054,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # 2026-11-02, TASK-37655 (owner rule: a fix over a size ratchet raises the
     # row with a dated comment): dev 88af9f9379's 5,851 + 3 = 5,854. The remote

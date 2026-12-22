@@ -1,6 +1,6 @@
-# ADR-415 — Console helper limits and provider turns
+# ADR-422 — Console helper limits and provider turns
 
-Renumbering-Provenance: Originally ADR-384. Renumbered to ADR-412 to avoid a collision with 384-research-studio-files.md. Renumbered from ADR-412 to ADR-415 after 412-studio-artifact-history.md landed on dev.
+Renumbering-Provenance: Originally ADR-384. Renumbered to ADR-412 to avoid a collision with 384-research-studio-files.md. Renumbered from ADR-412 to ADR-415 after 412-studio-artifact-history.md landed on dev. Renumbered from ADR-415 to ADR-422 after 415-calendar-local-caldav-import.md landed on dev.
 
 Accepted 2026-12-13 for TASK-659.2. Extends [ADR-134](134-fleet-admission-and-automatic-work-budgets.md).
 

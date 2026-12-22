@@ -1,8 +1,8 @@
 # TASK-659.6 — Console request tool visibility
 
 ADR required: yes
-ADR path: backlog/decisions/416-console-request-tool-visibility.md
-Reason: Extend the read-only view in ADR-417 across the request boundary, preserving ADR-104 discovery.
+ADR path: backlog/decisions/423-console-request-tool-visibility.md
+Reason: Extend the read-only view in ADR-424 across the request boundary, preserving ADR-104 discovery.
 
 1. Reproduce missing request tool names in the service, bridge and Access details.
 2. Observe only names in the main agent request after assembly. Bind updates to one live chat admission and retain the existing first-request count.
