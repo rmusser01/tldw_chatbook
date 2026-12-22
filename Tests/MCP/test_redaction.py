@@ -475,35 +475,36 @@ def test_a_key_across_a_window_cut_stays_hidden_whole(private_keys, monkeypatch,
         ),
         # A window that starts like a URL is not read as one URL.
         ("a b\n" + _PAD + "y" * 60 + "\nhttps://h.example/?\naccess_token=s3cr3t\n" + "x\n" * 2000, "s3cr3t"),
-        # Round 9: values that span lines, and a value named by its sibling.
-        (_PAD + 'password = "' + "s" * 60 + "\n" + "s3cret-line\n" * 10 + '"\n' + "x\n" * 2000, "s3cret-line"),
+        # Round 9: a value named by its sibling.
         (_PAD + "name: DB_PASSWORD" + " " * 60 + "\nvalue: s3cret-value\n" + "x\n" * 2000, "s3cret-value"),
-        # Round 10: a quote that closes right at a cut, and a pair with its
-        # value first (its name lies past the match).
-        (_PAD + 'password = "' + "s" * 52 + '\n"\n' + "x\n" * 2000, "s" * 52),
+        # Round 10: a pair with its value first (its name lies past the match).
         (_PAD + "value: s3cret-value" + " " * 60 + "\nname: DB_PASSWORD\n" + "x\n" * 2000, "s3cret-value"),
     ],
-    ids=["section", "unterminated-begin", "mismatched-end", "url-window", "dq-lines",
-         "name-value", "close-at-cut", "value-name"],
+    ids=["section", "unterminated-begin", "mismatched-end", "url-window", "name-value", "value-name"],
 )
 def test_nothing_a_span_covers_is_cut_by_a_window(monkeypatch, text, secret):
     assert secret not in _windowed(text, monkeypatch)
 
 
 @pytest.mark.parametrize(
-    "text, path",
+    "text, path, secret",
     [
-        (_PAD + "password: |\n" + "  s3cretvalue\n" * 10 + "x\n" * 2000, "app.yaml"),
-        (_PAD + '"password":' + " " * 60 + '\n"s3cretvalue"\n' + "x\n" * 2000, "app.json"),
+        (_PAD + "password: |\n" + "  s3cretvalue\n" * 10 + "x\n" * 2000, "app.yaml", "s3cretvalue"),
+        (_PAD + '"password":' + " " * 60 + '\n"s3cretvalue"\n' + "x\n" * 2000, "app.json", "s3cretvalue"),
+        # Round 9 and 10 (round 13: a data language only): a quoted value over
+        # lines, and a quote that closes right at a cut.
+        (_PAD + 'password = "' + "s" * 60 + "\n" + "s3cret-line\n" * 10 + '"\n' + "x\n" * 2000, "app.py", "s3cret-line"),
+        (_PAD + 'password = "' + "s" * 52 + '\n"\n' + "x\n" * 2000, "settings.toml", "s" * 52),
     ],
-    ids=["yaml-block", "json-next-line"],
+    ids=["yaml-block", "json-next-line", "dq-lines", "close-at-cut"],
 )
-def test_a_value_on_later_lines_is_not_cut_by_a_window_in_its_language(monkeypatch, text, path):
+def test_a_value_on_later_lines_is_not_cut_by_a_window_in_its_language(monkeypatch, text, path, secret):
     """Rule C (round 12): a block body only in YAML, a next-line value only
-    in JSON; anywhere else, a script or a shell-sourced .env, they show."""
-    assert "s3cretvalue" not in _windowed(text, monkeypatch, path=path)
-    assert "s3cretvalue" in _windowed(text, monkeypatch, path=".env")
-    assert "s3cretvalue" in _windowed(text, monkeypatch)
+    in JSON, a quoted value over lines only in a data language (round 13);
+    anywhere else, a script or a shell-sourced .env, they show."""
+    assert secret not in _windowed(text, monkeypatch, path=path)
+    assert secret in _windowed(text, monkeypatch, path=".env")
+    assert secret in _windowed(text, monkeypatch)
 
 
 def test_the_written_files_language_covers_only_its_content_in_the_summary():
@@ -545,8 +546,8 @@ def test_a_triple_quoted_value_past_the_read_is_read_to_its_close(surface):
     if surface.startswith("summary"):
         lines = _encoded_lines(3000 if surface.endswith("far") else 400)
         text = "SECRET = '''\n" + "\n".join(lines) + "\n'''\n"
-        shown = summarize_row_arguments({"arguments": {"content": text}})
-        assert shown.startswith('{"content":"SECRET = \'\'\'***'), shown
+        shown = summarize_row_arguments({"arguments": {"path": "a.py", "content": text}})  # a data language
+        assert shown.startswith('{"path":"a.py","content":"SECRET = \'\'\'***'), shown
     else:
         lines = _encoded_lines(3000 if surface.endswith("far") else 460)
         text = "x = 1\n" * 10_333 + "SECRET = '''\n" + "\n".join(lines) + "\n'''\n"
@@ -581,6 +582,10 @@ def test_a_public_key_shows_after_a_secret_flag_and_in_the_target():
     # Round 12: an authorized_keys line with options is one, command and all.
     line = 'command="/usr/bin/backup",no-pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 x@y'
     assert redact_args(["--ssh-key", line, f"--ssh-key={line}"], secret_name=is_secret_name)[1:] == [line, f"--ssh-key={line}"]
+    # Round 13: comment lines sit between keys only under an SSH name.
+    keys = "# hunter2\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5 u"
+    assert redact_args(["--password", keys, f"--password={keys}"], secret_name=is_secret_name)[1:] == ["***", "--password=***"]
+    assert redact_args(["--ssh-key", keys, f"--ssh-key={keys}"], secret_name=is_secret_name)[1:] == [keys, f"--ssh-key={keys}"]
     assert key in _display_target({"name": "web-1", "ssh_keys": [key]}, "mcp")
 
 
@@ -609,7 +614,7 @@ def test_a_text_with_a_triple_quote_is_read_in_one_pass(monkeypatch, text):
     sizes: list[int] = []
     real = redaction._redact_spans
     monkeypatch.setattr(redaction, "_redact_spans", lambda text, *a: sizes.append(len(text)) or real(text, *a))
-    shown = redaction.redact_text_spans(text).text
+    shown = redaction.redact_text_spans(text, path="a.py").text  # round 13: a data language
     assert sizes == [len(text)] and "s3cret-line" not in shown
 
 

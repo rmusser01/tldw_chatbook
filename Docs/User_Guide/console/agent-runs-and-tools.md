@@ -686,18 +686,26 @@ the value of a secret-named key. Two rules decide that last case:
   line has a type (`ssh-ed25519`, `ssh-rsa`, `ssh-dss`, `ecdsa-sha2-nistp256`,
   `sk-…@openssh.com`, or a `…-cert-v01@openssh.com` certificate), an `AAAA…`
   body and an optional comment, perhaps after options such as `no-pty` or
-  `command="…"` (which then show too). `#` comment lines, blank lines and
-  RFC 4716 `---- BEGIN SSH2 PUBLIC KEY ----` blocks are allowed. So
-  `ssh-rsa hunter2` and a comment on its own are still hidden.
+  `command="…"` (which then show too). RFC 4716
+  `---- BEGIN SSH2 PUBLIC KEY ----` blocks count too. `#` comment lines and
+  blank lines may sit between keys only under an SSH name such as `ssh_keys`,
+  `authorized_keys`, `known_hosts`, `public_key` or `pubkey`. So
+  `ssh-rsa hunter2`, a comment on its own, and a `password` whose first
+  line is a comment are still hidden.
 - The value must be one inert word: no spaces, no shell characters such as
   `|`, `;`, `&`, `$(` or a backtick, not a path starting with `/`, `./` or
   `~/`, and not a YAML tag such as `!!python/name:os.system`. Its shape does
   not matter: `12345678`, `yes` and `my.secret.value` are
   all hidden. A quoted value is hidden whole unless it runs `$(...)`, `${...}`
   or a backtick. After `NAME=` with a space before the value
-  (`TOKEN= reboot`), a shell runs the value, so it always shows. A value that
-  goes on past its line (a quoted string over several lines, or a TOML `'''`
-  string) is hidden only when its key starts the line (after nothing but spaces, `export`, `-`, `{` or `,`) and
+  (`TOKEN= reboot`), a shell runs the value, so it shows, except in a file
+  named in a data language (`*.py`, `*.toml`, `*.yaml`, `*.yml`, `*.json`,
+  `*.jsonc`, `*.json5`, `*.ini`, `*.cfg`, `*.properties`), where the line is
+  data. A value that goes on past its line (a quoted string over several
+  lines, or a TOML `'''` string) is hidden only in a file named in a data
+  language. In a script, `.env`, `rc.conf` or text with no file name it shows,
+  since a quote opened earlier could close it there and a shell would run the
+  lines. Even then it is hidden only when its key starts the line (after nothing but spaces, `export`, `-`, `{` or `,`) and
   each of its lines is base64- or hex-shaped. A quote opened in a comment
   (`# password: "`) therefore cannot hide the lines after it, such as a git
   `fsmonitor=` or a lone `reboot`. Anything that could run stays readable in full, so you see it:
@@ -760,8 +768,9 @@ values shown", and **Hide values again** hides them. It applies to the open
 row only. Closing Details or opening another row's Details hides them again,
 and it does not change the write preview or its **Show hidden** button. While
 a page is being prepared, its buttons can't be pressed and focus moves to the
-page text. Once the page shows, focus goes back to the button you pressed, or
-to **Close** if that button can no longer be pressed.
+page text. Once the page shows, focus goes back to the button you pressed. If
+that button can no longer be pressed, focus goes to the other page button
+(**Previous** on the last page), and to **Close** only when neither works.
 
 If the card cannot show a request at all, it clears the previous request's rows
 and denies the round at once, and says so ("Couldn't show this request, so it

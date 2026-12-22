@@ -994,8 +994,12 @@ class ChatApprovalCard(Container):
         values.disabled = not (shown or page.hidden)
         refocus, self._details_refocus = self._details_refocus, None
         if refocus is not None and self.app.focused in (None, area, refocus):
-            # The button pressed, or Close when that one is now disabled.
-            (self.query_one("#approval-details-close", Button) if refocus.disabled else refocus).focus()
+            # The button pressed, else the other page button (round 13: on
+            # the last page, Close made more Enter presses close Details),
+            # else Close.
+            pages = [self.query_one(f"#approval-details-{name}", Button) for name in ("previous", "next")]
+            close = self.query_one("#approval-details-close", Button)
+            next(button for button in (refocus, *pages, close) if not button.disabled).focus()
 
     def _close_details(self, *, restore_focus: bool = False) -> None:
         if self._details is not None:

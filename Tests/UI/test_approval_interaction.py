@@ -1329,8 +1329,9 @@ async def test_show_hidden_values_waits_for_the_next_rows_page():
 @pytest.mark.asyncio
 async def test_details_paging_keeps_focus_on_the_pressed_button():
     """TASK-47887 round 12: every page load moved focus to the page text.
-    Once a page paints, focus is back on the button pressed, or on Close
-    when that button is now disabled; never on nothing."""
+    Once a page paints, focus is back on the button pressed; when that one
+    is now disabled, on the other page button (round 13: Close made a run of
+    Enter presses close Details); never on nothing."""
     payload = _owner_payload(args={"path": "a.md", "content": "synthetic-body-" * 1000})
     app = _PaintedCardHarness()
     async with app.run_test(size=(120, 40)) as pilot:
@@ -1354,9 +1355,37 @@ async def test_details_paging_keeps_focus_on_the_pressed_button():
             assert app.focused is not None
             await settle()
             pages += 1
-            assert app.focused is (nxt if not nxt.disabled else close), pages
-        assert pages > 2
+            assert app.focused is (nxt if not nxt.disabled else previous), pages
+        assert pages > 2 and not close.has_focus
         previous.focus()
         await pilot.press("enter")
         await settle()
         assert app.focused is previous
+
+
+@pytest.mark.asyncio
+async def test_details_focus_falls_back_to_close_when_no_page_button_works():
+    """TASK-47887 round 13: Close takes focus only when neither page button
+    can be pressed (a one-page row whose values button is off)."""
+    payload = _write_and_http_payload()
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        card.set_batch(payload["calls"], timeout_seconds=0, round_id="w", view=payload["view"])
+        await pilot.pause()
+
+        async def settle() -> None:
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+
+        card._toggle_hidden()  # the write's Details shows its content: nothing hidden
+        write_row, other_row = card.query(".approval-details-open")
+        other_row.press()
+        await settle()
+        values = card.query_one("#approval-details-values", Button)
+        values.focus()
+        await pilot.pause()
+        write_row.press()
+        await settle()
+        assert values.disabled and card.query_one("#approval-details-next", Button).disabled
+        assert app.focused is card.query_one("#approval-details-close", Button)

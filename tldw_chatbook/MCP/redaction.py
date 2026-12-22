@@ -9,13 +9,18 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
 * Rule C (round 12): a hidden span crosses a line break only where the
   text's own language makes the next line part of a value:
   (i) a quote opened on the key's line is still open, the key leads its
-  line and each line is base64- or hex-shaped (any file);
+  line and each line is base64- or hex-shaped, in a file named in a data
+  language (``_DATA_SUFFIXES``: a shell sources none of them, and an
+  earlier open quote cannot close the value early, as bash does in round
+  13's ``DESCRIPTION="…`` then ``password="``);
   (ii) a YAML block scalar, in a file named ``.yaml`` or ``.yml``;
   (iii) a JSON value on the line after its key, in a file named ``.json``,
   ``.jsonc`` or ``.json5``;
   (iv) a BEGIN..END block whose body decodes to exactly a key (``_is_key``).
-  Anything else that would cross a line shows: text with no file name, a
-  script, ``.env``, ``.envrc``, ``rc.conf``, ``.conf``, ``.ini``, ``.toml``.
+  Anything else that would cross a line shows. In text with no file name, a
+  script, ``.env``, ``.envrc``, ``rc.conf`` or another ``.conf``, only a
+  verified key block crosses one; a YAML block or a JSON next-line value
+  shows outside its own language (in ``.ini`` or ``.toml`` too).
   Accepted ceiling of (iv): a crafted key whose base64 line is a 64-character
   path to an executable the attacker already placed hides that line.
 """
@@ -255,12 +260,25 @@ _SSH2_BLOCK_RE = re.compile(  # RFC 4716: headers, then the key's base64
 )
 
 
-def _is_public_key(value: str) -> bool:
-    """Whether ``value`` holds public keys and nothing else: key lines,
-    ``#`` comments and blank lines, and RFC 4716 blocks; at least one key."""
+def _is_public_key(value: str, ssh: bool = False) -> bool:
+    """Whether ``value`` holds public keys and nothing else: key lines and
+    RFC 4716 blocks, at least one key. ``#`` comments and blank lines may
+    sit between them only under an SSH name (``_names_ssh``, round 13:
+    ``{"password": "# hunter2\\nssh-ed25519 …"}`` showed its password)."""
     rest, blocks = _SSH2_BLOCK_RE.subn("", value) if "---- BEGIN SSH2" in value else (value, 0)
-    lines = [line for line in map(str.strip, rest.splitlines()) if line and not line.startswith("#")]
+    lines = [line.strip() for line in rest.strip().splitlines()]
+    if ssh:
+        lines = [line for line in lines if line and not line.startswith("#")]
     return bool(blocks or lines) and all(_PUBLIC_KEY_RE.fullmatch(line) for line in lines)
+
+
+def _names_ssh(key: object) -> bool:
+    """Whether a key names SSH public keys: ``ssh_keys``, ``authorized_keys``,
+    ``known_hosts``, ``public_key``, ``pubkey`` (round 13)."""
+    words = [word.rstrip("s") for word in _key_words(key)]
+    return bool({"ssh", "pubkey"} & set(words)) or any(
+        pair in (("public", "key"), ("authorized", "key"), ("known", "host")) for pair in zip(words, words[1:])
+    )
 
 
 #: In code (``password = getpass``), a name without a digit is a variable.
@@ -271,7 +289,12 @@ _VALUE_END_RE = re.compile(r"[ \t]*+(?:[,}\]#;\r\n]|\Z)")
 #: An INI/TOML section header: every line after it is a config line.
 _SECTION_RE = re.compile(r"(?m)^[ \t]*+\[\[?[A-Za-z0-9_.\"'][^\]\r\n]{0,127}\]\]?[ \t]*+\r?$")
 _CONFIG_SUFFIXES = (".env", ".ini", ".cfg", ".conf", ".toml", ".yaml", ".yml", ".json", ".properties")
-_LANGUAGES = {"yaml": (".yaml", ".yml"), "json": (".json", ".jsonc", ".json5")}  # Rule C (ii), (iii)
+#: Data languages (Rule C i, round 13): a shell sources none of them, so a
+#: quote there is a quote. ``.conf`` (rc.conf, makepkg.conf) and ``.env*``
+#: are shell-sourced and stay out.
+_DATA_SUFFIXES = (".py", ".toml", ".yaml", ".yml", ".json", ".jsonc", ".json5", ".ini", ".cfg", ".properties")
+#: A file's language: YAML (Rule C ii), JSON (iii), another data language, or none.
+_LANGUAGES = {"yaml": (".yaml", ".yml"), "json": (".json", ".jsonc", ".json5"), "data": _DATA_SUFFIXES}
 _LINE_BREAK_RE = re.compile(r"[\r\n]")
 _SPAN_PATTERNS = (  # token patterns are run separately: they extend
     # Userinfo up to the LAST @ before the host: a password may hold an @.
@@ -400,8 +423,10 @@ def _literal_span(match: re.Match[str], config: bool, language: str | None = Non
     value = match.group(kind)
     start, end = match.span(kind)
     op = match.group("op")
-    if _is_public_key(value) or (op == "=" and not match.group("pad") and match.string[match.end("op")] in " \t"):
-        return None  # a shell runs ``NAME= cmd``, quoted or not (round 12)
+    if _is_public_key(value) or (
+        op == "=" and language is None and not match.group("pad") and match.string[match.end("op")] in " \t"
+    ):
+        return None  # a shell runs ``NAME= cmd``, quoted or not (round 12); a data language does not (13)
     if kind in ("dq", "sq", "tq", "tsq", "mdq", "ndq"):
         if _RUNS_RE.search(value) or (kind == "ndq" and (op != ":" or language != "json")):
             return None  # Rule C (iii): a next-line value in JSON only
@@ -409,8 +434,11 @@ def _literal_span(match: re.Match[str], config: bool, language: str | None = Non
             # Rule C (i), on a later line (rounds 9 and 10): a quote opened
             # in a comment (``# password: "``), or a ``password:`` a shell
             # runs as a command, must not hide the code after it.
+            # Round 13: in a data language only, where no earlier quote can
+            # close it (bash read ``DESCRIPTION="…`` then ``password="``).
             lines = filter(None, map(str.strip, value.splitlines()))
-            return (start, end) if _leads_its_line(match) and all(map(_ENCODED_LINE_RE.fullmatch, lines)) else None
+            ok = language is not None and _leads_its_line(match) and all(map(_ENCODED_LINE_RE.fullmatch, lines))
+            return (start, end) if ok else None
         return start, end
     if kind == "block":  # a YAML block scalar follows a colon only
         # Rule C (ii): unquoted, its body runs in a shell script (round 11:
@@ -864,7 +892,7 @@ def redact_mapping(data: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def redact_for_review(
-    value: Any, *, path: object = None, secret: bool = False, limit: int | None = None
+    value: Any, *, path: object = None, secret: bool = False, limit: int | None = None, ssh: bool = False
 ) -> Any:
     """A deep copy of tool-call arguments for the approval card, by Rules A
     and B at every level (round 7): a string is hidden whole only under a key
@@ -877,7 +905,8 @@ def redact_for_review(
     ``limit``, text keeps only what its first ``limit`` characters show, and
     ends with an ellipsis when it was cut. ``path`` names the file a text,
     or a mapping's ``content`` member, is written to; any other member is
-    read as text with no file name (round 12).
+    read as text with no file name (round 12). ``ssh`` says the value's key
+    names SSH public keys (``_names_ssh``).
     """
     if isinstance(value, Mapping):
         named = any(
@@ -888,6 +917,7 @@ def redact_for_review(
             key: redact_for_review(
                 item,
                 path=path if key == "content" else None,
+                ssh=_names_ssh(key),
                 limit=limit,
                 secret=is_secret_name(key)
                 or (named and str(key).lower() == "value")
@@ -900,17 +930,17 @@ def redact_for_review(
         # ``{"argv": ["passwd", "root"]}`` shows.
         pairs = all(isinstance(item, (list, tuple)) and len(item) == 2 for item in value)
         items = [
-            redact_for_review(item, path=path, limit=limit, secret=secret)
+            redact_for_review(item, path=path, limit=limit, secret=secret, ssh=ssh)
             if not (pairs and isinstance(item[0], str) and is_secret_name(item[0]))
             else type(item)(
                 (redact_for_review(item[0], path=path, limit=limit),
-                 redact_for_review(item[1], path=path, limit=limit, secret=True))
+                 redact_for_review(item[1], path=path, limit=limit, secret=True, ssh=_names_ssh(item[0])))
             )
             for item in value
         ]
         return tuple(items) if isinstance(value, tuple) else items
     if isinstance(value, str):
-        if secret and value and not _RUNS_RE.search(value) and not _is_public_key(value):
+        if secret and value and not _RUNS_RE.search(value) and not _is_public_key(value, ssh):
             return REDACTED
         shown = redact_text_spans(value, path=path, limit=limit).text
         return shown + "\u2026" if limit is not None and len(value) > limit else shown
@@ -941,12 +971,12 @@ def redact_args(args: Sequence[str], *, secret_name: Callable[[str], bool] = is_
         by `REDACTED`; non-secret tokens are returned unchanged.
     """
     redacted: list[str] = []
-    previous_was_secret_flag = False
+    secret_flag = ""  # the secret flag just read, whose value this arg may be
     for arg in args:
         text = str(arg)
-        if previous_was_secret_flag:
-            previous_was_secret_flag = False
-            if not _is_plausible_flag(text) and not _is_public_key(text):
+        if secret_flag:
+            flag, secret_flag = secret_flag, ""
+            if not _is_plausible_flag(text) and not _is_public_key(text, _names_ssh(flag)):
                 # Covers the ordinary `--api-key VALUE` case AND a secret that
                 # happens to start with "-" (`--api-key -9f3a...`), which the
                 # old startswith("-") test let through unredacted.
@@ -956,7 +986,9 @@ def redact_args(args: Sequence[str], *, secret_name: Callable[[str], bool] = is_
             # name another flag) - fall through and re-evaluate `text` so it
             # isn't silently swallowed as a secret value.
         inline = _INLINE_ARG_RE.fullmatch(text)
-        if inline and secret_name(inline.group("key")) and not _is_public_key(inline.group("value").strip("'\"")):
+        if inline and secret_name(inline.group("key")) and not _is_public_key(
+            inline.group("value").strip("'\""), _names_ssh(inline.group("key"))
+        ):
             redacted.append(f"{inline.group('key')}={REDACTED}")
             continue
         # Check the whole token first so credential-shaped names stay masked.
@@ -971,7 +1003,7 @@ def redact_args(args: Sequence[str], *, secret_name: Callable[[str], bool] = is_
             safe = f"{key}={value}"
         redacted.append(safe)
         if not inline and text.startswith("-") and secret_name(text.lstrip("-")):
-            previous_was_secret_flag = True
+            secret_flag = text
     return redacted
 
 
