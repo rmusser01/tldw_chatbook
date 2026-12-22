@@ -50,6 +50,7 @@ class AccessApp(App):
             NS(
                 id=name,
                 workspace_id=name,
+                assistant_kind="generic",
                 project_instruction_state=NS(project_instructions_enabled=False),
             )
             for name in ("one", "two")

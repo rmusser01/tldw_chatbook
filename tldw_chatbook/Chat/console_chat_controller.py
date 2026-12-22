@@ -5870,7 +5870,10 @@ class ConsoleChatController:
             self._run_access.get(session.id),
             epoch,
             len(self._chat_create_session_grants.get(session.id, ())),
-            self._agent_runtime_enabled and self._agent_bridge is not None,
+            # Character chats always get a direct reply without tools.
+            self._agent_runtime_enabled
+            and self._agent_bridge is not None
+            and session.assistant_kind != "character",
         )
 
     def run_states(self) -> dict[str, ConsoleRunState]:

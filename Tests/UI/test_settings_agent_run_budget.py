@@ -486,3 +486,24 @@ def test_helper_preview_tracks_drafts_and_invalid_values(request):
     for field, bad in ((launches, "-1"), (chars, "0"), (chars, "1.5")):
         with pytest.raises(ValueError):
             screen._normalise_agent_budget_value(field, bad)
+
+
+def test_invalid_draft_of_an_archived_workspace_does_not_block_saving():
+    """Its field is gone from the screen, so nobody could correct the value."""
+    from tldw_chatbook.UI.Settings_Modules.workspace_budgets import validate_tables
+
+    screen = _Screen({"workspace_budgets": {"old": {"agent_max_steps": 40}}})
+    screen._budget_workspaces = {"lab": "Lab"}
+    tables = {
+        "old": {"agent_max_steps": "0"},
+        "gone": {"agent_max_steps": ""},
+        "lab": {"agent_max_steps": "70"},
+    }
+    # The archived workspace keeps what was saved; the other edit goes through.
+    assert validate_tables(screen, tables) == {
+        "old": {"agent_max_steps": 40},
+        "lab": {"agent_max_steps": 70},
+    }
+    screen._budget_workspaces["old"] = "Old"
+    with pytest.raises(ValueError, match="Old — Steps"):
+        validate_tables(screen, tables)
