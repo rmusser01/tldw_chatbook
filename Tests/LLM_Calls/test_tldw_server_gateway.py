@@ -389,8 +389,16 @@ def test_local_catalog_service_discovers_tldw_server_gateway_models(monkeypatch)
         async def get_llm_models_metadata(self, **_kwargs):
             return {
                 "models": [
-                    {"provider": "anthropic", "id": "claude-sonnet-4-6"},
-                    {"provider": "openai", "id": "gpt-5.6-sol"},
+                    {
+                        "provider": "anthropic",
+                        "id": "anthropic/claude-sonnet-4-6",
+                        "name": "claude-sonnet-4-6",
+                    },
+                    {
+                        "provider": "openai",
+                        "id": "openai/gpt-5.6-sol",
+                        "name": "gpt-5.6-sol",
+                    },
                 ]
             }
 
@@ -451,6 +459,18 @@ def test_resolve_connection_uses_derived_server_id_for_keyring_without_explicit_
     assert conn.base_url == "https://tldw.corp.internal"
     assert conn.server_id == "https://tldw.corp.internal"
     assert conn.secret == "enrolled-keyring-secret"
+
+    # UI readiness callers pass background_credentials=True and must still report Ready:
+    from tldw_chatbook.Chat.provider_readiness import get_provider_readiness
+
+    ui_ready = get_provider_readiness(
+        "tldw_server",
+        {"COMPREHENSIVE_CONFIG_RAW": cfg},
+        environ={},
+        background_credentials=True,
+    )
+    assert ui_ready.ready is True
+    assert ui_ready.api_key == "enrolled-keyring-secret"
 
 
 def test_discover_gateway_models_handles_string_list_and_is_configured_false():

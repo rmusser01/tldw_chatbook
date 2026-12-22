@@ -1502,6 +1502,10 @@ class RawShellExecutor:
                 extra_passthrough_globs=request.env_passthrough,
                 extra_denylist_globs=request.env_denylist,
             )
+            if request.direct_argv:
+                head = request.direct_argv[0]
+                resolved_head = shutil.which(head, path=pty_env.get("PATH")) or head
+                pty_argv = (resolved_head, *request.direct_argv[1:])
             pty_res = run_pty_command(
                 pty_argv,
                 cwd=request.initial_directory,

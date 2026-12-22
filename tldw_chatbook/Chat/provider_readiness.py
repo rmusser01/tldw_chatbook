@@ -903,7 +903,6 @@ def get_provider_readiness(
             conn = resolve_tldw_server_gateway_connection(
                 app_config=app_config,
                 api_key=env_key or None,
-                allow_keyring=not background_credentials,
             )
             return ProviderReadiness(
                 provider=provider_name,

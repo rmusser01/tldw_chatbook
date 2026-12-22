@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import json
+import threading
 import time
 from typing import Any
 
@@ -87,7 +88,12 @@ def infer_gateway_upstream_provider(
     """Resolve ``(upstream_provider, upstream_model)`` for ``tldw_server`` routing."""
     raw_model = str(model or "").strip()
     if explicit_provider and str(explicit_provider).strip():
-        return str(explicit_provider).strip().lower(), raw_model
+        norm_exp = str(explicit_provider).strip().lower()
+        if "/" in raw_model:
+            prefix, rest = raw_model.split("/", 1)
+            if prefix.strip().lower() == norm_exp and rest.strip():
+                return norm_exp, rest.strip()
+        return norm_exp, raw_model
     if "/" in raw_model:
         prefix, rest = raw_model.split("/", 1)
         norm_prefix = prefix.strip().lower()
@@ -107,15 +113,26 @@ def infer_gateway_upstream_provider(
     return None, raw_model
 
 
-def _default_keyring_store() -> Any | None:
-    try:
-        from tldw_chatbook.runtime_policy.server_credentials import (
-            build_default_server_credential_store,
-        )
+_DEFAULT_KEYRING_STORE_LOCK = threading.Lock()
+_DEFAULT_KEYRING_STORE: Any | None = None
 
-        return build_default_server_credential_store()
-    except Exception:
-        return None
+
+def _default_keyring_store() -> Any | None:
+    global _DEFAULT_KEYRING_STORE
+    if _DEFAULT_KEYRING_STORE is not None:
+        return _DEFAULT_KEYRING_STORE
+    with _DEFAULT_KEYRING_STORE_LOCK:
+        if _DEFAULT_KEYRING_STORE is not None:
+            return _DEFAULT_KEYRING_STORE
+        try:
+            from tldw_chatbook.runtime_policy.server_credentials import (
+                build_default_server_credential_store,
+            )
+
+            _DEFAULT_KEYRING_STORE = build_default_server_credential_store()
+            return _DEFAULT_KEYRING_STORE
+        except Exception:
+            return None
 
 
 def _read_keyring_secret(
