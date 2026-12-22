@@ -243,6 +243,16 @@ async def _build_personal_context_snapshot(
             turn_context=configuration,
             project_root=(project_selection.root if project_selection else None),
         )
+        from . import console_provider_composition
+
+        calendar_provider, _calendar_review_hook = (
+            console_provider_composition._compose_calendar_provider(
+                self,
+                session_id=session.id,
+                turn_context=configuration,
+                ephemeral=bool(session.ephemeral),
+            )
+        )
         model = str(
             getattr(resolution, "model", "")
             or provider_selection.explicit_model
@@ -292,6 +302,7 @@ async def _build_personal_context_snapshot(
             local_provider=local_provider,
             virtual_cli_provider=virtual_cli_provider,
             raw_shell_provider=raw_shell_provider,
+            calendar_provider=calendar_provider,
             library_provider=library_provider,
             library_authority=library_authority,
             profile_provider=profile_provider,
