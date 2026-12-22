@@ -419,6 +419,15 @@ def test_an_argv_element_hides_only_its_inert_userinfo():
     shown = ["--upload-pack=/abs/marker #x://a:$(b)@h", "--upload-pack=https://a:$(reboot)@h",
              "--upload-pack='https://a:$(reboot)@h'", "x://[ /abs/marker"]
     assert redact_args(shown) == shown  # not inert, or no URL: nothing hides it
+    token = "ghp_" + "a1" * 18  # round 17b: a token hides itself, never the element
+    assert redact_args([f"--x=/abs/marker #{token};reboot", f"--x={token}\nreboot", f"--x=$({token})"]) == [
+        "--x=/abs/marker #***;reboot", "--x=***\nreboot", "--x=$(***)"]
+    assert redact_args([f"--x=/abs/marker #{token}\n"]) == ["--x=/abs/marker #***\n"]
+    basic = "--x=basic /abs/marker1234567890"  # a word that is a path: not inert, so it shows
+    assert redact_args([basic]) == [basic]
+    bearer = "--x=Bearer\nabc123def456ghi789jk"
+    assert redact_args([bearer, f"--x=Bearer\n{token}"]) == [bearer, "--x=Bearer\n***"]  # none crosses a line
+    assert redact_args([f"--x=/{token}"]) == ["--x=/***"]  # ceiling (ii), as in text: the "/" shows
     assert redact_args(["https://u:p@h/x?token=abc&q=1", "--url=https://u:p@h/?token=abc"]) == [
         "https://***@h/x?token=***&q=1",
         "--url=https://***@h/?token=***",
@@ -457,6 +466,23 @@ def test_a_key_with_a_corrupted_line_shows_everything_but_its_base64_runs(privat
     assert "\n***!\n" in shown and "PRIVATE KEY" not in shown
     # Round 6: the short last line that follows a hidden run is key data too.
     assert lines[-2] not in shown and shown.endswith("\n***\n***\n***\n")
+
+
+@pytest.mark.parametrize("name", ["ed25519", "rsa", "pkcs8", "encrypted"])
+def test_an_argv_element_hides_a_key_block_only_when_it_decodes(private_keys, name):
+    """Round 17b: a key in an argv element hides that block (Rule C b),
+    not the element; a block that does not decode hides nothing there."""
+    from tldw_chatbook.Chat.approval_presentation import _display_target
+
+    key = private_keys[name].strip()
+    assert redact_args([f"--x=/abs/marker #{key}", "y"]) == ["--x=/abs/marker #***", "y"]
+    assert "/abs/marker #***" in _display_target({"argv": [f"--x=/abs/marker #{key}"]}, "mcp")
+    token = "ghp_" + "a1" * 18
+    assert redact_args([f"--x=#{key} #{token}"]) == ["--x=#*** #***"]  # in order, a key then a token
+    lines = key.splitlines()
+    lines[2] = lines[2][:-1] + "!"
+    broken = "\n".join(lines)
+    assert redact_args([f"--x=/abs/marker #{broken}"]) == [f"--x=/abs/marker #{broken}"]
 
 
 def test_a_key_in_python_string_literals_is_hidden_whole(private_keys):

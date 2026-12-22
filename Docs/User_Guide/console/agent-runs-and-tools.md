@@ -749,8 +749,13 @@ the value of a secret-named key. Two rules decide that last case:
   secret value in it is replaced by `***` where it stands, and nothing else
   changes (a nested URL that holds a secret is replaced whole). A tab or
   line break inside a URL does not stop its password being hidden. In a
-  command's argument list, a `user:password@` inside an argument hides only
-  itself, so the rest of the argument stays readable. A query
+  command's argument list, nothing hides a whole argument for what is inside
+  it: a `user:password@`, a token such as `ghp_…`, `sk-…` or `AKIA…`, or a
+  private key that checks out as one is replaced by `***` where it stands,
+  and the rest of the argument stays readable. An argument that is only a
+  token still shows as `***`; a `-----BEGIN … PRIVATE KEY-----` header with
+  no real key after it shows as written. An argument named as a secret
+  (`--api-key …`) is still hidden whole. A query
   value is hidden only up to a `;`, `|`, `(` or backtick in it, and a user
   name and password that hold one, or a `&`, show whole: a shell splits the
   URL there and runs the rest.

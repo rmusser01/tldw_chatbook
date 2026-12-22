@@ -17,18 +17,19 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
   value stands and never re-serialized (``urlencode`` turned ``&/abs/x&``
   into ``&%2Fabs%2Fx=&``), read with tabs and line breaks dropped as
   urlsplit reads it, and a nested URL that hides anything is masked whole.
-  An argv element hides only an inert ``user:pass@`` (round 17: git ran the
-  ``--upload-pack`` marker beside one). Position rule: a key that is also a
-  command (the closed ``_COMMAND_SECRETS`` list: ``pwd``, ``passwd``,
-  ``pass``, ``jwt``...) is hidden only at the start of its statement
-  (``_starts_statement``), where it names a variable: after a line start,
-  ``;``, ``&``, ``|`` or ``(`` (not a redirect's ``>|``, ``>&``, ``<&``),
-  reserved words such as ``then``, ``!`` or ``time``, and ``NAME=x`` or
-  ``export``-style words. After any other word (``alias`` in any spelling,
-  ``eval``, a command it is an argument of) its value shows, so
-  ``alias pwd='reboot'`` shows. Rounds 7 to 14 hid any quoted value without
-  ``$(``, ``${`` or a backtick, so a quote opened earlier on the line made
-  the command after it the "value"
+  An argv element is never hidden whole: an inert ``user:pass@`` or token,
+  and a key block that decodes, are masked where they stand (rounds 17 and
+  17b: git ran the ``--upload-pack`` marker beside one). Position rule: a
+  key that is also a command (the closed ``_COMMAND_SECRETS`` list: ``pwd``,
+  ``passwd``, ``pass``, ``jwt``...) is hidden only at the start of its
+  statement (``_starts_statement``), where it names a variable: after a line
+  start, ``;``, ``&``, ``|`` or ``(`` (not a redirect's ``>|``, ``>&``,
+  ``<&``), reserved words such as ``then``, ``!`` or ``time``, and
+  ``NAME=x`` or ``export``-style words. After any other word (``alias`` in
+  any spelling, ``eval``, a command it is an argument of) its value shows,
+  so ``alias pwd='reboot'`` shows. Rounds 7 to 14 hid any quoted value
+  without ``$(``, ``${`` or a backtick, so a quote opened earlier on the
+  line made the command after it the "value"
   (``NOTE="see password="; /abs/marker; echo "done"``). Accepted ceilings:
   (i) a single token used as a command name is hidden: npm's
   ``"scripts": {"token": "reboot"}``, a key block's short last line without
@@ -431,6 +432,17 @@ def _merge(spans: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
     return merged
 
 
+def _token_spans(text: str) -> list[tuple[int, int]]:
+    """Each credential token in ``text``, run to its end (span mode, and an
+    argv element: round 17b). Rule C: no token crosses a line; Rule B: each
+    word is inert (``x=basic ../x``)."""
+    tokens = [
+        m.span() for pattern in _TOKEN_PATTERNS for m in pattern.finditer(text)
+        if not _LINE_BREAK_RE.search(text, *m.span()) and all(map(_INERT_RE.fullmatch, m.group().split()))
+    ]
+    return _extend_to_token_end(text, _merge(tokens))
+
+
 def _extend_to_token_end(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
     """Run each span to the end of its token (``sk-...-TAIL``); touching spans
     merge. Right to left, so no stretch of text is scanned twice."""
@@ -647,8 +659,9 @@ def _key_body_spans(
     return [(begin.start(), block_end)]
 
 
-def _key_block_spans(text: str) -> list[tuple[int, int]]:
-    """Hidden spans for each private key block, verified or not.
+def _key_block_spans(text: str, verified_only: bool = False) -> list[tuple[int, int]]:
+    """Hidden spans for each private key block, verified or not
+    (``verified_only``, an argv element: only one that decodes, round 17b).
 
     A block runs from a BEGIN marker to its END marker, else to the next
     BEGIN or the end of the text, so every stretch is read about once.
@@ -665,7 +678,7 @@ def _key_block_spans(text: str) -> list[tuple[int, int]]:
         verified = _key_body_spans(text, begin, end, block_end) if end >= 0 else None
         if verified is not None:
             spans += verified
-        else:  # markers and base64 runs only; the rest stays readable
+        elif not verified_only:  # markers and base64 runs only; the rest stays readable
             spans.append(begin.span())
             region_end = end if end >= 0 else limit
             # Rule B: a run or last line that starts with "/" is a path that
@@ -777,10 +790,6 @@ def _redact_spans(text: str, limit: int | None, config: bool, entire: bool, in_j
     if limit is not None:
         text = text[: limit + _SPAN_MARGIN]
     stop = len(text) if limit is None else limit
-    tokens = [  # Rule C: no token crosses a line; Rule B: each word is inert (``x=basic ../x``)
-        m.span() for pattern in _TOKEN_PATTERNS for m in pattern.finditer(text)
-        if not _LINE_BREAK_RE.search(text, *m.span()) and all(map(_INERT_RE.fullmatch, m.group().split()))
-    ]
     section = None if config else _SECTION_RE.search(text)
     config_from = 0 if config else section.start() if section else len(text) + 1
     found = (
@@ -791,7 +800,7 @@ def _redact_spans(text: str, limit: int | None, config: bool, entire: bool, in_j
     spans = [
         span
         for span in _merge(
-            [*_extend_to_token_end(text, _merge(tokens)), *_key_block_spans(text), *filter(None, found)]
+            [*_token_spans(text), *_key_block_spans(text), *filter(None, found)]
         )
         if span[0] < stop
     ]
@@ -876,9 +885,10 @@ def _redact_value(value: Any, *, remaining_url_depth: int = _MAX_URL_NESTING, in
     """Redact scalar credential shapes and URI credentials for display only.
 
     ``inert`` (an argv element, round 17): a program may run it through a
-    shell (git's ``--upload-pack``), so ``user:pass@`` never hides it whole
-    (``redact_args`` masks an inert one) and a URL is masked in place, inert
-    values only."""
+    shell (git's ``--upload-pack``), so nothing hides it whole. Each inert
+    token and each key block that decodes is masked where it stands (round
+    17b), ``user:pass@`` too (``redact_args`` masks an inert one), and a URL
+    is masked in place, inert values only."""
     if isinstance(value, (bytes, bytearray)):
         # Decoded only to test the shape; the original is never returned once
         # it matches, and undecodable bytes are left alone.
@@ -888,8 +898,7 @@ def _redact_value(value: Any, *, remaining_url_depth: int = _MAX_URL_NESTING, in
             return value
         return REDACTED if looks_like_secret_value(probe) else value
     if inert and isinstance(value, str):
-        if any(pattern.search(value) for pattern in _SECRET_VALUE_PATTERNS if pattern is not _USERINFO_RE):
-            return REDACTED
+        value = _mask(value, _merge([*_token_spans(value), *_key_block_spans(value, verified_only=True)]))
         return _redact_url(value, remaining_url_depth, inert=True) if _URI_PREFIX_RE.match(value) else value
     if looks_like_secret_value(value):
         return REDACTED

@@ -211,7 +211,7 @@ Security re-review round 16 (2026-12-22, review of 75274c1ce3: 3 Major, 2 Minor;
   - Ratchets 265 passed. ruff F, ruff_gate, the markup check and preflight pass.
 Security re-review round 17 (2026-12-22, review of dc8a660e49: 1 Major, 4 Minor; the reviewer confirmed the round-16 fixes, URL masking against its edge cases, the equivalent mutant and the position rule's other forms).
 - M1 (a redirect looked like a statement start): both statement regexes take `(?<![\\<>])` before `;`, `&`, `|` and `(`, so the `|` in `>|` and the `&` in `>&`, `2>&1` and `<&0` start nothing. bash 5.2 (Debian, in Docker, no network) defined `pwd` for `alias >|x=1 pwd=…`, `alias >& x=1 pwd=…`, `alias 1>|x=1 pwd=…`, `alias 2>&1 pwd=…`, `alias <&0 pwd=…` and `alias x=1 &>/dev/null pwd=…`, and all of these are MUST_SHOW rows. `2>&x=1` and `<&x=1` are ambiguous redirects that bash refuses; they are pinned as MUST_SHOW too. Deviation: `|&` is a pipe (the bash manual's shorthand for `2>&1 |`), so a statement does start after it. bash 5.2 and zsh both left `pwd` undefined for `alias x=1 |& pwd=…`, so that row is MUST_HIDE, not MUST_SHOW.
-- m1: in `redact_args`, `user:pass@` hid the whole argv element, and git ran the `--upload-pack` marker beside one. `_USERINFO_RE` (now named, with an `info` group) masks only an inert userinfo, in place. `_redact_value(..., inert=True)` is used for argv: there the userinfo pattern no longer hides an element whole, a URL is masked in place keeping only inert values, and a URL that does not parse shows. Each of the three `redact_args` sites passes it. Not changed: a token shape (`ghp_…`, `sk-…`) or a PEM header inside an argv element still hides the element whole.
+- m1: in `redact_args`, `user:pass@` hid the whole argv element, and git ran the `--upload-pack` marker beside one. `_USERINFO_RE` (now named, with an `info` group) masks only an inert userinfo, in place. `_redact_value(..., inert=True)` is used for argv: there the userinfo pattern no longer hides an element whole, a URL is masked in place keeping only inert values, and a URL that does not parse shows. Each of the three `redact_args` sites passes it. Not changed: a token shape (`ghp_…`, `sk-…`) or a PEM header inside an argv element still hides the element whole (closed in round 17b, below).
 - m2: `_url_secret_spans` reads the URL with tabs and line breaks dropped, as urlsplit does, then maps each span back to the raw string. Tabs, CRs and LFs in the scheme, netloc and query are pinned (the MCP hub's Base URL line calls `redact_url`). The inert check reads the raw text, so a span holding one of them shows in span mode.
 - m3: `_STATEMENT_BODY` accepts a chain of the fixed words `then`, `do`, `else`, `elif`, `if`, `while`, `until`, `!` and `time` (with `-p`), mixed with `{`/`[`, before the env prefixes and declaration words. bash 5.2 ran `then`, `if`, `time`, `time -p` and `!` as assignments. `_starts_statement` holds the line logic. A line continues only after an odd run of `\` (counted over at most 256 characters, CRLF aware); bash 5.2 ended the line after `echo a\\`. A continued line uses `_STATEMENT_MID_RE`, which has no `^`. Two cases still show, and both are documented in the price list and pinned: a line after a comment that ends in `\` (`# C:\dir\`), and a line after a lone CR.
 - m4: `_COMMAND_SECRETS` adds `jwt`, `totp`, `otp` and `bearer`. The docstring calls the list closed, and states ceiling (i) as any secret word that is a command on the user's PATH but not in the list (`alias jwt=reboot` hid until this round). `alias <word>=reboot` rows were added for the four words.
@@ -233,6 +233,27 @@ Security re-review round 17 (2026-12-22, review of dc8a660e49: 1 Major, 4 Minor;
   - The survivor, searching from the 256 window rather than the line start, is equivalent; the bound only buys speed (round 16: 0.95 -> 0.35 s/MB).
   - CPU: the redirect and reserved-word floods take 0.26-0.42 s/MB and the `;pwd=x` flood 1.89 (round 16: 2.02), linear at 2 MB.
   - The affected files gave 7678 passed and 48 failed: 45 known base reds, plus 3 flakes. Two are the `external_catalog_worker_ownership` flakes, which pass alone. The third, `test_approval_row_information_budget::test_the_longest_decision_label_paints_on_one_line`, is a paint-timing flake: alone it failed 2 of 5 runs on this module and 3 of 5 on the round-16 module.
+  - Ratchets 265 passed. ruff F, ruff_gate, the markup check and preflight pass.
+Round 17b (2026-12-22, the open sibling of m1, at the coordinator's request; separate commit). A token shape or a PEM header inside an argv element hid the whole element, so `--upload-pack=/abs/marker #ghp_<36>` hid the marker.
+- An argv element (`_redact_value(..., inert=True)`, which all three `redact_args` sites use) is never hidden whole for what it contains. Each token is masked through `_mask` where it stands, and only when it passes Rule B and C. The filter lives in the new `_token_spans`, which span mode now calls too, so text and argv share one check. A key block is masked only when it decodes (Rule C b: `_key_block_spans(..., verified_only=True)`). An unverified header, and the rest of the element, show. Structured Rule A is unchanged: a secret-named flag or inline key still hides its value whole.
+- Changed expectations: no existing test pinned the whole-element hide; 1368 tests across the redaction users passed unchanged.
+- New tests:
+  - STRUCTURED rows put one token of each family (GitHub, OpenAI, Slack, AWS, JWT, Google) in a `--upload-pack` element, where it is masked in place, and as a lone element, where it is still masked.
+  - A PEM-header row: span mode hides the fixed-shape marker, while Details' argv shows it. `test_structured` takes an optional third item for what Details shows.
+  - The unit tests cover: a token next to `;reboot`, a line break or `$( )`; `basic /abs/…` (not inert, shows); a `Bearer` line break; a token glued to `/` (ceiling (ii), as in text); and a decoding key of each kind (masked in place) against a corrupted one (shown).
+- Corpus: STRUCTURED 57 -> 70 (MUST_HIDE 183 and MUST_SHOW 299 unchanged).
+- Verified on fix/console-ux-E-chrome, 2026-12-22.
+  - Tests first: 12 reds on the round-17 module (the six in-element token rows, the PEM-header row and the five argv unit tests). The six lone-token rows pass there, as pins.
+  - Mutations: 12 of 12 red:
+    - masking whole instead of in place;
+    - argv tokens without the Rule B/C filter;
+    - no tokens, no key blocks, or unverified key blocks in argv;
+    - `verified_only` ignored;
+    - no `_merge` (a key then a token leaked the token);
+    - each of the three `redact_args` sites;
+    - the shared filter's inert check and line-break check, in span mode.
+  - CPU: 20k argv elements take 0.05-0.16 s (round 17: 0.03-0.10), a 1 MB token-flood element 0.11 s (0.21 s at 2 MB), and span mode is unchanged at 0.24 s/MB.
+  - The affected files gave 7696 passed and 47 failed: 45 known base reds and the two `external_catalog_worker_ownership` load flakes, which pass alone.
   - Ratchets 265 passed. ruff F, ruff_gate, the markup check and preflight pass.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 

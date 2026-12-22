@@ -28,9 +28,9 @@ Three rules decide a ``key = value`` (rounds 7 to 17):
   so ``alias pwd=reboot`` shows in every spelling; a redirect's ``>|`` or
   ``>&`` starts nothing, and reserved words (``then``, ``!``, ``time``)
   keep a start (round 17). URL userinfo, query values (masked where they
-  stand, read as urlsplit reads them), an argv element's userinfo, every
-  token word and an unverified key block's runs pass the same check.
-  Anything that could run stays visible.
+  stand, read as urlsplit reads them), an argv element's userinfo and
+  tokens (in place, round 17b), every token word and an unverified key
+  block's runs pass the same check. Anything that could run stays visible.
 * Rule C (round 14): a hidden span crosses a line break only for a JSON
   value on the line after its key, in a .json/.jsonc/.json5 file, or a key
   block that decodes. Anything else over lines shows, in any file: data
@@ -103,6 +103,12 @@ _COMMAND_SECRETS = (
     "pass", "gpasswd", "chpasswd", "chgpasswd", "mkpasswd", "makepasswd", "smbpasswd", "vncpasswd",
     "tigervncpasswd", "lppasswd", "yppasswd", "mosquitto_passwd", "wpa_passphrase", "systemd-ask-password",
     "jwt", "totp", "otp", "bearer",  # round 17: developer CLIs
+)
+#: Round 17b: one fake token per family, built here so no scanner reads a
+#: literal (GitHub, OpenAI, Slack, AWS, JWT, Google).
+_TOKENS = (
+    "ghp_" + "a1" * 18, "sk-proj-" + "b2" * 12, "xoxb-" + "1234567890-" + "c3" * 6,
+    "AKIA" + "ABCDEFGHIJKLMNOP", "eyJ" + "hbGciOi" + ".eyJzdWIiOi" + ".c2lnbmF0dXJl", "AIza" + "d4" * 17 + "e",
 )
 _ALIAS_FORMS = (  # the reviewer's alias_forms.txt; each ran the marker when ``pwd`` ran
     "'alias' pwd={}", '"alias" pwd={}', "a\\lias pwd={}", "al''ias pwd={}", "if alias pwd={}; then :; fi",
@@ -663,6 +669,16 @@ STRUCTURED = [
     ({"argv": ["git", f"--upload-pack={_M} #x://a:b@h", "origin"]},
      {"argv": ["git", f"--upload-pack={_M} #x://***@h", "origin"]}),
     ({"argv": ["git", f"--upload-pack={_M} #x://a:$(b)@h", "--upload-pack=https://a:$(reboot)@h"]}, None),
+    # Round 17b: a token in an argv element hides only itself, as text does
+    # (it hid the whole element, the marker with it); a lone token still hides.
+    *[({"argv": ["git", f"--upload-pack={_M} #{token}", "origin"]},
+       {"argv": ["git", f"--upload-pack={_M} #***", "origin"]}) for token in _TOKENS],
+    *[({"argv": ["login", token]}, {"argv": ["login", "***"]}) for token in _TOKENS],
+    # An unverified BEGIN marker: the text reading hides its fixed shape, and
+    # argv (Details) shows it, since only a key block that decodes hides there.
+    ({"argv": ["git", f"--upload-pack={_M} #-----BEGIN RSA PRIVATE KEY-----"]},
+     {"argv": ["git", f"--upload-pack={_M} #***"]},
+     {"argv": ["git", f"--upload-pack={_M} #-----BEGIN RSA PRIVATE KEY-----"]}),
     # Round 16 (M1): an MCP command or url argument keeps its URL as written.
     *[({name: _URL.format(word).strip().removeprefix(prefix)},
        {name: _URL.format(word).strip().removeprefix(prefix).replace("SECRET123", "***")})
@@ -723,11 +739,11 @@ def test_must_show(row):
 
 @pytest.mark.parametrize("row", STRUCTURED, ids=lambda row: json.dumps(row[0])[:60])
 def test_structured(row):
-    arguments, expected = row
+    arguments, expected, *details = row  # a third item: what Details shows, when argv reads differently
     expected = arguments if expected is None else expected
     assert redact_for_review(arguments, path=arguments.get("path")) == expected  # as Details reads it
     pages = iter_redacted_details([arguments])
-    assert json.loads("".join(page.text for page in pages))[0] == expected
+    assert json.loads("".join(page.text for page in pages))[0] == (details[0] if details else expected)
 
 
 # Keys are made at test time (no key material is checked in): OPENSSH
