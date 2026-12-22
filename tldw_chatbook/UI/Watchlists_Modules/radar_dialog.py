@@ -52,8 +52,8 @@ async def open_radar(
 ) -> None:
     """Resolve local state off the UI thread and recheck the originating scope."""
     app = owner.app_instance
-    service = getattr(app, "watchlist_bundle_service", None)
-    policy = getattr(app, "service_policy_enforcer", None)
+    service = app.watchlist_bundle_service
+    policy = app.service_policy_enforcer
     if not local() or service is None or policy is None:
         owner.notify("Research Radar requires local Watchlists.", severity="warning")
         return
