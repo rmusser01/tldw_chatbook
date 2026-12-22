@@ -687,6 +687,12 @@ async def _census(
         native_probe, probe_held = _capture_native_pause_probe(monkeypatch)
         _count_storage_units(monkeypatch, counts, counting)
         media_cleanup = _capture_media_cleanup_timer(monkeypatch, TldwCli)
+        # TASK-48230: launch schedules the enrolled-Notes deletion poll at 5 s,
+        # then every 60 s. It reads the Notes database on an executor thread,
+        # and on a slow runner its first tick opened that thread's connection
+        # during the typing burst. No phase bills this app sync work, and only
+        # those two timers call the method.
+        monkeypatch.setattr(TldwCli, "_poll_enrolled_notes_deletions", lambda app: None)
         # The 1 Hz legacy trace-maintenance loop (armed 5 s after ready,
         # runs forever) is wall-clock driven: left running, a slow machine
         # bills more of its ticks to whatever is being measured. Captured
