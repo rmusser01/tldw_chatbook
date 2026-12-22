@@ -77,14 +77,18 @@ On 2026-12-18 the owner chose to rebalance only and revisit if timeouts continue
 ADR-359 self-hosted pool's controller ends a busy job at 45 minutes. `CI_TEST_RUNNER` is unset today, so every shard
 runs hosted; the comment at the cap says this.
 
-**Durations.** `scripts/ui_lane_durations.py 51026927933 50769488212 50610685047` re-records the file from the
-2026-12-20, 12-21 and 12-22 nightly regression runs on dev. Those runs are hybrid; only their green jobs count. 3,335
-of 3,338 entries are now timed; 508 of them carry a serial time estimated from stream time over the run's contention.
+**Durations.** `scripts/ui_lane_durations.py --redeal 51026927933 50769488212 50610685047` takes the 2026-12-20,
+12-21 and 12-22 nightly regression runs on dev. Those runs are hybrid; only their green jobs count. They refresh the
+stream times, give 508 untimed entries a serial time estimated from stream time over the run's contention, and give
+2 entries a new serial time. The other 2,825 timed entries keep their 2026-11-29 serial seconds. 3,335 of 3,338 entries
+are now timed. Per review r2, on four 2026-12-22 PR runs the estimated entries ran 1.07-1.11x their estimate and the
+measured ones 0.94-0.99x their recorded time, and the heaviest re-dealt shard replays at 34.3-36.9 test-minutes.
 The file is re-dealt (`--redeal`).
 - Keeping the committed layouts left hybrid runner 4's stream 0 at 33.81 recorded minutes, against its 32.39-minute
   limit, and `test_ui_lane_hybrid.py` failed.
-- After the re-deal every serial shard records 33.6 test-minutes, up from 29.5-31.9 when untimed entries were
-  charged 6 s. That is 70% of the 48.25 minutes the new cap leaves.
+- After the re-deal every serial shard records 33.6 test-minutes. The old file dealt 27.6-30.1 timed test-minutes a
+  shard on this census, or 32.0-32.1 with untimed entries charged 6 s. 33.6 is 70% of the 48.25 minutes the new cap
+  leaves.
 - Under the old 45-minute cap that figure would fail the shard-fits-its-cap check, whose limit there was 32.5 minutes.
   So the re-recording needs the cap raise and ships with it.
 

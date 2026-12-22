@@ -1011,9 +1011,11 @@ shard 5 was cancelled at 45 minutes with no failed test in the shard on five PR 
 Each shard carried about 30 untimed entries charged 6 s each, and shard 5's took minutes. The shards ran 26-45
 minutes against about 29 recorded test-minutes.
 
-`scripts/ui_lane_durations.json` is re-recorded from the 2026-12-20 to 12-22 nightly regression runs and re-dealt.
-Keeping the committed layouts left one hybrid stream over its cap. 3,335 of 3,338 entries are timed, 508 of them from
-stream time over the run's contention. Each serial shard now records 33.6 test-minutes, past the 32.5-minute limit the
+`scripts/ui_lane_durations.json` takes the 2026-12-20 to 12-22 nightly regression runs and is re-dealt. Those runs
+are hybrid: they refresh the stream times and give 508 untimed entries a serial time estimated from stream time over
+the run's contention, and 2 entries a new serial time. The other 2,825 timed entries keep their 2026-11-29 serial
+seconds, so a sizing decision that needs fresh serial times still needs a serial run recorded. Keeping the committed
+layouts left one hybrid stream over its cap. 3,335 of 3,338 entries are timed. Each serial shard now records 33.6 test-minutes, past the 32.5-minute limit the
 shard-fits-its-cap pin allowed under 45, so the two changes ship together.
 
 The cap is 55 minutes on GitHub-hosted runners. The self-hosted pool's controller (ADR-359) still ends a busy job at

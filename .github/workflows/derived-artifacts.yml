@@ -1164,7 +1164,8 @@ jobs:
     # min a job): 76% of the 38.25 min the then 45-min cap left after the fixed
     # 1.75 and 5 min for a hung test's report (TASK-48340, below, has today's
     # figures); Tests/CI keeps 15% of it free
-    # (GROWTH_MARGIN), about 570 new entries at 6 s. Untimed entries never count
+    # (GROWTH_MARGIN), about 570 new entries at 6 s then (about 1,260 at 55 on
+    # TASK-48340's figures). Untimed entries never count
     # against the cap (Tests/CI/test_ui_lane_durations.py). All 17 run at once:
     # 17 jobs instead of 42, 17 runners at peak instead of 21, about 9% fewer
     # runner-minutes, and about the wall time of the old two waves. This lane
@@ -1190,9 +1191,11 @@ jobs:
     # re-record the durations): with durations last recorded on 2026-11-29 the
     # shards took 26-45 min against about 29 recorded test-minutes, and shard 5
     # was cancelled at 45 min with no failed test five times on 2026-12-22
-    # (#3569 twice and #4026 at 97-100%, #4257 and #4322 at 88-89%). Re-recorded
-    # from the 12-20..12-22 nightlies and re-dealt, the heaviest shard records
-    # 33.6 test-minutes: 70% of the 48.25 min this cap leaves after the fixed
+    # (#3569 twice and #4026 at 97-100%, #4257 and #4322 at 88-89%). The
+    # 12-20..12-22 nightlies (hybrid) refreshed the stream times and gave 508
+    # untimed entries a serial time estimated from them; the other 2,825 timed
+    # entries keep their 2026-11-29 serial seconds. Re-dealt, the heaviest shard
+    # records 33.6 test-minutes: 70% of the 48.25 min this cap leaves after the fixed
     # 1.75 and 5 min for a hung test's report (test_ui_lane_durations.py reads
     # this cap). 55 holds on GitHub-hosted runners only: the ADR-359 self-hosted
     # pool's controller ends a busy job at 45 min, so routing this job there
