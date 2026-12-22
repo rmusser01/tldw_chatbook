@@ -218,6 +218,13 @@ permission profile and persona policy rules. Retain generation-checked scratch
 leases, normal profile inheritance, deny/ask and definition-hash floors,
 advertising restrictions and per-run call caps. The named definition may narrow
 this authority, never widen it; task-only context does not remove policy.
+
+Owner ruling, 2026-12-22: a named agent gets its own tool list when its definition
+has one, otherwise the chat's current tools. A list replaces only the small default
+set that a chat offers while Full agent tools is off. Tools switched off for the
+chat, deny/ask and persona rules, workspace scope and the availability of each tool
+still apply, and actions that no list can name (new and forked chats, skill install
+and scripts, worktree merge) stay off when the chat's Full agent tools is off.
 Revalidate live permissions and cancellation at existing boundaries. No parallel
 authority resolver, global/cwd root fallback or persisted scratch locator is added.
 Queue drain/navigation retains live scratch; chat close tombstones it before

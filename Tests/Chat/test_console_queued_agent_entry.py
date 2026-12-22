@@ -10,13 +10,19 @@ from types import SimpleNamespace
 import pytest
 
 from Tests.Chat.console_close_helpers import close_controller_session
+from Tests.Chat.console_controller_factory import bind_app
 from Tests.Chat.test_console_agent_bridge import _join_fleet_threads
+from Tests.Chat.test_console_local_review_hook import _FakeService
 from Tests.Chat.test_console_queued_delegation import _DelegationGateway
 from Tests.console_provider_doubles import persisted_console_store
 from tldw_chatbook.Agents.agent_models import AgentDefinition
 from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
-from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+from tldw_chatbook.Chat.console_chat_models import (
+    ConsoleMessageRole,
+    ConsoleSessionToolOverrides,
+    ToolOverrideReadStatus,
+)
 from tldw_chatbook.Chat.console_dispatch_checkpoint import (
     ConsoleEgressClass,
     ConsoleResolvedDestination,
@@ -220,6 +226,44 @@ async def test_child_gets_no_more_tools_than_a_limited_chat(rig):
         assert "calculator" in request
         for name in ("new_chat", "fork_chat", "web_fetch", "spawn_subagent"):
             assert name not in request
+
+
+async def _template_request(rig, *tools):
+    """What an agent with its own tool list is offered in a limited chat."""
+    rig.bridge._light_tool_surface = lambda: True
+    bind_app(rig.controller, SimpleNamespace(unified_mcp_service=_FakeService()))
+    rig.db.update_agent_definition(
+        rig.definition_id, replace(REVIEWER, tool_allowlist=tools)
+    )
+    result = await rig.controller.submit_queued_agent(**_claim(rig))
+    await _finish()
+    assert result.status == "accepted", result
+    [request] = map(str, rig.gateway.child_requests)
+    return request
+
+
+async def test_agent_with_its_own_tool_list_gets_exactly_that_list(rig):
+    """A template's tools do not depend on the chat's Full agent tools switch."""
+    request = await _template_request(rig, "web_fetch")
+    assert "web_fetch" in request
+    for name in (
+        "calculator", "web_search", "new_chat", "fork_chat", "spawn_subagent",
+        "run_skill_script", "install_skill", "find_tools", "load_tools",
+    ):
+        assert name not in request, name
+
+
+async def test_tool_switched_off_for_the_chat_stays_off_for_a_template(rig):
+    """The chat's own Off is the user's choice, not the default small set."""
+    rig.store.set_tool_overrides(
+        rig.session.id,
+        ConsoleSessionToolOverrides(
+            disabled_tools=frozenset({"local:web_fetch"}),
+            read_status=ToolOverrideReadStatus.VALID,
+        ),
+    )
+    request = await _template_request(rig, "web_fetch", "calculator")
+    assert "calculator" in request and "web_fetch" not in request
 
 
 @pytest.mark.parametrize(

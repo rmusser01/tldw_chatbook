@@ -531,7 +531,9 @@ If a queued task depends on a skill execution path that ordinary depth-one
 children cannot use, return an actionable pre-acceptance refusal. Do not route
 that task through the main agent or give the child spawn/skill execution powers.
 
-The selected definition only narrows the owning session's tool authority.
+The selected definition only narrows the owning session's tool authority. Its own
+tool list, when it has one, replaces the small default set of a chat with Full agent
+tools off; an empty list means the chat's current tools (ADR-137, 2026-12-22).
 Read-only bindings remain read-only. Startup and nested project instructions use
 ADR-317's selected-binding/preflight boundaries and remain ephemeral. All child
 tool approvals retain their own run identity and existing per-call review.

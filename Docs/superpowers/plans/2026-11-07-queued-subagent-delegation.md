@@ -227,8 +227,9 @@ Where the code differs from the interfaces below:
 
 Decisions and limits to keep in mind:
 
-- When the chat is on the light tool surface, the child is too, even while a sibling is
-  running. Naming an agent does not turn on tools the chat leaves off.
+- An agent with its own tool list gets that list, even in a chat on the light tool
+  surface (owner ruling, 2026-12-22). An agent without one gets the chat's tools, and a
+  running sibling does not widen them. Tools switched off for the chat stay off.
 - Refused before acceptance: a task that calls a skill, a chat with managed plugins that
   own skills or requirements, project folders with none chosen, and changed MCP or
   change-review sources.

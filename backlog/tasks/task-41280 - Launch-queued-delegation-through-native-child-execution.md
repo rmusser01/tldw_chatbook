@@ -63,7 +63,7 @@ Defects found and fixed while connecting it:
 - The in-memory run store never installed its own `close`, because `is_memory_db` is not known when the kernel initializes. A closed Temporary Chat kept its run data in memory.
 - `settle_not_started` could decrement a live sibling's unsettled count.
 - Cancelling a launch after its worker took over reported a rollback nobody had proved, and freed Save. Only the worker decides that now.
-- In the live app, a chat on the light tool surface gave its queued agent web, Watchlists, chat-creation and skill-script tools. The agent now gets the chat's own set.
+- In the live app, a chat on the light tool surface gave its queued agent web, Watchlists, chat-creation and skill-script tools. The agent now gets the chat's own set, or its definition's tool list when it has one (owner ruling, 2026-12-22, recorded in ADR-137).
 
 Live check on this branch (2026-12-22, scratch profile under a write-deny sandbox, local fake model): the entry point was called from a test trigger on the running app's own loop, since nothing in the UI starts a queued agent yet. Covered: a saved-chat launch, Stop All while starting and while running, a Temporary Chat launch with no text on disk, and closing a Temporary Chat during a start and during a run. An ordinary reply was also sent, because its tool composition moved modules. A saved launch, a Temporary Chat launch and a cancelled Temporary Chat launch were repeated on the final code; the closing and Stop All cases were not. Save stays refused after an accepted Temporary Chat launch, by design, until Task 5 settles its transcript projection.
 

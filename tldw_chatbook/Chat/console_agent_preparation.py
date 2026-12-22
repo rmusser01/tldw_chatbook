@@ -166,6 +166,8 @@ def _prepare_native_reply(
     # its runs go to the attempt's own store. ``assistant_message_id`` is then
     # the child's run id, which names no message.
     _queued_launch: native_host.QueuedLaunchAttempt | None = None,
+    # That child's agent names its own tools, so the light default is not its set.
+    _queued_template: bool = False,
 ):
     from .reasoning_prefill import PrefillUnsupportedError
 
@@ -392,8 +394,8 @@ def _prepare_native_reply(
     # TASK-40715: a turn admitted on the light surface stays light; its claim
     # did not count the full surface's tools.
     captured = current_ordinary_tree()
-    # Naming an agent does not turn on tools its chat leaves off. A queued child
-    # reads no sibling's work, so "" keeps one in flight from widening it.
+    # A queued child reads no sibling's work, so "" keeps one in flight from
+    # widening it.
     light_surface = (captured is not None and captured.light_surface) or (
         self.light_surface_for(
             turn_skill_bindings,
@@ -405,6 +407,9 @@ def _prepare_native_reply(
         request_skill_install_confirm = request_skill_script_confirm = None
         request_chat_create_confirm = request_worktree_merge_confirm = None
         managed_skill_promotion_gate = None
+        # An agent's own tool list replaces the small default set. The actions
+        # above are in no such list, so they stay off with the chat's.
+        light_surface = not _queued_template
     from tldw_chatbook.Skills_Interop.skill_script_runner import (
         sandbox_supported,
     )

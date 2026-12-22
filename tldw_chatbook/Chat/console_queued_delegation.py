@@ -419,6 +419,7 @@ def launch_queued_child_on_bridge(
                 should_cancel=attempt.cancel.is_set,
                 plugin_cancel_root=attempt.cancel.set,
                 _queued_launch=attempt,
+                _queued_template=bool(definition.tool_allowlist),
                 **resources,
             ) as prepared,
         ):
