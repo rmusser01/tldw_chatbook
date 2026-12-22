@@ -772,7 +772,8 @@ def _leave_calendar_wal(source, wal):
             # cannot notice this change.
             "c.execute(\"UPDATE external_calendar_accounts SET display_name='WAL-only'\"); "
             "c.commit(); "
-            "mode={'empty':'TRUNCATE','checkpointed':'PASSIVE'}.get(sys.argv[2]); "
+            "mode={'empty':'TRUNCATE','published_empty':'TRUNCATE',"
+            "'checkpointed':'PASSIVE'}.get(sys.argv[2]); "
             "mode and c.execute(f'PRAGMA wal_checkpoint({mode})').fetchone(); "
             "os._exit(0)",
             str(source),
@@ -783,11 +784,20 @@ def _leave_calendar_wal(source, wal):
     )
     for suffix in ("", "-wal", "-shm"):
         Path(str(source) + suffix).chmod(0o600)
-    assert bool(Path(str(source) + "-wal").stat().st_size) is (wal != "empty")
+    assert bool(Path(str(source) + "-wal").stat().st_size) is ("empty" not in wal)
 
 
 @pytest.mark.parametrize(
-    "wal", ["frames", "checkpointed", "empty", "unmoved", "published", "same_slot"]
+    "wal",
+    [
+        "frames",
+        "checkpointed",
+        "empty",
+        "unmoved",
+        "published",
+        "published_empty",
+        "same_slot",
+    ],
 )
 def test_caldav_rollback_refuses_a_replayable_calendar_wal(
     tmp_path, monkeypatch, helper_resource_root, wal
@@ -797,8 +807,8 @@ def test_caldav_rollback_refuses_a_replayable_calendar_wal(
     By default the WAL is retained with the original, under an unrelated hashed
     name. ``unmoved`` appears after preparation, beside the original that was not
     moved yet. ``published`` appears beside the published replacement, where
-    rollback puts the original back. ``same_slot`` needs no remap, so its WAL must
-    not stop the rollback.
+    rollback puts the original back; ``published_empty`` is the same, but harmless.
+    ``same_slot`` needs no remap, so its WAL must not stop the rollback.
     """
     from types import SimpleNamespace
 
@@ -828,7 +838,7 @@ def test_caldav_rollback_refuses_a_replayable_calendar_wal(
             secret_ref=_CALDAV_REF,
         )
         store.close()
-        if wal not in {"unmoved", "published"}:
+        if wal != "unmoved" and not wal.startswith("published"):
             _leave_calendar_wal(source, wal)
         key = "profile:profile:calendar.local"
         return (
@@ -878,7 +888,7 @@ def test_caldav_rollback_refuses_a_replayable_calendar_wal(
         live = next(
             item.path for item in plan.target.items if item.owner == "calendar.local"
         )
-        if wal in {"unmoved", "published"}:
+        if wal == "unmoved" or wal.startswith("published"):
             _leave_calendar_wal(live, wal)
         files = {path: path.read_bytes() for path in live.parent.iterdir()}
         pending, _ = bootstrap._records(tmp_path / "bootstrap")
@@ -903,7 +913,7 @@ def test_caldav_rollback_refuses_a_replayable_calendar_wal(
         monkeypatch.setattr(credentials, "_rewrite_caldav_db_refs", mapped)
         with (
             pytest.raises(ValueError, match="^credential_sidecar_unprocessed$")
-            if wal != "empty"
+            if "empty" not in wal
             else pytest.raises(RuntimeError, match="^original accepted")
         ):
             _recover(tmp_path, operation)
