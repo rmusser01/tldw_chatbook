@@ -397,6 +397,7 @@ class LifecycleMixin:
             (self, "local_workspace_db", "Workspace"),
             (self, "local_library_collections_db", "Library Collections"),
             (self, "client_notifications_db", "Notifications"),
+            (self, "opened_calendar_db", "Calendar"),
             (getattr(self, "evaluation_orchestrator", None), "db", "Evals"),
             (self, "subscriptions_db", "Subscriptions"),
         ):

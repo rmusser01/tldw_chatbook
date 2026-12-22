@@ -25,6 +25,7 @@ What this pins:
 from __future__ import annotations
 
 import asyncio
+import os
 import sqlite3
 import tomllib
 import uuid
@@ -571,6 +572,11 @@ _KERNEL_STORES = {
         "tldw_chatbook.Notifications.client_notifications_db",
         "ClientNotificationsDB",
     ),
+    "calendar": (
+        "opened_calendar_db",
+        "tldw_chatbook.Calendar_Interop.local_calendar_db",
+        "LocalCalendarDB",
+    ),
 }
 
 
@@ -579,8 +585,9 @@ def kernel_store(request: pytest.FixtureRequest, tmp_path: Path):
     import importlib
 
     attribute, module, name = _KERNEL_STORES[request.param]
+    client = () if request.param == "calendar" else ("retention_client",)
     database = getattr(importlib.import_module(module), name)(
-        tmp_path / f"{request.param}.sqlite", "retention_client"
+        tmp_path / f"{request.param}.sqlite", *client
     )
     try:
         yield attribute, database
@@ -672,6 +679,55 @@ async def test_app_unmount_kernel_store_close_never_aborts_a_straggler_write(
         2,
         True,
     ), took
+
+
+@pytest.fixture()
+def calendar_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The app's own lazy calendar wiring and quit-time close, without its UI."""
+    from unittest.mock import Mock
+
+    from tldw_chatbook import app_lifecycle, app_service_wiring
+    from tldw_chatbook.app_calendar_wiring import CalendarServiceWiringMixin
+
+    monkeypatch.setattr(app_service_wiring, "get_user_data_dir", lambda: tmp_path)
+
+    class CalendarApp(app_lifecycle.LifecycleMixin, CalendarServiceWiringMixin):
+        loguru_logger = Mock()
+        app_config: dict = {}
+        service_policy_enforcer = None
+
+    app = CalendarApp()
+    yield app
+    if (store := getattr(app._local_calendar_service, "_db", None)) is not None:
+        store.close_idle_connections()
+
+
+async def test_app_quit_leaves_no_rows_in_the_calendar_wal(
+    calendar_app, tmp_path: Path
+):
+    """TASK-48344: the quit never closed the calendar store, so an ordinary quit
+    left its last rows in the WAL alone, which a restore's rollback ignores."""
+    calendar = calendar_app.local_calendar_service.db
+    await asyncio.to_thread(calendar.list_external_accounts)
+    wal = tmp_path / "tldw_chatbook_calendar.db-wal"
+    assert wal.stat().st_size
+
+    await calendar_app._close_main_databases()
+
+    assert not wal.exists() or not wal.stat().st_size
+
+
+async def test_app_quit_opens_no_calendar_the_session_never_opened(
+    calendar_app, tmp_path: Path
+):
+    """TASK-48344: closing peeks at the lazy slots; it builds and creates nothing."""
+    await calendar_app._close_main_databases()
+    assert calendar_app._local_calendar_service is None
+
+    assert calendar_app.local_calendar_service is not None  # wired, never opened
+    await calendar_app._close_main_databases()
+
+    assert os.listdir(tmp_path) == []
 
 
 def test_app_unmount_retires_every_agent_runs_handle_through_the_console_runtime(
