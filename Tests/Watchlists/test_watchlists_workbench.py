@@ -26,6 +26,7 @@ from tldw_chatbook.UI.Watchlists_Modules.pane_grip import (
 from tldw_chatbook.UI.Watchlists_Modules.region_layout import (
     Region,
     RegionLayout,
+    ResponsivePriorityLease,
     resolve_effective_layout,
 )
 from tldw_chatbook.UI.Watchlists_Modules.watchlists_workbench import (
@@ -178,6 +179,22 @@ async def test_only_a_deliberate_narrow_items_open_compacts_the_reader() -> None
         await pilot.resize_terminal(120, 24)
         await pilot.pause()
         assert reader.styles.min_width.value == 44
+
+
+@pytest.mark.parametrize(("opened_at", "stays_open"), [(80, True), (180, False)])
+def test_items_opened_on_a_wide_screen_never_squeeze_the_reader(opened_at, stays_open):
+    lease = ResponsivePriorityLease.opened(
+        Region.ITEMS, read_mode=True, width=opened_at
+    )
+    layout = resolve_effective_layout(
+        RegionLayout(),
+        width=80,
+        read_mode=True,
+        article_focus=False,
+        priority_target=lease.target,
+        compact_reader=lease.compact_reader,
+    )
+    assert layout.is_collapsed(Region.ITEMS) is not stays_open
 
 
 def _assert_real_bundle_geometry(

@@ -197,6 +197,7 @@ from ..Watchlists_Modules.region_layout import (
     REGION_ORDER,
     Region,
     RegionLayout,
+    ResponsivePriorityLease,
     resolve_effective_layout,
 )
 from ..Watchlists_Modules.region_layout_store import (
@@ -390,14 +391,6 @@ _UNREAD_CONTEXT_FILTER_REASON = "All Unread always shows unread items."
 _INDIVIDUAL_FEED_SELECTION_DISABLED = (
     "Individual feed selection is available in Read or the Local backend."
 )
-
-
-@dataclass(frozen=True)
-class ResponsivePriorityLease:
-    """A manually prioritized pane and the mode where it originated."""
-
-    target: Region
-    read_mode: bool
 
 
 @dataclass(frozen=True)
@@ -3546,6 +3539,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 article_focus=False,
                 priority_target=priority_target,
                 previous=previous,
+                compact_reader=lease is not None and lease.compact_reader,
             )
             self._responsive_region_layout = responsive
 
@@ -3909,9 +3903,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         if requested_open:
             if preferred.is_collapsed(region):
                 preferred = preferred.toggle_preferred(region)
-            self._responsive_priority_lease = ResponsivePriorityLease(
-                target=region,
-                read_mode=read_mode,
+            self._responsive_priority_lease = ResponsivePriorityLease.opened(
+                region, read_mode=read_mode, width=self.size.width
             )
         else:
             if not preferred.is_collapsed(region):
