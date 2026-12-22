@@ -1141,7 +1141,8 @@ def _start_cast_from_text(
     # an imported copy can carry the id of a different local report.
     from .radar_briefing import same_report, with_warning
 
-    source = subs_db.get_briefing(kept.get("source_briefing_id"))
+    # Kept Briefings also opens without a Subscriptions database.
+    source = subs_db and subs_db.get_briefing(kept.get("source_briefing_id"))
     if source and same_report(source, kept):
         kept = with_warning(subs_db, source)
     body = (kept.get("body_markdown") or "").strip()

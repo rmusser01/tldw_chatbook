@@ -8,7 +8,11 @@ from unittest.mock import patch
 import pytest
 
 from Tests.DB.fixtures.chachanotes_histories import CHAT, NOTE, copy_history
-from Tests.DB.fixtures.subscriptions_v3 import remove_clock_columns, remove_radar_tables
+from Tests.DB.fixtures.subscriptions_v3 import (
+    remove_clock_columns,
+    remove_radar_indexes,
+    remove_radar_tables,
+)
 from tldw_chatbook.Backup_Recovery import sqlite_validation as validation
 from tldw_chatbook.DB.recovery_core import core_adapters
 
@@ -186,7 +190,7 @@ def test_catalogs_written_by_the_other_historical_constructor_are_refused(
 
 @pytest.mark.parametrize(
     ("history", "version", "subscriptions"),
-    [("common", 90, 2), ("dev", 92, 3), ("checkpoint", 91, 2), ("checkpoint", 97, 3), ("dev", 92, 4), ("dev", 92, 10)],
+    [("common", 90, 2), ("dev", 92, 3), ("checkpoint", 91, 2), ("checkpoint", 97, 3), ("dev", 92, 4), ("dev", 92, 10), ("dev", 92, 11)],
 )
 def test_shared_subscriptions_and_chachanotes_migrate_together(
     tmp_path, history, version, subscriptions
@@ -208,6 +212,9 @@ def test_shared_subscriptions_and_chachanotes_migrate_together(
         note_id = NOTE
     SubscriptionsDB(path).close()
     with closing(sqlite3.connect(path)) as conn, conn:
+        if subscriptions == 10:
+            remove_radar_indexes(conn)
+            conn.execute("UPDATE schema_version SET version=10")
         if subscriptions == 4:
             remove_radar_tables(conn)
             conn.execute("UPDATE schema_version SET version=4")
