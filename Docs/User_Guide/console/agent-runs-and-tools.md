@@ -664,12 +664,18 @@ character, a URL's password or secret query value, `curl -u`'s password, and
 the value of a secret-named key. Two rules decide that last case:
 
 - The key's last word must name a secret, such as `DB_PASSWORD`, `api_key`,
-  `clientSecret`, `pin` or `session`. A key like `EXFIL_TOKEN_HOST`,
+  `clientSecret`, `pin` or `passcode`. Trailing words such as `_PROD`,
+  `_TEST`, `_value`, `_hash`, `_b64` or `_v2` are skipped first, so
+  `API_KEY_PROD`, `password_hash` and Rails' `SECRET_KEY_BASE` count. A bare
+  `key`, `session` or `auth` needs a word before it that makes it a secret
+  (`api_key`, `session_key`, `basic_auth`), so `{"key": "users/123"}` or
+  `{"session": "work"}` shows. A key like `EXFIL_TOKEN_HOST`,
   `token_endpoint`, `TOKEN_TTL` or `credential_process` only mentions one, so
   its value stays readable.
 - The value must be one inert word: no spaces, no shell characters such as
-  `|`, `;`, `&`, `$(` or a backtick, and not a path starting with `/`, `./` or
-  `~/`. Its shape does not matter: `12345678`, `yes` and `my.secret.value` are
+  `|`, `;`, `&`, `$(` or a backtick, not a path starting with `/`, `./` or
+  `~/`, and not a YAML tag such as `!!python/name:os.system`. Its shape does
+  not matter: `12345678`, `yes` and `my.secret.value` are
   all hidden. A quoted value is hidden whole unless it runs `$(...)`, `${...}`
   or a backtick. Anything that could run stays readable in full, so you see
   it: `token: x $(curl … | sh)` and `password: correct horse` both show as
@@ -680,7 +686,8 @@ call), a variable name without a digit (`getpass`, `self.token`, `None`) stays
 readable. Lines after an INI or TOML `[section]` header, and every line of a
 file named `.env`, `*.ini`, `*.cfg`, `*.conf`, `*.toml`, `*.yaml`, `*.yml`,
 `*.json` or `*.properties`, are config lines, where a plain word is a value
-and is hidden. This covers YAML `key: |` blocks (when each line is one word),
+and is hidden (a `key=value` right after a URL's `?` or `&` is a query value
+either way). This covers YAML `key: |` blocks (when each line is one word),
 flow mappings (`{user: a, password: letmein}`), JSON numbers, TOML `"""`
 strings, and shell forms such as `export`, `local`, `set "…"` and `setx`. A
 private-key block is hidden whole only when its body decodes
@@ -701,7 +708,10 @@ nothing it shows is logged or saved. For content over 64 KB, the preview shows
 the first 64 KB and says so. **Details** pages through every character of every
 argument with **Next** and **Previous**, each secret hidden. An argument under
 a secret-named key, at any depth or after a `--flag`, is hidden whole unless it
-runs something, so a `credential_process` command stays readable. The target line
+runs something, so a `credential_process` command stays readable. A `true`,
+`false` or `null` is never hidden. Inside a secret-named object, a member such
+as `value` or `data` is hidden too, but one that describes it (`url`, `type`,
+`region`, `profile`, `user`, `expires_at`) stays readable. The target line
 hides a token in a path but keeps the rest, so `***/../.ssh/authorized_keys`
 still shows the traversal.
 

@@ -420,3 +420,60 @@ def test_a_short_line_after_a_hidden_run_is_hidden(private_keys):
 
 
 # The secret-name rules' rows live in test_redaction_corpus.py (round 7).
+
+
+# -- Round 8: Details reads long text in windows, so no regex pass holds the
+# GIL for long; a window never cuts through anything a span could cover. ---
+
+_PAD = ("p" * 63 + "\n") * 1023  # the first window cut lands 64 characters later
+
+
+def _windowed(text, monkeypatch):
+    """The windowed result, after checking it read windows and matches the
+    one-pass result (``limit`` takes the one-pass path)."""
+    from tldw_chatbook.MCP import redaction
+
+    sizes: list[int] = []
+    real = redaction._redact_spans
+    monkeypatch.setattr(redaction, "_redact_spans", lambda text, *a: sizes.append(len(text)) or real(text, *a))
+    windowed = redaction.redact_text_spans(text)
+    assert len(sizes) > 1 and max(sizes) < len(text)
+    same = windowed == redaction.redact_text_spans(text, limit=len(text))
+    assert same  # a bool: pytest's diff of two megabyte strings takes minutes
+    return windowed.text
+
+
+@pytest.mark.parametrize("name", ["rsa", "pkcs8", "encrypted"])
+def test_a_key_across_a_window_cut_stays_hidden_whole(private_keys, monkeypatch, name):
+    key = private_keys[name]
+    shown = _windowed(_PAD + key + "tail\n" * 2000, monkeypatch)
+    assert [line for line in _key_lines(key) if line in shown] == []
+
+
+@pytest.mark.parametrize(
+    "text, secret",
+    [
+        (_PAD + 'password = """\n' + "s3cret-line\n" * 10 + '"""\n' + "x\n" * 2000, "s3cret-line"),
+        (_PAD + "password: |\n" + "  s3cretvalue\n" * 10 + "x\n" * 2000, "s3cretvalue"),
+        ("[db]\n" + _PAD + "x\n" * 99 + "password = letmein\n" + "x\n" * 2000, "letmein"),  # config carries on
+        # No cut after an open block: the first cut lands before it.
+        (_PAD + "x\n" * 99 + "# -----BEGIN PRIVATE KEY\n" + _PAD * 2 + "A" * 64 + "\n", "A" * 64),
+        (
+            _PAD + "x\n" * 99 + "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END EC PRIVATE KEY-----\n"
+            + _PAD * 2 + "B" * 64 + "\n",
+            "B" * 64,
+        ),
+        # A window that starts like a URL is not read as one URL.
+        ("a b\n" + _PAD + "y" * 60 + "\nhttps://h.example/?\naccess_token=s3cr3t\n" + "x\n" * 2000, "s3cr3t"),
+    ],
+    ids=["triple-quoted", "block-scalar", "section", "unterminated-begin", "mismatched-end", "url-window"],
+)
+def test_nothing_a_span_covers_is_cut_by_a_window(monkeypatch, text, secret):
+    assert secret not in _windowed(text, monkeypatch)
+
+
+def test_a_text_that_is_one_url_is_read_in_one_pass():
+    from tldw_chatbook.MCP.redaction import redact_text_spans
+
+    text = "https://h.example/?q=1\n" + "x\n" * 40_000 + "&access_token=s3cr3t"
+    assert redact_text_spans(text) == redact_text_spans(text, limit=len(text))

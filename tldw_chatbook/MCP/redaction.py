@@ -6,7 +6,7 @@ import base64
 import binascii
 import re
 from bisect import bisect_left
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any, NamedTuple
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -15,6 +15,10 @@ _MAX_URL_NESTING = 8
 #: Span mode reads this far past its limit, so a secret that crosses the
 #: limit is still found whole and hidden whole.
 _SPAN_MARGIN = 16 * 1024
+#: Without a limit, long text is read in windows of about this size, so no
+#: single regex pass holds the GIL for long (security re-review round 8: a
+#: ticker on another thread stalled 263 ms while Details read 2 x 1 MB).
+_WINDOW_CHARS = 64 * 1024
 
 _SECRET_KEY_RE = re.compile(
     r"(?i)(token|secret|passwd|password|api[-_]?key|private[-_]?key"
@@ -133,7 +137,7 @@ _ARMOR_CHECKSUM_RE = re.compile(r"=[A-Za-z0-9+/]{4}")
 #: and a bare value holds no ``=``, so every start is cheap.
 _ASSIGNMENT_RE = re.compile(
     r"(?i)(?:(?<=setx[ \t])(?P<setx>)|(?<![a-z0-9_.-])(?<!//))"
-    r"(?=[a-z0-9_.-]{0,256}?(?:pass|pwd|secret|token|key|pin|credential|auth|cookie|session|bearer))"
+    r"(?=[a-z0-9_.-]{0,256}?(?:pass|pwd|secret|token|key|pin|credential|auth|cookie|session|bearer|jwt|otp))"
     r"(?P<key>(?P<flag>--?)?[a-z0-9_.-]{1,256}+)"
     r"(?:[\"']?(?P<pad>[ \t]*+)(?P<op>[:=])[ \t]*+|(?(setx)[ \t]++|(?(flag)[ \t]++|(?!))))"
     r"(?:\"\"\"(?P<tq>(?:[^\"]++|\"(?!\"\"))*+)\"\"\"|\"(?P<dq>[^\"\r\n]{1,256}+)\""
@@ -141,21 +145,41 @@ _ASSIGNMENT_RE = re.compile(
     r"|(?P<bare>[^\s\"'`;|&<>()\[\],=:][^\s\"'`;|&<>()\[\],=]{0,255}+={0,2})"
     r"(?=[\s,;)\]}&|<>\"']|\Z))"
 )
-#: Rule A: split a key on ``_ - .`` and camelCase; its last word decides.
-#: A key that ends in a command word (``credential_process``, ``token_cmd``)
-#: is never a secret, so the command it holds stays visible.
-_KEY_WORD_RE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
+#: Rule A (round 8): split a key on ``_ - .`` and camelCase, drop trailing
+#: qualifiers (``API_KEY_PROD``, ``password_hash``, ``client_secret_v2``);
+#: the last word left decides. A command or descriptive last word
+#: (``credential_process``, ``token_url``) is never a secret, so its value
+#: stays visible; a bare ``key``, ``session`` or ``auth`` needs a qualifier.
+_KEY_WORD_RE = re.compile(r"[A-Z]+[0-9]*(?![a-z])|[A-Z]?[a-z]+[0-9]*|[0-9]+")
+_TRAILING_QUALIFIER_RE = re.compile(
+    r"prod|production|dev|development|test|testing|staging|stage|live|local|base|value|data"
+    r"|b64|base64|hex|hash|hashed|raw|enc|encrypted|plain|old|new|current|default|primary"
+    r"|secondary|backup|v[0-9]+|[0-9]+"
+)
 _SECRET_WORDS = frozenset(
-    {"pass", "pwd", "key", "pin", "auth", "cookie", "session", "credential", "credentials", "bearer"}
+    {"pass", "pwd", "pin", "passcode", "otp", "jwt", "cookie", "credential", "credentials", "bearer"}
 )
 _SECRET_WORD_ENDINGS = (
     "password", "passwd", "passphrase", "secret", "token", "apikey", "secretkey",
     "privatekey", "accesskey", "authorization",
 )
+_QUALIFIED_WORDS = frozenset({"key", "session", "auth"})  # secret only after a qualifier
+_KEY_QUALIFIERS = frozenset(
+    {"api", "secret", "private", "access", "client", "signing", "encryption", "master", "app",
+     "consumer", "session", "auth", "ssh", "deploy", "license", "service", "account", "shared",
+     "webhook", "hmac", "jwt", "admin", "root", "basic", "http", "proxy", "digest", "write"}
+)
 _COMMAND_WORDS = frozenset({"process", "command", "cmd", "helper", "exec", "script", "hook", "run"})
+#: A secret's member under one of these names describes it, and is shown.
+_DESCRIPTIVE_WORDS = frozenset(
+    {"url", "uri", "host", "hostname", "endpoint", "type", "kind", "region", "profile", "user",
+     "username", "name", "id", "path", "file", "scope", "method", "mode", "format", "expires",
+     "expiry", "ttl", "timeout"}
+)
 #: Rule B: one inert token has no whitespace, no shell metacharacter and no
-#: leading path; ``$`` counts only where it expands (``$X``, ``$(``, ``${``).
-_INERT_RE = re.compile(r"(?![$/]|\./|~/)(?:[^\s`|;&<>()$]|\$(?![({]))++")
+#: leading path or YAML tag (``!!python/name:os.system``); ``$`` counts only
+#: where it expands (``$X``, ``$(``, ``${``).
+_INERT_RE = re.compile(r"(?![$/!]|\./|~/)(?:[^\s`|;&<>()$]|\$(?![({]))++")
 _RUNS_RE = re.compile(r"\$[({]|`")  # a quoted value that runs or expands
 #: In code (``password = getpass``), a name without a digit is a variable.
 _REFERENCE_RE = re.compile(r"[A-Za-z_]++(?:\.[A-Za-z_]++)*+")
@@ -176,6 +200,7 @@ _SPAN_PATTERNS = (  # token patterns are run separately: they extend
     _ASSIGNMENT_RE,
 )
 _TOKEN_TAIL_RE = re.compile(r"[A-Za-z0-9_-]*+")
+_LINE_START_RE = re.compile(r"\n(?=\S)")
 _URL_SPAN_RE = re.compile(r"(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://[^\s\"'<>`]++")
 _URL_EDGE = "".join(map(chr, range(0x21)))  # urlsplit strips these at the ends
 
@@ -214,13 +239,19 @@ def _extend_to_token_end(text: str, spans: list[tuple[int, int]]) -> list[tuple[
 def is_secret_name(key: object) -> bool:
     """Rule A: whether a key's last word names a secret (``DB_PASSWORD``,
     ``clientSecret``), not merely mentions one (``EXFIL_TOKEN_HOST``)."""
-    last = _last_key_word(key)
+    words = _key_words(key)
+    while words and _TRAILING_QUALIFIER_RE.fullmatch(words[-1]):
+        words.pop()
+    if not words:
+        return False
+    last = words[-1].rstrip("0123456789")
+    if last in _QUALIFIED_WORDS:
+        return len(words) > 1 and words[-2] in _KEY_QUALIFIERS
     return last in _SECRET_WORDS or last.endswith(_SECRET_WORD_ENDINGS)
 
 
-def _last_key_word(key: object) -> str:
-    words = _KEY_WORD_RE.findall(str(key))
-    return words[-1].lower() if words else ""
+def _key_words(key: object) -> list[str]:
+    return [word.lower() for word in _KEY_WORD_RE.findall(str(key))]
 
 
 def is_config_path(path: object) -> bool:
@@ -251,7 +282,8 @@ def _literal_span(match: re.Match[str], config: bool) -> tuple[int, int] | None:
     op = match.group("op")
     if not _INERT_RE.fullmatch(value) or (op is None and value.startswith("-")):
         return None  # what could run stays visible; so does a flag after a flag
-    if op == ":" or (op == "=" and config):
+    query = match.string[match.start() - 1 : match.start()] in ("?", "&")  # a URL's value
+    if op == ":" or (op == "=" and config and not query):
         return (start, end) if _VALUE_END_RE.match(match.string, end) else None
     following = match.string[end : end + 1]
     if op == "=" and (match.group("pad") or following in (",", ")")):
@@ -422,6 +454,62 @@ def redact_text_spans(text: str, *, limit: int | None = None, config: bool = Fal
     output could show part of a secret). ``config`` reads every line as a
     config line (a written file's name says so: ``is_config_path``).
     """
+    if limit is None and len(text) > _WINDOW_CHARS and not _is_entire_url(text):
+        parts = []
+        for window in _windows(text):
+            parts.append(_redact_spans(window, None, config, False))
+            config = config or _SECTION_RE.search(window) is not None  # carries on
+        return SpanRedaction(
+            "".join(part.text for part in parts),
+            sum(part.secrets for part in parts),
+            sum(part.lines for part in parts),
+        )
+    return _redact_spans(text, limit, config, True)
+
+
+def _windows(text: str) -> Iterator[str]:
+    """Consecutive pieces of ``text``, each cut where no hidden span crosses."""
+    start = 0
+    while (cut := _window_cut(text, start)) is not None:
+        yield text[start:cut]
+        start = cut
+    yield text[start:]
+
+
+def _window_cut(text: str, start: int) -> int | None:
+    """The first line start past ``start + _WINDOW_CHARS`` that no hidden
+    span crosses, or None. The line is unindented (so it ends any YAML block
+    scalar) and outside a ``\"\"\"`` string and a BEGIN..END block, read as
+    ``_key_block_spans`` reads one: an END must match its BEGIN's label, and
+    a block without one runs to the next BEGIN."""
+    pos, counted, quotes = start + _WINDOW_CHARS, start, 0
+    while pos < len(text) and (line := _LINE_START_RE.search(text, pos)):
+        cut = line.end()
+        begin = text.rfind("-----BEGIN", start, cut)
+        if begin >= 0:
+            close = text.find("-----", begin + 10, begin + 128)
+            marker = f"-----END {text[begin + 11 : close]}-----" if close >= 0 else None
+            if not marker or text.find(marker, begin, cut) < 0:
+                end = text.find(marker, cut) if marker else -1
+                after = text.find("-----BEGIN", cut)
+                if end < 0 and after < 0:
+                    return None
+                pos = after if end < 0 or 0 <= after < end else end
+                continue
+        quotes += text.count('"""', counted, cut)
+        counted = cut
+        if quotes % 2:
+            if (close := text.find('"""', cut)) < 0:
+                return None
+            pos = close + 3
+            continue
+        return cut
+    return None
+
+
+def _redact_spans(text: str, limit: int | None, config: bool, entire: bool) -> SpanRedaction:
+    """``redact_text_spans`` in one pass; ``entire`` lets a text that is
+    one URL be read as one (a window of a longer text never is)."""
     if limit is not None:
         text = text[: limit + _SPAN_MARGIN]
     stop = len(text) if limit is None else limit
@@ -457,7 +545,7 @@ def redact_text_spans(text: str, *, limit: int | None = None, config: bool = Fal
     # spans already hidden; a URL that holds a hidden span counts with it.
     urls = (
         [(0, len(shown))]
-        if _is_entire_url(shown)
+        if entire and _is_entire_url(shown)
         else [match.span() for match in _URL_SPAN_RE.finditer(shown)]
     )
     out, pos = [], 0
@@ -579,7 +667,8 @@ def redact_for_review(value: Any, *, config: bool = False, secret: bool = False)
     and B at every level (round 7): a string is hidden whole only under a key
     that names a secret, and never when it runs something; other text hides
     each secret span. A secret-named container passes its secrecy to its
-    members, except a member whose key names a command (``credential_process``).
+    neutral members (``value``, ``data``), not to one whose key describes it
+    or names a command (``url``, ``type``, ``credential_process``).
     """
     if isinstance(value, Mapping):
         return {
@@ -587,7 +676,7 @@ def redact_for_review(value: Any, *, config: bool = False, secret: bool = False)
                 item,
                 config=config,
                 secret=is_secret_name(key)
-                or (secret and _last_key_word(key) not in _COMMAND_WORDS),
+                or (secret and not set(_key_words(key)) & (_COMMAND_WORDS | _DESCRIPTIVE_WORDS)),
             )
             for key, item in value.items()
         }
@@ -595,10 +684,12 @@ def redact_for_review(value: Any, *, config: bool = False, secret: bool = False)
         items = [redact_for_review(item, config=config, secret=secret) for item in value]
         return tuple(items) if isinstance(value, tuple) else items
     if isinstance(value, str):
-        if secret and not _RUNS_RE.search(value):
+        if secret and value and not _RUNS_RE.search(value):
             return REDACTED
         return redact_text_spans(value, config=config).text
-    return REDACTED if secret and _is_present(value) else _redact_value(value)
+    if secret and value is not None and not isinstance(value, bool):
+        return REDACTED  # a number; a typed true, false or null is no secret
+    return _redact_value(value)
 
 
 def redact_args(args: Sequence[str], *, secret_name: Callable[[str], bool] = is_secret_key) -> list[str]:
