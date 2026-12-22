@@ -3,7 +3,8 @@ id: TASK-47241
 title: >-
   A Console bounded section re-queues its size check without end while updates
   are held
-status: In Progress
+status: Done
+updated_date: '2026-12-22T23:40:00Z'
 assignee:
   - '@claude'
 created_date: '2026-12-14T06:16:00Z'
@@ -55,6 +56,8 @@ Evidence (Windows, Textual 8.2.8, 2026-12-13, machine loaded by other sessions):
 - Not measured: any user-visible effect in today's product. `test_opening_after_a_collapsed_refresh_shows_its_chats_without_refreshing` shows the product's own `hold_paints` reaching the held path (56 to 61 held retries per run on dev, 6 with the fix).
 
 Tests: the bounded-section file, its two importers and an 18-file rail covering run show no new failures against dev in alternating reruns (failures there are the private-profile `raw_source_selection_changed` trap and flakes measured on dev). `Tests/Architecture`: the same 60 nodes fail with dev's product file and with the fix (the private profile's clean-dev failures plus the UI string-lookup pin, red on dev). Preflight passes except the Mermaid check, which needs Python 3.12.11. The probes were scratch tests and are not committed.
+
+Rebased onto `dev` `106ae994d5` on 2026-12-22 (macOS, Python 3.12.11): `Tests/UI/test_console_bounded_section.py` 53/53 passed, `Tests/UI/test_console_shutdown_recompose.py` 3/3 passed, `Tests/Architecture/test_layer_direction.py` passed, `Tests/Architecture/test_console_controllers_define_their_self_attributes.py` passed, `ruff check` clean, and full `./scripts/preflight.sh` (including Canvas Mermaid and mypy ratchet) passed.
 
 Files: `tldw_chatbook/Widgets/Console/console_bounded_section.py`, `Tests/UI/test_console_bounded_section.py`, `Docs/Architecture/console.md`, `backlog/docs/lessons-textual.md`.
 <!-- SECTION:NOTES:END -->
