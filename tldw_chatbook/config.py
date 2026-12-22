@@ -1445,7 +1445,7 @@ def coerce_float_setting(
         return default
     try:
         coerced = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     if coerced != coerced or coerced in (float("inf"), float("-inf")):
         return default

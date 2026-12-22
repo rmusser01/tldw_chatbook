@@ -207,6 +207,7 @@ def validate_tables(screen: SettingsScreen, tables: dict) -> dict:
     from ..Screens.settings_screen import AGENT_BUDGET_FIELDS_BY_KEY
 
     validated = {}
+    saved = loaded_tables(screen)
     for scope, row in tables.items():
         try:
             validated[scope] = {
@@ -216,7 +217,12 @@ def validate_tables(screen: SettingsScreen, tables: dict) -> dict:
                 for key, value in row.items()
             }
         except ValueError as exc:
-            name = screen._budget_workspaces.get(scope, scope)
+            if scope not in screen._budget_workspaces:
+                # Archived since the edit: no field is left to correct it in.
+                if scope in saved:
+                    validated[scope] = saved[scope]
+                continue
+            name = screen._budget_workspaces[scope]
             raise ValueError(f"{name} — {exc}") from exc
     return validated
 

@@ -20336,6 +20336,7 @@ class SettingsScreen(BaseAppScreen):
                 self._console_behavior_result_text(),
                 id="settings-console-behavior-result",
                 classes="settings-status-row",
+                markup=False,
             )
 
     # Task 1 (RAG settings v2 UX, AC #4): the citations/reranking toggles
@@ -33351,7 +33352,9 @@ class SettingsScreen(BaseAppScreen):
                     "#settings-console-behavior-result",
                     self._console_behavior_result,
                 )
-                self.app.notify(self._console_behavior_result, severity="error")
+                self.app.notify(
+                    self._console_behavior_result, severity="error", markup=False
+                )
                 return
             console_values = {
                 key: value

@@ -310,7 +310,7 @@ async def test_turn_capacity_blocks_hidden_workspace_and_keeps_drafts(request):
     ).fully_applied
     app = _build_test_app()
     app.workspace_registry_service.create_workspace(
-        workspace_id="lab", name="Research", assistant_defaults=None
+        workspace_id="lab", name="Research [/old]", assistant_defaults=None
     )
     host = _StyledDestinationHarness(app, "settings")
     path = Path(config.get_cli_config_path())
@@ -333,7 +333,10 @@ async def test_turn_capacity_blocks_hidden_workspace_and_keeps_drafts(request):
         await edit(turns, "4")
         await save()
         assert await asyncio.to_thread(path.read_bytes) == before
-        assert "Research" in screen._console_behavior_result
+        assert "Research [/old]" in screen._console_behavior_result
+        # The name is shown literally: parsed as markup it would end the app.
+        result = screen.query_one("#settings-console-behavior-result", Static)
+        assert "Research [/old]" in str(result.render())
         assert "10 steps" in screen._console_behavior_result
         assert screen.query_one(turns, Input).value == "4"
         assert workspace_run_budget(None).max_model_turns == 3

@@ -174,6 +174,8 @@ def test_workspace_budget_is_sparse_validated_and_isolated(monkeypatch):
         agent_max_subagent_result_chars=0,
     )
     assert workspace_run_budget("research.1") == console_run_budget()
+    overrides["agent_max_wall_seconds"] = 10**400  # Too large for a float.
+    assert workspace_run_budget("research.1") == console_run_budget()
 
 
 @private_profile_test

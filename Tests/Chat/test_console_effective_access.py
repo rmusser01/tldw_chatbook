@@ -304,3 +304,39 @@ def test_request_tools_distinguishes_idle_direct_unknown_and_off(chat):
     assert "private_tool" not in details(offered)
     chat.service.get_kill_switch = lambda: None
     assert "spawn_subagent" not in details(offered)
+
+
+def test_character_chat_never_promises_tools(chat):
+    """Character chats always get a direct reply, now and on the next send."""
+    session = NS(
+        id="chat",
+        workspace_id="ws",
+        project_instruction_state=chat.state,
+        assistant_kind="character",
+    )
+    owner = NS(
+        _run_access={},
+        _chat_create_session_grants={},
+        _agent_runtime_enabled=True,
+        _agent_bridge=object(),
+    )
+
+    def view():
+        request = chat.controller.ConsoleChatController.access_request_for(
+            owner, session, 0
+        )
+        return read_access(chat.app, request)
+
+    idle = view()
+    assert "Local tools off" in idle.summary and "docs" not in repr(idle)
+    assert "Agent runtime · off" in idle.details
+    assert "selected on send" not in idle.details
+    owner._run_access["chat"] = RunAccess(
+        "Research", (), False, False, local=False, direct=True
+    )
+    running = view()
+    assert "Direct reply" in running.details
+    assert not running.changes and "Changes next run" not in running.summary
+    session.assistant_kind = "generic"
+    owner._run_access.clear()
+    assert "selected on send" in view().details
