@@ -788,7 +788,8 @@ def _qualified_store_kernel_dispatch(source_path, symbol, call):
 # CalDAV credential recovery reads one fixed owner, always read-only. Per
 # function: every reviewed open, then every statement that binds a name those
 # opens rely on. An extra open, a changed one or another local binding is
-# rejected; statement order and module-level rebinding are not checked.
+# rejected. Statement order, import sources, attribute writes and module-level
+# rebinding are not checked.
 _CALDAV_VALIDATION_OPENS = {
     ("tldw_chatbook/Backup_Recovery/credentials", "_rewrite_caldav_db_refs"): (
         [
