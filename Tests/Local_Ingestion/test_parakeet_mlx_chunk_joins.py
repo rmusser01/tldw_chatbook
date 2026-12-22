@@ -7,6 +7,8 @@ by a lossless store because the fake identifies a word by its exact level.
 
 from __future__ import annotations
 
+import errno
+import shutil
 from types import SimpleNamespace
 
 import pytest
@@ -222,3 +224,29 @@ def test_unwritable_chunk_fails_instead_of_repeating_the_recording(run):
 
     with pytest.raises(ts.TranscriptionError, match="No space left"):
         run(audio, sf=broken_sf)
+
+
+def test_infinite_chunk_duration_transcribes_the_file_whole(run):
+    audio = _speech(2000)  # past the 600 s threshold, so the planner runs
+
+    result, heard = run(audio, chunk_duration=float("inf"))
+
+    assert [len(chunk) for chunk in heard] == [len(audio)]
+    assert result["text"].split() == [f"w{i}" for i in range(2000)]
+
+
+def test_failed_temp_cleanup_keeps_the_transcript(run, monkeypatch):
+    real_rmtree = shutil.rmtree
+
+    def failing_rmtree(path, *args, onexc=None, **kwargs):
+        real_rmtree(path, ignore_errors=True)
+        try:
+            raise OSError(errno.EIO, "Input/output error")
+        except OSError as exc:
+            onexc(None, path, exc)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(shutil, "rmtree", failing_rmtree)
+        result, _heard = run(_speech())
+
+    assert result["text"].split() == [f"w{i}" for i in range(WORDS)]

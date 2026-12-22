@@ -326,9 +326,9 @@ def _pause_chunk_spans(
     Returns:
         Adjacent ``(start, end)`` sample ranges that cover all of ``audio``.
     """
-    chunk = max(1, int(chunk_duration * sample_rate))
+    chunk = max(1, int(min(chunk_duration * sample_rate, len(audio))))
     # Searching at most half a chunk keeps every chunk at least half full.
-    search = min(int(search_duration * sample_rate), chunk // 2)
+    search = int(min(search_duration * sample_rate, chunk // 2))
     window = min(max(1, int(_CHUNK_PAUSE_SECONDS * sample_rate)), search)
     spans, start = [], 0
     while len(audio) - start > chunk:
@@ -3113,7 +3113,9 @@ class _LegacyTranscriptionBackend:
                 chunk_texts = []
                 chunk_sentences = []
                 previous_end = 0.0
-                with tempfile.TemporaryDirectory() as chunk_dir:
+                with tempfile.TemporaryDirectory(
+                    ignore_cleanup_errors=True
+                ) as chunk_dir:
                     chunk_path = os.path.join(chunk_dir, "chunk.wav")
                     for index, (start, end) in enumerate(spans):
                         start_time = start / audio_sample_rate

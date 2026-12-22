@@ -8,7 +8,7 @@ labels:
 - audio
 - bug
 priority: high
-updated_date: 2026-12-22 19:31
+updated_date: 2026-12-22 20:00
 ---
 
 ## Description
@@ -57,6 +57,7 @@ Verification (macOS, base origin/dev 6527c65bef): the 13 cases in Tests/Local_In
 
 Limits: not run against the real model or a real recording. Audio with no pause inside the search window can still be split mid-word, but is not repeated.
 Preflight: every check passes, with the diagnostic inventory regenerated after reading its drift (two log statements removed, one added; they carry a chunk count and a number of seconds). Tests/STT/test_boundaries.py::test_contracts_import_without_runtime_or_legacy_dependencies fails locally; the module it imports loads nothing from Local_Ingestion.
+Local code review of the PR: a failed delete of the temporary chunk folder no longer discards a finished transcript, and an infinite parakeet_chunk_duration transcribes the file whole instead of failing. Both have a test that failed first (15 cases in the new file now pass).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
