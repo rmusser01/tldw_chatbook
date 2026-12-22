@@ -19,6 +19,10 @@ _SPAN_MARGIN = 16 * 1024
 #: single regex pass holds the GIL for long (security re-review round 8: a
 #: ticker on another thread stalled 263 ms while Details read 2 x 1 MB).
 _WINDOW_CHARS = 64 * 1024
+#: A span that can cross a line (a quoted value over lines, a value on the
+#: line after its key or its ``name``) starts and ends this close to a cut.
+_CUT_MARGIN = 2048
+_MAX_CROSSINGS = 16  # past that many spans across candidate cuts, read the rest whole
 
 _SECRET_KEY_RE = re.compile(
     r"(?i)(token|secret|passwd|password|api[-_]?key|private[-_]?key"
@@ -137,11 +141,15 @@ _ARMOR_CHECKSUM_RE = re.compile(r"=[A-Za-z0-9+/]{4}")
 #: and a bare value holds no ``=``, so every start is cheap.
 _ASSIGNMENT_RE = re.compile(
     r"(?i)(?:(?<=setx[ \t])(?P<setx>)|(?<![a-z0-9_.-])(?<!//))"
-    r"(?=[a-z0-9_.-]{0,256}?(?:pass|pwd|secret|token|key|pin|credential|auth|cookie|session|bearer|jwt|otp))"
+    r"(?=[a-z0-9_.-]{0,256}?(?:pass|pwd|secret|token|key|pin|credential|auth|cookie|session|bearer|jwt|otp|code))"
     r"(?P<key>(?P<flag>--?)?[a-z0-9_.-]{1,256}+)"
     r"(?:[\"']?(?P<pad>[ \t]*+)(?P<op>[:=])[ \t]*+|(?(setx)[ \t]++|(?(flag)[ \t]++|(?!))))"
-    r"(?:\"\"\"(?P<tq>(?:[^\"]++|\"(?!\"\"))*+)\"\"\"|\"(?P<dq>[^\"\r\n]{1,256}+)\""
+    # A value over lines is read ahead, not consumed, so a refused one leaves
+    # the lines inside it to the next match (round 9).
+    r"(?:\"\"\"(?=(?P<tq>(?:[^\"]++|\"(?!\"\"))*+)\"\"\")|'''(?=(?P<tsq>(?:[^']++|'(?!''))*+)''')"
+    r"|\"(?P<dq>[^\"\r\n]{1,256}+)\"|\"(?=(?P<mdq>[^\"]{1,1024}+)\")"
     r"|'(?P<sq>[^'\r\n]{1,256}+)'|(?P<block>[|>][+-]?[0-9]?[ \t]*+(?:#[^\r\n]*+)?)(?=\r?\n)"
+    r"|\r?\n[ \t]{0,256}+\"(?P<ndq>[^\"\r\n]{1,256}+)\""  # JSON: the value on the next line
     r"|(?P<bare>[^\s\"'`;|&<>()\[\],=:][^\s\"'`;|&<>()\[\],=]{0,255}+={0,2})"
     r"(?=[\s,;)\]}&|<>\"']|\Z))"
 )
@@ -163,12 +171,18 @@ _SECRET_WORD_ENDINGS = (
     "password", "passwd", "passphrase", "secret", "token", "apikey", "secretkey",
     "privatekey", "accesskey", "authorization",
 )
-_QUALIFIED_WORDS = frozenset({"key", "session", "auth"})  # secret only after a qualifier
 _KEY_QUALIFIERS = frozenset(
     {"api", "secret", "private", "access", "client", "signing", "encryption", "master", "app",
      "consumer", "session", "auth", "ssh", "deploy", "license", "service", "account", "shared",
      "webhook", "hmac", "jwt", "admin", "root", "basic", "http", "proxy", "digest", "write"}
 )
+_CODE_QUALIFIERS = frozenset(
+    {"pin", "otp", "mfa", "totp", "recovery", "backup", "verification", "auth", "security", "access", "sms"}
+)
+#: Secret only after one of its qualifiers: ``api_key``, ``pin_code``; a
+#: bare ``key``, ``session``, ``auth`` or ``code`` (``status_code``) shows.
+_QUALIFIED_WORDS = {"key": _KEY_QUALIFIERS, "session": _KEY_QUALIFIERS, "auth": _KEY_QUALIFIERS,
+                    "code": _CODE_QUALIFIERS}
 _COMMAND_WORDS = frozenset({"process", "command", "cmd", "helper", "exec", "script", "hook", "run"})
 #: A secret's member under one of these names describes it, and is shown.
 _DESCRIPTIVE_WORDS = frozenset(
@@ -198,6 +212,16 @@ _SPAN_PATTERNS = (  # token patterns are run separately: they extend
         r"[^\s\"'`$|;&<>():]{1,256}+:[^\s\"'`$|;&<>()]{1,256}+(?=[\s\"']|\Z)"
     ),
     _ASSIGNMENT_RE,
+    # A value named by its sibling (round 9): Kubernetes ``- name: X`` then
+    # ``value: y``, and JSON ``{"name": "X", "value": "y"}``.
+    re.compile(
+        r"(?<![A-Za-z0-9_.-])(?P<q1>[\"']?)(?i:name)(?P=q1)[ \t]*+:[ \t]*+(?P<q2>[\"']?)"
+        r"(?P<key>[A-Za-z0-9_.-]{1,256}+)(?P=q2)[ \t]*+"
+        r"(?:,[ \t]*+(?:\r?\n[ \t]{0,256}+)?|\r?\n[ \t]{0,256}+)"
+        r"(?P<q3>[\"']?)(?i:value)(?P=q3)(?P<pad>[ \t]*+)(?P<op>:)[ \t]*+"
+        r"(?:\"(?P<dq>[^\"\r\n]{1,256}+)\"|'(?P<sq>[^'\r\n]{1,256}+)'"
+        r"|(?P<bare>[^\s\"'`;|&<>()\[\],=:][^\s\"'`;|&<>()\[\],=]{0,255}+={0,2})(?=[\s,;)\]}&|<>\"']|\Z))"
+    ),
 )
 _TOKEN_TAIL_RE = re.compile(r"[A-Za-z0-9_-]*+")
 _LINE_START_RE = re.compile(r"\n(?=\S)")
@@ -245,9 +269,16 @@ def is_secret_name(key: object) -> bool:
     if not words:
         return False
     last = words[-1].rstrip("0123456789")
-    if last in _QUALIFIED_WORDS:
-        return len(words) > 1 and words[-2] in _KEY_QUALIFIERS
-    return last in _SECRET_WORDS or last.endswith(_SECRET_WORD_ENDINGS)
+    before = words[-2] if len(words) > 1 else ""
+    # A plural names what its singular names (``passwords``, ``apiKeys``,
+    # ``recovery_codes``), except ``tokens``: ``max_tokens`` is a count.
+    forms = (last, last[:-1]) if last.endswith("s") and last != "tokens" else (last,)
+    return any(
+        before in _QUALIFIED_WORDS[form]
+        if form in _QUALIFIED_WORDS
+        else form in _SECRET_WORDS or form.endswith(_SECRET_WORD_ENDINGS)
+        for form in forms
+    )
 
 
 def _key_words(key: object) -> list[str]:
@@ -273,8 +304,16 @@ def _literal_span(match: re.Match[str], config: bool) -> tuple[int, int] | None:
         return None
     value = match.group(kind)
     start, end = match.span(kind)
-    if kind in ("dq", "sq", "tq"):
-        return None if _RUNS_RE.search(value) else (start, end)
+    if kind in ("dq", "sq", "tq", "tsq", "mdq", "ndq"):
+        if _RUNS_RE.search(value) or (kind == "ndq" and match.group("op") != ":"):
+            return None
+        if "\n" in value or kind == "ndq":
+            # On a later line, only inert words are hidden: a quote opened in
+            # a comment (``# password: "``), or a ``password:`` a shell runs
+            # as a command, must not hide the code after it (round 9).
+            lines = filter(None, map(str.strip, value.splitlines()))
+            return (start, end) if all(map(_INERT_RE.fullmatch, lines)) else None
+        return start, end
     if kind == "block":  # a YAML block scalar follows a colon only
         return _block_body(match) if match.group("op") == ":" else None
     while value.endswith("}") and value.count("}") > value.count("{"):
@@ -454,7 +493,13 @@ def redact_text_spans(text: str, *, limit: int | None = None, config: bool = Fal
     output could show part of a secret). ``config`` reads every line as a
     config line (a written file's name says so: ``is_config_path``).
     """
-    if limit is None and len(text) > _WINDOW_CHARS and not _is_entire_url(text):
+    if (
+        limit is None
+        and len(text) > _WINDOW_CHARS
+        and '"""' not in text  # a quoted or commented one would flip any parity count
+        and "'''" not in text
+        and not _is_entire_url(text)
+    ):
         parts = []
         for window in _windows(text):
             parts.append(_redact_spans(window, None, config, False))
@@ -479,10 +524,12 @@ def _windows(text: str) -> Iterator[str]:
 def _window_cut(text: str, start: int) -> int | None:
     """The first line start past ``start + _WINDOW_CHARS`` that no hidden
     span crosses, or None. The line is unindented (so it ends any YAML block
-    scalar) and outside a ``\"\"\"`` string and a BEGIN..END block, read as
-    ``_key_block_spans`` reads one: an END must match its BEGIN's label, and
-    a block without one runs to the next BEGIN."""
-    pos, counted, quotes = start + _WINDOW_CHARS, start, 0
+    scalar), outside a BEGIN..END block, read as ``_key_block_spans`` reads
+    one (an END must match its BEGIN's label, and a block without one runs
+    to the next BEGIN), and not inside a span that crosses lines. Every
+    search is bounded, so the scan stays linear (round 9: a flood of BEGIN
+    lines searched to the end of the text once per line)."""
+    pos, crossings = start + _WINDOW_CHARS, 0
     while pos < len(text) and (line := _LINE_START_RE.search(text, pos)):
         cut = line.end()
         begin = text.rfind("-----BEGIN", start, cut)
@@ -490,20 +537,32 @@ def _window_cut(text: str, start: int) -> int | None:
             close = text.find("-----", begin + 10, begin + 128)
             marker = f"-----END {text[begin + 11 : close]}-----" if close >= 0 else None
             if not marker or text.find(marker, begin, cut) < 0:
-                end = text.find(marker, cut) if marker else -1
+                # An END counts only before the next BEGIN, as in _key_block_spans.
                 after = text.find("-----BEGIN", cut)
+                end = text.find(marker, cut, after if after >= 0 else len(text)) if marker else -1
                 if end < 0 and after < 0:
                     return None
-                pos = after if end < 0 or 0 <= after < end else end
+                pos = end if end >= 0 else after
                 continue
-        quotes += text.count('"""', counted, cut)
-        counted = cut
-        if quotes % 2:
-            if (close := text.find('"""', cut)) < 0:
+        if (end := _crossing_end(text, cut)) is not None:
+            crossings += 1
+            if crossings > _MAX_CROSSINGS:
                 return None
-            pos = close + 3
+            pos = end
             continue
         return cut
+    return None
+
+
+def _crossing_end(text: str, cut: int) -> int | None:
+    """Where a span that may cross ``cut`` ends, or None. Spans that can
+    cross a line are short, so a bounded stretch around the cut holds them."""
+    lo, hi = max(0, cut - _CUT_MARGIN), min(len(text), cut + _CUT_MARGIN)
+    for pattern in _SPAN_PATTERNS[2:]:  # the assignment and name/value patterns
+        for match in pattern.finditer(text, lo, hi):
+            end = max(match.end(), match.end(match.lastindex or 0))
+            if match.start() < cut < end:
+                return end
     return None
 
 
@@ -662,31 +721,48 @@ def redact_mapping(data: Mapping[str, Any]) -> dict[str, Any]:
     return result
 
 
-def redact_for_review(value: Any, *, config: bool = False, secret: bool = False) -> Any:
+def redact_for_review(
+    value: Any, *, config: bool = False, secret: bool = False, limit: int | None = None
+) -> Any:
     """A deep copy of tool-call arguments for the approval card, by Rules A
     and B at every level (round 7): a string is hidden whole only under a key
     that names a secret, and never when it runs something; other text hides
     each secret span. A secret-named container passes its secrecy to its
     neutral members (``value``, ``data``), not to one whose key describes it
-    or names a command (``url``, ``type``, ``credential_process``).
+    or names a command (``url``, ``type``, ``credential_process``). A
+    ``value`` whose sibling ``name`` or ``key`` names a secret is one, and so
+    is the second item of a ``[secret_name, x]`` pair (round 9). With
+    ``limit``, text keeps only what its first ``limit`` characters show, and
+    ends with an ellipsis when it was cut.
     """
     if isinstance(value, Mapping):
+        named = any(
+            str(key).lower() in ("name", "key") and isinstance(item, str) and is_secret_name(item)
+            for key, item in value.items()
+        )
         return {
             key: redact_for_review(
                 item,
                 config=config,
+                limit=limit,
                 secret=is_secret_name(key)
+                or (named and str(key).lower() == "value")
                 or (secret and not set(_key_words(key)) & (_COMMAND_WORDS | _DESCRIPTIVE_WORDS)),
             )
             for key, item in value.items()
         }
     if isinstance(value, (list, tuple)):
-        items = [redact_for_review(item, config=config, secret=secret) for item in value]
+        pair = len(value) == 2 and isinstance(value[0], str) and is_secret_name(value[0])
+        items = [
+            redact_for_review(item, config=config, limit=limit, secret=secret or (pair and index == 1))
+            for index, item in enumerate(value)
+        ]
         return tuple(items) if isinstance(value, tuple) else items
     if isinstance(value, str):
         if secret and value and not _RUNS_RE.search(value):
             return REDACTED
-        return redact_text_spans(value, config=config).text
+        shown = redact_text_spans(value, config=config, limit=limit).text
+        return shown + "\u2026" if limit is not None and len(value) > limit else shown
     if secret and value is not None and not isinstance(value, bool):
         return REDACTED  # a number; a typed true, false or null is no secret
     return _redact_value(value)

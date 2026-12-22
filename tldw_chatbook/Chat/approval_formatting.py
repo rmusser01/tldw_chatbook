@@ -11,7 +11,7 @@ import json
 import re
 from typing import Any, Mapping
 
-from tldw_chatbook.MCP.redaction import redact_mapping
+from tldw_chatbook.MCP.redaction import is_config_path, redact_for_review
 
 RATIONALE_DISPLAY_CAP = 240
 CONTEXT_LABEL = "Agent stated reason:"
@@ -124,17 +124,21 @@ def summarize_arguments(arguments: Mapping[str, Any] | None) -> str:
     move the cliff): destination-like keys are rendered FIRST, and every
     value gets its own budget so one bulk payload cannot consume the line.
 
-    Secret-looking values (``api_key``, ``token``, ``password``, ...) are
-    redacted before rendering -- redaction parity with every other MCP
-    display/log boundary (see ``tldw_chatbook.MCP.redaction``'s module
-    docstring); the approval card is the one place a raw secret argument
-    was still reaching the screen unredacted. Redaction runs BEFORE the
-    reordering and clipping below, so neither can expose a secret.
+    Secrets are hidden before rendering by the review redaction the card's
+    preview, Details and target use (``redact_for_review``, TASK-47887 round
+    9: a finishing row showed ``DB_PASSWORD=...`` in a write's content).
+    Each text keeps only what its first ``_ARGS_SUMMARY_LIMIT`` characters
+    show, so a megabyte argument costs this UI-thread render nothing.
+    Redaction runs BEFORE the reordering and clipping below, so neither can
+    expose a secret.
     """
     try:
-        redacted = redact_mapping(dict(arguments or {}))
+        arguments = dict(arguments or {})
+        redacted = redact_for_review(
+            arguments, config=is_config_path(arguments.get("path")), limit=_ARGS_SUMMARY_LIMIT
+        )
     except Exception:  # noqa: BLE001 -- a bad arg must never crash rendering
-        return str(arguments or {})[:_ARGS_SUMMARY_LIMIT]
+        return "{\u2026}"  # never the raw arguments: they were not redacted
     if not redacted:
         return "{}"
 

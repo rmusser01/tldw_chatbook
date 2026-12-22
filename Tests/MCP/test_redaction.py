@@ -235,6 +235,12 @@ _ADVERSARIAL = {
         + "-----END OPENSSH PRIVATE KEY-----\n"
     ),
     "base64 run": "-----BEGIN PRIVATE KEY-----\n" + "A" * 65536,
+    # Round 9: values that span lines, and values named by a sibling.
+    'password = """': 'password = """x\n' * 4096,
+    "password = '''": "password = '''x\n" * 4096,
+    'password = "': 'password = "\nx\n' * 4096,
+    '"password":': '"password":\n' * 5461,
+    "name: value": "- name: DB_PASSWORD\n  value:" * 2340,
 }
 
 
@@ -280,9 +286,13 @@ def test_the_preview_and_details_stay_fast_on_a_megabyte_of_adversarial_text(uni
     # Round 7: Details redacts all of it (every character is reachable), so
     # its bound is the brief's 0.7 s for 1 MB; it measured 0.30-0.58 s at
     # load ~56. The preview still reads the first 64 K characters.
+    from tldw_chatbook.Chat.approval_formatting import summarize_row_arguments
+
     for name, run, bound in (
         ("Details", lambda: list(iter_redacted_details([{"content": text}])), 0.7),
         ("preview", lambda: _write_preview(call, "create"), 0.5),
+        # A finishing row renders on the UI thread, so it reads a prefix.
+        ("row", lambda: summarize_row_arguments({"arguments": {"content": text}}), 0.1),
     ):
         # Best of three CPU times: a superlinear pattern is slow every time.
         best = min(_seconds(run) for _ in range(3))
@@ -455,7 +465,6 @@ def test_a_key_across_a_window_cut_stays_hidden_whole(private_keys, monkeypatch,
 @pytest.mark.parametrize(
     "text, secret",
     [
-        (_PAD + 'password = """\n' + "s3cret-line\n" * 10 + '"""\n' + "x\n" * 2000, "s3cret-line"),
         (_PAD + "password: |\n" + "  s3cretvalue\n" * 10 + "x\n" * 2000, "s3cretvalue"),
         ("[db]\n" + _PAD + "x\n" * 99 + "password = letmein\n" + "x\n" * 2000, "letmein"),  # config carries on
         # No cut after an open block: the first cut lands before it.
@@ -467,8 +476,13 @@ def test_a_key_across_a_window_cut_stays_hidden_whole(private_keys, monkeypatch,
         ),
         # A window that starts like a URL is not read as one URL.
         ("a b\n" + _PAD + "y" * 60 + "\nhttps://h.example/?\naccess_token=s3cr3t\n" + "x\n" * 2000, "s3cr3t"),
+        # Round 9: values that span lines, and a value named by its sibling.
+        (_PAD + 'password = "' + "s" * 60 + "\n" + "s3cret-line\n" * 10 + '"\n' + "x\n" * 2000, "s3cret-line"),
+        (_PAD + '"password":' + " " * 60 + '\n"s3cret-value"\n' + "x\n" * 2000, "s3cret-value"),
+        (_PAD + "name: DB_PASSWORD" + " " * 60 + "\nvalue: s3cret-value\n" + "x\n" * 2000, "s3cret-value"),
     ],
-    ids=["triple-quoted", "block-scalar", "section", "unterminated-begin", "mismatched-end", "url-window"],
+    ids=["block-scalar", "section", "unterminated-begin", "mismatched-end", "url-window", "dq-lines", "next-line",
+         "name-value"],
 )
 def test_nothing_a_span_covers_is_cut_by_a_window(monkeypatch, text, secret):
     assert secret not in _windowed(text, monkeypatch)
@@ -479,3 +493,40 @@ def test_a_text_that_is_one_url_is_read_in_one_pass():
 
     text = "https://h.example/?q=1\n" + "x\n" * 40_000 + "&access_token=s3cr3t"
     assert redact_text_spans(text) == redact_text_spans(text, limit=len(text))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        _PAD + 'password = """\n' + "s3cret-line\n" * 10 + '"""\n' + "x\n" * 2000,
+        # Round 9: a """ inside quotes or a comment no longer flips a parity
+        # count, so the secret lines after it are hidden (they all showed).
+        "x = \'\"\"\"\'\n" + _PAD + 'password = """\n' + "s3cret-line\n" * 60 + '"""\n' + "x\n" * 2000,
+        _PAD + "password = \'\'\'\n" + "s3cret-line\n" * 60 + "\'\'\'\n" + "x\n" * 2000,
+    ],
+    ids=["triple-quoted", "quoted-triple-quote", "literal-triple-quote"],
+)
+def test_a_text_with_a_triple_quote_is_read_in_one_pass(monkeypatch, text):
+    from tldw_chatbook.MCP import redaction
+
+    sizes: list[int] = []
+    real = redaction._redact_spans
+    monkeypatch.setattr(redaction, "_redact_spans", lambda text, *a: sizes.append(len(text)) or real(text, *a))
+    shown = redaction.redact_text_spans(text).text
+    assert sizes == [len(text)] and "s3cret-line" not in shown
+
+
+def test_a_flood_of_begin_lines_stays_linear():
+    """Round 9 (Major): each BEGIN without an END searched to the end of the
+    text for one, so 37k of them took 5.4 s of CPU (0.37 s before round 8)."""
+    from tldw_chatbook.Chat.approval_presentation import _display_target
+    from tldw_chatbook.MCP.redaction import redact_text_spans
+    from tldw_chatbook.UI.Console_Modules.approval_details import iter_redacted_details
+
+    flood = "-----BEGIN PRIVATE KEY-----\n" * 37_000
+    for run in (
+        lambda: redact_text_spans(flood),
+        lambda: list(iter_redacted_details([{"command": flood}])),
+        lambda: _display_target({"command": flood}, "local"),
+    ):
+        assert _seconds(run) < 2.0

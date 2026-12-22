@@ -669,16 +669,26 @@ the value of a secret-named key. Two rules decide that last case:
   `API_KEY_PROD`, `password_hash` and Rails' `SECRET_KEY_BASE` count. A bare
   `key`, `session` or `auth` needs a word before it that makes it a secret
   (`api_key`, `session_key`, `basic_auth`), so `{"key": "users/123"}` or
-  `{"session": "work"}` shows. A key like `EXFIL_TOKEN_HOST`,
-  `token_endpoint`, `TOKEN_TTL` or `credential_process` only mentions one, so
-  its value stays readable.
+  `{"session": "work"}` shows. A plural counts as its singular
+  (`passwords`, `apiKeys`), except `tokens`, so `max_tokens` shows. A `code`
+  is secret only after `pin`, `otp`, `mfa`, `recovery`, `backup` or a similar
+  word (`pin_code`, `recovery_codes`), so `code`, `status_code` and
+  `exit_code` show. A key like `EXFIL_TOKEN_HOST`, `token_endpoint`,
+  `TOKEN_TTL` or `credential_process` only mentions one, so its value stays
+  readable. A `value` next to a secret `name` is a secret too: Kubernetes
+  `- name: DB_PASSWORD` then `value: hunter2`, and JSON
+  `{"name": "DB_PASSWORD", "value": "hunter2"}`.
 - The value must be one inert word: no spaces, no shell characters such as
   `|`, `;`, `&`, `$(` or a backtick, not a path starting with `/`, `./` or
   `~/`, and not a YAML tag such as `!!python/name:os.system`. Its shape does
   not matter: `12345678`, `yes` and `my.secret.value` are
   all hidden. A quoted value is hidden whole unless it runs `$(...)`, `${...}`
-  or a backtick. Anything that could run stays readable in full, so you see
-  it: `token: x $(curl … | sh)` and `password: correct horse` both show as
+  or a backtick. A value that goes on past its line (a quoted string over
+  several lines, a TOML `'''` string, or JSON's `"password":` with the value
+  on the next line) is hidden only when each of its lines is one inert word,
+  so a quote opened in a comment (`# password: "`) cannot hide the commands
+  after it. Anything that could run stays readable in full, so you see it:
+  `token: x $(curl … | sh)` and `password: correct horse` both show as
   written.
 
 In code (`password = value` with spaces around `=`, or `api_key=api_key,` in a
@@ -711,7 +721,10 @@ a secret-named key, at any depth or after a `--flag`, is hidden whole unless it
 runs something, so a `credential_process` command stays readable. A `true`,
 `false` or `null` is never hidden. Inside a secret-named object, a member such
 as `value` or `data` is hidden too, but one that describes it (`url`, `type`,
-`region`, `profile`, `user`, `expires_at`) stays readable. The target line
+`region`, `profile`, `user`, `expires_at`) stays readable. A `value` whose
+`name` or `key` names a secret is hidden, and so is the second item of a pair
+such as `["Authorization", "Bearer …"]`. A row's one-line summary while the
+card finishes hides secrets the same way. The target line
 hides a token in a path but keeps the rest, so `***/../.ssh/authorized_keys`
 still shows the traversal.
 
