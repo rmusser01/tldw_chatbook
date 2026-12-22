@@ -322,3 +322,160 @@ def test_delegation_refuses_empty_admitted_roots_even_when_cwd_omitted_and_acp_p
         {"role": "user", "content": "first"},
         {"role": "assistant", "content": "reply:first"},
     ]
+
+
+def test_mcp_server_register_agent_delegation_tool_uses_local_tool_registration(
+    tmp_path: Path, monkeypatch
+):
+    import json
+    from tldw_chatbook.MCP import agent_delegation as ad
+    from tldw_chatbook.MCP.local_server_tools import LocalToolRegistration
+    from tldw_chatbook.MCP.server import TldwMCPServer
+
+    monkeypatch.setenv("TLDW_MCP_ALLOW_AGENT_DELEGATION", "1")
+    monkeypatch.setenv("TLDW_MCP_ADMITTED_ROOTS", str(tmp_path))
+
+    def _fake_exec(req: ad.DelegationRequest, policy: ad.DelegationPolicy) -> ad.DelegationResult:
+        return ad.DelegationResult(
+            run_id="mcp-del-test",
+            status="done",
+            answer=f"delegated:{req.prompt}",
+            provider=req.provider,
+            model=req.model,
+            mode=req.mode,
+            usage={"prompt_tokens": 10},
+        )
+
+    monkeypatch.setattr(ad, "execute_delegated_agent_turn", _fake_exec)
+
+    class _StubGatewayRuntime:
+        def __init__(self) -> None:
+            self.registrations: list[LocalToolRegistration] = []
+
+        def tool(self, *_args, **_kwargs):
+            raise AssertionError("delegate_agent_turn must use register_local_tools, not @tool()")
+
+        def register_local_tools(self, regs) -> None:
+            self.registrations.extend(regs)
+
+    runtime = _StubGatewayRuntime()
+    dummy = object.__new__(TldwMCPServer)
+    dummy.mcp = runtime
+    dummy._register_agent_delegation_tool()
+
+    assert len(runtime.registrations) == 1
+    reg = runtime.registrations[0]
+    assert isinstance(reg, LocalToolRegistration)
+    assert reg.name == "delegate_agent_turn"
+    assert reg.parameters["type"] == "object"
+    assert "prompt" in reg.parameters["required"]
+
+    tool_result = reg.handler({"prompt": "summarize", "cwd": str(tmp_path)})
+    assert tool_result.ok is True
+    parsed = json.loads(tool_result.content)
+    assert parsed["answer"] == "delegated:summarize"
+    assert parsed["status"] == "done"
+
+
+def test_mcp_server_register_agent_delegation_tool_finalizes_with_gateway_runtime(
+    tmp_path: Path, monkeypatch
+):
+    import pytest
+
+    pytest.importorskip("mcp_unified")
+    import asyncio
+    import json
+    from tldw_chatbook.MCP import agent_delegation as ad
+    from tldw_chatbook.MCP.gateway_runtime import ChatbookGatewayRuntime
+    from tldw_chatbook.MCP.server import TldwMCPServer
+
+    monkeypatch.setenv("TLDW_MCP_ALLOW_AGENT_DELEGATION", "1")
+    monkeypatch.setenv("TLDW_MCP_ADMITTED_ROOTS", str(tmp_path))
+
+    def _fake_exec(req: ad.DelegationRequest, policy: ad.DelegationPolicy) -> ad.DelegationResult:
+        return ad.DelegationResult(
+            run_id="mcp-del-test",
+            status="done",
+            answer=f"delegated:{req.prompt}",
+            provider=req.provider,
+            model=req.model,
+            mode=req.mode,
+            usage={"prompt_tokens": 10},
+        )
+
+    monkeypatch.setattr(ad, "execute_delegated_agent_turn", _fake_exec)
+
+    runtime = ChatbookGatewayRuntime(name="test", version="0.1.0", tool_descriptors=[])
+    dummy = object.__new__(TldwMCPServer)
+    dummy.mcp = runtime
+    dummy._register_agent_delegation_tool()
+    runtime.finalize()
+
+    tool_names = [t["name"] for t in runtime.list_tools()]
+    assert "delegate_agent_turn" in tool_names
+
+    raw = asyncio.run(
+        runtime.call_tool("delegate_agent_turn", {"prompt": "summarize", "cwd": str(tmp_path)})
+    )
+    assert raw["isError"] is False
+    parsed = json.loads(raw["content"][0]["text"])
+    assert parsed["answer"] == "delegated:summarize"
+    assert parsed["status"] == "done"
+
+
+def test_acp_server_id_null_notification_silence_and_envelope_precedence(tmp_path: Path):
+    import io
+    import json
+    from tldw_chatbook.ACP_Interop import acp_server as acp
+    from tldw_chatbook.Chat.headless_cli import HeadlessEvent, HeadlessTurnOutcome
+
+    def _cancelling_runner(req, _policy, emit, _cancel, _drain):
+        emit(
+            HeadlessEvent(
+                kind="text_delta",
+                run_id=req.run_id,
+                data={"delta": "hi", "sessionId": "spoofed", "updateType": "spoofed", "runId": "spoofed"},
+            )
+        )
+        return HeadlessTurnOutcome(run_id=req.run_id, status="cancelled", final_text="partial")
+
+    rpc_in = io.StringIO(
+        "\n".join(
+            [
+                json.dumps({"jsonrpc": "2.0", "id": None, "method": "initialize"}),
+                json.dumps({"jsonrpc": "2.0", "method": "unknown.notification"}),
+                json.dumps({"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": 123}}),
+                json.dumps({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": str(tmp_path)}}),
+                json.dumps({"jsonrpc": "2.0", "id": 3, "method": "shutdown"}),
+            ]
+        )
+        + "\n"
+    )
+    rpc_out = io.StringIO()
+    srv = acp.AcpJsonRpcServer(stdin=rpc_in, stdout=rpc_out, turn_runner=_cancelling_runner)
+    assert srv.serve_forever() == 0
+    frames = [json.loads(line) for line in rpc_out.getvalue().splitlines() if line.strip()]
+    # id=null got a reply; notification got NO reply; bad cwd got -32602; valid session/new succeeded
+    assert len(frames) == 4
+    assert frames[0]["id"] is None and "result" in frames[0]
+    assert frames[1]["id"] == 1 and frames[1]["error"]["code"] == -32602
+    sid = frames[2]["result"]["sessionId"]
+
+    # Run a cancelled turn: envelope keys must not be clobbered, and history stays clean
+    srv._stdin = io.StringIO(
+        "\n".join(
+            [
+                json.dumps({"jsonrpc": "2.0", "id": 4, "method": "session/prompt", "params": {"sessionId": sid, "prompt": "abort me"}}),
+                json.dumps({"jsonrpc": "2.0", "id": 5, "method": "shutdown"}),
+            ]
+        )
+        + "\n"
+    )
+    rpc_out2 = io.StringIO()
+    srv._stdout = rpc_out2
+    srv.serve_forever()
+    frames2 = [json.loads(line) for line in rpc_out2.getvalue().splitlines() if line.strip()]
+    update = next(f for f in frames2 if f.get("method") == "session/update")
+    assert update["params"]["sessionId"] == sid
+    assert update["params"]["updateType"] == "agent_message_chunk"
+    assert srv._sessions[sid].history == []

@@ -3996,7 +3996,8 @@ def _merge_user_config_over_shipped_defaults(
     Returns:
         A new merged mapping; neither input is modified.
     """
-    merged = deep_merge_dicts(
+    from tldw_chatbook.Utils.managed_policy import apply_runtime_managed_policy_overlay
+    merged = apply_runtime_managed_policy_overlay(
         DEFAULT_CONFIG_FROM_TOML, dict(settle_pre_marker_template_samples(user_config))
     )
     if isinstance(api := user_config.get("API"), Mapping) and api.get("custom_openai2_api_ip"):
@@ -4859,12 +4860,11 @@ def load_cli_config_and_ensure_existence(
         The installed configuration mapping (programmatic defaults merged
         with the on-disk config).
     """
-    from tldw_chatbook.Utils.managed_policy import apply_runtime_managed_policy_overlay
     if not force_reload:
         warm = _warm_config_cache_hit()
         if warm is not None:
             return warm
-    return apply_runtime_managed_policy_overlay(_load_cli_config_bootstrap(force_reload=force_reload).config)
+    return _load_cli_config_bootstrap(force_reload=force_reload).config
 
 
 def _setting_value_for_log(key: Any, value: Any) -> str:

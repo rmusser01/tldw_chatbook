@@ -430,10 +430,15 @@ def default_headless_turn_runner(
                     )
                 )
             if usage:
-                total_usage = dict(usage)
+                for k, v in usage.items():
+                    if isinstance(v, (int, float)) and not isinstance(v, bool):
+                        prev = total_usage.get(k, 0)
+                        total_usage[k] = (prev + v) if isinstance(prev, (int, float)) and not isinstance(prev, bool) else v
+                    else:
+                        total_usage[k] = v
                 emit(
                     HeadlessEvent(
-                        kind="usage", run_id=request.run_id, data={"usage": total_usage}
+                        kind="usage", run_id=request.run_id, data={"usage": dict(total_usage)}
                     )
                 )
 
@@ -480,12 +485,15 @@ def default_headless_turn_runner(
                 decision = approval_policy.evaluate(
                     tool_name, effective_state, parsed_args
                 )
+                tool_ok = True
                 if not decision.allowed:
                     denied_any = True
+                    tool_ok = False
                     result_text = json.dumps(
                         {"ok": False, "denied": True, "reason": decision.reason}
                     )
                 elif tool_name not in tool_executors:
+                    tool_ok = False
                     result_text = json.dumps(
                         {"ok": False, "error": f"Unknown tool: {tool_name}"}
                     )
@@ -493,12 +501,18 @@ def default_headless_turn_runner(
                     try:
                         result_text = tool_executors[tool_name](parsed_args)
                     except Exception as exc:
+                        tool_ok = False
                         result_text = json.dumps({"ok": False, "error": str(exc)})
                 emit(
                     HeadlessEvent(
                         kind="tool_result",
                         run_id=request.run_id,
-                        data={"call_id": call_id, "name": tool_name, "result": result_text},
+                        data={
+                            "call_id": call_id,
+                            "name": tool_name,
+                            "ok": tool_ok,
+                            "result": result_text,
+                        },
                     )
                 )
                 messages.append(

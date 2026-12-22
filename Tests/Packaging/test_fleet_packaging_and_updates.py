@@ -157,3 +157,27 @@ def test_semver_prerelease_ordering_and_fleet_manifest_input_validation(tmp_path
     )
     assert "linux_tarball" in out and out["linux_tarball"].is_file()
     assert "--index-url 'https://pypi.acme.internal/simple'" in out["uv"].read_text(encoding="utf-8")
+
+    # Block YAML/Ruby/shell metacharacters in URLs:
+    for bad_url in (
+        "https://example.com/a#comment",
+        "https://example.com/a;rm",
+        "https://example.com/{inject}",
+        "https://example.com/a\\b",
+    ):
+        with pytest.raises(ValueError, match="Invalid HTTPS URL"):
+            mod.render_fleet_manifests(
+                output_dir=tmp_path / "bad",
+                version="0.3.0",
+                source_url=bad_url,
+                source_sha256="a" * 64,
+                windows_installer_url="https://example.com/a.exe",
+                windows_sha256="b" * 64,
+            )
+
+
+def test_parse_semver_orders_large_prerelease_numbers_below_next_stage():
+    from tldw_chatbook.Utils.fleet_version_and_updates import parse_semver
+
+    assert parse_semver("1.0.0-alpha.99999") < parse_semver("1.0.0-beta.0")
+    assert parse_semver("1.0.0-rc.99999") < parse_semver("1.0.0")

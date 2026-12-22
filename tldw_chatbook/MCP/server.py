@@ -1203,39 +1203,98 @@ class TldwMCPServer:
     def _register_agent_delegation_tool(self):
         """Register opt-in ``delegate_agent_turn`` only when explicitly enabled.
 
-        Kept outside ``_register_tools`` so the AST-walked built-in tool
-        manifest and ``LocalMCPRuntimeDelegate`` remain untouched when disabled.
+        Uses ``register_local_tools`` so both descriptor and handler are
+        published atomically before ``self.mcp.finalize()`` while keeping the
+        AST-walked built-in ``_register_tools`` manifest untouched.
         """
+        import json
+
+        from ..Agents.agent_models import ToolResult
         from .agent_delegation import (
             DelegationRequest,
             delegation_policy_from_env,
             execute_delegated_agent_turn,
         )
+        from .local_server_tools import LocalToolRegistration
 
         if not delegation_policy_from_env().enabled:
             return
 
-        @self.mcp.tool()
-        async def delegate_agent_turn(
-            prompt: str,
-            provider: str = "tldw_server",
-            model: Optional[str] = None,
-            cwd: Optional[str] = None,
-            mode: str = "read_only",
-            timeout_s: float = 120.0,
-        ) -> Dict[str, Any]:
-            """Delegate a bounded agentic turn to Claude, DeepSeek, or ChatGPT via Chatbook."""
+        def _handle_delegate_agent_turn(arguments: Dict[str, Any]) -> ToolResult:
             policy = delegation_policy_from_env()
+            raw_timeout = arguments.get("timeout_s", 120.0)
             req = DelegationRequest(
-                prompt=prompt,
-                provider=provider,
-                model=model,
-                cwd=cwd,
-                mode=mode,  # type: ignore[arg-type] - validated fail-closed inside execute_delegated_agent_turn
-                timeout_s=timeout_s,
+                prompt=str(arguments.get("prompt") or ""),
+                provider=str(arguments.get("provider") or "tldw_server"),
+                model=(
+                    str(arguments["model"])
+                    if arguments.get("model") is not None
+                    else None
+                ),
+                cwd=(
+                    str(arguments["cwd"])
+                    if arguments.get("cwd") is not None
+                    else None
+                ),
+                mode=str(arguments.get("mode") or "read_only"),  # type: ignore[arg-type] - validated fail-closed inside execute_delegated_agent_turn
+                timeout_s=raw_timeout,  # type: ignore[arg-type] - validated fail-closed inside execute_delegated_agent_turn
             )
-            result = await asyncio.to_thread(execute_delegated_agent_turn, req, policy)
-            return result.to_mcp_dict()
+            result = execute_delegated_agent_turn(req, policy)
+            payload = json.dumps(result.to_mcp_dict(), ensure_ascii=False)
+            if result.status == "done":
+                return ToolResult(ok=True, content=payload)
+            return ToolResult(
+                ok=False,
+                content=payload,
+                error=result.error or f"delegated turn ended with status {result.status}",
+            )
+
+        self.mcp.register_local_tools(
+            [
+                LocalToolRegistration(
+                    name="delegate_agent_turn",
+                    description=(
+                        "Delegate a bounded agentic turn to Claude, DeepSeek, or "
+                        "ChatGPT via Chatbook."
+                    ),
+                    parameters={
+                        "type": "object",
+                        "properties": {
+                            "prompt": {
+                                "type": "string",
+                                "minLength": 1,
+                                "description": "Prompt to delegate to the local agent turn.",
+                            },
+                            "provider": {
+                                "type": "string",
+                                "default": "tldw_server",
+                                "description": "Target LLM provider key.",
+                            },
+                            "model": {
+                                "type": "string",
+                                "description": "Optional model override.",
+                            },
+                            "cwd": {
+                                "type": "string",
+                                "description": "Optional admitted workspace directory.",
+                            },
+                            "mode": {
+                                "type": "string",
+                                "enum": ["read_only", "sandboxed"],
+                                "default": "read_only",
+                            },
+                            "timeout_s": {
+                                "type": "number",
+                                "default": 120.0,
+                            },
+                        },
+                        "required": ["prompt"],
+                        "additionalProperties": False,
+                    },
+                    handler=_handle_delegate_agent_turn,
+                )
+            ]
+        )
 
 
 async def main() -> int:

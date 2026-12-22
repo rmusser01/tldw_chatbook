@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 import hashlib
 import hmac
 import json
+import math
 import os
 from pathlib import Path, PureWindowsPath
 import stat
@@ -236,25 +237,35 @@ def resolve_layered_config(
 
 
 def apply_runtime_managed_policy_overlay(
-    config_data: dict[str, Any],
+    builtin_defaults: Mapping[str, Any],
+    user_config: Mapping[str, Any] | None = None,
     *,
     policy_path: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Apply the OS managed policy file onto a loaded config dict (no-op if absent)."""
+    """Merge built-in defaults, user config, and the OS managed policy file.
+
+    Supports both ``(builtin_defaults, user_config)`` (full ADR-428 layered
+    precedence) and single-argument ``(config_data,)`` for backwards
+    compatibility. Security errors (symlinks, group/world-writable managed
+    policy files, malformed policy structure) fail closed and propagate.
+    """
+    if user_config is None:
+        base: Mapping[str, Any] = {}
+        usr: Mapping[str, Any] = builtin_defaults
+    else:
+        base = builtin_defaults
+        usr = user_config
     target = (
         Path(policy_path)
         if policy_path is not None
         else Path(str(default_managed_policy_path()))
     )
-    try:
-        overlay = load_managed_policy_file(target)
-    except ManagedPolicyError:
-        return config_data
+    overlay = load_managed_policy_file(target)
     if overlay is None:
-        return config_data
+        return _deep_merge(_deep_merge({}, base), usr)
     resolved = resolve_layered_config(
-        builtin_defaults={},
-        user_config=config_data,
+        builtin_defaults=base,
+        user_config=usr,
         managed_policy=overlay,
     )
     return resolved.effective
@@ -289,7 +300,15 @@ def verify_signed_policy_snapshot(
     if not isinstance(raw, Mapping):
         raise ManagedPolicyError("Signed policy snapshot must be a JSON object")
     expires_at = raw.get("expires_at")
-    if isinstance(expires_at, (int, float)):
+    if expires_at is not None:
+        if (
+            isinstance(expires_at, bool)
+            or not isinstance(expires_at, (int, float))
+            or not math.isfinite(expires_at)
+        ):
+            raise ManagedPolicySecurityError(
+                "Signed tldw_server policy snapshot has invalid expires_at"
+            )
         ts = time.time() if now is None else float(now)
         if ts >= float(expires_at):
             raise ManagedPolicySecurityError(
@@ -332,7 +351,13 @@ def cache_verified_policy_snapshot(
     try:
         if os.name == "posix":
             os.fchmod(fd, 0o600)
-        os.write(fd, envelope)
+        view = memoryview(envelope)
+        total_written = 0
+        while total_written < len(view):
+            written = os.write(fd, view[total_written:])
+            if written <= 0:
+                raise OSError("short write while caching signed policy snapshot")
+            total_written += written
     except BaseException:
         os.close(fd)
         try:

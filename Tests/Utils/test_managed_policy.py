@@ -164,3 +164,48 @@ def test_locked_keys_cannot_be_overridden_by_env_or_cli_and_support_prefix_queri
         mp.verify_signed_policy_snapshot(
             expired_payload, sig, hmac_key=secret, now=500.0, expected_server_id="srv-other"
         )
+
+    # bool or non-finite expires_at must fail closed
+    for bad_exp in (True, "never"):
+        bad_payload = json.dumps({"locked": {}, "expires_at": bad_exp}).encode("utf-8")
+        bad_sig = mp.sign_policy_snapshot(bad_payload, hmac_key=secret)
+        with pytest.raises(mp.ManagedPolicySecurityError, match="invalid expires_at"):
+            mp.verify_signed_policy_snapshot(bad_payload, bad_sig, hmac_key=secret)
+
+
+def test_runtime_config_load_and_warm_cache_honor_managed_defaults_and_locked(
+    tmp_path: Path, monkeypatch
+):
+    from tldw_chatbook import config as cfg_mod
+
+    managed_file = tmp_path / "managed.toml"
+    managed_file.write_text(
+        '[meta]\norganization = "Acme"\n\n'
+        '[defaults.chat_defaults]\nmodel = "org-default-model"\n\n'
+        '[locked.tools]\nallow_raw_cli = false\n',
+        encoding="utf-8",
+    )
+    if os.name == "posix":
+        os.chmod(managed_file, 0o644)
+    monkeypatch.setattr(mp, "default_managed_policy_path", lambda: managed_file)
+
+    merged = cfg_mod._merge_user_config_over_shipped_defaults(
+        {"tools": {"allow_raw_cli": True}}
+    )
+    # [defaults] overrides shipped built-in default when user didn't set it:
+    assert merged["chat_defaults"]["model"] == "org-default-model"
+    # [locked] overrides user config:
+    assert merged["tools"]["allow_raw_cli"] is False
+
+    # User value still overrides [defaults]:
+    merged_user = cfg_mod._merge_user_config_over_shipped_defaults(
+        {"chat_defaults": {"model": "user-chosen"}, "tools": {"allow_raw_cli": True}}
+    )
+    assert merged_user["chat_defaults"]["model"] == "user-chosen"
+    assert merged_user["tools"]["allow_raw_cli"] is False
+
+    # Tampered/symlinked managed policy fails closed (never silently ignored):
+    if os.name == "posix":
+        os.chmod(managed_file, 0o666)
+        with pytest.raises(mp.ManagedPolicySecurityError):
+            cfg_mod._merge_user_config_over_shipped_defaults({})
