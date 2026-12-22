@@ -698,7 +698,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-22, PR #3839 review r5 (same rule, on dev 6c94ae77cb, 22,428
     # measured): +3, a card press adopts the saved rows a failed poll read
     # missed: +64, 22,492, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22411,
+    # 2026-12-22, PR #3839 rebased onto dev ea7c6ad61f (same rule): 22,411 measured, +64: 22,475, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22475,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -2546,7 +2547,8 @@ _BUDGETS: dict[str, int] = {
     # raise by the change's own lines): dev measures 4,229; the pending
     # reply row's checkpoint save adds 19: 4,248, exact.
     # 2026-12-21, PR #3839 rebased onto dev e5e4419746 (same rule): 4,229 measured, +19: 4,248.
-    "tldw_chatbook/Chat/chat_persistence_service.py": 4227,
+    # 2026-12-22, PR #3839 rebased onto dev ea7c6ad61f (same rule): 4,227 measured, +19: 4,246, exact.
+    "tldw_chatbook/Chat/chat_persistence_service.py": 4246,
     "tldw_chatbook/UI/Screens/evals_screen.py": 4211,
     # 2026-11-02, TASK-37655 review (owner rule: a fix over a size ratchet
     # raises the row with a dated comment): dev 88af9f9379's 4,304 + 1 = 4,305. The
