@@ -61,6 +61,8 @@ Extended Tests/UI/test_settings_agent_budget_journeys.py to carry a keyboard sav
 Verified 106 distinct targeted tests, including the full-turn runtime invariant and an 80×24 keyboard journey. The first compact run timed out in the final resize after the save assertions. Starting Tab traversal within the budget section and resizing to the other size and back removed redundant work. The rerun passed in 196 seconds with the same 300-second timeout.
 
 Ruff, formatting, Bandit on the changed test and whitespace checks passed. The repository Ruff gate passed. The suppression check still flags the same 16 files as the earlier review. The screen preload comparison for TASK-659.6 found the same 562 modules before and after, above the 558 threshold. This closeout changes tests, documentation and Backlog only. No baseline, shipped code, dependency or license changes.
+
+Pre-merge review fixes: refused budget saves show workspace names literally, so markup in a name cannot end the app. The Tools inspector uses the workspace helper limit. Access reports no tools for character chats and shows an update that lands while its dialog opens. An over-large duration inherits the General limit. An archived workspace's invalid draft value reverts to its saved one instead of blocking the save.
 <!-- SECTION:NOTES:END -->
 
 ## Notes
