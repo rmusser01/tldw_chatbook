@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-21 19:42'
-updated_date: '2026-12-21 22:25'
+updated_date: '2026-12-22 15:00'
 labels:
   - performance
   - console
@@ -34,6 +34,7 @@ Each failure blocks an unrelated PR until its job is re-run.
 - [x] #1 Work that Console setup starts before the typing burst is not billed to typing, however slowly it runs.
 - [x] #2 A census failure names the application code that caused the billed unit, not only the DB layer.
 - [x] #3 The census still passes locally with its existing ceilings unchanged, and fails no phase that unchanged dev passes under the same load.
+- [x] #4 App sync work that launch schedules on a timer (the enrolled-Notes deletion poll) is not billed to typing, however late its first tick fires.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -45,6 +46,7 @@ Each failure blocks an unrelated PR until its job is re-run.
 4. Review round 1: settle on the Console's finite worker groups, not one more name; correct the notes.
 5. Review round 2: module-level import, an ordering comment, and notes that claim only what the evidence shows.
 6. Review round 3: give the ordering comment its real reason, rename the settle, and repeat the delayed control on the last code change.
+7. CI on 4848fb0061 failed again, from a second source the wider stack named: make the enrolled-Notes deletion poll inert in the storage-unit census, and show the same poll-in-burst control that reproduces CI's failure passes with it.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -101,6 +103,18 @@ Before typing, the census now waits until no worker in the Console's finite grou
 **What the wider settle can move.** The pre-typing settle runs with counting off, so it can only move uncounted setup work earlier. The phases that go through `phase()` (pause, idle, visit, trace, cleanup and the canary) drain their own workers; the GC pass bills one call window. None of them calls this settle.
 
 The one settle that runs with counting on is in `test_typing_census_excludes_elapsed_draft_pause_work`, after its `spend_refresh.refresh()`. That refresh's settings-summary sync can start the 1 s workspace-availability, 10 s persisted-browser-cache and 2 s sub-agent-count re-reads, all newly covered, so this settle now waits for them while counting. That test asserts its readiness-build, snapshot and row counters, which those reads do not touch, and it passed.
+
+**Second source: the enrolled-Notes deletion poll (AC #4).**
+- CI run 50914835617 on 4848fb0061 (2026-12-21) failed again with `typing (whole burst) helper_spawns: 1 > ceiling 0`. The wider stack named the caller on its first sighting: `Sync_Interop/notes_purge_sync.py` `for_library_database` → `_selected_library`, whose ChaChaNotes transaction opened a connection on executor thread `asyncio_1`.
+- That read is the app's deletion poll: `app_manual_sync.poll_enrolled_notes_deletions` → `ServerSyncService.reconcile_library_note_purges` → `for_verified_library`, which runs `for_library_database` with `asyncio.to_thread`.
+- Launch schedules the poll in `app_startup.schedule_enrolled_notes_polls`: a 5 s timer (`DEFERRED_NOTES_ORGANIZATION_WIRING_DELAY_SECONDS`), then every 60 s. It runs in the app's `notes_deletion_feed` worker group, not a Console group, so the settle does not wait for it. On a slow runner its first tick can come after the settle.
+- Fix: the storage-unit census replaces `TldwCli._poll_enrolled_notes_deletions` with a no-op, next to the TASK-33802 media-cleanup hold. Only those two launch timers call it, and no phase bills it: it is app sync work, not Console work. `monkeypatch.setattr` fails if the method is renamed.
+- Why not hold its timers paused, as the cleanup hold does: the first attempt did, and a scratch check on the real app found only one of the two timers left at the burst. `schedule_enrolled_notes_polls` keeps no reference to either timer, and the event loop keeps only weak references to tasks. So a paused timer waiting on its own `Event` can be garbage-collected. It still never fires, but there is nothing left to assert on, so the no-op is the simpler, checkable hold.
+- Control (scratch only, `[untested]`, 2026-12-22, on base dev a7ab512ee3):
+  - Calling the poll just before the burst on 4848fb0061 reproduced CI's exact failure: `typing (whole burst) helper_spawns: 1 > ceiling 0`, with the same `notes_purge_sync` caller stack (on `asyncio_2`).
+  - The same call on f556b7508b, the fix, passed. The fix is 236068f548 after the rebase onto dev ea7c6ad61f, which touched no file this change reads.
+- The whole census file then passed, 11 of 11, at a load average of about 55.
+- Not fixed here: the required check also fails on this PR because `Tests/Performance/test_console_native_pause_probe.py` is red on dev (TASK-46509). It imports this file's `_scratch_env`, so any change here selects it.
 
 **Observation, not changed here.** Under load averages above 60 the visit phase can bill one more helper spawn than its pin (`10 > 9`), with either form and on unchanged dev. Trace maintenance went over once, with the round-0 form only; it was not seen in the round-1 form's runs or on dev. CI has not shown either.
 <!-- SECTION:NOTES:END -->
