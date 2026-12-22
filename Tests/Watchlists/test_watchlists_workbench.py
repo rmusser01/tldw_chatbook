@@ -73,7 +73,13 @@ class _BoundaryGeometryApp(App[None]):
 
     CSS_PATH = _REAL_CSS_PATH
 
-    def __init__(self, width: int, *, read_mode: bool) -> None:
+    def __init__(
+        self,
+        width: int,
+        *,
+        read_mode: bool,
+        priority_target: Region | None = None,
+    ) -> None:
         super().__init__()
         self.read_mode = read_mode
         self.layout = resolve_effective_layout(
@@ -81,7 +87,7 @@ class _BoundaryGeometryApp(App[None]):
             width=width,
             read_mode=read_mode,
             article_focus=False,
-            priority_target=None,
+            priority_target=priority_target,
         )
 
     def compose(self) -> ComposeResult:
@@ -155,6 +161,23 @@ async def test_read_real_bundle_fills_wide_body_exactly(
                 "wl-region-right_rail": 34,
             },
         )
+
+
+@pytest.mark.asyncio
+async def test_only_a_deliberate_narrow_items_open_compacts_the_reader() -> None:
+    app = _BoundaryGeometryApp(80, read_mode=True, priority_target=Region.ITEMS)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        reader = app.query_one("#wl-region-content")
+        assert reader.styles.min_width.value == 20
+        # Both panes and all three grips stay on screen.
+        assert reader.region.width >= 20
+        assert app.query_one("#wl-grip-right_rail").region.right == 80
+        # The same panes stay open here, but the reader fits again.
+        await pilot.resize_terminal(120, 24)
+        await pilot.pause()
+        assert reader.styles.min_width.value == 44
 
 
 def _assert_real_bundle_geometry(
