@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import unicodedata
 from dataclasses import dataclass
 from typing import Iterable, Iterator
 from uuid import NAMESPACE_URL, uuid5
@@ -47,7 +48,7 @@ def live_thinking_view(text: str, status: str) -> str:
     """Return what a thinking body paints: a live block's end, else all of it."""
     if status != "live" or len(text) <= LIVE_THINKING_TAIL_CHARS:
         return text
-    tail = text[-LIVE_THINKING_TAIL_CHARS:]
+    tail = text[_char_start(text, len(text) - LIVE_THINKING_TAIL_CHARS) :]
     hidden = len(text) - len(tail)
     return f"… {hidden:,} earlier characters, shown in full when thinking ends\n{tail}"
 
@@ -60,8 +61,26 @@ LIVE_THINKING_FOLD_CHARS = 1200
 
 def live_thinking_label(text: str) -> str:
     """Title a live block: its live size and a preview of its latest words."""
-    preview = " ".join(text[-160:].split())[-72:]
+    words = " ".join(text[_char_start(text, len(text) - 160) :].split())
+    preview = words[_char_start(words, len(words) - 72) :]
     return f"Thinking · {len(text):,} chars · …{preview}"
+
+
+def _char_start(text: str, start: int) -> int:
+    """Step a cut at ``start`` past code points that continue the one before.
+
+    A2 review round 1: a tail cut in a combining mark, a ZWJ sequence or a
+    variation selector painted half a character.
+    """
+    start = max(0, start)
+    while start < len(text) and (
+        unicodedata.combining(text[start])
+        or "\ufe00" <= text[start] <= "\ufe0f"
+        or text[start] == "\u200d"
+        or (start and text[start - 1] == "\u200d")
+    ):
+        start += 1
+    return start
 
 
 def thinking_is_long(assistant: ConsoleChatMessage, block_id: str) -> bool:

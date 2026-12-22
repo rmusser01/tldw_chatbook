@@ -93,3 +93,30 @@ def test_a_short_or_ended_block_is_painted_as_it_is():
 
     assert live_thinking_view("short", "live") == "short"
     assert live_thinking_view(LONG, "complete") == LONG
+
+
+# A2 review round 1: the tail must not start inside a character.
+@pytest.mark.parametrize(
+    "joiner",
+    [
+        "e\u0301",  # e + combining acute
+        "\U0001F468\u200d\U0001F469",  # man ZWJ woman
+        "\u2764\ufe0f",  # heart + variation selector 16
+    ],
+)
+def test_the_tail_never_starts_inside_a_character(joiner):
+    from tldw_chatbook.Chat.console_turn_grouping import (
+        live_thinking_label,
+        live_thinking_view,
+    )
+
+    # The cut lands one code point into the joined character.
+    text = "x" * 50 + joiner + "y" * (LIVE_THINKING_TAIL_CHARS - len(joiner) + 1)
+    view = live_thinking_view(text, "live")
+    tail = view.split("\n", 1)[1]
+
+    assert tail[0] == "y" and text.endswith(tail)
+    # The title's 72-character preview is cut the same way.
+    label_text = "z" * 30 + joiner + "w" * (72 - len(joiner) + 1)
+    preview = live_thinking_label(label_text).split("…", 1)[1]
+    assert preview[0] == "w" and label_text.endswith(preview)
