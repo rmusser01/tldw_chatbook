@@ -2561,43 +2561,61 @@ def adopt_rows_saved_elsewhere(
 
     A window that opened the chat before another window's reply began has no
     node for that reply, so its Retry anyway and Discard could not find it
-    (PR #3839 review r3). The rows this tree lacks join it, parents first, as
-    a chat open builds them: the recovery owner's rows keep their persisted
-    ids (TASK-33662), and the active path follows the saved cursor.
+    (PR #3839 review r3). Only the missing rows are read: the parent chains of
+    the owner's reply and of the saved cursor's leaf, each up to the first row
+    this tree has (review r4: a whole-tree read took seconds on the UI
+    thread). They join the tree parents first, built as a chat open builds
+    them, and the owner's rows keep their persisted ids (TASK-33662), and the
+    active path follows the saved cursor.
     """
-    from .chat_conversation_service import ChatConversationService
     from .console_conversation_hydration import console_messages_from_conversation_tree
 
-    # ponytail: one whole-tree read on the UI thread, once per writer that let
-    # go; move it to a worker if a long chat's read measures over 100 ms.
-    tree = ChatConversationService(database).get_conversation_tree(
-        conversation_id, root_limit=10_000, depth_cap=10_000
-    )
     nodes = store._nodes_by_session.get(session_id, {})
     native = {
         n.persisted_message_id: n.id for n in nodes.values() if n.persisted_message_id
     }
     recovery = store.dispatch_recovery_for_session(session_id)
+    leaf = database.get_conversation_active_cursor(conversation_id)[0]
+    rows: list[Mapping[str, Any]] = []  # every read happens before any change
+    seen = set(native)
+    for start in (getattr(recovery, "assistant_message_id", None), leaf):
+        chain, row_id = [], start
+        while row_id and row_id not in seen:
+            seen.add(row_id)
+            row = database.get_message_by_id(row_id)
+            if not row or row.get("conversation_id") != conversation_id:
+                break
+            chain.append(row)
+            row_id = row.get("parent_message_id")
+        rows.extend(reversed(chain))
+    built = {
+        message.persisted_message_id: message
+        for message in console_messages_from_conversation_tree(
+            {"root_threads": [dict(row) for row in rows]}, db=database
+        )
+    }
     owners = {
         getattr(recovery, "assistant_message_id", None),
         getattr(getattr(recovery, "checkpoint", None), "user_message_id", None),
     } - store._message_session_index.keys()
     row_copy = unconfirmed_row_copy(recovery)
-    for node in console_messages_from_conversation_tree(tree, db=database):
-        saved_id = node.persisted_message_id
-        if saved_id in native or node.role.value == "tool":
+    for row in rows:
+        saved_id, saved_parent = str(row["id"]), row.get("parent_message_id")
+        node = built.get(saved_id)
+        if node is None or node.role.value == "tool":  # transparent, as on open
+            native[saved_id] = native.get(saved_parent)
             continue
         added = dataclasses.replace(
             node,
             id=saved_id if saved_id in owners else node.id,
+            parent_message_id=saved_parent,
             dispatch_row_copy=row_copy.get(saved_id),
         )
-        parent = native.get(node.parent_message_id)
+        parent = native.get(saved_parent)
         store._register_tree_node(session_id, added, parent_native_id=parent)
         store._restored_tree_message_ids.add(added.id)
         native[saved_id] = added.id
-    leaf = database.get_conversation_active_cursor(conversation_id)[0]
-    if leaf in native:
+    if native.get(leaf):
         store._active_leaf_by_session[session_id] = native[leaf]
     store._recompute_active_path(session_id)
     store._bump_payload_revision(session_id)

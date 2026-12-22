@@ -322,28 +322,9 @@ async def test_a_window_opened_before_the_other_reply_started_is_refused_too(
     assert checkpoints(console.db) == [] and lock_files(console.db) == []
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("press", ["discard", "retry", "finished"])
-@pytest.mark.parametrize("route", ["send", "regenerate"])
-async def test_a_window_opened_before_a_reply_recovers_it_when_its_writer_dies(
-    tmp_path, databases, route, press
-) -> None:
-    """Review r3, finding 1: B opened the chat before A's reply began, so A's
-    reply row is not in B's tree. A dies (its OS locks go with it; its
-    checkpoint stays). B's poll offers the reply for recovery, and the offer
-    works: Discard discards it, Retry anyway sends it once.
-
-    Red before the fix: both actions said "That response recovery action is
-    unavailable." and Send stayed blocked, because the claim looks the reply up
-    in B's own tree and the poll reloaded only the owner. ``finished``: A lives
-    and settles, and B's poll shows the saved reply (it showed nothing).
-    """
-    from tldw_chatbook.Chat.console_chat_models import CONSOLE_DISPATCH_UNKNOWN_COPY
-    from tldw_chatbook.Chat.console_dispatch_repository import dispatch_locks_for
-    from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
-        poll_dispatch_liveness,
-    )
-
+async def stale_window(tmp_path, databases, route):
+    """B opens the chat; A then starts a send or a Regenerate, which B is
+    refused while A writes it. Returns ``(A, B, A's task, A's reply id)``."""
     console = window(tmp_path, databases)
     _user_id, reply_id = await first_turn(console)
     other = await relaunch(second_window(console, databases), conversation_of(console))
@@ -356,19 +337,59 @@ async def test_a_window_opened_before_a_reply_recovers_it_when_its_writer_dies(
     refused = await other.controller.regenerate_message(_path(other)[1].id)
     assert refused.visible_copy == STILL_WRITING
     assert reply not in other.store._nodes_by_session[other.session_id]
+    return console, other, task, reply
 
+
+def polling_screen(store) -> SimpleNamespace:
+    """The screen's poll seam: a store and a repaint recorder."""
+    screen = SimpleNamespace(
+        _console_chat_controller=SimpleNamespace(store=store), repaints=[]
+    )
+    screen._sync_native_console_chat_ui = object()
+    screen.call_after_refresh = screen.repaints.append
+    return screen
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("press", ["discard", "retry", "finished"])
+@pytest.mark.parametrize("route", ["send", "regenerate"])
+async def test_a_window_opened_before_a_reply_recovers_it_when_its_writer_dies(
+    tmp_path, databases, monkeypatch, route, press
+) -> None:
+    """Review r3, finding 1: B opened the chat before A's reply began, so A's
+    reply row is not in B's tree. A dies (its OS locks go with it; its
+    checkpoint stays). B's poll offers the reply for recovery, and the offer
+    works: Discard discards it, Retry anyway sends it once.
+
+    Red before the fix: both actions said "That response recovery action is
+    unavailable." and Send stayed blocked, because the claim looks the reply up
+    in B's own tree and the poll reloaded only the owner. ``finished``: A lives
+    and settles, and B's poll shows the saved reply (it showed nothing).
+    Review r4: only the missing rows are read, never the whole tree (a long
+    chat's tree read took seconds on the UI thread).
+    """
+    from tldw_chatbook.Chat.console_chat_models import CONSOLE_DISPATCH_UNKNOWN_COPY
+    from tldw_chatbook.Chat.console_dispatch_repository import dispatch_locks_for
+    from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
+        poll_dispatch_liveness,
+    )
+
+    console, other, task, reply = await stale_window(tmp_path, databases, route)
     if press == "finished":
         assert (await finish(console, task)).accepted
     else:
         dispatch_locks_for(console.store).release_all()  # A is killed
-    screen = SimpleNamespace(
-        _console_chat_controller=SimpleNamespace(store=other.store),
-        repaints=[],
+    screen = polling_screen(other.store)
+    tree_reads: list[tuple] = []
+    whole_tree = other.db.get_message_tree_rows_for_conversation_page
+    monkeypatch.setattr(
+        other.db,
+        "get_message_tree_rows_for_conversation_page",
+        lambda *a, **k: tree_reads.append(a) or whole_tree(*a, **k),
     )
-    screen._sync_native_console_chat_ui = object()
-    screen.call_after_refresh = screen.repaints.append
     try:
         assert poll_dispatch_liveness(screen) is True
+        assert tree_reads == []
         if press == "finished":
             saved = next(m for m in _path(other) if m.persisted_message_id == reply)
             assert (saved.content, saved.assistant_generation_state) == (
