@@ -118,41 +118,71 @@ def _default_keyring_store() -> Any | None:
         return None
 
 
-def _read_keyring_secret(store: Any, server_id: str, purpose: str) -> str | None:
+def _read_keyring_secret(
+    store: Any,
+    server_id: str,
+    purpose: str,
+    *,
+    profile_id: str | None = None,
+) -> str | None:
     if store is None or not server_id:
         return None
-    try:
-        val = store.get_secret(server_id, purpose)
-    except Exception:
-        return None
+    val: Any = None
+    get_scoped = getattr(store, "get_scoped_secret", None)
+    if callable(get_scoped):
+        try:
+            from tldw_chatbook.runtime_policy.server_credentials import (
+                ServerCredentialScope,
+            )
+
+            scope = ServerCredentialScope(
+                server_profile_id=profile_id or server_id,
+                normalized_origin=server_id,
+                credential_type=purpose,
+            )
+            val = get_scoped(scope)
+        except Exception:
+            val = None
+    if val is None:
+        try:
+            val = store.get_secret(server_id, purpose)
+        except Exception:
+            return None
     cleaned = without_ciphertext(val)
     if isinstance(cleaned, str) and cleaned.strip():
         return cleaned.strip()
     return None
 
 
-def _resolve_active_server_context(
+def _resolve_active_server_binding(
     app_config: Mapping[str, Any] | None,
-) -> tuple[str | None, str | None, str | None, str | None]:
-    """Best-effort resolve active server URL, auth_mode, secret, and server_id via RuntimeServerContextProvider."""
-    if app_config is None:
-        return None, None, None, None
+    normalized_base: str | None = None,
+) -> tuple[str | None, str | None]:
+    """Resolve ``(active_server_id, credential_profile_id)`` via runtime_policy."""
+    active_server_id: str | None = None
+    profile_id: str | None = None
     try:
         from tldw_chatbook.runtime_policy.bootstrap import (
-            build_runtime_server_context_provider_from_config,
+            _normalize_server_identity,
+            derive_configured_server_binding,
         )
 
-        provider = build_runtime_server_context_provider_from_config(app_config)
-        active = provider.get_active_context()
-        url = str(getattr(active, "base_url", "") or "").strip() or None
-        mode = str(getattr(active, "auth_mode", "") or "").strip().lower() or None
-        sid = str(getattr(active, "server_id", "") or "").strip() or None
-        raw_secret = getattr(active, "auth_token", None) or getattr(active, "api_key", None)
-        cleaned = without_ciphertext(raw_secret)
-        secret = cleaned.strip() if isinstance(cleaned, str) and cleaned.strip() else None
-        return url, mode, secret, sid
+        if app_config is not None:
+            binding = derive_configured_server_binding(app_config)
+            active_server_id = binding.active_server_id
+        if not active_server_id and normalized_base:
+            active_server_id, _label = _normalize_server_identity(normalized_base)
     except Exception:
-        return None, None, None, None
+        active_server_id = normalized_base or None
+    try:
+        from tldw_chatbook.runtime_policy.server_context import (
+            default_server_credential_profile_id,
+        )
+
+        profile_id = default_server_credential_profile_id()
+    except Exception:
+        profile_id = None
+    return active_server_id, profile_id
 
 
 def _screen_placeholder_base_url(raw_base: str) -> str:
@@ -188,6 +218,7 @@ def resolve_tldw_server_gateway_connection(
     auth_mode: str | None = None,
     credential_store: Any | None = None,
     server_id: str | None = None,
+    allow_keyring: bool = True,
 ) -> TldwServerGatewayConnection:
     """Resolve ``tldw_server`` URL and keyring/config credentials fail-closed."""
     effective_app_config: Mapping[str, Any] | None = app_config
@@ -214,15 +245,8 @@ def resolve_tldw_server_gateway_connection(
             if isinstance(raw_srv, Mapping):
                 provider_settings = raw_srv
 
-    ctx_url, ctx_mode, ctx_secret, ctx_server_id = (
-        _resolve_active_server_context(effective_app_config)
-        if credential_store is None and server_id is None
-        else (None, None, None, None)
-    )
-
     raw_base_candidate = str(
         api_base_url
-        or ctx_url
         or api_cfg.get("base_url")
         or api_cfg.get("api_url")
         or api_cfg.get("url")
@@ -242,16 +266,17 @@ def resolve_tldw_server_gateway_connection(
         )
     normalized_base = raw_base.rstrip("/")
 
+    derived_server_id, profile_id = _resolve_active_server_binding(
+        effective_app_config, normalized_base
+    )
     resolved_server_id = str(
         server_id
-        or ctx_server_id
         or api_cfg.get("server_id")
         or api_cfg.get("active_server_id")
+        or derived_server_id
         or ""
     ).strip()
-    mode = str(
-        auth_mode or ctx_mode or api_cfg.get("auth_mode") or ""
-    ).strip().lower()
+    mode = str(auth_mode or api_cfg.get("auth_mode") or "").strip().lower()
 
     explicit_secret = without_ciphertext(api_key)
     secret: str | None = (
@@ -260,23 +285,26 @@ def resolve_tldw_server_gateway_connection(
         else None
     )
 
-    if secret is None and ctx_secret:
-        secret = ctx_secret
-
     store = credential_store
-    if secret is None and resolved_server_id:
+    if secret is None and resolved_server_id and (allow_keyring or store is not None):
         if store is None:
             store = _default_keyring_store()
         if mode in {"bearer", "custom_token"}:
             secret = _read_keyring_secret(
-                store, resolved_server_id, "bearer_token"
-            ) or _read_keyring_secret(store, resolved_server_id, "access_token")
+                store, resolved_server_id, "bearer_token", profile_id=profile_id
+            ) or _read_keyring_secret(
+                store, resolved_server_id, "access_token", profile_id=profile_id
+            )
         else:
-            secret = _read_keyring_secret(store, resolved_server_id, "api_key")
+            secret = _read_keyring_secret(
+                store, resolved_server_id, "api_key", profile_id=profile_id
+            )
             if secret is None:
                 bearer = _read_keyring_secret(
-                    store, resolved_server_id, "bearer_token"
-                ) or _read_keyring_secret(store, resolved_server_id, "access_token")
+                    store, resolved_server_id, "bearer_token", profile_id=profile_id
+                ) or _read_keyring_secret(
+                    store, resolved_server_id, "access_token", profile_id=profile_id
+                )
                 if bearer:
                     secret = bearer
                     mode = "bearer"
@@ -651,8 +679,11 @@ async def discover_gateway_models(
     list_providers_fn = getattr(
         catalog_service, "list_providers", None
     ) or getattr(catalog_service, "list_llm_providers", None)
-    list_models_fn = getattr(catalog_service, "list_models", None) or getattr(
-        catalog_service, "list_llm_models", None
+    list_models_fn = (
+        getattr(catalog_service, "list_model_metadata", None)
+        or getattr(catalog_service, "get_llm_models_metadata", None)
+        or getattr(catalog_service, "list_models", None)
+        or getattr(catalog_service, "list_llm_models", None)
     )
     if not callable(list_providers_fn) or not callable(list_models_fn):
         raise TypeError(
@@ -665,12 +696,20 @@ async def discover_gateway_models(
         else providers_resp
     ) or []
     configured_providers: set[str] = set()
+    saw_provider_rows = False
     for row in raw_providers:
         if not isinstance(row, Mapping):
             continue
         name = str(row.get("name") or row.get("provider") or row.get("id") or "").strip().lower()
-        is_ready = row.get("configured", row.get("enabled", row.get("available", True)))
-        if name and bool(is_ready):
+        if not name:
+            continue
+        saw_provider_rows = True
+        is_ready = True
+        for key in ("is_configured", "configured", "enabled", "available"):
+            if key in row and row[key] is not None:
+                is_ready = bool(row[key])
+                break
+        if is_ready:
             configured_providers.add(name)
 
     models_resp = await list_models_fn()
@@ -682,12 +721,18 @@ async def discover_gateway_models(
     entries: list[GatewayModelEntry] = []
     seen: set[str] = set()
     for row in raw_models:
-        if not isinstance(row, Mapping):
+        if isinstance(row, str):
+            model_id = row.strip()
+            prov_raw = ""
+            display_raw = ""
+        elif isinstance(row, Mapping):
+            model_id = str(row.get("id") or row.get("model") or row.get("name") or "").strip()
+            prov_raw = str(row.get("provider") or row.get("api_provider") or "").strip().lower()
+            display_raw = str(row.get("display_name") or row.get("label") or "").strip()
+        else:
             continue
-        model_id = str(row.get("id") or row.get("model") or row.get("name") or "").strip()
         if not model_id:
             continue
-        prov_raw = str(row.get("provider") or row.get("api_provider") or "").strip().lower()
         inferred_prov, clean_model = infer_gateway_upstream_provider(
             model_id, explicit_provider=prov_raw or None
         )
@@ -695,13 +740,13 @@ async def discover_gateway_models(
             continue
         if allowed and inferred_prov not in allowed:
             continue
-        if configured_providers and inferred_prov not in configured_providers:
+        if saw_provider_rows and inferred_prov not in configured_providers:
             continue
         qualified = f"{inferred_prov}/{clean_model}"
         if qualified in seen:
             continue
         seen.add(qualified)
-        display = str(row.get("display_name") or row.get("label") or clean_model).strip()
+        display = display_raw or clean_model
         entries.append(
             GatewayModelEntry(
                 provider=inferred_prov,

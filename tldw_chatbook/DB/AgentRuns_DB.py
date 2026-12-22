@@ -322,12 +322,15 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
             if self.is_memory_db or self._read_only
             else _run_leases.owners_dir_for_db(self.db_path_str)
         )
-<<<<<<< HEAD
-        self._owner_lease = (
-            None
-            if self.is_memory_db or self._read_only
-            else (owner_lease or _run_leases.get_or_acquire_process_lease(self.db_path_str))
-        )
+        if self.is_memory_db or self._read_only:
+            self._owner_lease = None
+        elif owner_lease is not None:
+            self._owner_lease = owner_lease
+        else:
+            try:
+                self._owner_lease = _run_leases.get_or_acquire_process_lease(self.db_path_str)
+            except OSError:
+                self._owner_lease = None
         if not self._read_only:
             self._require_execution_owner()
             reject_incompatible_preview(self.db_path_str)
@@ -352,19 +355,6 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
         # A writable owner has initialized schema; read-only handles never do.
         # Reconcile once per file per process (skipping live sibling leases).
         if reconcile_on_init and not self._read_only:
-=======
-        if self.is_memory_db:
-            self._owner_lease = None
-        elif owner_lease is not None:
-            self._owner_lease = owner_lease
-        else:
-            try:
-                self._owner_lease = _run_leases.get_or_acquire_process_lease(self.db_path_str)
-            except OSError:
-                self._owner_lease = None
-        # Reconcile orphaned runs once per file per process (skips live sibling leases).
-        if reconcile_on_init:
->>>>>>> 0a56a5d1bc (fix(gate-1): address Carbon code review findings across TASK-48300..48309)
             try:
                 self.reconcile_orphaned_runs()
             except Exception as exc:  # noqa: BLE001 — reconcile is best-effort
