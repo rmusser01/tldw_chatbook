@@ -481,7 +481,7 @@ class LoopDeps:
     # result omits only that exact call from review and approval Trace rows;
     # exceptions fail closed by keeping the call on the ordinary review path.
     is_tool_call_preauthorized: Callable[[ToolCall], bool] | None = None
-    classify_one_way_door: Callable[[ToolCall], Any] | None = None  # ADR-416
+    classify_one_way_door: Callable[[ToolCall], Any] | None = None  # ADR-419
     # Optional post-review/pre-dispatch observation seam. The runtime calls
     # it once with only calls whose effective review verdict is `proceed`.
     # It runs after project-instruction preparation and review, but before

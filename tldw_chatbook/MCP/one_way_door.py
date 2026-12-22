@@ -1,4 +1,4 @@
-"""Single-source-of-truth classifier for Console "one-way door" actions (ADR-416).
+"""Single-source-of-truth classifier for Console "one-way door" actions (ADR-419).
 
 Pure, UI-free, lazily imported module classifying irreversible actions across
 two layers:
@@ -410,7 +410,7 @@ def coerce_one_way_door_verdict(verdict: Any) -> str:
 
 
 class OneWayDoorStampStore:
-    """Thread-safe, single-use, call-id + args-fingerprint stamp store (ADR-416).
+    """Thread-safe, single-use, call-id + args-fingerprint stamp store (ADR-419).
 
     Every stamp is keyed by ``(run_id, call_id)`` and stores the coerced verdict
     (``"approve_once"`` or ``"deny"``), canonical SHA-256 fingerprint of
@@ -1692,7 +1692,7 @@ def is_one_way_door_tool_call(
     classify_one_way_door: Callable[[Any], Any] | None,
     call: Any,
 ) -> bool:
-    """Return True when runtime ``call`` matches ADR-416 Layer A or Layer B."""
+    """Return True when runtime ``call`` matches ADR-419 Layer A or Layer B."""
     if classify_one_way_door is not None:
         return classify_one_way_door(call) is not None
     if classify_invocation_one_way_door("", call.name, call.args) is not None:

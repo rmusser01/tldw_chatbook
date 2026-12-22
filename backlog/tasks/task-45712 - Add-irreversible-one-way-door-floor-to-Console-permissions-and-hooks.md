@@ -15,7 +15,7 @@ references:
   - Docs/Architecture/mcp-hub.md
   - backlog/decisions/325-workspace-assistant-defaults.md
   - backlog/decisions/345-console-run-hooks.md
-  - backlog/decisions/416-console-one-way-door-permission-floor.md
+  - backlog/decisions/419-console-one-way-door-permission-floor.md
   - https://www.youtube.com/watch?v=O_zcc6Xl12g
 priority: high
 ---
@@ -39,7 +39,7 @@ Introduce an explicit, non-bypassable **one-way door** safety floor across Conso
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-- **ADR:** `backlog/decisions/416-console-one-way-door-permission-floor.md` (amends `ADR-325` and `ADR-345`; `SCHEMA_VERSION` stays `1`).
+- **ADR:** `backlog/decisions/419-console-one-way-door-permission-floor.md` (amends `ADR-325` and `ADR-345`; `SCHEMA_VERSION` stays `1`).
 - **Design spec:** `Docs/superpowers/specs/2026-12-14-console-one-way-door-floor-design.md`
 - **Implementation plan:** `Docs/superpowers/plans/2026-12-14-console-one-way-door-floor.md`
 - **Deliverables:**

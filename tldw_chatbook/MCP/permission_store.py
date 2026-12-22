@@ -121,13 +121,13 @@ BUILTIN_HIGH_RISK_TAGS = HIGH_RISK_TAGS | frozenset({"reads", "network"})
 #: spec). Its Hub row exists so the two reads can be set to Allow; an Allow
 #: on the save shows as floored Ask instead of silently skipping the card.
 ALWAYS_ASK_TOOLS = frozenset({("local:__local__", "character_save")})
-#: Tags marking a tool as an irreversible "one-way door" (ADR-416). Any
+#: Tags marking a tool as an irreversible "one-way door" (ADR-419). Any
 #: standing ``allow`` (explicit override, server/global/builtin default,
 #: named workspace profile, session grant, or arg rule) is floored to
 #: per-call ``ask``. Owned here so boot-path modules add zero imports.
 ONE_WAY_DOOR_TAGS = frozenset({"destructive", "irreversible"})
 #: Extensible explicit registry of ``(server_key, tool_name)`` pairs always
-#: treated as tool-level one-way doors (ADR-416).
+#: treated as tool-level one-way doors (ADR-419).
 ONE_WAY_DOOR_TOOLS: frozenset[tuple[str, str]] = frozenset()
 _READ_ONLY_TAGS = frozenset({"read_only", "readonly"})
 _EXTERNAL_ONE_WAY_DOOR_NAME_RE = re.compile(
@@ -165,7 +165,7 @@ def is_tool_one_way_door(
     *,
     source: str = "",
 ) -> bool:
-    """Return whether a tool matches Layer-A one-way-door classification (ADR-416).
+    """Return whether a tool matches Layer-A one-way-door classification (ADR-419).
 
     Evaluates without importing ``one_way_door.py`` so boot-path permission
     resolution stays zero-overhead.
@@ -2456,9 +2456,9 @@ class EffectiveToolState:
             and/or a persisted ``config_changed`` marker).
         risk_floored: True when an *inherited* ``allow`` was downgraded to
             ``ask`` by the high-risk floor, or when any ``allow`` on a
-            one-way-door tool was downgraded to ``ask`` (ADR-416).
+            one-way-door tool was downgraded to ``ask`` (ADR-419).
         one_way_door: True when the tool is classified as a Layer-A
-            irreversible "one-way door" (ADR-416). Preserved even when
+            irreversible "one-way door" (ADR-419). Preserved even when
             ``state`` is ``deny`` so Settings UI can explain the floor.
     """
 

@@ -223,6 +223,6 @@ server-defined stage.
 
 Renumbered from ADR-079 to ADR-325 on 2026-11-03 under TASK-36943.3 (owner decision 2026-10-25: the younger file of a shared number is renumbered). ADR-079 now refers to 079-console-library-conversation-authority.md.
 
-## Amendment: Irreversible One-Way Door Floor (ADR-416, 2026-12-14)
+## Amendment: Irreversible One-Way Door Floor (ADR-419, 2026-12-14)
 
-Amended by [ADR-416](416-console-one-way-door-permission-floor.md) (TASK-45712): tools and invocations classified as irreversible "one-way doors" are floored to per-call `"ask"` (`approve_once` / `deny` only, single-use per-`call_id` + args-digest stamp, no bulk approve) above every standing `allow` grant (explicit `tool_override`, `server_default`, `global_default`, named workspace profile, exact-input arg rule, or in-memory session grant), while preserving explicit `deny` precedence and `SCHEMA_VERSION = 1`.
+Amended by [ADR-419](419-console-one-way-door-permission-floor.md) (TASK-45712): tools and invocations classified as irreversible "one-way doors" are floored to per-call `"ask"` (`approve_once` / `deny` only, single-use per-`call_id` + args-digest stamp, no bulk approve) above every standing `allow` grant (explicit `tool_override`, `server_default`, `global_default`, named workspace profile, exact-input arg rule, or in-memory session grant), while preserving explicit `deny` precedence and `SCHEMA_VERSION = 1`.

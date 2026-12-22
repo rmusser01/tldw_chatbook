@@ -145,7 +145,7 @@ def discard_local_owd_stamp(
 
 
 def local_one_way_door_match(hub: Any, args: Mapping[str, Any] | None) -> Any:
-    """Classify a local tool invocation against ADR-416 Layer A + Layer B."""
+    """Classify a local tool invocation against ADR-419 Layer A + Layer B."""
     from tldw_chatbook.MCP.one_way_door import classify_invocation_one_way_door
 
     return classify_invocation_one_way_door(
