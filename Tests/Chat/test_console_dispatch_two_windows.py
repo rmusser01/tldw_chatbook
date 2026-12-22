@@ -1395,14 +1395,17 @@ async def test_a_live_ledger_and_another_windows_retry_give_one_reason(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stop", ["not_sent", "threshold"])
 async def test_a_not_sent_card_another_window_writes_gives_only_that_reason(
-    tmp_path, databases, monkeypatch
+    tmp_path, databases, monkeypatch, stop
 ) -> None:
     """A turn refused before dispatch is noted; then another window's Retry writes it.
 
     Red before: the "Not sent" presentation replaced the held-elsewhere one,
     so the card read "Not sent — … then Discard and Resend" with Retry and
-    Discard disabled for two different reasons.
+    Discard disabled for two different reasons. ``threshold`` (review r4): a
+    turn that stopped at the compaction threshold (TASK-46522) offers no Send
+    without compacting while another window writes it.
     """
     from tldw_chatbook.Chat import console_predispatch_block as block
     from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
@@ -1414,8 +1417,13 @@ async def test_a_not_sent_card_another_window_writes_gives_only_that_reason(
         console, databases, monkeypatch
     )
     owner = console.store.dispatch_recovery_for_presentation(console.session_id)
+    note = (
+        block.note_predispatch_block
+        if stop == "not_sent"
+        else block._note_threshold_stop
+    )
     try:
-        block.note_predispatch_block(owner.assistant_message_id)
+        note(owner.assistant_message_id)
         discarded = await console.controller.discard_dispatch_recovery(console.session_id)
         shown = derive_dispatch_recovery_presentation(
             console.store.dispatch_recovery_for_presentation(console.session_id)
@@ -1429,5 +1437,6 @@ async def test_a_not_sent_card_another_window_writes_gives_only_that_reason(
         ]
     finally:
         block._NOTED.pop(owner.assistant_message_id, None)
+        block._HELD.pop(owner.assistant_message_id, None)
         other.gateway.release.set()
         assert (await asyncio.wait_for(b_task, 10)).accepted
