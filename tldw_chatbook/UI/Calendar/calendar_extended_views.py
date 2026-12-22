@@ -297,7 +297,9 @@ class CalendarMonthView(VerticalScroll):
         self._selected_item_id: str | None = selected_item_id
         self._rebuild_grid(selected_item_id)
 
-    def _rebuild_grid(self, desired_id: Any = _UNSET) -> None:
+    def _rebuild_grid(
+        self, desired_id: Any = _UNSET, *, follow_selected: bool = True
+    ) -> None:
         self._weeks = build_month_grid(
             self._anchor_date, self._items, self._timezone, today=self._today
         )
@@ -308,12 +310,17 @@ class CalendarMonthView(VerticalScroll):
             self._focused_day = self._anchor_date
         focused_items = self._focused_day_items()
         candidate = self._selected_item_id if desired_id is _UNSET else desired_id
-        if candidate is not None and any(i.id == candidate for i in focused_items):
-            self._selected_item_id = candidate
-        elif focused_items:
-            self._selected_item_id = focused_items[0].id
-        else:
-            self._selected_item_id = None
+        if candidate is not None:
+            if any(i.id == candidate for i in focused_items):
+                self._selected_item_id = candidate
+                return
+            if follow_selected:
+                for cell in self._cells_by_day.values():
+                    if any(i.id == candidate for i in cell.items):
+                        self._focused_day = cell.day
+                        self._selected_item_id = candidate
+                        return
+        self._selected_item_id = focused_items[0].id if focused_items else None
 
     def _focused_day_items(self) -> tuple[CalendarViewItemResponse, ...]:
         cell = self._cells_by_day.get(self._focused_day)
@@ -373,6 +380,7 @@ class CalendarMonthView(VerticalScroll):
         timezone: str | None = None,
         selected_item_id: Any = _UNSET,
         today: date | None = None,
+        follow_selected: bool = True,
     ) -> None:
         """Replace month anchor and items, recomposing the grid and day list."""
         self._anchor_date = anchor_date
@@ -382,7 +390,7 @@ class CalendarMonthView(VerticalScroll):
             self._timezone = timezone or "UTC"
         if today is not None:
             self._today = today
-        self._rebuild_grid(selected_item_id)
+        self._rebuild_grid(selected_item_id, follow_selected=follow_selected)
         if self.is_mounted:
             self.refresh(recompose=True)
 
@@ -406,7 +414,7 @@ class CalendarMonthView(VerticalScroll):
             pass
 
     def _handle_cell_click(self, clicked_day: date, *, chain: int = 1) -> None:
-        if chain >= 2 or clicked_day == self._focused_day:
+        if chain >= 2:
             self._focused_day = clicked_day
             self.post_message(self.DayDrillRequested(clicked_day))
             return
@@ -749,7 +757,12 @@ class CalendarDayView(VerticalScroll):
 # -- Free-busy availability view ---------------------------------------------
 
 
-def _format_busy_block_text(interval: BusyInterval, *, selected: bool) -> str:
+def _format_busy_block_text(
+    interval: BusyInterval,
+    *,
+    selected: bool,
+    selected_item_id: str | None = None,
+) -> str:
     marker = "> " if selected else "  "
     start_str = interval.start_dt.strftime("%H:%M")
     end_str = (
@@ -759,7 +772,15 @@ def _format_busy_block_text(interval: BusyInterval, *, selected: bool) -> str:
         and interval.end_dt.minute == 0
         else interval.end_dt.strftime("%H:%M")
     )
-    titles = ", ".join(item.title for item in interval.items)
+    show_active_cue = (
+        selected and len(interval.items) > 1 and selected_item_id is not None
+    )
+    titles = ", ".join(
+        f"*{item.title}"
+        if show_active_cue and item.id == selected_item_id
+        else item.title
+        for item in interval.items
+    )
     ooh = " [Out of hours]" if interval.out_of_hours else ""
     return f"{marker}{start_str}-{end_str} · Busy · {titles}{ooh}"
 
@@ -782,6 +803,7 @@ class _FreeBusyItemRow(Static):
         day_index: int,
         row_index: int,
         selected: bool,
+        selected_item_id: str | None = None,
         interval: BusyInterval | None = None,
     ) -> None:
         classes = "ds-event-row calendar-freebusy-busy"
@@ -790,7 +812,11 @@ class _FreeBusyItemRow(Static):
         if selected:
             classes = f"{classes} calendar-selected"
         text = (
-            _format_busy_block_text(interval, selected=selected)
+            _format_busy_block_text(
+                interval,
+                selected=selected,
+                selected_item_id=selected_item_id,
+            )
             if interval is not None
             else _format_all_day_busy_text(primary_item, selected=selected)
         )
@@ -805,10 +831,16 @@ class _FreeBusyItemRow(Static):
         self.day_index = day_index
         self._interval = interval
 
-    def set_selected(self, selected: bool) -> None:
+    def set_selected(
+        self, selected: bool, *, selected_item_id: str | None = None
+    ) -> None:
         self.set_class(selected, "calendar-selected")
         text = (
-            _format_busy_block_text(self._interval, selected=selected)
+            _format_busy_block_text(
+                self._interval,
+                selected=selected,
+                selected_item_id=selected_item_id,
+            )
             if self._interval is not None
             else _format_all_day_busy_text(self.item, selected=selected)
         )
@@ -818,7 +850,25 @@ class _FreeBusyItemRow(Static):
         event.stop()
         for ancestor in self.ancestors:
             if isinstance(ancestor, CalendarFreeBusyView):
-                ancestor.select_item(self.item.id, emit=True)
+                target_id = self.item.id
+                if self._interval is not None and len(self._interval.items) > 1:
+                    current_id = ancestor.selected_item_id
+                    if (
+                        ancestor.active_day_index == self.day_index
+                        and current_id is not None
+                        and current_id in self.member_ids
+                    ):
+                        member_list = self._interval.items
+                        cur_idx = next(
+                            (
+                                idx
+                                for idx, member in enumerate(member_list)
+                                if member.id == current_id
+                            ),
+                            0,
+                        )
+                        target_id = member_list[(cur_idx + 1) % len(member_list)].id
+                ancestor.select_item(target_id, emit=True, day_index=self.day_index)
                 return
 
 
@@ -873,15 +923,17 @@ class _FreeBusyDayCard(Vertical):
         for interval in self.summary.busy_intervals:
             member_ids = frozenset(i.id for i in interval.items)
             primary = interval.items[0]
+            is_sel = bool(
+                self._selected_item_id is not None
+                and self._selected_item_id in member_ids
+            )
             yield _FreeBusyItemRow(
                 primary,
                 member_ids=member_ids,
                 day_index=self.day_index,
                 row_index=row_idx,
-                selected=bool(
-                    self._selected_item_id is not None
-                    and self._selected_item_id in member_ids
-                ),
+                selected=is_sel,
+                selected_item_id=self._selected_item_id if is_sel else None,
                 interval=interval,
             )
             row_idx += 1
@@ -1067,7 +1119,10 @@ class CalendarFreeBusyView(VerticalScroll):
                 and self._selected_item_id is not None
                 and self._selected_item_id in row.member_ids
             )
-            row.set_selected(is_sel)
+            row.set_selected(
+                is_sel,
+                selected_item_id=self._selected_item_id if is_sel else None,
+            )
             if is_sel:
                 row.scroll_visible(animate=False)
 
@@ -1093,14 +1148,22 @@ class CalendarFreeBusyView(VerticalScroll):
         item_id: str | None,
         *,
         emit: bool = False,
+        day_index: int | None = None,
     ) -> CalendarViewItemResponse | None:
         """Select a busy item by ID and focus its owning day card."""
         chosen: CalendarViewItemResponse | None = None
         if item_id is not None:
-            for item in self._day_selectable_items[self._active_day_index]:
-                if item.id == item_id:
-                    chosen = item
-                    break
+            if day_index is not None and 0 <= day_index < len(self._day_selectable_items):
+                for item in self._day_selectable_items[day_index]:
+                    if item.id == item_id:
+                        self._active_day_index = day_index
+                        chosen = item
+                        break
+            if chosen is None:
+                for item in self._day_selectable_items[self._active_day_index]:
+                    if item.id == item_id:
+                        chosen = item
+                        break
             if chosen is None:
                 for idx, day_items in enumerate(self._day_selectable_items):
                     for item in day_items:

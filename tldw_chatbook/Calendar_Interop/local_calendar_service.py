@@ -969,6 +969,13 @@ class LocalCalendarService:
             return occ_utc > aware_u.astimezone(timezone.utc)
         return occ_dt.astimezone(tz).date() > rule.until
 
+    @staticmethod
+    def _normalize_local_midnight(day: date, tz: tzinfo) -> datetime:
+        wall = datetime.combine(day, time.min, tzinfo=tz)
+        if isinstance(tz, ZoneInfo):
+            return wall.astimezone(timezone.utc).astimezone(tz)
+        return wall
+
     def _build_occurrence_child_fields(
         self,
         conn: sqlite3.Connection,
@@ -1021,7 +1028,7 @@ class LocalCalendarService:
             )
         else:
             default_anchor_str = (
-                datetime.combine(occ_date, time.min, tzinfo=effective_tz).isoformat()
+                self._normalize_local_midnight(occ_date, effective_tz).isoformat()
                 if current.all_day
                 else occ_dt.astimezone(effective_tz).isoformat()
             )
@@ -1038,12 +1045,9 @@ class LocalCalendarService:
                 if merged_all_day:
                     default_end = (occ_date + master_duration_days).isoformat()
                 else:
-                    default_end = (
-                        datetime.combine(occ_date, time.min, tzinfo=effective_tz).astimezone(
-                            timezone.utc
-                        )
-                        + master_duration_days
-                    ).astimezone(effective_tz).isoformat()
+                    default_end = self._normalize_local_midnight(
+                        occ_date + master_duration_days, effective_tz
+                    ).isoformat()
             elif master_duration_td is not None:
                 if merged_all_day:
                     base_d = occ_dt.astimezone(effective_tz).date()
@@ -1062,8 +1066,8 @@ class LocalCalendarService:
                     if merged_all_day:
                         default_due = due_date.isoformat()
                     else:
-                        default_due = datetime.combine(
-                            due_date, time.min, tzinfo=effective_tz
+                        default_due = self._normalize_local_midnight(
+                            due_date, effective_tz
                         ).isoformat()
                 elif due_delta_td is not None:
                     due_dt = (occ_utc + due_delta_td).astimezone(effective_tz)

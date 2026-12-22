@@ -271,6 +271,7 @@ def apply_snapshot(screen: CalendarScreen, snapshot: CalendarSnapshot) -> None:
 
 def resolve_reselection(screen: CalendarScreen) -> None:
     """Choose the next selected item ID after a snapshot or filter update."""
+    screen._reselect_follow_day = False
     if screen._reselect_calendar_item_id is not None:
         target_cal_item_id = screen._reselect_calendar_item_id
         screen._reselect_calendar_item_id = None
@@ -285,12 +286,16 @@ def resolve_reselection(screen: CalendarScreen) -> None:
         if matched is not None:
             screen._selected_item_id = matched.id
             screen._reselect_item_id = None
+            screen._reselect_follow_day = True
             return
 
-    desired = screen._reselect_item_id or screen._selected_item_id
+    explicit_reselect = screen._reselect_item_id
+    desired = explicit_reselect or screen._selected_item_id
     screen._reselect_item_id = None
     if desired is not None and any(i.id == desired for i in screen._visible_items):
         screen._selected_item_id = desired
+        if explicit_reselect is not None:
+            screen._reselect_follow_day = True
     elif screen._visible_items:
         screen._selected_item_id = screen._visible_items[0].id
     else:
@@ -537,66 +542,70 @@ def sync_views_and_inspector(screen: CalendarScreen) -> None:
         rail = screen.query_one("#calendar-filter-rail", CalendarFilterRail)
         rail.update_state(screen._calendars, screen._filter_state)
 
-        agenda = screen.query_one("#calendar-agenda-view", CalendarAgendaView)
-        agenda.update_items(
-            screen._visible_items,
-            timezone=screen._timezone,
-            selected_item_id=screen._selected_item_id,
-        )
-
-        week = screen.query_one("#calendar-week-view", CalendarWeekView)
-        week.update_items(
-            screen._week_start(),
-            screen._visible_items,
-            timezone=screen._timezone,
-            selected_item_id=screen._selected_item_id,
-        )
-
-        month = screen.query_one("#calendar-month-view", CalendarMonthView)
-        month.update_items(
-            screen._anchor_date,
-            screen._visible_items,
-            timezone=screen._timezone,
-            selected_item_id=screen._selected_item_id,
-        )
-
-        day_view = screen.query_one("#calendar-day-view", CalendarDayView)
-        day_view.update_items(
-            screen._anchor_date,
-            screen._visible_items,
-            timezone=screen._timezone,
-            selected_item_id=screen._selected_item_id,
-        )
-
-        free_busy = screen.query_one("#calendar-free-busy-view", CalendarFreeBusyView)
-        free_busy.update_items(
-            screen._week_start(),
-            screen._visible_items,
-            timezone=screen._timezone,
-            selected_item_id=screen._selected_item_id,
-        )
+        follow_selected = bool(getattr(screen, "_reselect_follow_day", False))
+        screen._reselect_follow_day = False
 
         if screen._view_mode == "agenda":
+            agenda = screen.query_one("#calendar-agenda-view", CalendarAgendaView)
+            agenda.update_items(
+                screen._visible_items,
+                timezone=screen._timezone,
+                selected_item_id=screen._selected_item_id,
+            )
             screen._selected_item_id = agenda.selected_item_id
         elif screen._view_mode == "week":
+            week = screen.query_one("#calendar-week-view", CalendarWeekView)
+            week.update_items(
+                screen._week_start(),
+                screen._visible_items,
+                timezone=screen._timezone,
+                selected_item_id=screen._selected_item_id,
+            )
             screen._selected_item_id = week.selected_item_id
         elif screen._view_mode == "month":
+            month = screen.query_one("#calendar-month-view", CalendarMonthView)
+            month.update_items(
+                screen._anchor_date,
+                screen._visible_items,
+                timezone=screen._timezone,
+                selected_item_id=screen._selected_item_id,
+                follow_selected=follow_selected,
+            )
+            if month.focused_day != screen._anchor_date:
+                screen._anchor_date = month.focused_day
+                screen._sync_header()
             screen._selected_item_id = month.selected_item_id
         elif screen._view_mode == "day":
+            day_view = screen.query_one("#calendar-day-view", CalendarDayView)
+            day_view.update_items(
+                screen._anchor_date,
+                screen._visible_items,
+                timezone=screen._timezone,
+                selected_item_id=screen._selected_item_id,
+            )
             screen._selected_item_id = day_view.selected_item_id
         elif screen._view_mode == "free_busy":
+            free_busy = screen.query_one(
+                "#calendar-free-busy-view", CalendarFreeBusyView
+            )
+            free_busy.update_items(
+                screen._week_start(),
+                screen._visible_items,
+                timezone=screen._timezone,
+                selected_item_id=screen._selected_item_id,
+            )
             screen._selected_item_id = free_busy.selected_item_id
-
-        sync_view = screen.query_one("#calendar-sync-view", CalendarSyncView)
-        sync_view.update_state(
-            source_mode=screen._effective_source_mode(),
-            accounts=screen._sync_accounts,
-            bindings=screen._sync_bindings,
-            sync_events=screen._sync_events,
-            discovered_by_account=screen._discovered_by_account,
-            capabilities=screen._capabilities,
-            auto_sync_on_open=screen._auto_sync_on_open,
-        )
+        elif screen._view_mode == "sync":
+            sync_view = screen.query_one("#calendar-sync-view", CalendarSyncView)
+            sync_view.update_state(
+                source_mode=screen._effective_source_mode(),
+                accounts=screen._sync_accounts,
+                bindings=screen._sync_bindings,
+                sync_events=screen._sync_events,
+                discovered_by_account=screen._discovered_by_account,
+                capabilities=screen._capabilities,
+                auto_sync_on_open=screen._auto_sync_on_open,
+            )
         screen._update_inspector(load_annotations=True)
     except (NoMatches, QueryError):
         pass
@@ -635,16 +644,26 @@ def select_item(
         )
 
         try:
-            agenda = screen.query_one("#calendar-agenda-view", CalendarAgendaView)
-            agenda.select_item(item_id, emit=False)
-            week = screen.query_one("#calendar-week-view", CalendarWeekView)
-            week.select_item(item_id, emit=False)
-            month = screen.query_one("#calendar-month-view", CalendarMonthView)
-            month.select_item(item_id, emit=False)
-            day_view = screen.query_one("#calendar-day-view", CalendarDayView)
-            day_view.select_item(item_id, emit=False)
-            free_busy = screen.query_one("#calendar-free-busy-view", CalendarFreeBusyView)
-            free_busy.select_item(item_id, emit=False)
+            if screen._view_mode == "agenda":
+                screen.query_one(
+                    "#calendar-agenda-view", CalendarAgendaView
+                ).select_item(item_id, emit=False)
+            elif screen._view_mode == "week":
+                screen.query_one(
+                    "#calendar-week-view", CalendarWeekView
+                ).select_item(item_id, emit=False)
+            elif screen._view_mode == "month":
+                screen.query_one(
+                    "#calendar-month-view", CalendarMonthView
+                ).select_item(item_id, emit=False)
+            elif screen._view_mode == "day":
+                screen.query_one(
+                    "#calendar-day-view", CalendarDayView
+                ).select_item(item_id, emit=False)
+            elif screen._view_mode == "free_busy":
+                screen.query_one(
+                    "#calendar-free-busy-view", CalendarFreeBusyView
+                ).select_item(item_id, emit=False)
         except (NoMatches, QueryError):
             pass
     screen._update_inspector(load_annotations=load_annotations)
@@ -705,7 +724,10 @@ def check_action(
         return (
             screen._view_mode == "month"
             and not screen._route_disabled
-            and not isinstance(focused, (Input, Button, Select, Checkbox))
+            and not any(
+                isinstance(widget, (Input, Button, Select, Checkbox))
+                for widget in (focused, *getattr(focused, "ancestors", ()))
+            )
         )
     if action in {"refresh_calendar", "focus_main_pane", "set_view"}:
         return True

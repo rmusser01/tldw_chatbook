@@ -1114,6 +1114,7 @@ class LocalCalendarDB(SQLiteStoreKernel):
                 now,
             ),
         )
+        assert cursor.lastrowid is not None
         item_id = int(cursor.lastrowid)
         if recurrence is not None:
             self._upsert_recurrence_in_tx(
@@ -2500,6 +2501,7 @@ class LocalCalendarDB(SQLiteStoreKernel):
                         now,
                     ),
                 )
+                assert cursor.lastrowid is not None
                 item_id = int(cursor.lastrowid)
             else:
                 item_id = int(existing["id"])

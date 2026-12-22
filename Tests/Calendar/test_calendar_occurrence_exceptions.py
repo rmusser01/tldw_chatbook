@@ -1304,3 +1304,36 @@ async def test_all_day_toggle_emits_half_open_end_at_and_formats_due_at():
         assert detached_timed.due_at == "2026-12-16T00:00:00+00:00"
     finally:
         svc.close()
+
+
+@pytest.mark.asyncio
+async def test_edit_occurrence_single_multiday_all_day_to_timed_preserves_civil_midnight_across_dst():
+    """Converting a multi-day all-day series to timed across spring-forward DST keeps civil 00:00 end_at."""
+    svc = LocalCalendarService(Path(":memory:"))
+    try:
+        cal = await svc.create_calendar(
+            {"name": "NY Offsite", "timezone": "America/New_York"}
+        )
+        master = await svc.create_item(
+            {
+                "calendar_id": cal.id,
+                "kind": "event",
+                "title": "Spring Summit",
+                "start_at": "2026-02-28",
+                "end_at": "2026-03-03",  # 3 civil days
+                "all_day": True,
+                "timezone": "America/New_York",
+                "recurrence": {"rrule": "FREQ=WEEKLY;COUNT=3"},
+            }
+        )
+        # Occurrence starting Sat 2026-03-07 crosses US DST spring-forward on Sun 2026-03-08
+        detached = await svc.edit_occurrence_single(
+            master.id,
+            "2026-03-07",
+            {"all_day": False},
+        )
+        assert detached.all_day is False
+        assert detached.start_at == "2026-03-07T00:00:00-05:00"
+        assert detached.end_at == "2026-03-10T00:00:00-04:00"
+    finally:
+        svc.close()

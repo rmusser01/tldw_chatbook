@@ -9,7 +9,7 @@ opens Calendar.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
@@ -35,6 +35,12 @@ if TYPE_CHECKING:
         ExternalCalendarAccountResponse,
         ExternalCalendarBindingResponse,
     )
+
+
+def _local_midnight(day: date, tz_obj: ZoneInfo) -> datetime:
+    """Return DST-normalized local midnight for ``day`` in ``tz_obj``."""
+    wall = datetime.combine(day, time.min, tzinfo=tz_obj)
+    return wall.astimezone(timezone.utc).astimezone(tz_obj)
 
 
 def scope_call(
@@ -234,23 +240,19 @@ async def load_default_snapshot(
         tz_obj = ZoneInfo(tz_name)
         if view_mode == "month":
             grid_start, grid_end = month_grid_bounds(screen._anchor_date)
-            start_dt = datetime.combine(grid_start, time.min, tzinfo=tz_obj)
-            end_dt = datetime.combine(
-                grid_end + timedelta(days=1), time.min, tzinfo=tz_obj
-            )
+            start_dt = _local_midnight(grid_start, tz_obj)
+            end_dt = _local_midnight(grid_end + timedelta(days=1), tz_obj)
         elif view_mode == "day":
-            start_dt = datetime.combine(screen._anchor_date, time.min, tzinfo=tz_obj)
-            end_dt = datetime.combine(
-                screen._anchor_date + timedelta(days=1), time.min, tzinfo=tz_obj
-            )
+            start_dt = _local_midnight(screen._anchor_date, tz_obj)
+            end_dt = _local_midnight(screen._anchor_date + timedelta(days=1), tz_obj)
         elif view_mode == "free_busy":
-            start_dt = datetime.combine(week_start, time.min, tzinfo=tz_obj)
-            end_dt = datetime.combine(
-                week_start + timedelta(days=7), time.min, tzinfo=tz_obj
-            )
+            start_dt = _local_midnight(week_start, tz_obj)
+            end_dt = _local_midnight(week_start + timedelta(days=7), tz_obj)
         else:
-            start_dt = datetime.combine(week_start, time.min, tzinfo=tz_obj)
-            end_dt = start_dt + timedelta(days=_AGENDA_WINDOW_DAYS)
+            start_dt = _local_midnight(week_start, tz_obj)
+            end_dt = _local_midnight(
+                week_start + timedelta(days=_AGENDA_WINDOW_DAYS), tz_obj
+            )
         view_resp = await scope.get_agenda(
             start_dt.isoformat(),
             end_dt.isoformat(),
@@ -502,6 +504,8 @@ def action_edit_item(screen: CalendarScreen) -> None:
         def _on_dismiss(
             patch: CalendarItemCreateRequest | CalendarItemUpdateRequest | None,
         ) -> None:
+            if not screen.is_mounted or screen._effective_source_mode() != mode:
+                return
             if isinstance(patch, CalendarItemUpdateRequest) and patch.model_fields_set:
                 screen._run_mutation(
                     scope_call(screen, "update_item", item_id, patch, mode=mode),
@@ -530,7 +534,7 @@ def action_edit_item(screen: CalendarScreen) -> None:
         and hasattr(scope, "supports_occurrence_exceptions")
         and scope.supports_occurrence_exceptions(mode=mode)
     )
-    if not supports_exceptions or not occ_start:
+    if not supports_exceptions:
         cap_notice = (
             "Connected server does not support per-occurrence recurrence "
             "exceptions; edits apply to the entire series."
@@ -541,8 +545,17 @@ def action_edit_item(screen: CalendarScreen) -> None:
                 cap_notice = str(cap_info["user_message"])
         _push_series_modal(capability_notice=cap_notice)
         return
+    if not occ_start:
+        _push_series_modal(
+            capability_notice=(
+                "Occurrence start timestamp is unavailable; edits apply to the entire series."
+            )
+        )
+        return
 
     def _on_scope_selected(chosen_scope: str | None) -> None:
+        if not screen.is_mounted or screen._effective_source_mode() != mode:
+            return
         if chosen_scope not in {"single", "following", "series"}:
             return
         if chosen_scope == "series":
@@ -554,12 +567,16 @@ def action_edit_item(screen: CalendarScreen) -> None:
         def _on_scoped_edit_dismiss(
             patch: CalendarItemCreateRequest | CalendarItemUpdateRequest | None,
         ) -> None:
+            if not screen.is_mounted or screen._effective_source_mode() != mode:
+                return
             if not isinstance(patch, CalendarItemUpdateRequest) or not patch.model_fields_set:
                 return
 
             if edit_scope == "single":
 
                 async def _single_op() -> None:
+                    if not screen.is_mounted or screen._effective_source_mode() != mode:
+                        return
                     svc = screen._get_scope_service()
                     if svc is None:
                         return
@@ -580,6 +597,8 @@ def action_edit_item(screen: CalendarScreen) -> None:
             else:
 
                 async def _following_op() -> None:
+                    if not screen.is_mounted or screen._effective_source_mode() != mode:
+                        return
                     svc = screen._get_scope_service()
                     if svc is None:
                         return
@@ -636,6 +655,8 @@ def action_delete_item(screen: CalendarScreen) -> None:
     scope = screen._get_scope_service()
 
     def _on_confirm_series(confirmed: bool | None) -> None:
+        if not screen.is_mounted or screen._effective_source_mode() != mode:
+            return
         if confirmed is True:
             screen._run_mutation(
                 scope_call(screen, "delete_item", item_id, mode=mode),
@@ -660,13 +681,31 @@ def action_delete_item(screen: CalendarScreen) -> None:
         and hasattr(scope, "supports_occurrence_exceptions")
         and scope.supports_occurrence_exceptions(mode=mode)
     )
-    if not supports_exceptions or not occ_start:
+    if not supports_exceptions:
+        delete_notice = (
+            "Connected server does not support cancelling a single occurrence."
+        )
+        if scope is not None and hasattr(scope, "occurrence_exception_capability"):
+            cap_info = scope.occurrence_exception_capability(mode=mode)
+            if isinstance(cap_info, Mapping) and cap_info.get("user_message"):
+                delete_notice = str(cap_info["user_message"])
+        screen.app.push_screen(
+            ConfirmationDialog(
+                title="Delete Recurring Series",
+                message=f"Delete entire recurring series '{item.title}'? {delete_notice}",
+                confirm_label="Delete Series",
+                cancel_label="Cancel",
+            ),
+            callback=_on_confirm_series,
+        )
+        return
+    if not occ_start:
         screen.app.push_screen(
             ConfirmationDialog(
                 title="Delete Recurring Series",
                 message=(
                     f"Delete entire recurring series '{item.title}'? "
-                    "Connected server does not support cancelling a single occurrence."
+                    "Occurrence start timestamp is unavailable; delete the entire series instead."
                 ),
                 confirm_label="Delete Series",
                 cancel_label="Cancel",
@@ -676,6 +715,8 @@ def action_delete_item(screen: CalendarScreen) -> None:
         return
 
     def _on_delete_scope(chosen_scope: str | None) -> None:
+        if not screen.is_mounted or screen._effective_source_mode() != mode:
+            return
         if chosen_scope == "single":
             screen._run_mutation(
                 scope_call(screen, "cancel_occurrence", item_id, occ_start, mode=mode),

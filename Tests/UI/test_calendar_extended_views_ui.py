@@ -393,7 +393,7 @@ async def test_calendar_local_recurring_occurrence_edit_scopes(tmp_path):
             await pilot.pause()
 
             await pilot.press("e")
-            scope_modal = await _wait_for_screen_type(
+            await _wait_for_screen_type(
                 app, pilot, CalendarOccurrenceScopeModal
             )
             await pilot.click("#calendar-scope-single")
@@ -848,3 +848,436 @@ def test_calendar_extended_views_lazy_import_and_no_timers():
     assert not any(
         "calendar_extended_views" in mod for mod in top_level_imports
     ), "calendar_screen.py must NOT import calendar_extended_views at top level"
+
+
+@pytest.mark.asyncio
+async def test_calendar_occurrence_scope_modal_cancels_cleanly_on_source_flip(tmp_path):
+    """Flipping local -> server while CalendarOccurrenceScopeModal is open must not mutate local DB."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "GET" and path == "/api/v1/calendar/calendars":
+            return httpx.Response(200, json={"items": [CALENDAR_RESPONSE], "total": 1})
+        if request.method == "GET" and path in {
+            "/api/v1/calendar/views/agenda",
+            "/api/v1/calendar/views/week",
+        }:
+            return httpx.Response(
+                200,
+                json={
+                    "start_at": "2026-12-01T00:00:00+00:00",
+                    "end_at": "2027-01-04T00:00:00+00:00",
+                    "items": [],
+                    "partial": False,
+                    "warnings": [],
+                },
+            )
+        return httpx.Response(404, json={"detail": "Not Found"})
+
+    client = _make_server_client(handler)
+    local = LocalCalendarService(db_path=tmp_path / "source_flip_guard.db")
+    active_source = ["local"]
+    try:
+        cal = await local.ensure_default_calendar(timezone="UTC")
+        master = await local.create_item(
+            CalendarItemCreateRequest(
+                calendar_id=cal.id,
+                kind="event",
+                title="Guarded Standup",
+                start_at="2026-12-08T09:00:00+00:00",
+                end_at="2026-12-08T09:30:00+00:00",
+                timezone="UTC",
+                recurrence=CalendarRecurrenceRequest(
+                    rrule="FREQ=DAILY;COUNT=3",
+                    timezone="UTC",
+                ),
+            )
+        )
+        server = ServerCalendarService(client=client)
+        scope = CalendarScopeService(
+            local_service=local,
+            server_service=server,
+            active_source_provider=lambda: active_source[0],
+        )
+        app = _ExtendedCalendarTestApp(scope, initial_date=_ANCHOR_DATE)
+        async with app.run_test(size=(130, 40)) as pilot:
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, CalendarScreen)
+            screen._timezone = "UTC"
+            screen.refresh_calendar()
+            await _wait_for_condition(
+                pilot,
+                lambda: len(screen._visible_items) == 3,
+                "3 local recurring occurrences loaded",
+            )
+
+            # Edit scope modal open -> flip local -> server -> click Single -> cancels cleanly
+            await pilot.press("e")
+            await _wait_for_screen_type(app, pilot, CalendarOccurrenceScopeModal)
+            active_source[0] = "server"
+            await pilot.click("#calendar-scope-single")
+            await _wait_for_screen_type(app, pilot, CalendarScreen)
+            await pilot.pause(0.05)
+            assert isinstance(app.screen, CalendarScreen)
+
+            # Flip back to local, reload local items, and verify delete scope modal guard
+            active_source[0] = "local"
+            screen.refresh_calendar()
+            await _wait_for_condition(
+                pilot,
+                lambda: len(screen._visible_items) == 3,
+                "local items reloaded after source flip",
+            )
+            await pilot.press("d")
+            await _wait_for_screen_type(app, pilot, CalendarOccurrenceScopeModal)
+            active_source[0] = "server"
+            await pilot.click("#calendar-scope-single")
+            await _wait_for_screen_type(app, pilot, CalendarScreen)
+            await pilot.pause(0.05)
+
+            # Local DB must remain completely untouched
+            reloaded = await local.get_item(master.id)
+            assert reloaded.title == "Guarded Standup"
+            assert reloaded.recurrence is not None
+            assert not reloaded.recurrence.exdate
+            all_rows = local.db.list_items_in_window(
+                [cal.id], "2026-12-01T00:00:00+00:00", "2026-12-31T00:00:00+00:00"
+            )
+            assert [row.id for row in all_rows] == [master.id]
+    finally:
+        await client.close()
+        local.close()
+
+
+@pytest.mark.asyncio
+async def test_calendar_missing_occurrence_timestamp_shows_accurate_notice_in_local_mode(
+    tmp_path,
+):
+    """Recurring item missing start_at/due_at in local mode gets missing-timestamp notice, not capability notice."""
+    from tldw_chatbook.UI.Calendar.calendar_models import CalendarSnapshot
+    from tldw_chatbook.tldw_api.calendar_schemas import CalendarViewItemResponse
+
+    local = LocalCalendarService(db_path=tmp_path / "missing_ts.db")
+    try:
+        cal = await local.ensure_default_calendar(timezone="UTC")
+        scope = CalendarScopeService(
+            local_service=local,
+            server_service=None,
+            active_source_provider=lambda: "local",
+        )
+        missing_ts_item = CalendarViewItemResponse.model_validate(
+            {
+                "id": "item:77:1",
+                "calendar_item_id": 77,
+                "calendar_id": cal.id,
+                "kind": "todo",
+                "source_owner": "tldw",
+                "provider_owned": False,
+                "title": "Timeless Recurring Todo",
+                "start_at": None,
+                "end_at": None,
+                "due_at": None,
+                "all_day": False,
+                "status": "confirmed",
+                "occurrence_index": 1,
+                "local_tags": [],
+                "metadata": {"timezone": "UTC"},
+            }
+        )
+
+        async def _load_snapshot() -> CalendarSnapshot:
+            return CalendarSnapshot(
+                source_mode="local",
+                view_mode="agenda",
+                window_start=date(2026, 12, 7),
+                window_end=date(2026, 12, 20),
+                timezone="UTC",
+                calendars=[cal],
+                items=[missing_ts_item],
+                capabilities=[],
+            )
+
+        class _SnapshotApp(App):
+            def on_mount(self) -> None:
+                self.push_screen(
+                    CalendarScreen(
+                        scope_service=scope,
+                        snapshot_loader=_load_snapshot,
+                        initial_date=_ANCHOR_DATE,
+                    )
+                )
+
+        app = _SnapshotApp()
+        async with app.run_test(size=(130, 40)) as pilot:
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, CalendarScreen)
+            await _wait_for_condition(
+                pilot,
+                lambda: len(screen._visible_items) == 1,
+                "missing-timestamp recurring item loaded",
+            )
+            # Item has neither start_at nor due_at so Agenda drops it from day buckets;
+            # point selection directly at the visible item to exercise action_edit/delete_item.
+            screen._selected_item_id = missing_ts_item.id
+
+            # Edit -> opens locked series modal with explicit missing-timestamp notice
+            screen.action_edit_item()
+            item_modal = await _wait_for_screen_type(app, pilot, CalendarItemModal)
+            banner = str(
+                item_modal.query_one("#calendar-item-occurrence-banner", Static).content
+            )
+            assert (
+                "Occurrence start timestamp is unavailable; edits apply to the entire series."
+                in banner
+            )
+            assert "server" not in banner.lower()
+            assert "supports single-occurrence" not in banner.lower()
+            await pilot.press("escape")
+            await _wait_for_screen_type(app, pilot, CalendarScreen)
+
+            # Delete -> opens ConfirmationDialog with explicit missing-timestamp notice
+            screen._selected_item_id = missing_ts_item.id
+            screen.action_delete_item()
+            confirm = await _wait_for_screen_type(app, pilot, ConfirmationDialog)
+            msg_text = " ".join(str(w.content) for w in confirm.query(Static))
+            assert (
+                "Occurrence start timestamp is unavailable; delete the entire series instead."
+                in msg_text
+            )
+            assert "server" not in msg_text.lower()
+    finally:
+        local.close()
+
+
+@pytest.mark.asyncio
+async def test_calendar_month_view_reselects_detached_occurrence_moved_to_another_day(
+    tmp_path,
+):
+    """Detaching a recurring occurrence onto a different day in Month view focuses that day and selects it."""
+    from tldw_chatbook.UI.Calendar.calendar_extended_views import CalendarMonthView
+
+    local = LocalCalendarService(db_path=tmp_path / "month_reselect.db")
+    try:
+        cal = await local.ensure_default_calendar(timezone="UTC")
+        await local.create_item(
+            CalendarItemCreateRequest(
+                calendar_id=cal.id,
+                kind="event",
+                title="Month Standup",
+                start_at="2026-12-08T09:00:00+00:00",
+                end_at="2026-12-08T09:30:00+00:00",
+                timezone="UTC",
+                recurrence=CalendarRecurrenceRequest(
+                    rrule="FREQ=DAILY;COUNT=3",
+                    timezone="UTC",
+                ),
+            )
+        )
+        scope = CalendarScopeService(
+            local_service=local,
+            server_service=None,
+            active_source_provider=lambda: "local",
+        )
+        app = _ExtendedCalendarTestApp(scope, initial_date=_ANCHOR_DATE)
+        async with app.run_test(size=(130, 40)) as pilot:
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, CalendarScreen)
+            screen._timezone = "UTC"
+            screen.refresh_calendar()
+            await _wait_for_condition(
+                pilot,
+                lambda: len(screen._visible_items) == 3,
+                "initial recurring items loaded",
+            )
+
+            await pilot.press("4")
+            await _wait_for_condition(
+                pilot,
+                lambda: screen.view_mode == "month"
+                and len(screen.query(".calendar-month-cell")) >= 28,
+                "month view rendered",
+            )
+            # Focus Dec 9 and detach occurrence to Dec 12
+            await pilot.press("l")
+            await pilot.pause()
+            assert screen._anchor_date == date(2026, 12, 9)
+
+            await pilot.press("e")
+            await _wait_for_screen_type(app, pilot, CalendarOccurrenceScopeModal)
+            await pilot.click("#calendar-scope-single")
+            item_modal = await _wait_for_screen_type(app, pilot, CalendarItemModal)
+            item_modal.query_one("#calendar-item-title", Input).value = "Detached On Dec 12"
+            item_modal.query_one("#calendar-item-start", Input).value = (
+                "2026-12-12T15:00:00+00:00"
+            )
+            item_modal.query_one("#calendar-item-end", Input).value = (
+                "2026-12-12T16:00:00+00:00"
+            )
+            await _submit_modal(pilot, item_modal)
+            await _wait_for_screen_type(app, pilot, CalendarScreen)
+            await _wait_for_condition(
+                pilot,
+                lambda: any(i.title == "Detached On Dec 12" for i in screen._visible_items),
+                "detached item loaded in month view",
+            )
+            month_view = screen.query_one("#calendar-month-view", CalendarMonthView)
+            assert month_view.focused_day == date(2026, 12, 12)
+            assert screen._anchor_date == date(2026, 12, 12)
+            selected = screen._selected_item()
+            assert selected is not None and selected.title == "Detached On Dec 12"
+    finally:
+        local.close()
+
+
+@pytest.mark.asyncio
+async def test_calendar_month_click_select_overlay_freebusy_cycle_and_dst_midnight(
+    tmp_path,
+):
+    """Verify Month single-vs-double click, SelectOverlay guard, Free-busy cycling, and DST midnight."""
+    from types import SimpleNamespace
+    from textual.widgets import Select
+    from tldw_chatbook.UI.Calendar.calendar_extended_views import (
+        CalendarFreeBusyView,
+        CalendarMonthView,
+    )
+    from tldw_chatbook.UI.Calendar.calendar_screen_ops import load_default_snapshot
+
+    local = LocalCalendarService(db_path=tmp_path / "polish_checks.db")
+    try:
+        cal = await local.ensure_default_calendar(timezone="UTC")
+        await local.create_item(
+            CalendarItemCreateRequest(
+                calendar_id=cal.id,
+                kind="event",
+                title="Overlap Alpha",
+                start_at="2026-12-08T09:00:00+00:00",
+                end_at="2026-12-08T10:00:00+00:00",
+                timezone="UTC",
+            )
+        )
+        await local.create_item(
+            CalendarItemCreateRequest(
+                calendar_id=cal.id,
+                kind="event",
+                title="Overlap Beta",
+                start_at="2026-12-08T09:30:00+00:00",
+                end_at="2026-12-08T10:30:00+00:00",
+                timezone="UTC",
+            )
+        )
+        scope = CalendarScopeService(
+            local_service=local,
+            server_service=None,
+            active_source_provider=lambda: "local",
+        )
+        app = _StyledExtendedCalendarTestApp(scope, initial_date=_ANCHOR_DATE)
+        async with app.run_test(size=(130, 40)) as pilot:
+
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, CalendarScreen)
+            screen._timezone = "UTC"
+            screen.refresh_calendar()
+            await _wait_for_condition(
+                pilot,
+                lambda: len(screen._visible_items) == 2,
+                "overlapping items loaded",
+            )
+
+            # 1. Month single-click on focused cell must NOT drill into Day; double-click DOES
+            await pilot.press("4")
+            await _wait_for_condition(
+                pilot,
+                lambda: screen.view_mode == "month"
+                and len(screen.query(".calendar-month-cell")) >= 28,
+                "month view ready",
+            )
+            month_view = screen.query_one("#calendar-month-view", CalendarMonthView)
+            assert month_view.focused_day == date(2026, 12, 8)
+            month_view._handle_cell_click(date(2026, 12, 8), chain=1)
+            await pilot.pause()
+            assert screen.view_mode == "month"
+
+            # SelectOverlay ancestor guard on drill_into_day
+            fake_select = Select([("A", "a")], value="a")
+            fake_overlay = SimpleNamespace(ancestors=[fake_select])
+            orig_safe_focused = screen._safe_focused
+            screen._safe_focused = lambda: fake_overlay  # type: ignore[method-assign]
+            try:
+                assert screen.check_action("drill_into_day", ()) is False
+            finally:
+                screen._safe_focused = orig_safe_focused  # type: ignore[method-assign]
+
+            month_view._handle_cell_click(date(2026, 12, 8), chain=2)
+            await _wait_for_condition(
+                pilot,
+                lambda: screen.view_mode == "day",
+                "double-click drilled into day view",
+            )
+
+            # 2. Free-busy merged row active-member cue & click cycling
+            await pilot.press("6")
+            await _wait_for_condition(
+                pilot,
+                lambda: screen.view_mode == "free_busy"
+                and len(screen.query(".calendar-freebusy-busy")) == 1,
+                "free-busy merged row rendered",
+            )
+            fb_view = screen.query_one("#calendar-free-busy-view", CalendarFreeBusyView)
+            busy_row = screen.query_one(".calendar-freebusy-busy", Static)
+            assert "*Overlap Alpha" in str(busy_row.content)
+            assert "*Overlap Beta" not in str(busy_row.content)
+
+            await pilot.click("#calendar-freebusy-item-1-0")
+            await pilot.pause()
+            assert fb_view.selected_item is not None
+            assert fb_view.selected_item.title == "Overlap Beta"
+            assert "*Overlap Beta" in str(busy_row.content)
+            assert "*Overlap Alpha" not in str(busy_row.content)
+
+            # 3. DST midnight normalization in load_default_snapshot (America/Havana 2026-03-08)
+            recorded_bounds: list[tuple[str, str]] = []
+
+            class _RecordingScope:
+                async def list_calendars(self, *, mode=None):
+                    return SimpleNamespace(items=[cal])
+
+                def get_capabilities(self, *, mode=None):
+                    return []
+
+                async def get_agenda(
+                    self,
+                    start_at: str,
+                    end_at: str,
+                    *,
+                    include_scheduled_tasks: bool = True,
+                    mode=None,
+                ):
+                    recorded_bounds.append((start_at, end_at))
+                    return SimpleNamespace(
+                        start_at=start_at,
+                        end_at=end_at,
+                        items=[],
+                        partial=False,
+                        warnings=[],
+                    )
+
+            fake_screen = SimpleNamespace(
+                _get_scope_service=lambda: _RecordingScope(),
+                _effective_source_mode=lambda: "local",
+                _view_mode="day",
+                _timezone="America/Havana",
+                _anchor_date=date(2026, 3, 8),
+                _week_start=lambda: date(2026, 3, 2),
+                _has_active_backend=lambda: True,
+            )
+            await load_default_snapshot(fake_screen)  # type: ignore[arg-type]
+            assert len(recorded_bounds) == 1
+            # On 2026-03-08 in America/Havana, 00:00 springs forward to 01:00-04:00
+            assert recorded_bounds[0][0] == "2026-03-08T01:00:00-04:00"
+            assert recorded_bounds[0][1] == "2026-03-09T00:00:00-04:00"
+    finally:
+        local.close()

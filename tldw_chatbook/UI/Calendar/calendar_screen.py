@@ -182,6 +182,7 @@ class CalendarScreen(BaseAppScreen):
         self._auto_sync_on_open = False
         self._reselect_item_id: str | None = None
         self._reselect_calendar_item_id: int | None = None
+        self._reselect_follow_day: bool = False
 
     # -- public properties & test helpers ------------------------------------
 
