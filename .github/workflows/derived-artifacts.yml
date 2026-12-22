@@ -1160,9 +1160,10 @@ jobs:
     # thirds of the census). Measured on 2026-11-29 runs: a shard pays 51 s of
     # setup and 48 s of collection whatever it holds, and the census is about
     # 450 test-minutes a run (525 at each entry's worst recorded run). The
-    # heaviest of 17 shards records 29.2 worst-case serial test-minutes (30.9
-    # min a job): 76% of the 38.25 min a 45-min cap leaves after the fixed 1.75
-    # and 5 min for a hung test's report; Tests/CI keeps 15% of it free
+    # heaviest of 17 shards recorded 29.2 worst-case serial test-minutes (30.9
+    # min a job): 76% of the 38.25 min the then 45-min cap left after the fixed
+    # 1.75 and 5 min for a hung test's report (TASK-48340, below, has today's
+    # figures); Tests/CI keeps 15% of it free
     # (GROWTH_MARGIN), about 570 new entries at 6 s. Untimed entries never count
     # against the cap (Tests/CI/test_ui_lane_durations.py). All 17 run at once:
     # 17 jobs instead of 42, 17 runners at peak instead of 21, about 9% fewer
@@ -1171,7 +1172,7 @@ jobs:
     # times are kept apart). They come only from green UI jobs of dev or main
     # runs (the nightly), never a pull request (scripts/ui_lane_durations.py).
     # Since the hybrid amendment this lane is the fallback while UI_LANE_MODE is
-    # unset; the owner accepted its 45-min cap on that ground.
+    # unset; the owner accepted its then 45-min cap on that ground.
     #
     # TASK-43230 (owner decision 2026-11-29): the one lane a light dev PR may
     # add. It runs with the full tier, or when preflight's `ui` output says the
@@ -1185,11 +1186,17 @@ jobs:
     name: UI Fast Lane
     if: (needs.preflight.outputs.full == 'true' || needs.preflight.outputs.ui == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev'))) && !(vars.UI_LANE_MODE == 'hybrid' || (github.event_name == 'workflow_dispatch' && inputs.nightly))
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_TEST_RUNNER || 'ubuntu-latest' }}
-    # TASK-48340 (owner decision 2026-12-22, "raise cap 45->55 min"): on PR runs
-    # the shards took 26-45 min against about 29 recorded test-minutes each, and
-    # shard 5 was cancelled at 45 min with 97% done and every test green three
-    # times (#3569 twice, #4026). The recorded durations are stale; re-recording
-    # them is separate work. Tests/CI/test_ui_lane_durations.py reads this cap.
+    # TASK-48340 (owner decision 2026-12-22: raise the cap 45 -> 55 min and
+    # re-record the durations): with durations last recorded on 2026-11-29 the
+    # shards took 26-45 min against about 29 recorded test-minutes, and shard 5
+    # was cancelled at 45 min with no failed test five times on 2026-12-22
+    # (#3569 twice and #4026 at 97-100%, #4257 and #4322 at 88-89%). Re-recorded
+    # from the 12-20..12-22 nightlies and re-dealt, the heaviest shard records
+    # 33.6 test-minutes: 70% of the 48.25 min this cap leaves after the fixed
+    # 1.75 and 5 min for a hung test's report (test_ui_lane_durations.py reads
+    # this cap). 55 holds on GitHub-hosted runners only: the ADR-359 self-hosted
+    # pool's controller ends a busy job at 45 min, so routing this job there
+    # (vars.CI_TEST_RUNNER) brings a 45-min limit back.
     timeout-minutes: 55
     strategy:
       # Report every shard, so one red shard does not hide another.

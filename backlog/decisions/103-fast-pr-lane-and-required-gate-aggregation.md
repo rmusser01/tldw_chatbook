@@ -428,8 +428,8 @@ As of this amendment, the `max-parallel: 17` ceiling (18 since 2026-11-07,
 19 since 2026-11-15, 21 since 2026-11-17, below), minimal dependencies, serial execution, 20-minute job cap,
 180-second test timeout and fail-closed required aggregation remain unchanged.
 2026-11-30 note (TASK-43400): that list no longer describes the lane. It runs
-17 shards at `max-parallel: 17` under a 45-minute cap, dealt by recorded
-duration; minimal dependencies, serial execution in census order, the
+17 shards at `max-parallel: 17` under a 45-minute cap (55 since 2026-12-22,
+TASK-48340, below), dealt by recorded duration; minimal dependencies, serial execution in census order, the
 180-second timeout and fail-closed aggregation still hold. A hybrid mode
 behind `UI_LANE_MODE` runs four serial streams a runner. See the two
 TASK-43400 amendments at the end of this record.
@@ -908,7 +908,7 @@ The local host is not a 4-vCPU runner, so c is unmeasured. Recording a hybrid ni
 - `Tests/UI/test_settings_console_thinking.py` stays serial-only. TASK-43517 makes it wait for its save (polling `app_config`) and then takes it off the list; this change does not edit the test.
 - Contention self-calibrates per recording, as above.
 - The switch-over needs 3 consecutive green hybrid nightlies, as above.
-- The serial lane's 45-min cap is accepted, because that lane is only the fallback while `UI_LANE_MODE` is unset.
+- The serial lane's 45-min cap is accepted, because that lane is only the fallback while `UI_LANE_MODE` is unset. (2026-12-22: raised to 55, TASK-48340, below.)
 - The weekly re-record stays manual for now. TASK-43518 automates it.
 - Five candidate re-runs per runner is the right cap.
 
@@ -998,3 +998,25 @@ aggregate checks its verdict. The change adds one eligible test job and one
 peak runner (35 eligible test jobs, 35 concurrent test runners, 36 with
 perf-guard). Existing lane topology, checks, and historical counts are
 retained. Hosted qualification still applies to the actual integration head.
+
+## Amendment (2026-12-22, TASK-48340): the serial UI lane's cap rises to 55 minutes, and its durations are re-recorded
+
+Owner decision 2026-12-22: raise the cap and re-record the durations. With the durations last recorded on 2026-11-29,
+shard 5 was cancelled at 45 minutes with no failed test in the shard on five PR runs that day:
+
+- #3569 twice, at 97%;
+- #4026, with all items run and the job cut inside pytest's durations report;
+- #4257 and #4322, at 88-89%.
+
+Each shard carried about 30 untimed entries charged 6 s each, and shard 5's took minutes. The shards ran 26-45
+minutes against about 29 recorded test-minutes.
+
+`scripts/ui_lane_durations.json` is re-recorded from the 2026-12-20 to 12-22 nightly regression runs and re-dealt.
+Keeping the committed layouts left one hybrid stream over its cap. 3,335 of 3,338 entries are timed, 508 of them from
+stream time over the run's contention. Each serial shard now records 33.6 test-minutes, past the 32.5-minute limit the
+shard-fits-its-cap pin allowed under 45, so the two changes ship together.
+
+The cap is 55 minutes on GitHub-hosted runners. The self-hosted pool's controller (ADR-359) still ends a busy job at
+45 minutes, so routing this job to that pool (`CI_TEST_RUNNER`) brings back a 45-minute limit. That pool needs either
+fewer minutes a shard or a longer controller deadline first. The 17 shards, `max-parallel: 17`, serial execution in
+census order, the 180-second test timeout and fail-closed aggregation are unchanged.
