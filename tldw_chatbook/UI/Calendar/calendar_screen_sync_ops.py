@@ -31,22 +31,26 @@ def on_add_account_requested(
 ) -> None:
     """Open CalDavAccountModal for the active Calendar source mode."""
     from tldw_chatbook.UI.Calendar.calendar_modals import CalDavAccountModal
-    from tldw_chatbook.UI.Calendar.calendar_screen_ops import scope_call
+    from tldw_chatbook.UI.Calendar.calendar_screen_ops import (
+        is_screen_active,
+        scope_call,
+    )
 
     event.stop()
     mode = screen._effective_source_mode()
 
     def _on_dismiss(req: ExternalCalendarAccountCreateRequest | None) -> None:
-        if req is not None:
-            screen._run_mutation(
-                scope_call(
-                    screen,
-                    "create_external_calendar_account",
-                    req,
-                    mode=mode,
-                ),
-                success_message=f"Added CalDAV account '{req.display_name}'",
-            )
+        if req is None or not is_screen_active(screen, mode):
+            return
+        screen._run_mutation(
+            scope_call(
+                screen,
+                "create_external_calendar_account",
+                req,
+                mode=mode,
+            ),
+            success_message=f"Added CalDAV account '{req.display_name}'",
+        )
 
     screen.app.push_screen(
         CalDavAccountModal(
@@ -61,8 +65,17 @@ def on_account_action_requested(
     screen: CalendarScreen, event: AccountActionRequested
 ) -> None:
     """Confirm deletion, open re-auth modal, or dispatch verify/discover/revoke."""
+    from tldw_chatbook.UI.Calendar.calendar_screen_ops import is_screen_active
+
     event.stop()
+    mode = screen._effective_source_mode()
     if event.action == "delete":
+        def _on_delete_confirm(ok: bool | None) -> None:
+            if ok is True and is_screen_active(screen, mode):
+                screen._account_action_worker(
+                    "delete", event.account_id, expected_mode=mode
+                )
+
         screen.app.push_screen(
             ConfirmationDialog(
                 title="Delete CalDAV Account",
@@ -70,15 +83,10 @@ def on_account_action_requested(
                 confirm_label="Delete",
                 cancel_label="Cancel",
             ),
-            callback=lambda ok: (
-                screen._account_action_worker("delete", event.account_id)
-                if ok is True
-                else None
-            ),
+            callback=_on_delete_confirm,
         )
         return
     if event.action == "reauth":
-        mode = screen._effective_source_mode()
         if mode != "local":
             return
         from tldw_chatbook.UI.Calendar.calendar_modals import CalDavReauthModal
@@ -109,17 +117,18 @@ def on_account_action_requested(
         )
 
         def _on_reauth_dismiss(req: CalDavAccountVerifyRequest | None) -> None:
-            if req is not None:
-                screen._run_mutation(
-                    scope_call(
-                        screen,
-                        "update_external_calendar_account_credentials",
-                        event.account_id,
-                        req,
-                        mode=mode,
-                    ),
-                    success_message=f"Updated credentials for account #{event.account_id}",
-                )
+            if req is None or not is_screen_active(screen, mode):
+                return
+            screen._run_mutation(
+                scope_call(
+                    screen,
+                    "update_external_calendar_account_credentials",
+                    event.account_id,
+                    req,
+                    mode=mode,
+                ),
+                success_message=f"Updated credentials for account #{event.account_id}",
+            )
 
         screen.app.push_screen(
             CalDavReauthModal(
@@ -135,9 +144,17 @@ def on_account_action_requested(
 
 
 async def execute_account_action(
-    screen: CalendarScreen, action: str, account_id: int
+    screen: CalendarScreen,
+    action: str,
+    account_id: int,
+    *,
+    expected_mode: str | None = None,
 ) -> None:
     """Execute a CalDAV account action (verify/discover/revoke/delete) in active mode."""
+    from tldw_chatbook.UI.Calendar.calendar_screen_ops import is_screen_active
+
+    if not is_screen_active(screen, expected_mode):
+        return
     scope = screen._get_scope_service()
     if scope is None:
         return
@@ -200,22 +217,26 @@ def on_bind_remote_calendar_requested(
 ) -> None:
     """Open CalDavBindingModal for a discovered remote calendar."""
     from tldw_chatbook.UI.Calendar.calendar_modals import CalDavBindingModal
-    from tldw_chatbook.UI.Calendar.calendar_screen_ops import scope_call
+    from tldw_chatbook.UI.Calendar.calendar_screen_ops import (
+        is_screen_active,
+        scope_call,
+    )
 
     event.stop()
     mode = screen._effective_source_mode()
 
     def _on_dismiss(req: ExternalCalendarBindingCreateRequest | None) -> None:
-        if req is not None:
-            screen._run_mutation(
-                scope_call(
-                    screen,
-                    "create_external_calendar_binding",
-                    req,
-                    mode=mode,
-                ),
-                success_message="Bound remote CalDAV calendar",
-            )
+        if req is None or not is_screen_active(screen, mode):
+            return
+        screen._run_mutation(
+            scope_call(
+                screen,
+                "create_external_calendar_binding",
+                req,
+                mode=mode,
+            ),
+            success_message="Bound remote CalDAV calendar",
+        )
 
     screen.app.push_screen(
         CalDavBindingModal(
@@ -233,8 +254,17 @@ def on_binding_action_requested(
     screen: CalendarScreen, event: BindingActionRequested
 ) -> None:
     """Confirm destructive binding deletion or dispatch sync/enable/disable."""
+    from tldw_chatbook.UI.Calendar.calendar_screen_ops import is_screen_active
+
     event.stop()
+    mode = screen._effective_source_mode()
     if event.action == "delete":
+        def _on_delete_confirm(ok: bool | None) -> None:
+            if ok is True and is_screen_active(screen, mode):
+                screen._binding_action_worker(
+                    "delete", event.binding_id, expected_mode=mode
+                )
+
         screen.app.push_screen(
             ConfirmationDialog(
                 title="Delete Calendar Binding",
@@ -242,20 +272,24 @@ def on_binding_action_requested(
                 confirm_label="Delete",
                 cancel_label="Cancel",
             ),
-            callback=lambda ok: (
-                screen._binding_action_worker("delete", event.binding_id)
-                if ok is True
-                else None
-            ),
+            callback=_on_delete_confirm,
         )
         return
-    screen._binding_action_worker(event.action, event.binding_id)
+    screen._binding_action_worker(event.action, event.binding_id, expected_mode=mode)
 
 
 async def execute_binding_action(
-    screen: CalendarScreen, action: str, binding_id: int
+    screen: CalendarScreen,
+    action: str,
+    binding_id: int,
+    *,
+    expected_mode: str | None = None,
 ) -> None:
     """Execute a CalDAV binding action (sync/enable/disable/delete) in active mode."""
+    from tldw_chatbook.UI.Calendar.calendar_screen_ops import is_screen_active
+
+    if not is_screen_active(screen, expected_mode):
+        return
     scope = screen._get_scope_service()
     if scope is None:
         return

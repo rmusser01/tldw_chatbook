@@ -37,6 +37,17 @@ if TYPE_CHECKING:
     )
 
 
+def is_screen_active(
+    screen: CalendarScreen, expected_mode: str | None = None
+) -> bool:
+    """Return True when ``screen`` is mounted, running, and still on ``expected_mode``."""
+    if not screen.is_mounted or not getattr(screen, "is_running", True):
+        return False
+    if expected_mode is not None and screen._effective_source_mode() != expected_mode:
+        return False
+    return True
+
+
 def scope_call(
     screen: CalendarScreen,
     method_name: str,
@@ -316,16 +327,17 @@ async def run_mutation_worker(
     reselect_item_id: str | None,
     success_message: str | None,
 ) -> None:
-    """Run a Calendar mutation thunk with post-await mount checks and refresh."""
-    if not screen.is_mounted:
+    """Run a Calendar mutation thunk with post-await mount/source checks and refresh."""
+    if not is_screen_active(screen):
         return
+    mode = screen._effective_source_mode()
     try:
         await operation_factory()
     except Exception as exc:  # noqa: BLE001
-        if screen.is_mounted:
+        if is_screen_active(screen, mode):
             screen._handle_operation_error(exc)
         return
-    if not screen.is_mounted:
+    if not is_screen_active(screen, mode):
         return
     if reselect_item_id is not None:
         screen._reselect_item_id = reselect_item_id
@@ -346,11 +358,12 @@ def action_new_calendar(screen: CalendarScreen) -> None:
     mode = screen._effective_source_mode()
 
     def _on_dismiss(request: CalendarCreateRequest | None) -> None:
-        if request is not None:
-            screen._run_mutation(
-                scope_call(screen, "create_calendar", request, mode=mode),
-                success_message=f"Created calendar '{request.name}'",
-            )
+        if request is None or not is_screen_active(screen, mode):
+            return
+        screen._run_mutation(
+            scope_call(screen, "create_calendar", request, mode=mode),
+            success_message=f"Created calendar '{request.name}'",
+        )
 
     screen.app.push_screen(
         CalendarCreateModal(default_timezone=screen._timezone, source_mode=mode),
@@ -418,14 +431,17 @@ async def open_new_item_flow(screen: CalendarScreen) -> None:
     def _on_dismiss(
         request: CalendarItemCreateRequest | CalendarItemUpdateRequest | None,
     ) -> None:
-        if not isinstance(request, CalendarItemCreateRequest):
+        if not isinstance(request, CalendarItemCreateRequest) or not is_screen_active(
+            screen, mode
+        ):
             return
 
         async def _create_op() -> None:
             svc = screen._get_scope_service()
             if svc is not None:
                 created = await svc.create_item(request, mode=mode)
-                screen._reselect_calendar_item_id = created.id
+                if is_screen_active(screen, mode):
+                    screen._reselect_calendar_item_id = created.id
 
         screen._run_mutation(_create_op, success_message=f"Created '{request.title}'")
 
@@ -516,7 +532,8 @@ def action_copy_item(screen: CalendarScreen) -> None:
             copied = await scope.copy_item(
                 item_id, CalendarItemCopyRequest(), mode=mode
             )
-            screen._reselect_calendar_item_id = copied.id
+            if is_screen_active(screen, mode):
+                screen._reselect_calendar_item_id = copied.id
 
     screen._run_mutation(
         _copy_op,
@@ -538,18 +555,19 @@ def action_edit_tags(screen: CalendarScreen) -> None:
     mode = screen._effective_source_mode()
 
     def _on_dismiss(tags: list[str] | None) -> None:
-        if tags is not None:
-            screen._run_mutation(
-                scope_call(
-                    screen,
-                    "update_local_tags",
-                    item_id,
-                    CalendarLocalTagsUpdateRequest(tags=tags),
-                    mode=mode,
-                ),
-                reselect_item_id=item.id,
-                success_message="Local tags updated",
-            )
+        if tags is None or not is_screen_active(screen, mode):
+            return
+        screen._run_mutation(
+            scope_call(
+                screen,
+                "update_local_tags",
+                item_id,
+                CalendarLocalTagsUpdateRequest(tags=tags),
+                mode=mode,
+            ),
+            reselect_item_id=item.id,
+            success_message="Local tags updated",
+        )
 
     screen.app.push_screen(
         CalendarTagsModal(item_title=item.title, current_tags=item.local_tags),
@@ -568,12 +586,13 @@ def action_add_annotation(screen: CalendarScreen) -> None:
     mode = screen._effective_source_mode()
 
     def _on_dismiss(req: CalendarAnnotationCreateRequest | None) -> None:
-        if req is not None:
-            screen._run_mutation(
-                scope_call(screen, "create_annotation", item_id, req, mode=mode),
-                reselect_item_id=item.id,
-                success_message="Annotation added",
-            )
+        if req is None or not is_screen_active(screen, mode):
+            return
+        screen._run_mutation(
+            scope_call(screen, "create_annotation", item_id, req, mode=mode),
+            reselect_item_id=item.id,
+            success_message="Annotation added",
+        )
 
     screen.app.push_screen(
         CalendarAnnotationModal(item_title=item.title),
@@ -616,7 +635,7 @@ async def open_links_modal_flow(
         return
 
     def _on_dismiss(result: Mapping[str, Any] | None) -> None:
-        if not result:
+        if not result or not is_screen_active(screen, mode):
             return
         action = result.get("action")
         if action == "create" and result.get("payload") is not None:
@@ -659,12 +678,13 @@ def action_create_reminder(screen: CalendarScreen) -> None:
         default_run = f"{default_run}T09:00:00+00:00"
 
     def _on_dismiss(req: CalendarReminderCreateRequest | None) -> None:
-        if req is not None:
-            screen._run_mutation(
-                scope_call(screen, "create_reminder", req, mode=mode),
-                reselect_item_id=item.id,
-                success_message="Reminder scheduled",
-            )
+        if req is None or not is_screen_active(screen, mode):
+            return
+        screen._run_mutation(
+            scope_call(screen, "create_reminder", req, mode=mode),
+            reselect_item_id=item.id,
+            success_message="Reminder scheduled",
+        )
 
     screen.app.push_screen(
         CalendarReminderModal(
@@ -703,7 +723,7 @@ def action_open_linked(screen: CalendarScreen) -> None:
 
 def handle_operation_error(screen: CalendarScreen, exc: Exception) -> None:
     """Format and surface Calendar operation exceptions on the screen."""
-    if not screen.is_mounted:
+    if not is_screen_active(screen):
         return
     from tldw_chatbook.Calendar_Interop.errors import (
         CalendarError,
@@ -721,6 +741,8 @@ def handle_operation_error(screen: CalendarScreen, exc: Exception) -> None:
     )
 
     if isinstance(exc, CalendarRouteDisabledError):
+        if screen._effective_source_mode() != "server":
+            return
         screen._handle_route_disabled(str(exc))
         screen.notify(
             _ROUTE_DISABLED_RECOVERY_MESSAGE, severity="warning", markup=False
