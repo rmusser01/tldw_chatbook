@@ -7,7 +7,7 @@ import re
 import sqlite3
 import subprocess
 import sys
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 from threading import Event
 
@@ -920,3 +920,156 @@ def test_caldav_rollback_refuses_a_replayable_calendar_wal(
         assert backend.values == before
         assert {path: path.read_bytes() for path in live.parent.iterdir()} == files
         assert [row.event for row in _records(tmp_path, operation)] == events
+
+
+@contextmanager
+def _caldav_replaced(tmp_path, monkeypatch, helper, *, interrupted):
+    """Replace a profile holding a live CalDAV account, optionally unfinished."""
+    from types import SimpleNamespace
+
+    from Tests.Calendar.test_local_caldav_db_and_recovery import _FakeCalDavKeyring
+    from tldw_chatbook.Backup_Recovery import credentials
+    from tldw_chatbook.Backup_Recovery.models import StorageItem
+    from tldw_chatbook.Backup_Recovery.restore_plan import plan_restore
+    from tldw_chatbook.Backup_Recovery.staging import stage_restore
+    from tldw_chatbook.Calendar_Interop.local_calendar_db import LocalCalendarDB
+
+    monkeypatch.setattr(crypto, "_package_resource_root", lambda: helper)
+    old = (credentials.CALENDAR_CALDAV_SERVICE, "caldav:" + "1" * 32)
+    backend = _FakeCalDavKeyring()
+    backend.values[old] = "captured-old-secret"
+    monkeypatch.setattr(
+        credentials, "_credential_store", lambda: SimpleNamespace(_keyring=backend)
+    )
+
+    def calendar(live):
+        source = live / "data" / "Local" / "tldw_chatbook_calendar.db"
+        source.parent.mkdir(mode=0o700, parents=True)
+        store = LocalCalendarDB(source)
+        store.create_external_account(
+            provider="caldav",
+            display_name="Work",
+            server_url="https://cal.example.com/dav/",
+            username="alice",
+            secret_ref=old[1],
+        )
+        store.close()
+        # Free pages push the file past the 16 MiB staged-text limit.
+        with closing(sqlite3.connect(source)) as db:
+            db.execute("CREATE TABLE pad(value)")
+            db.execute("INSERT INTO pad VALUES (zeroblob(?))", (17 * 1024**2,))
+            db.execute("DROP TABLE pad")
+            db.commit()
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        source.chmod(0o600)
+        assert source.stat().st_size > 16 * 1024**2
+        # An ordinary close can leave an empty WAL, which rollback restores
+        # beside the remapped database.
+        wal = Path(str(source) + "-wal")
+        assert not wal.exists()
+        wal.touch(mode=0o600)
+        key = "profile:profile:calendar.local"
+        return (
+            StorageItem(
+                "calendar.local", key, source, "included", (), shared_group="calendar"
+            ),
+            StorageItem(
+                "sqlite.transient",
+                "calendar-wal",
+                wal,
+                "intentionally_excluded",
+                (key,),
+            ),
+        )
+
+    with replacement_case(
+        tmp_path, monkeypatch, prepared=False, extras=calendar
+    ) as case:
+        archive = replacement._acquired_source(case[0], case[1], Event())
+        plan = plan_restore(
+            archive,
+            mode="replace",
+            destinations=dict((*case[1].destinations, *case[1].selectors)),
+            target=case[1].target,
+            profile_names=dict(case[1].profile_names),
+            acknowledged_credential_issues=("credential_format_unreadable",),
+        )
+        candidate = stage_restore(archive, plan, tmp_path / "reviewed", Event())
+
+        def stopped(*args, **kwargs):
+            raise KeyboardInterrupt("actual publication completed")
+
+        with monkeypatch.context() as patch:
+            if interrupted:
+                patch.setattr(publication, "finalize_candidate", stopped)
+            with pytest.raises(KeyboardInterrupt) if interrupted else nullcontext():
+                operation = replacement.replace(
+                    plan,
+                    candidate,
+                    control_root=tmp_path / "control",
+                    rollback_password=b"rollback",
+                    cancel=Event(),
+                )
+        if interrupted:
+            pending, _ = bootstrap._records(tmp_path / "bootstrap")
+            operation = pending[0]["operation_id"]
+        backend.values[old] = "someone-elses-new-secret"
+        live = case[5].parent / "data" / "Local" / "tldw_chatbook_calendar.db"
+        yield plan, backend, old, live, operation
+
+
+def _assert_caldav_remapped(backend, old, live):
+    with closing(sqlite3.connect(f"file:{live}?mode=ro", uri=True)) as db:
+        rows = db.execute(
+            "SELECT secret_ref, display_name FROM external_calendar_accounts"
+        ).fetchall()
+    ((ref, name),) = rows
+    assert re.fullmatch(r"caldav:recovery_[0-9a-f]{32}", ref)
+    assert name == "Work"
+    assert backend.values == {
+        old: "someone-elses-new-secret",
+        (old[0], ref): "captured-old-secret",
+    }
+
+
+def test_caldav_rollback_remaps_account_inside_real_maintenance(
+    tmp_path, monkeypatch, helper_resource_root
+):
+    """TASK-48343: the rewrite must use the held session, not ordinary admission."""
+    with _caldav_replaced(
+        tmp_path, monkeypatch, helper_resource_root, interrupted=True
+    ) as (_plan, backend, old, live, operation):
+        assert _recover(tmp_path, operation) == "rolled_back"
+        _assert_caldav_remapped(backend, old, live)
+        assert _records(tmp_path, operation)[-1].event == "rolled_back"
+        assert bootstrap.startup_permission(
+            tmp_path / "live" / "config.toml", tmp_path / "bootstrap"
+        )[0]
+
+
+def test_caldav_later_restore_remaps_account_inside_real_maintenance(
+    tmp_path, monkeypatch, helper_resource_root
+):
+    """TASK-48343: staging under a held session runs the same rewrite."""
+    from tldw_chatbook.Backup_Recovery import recovery_copies
+    from tldw_chatbook.Backup_Recovery.later_rollback import preview_rollback
+
+    with _caldav_replaced(
+        tmp_path, monkeypatch, helper_resource_root, interrupted=False
+    ) as (plan, backend, old, live, operation):
+        approved = preview_rollback(
+            operation,
+            control_root=tmp_path / "control",
+            old_password=b"rollback",
+            target=plan.target,
+            cancel=Event(),
+        )
+        recovery_copies.rollback(
+            operation,
+            control_root=tmp_path / "control",
+            old_password=b"rollback",
+            new_password=b"new",
+            cancel=Event(),
+            approved_plan=approved,
+        )
+        _assert_caldav_remapped(backend, old, live)
