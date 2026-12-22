@@ -21053,19 +21053,16 @@ class ConsoleChatController:
             publish_mcp_counts=False,
             admitted_roots=preview_admitted_roots,
         )
-        virtual_cli_provider, _virtual_cli_review_hook = (
-            self._compose_virtual_cli_provider(
-                session_id=session_id,
-                turn_context=preview_turn_context,
-                project_root=selection.root,
-                project_root_identity=selection.root_identity,
-                admitted_roots=preview_admitted_roots,
-            )
+        virtual_cli_provider, _ = self._compose_virtual_cli_provider(
+            session_id=session_id, turn_context=preview_turn_context,
+            project_root=selection.root, project_root_identity=selection.root_identity,
+            admitted_roots=preview_admitted_roots,
         )
-        raw_shell_provider, _raw_shell_review_hook = self._compose_raw_shell_provider(
-            session_id=session_id,
-            turn_context=preview_turn_context,
-            project_root=selection.root,
+        raw_shell_provider, _ = self._compose_raw_shell_provider(session_id=session_id, turn_context=preview_turn_context, project_root=selection.root)
+        from . import console_provider_composition
+
+        calendar_provider, _ = console_provider_composition._compose_calendar_provider(
+            self, session_id=session_id, turn_context=preview_turn_context, ephemeral=bool(session.ephemeral),
         )
         personal_context_service = await self._personal_context_service()
         profile_provider = None
@@ -21101,6 +21098,7 @@ class ConsoleChatController:
                 local_provider=local_provider,
                 virtual_cli_provider=virtual_cli_provider,
                 raw_shell_provider=raw_shell_provider,
+                calendar_provider=calendar_provider,
                 profile_provider=profile_provider,
                 scratch_root=scratch_snapshot.root,
                 scratch_lease=scratch_lease,
