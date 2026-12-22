@@ -89,7 +89,7 @@ _BUDGETS: dict[str, int] = {
     # recovery Retry that fails before provider entry keeps its card.
     # 2026-12-07, TASK-38931 (PR #3736): 1197 -> 1199 (+2), exact. Fires
     # manual $skill use observer once agent provider dispatch starts.
-    "tldw_chatbook/Chat/console_agent_reply.py": 1199,
+    "tldw_chatbook/Chat/console_agent_reply.py": 863,
     # 2026-12-03, TASK-43744 review (owner rule: raise by the change's own
     # lines; dev 6b4da075a2 measures exactly its row): the generation and
     # context writes run through run_owned_db_call, 788 + 4 = 792.

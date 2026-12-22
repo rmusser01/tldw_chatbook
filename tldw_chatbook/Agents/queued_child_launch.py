@@ -53,10 +53,12 @@ class QueuedAcceptance:
         service: AgentService,
         attempt: Any,
         on_drained: Callable[[], None] | None,
+        still_current: Callable[[], bool],
     ) -> None:
         self.service = service
         self.attempt = attempt
         self.on_drained = on_drained
+        self.still_current = still_current
         self.handle_id = ""
         self.receipt: QueuedChildReceipt | None = None
         self.stopped: QueuedChildStart | None = None
@@ -67,8 +69,14 @@ class QueuedAcceptance:
 
         attempt = self.attempt
         self.handle_id = handle_id
-        if attempt.cancel.is_set():
-            self.stopped = QueuedChildStart("refused", reason="queued_launch_stopped")
+        current = self.still_current()
+        if attempt.cancel.is_set() or not current:
+            self.stopped = QueuedChildStart(
+                "refused",
+                reason="queued_launch_stopped"
+                if attempt.cancel.is_set()
+                else "queued_claim_changed",
+            )
             return False
         fields = {
             key: child_kwargs.get(key)
@@ -126,7 +134,7 @@ class QueuedAcceptance:
         """Close a launch that has no worker, once, with the accepted receipt."""
         service = self.service
         status = RUN_CANCELLED if self.attempt.cancel.is_set() else RUN_ERROR
-        if self.handle_id:
+        if self.handle_id and service._fleet is not None:
             service._fleet.finish(
                 self.handle_id, status, error="queued launch not started"
             )
@@ -150,6 +158,20 @@ class QueuedAcceptance:
             self.on_drained()
 
 
+def background_agents_enabled() -> bool:
+    """Whether settings allow an agent that no main-model turn is waiting for."""
+    from . import agent_service as agents
+
+    max_live = agents.coerce_max_live_subagents(
+        agents._setting(agents.MAX_LIVE_SUBAGENTS_KEY, agents.DEFAULT_MAX_LIVE_SUBAGENTS)
+    )
+    return max_live > 1 and agents._coerce_subagents_outlive_turn(
+        agents._setting(
+            agents.SUBAGENTS_OUTLIVE_TURN_KEY, agents.DEFAULT_SUBAGENTS_OUTLIVE_TURN
+        )
+    )
+
+
 def launch_queued_child(
     service: AgentService,
     attempt: Any,
@@ -162,6 +184,7 @@ def launch_queued_child(
     continuation_durability: Literal["persistent", "ephemeral"] = "persistent",
     startup_instruction_snapshot: Any = None,
     on_drained: Callable[[], None] | None = None,
+    still_current: Callable[[], bool] = lambda: True,
 ) -> QueuedChildStart:
     """Accept one queued entry and start its child on a dedicated service.
 
@@ -179,15 +202,17 @@ def launch_queued_child(
         continuation_durability: ``"ephemeral"`` for a Temporary Chat.
         startup_instruction_snapshot: Workspace instructions, when captured.
         on_drained: Called once when no native resource remains.
+        still_current: Asked once, with capacity held and nothing written,
+            whether the claim still authorizes this launch.
 
     Returns:
         The outcome. A refusal or capacity wait has written nothing.
     """
-    from .agent_run_tools import resolve_native_target
+    from .agent_run_tools import resolve_native_target, run_child_start_hooks
     from .execution_capacity import WorkOrigin
     from .run_log import RunLogWriter
 
-    acceptance = QueuedAcceptance(service, attempt, on_drained)
+    acceptance = QueuedAcceptance(service, attempt, on_drained, still_current)
 
     def unwritten(status, **details) -> QueuedChildStart:
         attempt.writer_returned(rolled_back=True)
@@ -243,6 +268,26 @@ def launch_queued_child(
             child_sequence=1,
             startup_instruction_snapshot=startup_instruction_snapshot,
         )
+        # The session's turn scope belongs to whatever Main is doing now.
+        service._hooks_v2_parent_scope = None
+        lifecycle = service._hooks_v2_lifecycle
+        hooks_allow = lifecycle is None or run_child_start_hooks(
+            service,
+            child_kwargs,
+            task,
+            parent_scope=lifecycle.scope_id,
+            run_id=attempt.identity.run_id,
+            should_cancel=attempt.cancel.is_set,
+            fleet_child=True,
+        )
+        if attempt.cancel.is_set() or not hooks_allow:
+            service._finish_execution(owner)
+            return unwritten(
+                "refused",
+                reason="queued_launch_stopped"
+                if attempt.cancel.is_set()
+                else "child_start_hook_refused",
+            )
         child_kwargs["requested_run_id"] = attempt.identity.run_id
         child_kwargs["spawn_parent_event_id"] = None
         child_kwargs["queued_acceptance"] = acceptance
@@ -285,6 +330,7 @@ def launch_queued_child(
         )
     reason = ""
     if failure is not None:
-        settled = fleet.get(acceptance.handle_id).status in TERMINAL_RUN_STATUSES
+        handle = fleet.get(acceptance.handle_id) if fleet is not None else None
+        settled = handle is not None and handle.status in TERMINAL_RUN_STATUSES
         reason = "queued_launch_not_started" if settled else "queued_start_unproven"
     return QueuedChildStart("accepted", acceptance.receipt, reason=reason)

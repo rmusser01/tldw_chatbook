@@ -375,3 +375,129 @@ def test_start_error_after_worker_entry_retains_capacity(runs, monkeypatch):
     join_fleet_children(service)
     assert len(runs.list_runs("conversation")) == 1
     assert service.settled == [("queued-run", "cancelled")]
+
+
+def _hooked(service, *hooks):
+    from tldw_chatbook.Agents.hooks_v2.budgets import HookBudgetOwner
+    from tldw_chatbook.Agents.hooks_v2.engine import HookEngine
+    from tldw_chatbook.Agents.hooks_v2.lifecycle import HookSessionLifecycle
+
+    engine = HookEngine(hooks, lambda *_: True, HookBudgetOwner())
+    service._hooks_v2_engine = engine
+    service._hooks_v2_lifecycle = HookSessionLifecycle(engine, "session")
+    service._hooks_v2_session_id = "session"
+    service._hooks_v2_turn_id = "queued-run"
+    return engine
+
+
+async def _launch_hooked(service, db):
+    import asyncio
+
+    from tldw_chatbook.Agents.activation import worker_guard
+
+    def run():
+        result = launch(service, make_attempt(db))
+        join_fleet_children(service)
+        return result
+
+    return await asyncio.to_thread(worker_guard(service)(run))
+
+
+@pytest.mark.asyncio
+async def test_child_start_hook_can_refuse_before_anything_is_written(runs):
+    from Tests.Agents.test_hooks_v2_execution import command
+
+    service, chat, fleet = make_service(runs, [])
+    engine = _hooked(
+        service, command("raise SystemExit(1)", name="SubagentStart", effects=["deny"])
+    )
+    try:
+        result = await _launch_hooked(service, runs)
+    finally:
+        await engine.close()
+    assert (result.status, result.reason) == ("refused", "child_start_hook_refused")
+    assert chat.calls == [] == runs.list_runs("conversation")
+    assert_idle(service, fleet)
+
+
+@pytest.mark.asyncio
+async def test_child_hooks_narrow_the_budget_and_observe_the_settled_run(runs, tmp_path):
+    import asyncio
+    import json
+    import time
+
+    from Tests.Agents.test_hooks_v2_execution import command
+
+    seen = tmp_path / "events.jsonl"
+    record = (
+        "import json,sys;from pathlib import Path;event=json.load(sys.stdin);"
+        f"Path({str(seen)!r}).open('a').write(json.dumps(event)+'\\n');"
+    )
+    service, chat, fleet = make_service(runs, ["child result"])
+    engine = _hooked(
+        service,
+        command(
+            record + 'print(json.dumps({"version":2,"decision":"pass",'
+            '"child_limits":{"tool_ids":[],"budget_caps":{"max_model_turns":3}}}))',
+            name="SubagentStart", effects=["child_limits"], id="start",
+        ),
+        command(
+            record + 'print(\'{"version":2,"decision":"pass"}\')',
+            name="SubagentStop", effects=[], id="stop",
+        ),
+    )
+    try:
+        result = await _launch_hooked(service, runs)
+        # The settled run is announced without holding the worker.
+        deadline = time.monotonic() + 10
+        while seen.read_text().count("\n") < 2 and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+    finally:
+        await engine.close()
+    assert result.status == "accepted"
+    run = runs.get_run("queued-run")
+    assert (run["status"], run["budget"]["max_model_turns"]) == ("done", 3)
+    events = [json.loads(line) for line in seen.read_text().splitlines()]
+    assert [event["event"] for event in events] == ["SubagentStart", "SubagentStop"]
+    assert events[1]["data"]["child_run_id"] == "queued-run"
+    assert_idle(service, fleet)
+
+
+@pytest.mark.asyncio
+async def test_stop_during_required_hook_preflight_prevents_dispatch(runs, tmp_path):
+    import asyncio
+    import time
+
+    from Tests.Agents.test_hooks_v2_execution import command
+    from tldw_chatbook.Agents.activation import worker_guard
+
+    entered = tmp_path / "entered"
+    release = tmp_path / "release"
+    service, chat, fleet = make_service(runs, [])
+    engine = _hooked(
+        service,
+        command(
+            "from pathlib import Path;import time;"
+            f"Path({str(entered)!r}).write_text('x');"
+            f"exec({f'while not Path({str(release)!r}).exists(): time.sleep(0.01)'!r});"
+            'print(\'{"version":2,"decision":"pass"}\')',
+            name="SubagentStart", effects=["deny"],
+        ),
+    )
+    attempt = make_attempt(runs)
+    try:
+        started = asyncio.create_task(
+            asyncio.to_thread(worker_guard(service)(launch), service, attempt)
+        )
+        deadline = time.monotonic() + 10
+        while not entered.exists() and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        assert entered.exists()
+        attempt.cancel.set()
+        release.write_text("x")
+        result = await started
+    finally:
+        await engine.close()
+    assert (result.status, result.reason) == ("refused", "queued_launch_stopped")
+    assert chat.calls == [] == runs.list_runs("conversation")
+    assert_idle(service, fleet)

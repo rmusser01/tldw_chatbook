@@ -207,6 +207,11 @@ from tldw_chatbook.Chat.console_prepared_request import (
     build_console_request,
     freeze_json,
 )
+from tldw_chatbook.Chat.console_queued_delegation import (
+    QueuedLaunchAttempt as QueuedLaunchAttempt,
+    StartingLaunches,
+    launch_queued_child_on_bridge,
+)
 from tldw_chatbook.Chat.console_trace_provenance import (
     ConsoleRequestRoute,
     ConsoleTraceCaptureMode,
@@ -2511,6 +2516,7 @@ class _ChildChangeState:
     touched_paths: set[str] = field(default_factory=set)
     live_scopes: int = 0
     pending_scopes: int = 0
+    entered: bool = False
 
 
 @dataclass
@@ -5825,6 +5831,11 @@ class ConsoleAgentBridge:
         # fences stay latched.
         self._fleet_admission_lock = threading.Lock()
         self._fleet_fence_generations: dict[str, int] = {}
+        self.starting_launches = StartingLaunches(
+            self._fleet_admission_lock,
+            self._fleet_fence_generations,
+            self._notify_fleet_activity,
+        )
         # PR3a-1 Task 6a -- the services of FINISHED runs that still have
         # a live child, kept only so that child stays STOPPABLE.
         #
@@ -6327,6 +6338,8 @@ class ConsoleAgentBridge:
             resolution=resolution,
             **kwargs,
         )
+
+    launch_queued_child = agent_execution_guard(launch_queued_child_on_bridge)
 
     @agent_execution_guard
     @_retire_generation_attempt_after_reply
@@ -6847,6 +6860,7 @@ class ConsoleAgentBridge:
             if child_change_state.pending_scopes > 0:
                 child_change_state.pending_scopes -= 1
             child_change_state.live_scopes += 1
+            child_change_state.entered = True
             self._live_child_counts[conversation_id] = (
                 self._live_child_counts.get(conversation_id, 0) + 1
             )
@@ -7029,9 +7043,9 @@ class ConsoleAgentBridge:
                 continue
 
     def _fleet_has_live_children(self, conversation_id: str) -> bool:
-        """Return whether the public fleet snapshot contains a live handle."""
+        """Return whether a child is live or a launch is still starting."""
 
-        return any(
+        return self.starting_launches.any(conversation_id) or any(
             handle.status not in TERMINAL_RUN_STATUSES
             for handle in self.fleet_snapshot(conversation_id)
         )
@@ -7090,6 +7104,8 @@ class ConsoleAgentBridge:
         status: str,
         *,
         workflow_task: WorkflowTaskClaim | None = None,
+        store: AgentRunsDB | None = None,
+        counted: bool = True,
     ) -> None:
         """Record one settlement, notify individually, then fire any final drain.
 
@@ -7112,9 +7128,12 @@ class ConsoleAgentBridge:
                 (partial-bound).
             run_id: The child's run row id, ``None`` if it never got one.
             status: The child's terminal status.
+            store: The store its run was written to, when not the bridge's.
+            counted: False when it settled without entering its run scope.
         """
         if run_id is not None and self._buddy_sink is not None:
             self._buddy_sink.release_run(run_id)
+        saved = store is None or store is self._db  # else no fan-out can read it
         drained_children: tuple[SettledChild, ...] | None = None
         with self._change_window_lock:
             # PR3a-2 Task 4: classify AT SETTLE TIME, per child, under the
@@ -7132,8 +7151,9 @@ class ConsoleAgentBridge:
                     assistant_message_id not in self._inflight_turn_message_ids
                 ),
             )
-            self._settling_children.setdefault(conversation_id, []).append(record)
-            remaining = self._unsettled_child_counts.get(conversation_id, 1) - 1
+            if saved:
+                self._settling_children.setdefault(conversation_id, []).append(record)
+            remaining = self._unsettled_child_counts.get(conversation_id, 0) - counted
             if remaining > 0:
                 self._unsettled_child_counts[conversation_id] = remaining
             else:
@@ -7145,7 +7165,7 @@ class ConsoleAgentBridge:
         # committed row independently before allowing individual wake intake;
         # missing IDs, failed writes and unreadable rows never authorize work.
         row = None
-        if run_id:
+        if run_id and saved:
             try:
                 row = self._db.get_run_fresh(run_id)
             except Exception as exc:  # noqa: BLE001 -- verification cannot suppress the drain
@@ -7160,7 +7180,7 @@ class ConsoleAgentBridge:
                     child=dataclass_replace(record, status=row["status"]),
                 )
             )
-        if drained_children is not None:
+        if drained_children:
             self._fleet_drain_fanout.fire(
                 FleetDrained(
                     conversation_id=conversation_id,
@@ -7438,8 +7458,9 @@ class ConsoleAgentBridge:
         Returns:
             The retained services, oldest first.
         """
+        starting = self.starting_launches.services(conversation_id)
         with self._fleet_survivor_lock:
-            return list(self._fleet_survivor_services.get(conversation_id, ()))
+            return [*self._fleet_survivor_services.get(conversation_id, ()), *starting]
 
     def _prune_settled_fleet_survivors(self, conversation_id: str) -> None:
         """Forget retained services whose last child has settled.
@@ -7977,6 +7998,8 @@ class ConsoleAgentBridge:
         with self._fleet_admission_lock:
             if self._fleet_fence_generations.get(conversation_id) != generation:
                 return False
+            if self.starting_launches.any(conversation_id):
+                return False
             coordinator = self._fleet_coordinators.get(conversation_id)
             if coordinator is not None and any(
                 handle.status not in TERMINAL_RUN_STATUSES
@@ -7986,6 +8009,7 @@ class ConsoleAgentBridge:
             self._fleet_fence_generations.pop(conversation_id, None)
             self._fleet_coordinators.pop(conversation_id, None)
         self._prune_settled_fleet_survivors(conversation_id)
+        self.starting_launches.forget(conversation_id)
         return True
 
     def _conversation_fleet_handles(self, conversation_id: str) -> list[FleetHandle]:
@@ -8521,6 +8545,8 @@ class ConsoleAgentBridge:
             never a raise, for an unknown conversation or an idle fleet.
         """
         self._prune_settled_fleet_survivors(conversation_id)
+        # First, so a launch handed to the fleet meanwhile is already signalled.
+        cancelled = self.starting_launches.cancel(conversation_id)
         live_ids: list[str] = []
         seen: set[str] = set()
         service = self._fleet_services.get(conversation_id)
@@ -8538,7 +8564,6 @@ class ConsoleAgentBridge:
                 if handle.status in TERMINAL_RUN_STATUSES:
                     continue
                 live_ids.append(handle.handle_id)
-        cancelled = 0
         for handle_id in live_ids:
             if self.cancel_subagent(conversation_id, handle_id):
                 cancelled += 1

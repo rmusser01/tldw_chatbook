@@ -107,7 +107,7 @@ def test_standalone_and_constructor_workflow_catalogs_match_exactly(tmp_path):
             ).read_text()
         )
         conn.executescript(
-            Path("tldw_chatbook/DB/migrations/agent_runs_queued_delegation.sql").read_text()
+            Path("tldw_chatbook/DB/migrations/agent_runs_v31_to_v32_queued_delegation.sql").read_text()
         )
     catalogs = []
     for path in paths:

@@ -89,7 +89,7 @@ An earlier isolated import probe was refused with `recovery_scope_uncertain`. No
 | Queue entry/source/target and visible waits | `tldw_chatbook/Chat/console_prompt_queue.py`, `console_prompt_queue_coordinator.py`, `console_turn_context.py`; `console_received_intent.py`, `console_received_turn.py`, `console_received_dispatch.py` for the captured target/revision |
 | One direct-delegation orchestration entry | Create `tldw_chatbook/Chat/console_queued_delegation.py`; small controller binding in `console_chat_controller.py` |
 | Shared execution and real resource lifetime | `tldw_chatbook/Agents/agent_service.py`, `agent_native_execution.py`, `agent_models.py`, `native_source_storage.py`, `execution_capacity.py`, `fleet_coordinator.py`, `agent_run_tools.py`; `Chat/console_agent_bridge.py`, `console_agent_preparation.py`, `console_preparation_reads.py`, `console_runtime.py` |
-| Accepted receipts and provenance | `tldw_chatbook/DB/AgentRuns_DB.py`, `automatic_work.py`; create `DB/migrations/agent_runs_queued_delegation.sql` |
+| Accepted receipts and provenance | `tldw_chatbook/DB/AgentRuns_DB.py`, `automatic_work.py`; create `DB/migrations/agent_runs_v31_to_v32_queued_delegation.sql` |
 | AgentRuns Backup and Restore | `tldw_chatbook/DB/recovery_operations.py`, `Backup_Recovery/sqlite_validation.py`, and `Tests/Backup_Recovery/test_agent_runs_recovery_schema.py` |
 | Source-marked transcript and history | `tldw_chatbook/Chat/message_metadata.py`, `console_chat_store.py`, `console_turn_grouping.py`, `chat_persistence_service.py`, `console_chat_fork.py`, `console_conversation_hydration.py`; controller provider-history projection |
 | Completion/claim/recovery | `tldw_chatbook/Chat/console_fleet_wake.py` and the existing AgentRunsDB/automatic ledger queries |
@@ -103,7 +103,7 @@ Only the direct queue-entry orchestration gets a new application module. It owns
 
 ### Task 1: Atomic accepted-child provenance and receipt storage
 
-**Files:** Modify `DB/AgentRuns_DB.py`, `DB/automatic_work.py`, `Agents/agent_models.py`, `DB/recovery_operations.py`, and `Backup_Recovery/sqlite_validation.py`. Create `DB/migrations/agent_runs_queued_delegation.sql` and `Tests/DB/test_queued_agent_delegation.py`. Extend `Tests/DB/test_automatic_work_migration.py` and `Tests/Backup_Recovery/test_agent_runs_recovery_schema.py`.
+**Files:** Modify `DB/AgentRuns_DB.py`, `DB/automatic_work.py`, `Agents/agent_models.py`, `DB/recovery_operations.py`, and `Backup_Recovery/sqlite_validation.py`. Create `DB/migrations/agent_runs_v31_to_v32_queued_delegation.sql` and `Tests/DB/test_queued_agent_delegation.py`. Extend `Tests/DB/test_automatic_work_migration.py` and `Tests/Backup_Recovery/test_agent_runs_recovery_schema.py`.
 
 **Baseline prerequisite:** Repair `Tests/DB/test_agent_runs_db.py` before adding the queued migration. Seed the frozen v18 catalog, then build the v20 fixture by applying the checked-in v19 and v20 migrations. Compare legacy data by named columns so newly added columns cannot invalidate the preservation check. Verify that the v20 fixture contains a worktree row and that it survives reopening. The original baseline at `7764166b9c` had 98 passes and three fixture failures because it replayed workflow migrations over already-installed workflow tables. Re-run `.venv/bin/python -m pytest -p no:cacheprovider Tests/DB/test_agent_runs_db.py Tests/DB/test_automatic_work_migration.py -q` and require a clean result before the queued receipt tests.
 
@@ -200,12 +200,45 @@ spawn calls `create_run`. The attempt's own cancel event becomes the child's.
 before the commit began. A run this attempt committed but never started is settled
 once with its receipt. `resolve_native_target` is shared with ordinary spawns.
 
-**Still open in this task:** bridge registration of the starting launch (so Stop All
-and Close reach it before a handle exists), the queue authorization recheck,
-`_prepare_queued_child` with hooks, tools and sources, `QueuedChildStorageScope`,
-`ConsoleAgentBridge.launch_queued_child`, and
-`ConsoleChatController.submit_queued_agent`. No production caller takes either Save
-hold or starts a queued child yet.
+**Console seam (done 2026-12-22):** `ConsoleChatController.submit_queued_agent`
+(implemented in `Chat/console_queued_delegation.py`) takes the queue's claim and
+authorization, finishes any capture that queueing deferred, resolves the chat's own
+route, tools, hooks and project folder, and calls
+`ConsoleAgentBridge.launch_queued_child` on a worker. It returns a
+`QueuedChildLaunchResult` and never settles the claim. Task 4 calls it from dispatch;
+no production caller exists yet.
+
+Where the code differs from the interfaces below:
+
+- `_prepare_native_reply(_queued_launch=attempt)` is the preparation seam. There is no
+  separate `_prepare_queued_child`, because almost all of it is shared.
+- `launch_queued_child` takes the attempt, task and definition with a `still_current`
+  callback, not the claim and authorization. The callback rereads the definition on the
+  worker and asks the queue on its own loop.
+- `StartingLaunches` (`bridge.starting_launches`) covers the whole preparation, from
+  before the first resource is resolved until the fleet has the handle. A Stop All that
+  lands before registration is counted and applied at registration.
+- `StartingLaunches.private_store` owns `QueuedChildStorageScope`. The chat's fleet fence
+  release closes it. The launch carries the store on the attempt. Queued launches run
+  with no ordinary tree, so `NativeAgentSources` does not carry the scope yet; Task 5
+  needs that for wakes and descendants.
+- The turn's shared composition moved from `console_agent_reply.py` to
+  `console_provider_composition.py`, so a reply and a queued child use one copy.
+
+Decisions and limits to keep in mind:
+
+- When the chat is on the light tool surface, the child is too, even while a sibling is
+  running. Naming an agent does not turn on tools the chat leaves off.
+- Refused before acceptance: a task that calls a skill, a chat with managed plugins that
+  own skills or requirements, project folders with none chosen, and changed MCP or
+  change-review sources.
+- A child is not offered Canvas, personal context, code review or archive recovery. Each
+  binds to a message of Main's.
+- A private run is not sent to the settlement fan-outs, whose consumers read the saved
+  store. Temporary results are therefore not shown yet (Task 5).
+- A saved child's completion makes the wake coordinator log `wake delivery failed`,
+  because `claim_wake` accepts model-spawned survivors only. It starts no Main call.
+  Task 5 extends that claim.
 
 **Files:** Extend `Chat/console_queued_delegation.py`, `Tests/Agents/test_queued_child_launch.py`, `Tests/Chat/test_console_queued_delegation.py`. Modify `Agents/agent_service.py`, `agent_native_execution.py`, `agent_models.py`, `native_source_storage.py`, `Chat/console_agent_bridge.py`, `console_agent_preparation.py`, `console_preparation_reads.py`, `console_chat_controller.py`, `console_runtime.py`. Extend `Tests/Agents/test_native_child_admission.py` and `Tests/Chat/test_console_agent_bridge.py`.
 
@@ -221,7 +254,7 @@ hold or starts a queued child yet.
 - Resolve storage at preparation. Persistent work uses the existing DB. Give temporary work a process-local `QueuedChildStorageScope` carrying the exact session incarnation, runtime owner and owned in-memory `AgentRunsDB`. Initialize its existing ledger runtime fence with that owner before acceptance. Bind the scope to the registered launch and pass it with the queued terminal event to Task 5. Native child, wake and descendant construction consume this pinned store. A current conversation ID or a later `session.ephemeral` value cannot select the original store.
 - Pass the optional `QueuedChildStorageScope` through trusted native source issuance only. `NativeAgentSources` retains the original `bridge._db` identity for bridge currentness and the scope's exact DB as the service/worker run store. Revalidate the live scope, its runtime fence and native source identities through prepare/borrow/settlement. Keep definition reads on the existing roster source and ordinary work on `bridge._db`. Pass the captured store to the existing bridge settlement readback, including for temporary wake descendants. Never swap the bridge-wide DB.
 
-- [ ] **Step 1: Add failing gated launch tests.** `test_direct_launch_uses_only_task_and_named_instructions` asserts exactly one child model call and zero main-model calls, no inherited history/riders, and the correct provider/definition. `test_duplicate_acceptance_never_starts_twice` asserts one accepted run/chain/worker. `test_stop_during_required_hook_preflight_prevents_dispatch` and its close/session-replacement variants assert zero child model/tool calls. `test_start_error_after_worker_entry_retains_capacity` reuses the native-start failure harness. Add `test_queued_child_preparation_preserves_primary_generation_and_service` to `Tests/Chat/test_console_agent_bridge.py`. Gate an actual child stream while Main enters, drain the child while Main remains active, and assert the child allocates no assistant message, generation token, primary stream or primary service publication. Main retains the same service and token across child teardown. The existing fleet snapshot and per-child control can reach the child before teardown.
+- [x] **Step 1: Add failing gated launch tests.** `test_direct_launch_uses_only_task_and_named_instructions` asserts exactly one child model call and zero main-model calls, no inherited history/riders, and the correct provider/definition. `test_duplicate_acceptance_never_starts_twice` asserts one accepted run/chain/worker. `test_stop_during_required_hook_preflight_prevents_dispatch` and its close/session-replacement variants assert zero child model/tool calls. `test_start_error_after_worker_entry_retains_capacity` reuses the native-start failure harness. Add `test_queued_child_preparation_preserves_primary_generation_and_service` to `Tests/Chat/test_console_agent_bridge.py`. Gate an actual child stream while Main enters, drain the child while Main remains active, and assert the child allocates no assistant message, generation token, primary stream or primary service publication. Main retains the same service and token across child teardown. The existing fleet snapshot and per-child control can reach the child before teardown.
 
   Add `test_stop_all_cancels_committed_queued_child_before_handle_attachment` to `Tests/Chat/test_console_queued_delegation.py`. Invoke the native launch seam with an actual claimed entry. Gate the shared native tail after the real `accept_queued_child` returns and before `fleet.attach_run` or per-handle cancellation exists. Invoke production Stop All. Release the gate and assert the original registered event was signalled, exactly one accepted and cancelled run/receipt exists and zero provider/tool calls ran. Verify the provisional physical owner releases only after the native no-start path returns. Task 4 checks consumption of the claim and the paused successor through production queue dispatch.
 
@@ -233,13 +266,13 @@ assert child_model_calls == 1
 assert before_acceptance_child_calls == 0
 assert len(accepted_run_ids) == len(started_child_ids) == 1
 ```
-- [ ] **Step 2: Run red.** Run `.venv/bin/python -m pytest Tests/Agents/test_queued_child_launch.py Tests/Chat/test_console_queued_delegation.py Tests/Chat/test_console_agent_bridge.py::test_queued_child_preparation_preserves_primary_generation_and_service -q`; expect missing direct-launch behavior.
-- [ ] **Step 3: Connect child preparation and the committed launch tail.** Factor shared provider, tool, source and hook resource setup from `console_agent_preparation.py` for `_prepare_queued_child`. Keep assistant generation, primary lifeline setup, primary publication and primary teardown in `_prepare_native_reply`. Join the conversation's existing `FleetCoordinator` and enroll the prepared service with the bridge's retained fleet owners before a worker can enter. Retain its native resources through drain independent of Main. Resolve the definition by stable ID and reuse `AgentService._compose_native_child`. In `agent_native_execution._launch_prepared_child_result`, after required preflight and physical child/fleet acquisition, recheck the registered queue authorization and use `accept_queued_child` at the run-create seam. Only the new receipt winner binds the ID and enters native registration/start. Run-ID-dependent checks precede dependent execution. Duplicates unwind provisional capacity and reconcile bookkeeping. Reuse entered-worker and cleanup ownership on normal return or raised `Thread.start`. Leave workflow and ordinary caller admission at their existing entry points.
-- [ ] **Step 4: Retain real authority and lifetime.** Use existing context, source/storage and shared-file activity scopes. Pin child service/client, hooks, provider route, optional child-rooted writer and change review through actual drain. Bind the starting cancellation event before DB acceptance and transfer it into the existing per-handle map without a gap or replacement. Stop All/close signal it through the starting registration if the handle is incomplete. Claim first dispatch against the same cancellation fence after rechecking authorship, queue, context, binding/consent and revocation. Avoid holding fleet or cancellation locks across SQL, worker creation or provider calls. A stopped, committed launch settles once as a definitive no-start with the same receipt. Route confirmed outcomes through `_persist` / `_set_terminal_status` and Task 1's terminal write. Ambiguous start/status-only failure stays unproven. Delay terminalization on logical cancellation until the native owner proves the outcome. Audit root-only checks in `_run_one` and settlement callbacks for child hook and budget ownership.
+- [x] **Step 2: Run red.** Run `.venv/bin/python -m pytest Tests/Agents/test_queued_child_launch.py Tests/Chat/test_console_queued_delegation.py Tests/Chat/test_console_agent_bridge.py::test_queued_child_preparation_preserves_primary_generation_and_service -q`; expect missing direct-launch behavior.
+- [x] **Step 3: Connect child preparation and the committed launch tail.** Factor shared provider, tool, source and hook resource setup from `console_agent_preparation.py` for `_prepare_queued_child`. Keep assistant generation, primary lifeline setup, primary publication and primary teardown in `_prepare_native_reply`. Join the conversation's existing `FleetCoordinator` and enroll the prepared service with the bridge's retained fleet owners before a worker can enter. Retain its native resources through drain independent of Main. Resolve the definition by stable ID and reuse `AgentService._compose_native_child`. In `agent_native_execution._launch_prepared_child_result`, after required preflight and physical child/fleet acquisition, recheck the registered queue authorization and use `accept_queued_child` at the run-create seam. Only the new receipt winner binds the ID and enters native registration/start. Run-ID-dependent checks precede dependent execution. Duplicates unwind provisional capacity and reconcile bookkeeping. Reuse entered-worker and cleanup ownership on normal return or raised `Thread.start`. Leave workflow and ordinary caller admission at their existing entry points.
+- [x] **Step 4: Retain real authority and lifetime.** Use existing context, source/storage and shared-file activity scopes. Pin child service/client, hooks, provider route, optional child-rooted writer and change review through actual drain. Bind the starting cancellation event before DB acceptance and transfer it into the existing per-handle map without a gap or replacement. Stop All/close signal it through the starting registration if the handle is incomplete. Claim first dispatch against the same cancellation fence after rechecking authorship, queue, context, binding/consent and revocation. Avoid holding fleet or cancellation locks across SQL, worker creation or provider calls. A stopped, committed launch settles once as a definitive no-start with the same receipt. Route confirmed outcomes through `_persist` / `_set_terminal_status` and Task 1's terminal write. Ambiguous start/status-only failure stays unproven. Delay terminalization on logical cancellation until the native owner proves the outcome. Audit root-only checks in `_run_one` and settlement callbacks for child hook and budget ownership.
 
   When `accept_queued_child` raises, classify from Task 1's owned receipt readback before unwinding as a refusal. On confirmed no-start, write the terminal result and marker once and publish the existing individual-settlement event from the launch owner using the captured store. After worker entry, that worker owns publication. Keep callback and database reads outside fleet locks and deduplicate by accepted run ID.
-- [ ] **Step 5: Verify persistent and temporary execution.** Run `.venv/bin/python -m pytest Tests/Agents/test_queued_child_launch.py Tests/Agents/test_native_child_admission.py Tests/Agents/test_fleet_runtime.py Tests/Chat/test_console_queued_delegation.py Tests/Chat/test_console_agent_bridge.py -q`; expect PASS. Cover commit failure, definitive no-start and ambiguous start, logical versus confirmed cancellation, late callback failure, logging on/off, child/root hook call counts, read-only/excluded roots, ask/profile/persona caps and required hook refusal. Assert proof only for confirmed outcomes. Assert supported temporary work uses the same in-memory store for each callback with zero new persistent run/chain/receipt, log or transcript rows. Keep existing ephemeral restrictions.
-- [ ] **Step 6: Review and checkpoint.** Inspect all shared-launch callers and failure unwinds, record native dispatch counts and resource snapshots, then checkpoint scoped files only.
+- [x] **Step 5: Verify persistent and temporary execution.** Run `.venv/bin/python -m pytest Tests/Agents/test_queued_child_launch.py Tests/Agents/test_native_child_admission.py Tests/Agents/test_fleet_runtime.py Tests/Chat/test_console_queued_delegation.py Tests/Chat/test_console_agent_bridge.py -q`; expect PASS. Cover commit failure, definitive no-start and ambiguous start, logical versus confirmed cancellation, late callback failure, logging on/off, child/root hook call counts, read-only/excluded roots, ask/profile/persona caps and required hook refusal. Assert proof only for confirmed outcomes. Assert supported temporary work uses the same in-memory store for each callback with zero new persistent run/chain/receipt, log or transcript rows. Keep existing ephemeral restrictions.
+- [x] **Step 6: Review and checkpoint.** Inspect all shared-launch callers and failure unwinds, record native dispatch counts and resource snapshots, then checkpoint scoped files only.
 
 ### Task 4: Mixed FIFO dispatch, transcript ordering and capacity waits
 

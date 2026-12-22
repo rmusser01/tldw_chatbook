@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-
 import asyncio
 import copy
 from contextlib import contextmanager
@@ -428,6 +427,7 @@ from tldw_chatbook.Chat.console_prompt_queue_coordinator import (
     notify_terminal_audio_event,
     publish_queue_chain_terminal,
 )
+from tldw_chatbook.Chat.console_queued_delegation import submit_queued_agent
 from tldw_chatbook.Chat.console_fleet_wake import (
     AgentWakeAuthorization,
     ConsoleFleetWakeCoordinator,
@@ -18246,6 +18246,7 @@ class ConsoleChatController:
         return steer(text)
 
     context_breakdown_accounting = context_breakdown_accounting
+    submit_queued_agent = submit_queued_agent
 
     def redirect_active_run(self, text: str) -> str | None:
         """Cut off the ACTIVE session's current model response and re-run the
@@ -18627,7 +18628,6 @@ class ConsoleChatController:
 
         if recovery_cancelled:
             raise asyncio.CancelledError
-
 
     def begin_shutdown(self) -> None:
         """Synchronously fence work and marshal teardown to the owner loop.

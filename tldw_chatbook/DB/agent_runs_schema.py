@@ -14,7 +14,7 @@ QUEUED_RUNS_SCHEMA_VERSION = 32
 @lru_cache(maxsize=1)
 def queued_receipt_migration() -> tuple[str, ...]:
     """Load the installed statements shared by native and staged migration."""
-    path = Path(__file__).with_name("migrations") / "agent_runs_queued_delegation.sql"
+    path = Path(__file__).with_name("migrations") / "agent_runs_v31_to_v32_queued_delegation.sql"
     return tuple(
         split_migration_statements(
             path.read_text(encoding="utf-8"), error_type=sqlite3.DatabaseError
@@ -80,14 +80,13 @@ def _upgrade_workflow_schema(conn: sqlite3.Connection) -> None:
                 "SELECT 1 FROM schema_version WHERE version=?", (version,)
             ).fetchone():
                 continue
-            if migration is None:
-                from .sql_validation import split_migration_statements
-
-                migration = split_migration_statements(
+            statements = migration or (
+                *split_migration_statements(
                     _WORKFLOW_RUNS_SCHEMA, error_type=sqlite3.DatabaseError
-                )
-                migration.append("INSERT INTO schema_version(version) VALUES (26)")
-            for statement in migration:
+                ),
+                "INSERT INTO schema_version(version) VALUES (26)",
+            )
+            for statement in statements:
                 conn.execute(statement)
 
 

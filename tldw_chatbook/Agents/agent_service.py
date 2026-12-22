@@ -2716,7 +2716,7 @@ class AgentService:
             self._automatic_work.chain_id if self._automatic_work else work_chain_id
         )
         self.db = db
-        self._queued_receipt = None  # Set only on a queued child's own service.
+        self._queued_receipt: Any = None  # Set only on a queued child's own service.
         self._owner_seq_allocators: dict[str, _OwnerSeqAllocator] = {}
         self._owner_seq_allocators_lock = threading.Lock()
         self.registry = registry

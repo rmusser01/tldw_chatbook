@@ -18,6 +18,7 @@ from tldw_chatbook.Chat.console_queued_delegation import (
     TEMPORARY_SAVE_BLOCKED_COPY,
     QueuedChildLaunchResult,
     QueuedLaunchAttempt,
+    QueuedLaunchFenced,
     QueuedLaunchIdentity,
     TemporarySaveBlocked,
     read_queued_launch_outcome,
@@ -265,3 +266,332 @@ def test_launch_that_wrote_nothing_leaves_save_available(chat):
     _service, _fleet, result = _start(chat, attempt, {})
     assert result.status == "refused"
     _assert_save_works(chat)
+
+
+def _starting_bridge(tmp_path):
+    from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+
+    db = AgentRunsDB(tmp_path / "bridge-runs.db", client_id="t")
+    return ConsoleAgentBridge(
+        agent_runs_db=db, store=ConsoleChatStore(), provider_gateway=None
+    ), db
+
+
+def _starting_attempt(db, conversation_id="conv"):
+    return QueuedLaunchAttempt(
+        identity=QueuedLaunchIdentity(
+            entry_id="entry", run_id="run", conversation_id=conversation_id,
+            runtime_owner_id="owner", definition_id="definition",
+            definition_fingerprint="fingerprint", owner_message_id="message",
+            source_parent_message_id=None,
+        ),
+        store=db, session_incarnation="incarnation", cancel=Event(),
+    )
+
+
+def test_stop_all_reaches_only_this_conversations_starting_launch(tmp_path):
+    bridge, db = _starting_bridge(tmp_path)
+    mine, other = _starting_attempt(db), _starting_attempt(db, "other")
+    with bridge.starting_launches.register(mine), bridge.starting_launches.register(other):
+        assert bridge.cancel_all_subagents("conv") == 1
+        assert mine.cancel.is_set() and not other.cancel.is_set()
+        # A second press has nothing new to stop.
+        assert bridge.cancel_all_subagents("conv") == 0
+    assert bridge.cancel_all_subagents("other") == 0
+    assert not other.cancel.is_set()
+
+
+def test_close_refuses_a_new_launch_and_waits_for_a_starting_one(tmp_path):
+    import asyncio
+
+    bridge, db = _starting_bridge(tmp_path)
+
+    async def close():
+        with bridge.starting_launches.register(_starting_attempt(db)):
+            assert bridge.fence_fleet("conv", generation=1)
+            waiter = asyncio.create_task(bridge.await_fleet_terminal("conv"))
+            await asyncio.sleep(0)
+            assert not waiter.done()
+            assert not bridge.release_fleet_fence("conv", generation=1)
+            with pytest.raises(QueuedLaunchFenced):
+                with bridge.starting_launches.register(_starting_attempt(db)):
+                    pytest.fail("a closing conversation admitted a launch")
+        assert await asyncio.wait_for(waiter, 5)
+        assert bridge.release_fleet_fence("conv", generation=1)
+
+    asyncio.run(close())
+    with bridge.starting_launches.register(_starting_attempt(db)):
+        pass
+
+
+# --- launching through the bridge's shared preparation ---------------------
+
+
+class _DelegationGateway:
+    """Blocks the main model until released and records every request."""
+
+    def __init__(self, child_gate=None):
+        self.main_entered, self.release_main = Event(), Event()
+        self.child_entered, self.child_gate = Event(), child_gate
+        self.main_requests, self.child_requests = [], []
+
+    async def stream_chat(self, resolution, messages, tools=None, **kwargs):
+        import asyncio
+
+        from Tests.Agents.test_agent_service import SUBAGENT_PROMPT_PREFIX
+
+        wait = asyncio.get_running_loop().run_in_executor
+        if str(messages[0].get("content", "")).startswith(SUBAGENT_PROMPT_PREFIX):
+            self.child_requests.append([dict(row) for row in messages])
+            self.child_entered.set()
+            if self.child_gate is not None:
+                await wait(None, self.child_gate.wait, 10)
+            yield "child result"
+            return
+        self.main_requests.append([dict(row) for row in messages])
+        self.main_entered.set()
+        await wait(None, self.release_main.wait, 10)
+        yield "main answer"
+
+
+REVIEWER = AgentDefinition(name="reviewer", instructions="Cite every source.")
+
+
+@pytest.fixture
+def console(tmp_path):
+    from Tests.Chat import test_console_agent_bridge as helpers
+
+    gateway = _DelegationGateway()
+    bridge, db, store, session, assistant_id = helpers._bridge_with_gateway(
+        tmp_path / "bridge", gateway
+    )
+    db.automatic_work.recover(current_owner_id="owner")
+    yield SimpleNamespace(
+        helpers=helpers, gateway=gateway, bridge=bridge, db=db, store=store,
+        session=session, assistant_id=assistant_id,
+    )
+    gateway.release_main.set()
+    if gateway.child_gate is not None:
+        gateway.child_gate.set()
+    helpers._join_fleet_threads()
+
+
+def _delegate(console, attempt=None, **over):
+    kwargs = dict(
+        task="review the parser",
+        definition=REVIEWER,
+        session_id=console.session.id,
+        resolution=console.helpers._test_resolution(),
+        model="test-model",
+        still_current=lambda: True,
+    )
+    kwargs.update(over)
+    return console.bridge.launch_queued_child(
+        attempt or _starting_attempt(console.db, "conv-1"), **kwargs
+    )
+
+
+def test_queued_child_preparation_preserves_primary_generation_and_service(console):
+    from concurrent.futures import ThreadPoolExecutor
+
+    bridge, gateway = console.bridge, console.gateway
+    with ThreadPoolExecutor(1) as pool:
+        main = pool.submit(
+            console.helpers._run, bridge, console.store, console.session,
+            console.assistant_id,
+        )
+        assert gateway.main_entered.wait(10)
+        service = bridge._fleet_services["conv-1"]
+        inflight = set(bridge._inflight_turn_message_ids)
+        live = {key: row.status for key, row in bridge._live["conv-1"].items()}
+
+        result = _delegate(console)
+        console.helpers._join_fleet_threads()
+
+        assert (result.status, result.reason) == ("accepted", "")
+        assert bridge._fleet_services["conv-1"] is service
+        assert bridge._inflight_turn_message_ids == inflight
+        assert {
+            key: bridge._live["conv-1"][key].status for key in live
+        } == live
+        gateway.release_main.set()
+        outcome = main.result(10)
+    assert (outcome.status, outcome.final_text) == ("done", "main answer")
+    assert console.store.get_message(console.assistant_id).content == "main answer"
+    assert len(gateway.main_requests) == 1
+    run = console.db.get_run("run")
+    assert (run["status"], run["result"], run["parent_run_id"]) == (
+        "done", "child result", None,
+    )
+
+
+def test_bridge_launch_sends_only_the_task_and_named_instructions(console):
+    result = _delegate(console)
+    console.helpers._join_fleet_threads()
+
+    assert result.status == "accepted"
+    assert console.gateway.main_requests == []
+    [request] = console.gateway.child_requests
+    assert [row["content"] for row in request if row["role"] == "user"] == [
+        "review the parser"
+    ]
+    assert "Cite every source." in str(request)
+    # Nothing was appended to the chat, and no generation was started for it.
+    assert [row.content for row in console.store.messages_for_session(console.session.id)] == [
+        "hi", "",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [("max_live_subagents", 1), ("subagents_outlive_turn", False)],
+)
+def test_launch_refuses_before_acceptance_when_background_agents_are_off(
+    console, monkeypatch, setting, value
+):
+    from tldw_chatbook.Agents import agent_service
+
+    original = agent_service._setting
+    monkeypatch.setattr(
+        agent_service, "_setting",
+        lambda key, default: value if key == setting else original(key, default),
+    )
+    result = _delegate(console)
+    assert (result.status, result.reason) == ("refused", "background_agents_off")
+    assert console.db.get_run("run") is None
+    assert console.gateway.child_requests == []
+
+
+def test_launch_rechecks_the_claim_after_preparation(console):
+    checks = []
+
+    def still_current():
+        checks.append(bool(console.bridge.starting_launches.services("conv-1")))
+        return False
+
+    result = _delegate(console, still_current=still_current)
+    # The recheck runs once the child is reachable by Stop All and close.
+    assert checks == [True]
+    assert (result.status, result.reason) == ("refused", "queued_claim_changed")
+    assert console.db.get_run("run") is None
+    assert console.gateway.child_requests == []
+
+
+def test_preparation_failure_is_a_refusal_that_writes_nothing(console, monkeypatch):
+    monkeypatch.setattr(
+        console.bridge, "_conversation_fleet_coordinator",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("broken")),
+    )
+    attempt = _starting_attempt(console.db, "conv-1")
+    result = _delegate(console, attempt)
+    assert (result.status, result.reason) == ("refused", "queued_launch_failed")
+    assert attempt.writer_rollback_observation() is True
+    assert not console.bridge.starting_launches.any("conv-1")
+    assert console.db.get_run("run") is None
+
+
+def test_stop_all_cancels_committed_queued_child_before_handle_attachment(
+    console, monkeypatch
+):
+    attempt = _starting_attempt(console.db, "conv-1")
+    accept_queued_child = console.db.accept_queued_child
+
+    def commit_then_stop(**kwargs):
+        accepted = accept_queued_child(**kwargs)
+        console.bridge.cancel_all_subagents("conv-1")
+        return accepted
+
+    monkeypatch.setattr(console.db, "accept_queued_child", commit_then_stop)
+    result = _delegate(console, attempt)
+    console.helpers._join_fleet_threads()
+    assert result.status == "accepted"
+    assert console.db.get_run("run")["status"] == "cancelled"
+    assert console.gateway.child_requests == []
+    assert not console.bridge._fleet_has_live_children("conv-1")
+
+
+def test_stop_all_reaches_the_child_after_its_launch_returns(console):
+    console.gateway.child_gate = Event()
+    assert _delegate(console).status == "accepted"
+    assert console.gateway.child_entered.wait(10)
+    assert console.bridge._fleet_has_live_children("conv-1")
+    assert console.bridge.cancel_all_subagents("conv-1") == 1
+    console.gateway.child_gate.set()
+    console.helpers._join_fleet_threads()
+    assert console.db.get_run("run")["status"] == "cancelled"
+    assert not console.bridge._fleet_has_live_children("conv-1")
+
+
+def test_unstarted_queued_child_leaves_a_siblings_settlement_count_alone(
+    console, monkeypatch
+):
+    """A launch that never entered its worker must not count itself out."""
+    console.gateway.child_gate = Event()
+    assert _delegate(console).status == "accepted"
+    assert console.gateway.child_entered.wait(10)
+    drained = []
+    console.bridge.on_fleet_drained("test", drained.append)
+
+    second = _starting_attempt(console.db, "conv-1")
+    second = replace(second, identity=replace(
+        second.identity, entry_id="entry-2", run_id="run-2"
+    ))
+    accept_queued_child = console.db.accept_queued_child
+
+    def commit_then_stop(**kwargs):
+        accepted = accept_queued_child(**kwargs)
+        second.cancel.set()
+        return accepted
+
+    monkeypatch.setattr(console.db, "accept_queued_child", commit_then_stop)
+    assert _delegate(console, second).status == "accepted"
+    assert console.db.get_run("run-2")["status"] == "cancelled"
+    assert drained == []
+    console.gateway.child_gate.set()
+    console.helpers._join_fleet_threads()
+    assert [sorted(child.run_id for child in event.children) for event in drained] == [
+        ["run", "run-2"]
+    ]
+
+
+@pytest.mark.parametrize("decision", ["proceed", "cancel"])
+def test_project_instructions_need_consent_before_acceptance(
+    console, tmp_path, decision
+):
+    from tldw_chatbook.Agents.project_instruction_resolver import (
+        InstructionSource,
+        StartupInstructionCandidate,
+    )
+
+    seen = []
+
+    def confirm(snapshot):
+        seen.append(console.db.get_run("run"))
+        return decision
+
+    result = _delegate(
+        console,
+        resolution=console.helpers._native_resolution(),
+        startup_instruction_candidate=StartupInstructionCandidate(
+            binding_id="b", binding_root=tmp_path, locator_fingerprint="f" * 64,
+            dispatch_started_wall_ns=1, outcomes=(),
+            source=InstructionSource(
+                canonical_path=tmp_path / "AGENTS.md", relative_path="AGENTS.md",
+                scope=".", kind="standard", body="WORKSPACE_RULE", byte_count=14,
+                digest="a" * 64,
+            ),
+        ),
+        confirm_project_instruction_dispatch=confirm,
+    )
+    console.helpers._join_fleet_threads()
+    assert seen == [None]
+    if decision == "proceed":
+        assert result.status == "accepted"
+        assert "WORKSPACE_RULE" in str(console.gateway.child_requests)
+    else:
+        assert (result.status, result.reason) == (
+            "refused", "project_instructions_declined",
+        )
+        assert console.db.get_run("run") is None
+        assert console.gateway.child_requests == []

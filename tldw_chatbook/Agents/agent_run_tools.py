@@ -146,6 +146,95 @@ def resolve_native_target(
     return target, fallback_targets, _execution_provider(service, target)
 
 
+def run_child_start_hooks(
+    service: AgentService,
+    child_kwargs: dict[str, Any],
+    child_task: str,
+    *,
+    parent_scope: str,
+    run_id: str | None,
+    should_cancel: Callable[[], bool],
+    fleet_child: bool,
+) -> bool:
+    """Run ``SubagentStart`` and narrow ``child_kwargs``. False is a refusal."""
+    child_config = child_kwargs["config"]
+    lifecycle, engine = service._hooks_v2_lifecycle, service._hooks_v2_engine
+    assert lifecycle is not None and engine is not None  # callers check a hook run
+    from .hooks_v2.lifecycle import narrow_child
+    from .hooks_v2.validation import CAPS
+    from .tool_catalog import ToolDefinitionSnapshot
+
+    child_plan = agent_service.build_first_request_schema_plan(
+        service.registry,
+        child_config.allowed_tools,
+        child_config,
+        child_kwargs["api_endpoint"],
+        child_kwargs["messages"],
+        skill_file_enabled=bool(
+            service.skill_file_bindings is not None
+            and service.skill_file_bindings.authorized
+        ),
+        install_skill_enabled=False,
+        run_skill_script_enabled=service._run_skill_script_tool is not None,
+        run_log_active=False,
+        agent_kind=AGENT_KIND_SUBAGENT,
+        reporting_available=fleet_child,
+        peers_available=fleet_child,
+    )
+    tool_ids = {
+        name: service.registry.snapshot_for_hook(name).tool_id
+        for name in child_config.allowed_tools
+    }
+    tool_ids.update(
+        {
+            schema.name: ToolDefinitionSnapshot.from_schema(
+                schema, "runtime", 0, id(schema)
+            ).tool_id
+            for schema in child_plan.runtime_schemas
+        }
+    )
+    child_scope = lifecycle.open_scope(parent=parent_scope)
+    event = lifecycle.event(
+        "SubagentStart",
+        run_id=run_id,
+        turn_id=service._hooks_v2_turn_id,
+        data={
+            "child_task": child_task,
+            "tool_ids": list(tool_ids.values()),
+            "budget_caps": {
+                key: getattr(child_config.budget, key) for key in CAPS
+            },
+            **({"model": child_config.model} if child_config.model else {}),
+            **(
+                {"provider": child_config.provider}
+                if child_config.provider
+                else {}
+            ),
+        },
+        initiator="child",
+    )
+    try:
+        result = engine._sync(
+            lifecycle.fire(
+                event, child_scope, current=lambda: not should_cancel()
+            )
+        )
+        child_config, selected_ids = narrow_child(
+            child_config, result, tool_ids
+        )
+        child_kwargs["config"] = child_config
+        child_kwargs["hook_tool_ids"] = selected_ids
+        lifecycle.context.refresh_sources(child_scope)
+        child_kwargs["messages"] += list(
+            lifecycle.context.blocks(child_scope, "child")
+        )
+    except Exception:  # noqa: BLE001 -- hook boundary
+        return False
+    finally:
+        lifecycle.close_scope(child_scope)
+    return True
+
+
 class AgentRunTools:
     """Fleet operations and run-log tools of one agent run, over its state.
 
@@ -359,85 +448,22 @@ class AgentRunTools:
     def initialize_child_hooks(self, child_kwargs, child_task, *, inline=False):
         if self.hook_run is None:
             return None
-        child_config = child_kwargs["config"]
-        from .hooks_v2.lifecycle import narrow_child
-        from .hooks_v2.validation import CAPS
-        from .tool_catalog import ToolDefinitionSnapshot
-
-        child_plan = agent_service.build_first_request_schema_plan(
-            self.service.registry,
-            child_config.allowed_tools,
-            child_config,
-            child_kwargs["api_endpoint"],
-            child_kwargs["messages"],
-            skill_file_enabled=bool(
-                self.service.skill_file_bindings is not None
-                and self.service.skill_file_bindings.authorized
-            ),
-            install_skill_enabled=False,
-            run_skill_script_enabled=self.service._run_skill_script_tool is not None,
-            run_log_active=False,
-            agent_kind=AGENT_KIND_SUBAGENT,
-            reporting_available=bool(self.fleet is not None and not inline),
-            peers_available=bool(self.fleet is not None and not inline),
-        )
-        tool_ids = {
-            name: self.service.registry.snapshot_for_hook(name).tool_id
-            for name in child_config.allowed_tools
-        }
-        tool_ids.update(
-            {
-                schema.name: ToolDefinitionSnapshot.from_schema(
-                    schema, "runtime", 0, id(schema)
-                ).tool_id
-                for schema in child_plan.runtime_schemas
-            }
-        )
-        child_scope = self.service._hooks_v2_lifecycle.open_scope(parent=self.run_id)
-        event = self.service._hooks_v2_lifecycle.event(
-            "SubagentStart",
+        if run_child_start_hooks(
+            self.service,
+            child_kwargs,
+            child_task,
+            parent_scope=self.run_id,
             run_id=self.run_id,
-            turn_id=self.service._hooks_v2_turn_id,
-            data={
-                "child_task": child_task,
-                "tool_ids": list(tool_ids.values()),
-                "budget_caps": {
-                    key: getattr(child_config.budget, key) for key in CAPS
-                },
-                **({"model": child_config.model} if child_config.model else {}),
-                **(
-                    {"provider": child_config.provider}
-                    if child_config.provider
-                    else {}
-                ),
-            },
-            initiator="child",
+            should_cancel=self.should_cancel,
+            fleet_child=self.fleet is not None and not inline,
+        ):
+            return None
+        self.sub_agent_spawns -= 1
+        return ToolResult(
+            ok=False,
+            error="sub-agent initialization refused",
+            dispatch_state="settled",
         )
-        try:
-            result = self.service._hooks_v2_engine._sync(
-                self.service._hooks_v2_lifecycle.fire(
-                    event, child_scope, current=lambda: not self.should_cancel()
-                )
-            )
-            child_config, selected_ids = narrow_child(
-                child_config, result, tool_ids
-            )
-            child_kwargs["config"] = child_config
-            child_kwargs["hook_tool_ids"] = selected_ids
-            self.service._hooks_v2_lifecycle.context.refresh_sources(child_scope)
-            child_kwargs["messages"] += list(
-                self.service._hooks_v2_lifecycle.context.blocks(child_scope, "child")
-            )
-        except Exception:  # noqa: BLE001 -- hook boundary
-            self.sub_agent_spawns -= 1
-            return ToolResult(
-                ok=False,
-                error="sub-agent initialization refused",
-                dispatch_state="settled",
-            )
-        finally:
-            self.service._hooks_v2_lifecycle.close_scope(child_scope)
-        return None
 
     def _spawn(
         self,

@@ -161,6 +161,11 @@ def _prepare_native_reply(
     native_provider_dispatched: native_host.Callable[[], None] | None = None,
     reasoning_prefill: PrefillSnapshot | None = None,
     response_prefill: str | None = None,
+    # A queued delegation prepares a service for one named child: Main's
+    # generation, live row, published service and history stay untouched, and
+    # its runs go to the attempt's own store. ``assistant_message_id`` is then
+    # the child's run id, which names no message.
+    _queued_launch: native_host.QueuedLaunchAttempt | None = None,
 ):
     from .reasoning_prefill import PrefillUnsupportedError
 
@@ -169,6 +174,8 @@ def _prepare_native_reply(
     planning = current_planning_preparation()
     if planning is not None and planning is not _workflow_preparation:
         raise PermissionError("original planning producer required")
+    owns_primary = _workflow_preparation is None and _queued_launch is None
+    run_store = self._db if _queued_launch is None else _queued_launch.store
     replay = getattr(resolution, "reasoning_replay", None)
     if replay is not None and thinking_policy in {"include", "exclude"}:
         resolution = native_host.dataclass_replace(
@@ -195,7 +202,7 @@ def _prepare_native_reply(
         except Exception:
             canvas_turn_controller = None
             canvas_run_id = None
-    if generation_token is None and _workflow_preparation is None:
+    if generation_token is None and owns_primary:
         generation_token = self._store.begin_generation_attempt(assistant_message_id)
     # SQLite preparation must finish outside the native identity scope.
     self._store.prepare_progress_inbox(session_id, message_store=self.message_store)
@@ -271,7 +278,7 @@ def _prepare_native_reply(
     # pass `builtin_gate` see no behavior change at all).
     skill_runner = None
     skill_report_owner = None
-    if self._store is not None and _workflow_preparation is None:
+    if self._store is not None and owns_primary:
         from .console_skill_cost_report import skill_report_scope
 
         try:
@@ -385,10 +392,14 @@ def _prepare_native_reply(
     # TASK-40715: a turn admitted on the light surface stays light; its claim
     # did not count the full surface's tools.
     captured = current_ordinary_tree()
-    light_surface = (
-        captured is not None and captured.light_surface
-    ) or self.light_surface_for(
-        turn_skill_bindings, session_id=session_id, conversation_id=conversation_id
+    # Naming an agent does not turn on tools its chat leaves off. A queued child
+    # reads no sibling's work, so "" keeps one in flight from widening it.
+    light_surface = (captured is not None and captured.light_surface) or (
+        self.light_surface_for(
+            turn_skill_bindings,
+            session_id=session_id if _queued_launch is None else None,
+            conversation_id=conversation_id if _queued_launch is None else "",
+        )
     )
     if light_surface:
         request_skill_install_confirm = request_skill_script_confirm = None
@@ -472,7 +483,7 @@ def _prepare_native_reply(
         )
     diff_feedback_included_ids: list[int] = []
     diff_feedback_included_notes: list[dict] = []
-    if _workflow_preparation is None:
+    if owns_primary:
         try:
             pending_notes = self._db.pending_notes_for_conversation(conversation_id)
             diff_feedback_block, diff_feedback_included_ids = (
@@ -1210,13 +1221,13 @@ def _prepare_native_reply(
     # Ordinary app-owned runs check out an exclusive model worker only at
     # dispatch. Preparation can fail before then without claiming a driver.
     # Native workflows and independent fleet children retain their own lifelines.
-    model_workers = self._model_workers if _workflow_preparation is None else None
+    model_workers = self._model_workers if owns_primary else None
     turn_lifeline = (
         native_host._ModelCallLifeline(
             "console-agent-loop",
             close_current_loop=getattr(self._gateway, "aclose_current_loop", None),
         )
-        if model_workers is None and (_workflow_preparation is None or planning is not None)
+        if model_workers is None and (owns_primary or planning is not None)
         else None
     )
     if _workflow_preparation is not None:
@@ -1239,7 +1250,7 @@ def _prepare_native_reply(
         provider_gateway=self._gateway,
         resolution=resolution,
         assistant_message_id=assistant_message_id,
-        session_id=session_id if _workflow_preparation is not None else None,
+        session_id=None if owns_primary else session_id,
         should_cancel=should_cancel,
         loop=turn_lifeline.loop if turn_lifeline is not None else None,
         native_tools=native_tools,
@@ -1258,7 +1269,7 @@ def _prepare_native_reply(
         reasoning_prefill=reasoning_prefill,
         response_prefill=response_prefill,
         fallback_providers=tuple(config.fallback_providers or ()),
-        preset_fallback_state=self._db.get_run_fallback_state,
+        preset_fallback_state=run_store.get_run_fallback_state,
     )
 
     adapter._external_files = getattr(local_provider, "_external_files", None)
@@ -1298,7 +1309,7 @@ def _prepare_native_reply(
     buddy_tool_sequences: dict[str, native_host.deque[int]] = {}
     primary_buddy_run_ids: set[str] = set()
     raw_shell_progress_run_ids: set[str] = set()
-    if _workflow_preparation is None:
+    if owns_primary:
         self._publish_live(
             conversation_id,
             primary_live_key,
@@ -2020,6 +2031,9 @@ def _prepare_native_reply(
                     == run_id
                     else None
                 ),
+                store=run_store,
+                # A launch settled without a worker never counted itself in.
+                counted=_queued_launch is None or child_change_state.entered,
             )
 
     def _redirect_ready(redirect_fn, abort_probe):
@@ -2034,7 +2048,7 @@ def _prepare_native_reply(
 
     # TASK-34100.5.3: a light-surface run creates no fleet (it offers no
     # sub-agent tools), so it never asks for a temporary progress inbox.
-    create_fleet = _workflow_preparation is not None or native_host._run_opens_fleet(
+    create_fleet = not owns_primary or native_host._run_opens_fleet(
         first_request_plan.schemas, light_surface
     )
     progress_store = self.message_store
@@ -2061,9 +2075,7 @@ def _prepare_native_reply(
         )
     # The approved workflow child uses the fleet for custody, with no nested spawn.
     # A light rung (never a workflow child) leaves an existing fleet's children alone.
-    if (light_surface or light_rung) and (
-        _workflow_preparation is None or planning is not None
-    ):
+    if (light_surface or light_rung) and (owns_primary or planning is not None):
         fleet_coordinator = message_inbox = None
     plugin_root_id = ""
     plugin_producer_pin = None
@@ -2218,7 +2230,7 @@ def _prepare_native_reply(
 
     hooks_v2_engine = self._get_hooks_v2(session_id) if self._get_hooks_v2 else None
     service = native_host.AgentService(
-        self._db,
+        run_store,
         registry,
         chat_call=plugin_checked_chat_call if plugin_entries else adapter.chat_call,
         runtime_capacity=self.runtime_capacity,
@@ -2441,7 +2453,7 @@ def _prepare_native_reply(
     # PR2b Task 1: publish BEFORE `run_turn` is called (below) -- see
     # `self._fleet_services`'s own docstring in `__init__` for the
     # lifetime/thread-safety contract this relies on.
-    if _workflow_preparation is None:
+    if owns_primary:
         self._fleet_services[conversation_id] = service
         # PR3a-2 Task 4: open the survivor-discriminator window for THIS
         # turn -- a child settling while this id is present finished
@@ -2476,7 +2488,7 @@ def _prepare_native_reply(
 
     def run_primary():
         nonlocal execution_owner, run_id, outcome, config, primary_started, turn_lifeline
-        if (_workflow_preparation is not None and planning is None) or primary_started:
+        if (not owns_primary and planning is None) or primary_started:
             raise PermissionError("primary dispatch unavailable")
         primary_started = True
         execution_owner = (
@@ -2601,6 +2613,9 @@ def _prepare_native_reply(
     try:
         yield prepared
     finally:
+        if _queued_launch is not None and service._queued_receipt is not None:
+            # The accepted child is what this preparation's changes belong to.
+            run_id = service._queued_receipt.run_id
         # PR3a-2 Task 4: this turn is over -- from here on a settling
         # child of it is a background (after-turn) completion. First
         # statement of the finally so the window closes even when
@@ -2698,6 +2713,9 @@ def _prepare_native_reply(
                         ),
                         has_live_survivors=(
                             self._live_child_count_for_turn(assistant_message_id) > 0
+                            # Its worker may not have entered its scope yet.
+                            or _queued_launch is not None
+                            and bool(service.live_subagent_handles())
                         ),
                     )
                     if (
@@ -2870,7 +2888,7 @@ def _prepare_native_reply(
         # assignment, so the one `locals()` check covers both. Double
         # delivery is impossible by construction (the pending query
         # excludes already-stamped rows). Never breaks the reply.
-        if run_id is not None and outcome.final_text and diff_feedback_included_ids:
+        if run_id is not None and diff_feedback_included_ids and outcome.final_text:
             try:
                 # task-6 fix round: stamp with the id of THIS
                 # (completing) run -- the run whose completion is
@@ -2913,7 +2931,7 @@ def _prepare_native_reply(
                 native_host.logger.opt(exception=True).warning(
                     "change_review: could not stamp/disclose diff feedback"
                 )
-    if _workflow_preparation is not None and (planning is None or outcome is None):
+    if not owns_primary and (planning is None or outcome is None):
         return
     capture_outcome = (
         "complete"

@@ -7,7 +7,7 @@ import sqlite3
 from collections.abc import Callable, Mapping
 from contextlib import closing, contextmanager
 from threading import RLock
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from tldw_chatbook.Agents.agent_models import QueuedChildReceipt
 
@@ -18,9 +18,6 @@ from .automatic_work import (
 )
 from .store_kernel import SQLiteStoreKernel
 
-if TYPE_CHECKING:
-    from .AgentRuns_DB import AgentRunsDB
-
 
 class AgentRunStoreKernel(SQLiteStoreKernel):
     """Keep one serialized connection for each AgentRuns memory store."""
@@ -30,10 +27,6 @@ class AgentRunStoreKernel(SQLiteStoreKernel):
         self._memory_run_lock = RLock()
         self._memory_run_connection = None
         self._memory_run_closed = False
-        if self.is_memory_db:
-            # Saved stores keep the kernel's own close, whose identity and
-            # frame the native source checks verify.
-            self.close = self._close_memory_store
 
     def _held_connection(self, *, operation_deadline=None):
         if not self.is_memory_db:
@@ -42,6 +35,10 @@ class AgentRunStoreKernel(SQLiteStoreKernel):
             raise sqlite3.ProgrammingError("AgentRuns memory store is closed")
         if self._memory_run_connection is None:
             self._memory_run_connection = self._get_connection()
+            # Bound here because is_memory_db is not known at kernel init. Saved
+            # stores keep the kernel's own close, whose identity and frame the
+            # native source checks verify.
+            self.close = self._close_memory_store
         return self._memory_run_connection
 
     @contextmanager
@@ -88,7 +85,7 @@ class QueuedRunReceipts:
     """AgentRunsDB operations for queued receipt ownership and readback."""
 
     @contextmanager
-    def _queued_attempt_connection(self: AgentRunsDB):
+    def _queued_attempt_connection(self: Any):
         if self.is_memory_db:
             with self.connection() as conn:
                 yield conn
@@ -99,7 +96,7 @@ class QueuedRunReceipts:
                 yield conn
 
     def read_queued_child_attempt(
-        self: AgentRunsDB,
+        self: Any,
         *,
         entry_id: str,
         run_id: str,
@@ -150,7 +147,7 @@ class QueuedRunReceipts:
         return _receipt(row)
 
     def accept_queued_child(
-        self: AgentRunsDB,
+        self: Any,
         *,
         entry_id: str,
         run_id: str,
@@ -254,7 +251,7 @@ class QueuedRunReceipts:
             return _receipt(_receipt_row(conn, entry_id)), True
 
     def get_queued_child_receipt(
-        self: AgentRunsDB, entry_id: str, *, conversation_id: str, runtime_owner_id: str
+        self: Any, entry_id: str, *, conversation_id: str, runtime_owner_id: str
     ) -> QueuedChildReceipt | None:
         """Read exact launch evidence without obtaining permission to execute."""
         _identity(entry_id)
@@ -275,7 +272,7 @@ class QueuedRunReceipts:
             return receipt
 
     def queued_receipt_for_chain(
-        self: AgentRunsDB, conversation_id: str, chain_id: str
+        self: Any, conversation_id: str, chain_id: str
     ) -> QueuedChildReceipt | None:
         """Find saved queued lineage without granting launch authority."""
         with self.connection() as conn:

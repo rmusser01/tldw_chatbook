@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -363,8 +363,13 @@ def open_workspaces_db(path: Path, *, client_id: str) -> WorkspaceDB:
     return WorkspaceDB(path, client_id=client_id)
 
 
-def open_agent_runs_db(path: Path, *, client_id: str) -> AgentRunsDB:
-    """Open the agent-runs database (it has no startup integrity check)."""
+def open_agent_runs_db(
+    path: Path | Literal[":memory:"], *, client_id: str
+) -> AgentRunsDB:
+    """Open the agent-runs database (it has no startup integrity check).
+
+    ``":memory:"`` is a Temporary Chat's own store, which never reaches disk.
+    """
     from .DB.AgentRuns_DB import AgentRunsDB
 
     return AgentRunsDB(path, client_id=client_id)
