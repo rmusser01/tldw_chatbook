@@ -95,7 +95,7 @@ class HomeCalendarUpcomingWidget(RecomposeCaptureGuard, Vertical):
             Static(
                 state.message,
                 id="home-calendar-status",
-                classes="home-calendar-empty",
+                classes="home-calendar-empty home-rail-empty-copy",
                 markup=False,
             )
         ]
@@ -106,11 +106,13 @@ class HomeCalendarUpcomingWidget(RecomposeCaptureGuard, Vertical):
             yield Static(
                 _format_heading(self._state),
                 id="home-calendar-heading",
+                classes="w-fill",
                 markup=False,
             )
             yield Button(
                 "Open Calendar",
                 id=HOME_CALENDAR_OPEN_BUTTON_ID,
+                classes="home-canvas-action",
                 compact=True,
             )
         with Vertical(id="home-calendar-body"):

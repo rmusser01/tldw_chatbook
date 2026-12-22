@@ -92,8 +92,6 @@ $ds-home-dashboard-grid-height: 18;
 $ds-home-control-button-height: 1;
 $ds-home-compact-row-height: 1;
 $ds-home-followup-row-height: 6;
-$ds-home-calendar-max-height: 8;
-$ds-home-calendar-body-max-height: 5;
 $ds-console-workspace-grid-height: 1fr;
 $ds-console-composer-height: 1;
 $ds-library-mode-chip-height: 1;
@@ -11169,7 +11167,8 @@ PluginAuthorityDialog .strength-weak { color: $ds-status-error-readable; }
 /* ===== MODULE: features/_home.tcss ===== */
 
 
-#home-triage-grid {
+#home-triage-grid,
+#home-calendar-upcoming {
     padding: $ds-space-0 $ds-space-1;
     margin: $ds-space-0;
     border: solid $ds-column-line;
@@ -11193,7 +11192,8 @@ PluginAuthorityDialog .strength-weak { color: $ds-status-error-readable; }
     overflow-x: hidden;
 }
 
-.home-rail-row {
+.home-rail-row,
+.home-calendar-row {
     width: $ds-width-full;
     min-width: $ds-size-0;
     height: $ds-size-2;
@@ -11209,7 +11209,9 @@ PluginAuthorityDialog .strength-weak { color: $ds-status-error-readable; }
     color: $ds-text-primary;
 }
 
-.home-rail-row-selected {
+.home-rail-row-selected,
+#home-calendar-open-btn:focus,
+.home-calendar-row:focus {
     background: $ds-focus-bg;
     color: $ds-focus-fg;
     text-style: bold underline;
@@ -11251,70 +11253,25 @@ PluginAuthorityDialog .strength-weak { color: $ds-status-error-readable; }
 
 #home-calendar-upcoming {
     height: auto;
-    max-height: $ds-home-calendar-max-height;
-    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
-    padding: $ds-space-0 $ds-space-1;
-    border: solid $ds-column-line;
-    background: $ds-surface-panel;
+    max-height: $ds-size-8;
+    margin-top: $ds-space-1;
 }
 
-.home-calendar-header {
+.home-calendar-header,
+.home-calendar-row {
     height: $ds-home-compact-row-height;
     min-height: $ds-home-compact-row-height;
-    width: $ds-width-full;
+    margin: $ds-space-0;
 }
 
 #home-calendar-heading {
-    width: $ds-width-fill;
-    color: $ds-text-primary;
     text-style: bold;
-}
-
-#home-calendar-open-btn {
-    height: $ds-home-compact-row-height;
-    min-height: $ds-home-compact-row-height;
-    padding: $ds-space-0 $ds-space-1;
-    border: none;
-    background: $ds-surface-raised;
-    color: $ds-text-primary;
-}
-
-#home-calendar-open-btn:focus {
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
 }
 
 #home-calendar-body {
     height: auto;
-    max-height: $ds-home-calendar-body-max-height;
+    max-height: $ds-size-5;
     overflow-y: auto;
-    overflow-x: hidden;
-}
-
-.home-calendar-row {
-    width: $ds-width-full;
-    min-width: $ds-size-0;
-    height: $ds-home-compact-row-height;
-    min-height: $ds-home-compact-row-height;
-    padding: $ds-space-0 $ds-space-1;
-    border: none;
-    text-align: left;
-    content-align: left middle;
-    text-wrap: nowrap;
-    text-overflow: ellipsis;
-    background: $ds-surface-panel;
-    color: $ds-text-primary;
-}
-
-.home-calendar-row:focus {
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
-}
-
-.home-calendar-empty {
-    height: $ds-home-compact-row-height;
-    color: $ds-text-muted;
-    padding: $ds-space-0 $ds-space-1;
 }
 
 /* ===== MODULE: features/_chat.tcss ===== */
