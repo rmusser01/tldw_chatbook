@@ -1661,7 +1661,8 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
                 lines.append("")
                 lines.append(_MUTATIONS_GATED_TOOLTIP)
         elif snapshot.source == "local":
-            args = redact_args([str(a) for a in detail.get("args") or []])
+            command = detail.get("command")  # the program, apart from args (TASK-47887)
+            args = redact_args([str(a) for a in detail.get("args") or []], program=str(command) if command else None)
             lines.append(
                 f"Command · {detail.get('command') or '—'} {' '.join(args)}".rstrip()
             )

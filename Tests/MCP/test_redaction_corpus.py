@@ -124,19 +124,15 @@ _ALIAS_FORMS = (  # the reviewer's alias_forms.txt; each ran the marker when ``p
 
 MUST_HIDE = [
     # Rounds 4-5: literal values under secret keys.
-    ("DB_PASSWORD=Pa$$w0rd!", "DB_PASSWORD=***"),
     ('password = "hunt#er2"', 'password = "***"'),
     ("password: hunter2 # comment", "password: *** # comment"),
     ("pass = hunter2", "pass = ***"),
     ("pwd=hunter2", "pwd=***"),
     ("db_pass: hunter2", "db_pass: ***"),
-    ("client_secret=abc{def}", "client_secret=***"),
     ("TOKEN=ghostvalue;curl x", "TOKEN=***;curl x"),
     ("export GITHUB_TOKEN=abc123 && make", "export GITHUB_TOKEN=*** && make", "run.sh"),
     ("--password hunter2", "--password ***"),
     ("curl -u admin:hunter2 https://h", "curl -u *** https://h"),
-    ('auth_token: "abc$def"', 'auth_token: "***"'),
-    ("{'token': a8$x}", "{'token': ***}"),
     ("pass = 'hunter2'", "pass = '***'"),
     ("pwd=hunter-2", "pwd=***"),
     ('db_pass: "hunter2"', 'db_pass: "***"'),
@@ -342,6 +338,13 @@ MUST_HIDE = [
     # Round 19 (m3): the URL stage skips only what it cannot hide; userinfo
     # without a ``:`` is its alone.
     ("git clone https://ghp_tok3n@github.com/o/r x://u:p@h", "git clone https://***@github.com/o/r x://***@h"),
+    # Round 20 (m2): curl's ``-u`` hides behind a wrapper, its options and
+    # their values, and a quoted or escaped command word.
+    *[(f"{lead} -u admin:S1 https://h", f"{lead} -u *** https://h") for lead in (
+        "command curl", "exec curl", "nohup curl", "xargs curl", "\\curl", '"curl"', "'curl'", "nohup /usr/bin/curl",
+        "env curl", "env NAME=x curl", "env -i curl", "env -u HOME curl", "sudo -u root curl", "sudo -E curl",
+        "sudo -Eu root curl", "xargs -n1 curl", "xargs -I {} curl", "exec -a name curl", "sudo -- curl",
+        "sudo --user=root curl")],
 ]
 
 MUST_SHOW = [
@@ -596,6 +599,29 @@ MUST_SHOW = [
         ("export Authorization: token PATH=ab:~/bin; git status", "PATH=ab:~/bin"),
         ("export Authorization: token GIT_SSH=marker; git ls-remote ssh://h/x", "GIT_SSH=marker"),
         ("token=ab:/abs/v3/marker", "ab:/abs/v3/marker"), ("password: ab:./run.sh", "ab:./run.sh"))],
+    # Round 20 (M1): no inert word expands. bash ran ``{env,/abs/x}`` as
+    # sh from package.json's ``"token"`` script and from ``alias token=``;
+    # globs, ``$`` (``env$IFS/abs/x`` splits) and zsh's ``=cmd`` expand too.
+    ('{"scripts": {"token": "{env,%s}"}}' % _M, "{env,%s}" % _M, "package.json", PLAIN),
+    ("shopt -s expand_aliases\nalias token={env,%s}\ntoken\n" % _M, "{env,%s}" % _M, "alias.sh", PLAIN),
+    *[(text, part, PLAIN, CONFIG, "run.sh") for text, part in (
+        ("token={rm,-rf,~}", "{rm,-rf,~}"), ("password: x{,%s}" % _M, "x{,%s}" % _M),
+        ("token=ab{1..3}", "ab{1..3}"), ("token: {s:a:,x}pipe/marker:e", "{s:a:,x}pipe/marker:e"),
+        ("token: pipe*", "pipe*"), ("password: a?/marker", "a?/marker"), ("token=[p]ipe/marker", "[p]ipe/marker"),
+        ("token: env$IFS%s" % _M, "env$IFS%s" % _M), ("password=pa$$w0rd", "pa$$w0rd"), ("token: =env", "=env"))],
+    # Round 20 (M1), the price: these were MUST_HIDE (rounds 4-5).
+    *[(text, part) for text, part in (("DB_PASSWORD=Pa$$w0rd!", "Pa$$w0rd!"), ("client_secret=abc{def}", "abc{def}"),
+                                      ('auth_token: "abc$def"', "abc$def"), ("{'token': a8$x}", "a8$x"))],
+    # Round 20 (m1): a curl statement ends at ``$(`` or a backtick, quoted
+    # or not, and reads ``$'...'`` with its escapes (sed ran its ``e`` script).
+    *[(text, "s:a:pipe/marker:e", PLAIN, "run.sh") for text in (
+        'curl "$(sed -u s:a:pipe/marker:e /tmp/f)" h', 'curl "`sed -u s:a:pipe/marker:e /tmp/f`" h',
+        "curl $'a\\'b'; sed -u s:a:pipe/marker:e /tmp/f; echo 'x'")],
+    # Round 20 (m2): a wrapper runs its own program, and a wrapper's option
+    # value is no command word (``sudo -u curl`` names a user).
+    *[(text, "s:a:b:", PLAIN, "run.sh") for text in (
+        "nohup sed -u s:a:b: f", "sudo -u root sed -u s:a:b: f", "env -i sed -u s:a:b: f", "xargs sed -u s:a:b:",
+        "sudo -u curl sed -u s:a:b: f", "env -u curl sed -u s:a:b: f", "sudo --user curl sed -u s:a:b: f")],
     # m3, the price: a comment's last ``\`` reads as a continuation, and a
     # CR alone ends no line (bash agrees on CR), so these show.
     *[(text, "hunter2", "run.sh") for text in ("# C:\\dir\\\npwd=hunter2", "echo a\rpwd=hunter2")],
@@ -808,6 +834,21 @@ STRUCTURED = [
     ({"command": "mysql", "arguments": ["-pSECRET123"]}, {"command": "mysql", "arguments": ["-p***"]}),
     ({"steps": [{"program": "sh", "args": ["-c", f"GH_TOKEN=abc; {_M}"]}, {"argv": ["env", "-uGH_TOKEN", _M]}]},
      {"steps": [{"program": "sh", "args": ["-c", f"GH_TOKEN=***; {_M}"]}, {"argv": ["env", "-uGH_TOKEN", _M]}]}),
+    # Round 20 (m2): in argv, too, the program is the one a wrapper runs;
+    # ``-u`` and ``-p`` count only after it.
+    *[({"argv": [*lead, "-u", "a:SECRET1", "https://h"]}, {"argv": [*lead, "-u", "a:***", "https://h"]}) for lead in (
+        ["env", "curl"], ["nohup", "curl"], ["sudo", "-u", "root", "curl"], ["env", "-i", "NAME=x", "/usr/bin/curl"],
+        ["xargs", "-n1", "curl"], ["command", "exec", "curl"], ["sudo", "--", "curl"], ["sudo", "-Eu", "root", "curl"],
+        ["sudo", "--user=root", "curl"])],
+    ({"program": "env", "argv": ["curl", "--user=a:SECRET1"]}, {"program": "env", "argv": ["curl", "--user=a:***"]}),
+    ({"argv": ["sudo", "mysql", "-pSECRET1", "db"]}, {"argv": ["sudo", "mysql", "-p***", "db"]}),
+    *[({"argv": argv}, None) for argv in (
+        ["nohup", "sed", "-u", "s:a:b:", "f"], ["sudo", "-u", "a:b", "curl", "x"], ["sudo", "-u", "curl", "sed", "-u", "s:a:b:"],
+        ["sudo", "-pa:b", "mysql"], ["env", "-u", "mysql", "sed", "-pX"], ["sudo", "--user", "curl", "sed", "-u", "s:a:b:"])],
+    # Round 20 (nit): a ``program`` key is believed over argv[0], and Rule B
+    # bounds the spoof (``{`` is refused, so the sed script shows).
+    ({"program": "curl", "argv": ["sed", "-u", "{s:.*:,x}/tmp/marker:e", "f"]}, None),
+    ({"program": "curl", "argv": ["sed", "-u", "s:a:{env,/tmp/marker}:e", "f"]}, None),
     # Round 16 (M1): an MCP command or url argument keeps its URL as written.
     *[({name: _URL.format(word).strip().removeprefix(prefix)},
        {name: _URL.format(word).strip().removeprefix(prefix).replace("SECRET123", "***")})

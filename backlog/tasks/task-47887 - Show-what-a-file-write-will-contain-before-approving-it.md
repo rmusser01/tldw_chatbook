@@ -334,6 +334,60 @@ Round 19 (2026-12-22, the round-18 review of 8dc003d9de: 4 Major, 4 Minor; one c
     - The four failures are the corrupt-overrides and details-modal wiring tests, the inspector's test-unavailable retry, and the workbench's state column. Each passes alone 3 of 3.
     - Listing the redaction files beside `Tests/MCP` made pytest drop the rest of that directory (the task-15860 lesson). `Tests/MCP` then ran alone: 2778 passed and 14 failed, which is 11 known base reds and three timeout-floor tests that pass alone 3 of 3 (load 65).
   - Ratchets 265 passed. ruff F, ruff_gate, the markup check and preflight pass.
+Round 20 (2026-12-22, the round-19 review of 33ee46199f: 1 Major, 2 Minor, 3 nits; one commit). Root decision: an inert word holds nothing a shell expands, so a value with `$`, `{`, `*`, `?` or `[` shows.
+- M1: Rule B let brace expansion through. `{env,/abs/x}` was one inert word, and `/bin/sh -c '{env,/abs/x}'` ran on macOS (bash run as sh), through package.json's `"token"` script and `alias token=`.
+  - `_INERT_RE` was checked against what bash, dash and zsh expand in an unquoted word. It now refuses:
+    - `{` (brace expansion);
+    - `*`, `?` and `[` (globs);
+    - `$` anywhere: `env$IFS/abs/x` splits into `env /abs/x`, and `$$` and `$0` expand too;
+    - a leading `=` (zsh `=cmd` expands to that command's path).
+  - Extglob and zsh glob qualifiers need `(`, which was already refused, and so was `~` after `=` or `:`.
+  - `,` and `}` stay allowed: a text value already ends at them, so a brace member is never hidden.
+  - The `$` lead in `_INERT_LEAD` went away, since the class now refuses `$`.
+- m1: `_CURL_STATEMENT_RE` ends the statement at `$(` or a backtick, inside double quotes too. It reads `$'...'` with its backslash escapes, so `curl $'a\'b'; sed -u ...` ends at the `;`. An unterminated `$'` ends the statement before it.
+- m2: the curl statement's lead reads past the wrappers in `_WRAPPER_OPTIONS`: `sudo`, `env`, `xargs`, `exec`, `command` and `nohup`, each with the short options that take a value (clusters such as `-Eu root` too).
+  - A long option without `=` takes the next word, toward showing.
+  - A value word is never the command word, so `sudo -u curl sed -u s:a:b:` shows.
+  - The command word may be quoted or `\`-escaped (`"curl"`, `'curl'`, `\curl`).
+  - In argv, `_program_at` applies the same rule (options, their values, `NAME=x`). So `["sudo", "-u", "root", "curl", ...]` and `{"program": "env", "argv": ["curl", ...]}` read as curl, and `["sudo", "mysql", "-pX"]` as mysql. `-u` and `-p` count only after the program.
+  - The password still passes `_INERT_RE`.
+- Nits:
+  - The hub's `Command ·` line (`mcp_servers_mode.py`) and its record listing (`mcp_workbench.py`) pass the local server's `command` as `program=`.
+  - The program-key spoof (`{"program": "curl", "argv": ["sed", "-u", "{s:.*:,x}/tmp/marker:e", "f"]}`) is a STRUCTURED row and shows, because Rule B now refuses its `{` and `*`. The key is still believed over argv[0], and the docstring's ceiling (i) names that.
+  - Perf: row building (`capture_approval_view` via `_build_approval_payload`) runs in `ConsoleInterruptRounds.request_mcp_approvals`, which is documented WORKER THREAD (the agent bridge's background thread). So the virtual-CLI target is never built on the UI thread. A realistic 64 KB `sh -c` argument (Python source, a shell script, URL-dense text) takes 25-38 ms for the virtual-CLI target and 6-7 ms for the windowed MCP target. Nothing was moved or truncated (`test_virtual_cli_targets_preserve_complete_captured_argv` holds).
+- Changed expectations (the price):
+  - Four round 4-5 MUST_HIDE rows now show and moved to MUST_SHOW: `DB_PASSWORD=Pa$$w0rd!`, `client_secret=abc{def}`, `auth_token: "abc$def"`, `{'token': a8$x}`.
+  - `a$b` left the inert list of `test_an_inert_word_starts_no_path_after_an_equals_sign`.
+  - `test_each_secret_span_runs_to_the_end_of_the_secret` (display controls) uses `Pa55w0rd!`.
+  - In `test_captured_view_masks_deeply_nested_url_values[?]`, the remainder past the depth cap holds a `?`, so it shows; the `#` case still hides.
+  - Also on the price list: curl's `-u` after another wrapper (`nice curl`) or a long wrapper option without `=` (`sudo --preserve-env curl`).
+- Docs: the docstring's Rule B, ceiling (i) and price list; the User Guide (the expansions, the wrappers, the `$(` end, the program past wrappers, the hub).
+- Corpus: MUST_HIDE 209 -> 225, MUST_SHOW 325 -> 351, STRUCTURED 113 -> 132.
+  - Each review repro is a MUST_SHOW row on each surface: plain, config, `run.sh`, `package.json`, `alias.sh`.
+  - Each wrapper is a MUST_HIDE row, and each wrapped non-curl program a MUST_SHOW row.
+  - The argv wrappers and the spoof are STRUCTURED rows.
+  - New unit tests cover `_INERT_RE`'s expansion refusal and the hub. New adversarial inputs cover wrappers, `$'` and `"$(`.
+- Verified on fix/console-ux-E-chrome, 2026-12-22.
+  - Tests first: 53 of 1031 are red on 33ee46199f's sources. The rows that pass there pin behaviour that already held: `[p]ipe/marker` and `=env` (the value already ended there), and the wrapped `sed` rows whose value word is `curl` (no wrapper was read yet).
+  - Mutations: 32 of 32 red.
+    - M1: re-allowing each of `{`, `*`, `?` and `[`, `$` back as round 19 allowed it, and the `=` start.
+    - m1: `$(` and the backtick in double quotes; `$` back in the body class; `$'` read without escapes.
+    - m2: each of the six wrappers; the quoted and the escaped command word. In text: the short value options, clusters and long options. In argv: short, cluster, long and long-with-`=` options, `NAME=x`, the start index with and without a program key, and the curl and mysql index.
+    - Each hub caller.
+    - One first survivor: `$'`'s close at the end of the text added nothing. Quotes pair, and it was timed equal at 7k and 14k repeats (0.003 and 0.005 s). It was removed rather than given a row.
+  - CPU (thread time, best of 3, load about 80), span mode at 1 MB, r19 -> r20:
+    - word 0.39 -> 0.40, `token=x` 0.68 -> 0.66, `curl -u` 0.54 -> 0.55;
+    - a `sudo -u root curl` flood 0.48 -> 0.53, a URL query 0.75 -> 0.74, userinfo 0.58 -> 0.57, `f() {` 0.69 -> 0.77;
+    - a 1 MB URL argv element 0.74 both ways, and 20k argv elements 0.20 -> 0.19;
+    - the new adversarial inputs for `_CURL_STATEMENT_RE` take 0.001-0.027 s, linear from 1x to 4x.
+  - Affected files (round 18's 85 paths, the atomic-writes file and `Tests/UI/test_mcp_servers_mode.py`): 7930 passed, 54 failed.
+    - 48 of the failures are known base reds.
+    - Six are timing failures at load 73-85, and each passes alone 3 of 3: the two control-plane timeout tests, the external catalog's custody pair, the corrupt-overrides wiring and the inspector's test-unavailable retry.
+  - `Tests/MCP` alone: 2846 passed, 14 failed. 11 are known base reds, and three are timing failures (an unset `threading.Event` and `False is True`):
+    - the client-catalog kill-retry test passes alone 4 of 4, on both this branch and 33ee46199f;
+    - the control-plane lifecycle-deadline test fails alone 2 of 3 on 33ee46199f's sources too;
+    - the control-plane timeout-seals test fails alone 1 of 3 here, and passed 3 of 3 alone in the wide run's re-check (it uses no redaction).
+  - Ratchets 265 passed. ruff F, ruff_gate, the markup check and preflight (scratch HOME) pass. `/verify` was not run: the round forbids launching the app.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

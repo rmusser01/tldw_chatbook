@@ -318,7 +318,9 @@ def test_captured_view_masks_deeply_nested_url_values(separator, component):
     assert target.startswith(prefix)
     while target.startswith(prefix):
         target = parse_qs(getattr(urlsplit(target), component))["next"][0]
-    assert target == "***"
+    # Round 20 (TASK-47887): a ``?`` globs, so a remainder past the depth
+    # cap that holds one is no inert word and shows; after ``#`` it hides.
+    assert target == ("x:deep-tail" if separator == "?" else "***")
     assert row.argument_sets == ({"url": original},)
     assert call.arguments == {"url": original}
 

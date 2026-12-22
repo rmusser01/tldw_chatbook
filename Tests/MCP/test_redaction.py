@@ -249,6 +249,12 @@ _ADVERSARIAL = {
     "x=a": "x=a " * 16384 + "curl -u a:b",
     "curl a/": ";" + "a/" * 32768 + "curl",
     "$(curl": "$(curl " * 9362,
+    # Round 20: wrappers, their options, ``$'...'`` and ``$(`` in quotes.
+    "sudo -u": "sudo -u x " * 7281 + "curl -u a:b",
+    "env -Eu": "env -" + "E" * 65536 + "u x curl",
+    "xargs --x": "xargs --x " * 6553 + "curl",
+    "$'": ";curl $'\\'" * 7281,
+    'curl "$': ';curl "$' * 9362,
 }
 
 
@@ -562,7 +568,7 @@ def test_an_inert_word_starts_no_path_after_an_equals_sign():
 
     for word in ("x=/a", "x=./a", "x=../a", "x=~a", "x=!a", "x=$a", "x=C:/a", "a=b=/c", "a==/c"):
         assert not _INERT_RE.fullmatch(word), word
-    for word in ("a=b", "a=b=c", "dXNlcjpTRUNSRVQxMjM=", "ab==", "a$b", "a/b"):
+    for word in ("a=b", "a=b=c", "dXNlcjpTRUNSRVQxMjM=", "ab==", "a/b"):  # ``a$b``: round 20
         assert _INERT_RE.fullmatch(word), word
 
 
@@ -575,6 +581,33 @@ def test_an_inert_word_starts_no_path_after_a_colon():
         assert not _INERT_RE.fullmatch(word), word
     for word in ("user:pass", "a:b:c", "a::b", "x:y=z", "u:p@ss"):
         assert _INERT_RE.fullmatch(word), word
+
+
+def test_an_inert_word_expands_to_nothing():
+    """Round 20 (M1): ``{env,/abs/marker}`` hid as one word, and bash (as sh
+    too) ran the marker. A word with brace, glob or ``$`` expansion, or zsh's
+    ``=cmd``, can become a path or more words, so none is inert."""
+    from tldw_chatbook.MCP.redaction import _INERT_RE
+
+    for word in ("{env,/abs/m}", "{rm,-rf,~}", "x{,/a}", "a{1..3}", "{s:.*:,x}/tmp/m:e", "a*", "a?b", "[ab]x",
+                 "x[a]", "a$IFS", "a$b", "pa$$w0rd", "a$", "x=$y", "=env", "x:{a,b}"):
+        assert not _INERT_RE.fullmatch(word), word
+    for word in ("abc==", "a,b", "a}b", "a]b", "a@b", "a%b", "a^b", "a#b", "a~b", "x=y==", "a:b", "a-b_c.d+e/f"):
+        assert _INERT_RE.fullmatch(word), word
+
+
+def test_the_hub_reads_a_local_server_command_as_its_program():
+    """Round 20 (nit): a local server's ``command`` is apart from its args, so
+    the hub's ``Command ·`` line and its record listing name it as the
+    program (args[0] is curl's ``-u``, and ``admin:SECRET1`` showed)."""
+    from tldw_chatbook.MCP.readiness import ReadinessSnapshot, ReadinessState
+    from tldw_chatbook.UI.MCP_Modules.mcp_servers_mode import MCPServersMode
+    from tldw_chatbook.UI.MCP_Modules.mcp_workbench import _redact_external_server_record
+
+    detail = {"command": "curl", "args": ["-u", "admin:" + "SECRET1", "https://h"]}
+    assert _redact_external_server_record(detail)["args"] == ["-u", "admin:***", "https://h"]
+    snapshot = ReadinessSnapshot("local:x", "x", "local", ReadinessState.READY, (), "Ready", detail=detail)
+    assert "Command · curl -u admin:*** https://h" in MCPServersMode._detail_text(None, snapshot).splitlines()
 
 
 def test_an_argv_value_hides_only_as_one_inert_word_by_either_name_rule():

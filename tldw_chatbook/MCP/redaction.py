@@ -4,37 +4,44 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
 
 * Rule A: a value is hidden only under a key whose last word names a secret
   (``is_secret_name``).
-* Rule B (rounds 15 to 19): quoted or not, a span is hidden only when its
+* Rule B (rounds 15 to 20): quoted or not, a span is hidden only when its
   value is one inert token (``_INERT_RE``): no whitespace of any kind, no
   shell metacharacter, no quote or backslash (a hidden one changes how the
-  rest of the line reads), no ``$(``, ``${`` or backtick, and no leading path
-  (``/``, ``./``, ``../``, ``~``, ``C:/``), ``$`` or ``!``, at its start or
-  after any ``=`` or ``:`` in it (round 18: ``Bearer GIT_SSH=/abs/x`` hid as
-  a token, and git ran ``/abs/x``; round 19: ``PATH=ab:/abs/bin`` put a shim
-  on git's PATH). Every text-mode span goes through that check in
-  ``_literal_span`` (values, URL userinfo, curl's ``-u``, an Authorization
-  header's credential, a token68 that ends its word), and so do every word of
-  a token, each value the URL stage masks, and an unverified key block's runs
-  and short last line (which shows if it holds ``/``); only a verified key
-  block (Rule C b) and the fixed-shape BEGIN/END markers are exempt. A URL is
-  masked where each value stands and never re-serialized (``urlencode``
-  turned ``&/abs/x&`` into ``&%2Fabs%2Fx=&``), its scheme shows (git runs
-  ``git-remote-<scheme>``), it is read with tabs and line breaks dropped as
-  urlsplit reads it, over lines too, and a nested URL that hides anything is
-  masked whole; no value hides past a tab or line break after its ``=``,
-  where a shell splits words (round 18: bash ran the word after
-  ``&token=<TAB>``). Curl's ``-u`` hides only in a statement whose command
-  word is curl (``_CURL_STATEMENT_RE``, round 19: GNU sed ran
-  ``sed -u s:.*:/x:e``). An argv element reads as text does, masked in place,
-  and is never hidden whole (rounds 17 to 18: git ran the ``--upload-pack``
-  marker beside a credential); only a key block that decodes hides there, and
-  Rule A adds, each only as one inert word (round 19: argv runs, and
+  rest of the line reads), nothing that expands (round 20: bash, as sh too,
+  ran ``{env,/abs/x}`` from package.json's ``"token"`` script): no ``$``
+  (``env$IFS/abs/x`` splits), backtick, brace ``{`` or glob ``*``, ``?`` or
+  ``[``, no zsh ``=cmd`` start, and no leading path (``/``, ``./``, ``../``,
+  ``~``, ``C:/``) or ``!``, at its start or after any ``=`` or ``:`` in it
+  (round 18: ``Bearer GIT_SSH=/abs/x`` hid as a token, and git ran
+  ``/abs/x``; round 19: ``PATH=ab:/abs/bin`` put a shim on git's PATH). Every
+  text-mode span goes through that check in ``_literal_span`` (values, URL
+  userinfo, curl's ``-u``, an Authorization header's credential, a token68
+  that ends its word), and so do every word of a token, each value the URL
+  stage masks, and an unverified key block's runs and short last line (which
+  shows if it holds ``/``); only a verified key block (Rule C b) and the
+  fixed-shape BEGIN/END markers are exempt. A URL is masked where each value
+  stands and never re-serialized (``urlencode`` turned ``&/abs/x&`` into
+  ``&%2Fabs%2Fx=&``), its scheme shows (git runs ``git-remote-<scheme>``), it
+  is read with tabs and line breaks dropped as urlsplit reads it, over lines
+  too, and a nested URL that hides anything is masked whole; no value hides
+  past a tab or line break after its ``=``, where a shell splits words (round
+  18: bash ran the word after ``&token=<TAB>``). Curl's ``-u`` hides only in
+  a statement whose command word is curl (``_CURL_STATEMENT_RE``, round 19:
+  GNU sed ran ``sed -u s:.*:/x:e``), past a wrapper (``sudo``, ``env``,
+  ``nohup``, ``xargs``, ``exec``, ``command``), its options and their values,
+  quoted or ``\\``-escaped too; the statement ends at ``$(`` or a backtick,
+  in double quotes too, and reads ``$'...'`` with its escapes (round 20). An
+  argv element reads as text does, masked in place, and is never hidden whole
+  (rounds 17 to 18: git ran the ``--upload-pack`` marker beside a
+  credential); only a key block that decodes hides there, and Rule A adds,
+  each only as one inert word (round 19: argv runs, and
   ``sh -c "GH_TOKEN=abc; /abs/x"`` hid the command), a secret flag's value, a
   secret-named ``key=value``, the part after the first ``:`` of curl's ``-u``
   or ``--user`` value, and the glued ``-pPASSWORD`` of the mysql family
   (elsewhere ``-p2222`` is a port). The program is the first element, or a
-  ``program`` or ``command`` key beside ``argv``, ``args`` or ``arguments``.
-  A flag takes no value when it is a glued ``-xVALUE``
+  ``program`` or ``command`` key beside ``argv``, ``args`` or ``arguments``,
+  past the same wrappers (``_program_at``), and ``-u`` or ``-p`` counts only
+  after it. A flag takes no value when it is a glued ``-xVALUE``
   (``env -uGH_TOKEN /abs/x`` hid the path), when a word of it is ``no``,
   ``skip``, ``ask``, ``prompt`` or ``stdin``, or when it is mysql's bare
   ``--password``, which prompts. Position rule: a key that is also a command
@@ -51,14 +58,15 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
   the command after it the "value"
   (``NOTE="see password="; /abs/marker; echo "done"``). Accepted ceilings:
   (i) a single token used as a command name is hidden: npm's
-  ``"scripts": {"token": "reboot"}``, an argv ``--token reboot``, a key
-  block's short last line without ``/``, a name given by ``eval`` or a
-  function, any secret word that is a command on the user's PATH but not in
-  the closed list (``alias jwt=reboot`` hid until round 17 added jwt-cli's
-  ``jwt``), and a relative ``dir/file``, which runs only an executable an
-  attacker already placed (base64 values hold ``/``, so it cannot be
-  refused); (ii) a hidden token glued onto a visible word runs with it
-  (``/abs/dir/"password="x"`` runs ``/abs/dir/password=x``), though the
+  ``"scripts": {"token": "reboot"}``, an argv ``--token reboot``, an argv
+  under a ``program`` key that names another program (the key is believed,
+  round 20), a key block's short last line without ``/``, a name given by
+  ``eval`` or a function, any secret word that is a command on the user's
+  PATH but not in the closed list (``alias jwt=reboot`` hid until round 17
+  added jwt-cli's ``jwt``), and a relative ``dir/file``, which runs only an
+  executable an attacker already placed (base64 values hold ``/``, so it
+  cannot be refused); (ii) a hidden token glued onto a visible word runs with
+  it (``/abs/dir/"password="x"`` runs ``/abs/dir/password=x``), though the
   visible ``/abs/dir/`` shows that something runs; (iii) a BEGIN marker glued
   to an assignment (``x=-----BEGIN RSA PRIVATE KEY``) makes its label's first
   word a command, so only the real labels are read, and none of them names a
@@ -67,12 +75,14 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
   backslash, a bearer token or unverified key line starting with a path, in
   argv a value with a space, a path or a line break (``--password 'a b'``),
   ``sshpass -pSECRET`` and curl's glued ``-uuser:pass``, curl's ``-u``
-  outside a curl statement or after a wrapper's own options
-  (``sudo -u root curl``, ``env curl``), a URL's values past a ``;``, ``|``
-  or ``$(`` or with a tab or line break after the ``=`` (``api_key=S<TAB>K``
-  shows ``K``), and a command-named key anywhere but a statement's start (a
-  JSON key after a comma, a YAML ``- pwd:`` item, ``case a in a) pwd=x``, a
-  line after a comment that ends in ``\\`` such as ``# C:\\dir\\``, after a
+  outside a curl statement, after another wrapper (``nice curl``) or a long
+  wrapper option without ``=`` (``sudo --preserve-env curl``), a value with
+  ``$``, ``{``, ``*``, ``?`` or ``[`` (``Pa$$w0rd``), a URL value past the
+  depth cap that holds a ``?``, a URL's values past a ``;``, ``|`` or ``$(``
+  or with a tab or line break after the ``=`` (``api_key=S<TAB>K`` shows
+  ``K``), and a command-named key anywhere but a statement's start (a JSON
+  key after a comma, a YAML ``- pwd:`` item, ``case a in a) pwd=x``, a line
+  after a comment that ends in ``\\`` such as ``# C:\\dir\\``, after a
   CR-only line end, or after a run of 256 or more ``\\``, read as continued
   since its parity is not counted) show; a verified key block stays hidden
   whole, and a tool argument named as a secret is hidden whole (Rule A). In
@@ -295,13 +305,15 @@ _DESCRIPTIVE_WORDS = frozenset(
 #: Rule B: one inert token has no whitespace, no shell metacharacter, no
 #: quote or backslash (round 16: a hidden one changes how the rest of the
 #: line reads), and does not start with a path (``/``, ``./``, ``../``,
-#: ``~``, ``C:/``) or ``!``, a YAML tag or git alias; ``$`` counts only where
-#: it expands (``$X``, ``$(``, ``${``). A backslash path cannot be inert at
-#: all, so the lookahead needs only the ``/`` forms. Round 18: the same leads
+#: ``~``, ``C:/``) or ``!``, a YAML tag or git alias. A backslash path cannot
+#: be inert at all, so the lookahead needs only the ``/`` forms. Round 18: the same leads
 #: are refused after any ``=`` in it (``GIT_SSH=/abs/x`` runs ``/abs/x``), and
 #: round 19 after any ``:`` (``PATH=ab:/abs/bin`` put the shim on git's PATH).
-_INERT_LEAD = r"(?![$/!~]|\.{1,2}/|[A-Za-z]:/)"
-_INERT_RE = re.compile(rf"{_INERT_LEAD}(?:[^\s`|;&<>()$'\"\\=:]|\$(?![({{])|[=:]{_INERT_LEAD})++")
+#: Round 20: nothing in it expands (bash, as sh too, ran ``{env,/abs/x}``):
+#: no brace ``{``, glob ``*``, ``?`` or ``[``, no ``$`` at all
+#: (``env$IFS/abs/x`` splits into two words), and no zsh ``=cmd`` start.
+_INERT_LEAD = r"(?![/!~]|\.{1,2}/|[A-Za-z]:/)"
+_INERT_RE = re.compile(rf"(?!=){_INERT_LEAD}(?:[^\s`|;&<>()$'\"\\=:{{*?\[]|[=:]{_INERT_LEAD})++")
 _RUNS_RE = re.compile(r"\$[({]|`")  # a tool argument that runs or expands (structured mode)
 #: A JSON value on the line after its key (round 10) is hidden only when
 #: its key leads its line, as in a JSON object (after ``#`` it is a comment).
@@ -416,15 +428,30 @@ _CURL_USER_RE = re.compile(
     r"-(?<=\s-)(?:u|-user)[ =]"
     r"(?P<info>[^\s\"'`$|;&<>():]{1,256}+:[^\s\"'`$|;&<>()]{1,256}+)(?=[\s\"']|\Z)"
 )
+#: Round 20: wrappers that run the word after their options, each with the
+#: short options that take a value (``sudo -u root``). A long option
+#: without ``=`` takes the next word, so ``sudo --preserve-env curl`` reads
+#: as no curl (toward showing); a value word is never the command word.
+_WRAPPER_OPTIONS = {"sudo": "ugCDhprtTURac", "env": "uCSP", "xargs": "nILPsdEaJRS", "exec": "a", "command": "", "nohup": ""}
+_WORD = r"[^\s;&|()<>`'\"\\]"
+_ASSIGN_ARG_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.S)  # an ``env`` NAME=x
+_WRAPPER = "|".join(
+    rf"{name}(?:[ \t]++(?:{rf'-(?:[A-Za-z0-9](?=[A-Za-z0-9]))*+[{letters}][ \t]++{_WORD}++|' if letters else ''}"
+    rf"--[A-Za-z][^\s;&|()<>`'\"\\=]*+[ \t]++{_WORD}++|-{_WORD}*+))*+"
+    for name, letters in _WRAPPER_OPTIONS.items()
+)
 #: A statement whose command word is curl, read to its end: from where
 #: ``_starts_statement`` starts one (or a backtick), past ``then``-style
-#: words, ``sudo``, a ``$`` prompt and ``NAME=x``, over quotes and ``\``
-#: line ends. Each alternative starts on its own character, so it is linear.
+#: words, a ``$`` prompt, ``NAME=x`` and wrappers, a quoted or ``\``-escaped
+#: command word too, over quotes and ``\`` line ends. Round 20: it ends at
+#: ``$(`` or a backtick, in double quotes too, and reads ``$'...'`` with its
+#: escapes. Each alternative starts on its own character, so it is linear.
 _CURL_STATEMENT_RE = re.compile(
     r"(?m)(?:^|(?<![\\<>])[;&|(`])[ \t]*+"
-    rf"(?:(?:then|do|else|elif|if|while|until|!|time|sudo|\$)[ \t]++|{_ASSIGN_WORD})*+"
-    r"(?:[^\s;&|()<>`'\"\\]*/)?curl(?:\.exe)?(?=[ \t\\])"
-    r"(?:[^;&|()`\r\n\\\"']++|\\[\s\S]|\"(?:[^\"\\]|\\[\s\S])*+\"|'[^']*+')*+"
+    rf"(?:(?:then|do|else|elif|if|while|until|!|time|\$)[ \t]++|(?:{_WRAPPER})[ \t]++|{_ASSIGN_WORD})*+"
+    rf"(?P<q>[\"']?)\\?(?:{_WORD}*/)?curl(?:\.exe)?(?P=q)(?=[ \t\\])"
+    r"(?:[^;&|()`\r\n\\\"'$]++|\\[\s\S]|\"(?:[^\"\\$`]++|\\[\s\S]|\$(?!\())*+\""
+    r"|\$'(?:[^'\\]++|\\[\s\S])*+'|\$(?!')|'[^']*+')*+"
 )
 _SPAN_PATTERNS = (  # token patterns are run separately: they extend
     # Userinfo up to the LAST @ before the host: a password may hold an @.
@@ -1100,6 +1127,20 @@ _MYSQL_PROGRAMS = frozenset({"mysql", "mysqldump", "mariadb", "mysqladmin"})  # 
 _NO_VALUE_WORDS = frozenset({"no", "skip", "ask", "prompt", "stdin"})
 
 
+def _program_at(words: list[str]) -> int:
+    """The index of the program in ``words``: past wrappers (``sudo``,
+    ``env``, ``nohup``...), their options, those options' values and
+    ``NAME=x``, read as ``_WRAPPER`` reads them in text (round 20)."""
+    at = 0
+    while at < len(words) and (letters := _WRAPPER_OPTIONS.get(_file_name(words[at]))) is not None:
+        at += 1
+        while at < len(words) and (words[at].startswith("-") or _ASSIGN_ARG_RE.fullmatch(words[at])):
+            word = words[at]
+            short = word[1:].isalnum() and word[-1] in letters  # ``-u root``, ``-Eu root``
+            at += 1 + (short or (word[2:3].isalpha() and word[:2] == "--" and "=" not in word))
+    return at
+
+
 def _takes_secret(flag: str, secret_name: Callable[[str], bool], mysql: bool) -> bool:
     """Whether ``flag`` takes the next argument as its secret (round 19).
 
@@ -1153,11 +1194,14 @@ def redact_args(
     """
     redacted: list[str] = []
     armed = False  # whether this arg may be a secret flag's value
-    command = _file_name(args[0] if program is None and args else program).removesuffix(".exe")
-    mysql, curl = command in _MYSQL_PROGRAMS, command == "curl"
+    words = [str(arg) for arg in args] if program is None else [program, *map(str, args)]
+    at = _program_at(words)  # round 20: past sudo, env... and their options
+    command = _file_name(words[at] if at < len(words) else "").removesuffix(".exe")
+    start = at + (program is None)  # the first of args after the program
     previous = ""
-    for arg in args:
+    for index, arg in enumerate(args):
         text = str(arg)
+        mysql, curl = index >= start and command in _MYSQL_PROGRAMS, index >= start and command == "curl"
         user, previous = curl and previous in ("-u", "--user"), text
         if armed:
             armed = False

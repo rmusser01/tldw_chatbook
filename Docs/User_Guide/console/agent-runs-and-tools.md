@@ -663,8 +663,14 @@ preview and in **Details**. That covers API keys and tokens to their last
 character, a URL's password or secret query value, `curl -u`'s password, an
 `Authorization:` header's credential after `Bearer`, `Basic` or `token`, and
 the value of a secret-named key. `curl -u` counts only where `curl` is the
-command (also after `sudo`, a `$ ` prompt, `NAME=x` or a backtick, and over
-`\` line ends), so `sed -u s:a:b:` and `docker run -u 1000:1000` show. A
+command (also after a `$ ` prompt, `NAME=x` or a backtick, after `sudo`,
+`env`, `nohup`, `xargs`, `exec` or `command` and their options, as `\curl`,
+`"curl"` or `'curl'`, and over `\` line ends), so `sed -u s:a:b:`,
+`nohup sed -u s:a:b:` and `docker run -u 1000:1000` show. The command ends at
+`$(` or a backtick, even inside double quotes, so in
+`curl "$(sed -u s:a:b: f)"` the `sed` part shows. A long wrapper option
+without `=` is read as taking the next word, so `sudo --preserve-env curl -u`
+shows its password, and so does `curl` after any other wrapper (`nice curl`). A
 header's credential is one base64-style word that ends there, so
 `Authorization: token PATH=ab:/abs/bin` shows. Two rules decide the last case:
 
@@ -703,8 +709,12 @@ header's credential is one base64-style word that ends there, so
   the next point).
 - The value, quoted or not, must be one inert word: no whitespace of any
   kind (the Unicode line breaks NEL, LS and PS included), no shell
-  characters such as `|`, `;`, `&`, `(`, `$(`, `${` or a backtick, no quote
-  or backslash (a hidden one would change how the rest of the line reads),
+  characters such as `|`, `;`, `&`, `(` or a backtick, no quote or
+  backslash (a hidden one would change how the rest of the line reads),
+  nothing a shell expands into a path or more words: no `$` at all
+  (`env$IFS/abs/x` splits into `env /abs/x`), no `{` (bash, run as `sh` too,
+  runs `{env,/abs/x}` as `env /abs/x`), no `*`, `?` or `[`, and no `=` first
+  (zsh reads `=cmd` as that command's path),
   not a path starting with `/`, `./`, `../`, `~` (`~/`, `~root/`, `~+/`) or a
   drive (`C:/`), not starting with `$` or `!` (a git alias `!cmd`, or
   history expansion), none of those right after an `=` or `:` inside it
@@ -712,7 +722,8 @@ header's credential is one base64-style word that ends there, so
   `PATH=ab:/abs/bin` puts one on its path), and not a YAML tag such as
   `!!python/name:os.system`. Its shape does not matter: `12345678`, `yes`
   and `my.secret.value` are all hidden, and so are `password="hunter2"` and
-  `api_key='sk-…'`. A quoted passphrase with a space, such as
+  `api_key='sk-…'`. A password that holds `$`, `{`, `*`, `?` or `[`, such as
+  `Pa$$w0rd!`, shows. A quoted passphrase with a space, such as
   `password: "correct horse"`, shows: a quote opened earlier on the line can
   close at the secret's own opening quote, which makes the code after it the
   "value" (`NOTE="see password="; /abs/marker; echo "done"` runs the marker),
@@ -778,7 +789,13 @@ header's credential is one base64-style word that ends there, so
   `sh -c "GH_TOKEN=abc; /abs/x"` only `abc` is hidden, and a path, or a value
   with a space or a line break, shows. The program is the first argument, or
   the tool's `program` or `command` argument when the list (`argv`, `args` or
-  `arguments`) leaves it out. A flag with its value glued on
+  `arguments`) leaves it out, read past `sudo`, `env`, `nohup`, `xargs`,
+  `exec` and `command` and their options (`["sudo", "-u", "root", "curl", "-u",
+  "admin:…"]` hides the password); `-u` and `-p` count only after it. The
+  MCP hub's server details name a local server's `command` as its program
+  too. A `program` argument is believed over the list's first argument, so a
+  list that runs something else is read as that program's. A flag with its
+  value glued on
   (`env -uGH_TOKEN`, `sudo -pToken`), a flag that takes no value
   (`--no-password`, `--skip-password`, `--ask-pass`, `--prompt-password`,
   `--password-stdin`) and mysql's bare `--password` (it prompts) hide nothing

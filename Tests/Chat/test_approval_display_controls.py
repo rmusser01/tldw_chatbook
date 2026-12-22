@@ -474,8 +474,9 @@ def test_a_private_key_with_escaped_newlines_is_hidden_whole():
             ["aws_secret_access_key = ***\n"],
         ),
         (
-            "OPENAI_API_KEY=sk-abcdefghijklmnopqrstuvwxyz012345\nDB_PASSWORD=Pa$$w0rd!\n",
-            ["Pa$$w0rd", "sk-abc"],
+            # Round 20: no ``$`` (it expands, so ``Pa$$w0rd!`` now shows).
+            "OPENAI_API_KEY=sk-abcdefghijklmnopqrstuvwxyz012345\nDB_PASSWORD=Pa55w0rd!\n",
+            ["Pa55w0rd", "sk-abc"],
             ["DB_PASSWORD=***\n"],
         ),
         # Round 15: one token (a quoted value with a space shows, Rule B).
