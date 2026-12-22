@@ -85,8 +85,10 @@ async def test_saved_form_closes_from_under_another_screen(monkeypatch):
         dialog = watch_form(saved=SAVED)
         await app.push_screen(dialog)
         await pilot.pause()
+        assert await dialog.confirm_quit()
         dialog.query_one("#radar-pause", Button).press()
         await pilot.pause()
+        assert not await dialog.confirm_quit()
         await app.push_screen(ModalScreen())
         gate.set()
         await pilot.pause(0.1)
@@ -138,6 +140,7 @@ async def test_double_press_approves_paid_analysis_once(monkeypatch):
         button.press()
         button.press()
         await pilot.pause(0.02)
+        assert not await dialog.confirm_quit()
         await pilot.press("escape")
         assert app.screen is dialog  # The write in progress keeps it open.
         await pilot.pause(0.6)
@@ -227,6 +230,7 @@ async def test_accepted_note_is_never_dropped(monkeypatch, interrupt):
         button.press()
         await pilot.pause(0.1)
         assert text(dialog, "#review-status") == "Saving…"
+        assert not await dialog.confirm_quit()
         if interrupt == "escape":
             await pilot.press("escape")
         else:
