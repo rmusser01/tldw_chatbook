@@ -7767,6 +7767,37 @@ async def test_a_non_json_llama_body_is_no_reply_for_the_agent_seam_too() -> Non
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("disposition", ["ignored", "displayable"])
+async def test_a_non_json_llama_body_is_no_reply_for_a_plain_caller(disposition) -> None:
+    """TASK-47849 review round 2: the direct path decodes the body once. A
+    plain caller (no signals, no native prefill) whose thinking is displayable
+    raised JSONDecodeError before; now it gets the same no-reply as an
+    ignored-thinking caller always did."""
+    resolution = ConsoleProviderResolution(
+        provider="llama_cpp",
+        base_url="http://localhost:8080",
+        model="local-model",
+        ready=True,
+        execution_key="llama_cpp",
+        streaming=False,
+        thinking_stream_disposition=disposition,
+        thinking_round_trip_version=1 if disposition == "displayable" else None,
+    )
+    transport = httpx.MockTransport(lambda _request: httpx.Response(200, text="not json"))
+    async with httpx.AsyncClient(transport=transport) as client:
+        gateway = ConsoleProviderGateway(http_client=client)
+        items = [
+            item
+            async for item in gateway.stream_chat(resolution, [{"role": "user", "content": "q"}])
+        ]
+
+    assert [item for item in items if isinstance(item, (str, ProviderToolCalls))] in (
+        [],
+        [NO_PROVIDER_CONTENT_COPY],
+    )
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("streaming", [True, False])
 async def test_direct_llama_path_hears_a_tool_call_the_request_never_offered(
     streaming,
