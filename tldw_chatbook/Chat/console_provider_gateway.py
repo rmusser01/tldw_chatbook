@@ -7129,8 +7129,8 @@ class ConsoleProviderGateway:
         def capture_structured(item: Mapping[str, Any]) -> bool:
             nonlocal structured_seen
             if not (
-                resolution.local_structured_thinking
-                or resolution.thinking_stream_disposition == "displayable"
+                resolution.local_structured_thinking or resolution.thinking_stream_disposition == "displayable"
+                or (resolution.execution_key or resolution.provider or "").lower() in {"openai", "anthropic", "tldw_server"}
             ):
                 return False
             event = _structured_local_thinking(

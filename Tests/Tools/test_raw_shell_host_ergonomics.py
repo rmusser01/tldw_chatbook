@@ -417,3 +417,101 @@ def test_raw_shell_provider_exposes_background_tools_and_cleans_up_on_revoke(tmp
         # Process was terminated and removed from registry on disarm/revoke
         after = provider.invoke(RAW_SHELL_POLL_TOOL_NAME, {"proc_id": proc_id})
         assert after.ok is False
+
+
+def test_prefix_allowlist_blocks_attached_and_clustered_short_flags_and_strips_win_quotes():
+    rules = ["git diff", "git status", "pytest", "python"]
+    assert host_erg.command_matches_prefix_allowlist("git diff -o/tmp/pwn", rules) is False
+    assert host_erg.command_matches_prefix_allowlist("git diff -rf", rules) is False
+    assert host_erg.command_matches_prefix_allowlist("python -cprint(1)", rules) is False
+    assert host_erg.command_matches_prefix_allowlist("git -ccore.sshCommand=evil status", rules) is False
+    assert host_erg.command_matches_prefix_allowlist("pytest -i.bak", rules) is False
+    # Windows posix=False strips matched outer quotes cleanly for shell=False direct_argv
+    argv = host_erg.parse_allowlisted_argv('pytest -k "test one"', rules, posix=False)
+    assert argv == ("pytest", "-k", "test one")
+
+
+def test_run_pty_command_honors_cancel_event(tmp_path: Path):
+    import threading
+
+    cancel = threading.Event()
+    timer = threading.Timer(0.15, cancel.set)
+    timer.start()
+    try:
+        res = host_erg.run_pty_command(
+            [sys.executable, "-c", "import time; time.sleep(10)"],
+            cwd=tmp_path,
+            timeout_seconds=10.0,
+            cancel_event=cancel,
+        )
+    finally:
+        timer.cancel()
+    assert res.cancelled is True
+    assert res.timed_out is False
+    assert res.exit_code is None
+    assert res.cleanup_proven is True
+
+
+def test_raw_cli_runtime_shares_background_manager_across_turns_and_cleans_on_cancel_session(
+    tmp_path: Path,
+):
+    from tldw_chatbook.Agents.raw_shell_tool_provider import (
+        RAW_SHELL_POLL_TOOL_NAME,
+        RAW_SHELL_START_TOOL_NAME,
+        RawShellToolProvider,
+    )
+    from tldw_chatbook.Chat.console_raw_cli import RawCliRuntime
+
+    runtime = RawCliRuntime(lambda: True)
+    assert runtime.arm().armed is True
+    runtime.grant_model_session("sess-shared")
+    cfg = host_erg.parse_raw_shell_host_config(
+        {"background_processes_enabled": True, "max_timeout_seconds": 600.0}
+    )
+
+    turn1 = RawShellToolProvider(
+        runtime=runtime,
+        console_session_id="sess-shared",
+        initial_directory=lambda: tmp_path,
+        host_config=cfg,
+    )
+    # Schema projects configured max_timeout_seconds
+    schema = turn1.load_schema("raw_shell:shell_exec")
+    assert schema.parameters["properties"]["timeout_seconds"]["maximum"] == 600.0
+
+    started = turn1.invoke(
+        RAW_SHELL_START_TOOL_NAME,
+        {"command": f"{sys.executable} -c \"import time; time.sleep(30)\""},
+    )
+    assert started.ok is True
+    proc_id = started.content.splitlines()[0].split(": ", 1)[1].strip()
+
+    # Second turn constructs a fresh RawShellToolProvider for the same session and can poll!
+    turn2 = RawShellToolProvider(
+        runtime=runtime,
+        console_session_id="sess-shared",
+        initial_directory=lambda: tmp_path,
+        host_config=cfg,
+    )
+    try:
+        polled = turn2.invoke(RAW_SHELL_POLL_TOOL_NAME, {"proc_id": proc_id})
+        assert polled.ok is True
+        assert f"proc_id: {proc_id}" in polled.content
+    finally:
+        runtime.cancel_session("sess-shared")
+
+    after_close = RawShellToolProvider(
+        runtime=runtime,
+        console_session_id="sess-shared",
+        initial_directory=lambda: tmp_path,
+        host_config=cfg,
+    ).invoke(RAW_SHELL_POLL_TOOL_NAME, {"proc_id": proc_id})
+    assert after_close.ok is False
+
+
+def test_chat_approval_card_recognizes_shell_start_as_raw_shell_row():
+    from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import _is_raw_shell_row
+
+    assert _is_raw_shell_row({"server_key": "local:__local__", "tool_name": "shell_exec"}) is True
+    assert _is_raw_shell_row({"server_key": "local:__local__", "tool_name": "shell_start"}) is True
+    assert _is_raw_shell_row({"server_key": "local:__local__", "tool_name": "fs_read"}) is False

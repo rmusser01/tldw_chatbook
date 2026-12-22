@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import os
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -56,6 +58,14 @@ RAW_SHELL_POLL_TOOL_NAME = "shell_poll"
 RAW_SHELL_STOP_TOOL_NAME = "shell_stop"
 _BACKGROUND_TOOL_NAMES = frozenset(
     {RAW_SHELL_START_TOOL_NAME, RAW_SHELL_POLL_TOOL_NAME, RAW_SHELL_STOP_TOOL_NAME}
+)
+RAW_SHELL_ALL_TOOL_NAMES = frozenset(
+    {
+        RAW_SHELL_TOOL_NAME,
+        RAW_SHELL_START_TOOL_NAME,
+        RAW_SHELL_POLL_TOOL_NAME,
+        RAW_SHELL_STOP_TOOL_NAME,
+    }
 )
 RAW_SHELL_SERVER_KEY = "local:__local__"
 RAW_SHELL_SERVER_LABEL = "Raw CLI (unsafe host shell)"
@@ -201,8 +211,23 @@ def resolve_raw_shell_state(
     return "deny" if effective.state == "deny" else "ask"
 
 
-def raw_shell_schema(tool_id: str) -> ToolSchema:
+def _is_posix_shell(shell: str) -> bool:
+    return (os.name != "nt" and shell not in {"cmd", "powershell"}) or shell == "bash"
+
+
+def raw_shell_schema(
+    tool_id: str,
+    *,
+    max_timeout_seconds: float | None = None,
+) -> ToolSchema:
     """Return the one native descriptor; callers retain all eligibility gates."""
+    params: dict[str, Any] = _MODEL_SCHEMA
+    if (
+        max_timeout_seconds is not None
+        and max_timeout_seconds != MAX_RAW_TIMEOUT_SECONDS
+    ):
+        params = copy.deepcopy(_MODEL_SCHEMA)
+        params["properties"]["timeout_seconds"]["maximum"] = max_timeout_seconds
     return ToolSchema(
         id=tool_id,
         name=RAW_SHELL_TOOL_NAME,
@@ -211,7 +236,7 @@ def raw_shell_schema(tool_id: str) -> ToolSchema:
             "authority of the OS user. Every command requires visible approval "
             "unless the user grants this Console session temporary authority."
         ),
-        parameters=_MODEL_SCHEMA,
+        parameters=params,
     )
 
 
@@ -238,6 +263,7 @@ class RawShellToolProvider:
         progress_sink: RawShellProgressSink | None = None,
         prefix_allowlist: Sequence[str | Sequence[str]] = (),
         host_config: RawShellHostConfig | None = None,
+        background_manager: BackgroundShellManager | None = None,
     ) -> None:
         """Initialize one Console-session raw-shell provider.
 
@@ -279,7 +305,15 @@ class RawShellToolProvider:
         self._background_enabled = bool(
             host_config is not None and host_config.background_processes_enabled
         )
-        self._background_manager = BackgroundShellManager()
+        if background_manager is not None:
+            self._background_manager = background_manager
+        else:
+            mgr_factory = getattr(runtime, "background_shell_manager_for", None)
+            self._background_manager = (
+                mgr_factory(console_session_id)
+                if callable(mgr_factory)
+                else BackgroundShellManager()
+            )
         self._stamps: dict[tuple[str, str], ApprovalStamp] = {}
         self._stamps_lock = threading.Lock()
         self._authority_generation = 0
@@ -366,7 +400,14 @@ class RawShellToolProvider:
         if not self.catalog_enabled():
             raise KeyError(f"Raw shell tool is unavailable: {tool_id}")
         if name == RAW_SHELL_TOOL_NAME:
-            return raw_shell_schema(tool_id)
+            return raw_shell_schema(
+                tool_id,
+                max_timeout_seconds=(
+                    self._host_config.max_timeout_seconds
+                    if self._host_config is not None
+                    else None
+                ),
+            )
         if self._background_enabled and name == RAW_SHELL_START_TOOL_NAME:
             return ToolSchema(
                 id=tool_id,
@@ -506,7 +547,7 @@ class RawShellToolProvider:
             return None
         if state != "ask" or session_granted:
             return None
-        posix_shell = request.shell not in {"cmd", "powershell"}
+        posix_shell = _is_posix_shell(request.shell)
         if (
             call.name == RAW_SHELL_TOOL_NAME
             and self._prefix_allowlist
@@ -759,7 +800,7 @@ class RawShellToolProvider:
                 approved = False
         allowlisted_argv: tuple[str, ...] | None = None
         if not approved and self._prefix_allowlist:
-            posix_shell = request.shell not in {"cmd", "powershell"}
+            posix_shell = _is_posix_shell(request.shell)
             allowlisted_argv = parse_allowlisted_argv(
                 request.command, self._prefix_allowlist, posix=posix_shell
             )
@@ -837,6 +878,12 @@ class RawShellToolProvider:
     def _invoke_background_tool(
         self, name: str, args: Mapping[str, object]
     ) -> ToolResult:
+        from .workflow_task_scope import check_task_provider
+
+        try:
+            check_task_provider(self, f"{SOURCE}:{name}", dict(args))
+        except Exception:  # noqa: BLE001 - authority failures must refuse
+            return ToolResult.blocked("workflow task scope refused")
         if not self.catalog_enabled():
             return ToolResult.blocked(RAW_SHELL_DENY_REFUSAL)
         try:
@@ -903,7 +950,22 @@ class RawShellToolProvider:
         )
         if not approved:
             return ToolResult.blocked(RAW_SHELL_APPROVAL_REFUSAL)
-        argv = resolve_shell_argv(request.shell, request.command)
+        # Post-approval recheck right before spawning host process.
+        if not self.catalog_enabled():
+            return ToolResult.blocked(RAW_SHELL_DENY_REFUSAL)
+        try:
+            if resolve_raw_shell_state(self._resolve_state(self.hub_tool())) == "deny":
+                return ToolResult.blocked(
+                    RAW_SHELL_DENY_REFUSAL, approval_decision="denied"
+                )
+        except Exception:
+            return ToolResult.blocked(RAW_SHELL_DENY_REFUSAL)
+        try:
+            argv = resolve_shell_argv(request.shell, request.command)
+        except FileNotFoundError:
+            return ToolResult(
+                ok=False, error="raw CLI shell unavailable", outcome="failed"
+            )
         env = build_scrubbed_environment(
             include_dev_toolchains=request.env_include_dev_toolchains,
             extra_passthrough_globs=request.env_passthrough,
@@ -989,8 +1051,12 @@ class RawShellToolProvider:
 
 
 __all__ = [
+    "RAW_SHELL_ALL_TOOL_NAMES",
+    "RAW_SHELL_POLL_TOOL_NAME",
     "RAW_SHELL_SERVER_KEY",
     "RAW_SHELL_SERVER_LABEL",
+    "RAW_SHELL_START_TOOL_NAME",
+    "RAW_SHELL_STOP_TOOL_NAME",
     "RAW_SHELL_TOOL_NAME",
     "RawShellProgressSink",
     "RawShellToolProvider",

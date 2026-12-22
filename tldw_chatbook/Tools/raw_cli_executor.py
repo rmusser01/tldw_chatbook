@@ -895,17 +895,19 @@ class _OutputAccumulator:
 
 def _launch_shell(argv: tuple[str, ...], request: RawCliRequest) -> Any:
     """Launch the fixed outer shell (or direct allowlisted argv) as an ordinary process."""
-    if request.direct_argv:
-        effective_argv: Any = tuple(request.direct_argv)
-    elif os.name == "nt" and ntpath.basename(argv[0]).lower() == "cmd.exe":
-        effective_argv = f'{subprocess.list2cmdline(list(argv[:-1]))} "{argv[-1]}"'
-    else:
-        effective_argv = argv
     env = build_scrubbed_environment(
         include_dev_toolchains=request.env_include_dev_toolchains,
         extra_passthrough_globs=request.env_passthrough,
         extra_denylist_globs=request.env_denylist,
     )
+    if request.direct_argv:
+        head = request.direct_argv[0]
+        resolved_head = shutil.which(head, path=env.get("PATH")) or head
+        effective_argv: Any = (resolved_head, *request.direct_argv[1:])
+    elif os.name == "nt" and ntpath.basename(argv[0]).lower() == "cmd.exe":
+        effective_argv = f'{subprocess.list2cmdline(list(argv[:-1]))} "{argv[-1]}"'
+    else:
+        effective_argv = argv
     return subprocess.Popen(
         effective_argv,
         shell=False,
@@ -1506,22 +1508,28 @@ class RawShellExecutor:
                 timeout_seconds=request.timeout_seconds,
                 env=pty_env,
                 max_output_bytes=MAX_RAW_PREVIEW_BYTES,
+                cancel_event=cancel_event,
             )
-            if pty_res.output:
+            sanitized_output = _StreamSanitizer().feed(pty_res.output, final=True)
+            if sanitized_output:
                 on_event(
                     RawCliStreamEvent(
                         stream="stdout",
-                        text=pty_res.output,
-                        total_bytes=len(pty_res.output.encode("utf-8")),
+                        text=sanitized_output,
+                        total_bytes=len(sanitized_output.encode("utf-8")),
                         truncated=pty_res.truncated,
                     )
                 )
-            if required_output is not None and pty_res.output:
-                required_output.append("stdout", pty_res.output)
+            if required_output is not None and sanitized_output:
+                required_output.append("stdout", sanitized_output)
             pty_state: RawCliTerminalState = (
-                "timed_out"
-                if pty_res.timed_out
-                else ("exited" if pty_res.cleanup_proven else "cleanup_unproven")
+                "cancelled"
+                if pty_res.cancelled
+                else (
+                    "timed_out"
+                    if pty_res.timed_out
+                    else ("exited" if pty_res.cleanup_proven else "cleanup_unproven")
+                )
             )
             return (
                 RawCliResult(
@@ -1530,9 +1538,9 @@ class RawShellExecutor:
                     resolved_shell=str(pty_argv[0]),
                     initial_directory=request.initial_directory,
                     elapsed_seconds=pty_res.elapsed_seconds,
-                    stdout_preview=pty_res.output,
+                    stdout_preview=sanitized_output,
                     stderr_preview="",
-                    record_output=pty_res.output,
+                    record_output=sanitized_output,
                     exit_code=pty_res.exit_code,
                     terminal_state=pty_state,
                     truncated=pty_res.truncated,

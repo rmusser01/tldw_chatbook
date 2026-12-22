@@ -369,26 +369,45 @@ def test_local_catalog_service_discovers_tldw_server_gateway_models(monkeypatch)
     from tldw_chatbook.LLM_Provider_Catalog.local_llm_provider_catalog_service import (
         LocalLLMProviderCatalogService,
     )
-    from tldw_chatbook.LLM_Provider_Catalog.server_llm_provider_catalog_service import (
-        ServerLLMProviderCatalogService,
-    )
+    from tldw_chatbook.runtime_policy import bootstrap as rp_bootstrap
 
-    class _FakeServerCatalog:
-        async def list_providers(self):
-            return {"providers": [{"name": "anthropic", "configured": True}]}
+    class _FakeServerClient:
+        def __init__(self, endpoint_url, auth_token, auth_method):
+            self.endpoint_url = endpoint_url
+            self.auth_token = auth_token
+            self.auth_method = auth_method
+            self.closed = False
 
-        async def list_models(self):
+        async def list_llm_providers(self, *, include_deprecated: bool = False):
             return {
-                "models": [
-                    {"provider": "anthropic", "id": "claude-sonnet-4-6"},
+                "providers": [
+                    {"name": "anthropic", "is_configured": True},
+                    {"name": "openai", "is_configured": False},
                 ]
             }
 
-    monkeypatch.setattr(
-        ServerLLMProviderCatalogService,
-        "from_config",
-        classmethod(lambda cls, _cfg: _FakeServerCatalog()),
-    )
+        async def get_llm_models_metadata(self, **_kwargs):
+            return {
+                "models": [
+                    {"provider": "anthropic", "id": "claude-sonnet-4-6"},
+                    {"provider": "openai", "id": "gpt-5.6-sol"},
+                ]
+            }
+
+        async def list_llm_models(self, **_kwargs):
+            return ["anthropic/claude-sonnet-4-6", "openai/gpt-5.6-sol"]
+
+        async def close(self):
+            self.closed = True
+
+    created_clients: list[_FakeServerClient] = []
+
+    def _fake_build_client(*, app_config=None, endpoint_url=None, auth_token=None, auth_method=None):
+        client = _FakeServerClient(endpoint_url, auth_token, auth_method)
+        created_clients.append(client)
+        return client
+
+    monkeypatch.setattr(rp_bootstrap, "build_runtime_api_client", _fake_build_client)
 
     app_cfg = {
         "providers": {"tldw_server": []},
@@ -406,3 +425,46 @@ def test_local_catalog_service_discovers_tldw_server_gateway_models(monkeypatch)
     result = asyncio.run(svc.discover_models(provider="tldw_server"))
     assert result.status == "ok"
     assert result.models == ("anthropic/claude-sonnet-4-6",)
+    assert len(created_clients) == 1
+    assert created_clients[0].auth_token == "real-corp-key"
+    assert created_clients[0].closed is True
+
+
+def test_resolve_connection_uses_derived_server_id_for_keyring_without_explicit_server_id(
+    monkeypatch,
+):
+    from tldw_chatbook.runtime_policy.server_credentials import (
+        InMemoryServerCredentialStore,
+    )
+
+    store = InMemoryServerCredentialStore()
+    store.set_secret("https://tldw.corp.internal", "api_key", "enrolled-keyring-secret")
+    monkeypatch.setattr(gw, "_default_keyring_store", lambda: store)
+    monkeypatch.delenv("TLDW_CONFIG_PATH", raising=False)
+
+    cfg = {
+        "tldw_api": {
+            "base_url": "https://tldw.corp.internal/",
+        }
+    }
+    conn = gw.resolve_tldw_server_gateway_connection(app_config=cfg)
+    assert conn.base_url == "https://tldw.corp.internal"
+    assert conn.server_id == "https://tldw.corp.internal"
+    assert conn.secret == "enrolled-keyring-secret"
+
+
+def test_discover_gateway_models_handles_string_list_and_is_configured_false():
+    class _StringListCatalog:
+        async def list_providers(self):
+            return {
+                "providers": [
+                    {"name": "anthropic", "is_configured": True},
+                    {"name": "deepseek", "is_configured": False},
+                ]
+            }
+
+        async def list_models(self):
+            return ["anthropic/claude-sonnet-4-6", "deepseek/deepseek-v4-pro"]
+
+    entries = asyncio.run(gw.discover_gateway_models(_StringListCatalog()))
+    assert [e.qualified_id for e in entries] == ["anthropic/claude-sonnet-4-6"]

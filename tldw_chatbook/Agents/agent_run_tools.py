@@ -1281,13 +1281,13 @@ class AgentRunTools:
             # Finding 6 twin (Qodo round, TASK-28238 P2 T7): mirrors
             # spawn's identical exclusion -- a resumed isolated
             # child must not reinherit shell_exec/virtual_cli either.
-            from .raw_shell_tool_provider import RAW_SHELL_TOOL_NAME
+            from .raw_shell_tool_provider import RAW_SHELL_ALL_TOOL_NAMES
             from .virtual_cli_provider import VIRTUAL_CLI_TOOL_NAME
 
             child_allowed_tools = tuple(
                 n
                 for n in child_allowed_tools
-                if n not in (RAW_SHELL_TOOL_NAME, VIRTUAL_CLI_TOOL_NAME)
+                if n not in RAW_SHELL_ALL_TOOL_NAMES and n != VIRTUAL_CLI_TOOL_NAME
             )
         child_system_prompt = agent_service.get_internal_prompt("agents.subagent_system")
         # ADR-344 (Task 8): WHERE the resumed child runs comes from the

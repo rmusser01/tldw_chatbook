@@ -239,7 +239,21 @@ def _tokens_hit_one_way_door_or_dangerous_flag(tokens: Sequence[str]) -> bool:
             return True
         if head_base in _DASH_C_EXEC_COMMANDS and flag_name in {"-c", "--config"}:
             return True
+        # Catch attached short-flag payloads (-o/tmp/x, -e..., -i.bak, -c...) and
+        # clustered short flags (-rf, -vf) that bypass exact flag_name matching.
+        if tok.startswith("-") and not tok.startswith("--") and len(tok) > 1:
+            short_body = tok[1:]
+            if short_body[0] in {"o", "e", "i"} or "f" in short_body:
+                return True
+            if head_base in _DASH_C_EXEC_COMMANDS and short_body[0] == "c":
+                return True
     return False
+
+
+def _strip_outer_quotes(token: str) -> str:
+    if len(token) >= 2 and token[0] == token[-1] and token[0] in {'"', "'"}:
+        return token[1:-1]
+    return token
 
 
 def parse_allowlisted_argv(
@@ -263,6 +277,8 @@ def parse_allowlisted_argv(
         tokens = shlex.split(command, posix=posix)
     except ValueError:
         return None
+    if not posix:
+        tokens = [_strip_outer_quotes(tok) for tok in tokens]
     if not tokens or _tokens_hit_one_way_door_or_dangerous_flag(tokens):
         return None
     for prefix in prefixes:
@@ -434,6 +450,7 @@ class PtyCommandResult:
     truncated: bool
     elapsed_seconds: float
     cleanup_proven: bool
+    cancelled: bool = False
 
 
 def _run_win32_conpty_command(
@@ -444,6 +461,7 @@ def _run_win32_conpty_command(
     resolved_env: dict[str, str],
     max_output_bytes: int,
     started: float,
+    cancel_event: threading.Event | None = None,
 ) -> PtyCommandResult | None:
     """Run ``argv`` attached to a Windows 10+ ConPTY via ``CreatePseudoConsole``.
 
@@ -499,14 +517,51 @@ def _run_win32_conpty_command(
 
     EXTENDED_STARTUPINFO_PRESENT = 0x00080000
     CREATE_UNICODE_ENVIRONMENT = 0x00000400
+    CREATE_SUSPENDED = 0x00000004
     PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016
     WAIT_TIMEOUT = 0x00000102
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+    JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+
+    class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        ]
+
+    class _IO_COUNTERS(ctypes.Structure):
+        _fields_ = [
+            ("ReadOperationCount", ctypes.c_uint64),
+            ("WriteOperationCount", ctypes.c_uint64),
+            ("OtherOperationCount", ctypes.c_uint64),
+            ("ReadTransferCount", ctypes.c_uint64),
+            ("WriteTransferCount", ctypes.c_uint64),
+            ("OtherTransferCount", ctypes.c_uint64),
+        ]
+
+    class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", _JOBOBJECT_BASIC_LIMIT_INFORMATION),
+            ("IoInfo", _IO_COUNTERS),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
 
     in_read = wintypes.HANDLE()
     in_write = wintypes.HANDLE()
     out_read = wintypes.HANDLE()
     out_write = wintypes.HANDLE()
     hpc = ctypes.c_void_p()
+    job_handle = wintypes.HANDLE()
     attr_buf = None
     attr_initialized = False
     pi = PROCESS_INFORMATION()
@@ -557,7 +612,7 @@ def _run_win32_conpty_command(
             None,
             None,
             False,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
             env_buf,
             str(cwd),
             ctypes.byref(si_ex),
@@ -565,6 +620,21 @@ def _run_win32_conpty_command(
         )
         if not created:
             return None
+
+        # Assign ConPTY process to a Kill-on-Close Job Object before resuming so
+        # timeout/cancel/teardown terminates the entire descendant process tree.
+        job_handle = wintypes.HANDLE(kernel32.CreateJobObjectW(None, None) or 0)
+        if job_handle.value:
+            info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            kernel32.SetInformationJobObject(
+                job_handle,
+                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                ctypes.byref(info),
+                ctypes.sizeof(info),
+            )
+            kernel32.AssignProcessToJobObject(job_handle, pi.hProcess)
+        kernel32.ResumeThread(pi.hThread)
 
         chunks: list[bytes] = []
         total_bytes = 0
@@ -593,11 +663,26 @@ def _run_win32_conpty_command(
         reader = threading.Thread(target=_drain_conpty, daemon=True)
         reader.start()
 
-        wait_ms = max(50, int((deadline - time.monotonic()) * 1000))
-        wait_res = kernel32.WaitForSingleObject(pi.hProcess, wait_ms)
-        timed_out = wait_res == WAIT_TIMEOUT
-        if timed_out:
-            kernel32.TerminateProcess(pi.hProcess, 1)
+        timed_out = False
+        cancelled = False
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                cancelled = True
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                break
+            slice_ms = max(10, min(50, int(remaining * 1000)))
+            wait_res = kernel32.WaitForSingleObject(pi.hProcess, slice_ms)
+            if wait_res != WAIT_TIMEOUT:
+                break
+
+        if timed_out or cancelled:
+            if job_handle.value:
+                kernel32.TerminateJobObject(job_handle, 1)
+            else:
+                kernel32.TerminateProcess(pi.hProcess, 1)
             kernel32.WaitForSingleObject(pi.hProcess, 2000)
 
         exit_code_dw = wintypes.DWORD(0)
@@ -609,11 +694,12 @@ def _run_win32_conpty_command(
         output_text = b"".join(chunks).decode("utf-8", errors="replace")
         return PtyCommandResult(
             output=output_text,
-            exit_code=None if timed_out else int(exit_code_dw.value),
+            exit_code=None if (timed_out or cancelled) else int(exit_code_dw.value),
             timed_out=timed_out,
             truncated=truncated,
             elapsed_seconds=time.monotonic() - started,
             cleanup_proven=not reader.is_alive(),
+            cancelled=cancelled,
         )
     except Exception:
         return None
@@ -629,6 +715,7 @@ def _run_win32_conpty_command(
             except Exception:
                 pass
         for handle in (
+            job_handle,
             pi.hThread,
             pi.hProcess,
             in_read,
@@ -650,6 +737,7 @@ def run_pty_command(
     timeout_seconds: float = 30.0,
     env: Mapping[str, str] | None = None,
     max_output_bytes: int = 64 * 1024,
+    cancel_event: threading.Event | None = None,
 ) -> PtyCommandResult:
     """Run ``argv`` attached to a PTY on POSIX or ConPTY on Windows 10+."""
     started = time.monotonic()
@@ -666,6 +754,7 @@ def run_pty_command(
             resolved_env=resolved_env,
             max_output_bytes=max_output_bytes,
             started=started,
+            cancel_event=cancel_event,
         )
         if conpty_result is not None:
             return conpty_result
@@ -680,23 +769,43 @@ def run_pty_command(
         )
         tree = _SubprocessTreeHandle(proc)
         timed_out = False
-        try:
-            raw_out, _ = proc.communicate(timeout=max(0.05, deadline - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            tree.terminate(grace_seconds=0.5)
-            raw_out, _ = proc.communicate(timeout=2.0)
+        cancelled = False
+        raw_out = b""
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                cancelled = True
+                tree.terminate(grace_seconds=0.5)
+                try:
+                    raw_out, _ = proc.communicate(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    raw_out = b""
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                tree.terminate(grace_seconds=0.5)
+                try:
+                    raw_out, _ = proc.communicate(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    raw_out = b""
+                break
+            try:
+                raw_out, _ = proc.communicate(timeout=min(0.05, remaining))
+                break
+            except subprocess.TimeoutExpired:
+                continue
         cleanup = tree.cleanup_proven()
         raw_bytes = raw_out or b""
         truncated = len(raw_bytes) > max_output_bytes
         text = raw_bytes[:max_output_bytes].decode("utf-8", errors="replace")
         return PtyCommandResult(
             output=text,
-            exit_code=None if timed_out else proc.returncode,
+            exit_code=None if (timed_out or cancelled) else proc.returncode,
             timed_out=timed_out,
             truncated=truncated,
             elapsed_seconds=time.monotonic() - started,
             cleanup_proven=cleanup,
+            cancelled=cancelled,
         )
 
     import pty
@@ -708,6 +817,7 @@ def run_pty_command(
     total_bytes = 0
     truncated = False
     timed_out = False
+    cancelled = False
     try:
         proc_posix = subprocess.Popen(
             list(argv),
@@ -726,6 +836,9 @@ def run_pty_command(
         os.set_blocking(master_fd, False)
 
         while True:
+            if cancel_event is not None and cancel_event.is_set():
+                cancelled = True
+                break
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 timed_out = True
@@ -765,7 +878,7 @@ def run_pty_command(
                     pass
                 break
 
-        if timed_out:
+        if timed_out or cancelled:
             tree.terminate(grace_seconds=0.5)
         try:
             proc_posix.wait(timeout=2.0)
@@ -801,11 +914,12 @@ def run_pty_command(
     output_text = b"".join(chunks).decode("utf-8", errors="replace")
     return PtyCommandResult(
         output=output_text,
-        exit_code=None if timed_out or proc_posix is None else proc_posix.returncode,
+        exit_code=None if (timed_out or cancelled or proc_posix is None) else proc_posix.returncode,
         timed_out=timed_out,
         truncated=truncated,
         elapsed_seconds=time.monotonic() - started,
         cleanup_proven=tree.cleanup_proven() if tree is not None else False,
+        cancelled=cancelled,
     )
 
 
