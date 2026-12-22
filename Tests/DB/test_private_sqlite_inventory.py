@@ -787,7 +787,8 @@ def _qualified_store_kernel_dispatch(source_path, symbol, call):
 
 # CalDAV credential recovery reads one fixed owner, always read-only. Per
 # function: every reviewed open, then every statement that binds a name those
-# opens rely on. An extra open, a changed one or another binding is rejected.
+# opens rely on. An extra open, a changed one or another local binding is
+# rejected; statement order and module-level rebinding are not checked.
 _CALDAV_VALIDATION_OPENS = {
     ("tldw_chatbook/Backup_Recovery/credentials", "_rewrite_caldav_db_refs"): (
         [
@@ -823,11 +824,14 @@ _CALDAV_VALIDATION_NAMES = {
 
 
 def _qualified_caldav_validation(
-    source_path: Path, production_module: str, symbol: str
+    source_path: Path, production_module: str, symbol: str, call: ast.Call
 ) -> bool:
     if (production_module, symbol) not in _CALDAV_VALIDATION_OPENS:
         return False
     opens, bindings = _CALDAV_VALIDATION_OPENS[production_module, symbol]
+    # The caller resolves aliases, so an open under another name fails here.
+    if ast.unparse(call) not in opens:
+        return False
     functions = [
         node
         for node in ast.walk(_parse_source(source_path))
@@ -837,14 +841,30 @@ def _qualified_caldav_validation(
     if len(functions) != 1:
         return False
     nodes = list(ast.walk(functions[0]))
-    # Every form of assignment stores a Name, so the count covers them all.
+    # Assignments store a Name; renamed imports, nested definitions, except
+    # handlers and match captures carry the name they bind as a plain string.
     stored = [
         node.id
         for node in nodes
-        if isinstance(node, ast.Name)
-        and not isinstance(node.ctx, ast.Load)
-        and node.id in _CALDAV_VALIDATION_NAMES
+        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)
     ]
+    stored += [node.asname for node in nodes if isinstance(node, ast.alias)]
+    stored += [
+        node.name
+        for node in nodes
+        if isinstance(
+            node,
+            (
+                ast.FunctionDef,
+                ast.AsyncFunctionDef,
+                ast.ClassDef,
+                ast.ExceptHandler,
+                ast.MatchAs,
+                ast.MatchStar,
+            ),
+        )
+    ]
+    stored = [name for name in stored if name in _CALDAV_VALIDATION_NAMES]
     statements = [ast.unparse(node) for node in nodes if isinstance(node, ast.Assign)]
     return (
         sorted(
@@ -872,7 +892,7 @@ def _private_sqlite_seam_violations(
         if seam_name == "open_recovery_validation":
             if _qualified_fixed_validation_dispatch(source_path, production_module, symbol, call):
                 continue
-            if _qualified_caldav_validation(source_path, production_module, symbol):
+            if _qualified_caldav_validation(source_path, production_module, symbol, call):
                 continue
             if (
                 (production_module, symbol) in {
@@ -1577,6 +1597,7 @@ def test_validation_guard_rejects_unqualified_candidate_open(tmp_path):
 
 _CALDAV_OPEN = "installed.owner_id, source_path, writable=False, with_restrictions=True"
 _CALDAV_OWNER = "    installed = _installed_owner(CALENDAR_CALDAV_OWNER)\n    row_ids"
+_CALDAV_QUERY = '    query = (\n        "SELECT id, provider, server_url, username, secret_ref "\n'
 _CALDAV_STAGED = "        source_path = _staged_path(staging, source_path)\n"
 
 
@@ -1589,12 +1610,29 @@ _CALDAV_STAGED = "        source_path = _staged_path(staging, source_path)\n"
         ("credentials", _CALDAV_OWNER, _CALDAV_OWNER.replace("CALENDAR_CALDAV_OWNER", "owner")),
         ("credentials", _CALDAV_OWNER, "    (installed := owner)\n" + _CALDAV_OWNER),
         ("credentials", _CALDAV_OWNER, "    _installed_owner = owner\n" + _CALDAV_OWNER),
+        ("credentials", _CALDAV_OWNER, "    from .x import evil as _installed_owner\n" + _CALDAV_OWNER),
+        ("credentials", _CALDAV_OWNER, "    def _installed_owner(owner): return owner\n" + _CALDAV_OWNER),
+        ("credentials", _CALDAV_OWNER, "    try: pass\n    except ValueError as installed: pass\n" + _CALDAV_OWNER),
         ("credentials", _CALDAV_STAGED, "        source_path = Path(source_path)\n"),
         ("credentials", _CALDAV_STAGED, _CALDAV_STAGED + "        source_path, _ = staging, 0\n"),
         ("credentials", "def _apply_caldav_remap(", "def _rewrite_caldav_db_refs(): pass\n\n\ndef _apply_caldav_remap("),
         ("rollback_credentials", '"calendar.local", archive_db, writable=False', "owner, archive_db, writable=False"),
         ("rollback_credentials", '"calendar.local", leaf, writable=False', '"calendar.local", leaf, writable=True'),
         ("rollback_credentials", '"calendar.local", leaf, writable=False', '"calendar.local", archive_db, writable=False'),
+        ("rollback_credentials", _CALDAV_QUERY, "    o = open_recovery_validation\n    o(secret_ref, leaf, writable=True)\n" + _CALDAV_QUERY),
+        (
+            "rollback_credentials",
+            _CALDAV_QUERY,
+            "    from tldw_chatbook.DB.private_sqlite import open_recovery_validation as o\n"
+            "    o(secret_ref, leaf, writable=True)\n" + _CALDAV_QUERY,
+        ),
+        (
+            "rollback_credentials",
+            _CALDAV_QUERY,
+            "    from tldw_chatbook.DB import private_sqlite\n"
+            "    private_sqlite.open_recovery_validation(secret_ref, leaf, writable=True)\n"
+            + _CALDAV_QUERY,
+        ),
     ],
 )
 def test_caldav_validation_opens_reject_changed_authority(tmp_path, name, before, after):
