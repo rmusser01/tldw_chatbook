@@ -1,4 +1,4 @@
-"""Runtime enforcement tests for the ADR-416 one-way-door permission floor."""
+"""Runtime enforcement tests for the ADR-419 one-way-door permission floor."""
 
 from __future__ import annotations
 

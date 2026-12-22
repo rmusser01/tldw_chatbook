@@ -1,4 +1,4 @@
-"""UI tests for ADR-416 Console one-way-door permission floor (TASK-45712)."""
+"""UI tests for ADR-419 Console one-way-door permission floor (TASK-45712)."""
 
 from __future__ import annotations
 
@@ -316,7 +316,7 @@ async def test_mixed_batch_disables_bulk_once_while_preserving_reversible_row_op
         tool_name="search",
         server_key="local:docs",
         server_label="Docs",
-        arguments={"query": "adr-416"},
+        arguments={"query": "adr-419"},
         reason="ask",
         call_id="call-rev-1",
         options=(

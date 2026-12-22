@@ -1,4 +1,4 @@
-"""Unit tests for the Console one-way-door permission floor (TASK-45712, ADR-416)."""
+"""Unit tests for the Console one-way-door permission floor (TASK-45712, ADR-419)."""
 
 from __future__ import annotations
 
