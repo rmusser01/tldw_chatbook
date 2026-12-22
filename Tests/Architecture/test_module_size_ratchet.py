@@ -2454,7 +2454,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-22, TASK-47849 review round 2 (same rule): 4282 -> 4293 (+11),
     # exact. The prose beside answered calls outlives a stop or fallback copy,
     # an empty reply no longer restarts the streak, and a fence is no rationale.
-    "tldw_chatbook/Agents/agent_runtime.py": 4293,
+    # 2026-12-22, TASK-47849 review round 3 (same rule): 4293 -> 4314 (+21),
+    # exact. Steering drops the kept answer, only a call that ran clears it,
+    # every stuck ending carries it, and the text after a fence survives.
+    "tldw_chatbook/Agents/agent_runtime.py": 4314,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.

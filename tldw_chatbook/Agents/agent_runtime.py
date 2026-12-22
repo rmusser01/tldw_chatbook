@@ -319,6 +319,17 @@ def split_visible_text_and_tool_call(text: str) -> tuple[str, ToolCall | None]:
         start = idx + len(FENCE_OPEN)
 
 
+def text_beside_tool_fence(text: str) -> str:
+    """The text with its parsed tool fence cut out, what precedes and follows it kept."""
+    start = 0
+    while (idx := text.find(FENCE_OPEN, start)) != -1:
+        if parse_fenced_tool_call(text[idx:]) is not None:
+            end = text.index(_FENCE_CLOSE, text.index("\n", idx)) + len(_FENCE_CLOSE)
+            return f"{text[:idx].rstrip()}\n\n{text[end:].lstrip()}".strip()
+        start = idx + len(FENCE_OPEN)
+    return text.strip()
+
+
 def strip_trailing_open_fence(text: str) -> str:
     """Drop a TRAILING unterminated tool-call fence from cut-off text.
 
@@ -1189,8 +1200,9 @@ class LoopState:
     consecutive_stop_held_turns: int = 0
     consecutive_unoffered_turns: int = 0  # TASK-47849
     unoffered_streak_names: tuple[str, ...] = ()
-    #: Review round 2: the prose of the latest turn whose calls were all
-    #: answered "not available"; a stop or a fallback-copy reply ends on it.
+    #: TASK-47849 review rounds 2-3: the prose of the latest turn on a request
+    #: that offered no tools in which nothing ran; a stuck run or a
+    #: fallback-copy reply ends on it. A call that runs, or steering, clears it.
     kept_answer: str = ""
     context_trace_reserved: bool = False
     # --- This turn. ---
@@ -1209,6 +1221,7 @@ class LoopState:
     verdicts: dict[str, ToolReviewValue] = field(default_factory=dict)
     #: This batch's calls the emergency stop held, keyed by ``id(call)``.
     stop_held: set[int] = field(default_factory=set)
+    batch_dispatched: bool = False  # a call of this batch ran (TASK-47849)
 
 
 def _dispatch_spawn(call: ToolCall, state: LoopState) -> Any:
@@ -1826,6 +1839,8 @@ def _loop_outcome(
             if assistant_message is not None
             else {"role": "assistant", "content": kw.get("final_text", "")}
         ]
+    if status == RUN_STUCK and not kw.get("final_text"):
+        kw["final_text"] = state.kept_answer  # TASK-47849: every stuck ending
     kw.setdefault(
         "termination_reason",
         {
@@ -2420,7 +2435,7 @@ def _exhausted(state: LoopState, kind: str) -> RunOutcome:
         )
         state.total_tokens += getattr(wrap_turn, "tokens", 0) or 0
         summary_text = str(getattr(wrap_turn, "text", "") or "").strip()
-        if summary_text:
+        if summary_text and getattr(wrap_turn, "synthetic_text", False) is not True:
             return _loop_outcome(
                 state, RUN_STUCK, termination_reason=reason, final_text=summary_text
             )
@@ -2519,6 +2534,9 @@ def _append_steering(state: LoopState, entries) -> None:
     """Append drained mailbox entries as user turns, each with its step and record."""
     from tldw_chatbook.Chat.local_reasoning import EXCHANGE_CONTINUATION_KEY
 
+    if entries:  # TASK-47849: a correction starts fresh
+        state.kept_answer, state.consecutive_unoffered_turns = "", 0
+        state.unoffered_streak_names = ()
     for steer_source, steer_text, source_event_id in entries:
         # TASK-28227 AC#4: a redirect that missed its model
         # call (tool was executing) degrades to the pre-call drain,
@@ -2688,8 +2706,7 @@ def _phase_model_turn(state: LoopState) -> RunOutcome | object | None:
     if calls:
         # ADR-332: native turns -- the assistant text of the same
         # turn (less any fence call in it) is the rationale for every call.
-        preamble, _fence = split_visible_text_and_tool_call(turn.text)
-        calls = list(with_preamble_rationale(calls, preamble))
+        calls = list(with_preamble_rationale(calls, text_beside_tool_fence(turn.text)))
     state.calls = calls
     return None
 
@@ -3056,7 +3073,7 @@ def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
                     f"retrying a deterministic fault"
                 ),
             )
-            return _loop_outcome(state, RUN_STUCK, final_text=state.kept_answer)
+            return _loop_outcome(state, RUN_STUCK)
         _trace(
             state,
             STEP_MODEL_ERROR,
@@ -3190,6 +3207,7 @@ def _phase_prepare(state: LoopState) -> RunOutcome | object | None:
     # `_dispatch_call` asks again before each call executes.
     held = _emergency_stop_refusal(state)
     state.stop_held = {id(call) for call in calls} if held is not None else set()
+    state.batch_dispatched = False
     for call in calls:
         if held is not None:
             scope_refusals[id(call)] = held
@@ -3885,6 +3903,8 @@ def _execute_call(state: LoopState, call: ToolCall) -> tuple[ToolResult, str, st
                 )
             else:
                 result = deps.invoke_tool(call)
+    # TASK-47849: a refusal from the tool's own gate ("Tool not permitted") ran nothing.
+    state.batch_dispatched |= result.dispatch_state != "not_started"
 
     tool_outcome = (
         TOOL_OUTCOME_SUCCESS
@@ -4243,11 +4263,12 @@ def _phase_unoffered_tool_breaker(state: LoopState) -> RunOutcome | None:
         if state.stop_held or turn is None or turn.offered_tool_names != frozenset()
         else [call.name for call in state.calls if _unoffered_refusal(state, call)]
     )
-    if turn is not None and len(names) == len(state.calls) and not turn.synthetic_text:
-        visible, _fence = split_visible_text_and_tool_call(turn.text)
-        state.kept_answer = visible.strip() or state.kept_answer
-    elif not state.stop_held:  # a call went another way: never resurrect older prose
+    if state.batch_dispatched:  # a call ran: never resurrect older prose
         state.kept_answer = ""
+    elif turn is not None and turn.offered_tool_names == frozenset() and not (
+        state.stop_held or turn.synthetic_text
+    ):
+        state.kept_answer = text_beside_tool_fence(turn.text) or state.kept_answer
     if not names:
         state.consecutive_unoffered_turns, state.unoffered_streak_names = 0, ()
         return None
@@ -4265,7 +4286,7 @@ def _phase_unoffered_tool_breaker(state: LoopState) -> RunOutcome | None:
     )
     state.add(STEP_ERROR, summary=summary)
     _emit_record(state.deps, "error", content=summary, status=RUN_STUCK)
-    return _loop_outcome(state, RUN_STUCK, final_text=state.kept_answer)
+    return _loop_outcome(state, RUN_STUCK)
 
 
 def _phase_denial_breaker(state: LoopState) -> RunOutcome | None:
