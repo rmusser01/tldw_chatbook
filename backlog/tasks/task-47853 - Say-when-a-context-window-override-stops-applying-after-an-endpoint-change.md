@@ -45,6 +45,9 @@ Cause: a Context window override is saved per model, `model_capabilities.models.
 - Docs: Docs/User_Guide/settings.md (Advanced ▸ Context window).
 - Tests: Tests/UI/test_settings_context_window_endpoint_change.py (3). Negative control: with the note disabled, the new-model test fails with the bare "unknown here · the Console reads it from the server", the live symptom.
 - Verification (2026-12-21, fix/console-ux-A2-reasoning): the 3 tests pass.
+
+A2 review round 1 (2026-12-21): the remembered override outlived Revert, Save and a provider switch, so the note could name an Endpoint edit that no longer existed. Decision: one guard where the row is built: when no Endpoint edit is staged (`_provider_draft_value("endpoint") is None`), the remembered override is forgotten. Revert and Save pop the provider draft and a provider switch clears its endpoint key (`_clear_provider_auxiliary_draft_keys`), so all three route through it. Test: test_revert_forgets_the_note_with_the_endpoint_edit (Pilot: Revert ▸ Discard changes, then the new model reads the bare "unknown here" line); it failed first with the stale note. settings_screen.py pin +2 of 35163 -> 35167 (owner rule 2026-10-04). Docs: Docs/User_Guide/settings.md (Context window).
+Verification for review round 1: TASK-47851's review round 1 entry (one run covered the round).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

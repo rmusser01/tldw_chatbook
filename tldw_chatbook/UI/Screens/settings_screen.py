@@ -155,6 +155,7 @@ from ...Chat.console_provider_support import (
     MODEL_FIELD_LABELS,
     ConsoleProviderCatalogEntry,
     reasoning_effort_values_sent,
+    server_effort_note,
     supported_generation_fields,
 )
 from ...Chat.console_session_settings import (
@@ -13571,6 +13572,8 @@ class SettingsScreen(BaseAppScreen):
         edited = tokens != (state.effective_tokens or 0) or bool(
             self._provider_draft_value("model_context_window_reset")
         )
+        if self._provider_draft_value("endpoint") is None:  # A2 review round 1:
+            self._endpoint_override = None  # Revert, Save or a switch dropped the edit
         note = override_saved_elsewhere(self._endpoint_override, provider, model_id)
         if tokens <= 0 and not edited and state.server_reported:
             return "not set", state.unknown_copy + note  # no assumed size is true
@@ -14046,7 +14049,7 @@ class SettingsScreen(BaseAppScreen):
         # TASK-47850: nor one the endpoint's server reported it rejects.
         return reasoning_effort_values_sent(
             str(provider or ""), REASONING_EFFORT_SELECT_OPTIONS, app_config,
-            endpoint=endpoint,
+            endpoint=endpoint, model=model,
         )
 
     def _model_profile_enum_options(
@@ -14066,11 +14069,12 @@ class SettingsScreen(BaseAppScreen):
                     PROVIDER_MODEL_PROFILE_FIELD_KEYS[draft_key]
                 ]
             ]
+        endpoint = self._provider_display_setting_values().get("endpoint")
         offered = self._model_profile_reasoning_effort_options(
-            provider, model, self._app_config_mapping(),
-            self._provider_display_setting_values().get("endpoint"),
+            provider, model, self._app_config_mapping(), endpoint
         )
-        options = [(value, value) for value in offered]
+        # A2 review round 1: "high (sent as xhigh)" where the server lists xhigh.
+        options = [(v + server_effort_note(v, endpoint, model), v) for v in offered]
         saved_text = str(saved or "").strip()
         if saved_text in REASONING_EFFORT_OPTIONS - {""} - set(offered):
             options.append((f"{saved_text} (not supported here)", saved_text))

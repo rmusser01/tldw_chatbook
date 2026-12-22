@@ -126,7 +126,10 @@ _TEMPLATE_KWARGS_THINKING_KEYS = frozenset({"local_mlx_lm"})
 # Qwen3.8's validate reasoning_effort and raise on unknown values ("minimal"
 # -> HTTP 500). "high" is aliased to "xhigh" by the template and is safe;
 # "none" is safe because we pair it with enable_thinking=false which
-# short-circuits the template's validation block.
+# short-circuits the template's validation block. A2 review round 1
+# (2026-12-21): that server reports only low/medium/xhigh in /props, so
+# server_sent_effort sends "high" as "xhigh"; a re-read of the walkthrough
+# server's /props (0.0.0.0:9931) was not possible, it was not running.
 _TEMPLATE_SAFE_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "none"})
 
 _LOCAL_REASONING_EXECUTION_KEYS = (
@@ -428,12 +431,17 @@ def _registry_family_provider(
 
 
 #: TASK-47850: what a local server's chat template reports about reasoning
-#: (llama.cpp ``/props`` ``chat_template_caps``), by ``_server_root``: the
-#: reasoning-effort levels it accepts (None when it lists none) and whether it
-#: reports reasoning support. Written by the Console's ``/props`` reads (the
-#: chat-open window probe and the send-time reasoning metadata read), and the
-#: window the same read reported (TASK-47851).
-_SERVER_REASONING: dict[str, tuple[frozenset[str] | None, bool, int | None]] = {}
+#: (llama.cpp ``/props`` ``chat_template_caps``), by ``(_server_root, model)``:
+#: the reasoning-effort levels it accepts (None when it lists none) and
+#: whether it reports reasoning support. Written by the Console's ``/props``
+#: reads (the chat-open window probe and the send-time reasoning metadata
+#: read), and the window the same read reported (TASK-47851). A router serves
+#: each model's own ``/props?model=`` (A2 review round 1: keyed by server, an
+#: 8k model was sent a 131k reasoner's budget); model "" is a read that named
+#: no model, the one-model server's answer for every model.
+_SERVER_REASONING: dict[
+    tuple[str, str], tuple[frozenset[str] | None, bool, int | None]
+] = {}
 _SERVER_REASONING_MAX_ENTRIES = 64
 
 
@@ -446,7 +454,11 @@ def _server_root(endpoint: object) -> str:
 
 
 def record_server_reasoning_caps(
-    endpoint: object, caps: object, window: int | None = None
+    endpoint: object,
+    caps: object,
+    window: int | None = None,
+    *,
+    model: object = None,
 ) -> None:
     """Keep what one ``/props`` read said about the server's reasoning.
 
@@ -457,9 +469,10 @@ def record_server_reasoning_caps(
         endpoint: The URL that was read.
         caps: Its ``chat_template_caps`` object, or anything else.
         window: The context window the same read reported, if any.
+        model: The model the read named (``?model=``), or None.
     """
-    root = _server_root(endpoint)
-    if not root:
+    key = (_server_root(endpoint), str(model or "").strip())
+    if not key[0]:
         return
     caps = caps if isinstance(caps, Mapping) else {}
     raw = caps.get("reasoning_effort_levels")
@@ -469,36 +482,61 @@ def record_server_reasoning_caps(
         else None
     )
     reasons = caps.get("supports_reasoning_effort") is True or levels is not None
-    _SERVER_REASONING.pop(root, None)
+    _SERVER_REASONING.pop(key, None)
     if reasons:
-        _SERVER_REASONING[root] = (levels, reasons, window)
+        _SERVER_REASONING[key] = (levels, reasons, window)
         while len(_SERVER_REASONING) > _SERVER_REASONING_MAX_ENTRIES:
             _SERVER_REASONING.pop(next(iter(_SERVER_REASONING)))
 
 
 def server_reasoning_report(
-    endpoint: object,
+    endpoint: object, model: object = None
 ) -> tuple[frozenset[str] | None, bool, int | None]:
-    """Return ``(accepted levels or None, reports reasoning, window)``."""
-    return _SERVER_REASONING.get(_server_root(endpoint), (None, False, None))
+    """Return ``(accepted levels or None, reports reasoning, window)``.
+
+    ``model``'s own report, else what a read naming no model got.
+    """
+    root = _server_root(endpoint)
+    return _SERVER_REASONING.get(
+        (root, str(model or "").strip()),
+        _SERVER_REASONING.get((root, ""), (None, False, None)),
+    )
 
 
-def _server_rejects_effort(effort: str | None, endpoint: object) -> bool:
-    """Whether the endpoint's server reported that it rejects ``effort``.
+def server_sent_effort(
+    effort: str | None, endpoint: object, model: object = None
+) -> str | None:
+    """Return the level a request for ``effort`` carries to this server.
 
     "none" is the thinking switch (sent with ``enable_thinking`` false, which
     skips the template's level check), not a level, so it is never rejected.
+    A listed "xhigh" carries an unlisted "high": live (llama.cpp b10430 +
+    Qwen3.8) the template aliases "high" to "xhigh" while ``/props`` lists
+    only low/medium/xhigh (A2 review round 1). Another unlisted level is
+    rejected (None).
     """
-    levels = server_reasoning_report(endpoint)[0]
-    return effort not in (None, "none") and levels is not None and effort not in levels
-
-
-def server_accepted_effort(effort: str | None, endpoint: object) -> str | None:
-    """Return ``effort``, or None when the endpoint's server rejects it."""
-    if not _server_rejects_effort(effort, endpoint):
+    levels = server_reasoning_report(endpoint, model)[0]
+    if effort in (None, "none") or levels is None or effort in levels:
         return effort
-    logger.debug("reasoning effort '{}' is not accepted by the server; dropped", effort)
-    return None
+    return "xhigh" if effort == "high" and "xhigh" in levels else None
+
+
+def server_effort_note(effort: str, endpoint: object, model: object = None) -> str:
+    """Return the label suffix for a level sent as another, e.g. " (sent as xhigh)"."""
+    sent = server_sent_effort(effort, endpoint, model)
+    return f" (sent as {sent})" if sent not in (None, effort) else ""
+
+
+def server_accepted_effort(
+    effort: str | None, endpoint: object, model: object = None
+) -> str | None:
+    """Return the level to send for ``effort``, or None when the server rejects it."""
+    sent = server_sent_effort(effort, endpoint, model)
+    if sent is None and effort is not None:
+        logger.debug(
+            "reasoning effort '{}' is not accepted by the server; dropped", effort
+        )
+    return sent
 
 
 #: TASK-47851: the ``max_tokens`` every ``[api_settings.*]`` table in the
@@ -547,18 +585,10 @@ def reasoning_reply_max_tokens(
         The Max tokens to send, or None to send none.
     """
     value = settings.max_tokens
-    if value != FACTORY_PROVIDER_MAX_TOKENS:
-        return value
-    from .provider_readiness import is_self_hosted_provider
-
-    model_id = str(model or "").strip()
-    _levels, reasons, window = server_reasoning_report(endpoint)
-    if not is_self_hosted_provider(provider) or not (
-        reasons or (provider_config_key(provider), model_id) in _REASONING_OBSERVED
-    ):
+    budget = _reasoning_default_budget(provider, model, endpoint, value)
+    if budget is None:
         return value
     from .console_session_settings import (
-        CONSOLE_SEND_OUTCOMES,
         ConsoleValueLayer,
         resolve_console_value_layers,
     )
@@ -570,15 +600,52 @@ def reasoning_reply_max_tokens(
         ("max_tokens",),
         chat_settings=settings,
     )["max_tokens"]
-    if layer is not ConsoleValueLayer.PROVIDER_SCALARS:
-        return value
+    return budget if layer is ConsoleValueLayer.PROVIDER_SCALARS else value
+
+
+def _reasoning_default_budget(
+    provider: str, model: object, endpoint: object, value: object
+) -> int | None:
+    """What an inherited factory ``value`` becomes for a known reasoner, or None."""
+    if value != FACTORY_PROVIDER_MAX_TOKENS:
+        return None
+    from .console_session_settings import CONSOLE_SEND_OUTCOMES
+    from .provider_readiness import is_self_hosted_provider
+
+    model_id = str(model or "").strip()
+    _levels, reasons, window = server_reasoning_report(endpoint, model_id)
+    if not is_self_hosted_provider(provider) or not (
+        reasons or (provider_config_key(provider), model_id) in _REASONING_OBSERVED
+    ):
+        return None
     if window is None:
         observed = CONSOLE_SEND_OUTCOMES.window_for(provider, model_id, endpoint)
         window = observed[0] if observed and observed[1] else None
     budget = REASONING_DEFAULT_MAX_TOKENS
     if window is not None:
         budget = min(budget, window // 2)
-    return max(value, budget)
+    budget = max(FACTORY_PROVIDER_MAX_TOKENS, budget)
+    return budget if budget != FACTORY_PROVIDER_MAX_TOKENS else None
+
+
+def reasoning_max_tokens_default(
+    provider: str, model: object, endpoint: object, value: object
+) -> int | None:
+    """Return the Max tokens a send carries for an inherited ``value``, if other.
+
+    Chat settings shows the provider table's 4,096 while a reasoning model is
+    sent more (A2 review round 1); the field names what goes on the wire.
+
+    Args:
+        provider: The draft's provider.
+        model: The draft's model.
+        endpoint: The draft's endpoint.
+        value: The field's inherited value.
+
+    Returns:
+        The budget sent, or None when a send carries ``value`` itself.
+    """
+    return _reasoning_default_budget(provider, model, endpoint, value)
 
 
 def reasoning_effort_values_sent(
@@ -587,6 +654,7 @@ def reasoning_effort_values_sent(
     app_config: Mapping[str, object] | None = None,
     *,
     endpoint: object = None,
+    model: object = None,
 ) -> tuple[str, ...]:
     """Return the reasoning-effort ``values`` a request for ``provider`` carries.
 
@@ -596,13 +664,15 @@ def reasoning_effort_values_sent(
     with ``reasoning_effort_values`` (Fireworks) keeps the levels it sends,
     after its ``reasoning_effort_map`` (Fireworks sends "minimal" as "low").
     A server that reported the levels it accepts keeps only those
-    (TASK-47850). Every other provider keeps ``values`` unchanged.
+    (TASK-47850), and "high" where it lists "xhigh" (sent as that). Every
+    other provider keeps ``values`` unchanged.
 
     Args:
         provider: Provider identity, config key or ``custom-ep`` id.
         values: Candidate levels, in display order.
         app_config: Config holding the ADR-343 endpoint registry.
         endpoint: The endpoint a request would use, when the caller knows it.
+        model: The model a request would name, when the caller knows it.
 
     Returns:
         The subset of ``values`` the request builder forwards, in order.
@@ -624,7 +694,7 @@ def reasoning_effort_values_sent(
             if build_local_thinking_payload_fields(execution_key, value, None)
         )
     return tuple(
-        value for value in values if not _server_rejects_effort(value, endpoint)
+        value for value in values if server_sent_effort(value, endpoint, model)
     )
 
 

@@ -50,6 +50,9 @@ Cause: the stall window is read from `[chat_defaults] stream_stall_timeout_secon
 - Verification (2026-12-21, fix/console-ux-A2-reasoning): the 5 new tests and the updated copy test pass.
 
 Follow-up (2026-12-21, found by the importer sweep): the search index named the row "Stream stall timeout" while the row's own label is "Timeout (seconds)", which the label sweep in test_settings_search_index reports as drift. That test is red on base for unrelated rows, so the drift was masked. The index label is now "Stream stall timeout (seconds)", which contains the row label and still matches "stream stall". The row label is the constant STREAM_STALL_ROW_LABEL; test_search_finds_the_row_by_its_visible_label pins the containment (its negative control failed with the old label).
+
+A2 review round 1 (2026-12-21): the help said 0 "never stops waiting", but the connection's read timeout still ends a silent stream. The row and the guide now say "0 turns the check off; the connection's read timeout still applies, and Stop ends a reply" (UI/Settings_Modules/console_stream_stall.py, Docs/User_Guide/settings.md). Tests/UI/test_settings_stream_stall_timeout.py pins the new copy and the old phrase's absence; it failed on the old copy first.
+Verification for review round 1: TASK-47851's review round 1 entry (one run covered the round).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

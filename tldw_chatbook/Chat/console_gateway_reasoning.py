@@ -520,7 +520,12 @@ async def refresh_reasoning_metadata(
             self._active_http_client(),
             base + route,
             headers=self._authorization_headers(resolution.api_key),
-            model=resolution.model if family in {"strata", "polystrata"} else None,
+            # A2 review round 1: a llama.cpp router answers per model.
+            model=(
+                resolution.model
+                if family in {"llama_cpp", "strata", "polystrata"}
+                else None
+            ),
             **({"observe_identity": observe_identity} if family == "llama_cpp" else {}),
         )
         native_tools = (

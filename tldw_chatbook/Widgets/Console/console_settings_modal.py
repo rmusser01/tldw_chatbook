@@ -537,6 +537,9 @@ def _valid_snapshot_settings_mapping(source: Mapping[str, object]) -> bool:
         elif name == "streaming":
             if type(value) is not bool:
                 return False
+        elif name == "explicit_fields":  # A2 review round 1
+            if not isinstance(value, (tuple, list)):
+                return False
         else:
             return False
     try:
@@ -5636,6 +5639,7 @@ class ConsoleSettingsModal(
             system_prompt=self._settings.system_prompt,
             source=self._settings.source,
             pinned_prefill=self._settings.pinned_prefill,
+            explicit_fields=self._settings.explicit_fields,
         )
 
     def _set_provider_model_draft(self, provider: str, value: object) -> None:

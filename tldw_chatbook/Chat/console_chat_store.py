@@ -281,6 +281,7 @@ from tldw_chatbook.Chat.console_settings_apply import (
     ConsoleSettingsOrigin,
     ConsoleSettingsSubmission,
     ConsoleSettingsSurface,
+    committed_explicit_fields,
     validate_console_settings_origin,
 )
 from tldw_chatbook.Chat.console_speech import (
@@ -9122,6 +9123,7 @@ class ConsoleChatStore(
         settings = replace(
             submission.draft.settings,
             source="user",
+            explicit_fields=committed_explicit_fields(submission.draft),
             system_prompt=(
                 current_settings.system_prompt if current_settings is not None else None
             ),

@@ -77,7 +77,8 @@ def stream_stall_help(screen: SettingsScreen) -> str:
     text = (
         "How long a reply may go quiet before the Console stops waiting and "
         "says the provider stopped sending. Raise it for a slow local model "
-        "that pauses while it thinks; 0 never stops waiting."
+        "that pauses while it thinks. 0 turns the check off; the connection's "
+        "read timeout still applies, and Stop ends a reply."
     )
     override = os.environ.get(STREAM_STALL_ENV, "").strip()
     if override:
