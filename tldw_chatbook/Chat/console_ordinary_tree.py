@@ -940,6 +940,38 @@ def _capture_other_providers(tree):
             for name in tool_catalog.PROFILE_RESERVED_TOOL_NAMES
             if tree.catalog_permits("personal-context", name)
         )
+    calendar_source = getattr_static(tree.app, "calendar_scope_service", None)
+    tree.local_source_values += (
+        (tree.app, "calendar_scope_service", calendar_source, None),
+    )
+    if not tree.session.ephemeral:
+        if calendar_source is None:
+            calendar_native = True
+        else:
+            import sys as _sys
+
+            cal_mod = _sys.modules.get("tldw_chatbook.app_calendar_wiring")
+            mixin_cls = (
+                getattr(cal_mod, "CalendarServiceWiringMixin", None)
+                if cal_mod is not None
+                else None
+            )
+            native_prop = (
+                getattr(mixin_cls, "calendar_scope_service", None)
+                if mixin_cls is not None
+                else None
+            )
+            calendar_native = (
+                native_prop is not None and calendar_source is native_prop
+            )
+        tree.calendar_source = calendar_source
+        tree.calendar_native = calendar_native
+        opaque |= not calendar_native
+        tree.other_maximum["calendar"] = frozenset(
+            name
+            for name in tool_catalog.CALENDAR_RESERVED_TOOL_NAMES
+            if tree.catalog_permits("calendar", name)
+        )
     if (
         tree.configuration.tool_configuration.get("local_tools_enabled")
         and not tree.configuration.mcp_capture_pending

@@ -158,6 +158,7 @@ from tldw_chatbook.Agents.mcp_tool_provider import (
 # module is imported on the Chat-screen mount leg).
 from tldw_chatbook.Agents.tool_catalog import (
     BuiltinToolProvider,
+    CALENDAR_RESERVED_TOOL_NAMES,
     RECOVERY_RESERVED_TOOL_NAMES,
     CANVAS_RESERVED_TOOL_NAMES,
     CODE_REVIEW_RESERVED_TOOL_NAMES,
@@ -4169,6 +4170,7 @@ def _non_colliding_skill_entries(
     local_names: tuple[str, ...] = (),
     library_names: tuple[str, ...] = (),
     profile_names: Collection[str] = (),
+    calendar_names: Collection[str] = CALENDAR_RESERVED_TOOL_NAMES,
     canvas_names: Collection[str] = CANVAS_RESERVED_TOOL_NAMES,
 ) -> list[Mapping[str, Any]]:
     """Eligible skill entries, excluding any name that collides with a
@@ -4215,6 +4217,7 @@ def _non_colliding_skill_entries(
         | set(local_names)
         | set(library_names)
         | set(profile_names)
+        | set(calendar_names)
         | set(canvas_names)
         | RECOVERY_RESERVED_TOOL_NAMES
         | RUNTIME_TOOL_NAMES
@@ -4455,6 +4458,7 @@ def _compose_run_registry_and_allowed(
     library_authority: Any | None = None,
     persona_policy_rules: tuple[Mapping[str, Any], ...] | None = None,
     profile_provider: Any | None = None,
+    calendar_provider: Any | None = None,
     code_review_provider: Any | None = None,
     canvas_provider: Any | None = None,
     canvas_authority: Any | None = None,
@@ -4644,12 +4648,17 @@ def _compose_run_registry_and_allowed(
     if profile_provider is not None and not ephemeral:
         registry.register_provider(profile_provider)
         profile_names = tuple(e.name for e in profile_provider.list_catalog())
+    calendar_names: tuple[str, ...] = ()
+    if calendar_provider is not None and not ephemeral:
+        registry.register_provider(calendar_provider)
+        calendar_names = tuple(e.name for e in calendar_provider.list_catalog())
     eligible = _non_colliding_skill_entries(
         context,
         builtin_names,
         local_names=local_names,
         library_names=LIBRARY_RESERVED_TOOL_NAMES,
         profile_names=PROFILE_RESERVED_TOOL_NAMES,
+        calendar_names=CALENDAR_RESERVED_TOOL_NAMES,
         canvas_names=CANVAS_RESERVED_TOOL_NAMES | CODE_REVIEW_RESERVED_TOOL_NAMES,
     )
     # Defense in depth, NOT the guarantee: a temporary session refuses every
@@ -4676,6 +4685,7 @@ def _compose_run_registry_and_allowed(
         + library_names
         + recovery_names
         + profile_names
+        + calendar_names
         + skill_names
     )
     suppressed_mcp_names: tuple[str, ...] = ()
@@ -4685,6 +4695,7 @@ def _compose_run_registry_and_allowed(
             | set(local_names)
             | set(LIBRARY_RESERVED_TOOL_NAMES)
             | set(PROFILE_RESERVED_TOOL_NAMES)
+            | set(CALENDAR_RESERVED_TOOL_NAMES)
             | set(CANVAS_RESERVED_TOOL_NAMES)
             | set(CODE_REVIEW_RESERVED_TOOL_NAMES)
             | set(skill_names)
@@ -4932,6 +4943,7 @@ def _compose_first_request_catalog(
     library_provider: Any | None,
     library_authority: Any | None,
     profile_provider: Any | None,
+    calendar_provider: Any | None = None,
     workspace_id: str | None,
     workspace_read_binding_ids: tuple[str, ...] | None,
     workspace_write_binding_ids: tuple[str, ...] | None,
@@ -4960,6 +4972,7 @@ def _compose_first_request_catalog(
         or recovery_provider is not None
         or library_provider is not None
         or profile_provider is not None
+        or calendar_provider is not None
         or canvas_provider is not None
         or code_review_provider is not None
         or preview_canvas_profile_snapshot
@@ -4988,6 +5001,7 @@ def _compose_first_request_catalog(
                 library_authority=library_authority,
                 persona_policy_rules=persona_policy_rules,
                 profile_provider=profile_provider,
+                calendar_provider=calendar_provider,
                 code_review_provider=code_review_provider,
                 canvas_provider=canvas_provider,
                 canvas_authority=canvas_authority,
@@ -5022,6 +5036,7 @@ def _compose_first_request_catalog(
                 local_names=local_names,
                 library_names=LIBRARY_RESERVED_TOOL_NAMES,
                 profile_names=PROFILE_RESERVED_TOOL_NAMES,
+                calendar_names=CALENDAR_RESERVED_TOOL_NAMES,
                 canvas_names=CANVAS_RESERVED_TOOL_NAMES | CODE_REVIEW_RESERVED_TOOL_NAMES,
             )
             if (name := str(item["name"])) in allowed_set
@@ -5058,6 +5073,7 @@ def build_console_first_request_plan(
     library_provider: Any | None,
     library_authority: Any | None,
     profile_provider: Any | None = None,
+    calendar_provider: Any | None = None,
     workspace_id: str | None,
     workspace_read_binding_ids: tuple[str, ...] | None = None,
     workspace_write_binding_ids: tuple[str, ...] | None = None,
@@ -5172,6 +5188,7 @@ def build_console_first_request_plan(
             library_provider=library_provider,
             library_authority=library_authority,
             profile_provider=profile_provider,
+            calendar_provider=calendar_provider,
             workspace_id=workspace_id,
             workspace_read_binding_ids=workspace_read_binding_ids,
             workspace_write_binding_ids=workspace_write_binding_ids,
@@ -6367,6 +6384,7 @@ class ConsoleAgentBridge:
         library_authority: Any | None = None,
         managed_skill_promotion_gate: Any | None = None,
         profile_provider: Any | None = None,
+        calendar_provider: Any | None = None,
         code_review_provider: Any | None = None,
         canvas_provider: Any | None = None,
         canvas_authority: Any | None = None,
@@ -6466,6 +6484,7 @@ class ConsoleAgentBridge:
             library_authority=library_authority,
             managed_skill_promotion_gate=managed_skill_promotion_gate,
             profile_provider=profile_provider,
+            calendar_provider=calendar_provider,
             canvas_provider=canvas_provider,
             canvas_authority=canvas_authority,
             skills_context=skills_context,
@@ -6573,6 +6592,7 @@ class ConsoleAgentBridge:
         library_authority: Any | None = None,
         managed_skill_promotion_gate: Any | None = None,
         profile_provider: Any | None = None,
+        calendar_provider: Any | None = None,
         canvas_provider: Any | None = None,
         canvas_authority: Any | None = None,
         skills_context: Mapping[str, Any] | None = None,
@@ -6678,6 +6698,7 @@ class ConsoleAgentBridge:
             library_authority=library_authority,
             managed_skill_promotion_gate=managed_skill_promotion_gate,
             profile_provider=profile_provider,
+            calendar_provider=calendar_provider,
             canvas_provider=canvas_provider,
             canvas_authority=canvas_authority,
             skills_context=skills_context,

@@ -128,6 +128,8 @@ class OrdinaryTurn:
         self.personal_service = None
         self.personal_native = False
         self.personal_source_values = ()
+        self.calendar_source = None
+        self.calendar_native = False
         self.members = {}
         self.runs = {}
         self.future_events = {}
@@ -194,6 +196,21 @@ class OrdinaryTurn:
             current = getattr_static(obj, name, None)
             if current is not value:
                 raise RuntimeError("ordinary local resource maximum changed")
+
+    def check_calendar_source(self, provider=None):
+        self.check()
+        if (
+            getattr_static(self.app, "calendar_scope_service", None)
+            is not self.calendar_source
+        ):
+            raise RuntimeError("ordinary calendar source changed")
+        if provider is not None:
+            from tldw_chatbook.Agents.calendar_tool_provider import CalendarToolProvider
+
+            if type(provider) is not CalendarToolProvider:
+                raise RuntimeError("ordinary calendar provider changed")
+        if not self.footprint.opaque and not self.calendar_native:
+            raise RuntimeError("ordinary calendar source is not native")
 
     def check_personal_source(self, app=None):
         self.check()
@@ -630,6 +647,8 @@ class OrdinaryTurn:
             self.check_archive_provider(provider)
         if source == "personal-context":
             self.check_personal_source()
+        if source == "calendar":
+            self.check_calendar_source(provider)
         if source == "virtual_cli":
             self.check_virtual_call(provider)
         if source == "code_review" and name not in {
