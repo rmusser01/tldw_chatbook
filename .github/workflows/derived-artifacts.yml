@@ -283,6 +283,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: python Tests/lint/ruff_gate.py
 
+      - name: Require the inline suppression ratchet
+        if: ${{ !cancelled() }}
+        run: python Tests/lint/suppression_gate.py
+
+      - name: Run lint gate unit tests
+        if: ${{ !cancelled() }}
+        run: python -m unittest Tests/lint/test_lint_gates.py -v
+
       - name: Require the mypy per-file typecheck ratchet
         if: ${{ !cancelled() }}
         run: python Tests/lint/mypy_gate.py

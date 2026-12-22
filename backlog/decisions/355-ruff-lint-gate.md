@@ -100,3 +100,24 @@ under a reasoned `# noqa: F401` or a static `__all__` (e.g.
 `tldw_chatbook/UI/Screens/library_screen.py` re-exports the support layer moved out of it in the Library decomposition. `Tests/Architecture/test_library_support_layer_surface.py` pins every re-exported name, so its F401 findings are a deliberate surface, not dead imports. `pyproject.toml` exempts that file from F401 alone; every other F finding still fails `gate-new`. The number 354 was skipped because an open branch already uses it.
 
 Renumbered from ADR-287 to ADR-355 on 2026-11-06 while rebasing PR #3361 onto dev (owner decision 2026-10-25: the younger file of a shared number is renumbered). ADR-287 refers to 287-personas-destination-native-workbench.md.
+
+## Amendment 2026-12-14: per-file ratchet, BLE001/RUF100, inline suppression cap, and preflight wiring (TASK-45705)
+
+Related Task: [TASK-45705](../tasks/task-45705%20-%20Harden-Ruff-lint-gate-with-per-file-ratchets,-suppression-cap,-and-preflight-wiring.md)  
+Spec: [2026-12-14-lint-suppression-hardening-design.md](../../Docs/superpowers/specs/2026-12-14-lint-suppression-hardening-design.md)
+
+### Why this amends the original decision
+
+1. **Repo-wide totals masked new per-file debt:** Under the original global per-rule baseline (`Tests/lint/ruff_baseline.txt`), removing one finding in File A silently allowed a new finding of the same rule in File B.
+2. **Inline suppressions acted as unguarded escape hatches:** Over 3,600 inline suppression comments accumulated across `tldw_chatbook/` — including over 2,400 `# noqa: BLE001` directives for a rule not even enabled in `pyproject.toml` — which coding agents replicated across new code.
+3. **Local preflight omitted static lint and layer guards:** Authors only hit lint or layer-direction regressions in CI.
+
+### Amended policy
+
+1. **Expanded Ruff selection & external rule codes:** `[tool.ruff.lint]` in `pyproject.toml` selects `["F", "B", "ASYNC", "PLE", "BLE001", "RUF100"]` and declares `external = ["E402", "E721", "E731", "PLC0414", "PLC0415", "S110", "S112", "SLF001", "TRY004"]` so `RUF100` flags genuinely unused suppressions for our selected rules without rejecting legitimate directives for disabled rule families (such as Bandit `S110`/`S112` or `E402`). `Tests/lint/ruff_gate.py` reads `select` directly from `pyproject.toml` via stdlib `tomllib`.
+2. **Per-file Ruff ratchet (reversing the original "no per-file ratchets" note):** `Tests/lint/ruff_baseline.txt` is replaced by `Tests/lint/ruff_baseline.tsv` (`<posix_rel_path>\t<RULE>\t<count>`). The zero-`F` policy is enforced both in CI `gate-new` and inside `ruff_gate.py` itself (`F*` rows are forbidden in the baseline). Shrinking debt inside a file still passes without requiring a baseline edit (`current <= baseline`, printing improved rows) so concurrent feature PRs avoid baseline merge conflicts; `--update-baseline` locks gains deliberately and checks the pinned Ruff version header.
+3. **Inline suppression ratchet & sanctioned broad-`except` escape hatch:** `Tests/lint/suppression_gate.py` (pre-filtered stdlib `tokenize`) pins per-file counts in `Tests/lint/suppression_baseline.tsv` across four separate directive buckets: `file_noqa` (`# ruff: noqa`, `# ruff: disable[...]`, `# flake8: noqa`, `# mypy: ignore-errors`), `noqa` (line-level), `type_ignore` (`# type: ignore`, `# pyright: ignore`, `# ty: ignore`), and `pragma_no_cover`. Bare line-level `# noqa` without explicit rule codes is forbidden outright (`0` allowed).
+   - **Sanctioned intentional broad-`except` path:** A single line-level `# noqa: BLE001` (optionally paired only with Bandit `S110`/`S112`) that carries an explicit inline justification (e.g. `# noqa: BLE001 - best-effort cleanup on shutdown`, at least 4 ASCII letters of reason) is exempt from the `noqa` ratchet. Unexplained `# noqa: BLE001`, multi-directive comments, file-level directives, and directives mixing any other rule code (e.g. `# noqa: BLE001, F401`) remain strictly ratcheted. This prevents intentional boundary guards from deadlocking between `BLE001` and `suppression_gate.py` or forcing concurrent PRs to contend on baseline TSV edits.
+4. **Canonical re-export rule:** Intentional re-exports must declare `__all__` rather than adding new `# noqa: F401` directives (superseding the earlier note allowing reasoned `# noqa: F401` on new re-exports).
+5. **CI & local preflight wiring:** `.github/workflows/lint.yml` adds a stdlib-only `gate-suppressions` job (following ADR-359 runner routing) and runs `Tests/lint/test_lint_gates.py`, mirrored in `.github/workflows/derived-artifacts.yml`'s `preflight` job. `scripts/preflight.sh` runs `ruff_gate.py` when `ruff` is installed locally (skipping with a `pip install ruff==0.16.6` hint otherwise unless `PREFLIGHT_REQUIRE_RUFF=1`, matching the `mypy` pattern from ADR-414) and unconditionally runs stdlib-only `suppression_gate.py` and `Tests/Architecture/test_layer_direction.py`.
+
