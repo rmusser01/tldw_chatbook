@@ -690,7 +690,7 @@ async def _census(
         # TASK-48230: launch schedules the enrolled-Notes deletion poll at 5 s,
         # then every 60 s. It reads the Notes database on an executor thread,
         # and on a slow runner its first tick opened that thread's connection
-        # during the typing burst. No phase bills this app sync work, and only
+        # during the typing burst. No phase measures this app sync work, and only
         # those two timers call the method.
         monkeypatch.setattr(TldwCli, "_poll_enrolled_notes_deletions", lambda app: None)
         # The 1 Hz legacy trace-maintenance loop (armed 5 s after ready,
