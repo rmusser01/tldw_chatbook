@@ -802,25 +802,34 @@ async def test_cancelled_leader_caches_on_the_failure_ttl():
 
 
 @pytest.mark.asyncio
-async def test_overlapping_sends_share_one_reasoning_metadata_refresh():
+async def test_overlapping_sends_share_one_reasoning_metadata_refresh(monkeypatch):
     """task-33081 (Qodo round): concurrent sends must not race two /props
     probes for one metadata key."""
+    from tldw_chatbook.Chat import console_context_window as window
     from tldw_chatbook.Chat.console_provider_gateway import (
         ConsoleProviderGateway,
         ConsoleProviderSelection,
     )
 
     entered, release = asyncio.Event(), asyncio.Event()
-    calls = 0
+    props = reasoning = 0
+    real_read = window.read_local_reasoning_metadata
+
+    async def counted_read(*args, **kwargs):
+        nonlocal reasoning
+        reasoning += 1
+        entered.set()
+        return await real_read(*args, **kwargs)
+
+    # A2 review round 1: the reasoning read and the context-window probe (a
+    # separate consumer with its own single-flight cache) ask the same
+    # /props?model=&autoload=false, so the reasoning reads are counted here.
+    monkeypatch.setattr(window, "read_local_reasoning_metadata", counted_read)
 
     async def handler(request):
-        nonlocal calls
+        nonlocal props
         if request.url.path == "/props":
-            # A2 review round 1: the reasoning read and the context-window
-            # probe (a separate consumer with its own single-flight cache)
-            # now ask the same /props?model=&autoload=false, so both count.
-            calls += 1
-            entered.set()
+            props += 1
             await release.wait()
             return httpx.Response(503)
         return httpx.Response(200, json={"data": [{"id": "selected"}]})
@@ -842,8 +851,12 @@ async def test_overlapping_sends_share_one_reasoning_metadata_refresh():
         await asyncio.wait_for(gateway.resolve_for_send(selection), 0.5)
         assert gateway._reasoning_metadata_refreshes.keys() <= set(in_flight)
         release.set()
-        await asyncio.gather(*list(gateway._reasoning_metadata_refreshes.values()))
-        assert calls == 2  # one reasoning read and one window probe, never more
+        await asyncio.gather(
+            *gateway._context_window_refreshes,
+            *gateway._reasoning_metadata_refreshes.values(),
+        )
+        assert reasoning == 1  # one reasoning read for three sends
+        assert props - reasoning == 1  # and one window probe
 
 
 def _stranded_ciphertext() -> str:

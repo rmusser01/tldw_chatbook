@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
-import unicodedata
 from dataclasses import dataclass
 from typing import Iterable, Iterator
 from uuid import NAMESPACE_URL, uuid5
+
+import regex
 
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleActivityStatus,
@@ -66,20 +67,31 @@ def live_thinking_label(text: str) -> str:
     return f"Thinking · {len(text):,} chars · …{preview}"
 
 
-def _char_start(text: str, start: int) -> int:
-    """Step a cut at ``start`` past code points that continue the one before.
+_GRAPHEME = regex.compile(r"\X")
+_REGIONAL_INDICATOR = regex.compile(r"\p{Regional_Indicator}")
 
-    A2 review round 1: a tail cut in a combining mark, a ZWJ sequence or a
-    variation selector painted half a character.
+
+def _char_start(text: str, start: int) -> int:
+    """Move a cut at ``start`` to the first grapheme boundary at or after it.
+
+    A2 review rounds 1-2: a tail cut inside a character (a combining or
+    spacing mark, a skin tone, a keycap, a tag sequence, a ZWJ sequence, half
+    a flag) painted half of it. Only a window around the cut is segmented; it
+    starts before any regional-indicator run so flags pair from the run's
+    start.
+
+    ponytail: one grapheme longer than the 64-code-point window (Zalgo text)
+    keeps the raw cut.
     """
     start = max(0, start)
-    while start < len(text) and (
-        unicodedata.combining(text[start])
-        or "\ufe00" <= text[start] <= "\ufe0f"
-        or text[start] == "\u200d"
-        or (start and text[start - 1] == "\u200d")
-    ):
-        start += 1
+    if start == 0 or start >= len(text):
+        return min(start, len(text))
+    origin = max(0, start - 32)
+    while origin and _REGIONAL_INDICATOR.match(text, origin - 1):
+        origin -= 1
+    for match in _GRAPHEME.finditer(text, origin, start + 64):
+        if match.start() >= start:
+            return match.start()
     return start
 
 

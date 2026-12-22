@@ -7,7 +7,7 @@ import json
 import math
 import os
 import re
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime
 from enum import Enum
 from ipaddress import ip_address
@@ -460,6 +460,19 @@ class ConsoleSessionSettings:
         )
 
 
+#: A2 review round 2: the v1 snapshot's fields. ``explicit_fields`` lives in
+#: the sibling metadata key, so older builds' exact-key parse still accepts v1.
+_V1_FIELD_NAMES = tuple(
+    item.name for item in fields(ConsoleSessionSettings) if item.name != "explicit_fields"
+)
+
+
+def console_settings_v1_values(settings: ConsoleSessionSettings) -> dict[str, object]:
+    """Return the ``console_session_settings`` v1 body (without ``version``)."""
+    values = asdict(settings)
+    return {name: values[name] for name in _V1_FIELD_NAMES}
+
+
 def parse_persisted_console_session_settings(
     raw_metadata: object,
 ) -> ConsoleSessionSettings | None:
@@ -472,11 +485,10 @@ def parse_persisted_console_session_settings(
     if not isinstance(metadata, dict):
         return None
     payload = metadata.get("console_session_settings")
-    field_names = {field.name for field in fields(ConsoleSessionSettings)}
-    optional = {"explicit_fields"}  # A2 review round 1: absent in older snapshots
+    field_names = set(_V1_FIELD_NAMES)
     if (
         not isinstance(payload, dict)
-        or set(payload) - optional != {"version", *field_names} - optional
+        or set(payload) != {"version", *field_names}
         or type(payload.get("version")) is not int
         or payload["version"] != 1
     ):
@@ -497,9 +509,7 @@ def parse_persisted_console_session_settings(
     required_float = {"temperature", "top_p"}
     optional_float = {"min_p", "presence_penalty", "frequency_penalty"}
     optional_int = {"top_k", "max_tokens", "seed", "thinking_budget_tokens"}
-    values = {name: payload[name] for name in field_names if name in payload}
-    if type(values.get("explicit_fields", ())) not in {list, tuple}:
-        return None
+    values = {name: payload[name] for name in field_names}
     if any(type(values[name]) is not str for name in required_text):
         return None
     if not values["provider"]:

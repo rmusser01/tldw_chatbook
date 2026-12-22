@@ -95,16 +95,31 @@ def test_a_short_or_ended_block_is_painted_as_it_is():
     assert live_thinking_view(LONG, "complete") == LONG
 
 
-# A2 review round 1: the tail must not start inside a character.
+# A2 review rounds 1-2: the tail must not start inside a character. Round 2:
+# unicodedata.combining is 0 for most of these, so the cut now steps to the
+# next grapheme boundary (regex \X).
+FLAGS = "\U0001F1EF\U0001F1F5\U0001F1FA\U0001F1F8"  # JP US: four regional indicators
+
+
 @pytest.mark.parametrize(
-    "joiner",
+    ("joiner", "starts"),
     [
-        "e\u0301",  # e + combining acute
-        "\U0001F468\u200d\U0001F469",  # man ZWJ woman
-        "\u2764\ufe0f",  # heart + variation selector 16
+        ("e\u0301", ""),  # e + combining acute
+        ("\U0001F468\u200d\U0001F469", ""),  # man ZWJ woman
+        ("\u2764\ufe0f", ""),  # heart + variation selector 16
+        ("\U0001F44D\U0001F3FD", ""),  # thumbs up + skin tone (Sk, not a mark)
+        ("#\u20e3", ""),  # keycap: combining enclosing keycap (Me)
+        ("\u0915\u093f", ""),  # Devanagari ki: vowel sign i (Mc)
+        ("\u0e01\u0e31", ""),  # Thai: mai han-akat (Mn, combining class 0)
+        ("\U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F", ""),
+        # The cut lands on a flag's second half: the tail starts at the next
+        # flag, and every flag after it still pairs.
+        (FLAGS, FLAGS[2:]),
     ],
+    ids=["acute", "zwj", "vs16", "skin-tone", "keycap", "devanagari", "thai",
+         "tag-flag", "flags"],
 )
-def test_the_tail_never_starts_inside_a_character(joiner):
+def test_the_tail_never_starts_inside_a_character(joiner, starts):
     from tldw_chatbook.Chat.console_turn_grouping import (
         live_thinking_label,
         live_thinking_view,
@@ -115,8 +130,8 @@ def test_the_tail_never_starts_inside_a_character(joiner):
     view = live_thinking_view(text, "live")
     tail = view.split("\n", 1)[1]
 
-    assert tail[0] == "y" and text.endswith(tail)
+    assert tail.startswith(starts + "y") and text.endswith(tail)
     # The title's 72-character preview is cut the same way.
     label_text = "z" * 30 + joiner + "w" * (72 - len(joiner) + 1)
     preview = live_thinking_label(label_text).split("…", 1)[1]
-    assert preview[0] == "w" and label_text.endswith(preview)
+    assert preview.startswith(starts + "w") and label_text.endswith(preview)

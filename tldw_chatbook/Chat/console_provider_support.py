@@ -443,6 +443,11 @@ _SERVER_REASONING: dict[
     tuple[str, str], tuple[frozenset[str] | None, bool, int | None]
 ] = {}
 _SERVER_REASONING_MAX_ENTRIES = 64
+#: A2 review round 2: the model a send that named none resolved to, per
+#: server (llama.cpp's first ``/v1/models`` entry). That send's reads name it
+#: (``?model=``) and record under it, so a blank-model chat's lookups read it
+#: there (``_report_key``).
+_SERVER_DEFAULT_MODEL: dict[str, str] = {}
 
 
 def _server_root(endpoint: object) -> str:
@@ -451,6 +456,23 @@ def _server_root(endpoint: object) -> str:
     for suffix in ("/props", "/chat/completions", "/v1"):
         text = text.removesuffix(suffix).rstrip("/")
     return text
+
+
+def note_server_default_model(endpoint: object, model: object) -> None:
+    """Remember the model a send naming none resolved to on this server."""
+    root, named = _server_root(endpoint), str(model or "").strip()
+    if root and named:
+        _SERVER_DEFAULT_MODEL.pop(root, None)
+        _SERVER_DEFAULT_MODEL[root] = named
+        while len(_SERVER_DEFAULT_MODEL) > _SERVER_REASONING_MAX_ENTRIES:
+            _SERVER_DEFAULT_MODEL.pop(next(iter(_SERVER_DEFAULT_MODEL)))
+
+
+def _report_key(endpoint: object, model: object) -> tuple[str, str]:
+    """The store key a lookup for ``model`` reads: a blank model is the one a
+    send resolved it to (and named on the wire), once a send has."""
+    root = _server_root(endpoint)
+    return root, str(model or "").strip() or _SERVER_DEFAULT_MODEL.get(root, "")
 
 
 def record_server_reasoning_caps(
@@ -463,7 +485,9 @@ def record_server_reasoning_caps(
     """Keep what one ``/props`` read said about the server's reasoning.
 
     A report without levels forgets earlier ones: the server may now run
-    another model and template.
+    another model and template. It is kept as that model's own "no
+    reasoning", so the lookup does not fall back to a no-model read's report
+    (A2 review round 2).
 
     Args:
         endpoint: The URL that was read.
@@ -471,7 +495,7 @@ def record_server_reasoning_caps(
         window: The context window the same read reported, if any.
         model: The model the read named (``?model=``), or None.
     """
-    key = (_server_root(endpoint), str(model or "").strip())
+    key = (_server_root(endpoint), str(model or "").strip())  # what the read named
     if not key[0]:
         return
     caps = caps if isinstance(caps, Mapping) else {}
@@ -483,10 +507,9 @@ def record_server_reasoning_caps(
     )
     reasons = caps.get("supports_reasoning_effort") is True or levels is not None
     _SERVER_REASONING.pop(key, None)
-    if reasons:
-        _SERVER_REASONING[key] = (levels, reasons, window)
-        while len(_SERVER_REASONING) > _SERVER_REASONING_MAX_ENTRIES:
-            _SERVER_REASONING.pop(next(iter(_SERVER_REASONING)))
+    _SERVER_REASONING[key] = (levels, reasons, window)
+    while len(_SERVER_REASONING) > _SERVER_REASONING_MAX_ENTRIES:
+        _SERVER_REASONING.pop(next(iter(_SERVER_REASONING)))
 
 
 def server_reasoning_report(
@@ -494,12 +517,12 @@ def server_reasoning_report(
 ) -> tuple[frozenset[str] | None, bool, int | None]:
     """Return ``(accepted levels or None, reports reasoning, window)``.
 
-    ``model``'s own report, else what a read naming no model got.
+    ``model``'s own report, else, only when it has none, what a read naming
+    no model got.
     """
-    root = _server_root(endpoint)
+    key = _report_key(endpoint, model)
     return _SERVER_REASONING.get(
-        (root, str(model or "").strip()),
-        _SERVER_REASONING.get((root, ""), (None, False, None)),
+        key, _SERVER_REASONING.get((key[0], ""), (None, False, None))
     )
 
 
@@ -612,7 +635,7 @@ def _reasoning_default_budget(
     from .console_session_settings import CONSOLE_SEND_OUTCOMES
     from .provider_readiness import is_self_hosted_provider
 
-    model_id = str(model or "").strip()
+    model_id = _report_key(endpoint, model)[1]  # a blank model: the resolved one
     _levels, reasons, window = server_reasoning_report(endpoint, model_id)
     if not is_self_hosted_provider(provider) or not (
         reasons or (provider_config_key(provider), model_id) in _REASONING_OBSERVED

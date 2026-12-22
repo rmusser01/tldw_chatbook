@@ -9,7 +9,7 @@ import threading
 import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, nullcontext
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from uuid import UUID
 from types import MappingProxyType
@@ -57,7 +57,7 @@ from tldw_chatbook.Chat.console_roleplay_metadata import (
     ConsoleRoleplayContext, merge_console_roleplay_context, parse_console_roleplay_context,
 )
 from tldw_chatbook.Chat.console_session_endpoint_policy import ConsoleEndpointAdoptionReceipt
-from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
+from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings, console_settings_v1_values
 from tldw_chatbook.Chat.console_speech_preferences import (
     ConsoleSpeechPreferences, merge_console_speech_preferences, parse_console_speech_preferences,
 )
@@ -2999,7 +2999,7 @@ class ChatPersistenceService:
             metadata = _initial_metadata_object(record.get("metadata") or {})
             metadata["console_session_settings"] = {
                 "version": 1,
-                **asdict(settings),
+                **console_settings_v1_values(settings),
             }
             try:
                 self.db.update_conversation(

@@ -55,6 +55,9 @@ A2 review round 1 (2026-12-21):
 - The live A/B ran at load 100-130 and the idle baseline was already 322-492 ms, so the live gain is not settled: follow-up TASK-47906 re-measures click latency on an idle machine.
 - Fixed: the tail (and the folded title's preview) could start inside a character. `_char_start` (Chat/console_turn_grouping.py) steps a cut forward past a combining mark (`unicodedata.combining`), a variation selector (U+FE00..U+FE0F), a ZWJ and the code point a ZWJ joins. Test: test_the_tail_never_starts_inside_a_character (e + combining acute, man ZWJ woman, heart + VS16; tail and title preview); all three failed first.
 Verification for review round 1: TASK-47851's review round 1 entry (one run covered the round).
+
+A2 review round 2 (2026-12-21): `unicodedata.combining` is 0 for most continuing code points (skin tones, the keycap U+20E3, Devanagari vowel sign i, Thai mai han-akat, tag characters) and says nothing of flags, whose halves pair by count. `regex` is already a declared dependency, so `_char_start` (Chat/console_turn_grouping.py) now moves the cut to the first `\X` grapheme boundary at or after it, segmenting a window that starts 32 code points back and before any regional-indicator run, so flags pair from the run's start. Ceiling (ponytail comment): one grapheme longer than the 64-code-point forward window keeps the raw cut. Test: test_the_tail_never_starts_inside_a_character now covers acute, ZWJ, VS16, skin tone, keycap, Devanagari, Thai, a tag flag and a cut on a flag's second half (tail starts at the next flag); the six new cases failed first.
+Verification for review round 2: TASK-47851's review round 2 entry.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

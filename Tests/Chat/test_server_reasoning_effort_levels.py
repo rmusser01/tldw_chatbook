@@ -315,3 +315,70 @@ async def test_the_send_time_read_names_the_model():
     assert seen == [{"model": "b", "autoload": "false"}]
     assert support.server_sent_effort("xhigh", ENDPOINT, "b") is None
     assert support.server_sent_effort("xhigh", ENDPOINT, "a") == "xhigh"
+
+
+@pytest.mark.asyncio
+async def test_a_chat_with_no_model_reads_the_report_its_send_recorded():
+    """A2 review round 2: the reads record under the model the gateway
+    resolved ("server-model"), while a blank-model chat looked up "", so it
+    lost both the effort filter and the reasoning budget."""
+    import asyncio
+
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "server-model"}]})
+        if request.url.path == "/props":
+            assert request.url.params.get("model") == "server-model"
+            return httpx.Response(
+                200,
+                json=_props({"supports_reasoning_effort": True,
+                             "reasoning_effort_levels": ["low", "medium"]}),
+            )
+        return httpx.Response(200, json={"status": "ok"})
+
+    selection = _selection("", reasoning_effort="high")
+    assert not (selection.explicit_model or selection.configured_model)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+        gateway = ConsoleProviderGateway(http_client=client)
+        resolution = await gateway.resolve_for_send(selection)
+        assert resolution.ready and resolution.model == "server-model"
+        while pending := {
+            *gateway._context_window_refreshes,
+            *gateway._reasoning_metadata_refreshes.values(),
+        }:
+            await asyncio.gather(*pending)
+
+    after = _selection("", reasoning_effort="high")
+    assert after.reasoning_effort is None
+    assert after.max_tokens == support.REASONING_DEFAULT_MAX_TOKENS
+    # Chat settings, which reads the chat's blank model, sees the same report.
+    assert reasoning_effort_values_sent(
+        "llama_cpp", EDITOR_LEVELS, endpoint=ENDPOINT, model=""
+    ) == ("none", "low", "medium")
+
+
+@pytest.mark.asyncio
+async def test_a_model_that_reports_no_reasoning_never_reads_the_no_model_report():
+    """A2 review round 2: a per-model "no reasoning" dropped its key, so the
+    lookup fell back to what a no-model read stored for the default model."""
+    transport = _router(
+        {
+            "": _props({"supports_reasoning_effort": True,
+                        "reasoning_effort_levels": ["low", "xhigh"]}),
+            "small": {
+                "default_generation_settings": {"n_ctx": 8192},
+                "chat_template_caps": {"supports_tools": True},
+            },
+        }
+    )
+    await _probe_model(transport, "")
+    assert _selection("other").max_tokens == support.REASONING_DEFAULT_MAX_TOKENS
+
+    await _probe_model(transport, "small")
+
+    assert _selection("small").max_tokens == 4096
+    assert _selection("small", reasoning_effort="medium").reasoning_effort == "medium"
+    # A model never read still gets the no-model report.
+    assert _selection("other").max_tokens == support.REASONING_DEFAULT_MAX_TOKENS
