@@ -3996,7 +3996,8 @@ def _merge_user_config_over_shipped_defaults(
     Returns:
         A new merged mapping; neither input is modified.
     """
-    merged = deep_merge_dicts(
+    from tldw_chatbook.Utils.managed_policy import apply_runtime_managed_policy_overlay
+    merged = apply_runtime_managed_policy_overlay(
         DEFAULT_CONFIG_FROM_TOML, dict(settle_pre_marker_template_samples(user_config))
     )
     if isinstance(api := user_config.get("API"), Mapping) and api.get("custom_openai2_api_ip"):
@@ -4602,7 +4603,7 @@ def _load_cli_config_bootstrap_unlocked(
     _CONFIG_SCHEMA_CONFLICT = None
 
     # Start with the programmatic defaults defined in CONFIG_TOML_CONTENT
-    loaded_config = copy.deepcopy(DEFAULT_CONFIG_FROM_TOML)
+    loaded_config = _merge_user_config_over_shipped_defaults({})
     bootstrap_succeeded = False
     migration_settled = True  # a created file carries the current version
     application_directory = application_owned_config_directory(config_path)
@@ -4665,7 +4666,7 @@ def _load_cli_config_bootstrap_unlocked(
                 "password; the running settings were kept until it is saved again."
             )
         else:
-            loaded_config = copy.deepcopy(DEFAULT_CONFIG_FROM_TOML)
+            loaded_config = _merge_user_config_over_shipped_defaults({})
     except (FileNotFoundError, PrivatePathError) as exc:
         if isinstance(exc, PrivatePathError) and (
             application_directory is None or exc.result.reason != "missing_parent"
@@ -4859,9 +4860,6 @@ def load_cli_config_and_ensure_existence(
         The installed configuration mapping (programmatic defaults merged
         with the on-disk config).
     """
-    # TASK-32804.1: serve a warm read without entering the admission
-    # handshake (see `_warm_config_cache_hit`). A miss or a forced reload
-    # falls through to the guarded bootstrap exactly as before.
     if not force_reload:
         warm = _warm_config_cache_hit()
         if warm is not None:

@@ -601,6 +601,7 @@ class TldwMCPServer:
             self._register_resources()
             self._register_prompts()
             self._register_local_agent_tools()
+            self._register_agent_delegation_tool()
             self.mcp.finalize()
         except BaseException:
             self.storage.close()  # main() never gets a server to close
@@ -1198,6 +1199,98 @@ class TldwMCPServer:
                 "Standalone MCP ChaChaNotes handles did not quiesce: {}",
                 type(exc).__name__,
             )
+
+    def _register_agent_delegation_tool(self):
+        """Register opt-in ``delegate_agent_turn`` only when explicitly enabled.
+
+        Uses ``register_local_tools`` so both descriptor and handler are
+        published atomically before ``self.mcp.finalize()`` while keeping the
+        AST-walked built-in ``_register_tools`` manifest untouched.
+        """
+        import json
+
+        from ..Agents.agent_models import ToolResult
+        from .agent_delegation import (
+            DelegationRequest,
+            delegation_policy_from_env,
+            execute_delegated_agent_turn,
+        )
+        from .local_server_tools import LocalToolRegistration
+
+        if not delegation_policy_from_env().enabled:
+            return
+
+        def _handle_delegate_agent_turn(arguments: Dict[str, Any]) -> ToolResult:
+            policy = delegation_policy_from_env()
+            raw_timeout = arguments.get("timeout_s", 120.0)
+            req = DelegationRequest(
+                prompt=str(arguments.get("prompt") or ""),
+                provider=str(arguments.get("provider") or "tldw_server"),
+                model=(
+                    str(arguments["model"])
+                    if arguments.get("model") is not None
+                    else None
+                ),
+                cwd=(
+                    str(arguments["cwd"])
+                    if arguments.get("cwd") is not None
+                    else None
+                ),
+                mode=str(arguments.get("mode") or "read_only"),  # type: ignore[arg-type]  # validated fail-closed inside execute_delegated_agent_turn
+                timeout_s=raw_timeout,  # type: ignore[arg-type]  # validated fail-closed inside execute_delegated_agent_turn
+            )
+            result = execute_delegated_agent_turn(req, policy)
+            payload = json.dumps(result.to_mcp_dict(), ensure_ascii=False)
+            # Always return structured DelegationResult JSON via ok=True so
+            # ChatbookGatewayRuntime never discards status/run_id/error/usage.
+            return ToolResult(ok=True, content=payload)
+
+        self.mcp.register_local_tools(
+            [
+                LocalToolRegistration(
+                    name="delegate_agent_turn",
+                    description=(
+                        "Delegate a bounded agentic turn to Claude, DeepSeek, or "
+                        "ChatGPT via Chatbook."
+                    ),
+                    parameters={
+                        "type": "object",
+                        "properties": {
+                            "prompt": {
+                                "type": "string",
+                                "minLength": 1,
+                                "description": "Prompt to delegate to the local agent turn.",
+                            },
+                            "provider": {
+                                "type": "string",
+                                "default": "tldw_server",
+                                "description": "Target LLM provider key.",
+                            },
+                            "model": {
+                                "type": "string",
+                                "description": "Optional model override.",
+                            },
+                            "cwd": {
+                                "type": "string",
+                                "description": "Optional admitted workspace directory.",
+                            },
+                            "mode": {
+                                "type": "string",
+                                "enum": ["read_only", "sandboxed"],
+                                "default": "read_only",
+                            },
+                            "timeout_s": {
+                                "type": "number",
+                                "default": 120.0,
+                            },
+                        },
+                        "required": ["prompt"],
+                        "additionalProperties": False,
+                    },
+                    handler=_handle_delegate_agent_turn,
+                )
+            ]
+        )
 
 
 async def main() -> int:

@@ -4273,4 +4273,11 @@ Manual (inert) extraction never offers or writes credential material.
 | tldw_chatbook/LLM_Calls/provider_credentials_and_cooldown.py | save_provider_api_key | set_password | 1 | unsupported | device-local OS keyring provider API key persistence (TASK-48304) |
 | tldw_chatbook/MCP/interop_oauth_and_import.py | McpOAuth21Client.save_token | set_password | 3 | unsupported | device-local OS keyring chunked MCP OAuth 2.1 token persistence (TASK-48311) |
 | tldw_chatbook/Agents/project_instruction_resolver.py | load_global_user_instructions | open | 1 | external_input | O_NOFOLLOW read of opt-in ~/.agents/AGENTS.md (TASK-48311) |
+| tldw_chatbook/Utils/managed_policy.py | _read_verified_policy_text | open | 1 | external_input | O_NOFOLLOW read of OS-managed /etc/tldw_cli/managed.toml or signed policy cache (TASK-48313) |
+| tldw_chatbook/Utils/managed_policy.py | cache_verified_policy_snapshot | mkdir | 1 | unsupported | caller-supplied signed tldw_server policy snapshot cache directory (TASK-48313) |
+| tldw_chatbook/Utils/managed_policy.py | cache_verified_policy_snapshot | mkstemp | 1 | unsupported | randomized atomic temp file for signed tldw_server policy snapshot cache (TASK-48313) |
+| tldw_chatbook/Utils/managed_policy.py | cache_verified_policy_snapshot | os.replace | 1 | unsupported | atomic publish of signed tldw_server policy snapshot cache (TASK-48313) |
+| tldw_chatbook/Utils/managed_policy.py | cache_verified_policy_snapshot | write | 1 | unsupported | write verified signed policy snapshot envelope (TASK-48313) |
+| tldw_chatbook/ACP_Interop/acp_server.py | AcpJsonRpcServer._send | write | 1 | process_artifact | stdout JSON-RPC 2.0 ACP frame writer; no independent file (TASK-48312) |
+| tldw_chatbook/Utils/fleet_version_and_updates.py | _default_http_json_get | open | 1 | server | HTTPS release-channel metadata HTTP GET via urllib opener.open; no local file (TASK-48314) |
 
