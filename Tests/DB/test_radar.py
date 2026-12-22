@@ -8,6 +8,7 @@ from threading import Event
 import pytest
 
 from Tests.DB.fixtures.subscriptions_v3 import remove_radar_indexes
+from tldw_chatbook.Backup_Recovery import sqlite_validation
 from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate
 from tldw_chatbook.DB.recovery_operations import recovery_adapters
 from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
@@ -387,6 +388,46 @@ def test_v9_upgrade_never_invents_report_passages(tmp_path, recovery):
         assert db.conn.execute("SELECT count(*) FROM radar_profiles").fetchone()[0] == 1
         assert not db.conn.execute("SELECT * FROM radar_passages").fetchall()
         assert not db.conn.execute("PRAGMA foreign_key_check").fetchall()
+
+
+def test_long_upgrade_scans_a_large_backup_only_twice(tmp_path, monkeypatch):
+    """Seven steps once shared one budget, so 5,000 articles could not be restored."""
+    from Tests.DB.fixtures.subscriptions_v3 import remove_radar_tables
+
+    path = tmp_path / "large.db"
+    with closing(SubscriptionsDB(path)) as db, db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO subscriptions(name,type,source) VALUES ('Feed','rss','https://example.org')"
+        )
+        conn.executemany(
+            "INSERT INTO subscription_items(subscription_id,url,title,content_hash) VALUES (1,?,'Title',?)",
+            ((f"https://example.org/{i}", str(i)) for i in range(1500)),
+        )
+        remove_radar_tables(conn)
+        conn.execute("UPDATE schema_version SET version=4")
+    steps = [0]
+
+    def count():
+        steps[0] += 1000
+
+    with closing(sqlite3.connect(path)) as conn:
+        conn.set_progress_handler(count, 1000)
+        conn.execute("PRAGMA foreign_key_check").fetchall()
+        conn.execute("PRAGMA quick_check").fetchall()
+    # Room for one scan of this data, and for the fixed cost of the checks.
+    monkeypatch.setattr(sqlite_validation, "_STEP_BUDGET", steps[0] * 5 // 2)
+    scans = []
+    check = sqlite_validation._check
+
+    def record(*args, scan=True):
+        scans.append(scan)
+        return check(*args, scan=scan)
+
+    monkeypatch.setattr(sqlite_validation, "_check", record)
+    owner = next(a for a in recovery_adapters() if a.owner_id == "db.subscriptions")
+    assert validate_candidate(owner, path, Event(), migrate=True) == ()
+    # Source and result are scanned; every step between is still checked.
+    assert scans == [True, False, *[False] * 6, True]
 
 
 RADAR_CHILDREN = (

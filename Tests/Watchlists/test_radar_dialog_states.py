@@ -116,11 +116,12 @@ async def test_typing_after_preview_keeps_the_field_in_view():
 
 async def test_double_press_approves_paid_analysis_once(monkeypatch):
     calls = []
+    gate = asyncio.Event()
 
     async def off_loop(_db, fn, *args, **kwargs):
         if fn is radar_details._read:
             return None, {}, "s", ("", False)
-        await asyncio.sleep(0.1)
+        await gate.wait()
         return fn(*args, **kwargs)
 
     monkeypatch.setattr(radar_details, "run_db_off_loop", off_loop)
@@ -143,6 +144,7 @@ async def test_double_press_approves_paid_analysis_once(monkeypatch):
         assert not await dialog.confirm_quit()
         await pilot.press("escape")
         assert app.screen is dialog  # The write in progress keeps it open.
+        gate.set()
         await pilot.pause(0.6)
         assert len(calls) == 1
 

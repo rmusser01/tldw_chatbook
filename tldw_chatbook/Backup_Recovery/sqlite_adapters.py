@@ -4,6 +4,8 @@ Literal catalogs remain DB-owned. Compatibility lookups retain the original
 schema module's live values; no archive supplies policy or SQLite ownership.
 """
 
+from functools import cache
+
 from tldw_chatbook.DB import recovery_operations as _schema
 from tldw_chatbook.DB.recovery_sqlite import _SQLiteDeclaration
 
@@ -221,26 +223,42 @@ def _briefing_relocation_authorizer(read_authorizer):
     return authorize
 
 
+@cache
+def _subscriptions_policy(
+    owner_id: str,
+    versions: tuple[int, ...],
+    schemas: tuple[tuple[int, tuple[str, ...]], ...],
+) -> _schema.SchemaPolicy:
+    """Build the installed policy once.
+
+    Every validation asks for it, and proving it immutable walks all 3,000
+    historical catalogs (0.15 s).
+    """
+    migration = (
+        _schema.Path(_schema.__file__).with_name("migrations")
+        / "subscriptions_v2_to_v3_url_provenance.sql"
+    )
+    return _schema.SchemaPolicy(
+        owner_id,
+        versions,
+        schemas,
+        (
+            (2, 3, _schema._subscriptions_migration(migration)),
+            (3, 4, _schema._SUBSCRIPTIONS_CLOCK_MIGRATION),
+            (4, 5, _schema._RADAR_MIGRATION),
+            (5, 6, _schema._EVENT_MIGRATION),
+            (6, 7, _schema._INSIGHTS_MIGRATION),
+            (7, 8, _schema._PAIRS_MIGRATION),
+            (8, 9, _schema._EVIDENCE_MIGRATION),
+            (9, 10, _schema._PASSAGE_MIGRATION),
+            (10, 11, _schema._RADAR_INDEX_MIGRATION),
+        ),
+    )
+
+
 class _SubscriptionsAdapter(_SQLiteDeclaration):
     def schema_policy(self) -> _schema.SchemaPolicy:
-        migration = (
-            _schema.Path(_schema.__file__).with_name("migrations")
-            / "subscriptions_v2_to_v3_url_provenance.sql"
-        )
-        return _schema.SchemaPolicy(
-            self.owner_id, self.versions, self.schemas,
-            (
-                (2, 3, _schema._subscriptions_migration(migration)),
-                (3, 4, _schema._SUBSCRIPTIONS_CLOCK_MIGRATION),
-                (4, 5, _schema._RADAR_MIGRATION),
-                (5, 6, _schema._EVENT_MIGRATION),
-                (6, 7, _schema._INSIGHTS_MIGRATION),
-                (7, 8, _schema._PAIRS_MIGRATION),
-                (8, 9, _schema._EVIDENCE_MIGRATION),
-                (9, 10, _schema._PASSAGE_MIGRATION),
-                (10, 11, _schema._RADAR_INDEX_MIGRATION),
-            ),
-        )
+        return _subscriptions_policy(self.owner_id, self.versions, self.schemas)
 
     def relocate_restore(
         self,
