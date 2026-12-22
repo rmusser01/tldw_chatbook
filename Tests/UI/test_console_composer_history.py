@@ -12,6 +12,7 @@ model:
   navigating and restored on return; clamped at the oldest entry.
 """
 
+import asyncio
 import json
 
 import pytest
@@ -27,6 +28,8 @@ from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
 )
 from tldw_chatbook.Chat.prompt_history import PromptHistory
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
+
+pytestmark = pytest.mark.bootstrap_profile
 
 
 def _seeded_history(*inputs: str) -> PromptHistory:
@@ -464,3 +467,27 @@ async def test_console_send_records_to_shared_prompt_history(tmp_path, monkeypat
 
         # The accepted send also ended history navigation at the live draft.
         assert composer._history_index == 0
+
+
+@pytest.mark.asyncio
+async def test_recall_finishing_after_a_chat_switch_changes_nothing():
+    """A slow recall must not put one chat's prompt in another chat's draft."""
+    composer = ConsoleComposerBar()
+    history = _seeded_history("private prompt")
+    reading, release = asyncio.Event(), asyncio.Event()
+    get_entry = history.get_entry
+
+    async def slow_get_entry(index):
+        reading.set()
+        await release.wait()
+        return await get_entry(index)
+
+    history.get_entry = slow_get_entry
+    composer.set_prompt_history(history)
+    recall = asyncio.create_task(composer._move_history(-1))
+    await reading.wait()
+    composer.set_prompt_history(_seeded_history("other"))
+    release.set()
+    await recall
+    assert composer.draft_text() == ""
+    assert composer._history_index == 0

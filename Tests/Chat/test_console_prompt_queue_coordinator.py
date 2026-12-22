@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from Tests.Chat.console_close_helpers import close_controller_session
+from tldw_chatbook.Chat.prompt_history import PromptHistory
 from tldw_chatbook.Chat.attachment_core import PendingAttachment
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_activity_receipts import (
@@ -100,14 +101,6 @@ class SequencedGateway:
         yield f"reply-{call + 1}"
         if self.fail_call == call:
             raise RuntimeError("planned stream failure")
-
-
-class RecordingPromptHistory:
-    def __init__(self) -> None:
-        self.items: list[str] = []
-
-    async def append(self, text: str) -> None:
-        self.items.append(text)
 
 
 class RecordingPersistence:
@@ -388,7 +381,7 @@ async def test_three_turn_chain_drains_fifo_with_one_slot_and_explicit_origins()
     controller, store, session_id = _arm_controller(gateway)
     manual_accepts = 0
     queued_accepts = []
-    history = RecordingPromptHistory()
+    history = PromptHistory("/nonexistent/prompt_history.jsonl")
 
     def accepted_manual() -> None:
         nonlocal manual_accepts
@@ -433,7 +426,10 @@ async def test_three_turn_chain_drains_fifo_with_one_slot_and_explicit_origins()
         session_id
     )
     assert gateway.user_turns == ["one", "two", "three"]
-    assert history.items == ["one", "two", "three"]
+    # These chats are temporary, so their prompts stay with the chat (TASK-48345).
+    (session,) = [row for row in store.sessions() if row.id == session_id]
+    assert session.temporary_prompt_history.entry_texts() == ("one", "two", "three")
+    assert history.size == 0
     assert manual_accepts == 1
     assert [(event.session_id, event.entry_id) for event in queued_accepts] == [
         (session_id, second_id),
@@ -821,7 +817,7 @@ async def test_preaccept_refusal_returns_claim_to_head_and_writes_no_history():
     runtime.set_chat_store(store)
     bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
-    history = RecordingPromptHistory()
+    history = PromptHistory("/nonexistent/prompt_history.jsonl")
     controller.prompt_history = history
     task = asyncio.create_task(
         controller.run_prompt_chain("one", session_id=session_id)
@@ -835,7 +831,10 @@ async def test_preaccept_refusal_returns_claim_to_head_and_writes_no_history():
     assert snapshot.mode is PromptQueueMode.PAUSED
     assert snapshot.pause_reason is PromptQueuePauseReason.DISPATCH_REFUSED
     assert [entry.entry_id for entry in snapshot.entries] == [queued_id]
-    assert history.items == ["one"]
+    # These chats are temporary, so their prompts stay with the chat (TASK-48345).
+    (session,) = [row for row in store.sessions() if row.id == session_id]
+    assert session.temporary_prompt_history.entry_texts() == ("one",)
+    assert history.size == 0
     assert gateway.user_turns == ["one"]
     assert runtime.recoveries_for_session(session_id) == ()
     assert not runtime._turn_custody

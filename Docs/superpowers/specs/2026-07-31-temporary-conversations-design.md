@@ -292,6 +292,17 @@ is `tldw_chatbook.Chat.console_ephemeral.EPHEMERAL_BLOCKED_ACTIONS`, and
 task 9's UI wiring is scoped to all eight entries, not just the original
 two.
 
+**Follow-up (TASK-48345, 2026-12-22): prompt history, a sink added after this
+audit.** TASK-1364 (2026-08-05) began appending every accepted prompt to
+`prompt_history.jsonl`, for Up-arrow recall and ghost text. That file is not
+keyed by a conversation id, so the `persisted_conversation_id` guard never saw
+it, and prompts from a temporary chat were written to disk in full. A temporary
+chat now keeps its own history in memory, on its session
+(`Chat/prompt_history.py`'s `chat_prompt_history`), dropped when the chat
+closes. After **Save**, later prompts go to the shared file; earlier ones stay
+in memory. Entries written before the fix carry no chat id, so they cannot be
+told apart and are not removed.
+
 **Follow-up (final-review F4): a 9th sink the task-1 audit above could not
 see.** The four greps and the by-hand trace both scoped to `Chat/`,
 `Widgets/Console/`, and `chat_screen.py`'s `action_id` dispatch table —

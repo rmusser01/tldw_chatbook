@@ -5629,6 +5629,8 @@ class ConsoleSessionController:
                 self._console_undo_histories[visible_session_id] = composer.export_undo_history()
         observer = getattr(composer, "_authored_draft_observer", None)
         composer._authored_draft_observer = None
+        # Before the draft: each Temporary Chat has its own (TASK-48345).
+        composer.set_prompt_history(self._screen._ensure_console_prompt_history())
         try:
             composer.load_draft(store.session_draft(active_session_id))
         except KeyError:

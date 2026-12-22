@@ -460,3 +460,36 @@ async def test_capture_cancel_preserves_newer_draft_and_keeps_original_recoverab
         assert recovery.attachments == (image,)
         assert runtime.recoveries_for_session(session_id)
         assert case.provider_calls == []
+
+
+async def test_a_temporary_chats_prompts_stay_in_that_chat(monkeypatch):
+    """TASK-48345: Up recalls them there, and nothing else ever sees them."""
+    async with _received_console_case(
+        monkeypatch, "temporary-history", durable=True
+    ) as case:
+        console, composer = case.console, case.console._console_composer_or_none()
+        saved = case.runtime.ensure_prompt_history()
+        temporary = await _temporary_tab(case)
+        await _send_draft(case, "zebra secret prompt")
+        assert await _until(lambda: _replied(case, temporary), 20)
+
+        assert composer.draft_text() == ""
+        composer.insert_text("zeb")
+        assert composer._ghost_suffix() == "ra secret prompt"
+        composer.clear_draft()
+        assert composer.recall_history_previous()
+        assert await _until(
+            lambda: composer.draft_text() == "zebra secret prompt", 5
+        )
+        composer.clear_draft()
+
+        assert console._session.switch_and_bind(case.session.id)
+        composer.clear_draft()
+        composer.insert_text("zeb")
+        assert composer._ghost_suffix() == ""
+        assert console._ensure_console_prompt_history() is saved
+        await _send_draft(case, "ordinary prompt")
+        assert await _until(
+            lambda: saved.entry_texts()[-1:] == ("ordinary prompt",), 20
+        )
+        assert "zebra" not in saved.path.read_text(encoding="utf-8")

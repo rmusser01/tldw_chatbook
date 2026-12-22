@@ -1334,7 +1334,7 @@ def test_prompts_controller_owns_no_dom() -> None:
         ("_open_console_prompts_modal", "self._prompts._open_console_prompts_modal"),
         (
             "_ensure_console_prompt_history",
-            "self._console_runtime().ensure_prompt_history",
+            "self._prompts._ensure_console_prompt_history",
         ),
         (
             "_console_command_insert_prompt",

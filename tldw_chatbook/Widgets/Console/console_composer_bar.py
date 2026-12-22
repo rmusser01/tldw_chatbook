@@ -6206,8 +6206,7 @@ class ConsoleComposerBar(Horizontal):
         if history is None:
             return
         if self._history_index == 0 and direction < 0:
-            # Leaving the live draft -- stash the in-progress text so recall
-            # never loses it (restored when navigation returns to index 0).
+            # Stash the live draft; it returns when navigation reaches index 0.
             history.stash_draft(self.draft_text())
         new_index = history.clamp_index(self._history_index + direction)
         if new_index == self._history_index:
@@ -6216,9 +6215,10 @@ class ConsoleComposerBar(Horizontal):
             entry = await history.get_entry(new_index)
         except IndexError:
             return
+        if history is not self._prompt_history:
+            return  # The chat changed; this prompt may be private to the last one.
         self._history_index = new_index
-        # A scope swap, not a recorded edit (mirrors session-switch draft
-        # loads): wipes undo/redo and lands the caret at the end.
+        # A scope swap, like a chat switch: wipes undo/redo, caret at the end.
         self.load_draft(entry["input"])
 
     def position_cursor_from_display_index(self, display_index: int) -> bool:

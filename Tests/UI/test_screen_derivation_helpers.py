@@ -61,6 +61,13 @@ def test_command_ranking_reuses_only_the_current_history_revision():
         row.label
         for row in rank_console_command_suggestions(screen, suggestions, source=source)
     ] == ["/help", "/model", "/new"]
+    # Another chat's own history, which happens to share the revision number.
+    other = SimpleNamespace(revision=history.revision, entry_texts=lambda: ("/new",))
+    screen._ensure_console_prompt_history = lambda: other
+    assert [
+        row.label
+        for row in rank_console_command_suggestions(screen, suggestions, source=source)
+    ] == ["/new", "/help", "/model"]
     screen._console_command_registry.available_names = lambda: ("fresh",)
     assert (
         console_unknown_command_hint(screen, "missing")

@@ -9186,9 +9186,9 @@ class ChatScreen(BaseAppScreen):
             )
         return self._console_provider_gateway
 
-    def _ensure_console_prompt_history(self) -> PromptHistory:
-        """Return the app-owned history shared across Console views."""
-        return self._console_runtime().ensure_prompt_history()
+    def _ensure_console_prompt_history(self) -> PromptHistory | None:
+        """Return the open chat's history, shared unless the chat is temporary."""
+        return self._prompts._ensure_console_prompt_history()
 
     def _ensure_console_chat_controller(self) -> ConsoleChatController:
         """Return the native Console chat controller with fresh selection state.
@@ -21275,10 +21275,10 @@ class ChatScreen(BaseAppScreen):
     _console_popup_dismissed_context: str | None = None
 
     #: TASK-18921 usage-ranking cache over the shared prompt history:
-    #: ``(history.revision, counts)``. A CLASS attribute for the same
+    #: ``((id(history), history.revision), counts)``. A CLASS attribute for the same
     #: hand-built-fixture reason as its neighbors; assignment always lands
     #: on the instance, so screens never share a cache.
-    _console_suggestion_usage_cache: tuple[int, dict[str, int]] | None = None
+    _console_suggestion_usage_cache: tuple[tuple[int, int], dict[str, int]] | None = None
 
     def _sync_console_command_popup(self) -> None:
         """Show/hide the slash-command popup from the current composer draft.

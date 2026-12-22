@@ -285,9 +285,8 @@ def console_suggestion_usage_counts(
     Best-effort display polish: every failure path returns an empty
     mapping, which the ranking function treats as "no usage data" and
     leaves the popup order identical to today's. Recomputed only when
-    the history store's ``revision`` moved (TASK-22218's cheap
-    invalidation key); ``entry_texts`` is an in-memory snapshot, so
-    this never blocks or triggers IO on the keystroke path.
+    the history or its ``revision`` changed; ``entry_texts`` is an
+    in-memory snapshot, so this never triggers IO on the keystroke path.
     """
     try:
         history = self._ensure_console_prompt_history()
@@ -296,12 +295,13 @@ def console_suggestion_usage_counts(
         if not isinstance(revision, int) or not callable(entry_texts):
             return {}
         cached = self._console_suggestion_usage_cache
-        if cached is not None and cached[0] == revision:
+        key = (id(history), revision)  # Each Temporary Chat has its own.
+        if cached is not None and cached[0] == key:
             return cached[1]
         counts = source["count_suggestion_usage"](entry_texts())
     except Exception:
         return {}
-    self._console_suggestion_usage_cache = (revision, counts)
+    self._console_suggestion_usage_cache = (key, counts)
     return counts
 
 

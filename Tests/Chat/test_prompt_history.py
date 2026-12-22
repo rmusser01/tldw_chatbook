@@ -11,11 +11,14 @@ Covers:
 """
 
 import asyncio
+import gc
 import json
+import weakref
 
 import pytest
 
-from tldw_chatbook.Chat.prompt_history import PromptHistory
+from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+from tldw_chatbook.Chat.prompt_history import PromptHistory, chat_prompt_history
 
 
 def _seed(history: PromptHistory, *inputs: str) -> None:
@@ -274,3 +277,82 @@ class TestComplete:
     def test_no_match_returns_none(self, history):
         _seed(history, "hello")
         assert history.complete("xyz") is None
+
+
+# -- a Temporary Chat's own history (TASK-48345) -----------------------------
+
+
+@pytest.fixture
+def chats(tmp_path):
+    """The saved history on disk, and a store with one chat of each kind."""
+    store = ConsoleChatStore()
+    saved = PromptHistory(tmp_path / "prompt_history.jsonl")
+    normal = store.create_session(title="Saved")
+    private = store.create_session(title="Private", ephemeral=True)
+    return saved, store, normal, private
+
+
+async def test_temporary_chat_recalls_its_prompts_without_writing_them(chats):
+    saved, store, normal, private = chats
+    await saved.append("saved prompt")
+    history = chat_prompt_history(saved, store, private.id)
+    revision = history.revision
+
+    assert await history.append("private prompt")
+    assert not await history.append("private prompt")  # A repeat, as on disk.
+    await saved.append("later saved prompt")
+
+    assert history.revision > revision  # The composer redraws its suggestion.
+    assert history.entry_texts() == (
+        "saved prompt", "private prompt", "later saved prompt",
+    )
+    assert (await history.get_entry(-2))["input"] == "private prompt"
+    assert history.complete("priv") == "private prompt"
+    assert chat_prompt_history(saved, store, private.id) is history
+
+    assert "private" not in saved.path.read_text(encoding="utf-8")
+    assert chat_prompt_history(saved, store, normal.id) is saved
+    assert saved.complete("priv") is None
+
+
+async def test_each_temporary_chat_has_its_own_history(chats):
+    saved, store, _normal, private = chats
+    other = store.create_session(title="Other", ephemeral=True)
+    await chat_prompt_history(saved, store, private.id).append("private prompt")
+
+    assert chat_prompt_history(saved, store, other.id).complete("priv") is None
+
+
+async def test_closing_a_temporary_chat_drops_its_history(chats):
+    saved, store, _normal, _private = chats
+    session_id = store.create_session(title="Closing", ephemeral=True).id
+    history = weakref.ref(chat_prompt_history(saved, store, session_id))
+    store.close_session(session_id)
+    gc.collect()
+
+    assert history() is None
+    # A send that outlives its chat has nowhere private to go, so nowhere at all.
+    assert chat_prompt_history(saved, store, session_id) is None
+
+
+async def test_saved_chat_keeps_its_private_prompts_off_disk(chats):
+    """Save starts recording new prompts; earlier ones stay in this chat only."""
+    saved, store, _normal, private = chats
+    history = chat_prompt_history(saved, store, private.id)
+    await history.append("private prompt")
+    private.ephemeral = False  # What promotion does to the live session.
+
+    assert chat_prompt_history(saved, store, private.id) is history
+    assert await history.append("prompt after saving")
+    text = saved.path.read_text(encoding="utf-8")
+    assert "prompt after saving" in text and "private" not in text
+    assert history.entry_texts() == ("private prompt", "prompt after saving")
+
+
+async def test_long_temporary_chat_history_stays_bounded(chats):
+    saved, store, _normal, private = chats
+    saved.max_entries = 3
+    history = chat_prompt_history(saved, store, private.id)
+    for number in range(5):
+        await history.append(f"private {number}")
+    assert history.entry_texts() == ("private 2", "private 3", "private 4")

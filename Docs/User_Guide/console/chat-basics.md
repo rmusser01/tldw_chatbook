@@ -1172,6 +1172,11 @@ prior exports, or backups. See [Context, RAG, and exchange capture](context-and-
   accepted in this app, newest first, regardless of which session sent
   them. Each session still keeps its own unsent draft when you switch
   away and back.
+- **A Temporary chat's prompts stay in that chat** — Up/Down and the
+  ghost text there also offer what you sent in it, but those prompts are
+  never written to disk, no other chat offers them, and they are gone when
+  the chat closes. If you save the chat, the prompts you send after that join
+  the shared history; earlier ones stay in that open chat only.
 - **Actions wait for the stream** — every per-message action is disabled
   while a reply is generating. Stop the run first if you need to act on a
   message immediately.
