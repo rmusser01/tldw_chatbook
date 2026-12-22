@@ -21,7 +21,7 @@ A replacement rollback that must move a CalDAV credential to a new keyring slot 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 A rollback that needs a CalDAV credential remap is refused with `credential_sidecar_unprocessed` when SQLite could replay a non-empty WAL over the original calendar, before any keyring, journal or live-file change.
+- [x] #1 A rollback that needs a CalDAV credential remap is refused with `credential_sidecar_unprocessed` when SQLite could replay a non-empty WAL over the original calendar, before any keyring or live-file change and before the remap is journaled.
 - [x] #2 An empty WAL does not cause a refusal, and neither does a WAL when no remap is needed.
 - [x] #3 The state is reproduced through `replace` and `recover_replacement`, with the WAL retained as the product retains it.
 <!-- AC:END -->
@@ -48,7 +48,7 @@ Reason: One extra refusal inside the existing rollback contract; no change to st
 
 **Why the existing sidecar check was not enough.** Each retired file is stored as `sha256(logical_id)`, so a retained database never has its WAL beside it and `_has_sqlite_sidecars(leaf)` would always pass. `_has_replayable_wal` looks the WAL up by its original path in the prepared artifacts, and beside the live path. It ignores an empty WAL, which `_has_sqlite_sidecars` would have refused.
 
-**Changed after review.** The first version missed a WAL that appears beside the published replacement while the operation is pending: SQLite replays it over the original that rollback puts back. The live path is now checked too. The helper was renamed from `_has_uncheckpointed_wal`, because SQLite also replays a WAL that was already checkpointed; the test covers that. `Docs/Backup-and-Recovery.md` now says what to do when rollback refuses.
+**Changed after review.** The first version missed a WAL that appears beside the published replacement while the operation is pending: SQLite replays it over the original that rollback puts back. The live path is now checked too. The helper was renamed from `_has_uncheckpointed_wal`, because SQLite also replays a WAL that was already checkpointed; the test covers that. `Docs/Backup-and-Recovery.md` now says what to do when rollback refuses, including when **Finish recovery** refuses too: it rechecks the old password entry if the backup includes that password, which is older than this change.
 
 **What accepting it would do.** On `dev` a separate defect currently stops every CalDAV remap in a real rollback one step later: `_rewrite_caldav_db_refs` uses ordinary private-file admission, which refuses inside a held maintenance session. With only that gate lifted in a throwaway experiment, the rollback recorded `rolled_back`, but the restored WAL replayed over the remapped row and the account pointed back at the old keyring slot, which by then held another secret. That defect is not fixed here.
 
