@@ -428,6 +428,40 @@ async def test_a_window_opened_before_a_reply_recovers_it_when_its_writer_dies(
         await asyncio.gather(task, return_exceptions=True)
 
 
+@pytest.mark.asyncio
+async def test_a_failed_read_while_adopting_the_rows_leaves_the_window_running(
+    tmp_path, databases, monkeypatch
+) -> None:
+    """Review r4, finding 1: the adoption runs inside the screen's 0.25 s
+    readiness poll. A read error there must not escape the timer (that ends
+    the app): the poll still re-reads the owner, the tree is left as it was,
+    and the failure is logged. Red before: the poll raised the read's error.
+    """
+    import sqlite3
+
+    from tldw_chatbook.Chat.console_dispatch_repository import dispatch_locks_for
+    from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
+        poll_dispatch_liveness,
+    )
+
+    console, other, task, reply = await stale_window(tmp_path, databases, "send")
+    dispatch_locks_for(console.store).release_all()  # A is killed
+    rows_before = set(other.store._nodes_by_session[other.session_id])
+
+    def unreadable(*_args, **_kwargs):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(other.db, "get_conversation_active_cursor", unreadable)
+    try:
+        assert poll_dispatch_liveness(polling_screen(other.store)) is True
+        assert set(other.store._nodes_by_session[other.session_id]) == rows_before
+        shown = other.store.dispatch_recovery_for_presentation(other.session_id)
+        assert shown.assistant_message_id == reply and not shown.held_elsewhere
+    finally:
+        task.cancel()  # the killed window's coroutine never runs again
+        await asyncio.gather(task, return_exceptions=True)
+
+
 def hold_before_the_save(other, monkeypatch) -> tuple[asyncio.Event, asyncio.Event]:
     """Hold window B's reply after its branch guard passed, just before its save."""
     from tldw_chatbook.Chat.console_prompt_mixin_service import (

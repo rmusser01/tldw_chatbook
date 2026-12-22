@@ -2642,7 +2642,10 @@ def refresh_dispatch_liveness(store: Any, session_id: str) -> bool:
     store._hydrate_dispatch_recovery(session_id, conversation_id)
     database = getattr(store.persistence, "db", None)
     if recovery.assistant_message_id not in store._nodes_by_session.get(session_id, {}):
-        adopt_rows_saved_elsewhere(store, session_id, conversation_id, database)
+        try:
+            adopt_rows_saved_elsewhere(store, session_id, conversation_id, database)
+        except Exception:  # noqa: BLE001 -- a poll timer must not end the app
+            logger.warning("Console could not adopt another window's saved rows")
     try:
         message = store._message_or_raise(recovery.assistant_message_id)
         row = database.get_message_by_id(
