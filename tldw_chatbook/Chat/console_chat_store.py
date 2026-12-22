@@ -3822,14 +3822,17 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             )
             if action is None or not action.enabled:
                 return None
+            from .console_dispatch_repository import (
+                acquire_dispatch_lock,
+                adopt_missing_reply,
+                dispatch_lockable,
+            )
+            # TASK-33621.195: another window may have saved it after this one opened.
+            adopt_missing_reply(self, session_id, current.assistant_message_id)
             nodes = self._nodes_by_session.get(session_id, {})  # own tree: TASK-33662
             message = nodes.get(current.assistant_message_id)
             if message is None:
                 return None
-            from .console_dispatch_repository import (
-                acquire_dispatch_lock,
-                dispatch_lockable,
-            )
 
             if dispatch_lockable(current) and not acquire_dispatch_lock(
                 self, current.assistant_message_id

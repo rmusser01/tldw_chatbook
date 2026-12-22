@@ -456,6 +456,9 @@ async def test_a_failed_read_while_adopting_the_rows_leaves_the_window_running(
     readiness poll. A read error there must not escape the timer (that ends
     the app): the poll still re-reads the owner, the tree is left as it was,
     and the failure is logged. Red before: the poll raised the read's error.
+    Review r5: the poll does not read again, so the card's press does. Once
+    the read works, Retry anyway sends once (it said the action was
+    unavailable until the chat was reopened).
     """
     import sqlite3
 
@@ -477,6 +480,13 @@ async def test_a_failed_read_while_adopting_the_rows_leaves_the_window_running(
         assert set(other.store._nodes_by_session[other.session_id]) == rows_before
         shown = other.store.dispatch_recovery_for_presentation(other.session_id)
         assert shown.assistant_message_id == reply and not shown.held_elsewhere
+
+        monkeypatch.undo()  # the read works again
+        result = await other.controller.retry_dispatch_recovery(other.session_id)
+        assert result.accepted, result.visible_copy
+        assert other.gateway.calls == 1
+        assert row(console.db, reply)["assistant_generation_state"] == "complete"
+        assert checkpoints(console.db) == []
     finally:
         task.cancel()  # the killed window's coroutine never runs again
         await asyncio.gather(task, return_exceptions=True)

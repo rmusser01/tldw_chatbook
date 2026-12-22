@@ -2622,6 +2622,29 @@ def adopt_rows_saved_elsewhere(
     store._apply_active_leaf(session_id, target)
 
 
+def adopt_missing_reply(store: Any, session_id: str, assistant_message_id: str) -> None:
+    """Adopt another window's saved rows when this tree lacks the owner's reply.
+
+    Runs from the liveness poll and again from a card press, so a read that
+    fails once costs that press, not a reopen (review r5). Guarded: a poll
+    timer must not end the app, and a failed read leaves the tree as it was.
+    """
+    if assistant_message_id in store._nodes_by_session.get(session_id, {}):
+        return
+    session = store._sessions.get(session_id)
+    conversation_id = getattr(session, "persisted_conversation_id", None)
+    database = getattr(getattr(store, "persistence", None), "db", None)
+    if conversation_id is None or database is None:
+        return
+    try:
+        adopt_rows_saved_elsewhere(store, session_id, conversation_id, database)
+    except Exception as error:  # noqa: BLE001 -- the card still stands
+        logger.warning(
+            "Console could not adopt another window's saved rows: {}",
+            type(error).__name__,
+        )
+
+
 def refresh_dispatch_liveness(store: Any, session_id: str) -> bool:
     """Re-read an owner another window was writing, once that window lets go.
 
@@ -2642,11 +2665,7 @@ def refresh_dispatch_liveness(store: Any, session_id: str) -> bool:
         return False
     store._hydrate_dispatch_recovery(session_id, conversation_id)
     database = getattr(store.persistence, "db", None)
-    if recovery.assistant_message_id not in store._nodes_by_session.get(session_id, {}):
-        try:
-            adopt_rows_saved_elsewhere(store, session_id, conversation_id, database)
-        except Exception:  # noqa: BLE001 -- a poll timer must not end the app
-            logger.warning("Console could not adopt another window's saved rows")
+    adopt_missing_reply(store, session_id, recovery.assistant_message_id)
     try:
         message = store._message_or_raise(recovery.assistant_message_id)
         row = database.get_message_by_id(
