@@ -162,8 +162,8 @@ def test_result_without_sentences_gives_one_segment_per_chunk(run):
     )
 
     ends = np.cumsum([len(chunk) for chunk in heard]) / RATE
-    spans = [(s["start"], s["end"]) for s in result["segments"]]
-    assert spans == pytest.approx(list(zip(ends[:-1], ends[1:], strict=True)))
+    assert [s["start"] for s in result["segments"]] == pytest.approx(list(ends[:-1]))
+    assert [s["end"] for s in result["segments"]] == pytest.approx(list(ends[1:]))
     assert " ".join(s["text"] for s in result["segments"]) == result["text"]
 
 
