@@ -648,6 +648,15 @@ def build_day_schedule(
             start_label = clamped_start_utc.astimezone(target_tz).strftime("%H:%M")
             end_label = None
             duration_mins = None
+            if item.start_at and not _is_cancelled_item(item):
+                default_end_utc = min(
+                    clamped_start_utc + timedelta(minutes=_DEFAULT_TIMED_DURATION_MINUTES),
+                    day_end_utc,
+                )
+                clip_start = max(clamped_start_utc, work_start_utc)
+                clip_end = min(default_end_utc, work_end_utc)
+                if clip_end > clip_start:
+                    blocking_work_intervals.append((clip_start, clip_end, item))
 
         slot_entries.append(
             (

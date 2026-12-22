@@ -24,7 +24,11 @@ from tldw_chatbook.Calendar_Interop.constants import (
     DEFAULT_SYNC_LOOKAHEAD_DAYS,
     DEFAULT_SYNC_LOOKBACK_DAYS,
 )
-from tldw_chatbook.Calendar_Interop.recurrence import parse_temporal_value
+from tldw_chatbook.Calendar_Interop.errors import CalendarValidationError
+from tldw_chatbook.Calendar_Interop.recurrence import (
+    LocalRecurrenceRule,
+    parse_temporal_value,
+)
 from tldw_chatbook.UI.Calendar.calendar_models import is_occurrence_edit_locked
 from tldw_chatbook.Widgets.confirmation_dialog import confirm_quit_discarding_edits
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
@@ -72,7 +76,7 @@ def _is_select_empty(value: Any) -> bool:
     return value is None or value is Select.BLANK or value is Select.NULL
 
 
-def _format_pydantic_error(exc: PydanticValidationError | ValueError) -> str:
+def _format_pydantic_error(exc: Exception) -> str:
     if isinstance(exc, PydanticValidationError):
         parts: list[str] = []
         for err in exc.errors():
@@ -907,6 +911,8 @@ class CalendarItemModal(
                 raw = fields[temporal_key]
                 if raw:
                     _validate_iso_temporal(raw)
+            if fields["rrule"]:
+                LocalRecurrenceRule.from_rrule(fields["rrule"], strict=False)
             recurrence = (
                 CalendarRecurrenceRequest(
                     rrule=fields["rrule"],
@@ -930,7 +936,7 @@ class CalendarItemModal(
                 local_tags=fields["local_tags"] or None,
                 recurrence=recurrence,
             )
-        except (PydanticValidationError, ValueError) as exc:
+        except (PydanticValidationError, ValueError, CalendarValidationError) as exc:
             self._show_error(_format_pydantic_error(exc))
             return
         self._clear_error()
@@ -979,12 +985,13 @@ class CalendarItemModal(
                 if effective_kind == "todo" and not (effective_start or effective_due):
                     raise ValueError("Calendar todos require due_at or start_at")
             if self._edit_scope == "following" and fields["rrule"]:
+                LocalRecurrenceRule.from_rrule(fields["rrule"], strict=True)
                 changed["recurrence"] = CalendarRecurrenceRequest(
                     rrule=fields["rrule"],
                     timezone=fields["timezone"] or None,
                 )
             patch = CalendarItemUpdateRequest(**changed)
-        except (PydanticValidationError, ValueError) as exc:
+        except (PydanticValidationError, ValueError, CalendarValidationError) as exc:
             self._show_error(_format_pydantic_error(exc))
             return
 

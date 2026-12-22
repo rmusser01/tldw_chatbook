@@ -522,3 +522,148 @@ def test_build_free_busy_week_dst_preserves_exact_utc_minutes() -> None:
     assert fall_sun.day == date(2026, 11, 1)
     assert fall_sun.total_busy_minutes == 180
     assert fall_sun.total_free_minutes == 180
+
+
+def test_build_month_grid_all_day_end_before_start_and_pre_grid_span() -> None:
+    items = [
+        # end_at < start_at -> treated as single day on start_at only
+        _make_item(
+            "allday-inverted",
+            title="Inverted Range",
+            start_at="2026-12-10",
+            end_at="2026-12-08",
+            all_day=True,
+        ),
+        # Starts before 2026-12 grid start (2026-11-30) and ends inside grid on 2026-12-03
+        _make_item(
+            "allday-pre-grid",
+            title="Long Trip",
+            start_at="2026-11-25",
+            end_at="2026-12-03",
+            all_day=True,
+        ),
+    ]
+    weeks = build_month_grid(date(2026, 12, 10), items, "UTC", today=date(2026, 12, 10))
+    cells_by_day = {cell.day: cell for week in weeks for cell in week}
+
+    assert [it.id for it in cells_by_day[date(2026, 12, 10)].items] == ["allday-inverted"]
+    assert cells_by_day[date(2026, 12, 9)].items == ()
+    assert cells_by_day[date(2026, 12, 11)].items == ()
+
+    # Covered on Nov 30, Dec 1, Dec 2 and NOT Dec 3
+    for d in (date(2026, 11, 30), date(2026, 12, 1), date(2026, 12, 2)):
+        assert [it.id for it in cells_by_day[d].items] == ["allday-pre-grid"]
+    assert cells_by_day[date(2026, 12, 3)].items == ()
+
+
+def test_build_day_schedule_multiday_middle_overlaps_work_edges_and_default_duration() -> None:
+    # 3-day timed event: middle day Dec 22 is clamped to 00:00-24:00 (1440m), zero free slots
+    multiday = _make_item(
+        "three-day",
+        title="On-call Rotation",
+        start_at="2026-12-21T10:00:00+00:00",
+        end_at="2026-12-23T10:00:00+00:00",
+    )
+    mid_sched = build_day_schedule(date(2026, 12, 22), [multiday], "UTC")
+    assert len(mid_sched.slots) == 1
+    assert mid_sched.slots[0].kind == "item"
+    assert (
+        mid_sched.slots[0].start_time,
+        mid_sched.slots[0].end_time,
+        mid_sched.slots[0].duration_minutes,
+    ) == ("00:00", "24:00", 1440)
+
+    # Overlapping/staggered events, work-boundary straddlers (07:30-09:00, 19:30-21:00),
+    # timed event with end_at=None (blocks 30m free gap without fabricating end_time),
+    # and due_at-only timed todo (does NOT block free gaps).
+    day_items = [
+        _make_item(
+            "early-straddle",
+            title="Early Straddle",
+            start_at="2026-12-24T07:30:00+00:00",
+            end_at="2026-12-24T09:00:00+00:00",
+        ),
+        _make_item(
+            "overlap-a",
+            title="Overlap A",
+            start_at="2026-12-24T10:00:00+00:00",
+            end_at="2026-12-24T11:30:00+00:00",
+        ),
+        _make_item(
+            "overlap-b",
+            title="Overlap B",
+            start_at="2026-12-24T10:30:00+00:00",
+            end_at="2026-12-24T12:00:00+00:00",
+        ),
+        _make_item(
+            "point-event",
+            title="No-End Checkin",
+            start_at="2026-12-24T14:00:00+00:00",
+            end_at=None,
+        ),
+        _make_item(
+            "due-only-todo",
+            title="File Expense Report",
+            kind="todo",
+            start_at=None,
+            end_at=None,
+            due_at="2026-12-24T16:00:00+00:00",
+        ),
+        _make_item(
+            "late-straddle",
+            title="Late Straddle",
+            start_at="2026-12-24T19:30:00+00:00",
+            end_at="2026-12-24T21:00:00+00:00",
+        ),
+    ]
+    sched = build_day_schedule(date(2026, 12, 24), day_items, "UTC")
+    item_slots = {s.item.id: s for s in sched.slots if s.kind == "item" and s.item is not None}
+    assert item_slots["point-event"].start_time == "14:00"
+    assert item_slots["point-event"].end_time is None
+    assert item_slots["point-event"].duration_minutes is None
+    assert item_slots["due-only-todo"].start_time == "16:00"
+    assert item_slots["due-only-todo"].end_time is None
+
+    free_slots = [s for s in sched.slots if s.kind == "free"]
+    # Work window 08:00-20:00 minus [08:00-09:00], [10:00-12:00], [14:00-14:30], [19:30-20:00]:
+    # Free: 09:00-10:00 (60m), 12:00-14:00 (120m), 14:30-19:30 (300m; due-only todo at 16:00 does NOT block)
+    assert [(s.start_time, s.end_time, s.duration_minutes) for s in free_slots] == [
+        ("09:00", "10:00", 60),
+        ("12:00", "14:00", 120),
+        ("14:30", "19:30", 300),
+    ]
+
+
+def test_build_free_busy_week_straddling_work_boundaries_marks_out_of_hours_and_clips_free() -> None:
+    week_start = date(2026, 12, 21)
+    items = [
+        _make_item(
+            "straddle-morning",
+            title="Morning Straddle",
+            start_at="2026-12-21T07:30:00+00:00",
+            end_at="2026-12-21T09:00:00+00:00",
+        ),
+        _make_item(
+            "straddle-evening",
+            title="Evening Straddle",
+            start_at="2026-12-21T19:30:00+00:00",
+            end_at="2026-12-21T21:00:00+00:00",
+        ),
+    ]
+    summaries = build_free_busy_week(week_start, items, "UTC")
+    mon = summaries[0]
+
+    assert [
+        (b.start_dt.strftime("%H:%M"), b.end_dt.strftime("%H:%M"), b.out_of_hours)
+        for b in mon.busy_intervals
+    ] == [
+        ("07:30", "09:00", True),
+        ("19:30", "21:00", True),
+    ]
+    assert mon.total_busy_minutes == 180  # 90m + 90m
+    # Free within [08:00, 20:00] subtracts only the in-hours portions (08:00-09:00=60m, 19:30-20:00=30m)
+    assert [
+        (f.start_dt.strftime("%H:%M"), f.end_dt.strftime("%H:%M"), f.duration_minutes)
+        for f in mon.free_intervals
+    ] == [("09:00", "19:30", 630)]
+    assert mon.total_free_minutes == 630  # 720 - 60 - 30

@@ -812,3 +812,95 @@ async def test_item_modal_series_scope_shows_capability_notice_and_stays_locked(
         banner_text = str(modal.query_one("#calendar-item-occurrence-banner", Static).render())
         assert "Connected server supports series-level edits only." in banner_text
         assert len(modal.query("#calendar-item-rrule")) == 0
+
+
+@pytest.mark.asyncio
+async def test_item_modal_inline_rrule_validation_dirty_tracking_and_invalid_args():
+    cal = CalendarResponse.model_validate(CALENDAR_RESPONSE)
+
+    with pytest.raises(ValueError):
+        CalendarOccurrenceScopeModal(mode="invalid", item_title="Test")  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        CalendarItemModal(calendars=[cal], edit_scope="invalid")  # type: ignore[arg-type]
+
+    todo_occurrence = CalendarViewItemResponse.model_validate(
+        {
+            "id": "calendar_item:20:occ:1",
+            "title": "Submit Weekly Status",
+            "kind": "todo",
+            "source_owner": "tldw",
+            "start_at": None,
+            "end_at": None,
+            "due_at": "2026-12-18T17:00:00+00:00",
+            "calendar_id": cal.id,
+            "calendar_item_id": 20,
+            "all_day": False,
+            "status": "needs_action",
+            "local_tags": [],
+            "recurrence_id": 2,
+            "occurrence_index": 1,
+            "metadata": {"timezone": "UTC"},
+        }
+    )
+
+    # Following scope: invalid & complex RRULEs fail inline without dismissing;
+    # changing only RRULE marks form dirty.
+    following_results: list[object] = []
+    app = _ModalHostApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        modal = CalendarItemModal(
+            calendars=[cal],
+            editing_item=todo_occurrence,
+            edit_scope="following",
+        )
+        app.push_screen(modal, callback=following_results.append)
+        await pilot.pause()
+
+        assert modal._is_dirty() is False
+        rrule_input = modal.query_one("#calendar-item-rrule", Input)
+        rrule_input.value = "NOT_A_VALID_RRULE"
+        assert modal._is_dirty() is True
+        await _submit_modal(pilot, modal)
+        assert following_results == []
+        assert app.screen is modal
+        assert str(modal.query_one("#calendar-item-error", Static).render()).strip() != ""
+
+        rrule_input.value = "FREQ=MONTHLY;BYSETPOS=1"
+        await _submit_modal(pilot, modal)
+        assert following_results == []
+        assert app.screen is modal
+        assert str(modal.query_one("#calendar-item-error", Static).render()).strip() != ""
+
+        rrule_input.value = "FREQ=WEEKLY;BYDAY=FR"
+        await _submit_modal(pilot, modal)
+
+    assert len(following_results) == 1
+    patch = following_results[0]
+    assert isinstance(patch, CalendarItemUpdateRequest)
+    assert patch.recurrence is not None
+    assert patch.recurrence.rrule == "FREQ=WEEKLY;BYDAY=FR"
+
+    # Create mode: syntactically invalid RRULE fails inline, while complex clause stays allowed
+    create_results: list[object] = []
+    app_create = _ModalHostApp()
+    async with app_create.run_test(size=(120, 40)) as pilot:
+        modal_create = CalendarItemModal(calendars=[cal])
+        app_create.push_screen(modal_create, callback=create_results.append)
+        await pilot.pause()
+
+        modal_create.query_one("#calendar-item-title", Input).value = "Monthly Board"
+        modal_create.query_one("#calendar-item-start", Input).value = "2026-12-10T10:00:00+00:00"
+        modal_create.query_one("#calendar-item-rrule", Input).value = "NOT_A_VALID_RRULE"
+        await _submit_modal(pilot, modal_create)
+        assert create_results == []
+        assert app_create.screen is modal_create
+        assert str(modal_create.query_one("#calendar-item-error", Static).render()).strip() != ""
+
+        modal_create.query_one("#calendar-item-rrule", Input).value = "FREQ=MONTHLY;BYSETPOS=1"
+        await _submit_modal(pilot, modal_create)
+
+    assert len(create_results) == 1
+    created = create_results[0]
+    assert isinstance(created, CalendarItemCreateRequest)
+    assert created.recurrence is not None
+    assert created.recurrence.rrule == "FREQ=MONTHLY;BYSETPOS=1"
