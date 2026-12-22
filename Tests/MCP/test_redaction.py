@@ -485,6 +485,72 @@ def test_an_argv_element_hides_a_key_block_only_when_it_decodes(private_keys, na
     assert redact_args([f"--x=/abs/marker #{broken}"]) == [f"--x=/abs/marker #{broken}"]
 
 
+def test_an_argv_element_reads_as_text_on_every_surface():
+    """Round 18 (m2): a header, a cookie, JSON or ``sh -c`` text in an argv
+    element showed its secret on the card target, in Details and in the
+    summary; each now reads as text does, and the review reading agrees."""
+    from tldw_chatbook.Chat.approval_formatting import summarize_arguments
+    from tldw_chatbook.Chat.approval_presentation import _display_target
+    from tldw_chatbook.MCP.redaction import is_secret_name, redact_for_review
+
+    argv = ["-H", "X-Api-Key: SECRET123", "-u", "admin:SECRET123", "--password", "SECRET123", "https://h"]
+    safe = ["-H", "X-Api-Key: ***", "-u", "admin:***", "--password", "***", "https://h"]
+    assert redact_args(argv, secret_name=is_secret_name) == safe
+    assert redact_for_review({"argv": argv}) == {"argv": safe}
+    assert "SECRET" not in _display_target({"program": "curl", "argv": argv}, "mcp")
+    assert "SECRET" not in _display_target({"command": "curl", "argv": argv}, "virtual_cli")
+    assert "SECRET" not in summarize_arguments({"program": "curl", "argv": argv})
+    assert redact_args(["--user", "admin:S1"]) == ["--user", "admin:***"]
+    # The summary keeps what each element's first ``limit`` characters show.
+    long = ["x token=" + "a" * 100 + " visible", "k" * 30 + "_token=abc"]
+    assert redact_for_review({"argv": long}, limit=20) == {"argv": ["x token=***\u2026", "k" * 20 + "\u2026"]}
+    # Under a secret name, an argv list is hidden whole, as any list is.
+    assert redact_for_review({"password": {"argv": ["a"]}}) == {"password": {"argv": ["***"]}}
+    # A public key under a secret name shows, and a token beside it hides.
+    token = "ghp_" + "a1" * 18
+    assert redact_args([f"--deploy-key=ssh-rsa AAAAB3NzaC1yc2E {token}"], secret_name=is_secret_name) == [
+        "--deploy-key=ssh-rsa AAAAB3NzaC1yc2E ***"]
+    # ``-pX`` is a password only for the mysql family; its value is glued on.
+    assert redact_args(["mysqldump", "-pS1", "-psecret_db", "db"]) == ["mysqldump", "-p***", "-p***", "db"]
+    assert redact_args(["mysql", "-p", "-p$(reboot)"]) == ["mysql", "-p", "-p$(reboot)"]
+
+
+def test_a_url_over_lines_reads_as_urlsplit_reads_it():
+    """Round 18 (m3): ``https:\\n//u:p@h`` showed ``p`` where ``redact_url``
+    hid it. No value hides past a tab or line break after its ``=``: a
+    shell splits words there, and bash ran ``pipe/marker`` after
+    ``&token=<TAB>`` (17b showed ``&token=\\t***``)."""
+    from tldw_chatbook.MCP.redaction import redact_for_review, redact_text_spans
+
+    url = "https:\n//u:SECRET1@h/x"
+    assert redact_for_review({"url": url}) == {"url": redact_url(url)} == {"url": "https:\n//***@h/x"}
+    assert redact_args([url]) == [redact_url(url)]
+    for text in ("https://h/x?a=1&token=\tpipe/marker", "https://h/x?a=1&token=\n\tpipe/marker",
+                 "https://h/x?a=1\n&token=\npipe/marker"):
+        assert redact_text_spans(text).text == text
+        assert redact_for_review({"command": text}) == {"command": text}
+        assert redact_args([text]) == [text]
+    # A tab inside a value splits it too: the word after it may run.
+    assert redact_text_spans("https://h/x?api_key=S1\tK").text == "https://h/x?api_key=***\tK"
+    assert redact_url("https://h/x?api_key=S1\tK") == "https://h/x?api_key=***"  # no shell reads a Base URL
+    # Over lines, a value whose ``=`` shares its line hides; the scheme shows.
+    assert redact_text_spans("https://h/x?q=1\n&token=abc").text == "https://h/x?q=1\n&token=***"
+    assert redact_text_spans("x evil://u:SECRET1@h/x").text == "x evil://***@h/x"
+    pad = "&a=1" * 20_000  # past one window: read whole, as one URL is
+    assert redact_text_spans(url + "?" + pad).text == "https:\n//***@h/x?" + pad
+
+
+def test_an_inert_word_starts_no_path_after_an_equals_sign():
+    """Round 18 (M2): ``Bearer GIT_SSH=/abs/x`` hid as a token, and git ran
+    ``/abs/x``; a lead that starts a path is refused after any ``=``."""
+    from tldw_chatbook.MCP.redaction import _INERT_RE
+
+    for word in ("x=/a", "x=./a", "x=../a", "x=~a", "x=!a", "x=$a", "x=C:/a", "a=b=/c", "a==/c"):
+        assert not _INERT_RE.fullmatch(word), word
+    for word in ("a=b", "a=b=c", "dXNlcjpTRUNSRVQxMjM=", "ab==", "a$b", "a/b"):
+        assert _INERT_RE.fullmatch(word), word
+
+
 def test_a_key_in_python_string_literals_is_hidden_whole(private_keys):
     from tldw_chatbook.MCP.redaction import redact_text_spans
 

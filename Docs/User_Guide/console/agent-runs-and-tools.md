@@ -660,7 +660,8 @@ and tabs, and shows every other control, bidi and zero-width character as a
 visible escape (`\x1b`, `\u202e`), so file content cannot move the cursor or
 set the clipboard. Each credential in the content is hidden as `***` in the
 preview and in **Details**. That covers API keys and tokens to their last
-character, a URL's password or secret query value, `curl -u`'s password, and
+character, a URL's password or secret query value, `curl -u`'s password, an
+`Authorization:` header's credential after `Bearer`, `Basic` or `token`, and
 the value of a secret-named key. Two rules decide that last case:
 
 - The key's last word must name a secret, such as `DB_PASSWORD`, `api_key`,
@@ -702,7 +703,8 @@ the value of a secret-named key. Two rules decide that last case:
   or backslash (a hidden one would change how the rest of the line reads),
   not a path starting with `/`, `./`, `../`, `~` (`~/`, `~root/`, `~+/`) or a
   drive (`C:/`), not starting with `$` or `!` (a git alias `!cmd`, or
-  history expansion), and not a YAML tag such as
+  history expansion), none of those right after an `=` inside it either
+  (`GIT_SSH=/abs/helper` names a program git runs), and not a YAML tag such as
   `!!python/name:os.system`. Its shape does not matter: `12345678`, `yes`
   and `my.secret.value` are all hidden, and so are `password="hunter2"` and
   `api_key='sk-…'`. A quoted passphrase with a space, such as
@@ -715,11 +717,12 @@ the value of a secret-named key. Two rules decide that last case:
   shell script too. A key that is also a command name (`pwd`, `passwd`,
   `pass`, `htpasswd`, `smbpasswd`, `jwt`, `totp` and the like) is hidden
   only at the start of its statement, where it names a variable: at a line
-  start (unless the line before ends in an odd number of `\`), after `;`,
-  `&`, `|` or `(` (but not a redirect such as `>|`, `>&`, `2>&1` or
-  `<&0`), after the shell words `then`, `do`, `else`, `elif`, `if`,
-  `while`, `until`, `!` or `time`, after `NAME=x` prefixes, or after
-  `export`, `local`, `declare`, `readonly` or `typeset`. After any other
+  start (unless the line before ends in an odd number of `\`, or in 256 or
+  more of them, which count as continuing it), after `;`, `&`, `|` or `(`
+  (but not a redirect such as `>|`, `>&`, `2>&1` or `<&0`), after the shell
+  words `then`, `do`, `else`, `elif`, `if`, `while`, `until`, `!`, `time` or
+  `coproc`, after `function f` or `f ()` before its `{`, after `NAME=x`
+  prefixes, or after `export`, `local`, `declare`, `readonly` or `typeset`. After any other
   word, such as `alias` in any spelling, `eval`, `case …)` or a command it
   is an argument of, its value shows, so `alias pwd='reboot'` shows. A line
   after a comment that ends in `\` (`# C:\dir\`) and a line after a lone
@@ -744,18 +747,27 @@ the value of a secret-named key. Two rules decide that last case:
   cannot carry a script. Anywhere else that value shows. A private-key
   block is the other exception, as described below. A YAML `key: |` block
   shows in every file, as a CI `run: |` block holds shell. A token after
-  `Bearer` or `Basic` on the next line, or one that starts with `/`, and a
-  URL over several lines, show too. A URL is shown exactly as written: each
-  secret value in it is replaced by `***` where it stands, and nothing else
-  changes (a nested URL that holds a secret is replaced whole). A tab or
-  line break inside a URL does not stop its password being hidden. In a
-  command's argument list, nothing hides a whole argument for what is inside
-  it: a `user:password@`, a token such as `ghp_…`, `sk-…` or `AKIA…`, or a
-  private key that checks out as one is replaced by `***` where it stands,
-  and the rest of the argument stays readable. An argument that is only a
-  token still shows as `***`; a `-----BEGIN … PRIVATE KEY-----` header with
-  no real key after it shows as written. An argument named as a secret
-  (`--api-key …`) is still hidden whole. A query
+  `Bearer` or `Basic` on the next line, or one that starts with `/`, shows
+  too, and so does `Bearer` or `Basic` before a `NAME=…` word. A URL is shown
+  exactly as written: each secret value in it is replaced by `***` where it
+  stands, its scheme stays readable (`evil://***@host` tells git which helper
+  it runs), and nothing else changes (a nested URL that holds a secret is
+  replaced whole). A tab or line break inside a URL, even one split over
+  lines, does not stop its password being hidden, but a value shows from a
+  tab or line break after its `=` on, since a shell splits words there and
+  may run the word after it (`api_key=S<TAB>K` shows `K`). In a command's
+  argument list, each argument is read as file text is, and nothing hides a
+  whole argument for what is inside it: a `user:password@`, a token such as
+  `ghp_…`, `sk-…` or `AKIA…`, a header such as `X-Api-Key: …`, a cookie, a
+  JSON `"password"`, the `export API_KEY=…` of an `sh -c` script, or a private
+  key that checks out as one is replaced by `***` where it stands, and the
+  rest of the argument stays readable. An argument that is only a token
+  still shows as `***`; a `-----BEGIN … PRIVATE KEY-----` header with no real
+  key after it shows as written. An argument named as a secret
+  (`--api-key …`) is still hidden whole, and so is the password of the
+  argument after `curl -u` or `--user` (`admin:***`), and, in a list that
+  starts with `mysql`, `mysqldump`, `mariadb` or `mysqladmin`, a glued
+  `-pPASSWORD` (for any other program `-p2222` is a port, so it shows). A query
   value is hidden only up to a `;`, `|`, `(` or backtick in it, and a user
   name and password that hold one, or a `&`, show whole: a shell splits the
   URL there and runs the rest.

@@ -10,11 +10,7 @@ from threading import Event
 from typing import TYPE_CHECKING
 from unicodedata import category
 
-from tldw_chatbook.MCP.redaction import (
-    is_secret_name,
-    redact_args,
-    redact_for_review,
-)
+from tldw_chatbook.MCP.redaction import redact_for_review
 
 if TYPE_CHECKING:
     from tldw_chatbook.Chat.approval_presentation import ApprovalRowView
@@ -86,10 +82,7 @@ def iter_redacted_details(
         )
         if isinstance(raw, str):
             safe[raw_text] = raw
-        argv = arguments.get("argv")
-        if isinstance(argv, (list, tuple)) and all(isinstance(arg, str) for arg in argv):
-            safe["argv"] = redact_args(argv, secret_name=is_secret_name)
-        return safe
+        return safe  # an argv list reads as redact_args reads it (round 18)
 
     def chunks(sets: Sequence[Mapping[str, object]]) -> Iterator[str]:
         yield "["

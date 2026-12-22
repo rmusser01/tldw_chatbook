@@ -267,9 +267,7 @@ def _display_target(arguments: Mapping[str, object], provider_kind: str) -> str:
     ):
         if key in arguments:
             return str(redact_for_review({key: arguments[key]})[key])
-    safe = redact_for_review(arguments)
-    if isinstance(argv, (list, tuple)) and all(isinstance(arg, str) for arg in argv):
-        safe["argv"] = redact_args(argv, secret_name=is_secret_name)  # round 6
+    safe = redact_for_review(arguments)  # argv as redact_args reads it (round 6, round 18)
     text = display_literal(json.dumps(safe, ensure_ascii=False, default=str))
     encoded = text.encode("utf-8")
     if len(encoded) > _PARAMETER_PREVIEW_BYTES:

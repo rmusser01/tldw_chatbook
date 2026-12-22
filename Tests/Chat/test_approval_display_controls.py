@@ -530,7 +530,7 @@ def test_write_preview_redacts_a_bounded_prefix_of_huge_content(monkeypatch):
     seen: list[int] = []
     real = redaction._key_block_spans
     monkeypatch.setattr(
-        redaction, "_key_block_spans", lambda text: seen.append(len(text)) or real(text)
+        redaction, "_key_block_spans", lambda text, **kw: seen.append(len(text)) or real(text, **kw)
     )
     content = "a" * (2 * 1024 * 1024) + "\n"
     (call,) = _write_calls(("big.txt", content, "create"))

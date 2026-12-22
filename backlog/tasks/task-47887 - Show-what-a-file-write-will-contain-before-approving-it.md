@@ -255,6 +255,41 @@ Round 17b (2026-12-22, the open sibling of m1, at the coordinator's request; sep
   - CPU: 20k argv elements take 0.05-0.16 s (round 17: 0.03-0.10), a 1 MB token-flood element 0.11 s (0.21 s at 2 MB), and span mode is unchanged at 0.24 s/MB.
   - The affected files gave 7696 passed and 47 failed: 45 known base reds and the two `external_catalog_worker_ownership` load flakes, which pass alone.
   - Ratchets 265 passed. ruff F, ruff_gate, the markup check and preflight pass.
+Round 18 (2026-12-22, the round-17/17b review of 081c696c8a: 2 Major, 3 Minor, a nit; one commit).
+- M1: an odd run of 257 or more `\` counted as even, because the 256-character slice was full (bash continued the line and ran ` pwd=…`). A run that fills the slice now reads as continued, toward showing; 256 and 258 show too (price list).
+- M2: a `Bearer`/`basic` span hid a whole `NAME=/abs/path` word, and git ran `GIT_SSH`, as did the `alias basic x=…` alias.
+  - (a) The value is an RFC 6750 b64token: `=` only as padding, and the token ends its word. Without the end rule, a 16-character name with a digit still took `NAME=`.
+  - (b) `_INERT_RE` refuses `$ / ! ~ ./ ../ X:/` right after any `=` in a word, as at its start.
+- m1: span-mode userinfo masks only `info`, so the scheme (`evil://`, which picks `git-remote-evil`) shows. curl's `-u` and the new header pattern use the same `info` kind.
+- m2: an argv element reads as text does (`redact_text_spans(..., argv=True)`, masked in place), replacing round 17b's `_redact_value(..., inert=True)` branch, which is gone with `_redact_url`'s `inert`.
+  - Rule A stays: a secret flag's value, and a secret-named `key=value`, whose public key is read without its name.
+  - New: the part after the first `:` of the element after `-u`/`--user`, when inert, and a glued `-pX` when argv[0]'s basename is mysql, mysqldump, mariadb or mysqladmin. Its value is glued on, so it arms no secret flag: `-pSECRET123 db` hid `db`.
+  - A new `_SPAN_PATTERNS` row hides an `Authorization:` header's credential after `bearer`, `basic` or `token`. The free-text b64token pattern stays `bearer|basic`, so prose after "token" is not read.
+  - `redact_for_review` reads a non-secret `argv` list through `redact_args` (`is_secret_name`, `limit`, a cut with an ellipsis), so the review reading, the summary, Details and the target agree. The two consumer overrides in `approval_details.py` and `approval_presentation.py` are removed, and `test_structured` lost its third item.
+  - Ceilings: `-u` and `-p` count only as separate or glued elements of argv itself. A program named outside argv (`{"program": "mysql", "argv": ["-pX"]}`) and `docker login -p X` show.
+- m3: a text that is one URL over lines is read as urlsplit reads it (`_url_over_lines`, windowed or not), so `https:\n//u:SECRET1@h/x` hides as `redact_url` does.
+  - The review found 17b hid `&token=<TAB>pipe/marker` as `\t***`, and bash 5.2 ran the marker. `_url_secret_spans` therefore refuses a value with a dropped tab or line break between its `=` (or the userinfo start) and its end.
+  - Deviation: `api_key=S<TAB>K` stays `***<TAB>K` in span mode. Hiding `K` would hide a command: bash ran `pipe/marker` from `&api_key=S<TAB>pipe/marker`. `redact_url`, which no shell reads, hides it whole. This is on the price list.
+  - A query value ends at `#` (`access_token=X#frag` hid the fragment once argv read text).
+- Nit: `function NAME`, `NAME ()` and `coproc` lead a statement. bash 5.2 set `$pwd` for each, and `alias function f { pwd=…` still shows.
+- Changed expectations:
+  - Four userinfo rows now keep their scheme (`postgres://***@…`, `https://***@github.com`, `https://***@h.example`).
+  - The PEM-header STRUCTURED row now shows on both readings.
+  - `test_approval_display_controls` patches `_key_block_spans` with `**kw`.
+- Docs: the docstring Rule B (rounds 15 to 18, price list), the corpus docstring and the User Guide.
+- Corpus: MUST_HIDE 183 -> 198, MUST_SHOW 299 -> 313, STRUCTURED 70 -> 83. Three unit tests cover argv on every surface, URLs over lines, and the `=` lead.
+- Verified on fix/console-ux-E-chrome, 2026-12-22.
+  - Tests first: 39 reds on the 17b sources. The rows that pass there are pins: 255 `\` (odd), 254 (even, hides), the JWT, the 40-hex `token` and padded `Basic` rows, `api_key=S<TAB>…`, `ssh -p2222` and `mysqlx`.
+  - Mutations: 36 of 36 red. They cover the fill rule and its 254 boundary; the b64token class and its end; both forms of the `=` lead; the `info` span and its inert check; the argv text path, its verified-only keys and the public-key head; `-u` (off, not inert, `--user`); `-p` (off, any program, basename, not inert, no `continue`); the header pattern and its `token`; the review route (off, secret, limit, cut, `secret_name`); the URL pass (off, windowed, entire); the anchor and its `=` offset; the `#` cut; and each lead word. Three first survivors (the b64 class, the route's limit and its `secret_name`) got rows: `alias basic xxxxxxxxxxxxxxx1=reboot`, an `x token=` element at limit 20, and `--token-endpoint`.
+  - CPU (best of 3, thread time):
+    - Elements now run the span rules, so `redact_args` (Details, the target) over 20k argv elements takes 0.10-0.43 s (17b: 0.05-0.17 s). The review reading and the summary take 0.42-0.44 s, which is what 17b's `redact_for_review` list path cost (0.38-0.41 s).
+    - A 1 MB token-flood element takes 0.25 s (0.50 s at 2 MB).
+    - Span mode is unchanged within noise and linear at 2 MB for the bearer, header, `=`-lead, `\`-run and userinfo floods (0.24-0.42 s/MB). The `f() {` flood takes 0.42 (17b 0.36), a URL over lines 0.42 (17b 0.34), and one 1 MB URL over lines, windowed, 0.46 s.
+  - The affected files gave 7740 passed and 48 failed: 45 known base reds and three flakes.
+    - The two `external_catalog_worker_ownership` load flakes pass alone.
+    - `test_the_longest_decision_label_paints_on_one_line` is the paint-timing flake on record. Alone it failed 2 of 17 runs on this code and 1 of 13 on HEAD's sources.
+  - The eight redaction-user files on the final code gave 1316 passed and 1 failed. The failure was a `test_mcp_workbench` timing test at load 45-52, and a rerun of that file failed a different one. Each passes alone 3 of 3 and both were green in the wide run.
+  - Ratchets 265 passed. ruff F, ruff_gate, the markup check and preflight pass.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

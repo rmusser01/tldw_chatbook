@@ -17,20 +17,23 @@ Three rules decide a ``key = value`` (rounds 7 to 17):
   blocks are public keys too; comment and blank lines between them only
   under an SSH name (``ssh_keys``, ``authorized_keys``, ``public_key``;
   round 14: not ``ssh_password`` or ``ssh_private_key``).
-* Rule B (rounds 15 to 17): under such a key, quoted or not, only one inert
+* Rule B (rounds 15 to 18): under such a key, quoted or not, only one inert
   token is hidden -- no whitespace of any kind, no shell metacharacter, no
   quote or backslash, no ``$(``, ``${`` or backtick, no leading path
-  (``/``, ``./``, ``../``, ``~``, ``C:/``), ``$`` or ``!``. A quoted
+  (``/``, ``./``, ``../``, ``~``, ``C:/``), ``$`` or ``!``, at its start or
+  after an ``=`` in it (round 18). A quoted
   passphrase with a space shows. A value that goes past its key's line
   shows (Rule C). After ``NAME=`` and a space, a shell runs the value, so
   it shows, in any file (round 14). A key that is also a command (``pwd``,
   ``passwd``, ``jwt``...) hides only at its statement's start (round 16),
   so ``alias pwd=reboot`` shows in every spelling; a redirect's ``>|`` or
   ``>&`` starts nothing, and reserved words (``then``, ``!``, ``time``)
-  keep a start (round 17). URL userinfo, query values (masked where they
-  stand, read as urlsplit reads them), an argv element's userinfo and
-  tokens (in place, round 17b), every token word and an unverified key
-  block's runs pass the same check. Anything that could run stays visible.
+  keep a start (round 17). URL userinfo (the scheme shows), query values
+  (masked where they stand, read as urlsplit reads them, over lines too,
+  never past a tab or line break after their ``=``), every token word and
+  an unverified key block's runs pass the same check; an argv element
+  reads as text does, masked in place (round 18). Anything that could run
+  stays visible.
 * Rule C (round 14): a hidden span crosses a line break only for a JSON
   value on the line after its key, in a .json/.jsonc/.json5 file, or a key
   block that decodes. Anything else over lines shows, in any file: data
@@ -46,7 +49,8 @@ original exactly. MUST_HIDE rows are ``(text, shown)`` or ``(text, shown,
 path, ...)``. MUST_SHOW rows are a text that must come back unchanged, or
 ``(text, part)`` / ``(text, part, path, ...)`` where ``part`` must stay visible
 (planted marker blocks hide their markers). STRUCTURED rows are tool-call
-arguments and what Details shows of them (``None``: unchanged).
+arguments and what both the review reading and Details show of them
+(``None``: unchanged); round 18 made the two agree on argv.
 """
 
 from __future__ import annotations
@@ -141,11 +145,11 @@ MUST_HIDE = [
     ("aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "aws_secret_access_key = ***"),
     ("OPENAI_API_KEY=sk-proj-AbCdEfGhIjKlMnOpQrSt_uvwx-YZ0123456789abcdefSECRETTAIL", "OPENAI_API_KEY=***"),
     ("x = sk-ant-api03-Ab_cdefghijklmnopqrstuvwxyz0123-SECRETTAILxxxxxxxxxxxxxxxxxxxxxAA", "x = ***"),
-    ("DATABASE_URL=postgres://admin:S3cr@tP@ss@db.example.com/prod", "DATABASE_URL=***db.example.com/prod"),
-    ("conn postgres://admin:S3cr@tP@ss@db.example.com/prod", "conn ***db.example.com/prod"),
+    ("DATABASE_URL=postgres://admin:S3cr@tP@ss@db.example.com/prod", "DATABASE_URL=postgres://***@db.example.com/prod"),  # round 18: the scheme shows
+    ("conn postgres://admin:S3cr@tP@ss@db.example.com/prod", "conn postgres://***@db.example.com/prod"),
     ('{"api_key": "plainsecretvalue", "note": "sk-abcdefghijklmnopqrstuvwxyz012345"}', '{"api_key": "***", "note": "***"}'),
     ("https://api.example.com/search?q=foo bar&api_key=SECRETVALUE123", "https://api.example.com/search?q=foo bar&api_key=***"),
-    ("git clone https://x-access-token:ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ012345@github.com/o/r.git", "git clone ***github.com/o/r.git"),
+    ("git clone https://x-access-token:ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ012345@github.com/o/r.git", "git clone https://***@github.com/o/r.git"),
     ("Authorization: Bearer abcdef0123456789abcdef", "Authorization: ***"),
     ("Authorization: Basic dXNlcjpwYXNzd29yZDEyMzQ1Ng==", "Authorization: ***"),
     ("see https://h/?q=a'b&token=SECRETVALUE123 ok", "see https://h/?q=a'b&token=*** ok"),
@@ -230,12 +234,30 @@ MUST_HIDE = [
         # M1: ``|&`` is a pipe (``2>&1 |``), so a statement starts after it:
         # bash 5.2 and zsh define no alias here.
         "alias x=1 |& pwd=hunter2")],
+    # Round 18 (nit): ``function NAME`` and ``NAME ()`` before ``{``, and
+    # ``coproc``, keep a statement's start (bash 5.2 set ``$pwd`` for each).
+    *[(text, text.replace("hunter2", "***"), "run.sh", PLAIN) for text in (
+        "function f { pwd=hunter2; }", "function f() { pwd=hunter2; }", "f() { pwd=hunter2; }",
+        "f () { pwd=hunter2; }", "coproc pwd=hunter2",
+        # M1: an even run of ``\`` shorter than the 256 read ends its line.
+        "alias " + "\\" * 254 + "\n pwd=hunter2")],
+    # Round 18 (m1): userinfo hides alone; the scheme picks git's helper.
+    ("git ls-remote evil://u:SECRET1@h/x", "git ls-remote evil://***@h/x"),
+    # Round 18 (m2): an Authorization header's credential, by any scheme.
+    *[(f"curl -H 'Authorization: {scheme} {credential}' https://h", f"curl -H 'Authorization: {scheme} ***' https://h")
+      for scheme, credential in (("token", "SECRET123"), ("Bearer", "SECRET123"), ("Basic", "dXNlcjpTRUNSRVQxMjM="))],
+    ("Authorization: Bearer " + _TOKENS[4], "Authorization: ***"),  # a JWT
+    ("Authorization: token " + "0a1b2c3d4e5f6a7b8c9d" * 2, "Authorization: token ***"),
+    ("Authorization: Basic dXNlcjpwYXNzd29yZDEyMzQ1Ng==;x", "Authorization: ***;x"),
+    # Round 18 (m3): a URL over lines reads as urlsplit reads it.
+    ("https:\n//u:SECRET1@h/x", "https:\n//***@h/x"),
+    ("https://h/x?a=1&api_key=S1\tpipe/marker", "https://h/x?a=1&api_key=***\tpipe/marker"),
     # Round 15: a quoted single token stays hidden, in any file.
     ("api_key='sk-proj-abcdefghijklmnopqrstuvwx'", "api_key='***'", PLAIN, CONFIG, "run.sh"),
     ('password="hunter2"', 'password="***"', PLAIN, CONFIG, "run.sh", "app.py"),
     *[(f'password="{c}token=abc123{c}"', f'password="{c}token=***{c}"') for c in _NELS.values()],  # a quote stops
     *[(f"password='{c}token=abc123{c}'", f"password='{c}token=***{c}'") for c in _NELS.values()],
-    ("curl https://admin:s3cret@h.example/x?token=abc123", "curl ***h.example/x?token=***", "run.sh"),
+    ("curl https://admin:s3cret@h.example/x?token=abc123", "curl https://***@h.example/x?token=***", "run.sh"),
     # Round 14: single-line values stay hidden in YAML, TOML, Python and k8s.
     ("password: hunter2", "password: ***", "app.yaml"),
     ('password = "hunter2"', 'password = "***"', "settings.toml"),
@@ -524,7 +546,23 @@ MUST_SHOW = [
         "alias <&0 pwd=reboot", "alias x=1 &>/dev/null pwd=reboot",
         "alias 2>&x=1 pwd=reboot", "alias <&x=1 pwd=reboot",  # bash refuses these, but a redirect starts nothing
         # m3: a lead word is a whole word, and an odd run of ``\`` continues.
-        "timex pwd=reboot", "echo a\\\\\\\npwd=reboot")],
+        "timex pwd=reboot", "echo a\\\\\\\npwd=reboot",
+        # Round 18 (nit): a lead word after ``alias`` is its argument.
+        "alias function f { pwd=reboot", "alias f() { pwd=reboot")],
+    # Round 18 (M1): a run of ``\`` that fills the 256 read may be odd, so
+    # the line reads as continued (bash continued 257 and defined ``pwd``).
+    *[("alias " + "\\" * n + "\n pwd=reboot", "pwd=reboot", ".bashrc") for n in (255, 256, 257, 258, 511, 513)],
+    # Round 18 (M2): ``Bearer`` or ``basic`` before ``NAME=/path`` is no
+    # token (git ran ``GIT_SSH``; ``x`` ran the alias).
+    *[(text, "=/abs/v2/marker", PLAIN, "run.sh", ".bashrc") for text in (
+        "export Bearer GIT_SSH=/abs/v2/marker\ngit ls-remote ssh://h/x\n", "alias basic x=/abs/v2/marker\nx\n",
+        "export Bearer AAAAAAAAAAAAAAAA1=/abs/v2/marker\n", 'password="GIT_SSH=/abs/v2/marker"\n')],
+    # ``=`` is a b64token's padding only, and ends it: ``alias basic`` with a
+    # long name still defines that alias.
+    ("alias basic xxxxxxxxxxxxxxx1=reboot\nxxxxxxxxxxxxxxx1\n", "xxxxxxxxxxxxxxx1=reboot", ".bashrc"),
+    # Round 18 (m3): a tab splits shell words, so no value hides past one
+    # (bash ran ``pipe/marker`` after ``&token=<TAB>``).
+    ("https://h/x?a=1&token=\tpipe/marker", "\tpipe/marker"),
     # m3, the price: a comment's last ``\`` reads as a continuation, and a
     # CR alone ends no line (bash agrees on CR), so these show.
     *[(text, "hunter2", "run.sh") for text in ("# C:\\dir\\\npwd=hunter2", "echo a\rpwd=hunter2")],
@@ -674,11 +712,30 @@ STRUCTURED = [
     *[({"argv": ["git", f"--upload-pack={_M} #{token}", "origin"]},
        {"argv": ["git", f"--upload-pack={_M} #***", "origin"]}) for token in _TOKENS],
     *[({"argv": ["login", token]}, {"argv": ["login", "***"]}) for token in _TOKENS],
-    # An unverified BEGIN marker: the text reading hides its fixed shape, and
-    # argv (Details) shows it, since only a key block that decodes hides there.
-    ({"argv": ["git", f"--upload-pack={_M} #-----BEGIN RSA PRIVATE KEY-----"]},
-     {"argv": ["git", f"--upload-pack={_M} #***"]},
-     {"argv": ["git", f"--upload-pack={_M} #-----BEGIN RSA PRIVATE KEY-----"]}),
+    # An unverified BEGIN marker shows in argv: only a key block that
+    # decodes hides there (round 18: the review reading agrees).
+    ({"argv": ["git", f"--upload-pack={_M} #-----BEGIN RSA PRIVATE KEY-----"]}, None),
+    # Round 18 (m2): an argv element reads as text does, masked in place.
+    ({"argv": ["curl", "-H", "X-Api-Key: SECRET123", "https://h"]},
+     {"argv": ["curl", "-H", "X-Api-Key: ***", "https://h"]}),
+    ({"argv": ["curl", "-H", "Authorization: token SECRET123", "https://h"]},
+     {"argv": ["curl", "-H", "Authorization: token ***", "https://h"]}),
+    ({"argv": ["curl", "--header=Cookie: session_token=SECRET123", "https://h"]},
+     {"argv": ["curl", "--header=Cookie: session_token=***", "https://h"]}),
+    ({"argv": ["curl", "--data", '{"password": "SECRET123"}', "https://h"]},
+     {"argv": ["curl", "--data", '{"password": "***"}', "https://h"]}),
+    ({"argv": ["sh", "-c", "export API_KEY=SECRET123; curl https://h"]},
+     {"argv": ["sh", "-c", "export API_KEY=***; curl https://h"]}),
+    ({"argv": ["curl", "-u", "admin:SECRET123", "https://h"]}, {"argv": ["curl", "-u", "admin:***", "https://h"]}),
+    ({"argv": ["curl", "-u", "admin:$(reboot)", "--password", "SECRET123"]},
+     {"argv": ["curl", "-u", "admin:$(reboot)", "--password", "***"]}),
+    ({"argv": ["/usr/bin/mysql", "-pSECRET123", "db"]}, {"argv": ["/usr/bin/mysql", "-p***", "db"]}),
+    ({"argv": ["ssh", "-p2222", "h"]}, None),  # ``-p`` is a port elsewhere
+    ({"argv": ["mysqlx", "-pSECRET123"]}, None),
+    ({"argv": ["--token-endpoint", "https://h/t"]}, None),  # Rule A's last word, as in Details
+    # Round 18 (M2): no token takes ``NAME=/path`` in argv either.
+    ({"argv": ["sh", "-c", "export Bearer GIT_SSH=/abs/v2/marker\ngit ls-remote ssh://h/x"]}, None),
+    ({"argv": ["sh", "-c", "alias basic x=/abs/v2/marker\nx"]}, None),
     # Round 16 (M1): an MCP command or url argument keeps its URL as written.
     *[({name: _URL.format(word).strip().removeprefix(prefix)},
        {name: _URL.format(word).strip().removeprefix(prefix).replace("SECRET123", "***")})
@@ -739,11 +796,11 @@ def test_must_show(row):
 
 @pytest.mark.parametrize("row", STRUCTURED, ids=lambda row: json.dumps(row[0])[:60])
 def test_structured(row):
-    arguments, expected, *details = row  # a third item: what Details shows, when argv reads differently
+    arguments, expected = row
     expected = arguments if expected is None else expected
     assert redact_for_review(arguments, path=arguments.get("path")) == expected  # as Details reads it
     pages = iter_redacted_details([arguments])
-    assert json.loads("".join(page.text for page in pages))[0] == (details[0] if details else expected)
+    assert json.loads("".join(page.text for page in pages))[0] == expected
 
 
 # Keys are made at test time (no key material is checked in): OPENSSH
