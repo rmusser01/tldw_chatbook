@@ -19842,9 +19842,10 @@ class SettingsScreen(BaseAppScreen):
                     restrict=r"^[0-9]*$",
                 )
             yield Static("Agent run budget", classes="destination-section")
+            from ...app_services import read_workspace_registry
             from ..Settings_Modules.workspace_budgets import input_text
 
-            registry = getattr(self.app_instance, "workspace_registry_service", None)
+            registry = read_workspace_registry(self.app_instance)
             try:
                 choices = registry.list_workspaces() if registry else ()
             except (WorkspaceRegistryServiceError, OSError, RuntimeError):
