@@ -7,6 +7,7 @@ import os
 import sys
 import threading
 import time
+from functools import partial
 from pathlib import Path
 from types import ModuleType
 
@@ -97,6 +98,101 @@ def coordinate_fixture_editor(source, selected, deadline):
     }
 
 
+# Frames from these trees name the step in a missed probe's stack lead; the
+# gate's own monitoring callbacks (this directory) do not.
+_REPO_ROOT = Path(os.path.abspath(__file__)).parents[2]
+_OWNED_SOURCE_DIRS = tuple(
+    str(root / name) + os.sep
+    for root in {_REPO_ROOT, _REPO_ROOT.resolve()}
+    for name in ("tldw_chatbook", "Tests")
+)
+_GATE_DIR = os.path.dirname(os.path.abspath(__file__)) + os.sep
+
+
+def record_startup_timers(app):
+    """Keep every timer the App sets from now on, fired or not (TASK-47818).
+
+    Call before the App starts. ``app._timers`` is a WeakSet, so a one-shot
+    timer that has fired can drop out of it; this list keeps it, so
+    ``finish_deferred_startup_jobs`` can tell a job that already ran from one
+    whose scheduling changed.
+
+    Args:
+        app: The ``TldwCli``, not yet running.
+    """
+    set_timer = app.set_timer
+    app._compact_fixture_timers = recorded = []
+
+    def recording_set_timer(delay, callback=None, **kwargs):
+        timer = set_timer(delay, callback, **kwargs)
+        recorded.append((callback, timer))
+        return timer
+
+    app.set_timer = recording_set_timer
+
+
+async def finish_deferred_startup_jobs(app):
+    """Run the App's 5 s deferred startup jobs to the end before a gate is armed.
+
+    ``install()`` holds the UI loop for seconds while it compiles each pinned
+    module. The Notes wiring and media cleanup timers fell due under it, so
+    their synchronous work (the agent-lessons seed's IMMEDIATE transaction, the
+    media cleanup pass) ran beside the mount, inside the probe's 100 ms window
+    (TASK-47818). Await their exact timers, then the App callback queue that
+    runs them.
+
+    Args:
+        app: The running ``TldwCli``, set up with ``record_startup_timers``.
+
+    Returns:
+        How many of the two timers had not fired yet.
+
+    Raises:
+        AssertionError: A job was not scheduled as itself through
+            ``set_timer`` (renamed, wrapped or moved; media cleanup is also
+            unscheduled when ``[media_cleanup]`` is off, which both fixtures
+            pin on, or Backup_Recovery refuses ``db.media.primary``); Textual
+            no longer delivers a fired ``set_timer`` callback through
+            ``app.call_next``, which the sentinel's ordering rests on; or a
+            timer did not fire within 15 s.
+        TimeoutError: The App's callback queue did not reach the sentinel
+            within 30 s: a fired job hung, or raised and Textual dropped the
+            rest of that callback batch.
+    """
+    jobs = {job.__name__: job for job in (app._deferred_wire_notes_sync_services, app.perform_media_cleanup)}
+    timers = {
+        callback.__name__: timer
+        for callback, timer in app._compact_fixture_timers
+        if callback in jobs.values()
+    }
+    missing = sorted(jobs.keys() - timers.keys())
+    assert not missing, (
+        "deferred_startup_job_not_found",
+        missing,
+        "renamed, wrapped or moved off set_timer; or, for perform_media_cleanup only, "
+        "[media_cleanup] enabled/cleanup_on_startup false or db.media.primary refused by Backup_Recovery",
+    )
+    # The sentinel below runs after the jobs only because Textual 8.2.8 delivers
+    # a fired set_timer callback as partial(app.call_next, job), and the App runs
+    # that queue in order. Awaiting the timer tasks alone leaves the jobs queued.
+    for name, timer in timers.items():
+        delivery = timer._callback
+        assert (
+            type(delivery) is partial and delivery.func == app.call_next and delivery.args == (jobs[name],)
+        ), ("textual_set_timer_delivery_changed", name, repr(delivery))
+    unfired = [t._task for t in timers.values() if t._task is not None and not t._task.done()]
+    if unfired:
+        _, late = await asyncio.wait(unfired, timeout=15)
+        assert not late, (
+            "deferred_startup_timers_unfired",
+            sorted(name for name, t in timers.items() if t._task in late),
+        )
+    drained = asyncio.Event()
+    app.call_next(drained.set)  # Queued behind the fired timers' callbacks.
+    await asyncio.wait_for(drained.wait(), timeout=30)
+    return len(unfired)
+
+
 class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
     def __init__(self, widget, loop, selected_path, target):
         super().__init__({}, lambda: False, lambda _unit: None)
@@ -147,7 +243,9 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
         self.loop_probe_called_at = None
         self.loop_probe_release_at = None
         self.loop_probe_called_after_release = None
+        self.probe_answered_in_bound = None
         self.local_timeout_stack_lead = []
+        self.local_timeout_owned_lead = []
 
     def _ancestry(self, frame, wanted):
         found = set()
@@ -518,6 +616,23 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
         if not self.release.is_set():
             self.progress.set()
 
+    def _after_probe(self):
+        """Run between the probe bound and the release; subclasses hold here."""
+
+    def stack_lead(self):
+        """A missed probe's stack lead for assertion messages (TASK-47818).
+
+        Returns:
+            The first frames inside tldw_chatbook or Tests, which name the step
+            that held the loop, then the innermost distinct frames (recursion
+            collapsed), each bounded.
+        """
+        distinct = []
+        for row in self.local_timeout_stack_lead:
+            if not distinct or distinct[-1][:2] != row[:2]:
+                distinct.append(row)
+        return tuple(self.local_timeout_owned_lead[:4]), tuple(distinct[:10])
+
     def _control(self):
         try:
             self.controller_stage = "waiting_original_target_start"
@@ -535,25 +650,25 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
             self.controller_stage = "actual_loop_probe"
             self.loop_probe_queued_at = time.monotonic()
             self.loop.call_soon_threadsafe(self._probe)
-            progressed = self.progress.wait(0.1)
-            if not progressed and os.environ.get("TLDW_LOCAL_COMPACT_STACKS") == "1":
-                # Local-only diagnostic lead after the unchanged response bound.
+            progressed = self.probe_answered_in_bound = self.progress.wait(0.1)
+            if not progressed:
+                # Diagnostic lead after the unchanged response bound, so a CI
+                # miss names the step that held the loop (TASK-47818).
                 # Keep code names/lines only, never locals or frame references.
                 frame = sys._current_frames().get(self.main_thread.ident)
                 try:
-                    for _ in range(32):
+                    for _ in range(64):
                         if frame is None:
                             break
-                        self.local_timeout_stack_lead.append(
-                            (
-                                Path(frame.f_code.co_filename).name,
-                                frame.f_code.co_qualname,
-                                frame.f_lineno,
-                            )
-                        )
+                        filename = frame.f_code.co_filename
+                        row = (os.path.basename(filename), frame.f_code.co_qualname, frame.f_lineno)
+                        self.local_timeout_stack_lead.append(row)
+                        if filename.startswith(_OWNED_SOURCE_DIRS) and not filename.startswith(_GATE_DIR):
+                            self.local_timeout_owned_lead.append(row)
                         frame = frame.f_back
                 finally:
                     del frame
+            self._after_probe()
         except BaseException as error:  # noqa: BLE001 - record observer failures without skipping physical test cleanup.
             self.editor_error = {
                 "phase": self.controller_stage,
@@ -1141,7 +1256,8 @@ class OriginalCompactModelReadGate(OriginalStorageUnitObserver):
                 and self.operation not in self.raw._states
                 and all(lease not in self.storage._live_leases for lease in self.leases)
             ),
-            actual_loop_progress_while_original_checked_read_held=self.progress.is_set(),
+            actual_loop_progress_while_original_checked_read_held=self.progress.is_set()
+            and self.probe_answered_in_bound is True,
             controller_retired=self.controller is None
             or not self.controller.is_alive(),
             target=self.target,
