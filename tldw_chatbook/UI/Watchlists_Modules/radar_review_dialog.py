@@ -7,6 +7,7 @@ from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Select, SelectionList, Static
+from textual.worker import get_current_worker
 
 from ...Research_Workspace import QualifiedWorkspaceRef
 from ...Research_Workspace.quick_notes import ResearchNoteConflictError
@@ -25,6 +26,7 @@ class ReviewDialog(DetailDialog):
         self.draft = None
         self.pair = None
         self._review_worker = None
+        self._status = ""
         self.generation = 0
 
     def compose(self) -> ComposeResult:
@@ -72,7 +74,20 @@ class ReviewDialog(DetailDialog):
                 yield Button("Close", id="review-close")
 
     def _message(self, text):
+        self._status = text
         self.query_one("#review-status", Static).update(text)
+
+    async def _perform_safe_cancel(self, *, source: str) -> None:
+        if self._active_action != "accept":
+            await super()._perform_safe_cancel(source=source)
+
+    async def confirm_quit(self) -> bool:
+        """Stay while a write runs, as Escape and Close do (ADR-299)."""
+        if not self._active_action == "accept":
+            return True
+        from ...Widgets.quit_while_working import refuse_quit_while_working
+
+        return await refuse_quit_while_working(self, "The note is still saving.")
 
     def _clear_draft(self):
         self.draft = None
@@ -135,6 +150,8 @@ class ReviewDialog(DetailDialog):
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
         action = (event.button.id or "").removeprefix("review-")
+        if self._active_action == "accept":
+            return  # "Saving…" is on screen. A note write is never replaced.
         if action == "close":
             self.dismiss_safe_once(None)
         elif action == "discard":
@@ -145,8 +162,13 @@ class ReviewDialog(DetailDialog):
             # Explicit actions recheck their own inputs. They may supersede
             # a periodic read, but never interrupt another foreground action.
             self._start(action)
+        else:
+            self.notify("Still working on the last request.")
 
     def _start(self, action):
+        if action == "accept":
+            # Selection changes would replace or invalidate the write.
+            self.query_one("#radar-scroll").disabled = True
         self._review_worker = self.run_worker(
             self._run_action(action), name=action, group="review-action", exclusive=True
         )
@@ -155,6 +177,7 @@ class ReviewDialog(DetailDialog):
         session = self.session
         db = session.db
         generation = self.generation
+        working = ""
 
         def live():
             return (
@@ -175,7 +198,8 @@ class ReviewDialog(DetailDialog):
                 if self.pair:
                     await run_db_off_loop(db, radar_pairs.validate_pair, db, self.pair)
                 return
-            self._message("")
+            working = "Saving…" if action == "accept" else "Working…"
+            self._message(working)
             if action == "load":
                 rows = await run_db_off_loop(db, rank, db, session.source)
                 if self.is_mounted and session.current():
@@ -272,7 +296,8 @@ class ReviewDialog(DetailDialog):
                     self._message("Select additions with Space.")
                     return
                 saved = await radar_synthesis.accept(session, self.draft, chosen)
-                if live():
+                # The note is written. Report it even under a quit prompt.
+                if self.is_mounted:
                     self._clear()
                     self._message(f"Saved selected additions · note v{saved.version}.")
         except (ValueError, ResearchNoteConflictError):
@@ -289,3 +314,16 @@ class ReviewDialog(DetailDialog):
                 self._message(
                     "Local evidence unavailable or access changed. Reopen review."
                 )
+        finally:
+            self._settle(action, working)
+
+    def _settle(self, action, working) -> None:
+        # A replacement action owns the status line once it has started.
+        if not self.is_mounted or self._review_worker is not get_current_worker():
+            return
+        if working and self._status == working:
+            self._message("")
+        if action == "accept":
+            self.query_one("#radar-scroll").disabled = False
+            if self.focused is None:
+                self.query_one("#review-close", Button).focus()

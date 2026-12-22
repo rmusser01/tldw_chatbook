@@ -63,6 +63,8 @@ async def test_offline_release(tmp_path, monkeypatch, enabled):
             return shared.ProviderPage(provider, "memory", "failed", reason="transient")
         return shared.ProviderPage(provider, "memory", "complete", (late,), 2)
 
+    # The second page must fail in a later check for this recovery scenario.
+    monkeypatch.setattr(shared.radar, "PAGES_PER_CHECK", 1)
     monkeypatch.setattr(shared.radar, "fetch_page", fetch)
     if not enabled:
         monkeypatch.setattr(

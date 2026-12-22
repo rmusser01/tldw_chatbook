@@ -13,6 +13,14 @@ def remove_clock_columns(connection: sqlite3.Connection) -> None:
     connection.execute("ALTER TABLE watchlists DROP COLUMN briefing_local_time")
 
 
+def remove_radar_indexes(connection: sqlite3.Connection) -> None:
+    """Restore a v5 to v10 catalog, which had only implicit Radar indexes."""
+    for (name,) in connection.execute(
+        "SELECT name FROM sqlite_master WHERE name GLOB 'idx_radar_*'"
+    ).fetchall():
+        connection.execute(f"DROP INDEX {name}")
+
+
 def remove_radar_tables(connection: sqlite3.Connection) -> None:
     """Restore the pre-Radar physical catalog for historical migration fixtures."""
     connection.execute("DROP TABLE radar_passages")

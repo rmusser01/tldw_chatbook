@@ -100,7 +100,7 @@ old items. Select the feed and use **Check now** to fetch it manually.
    Research session, **Watch question** copies the current question into the
    same form. Server questions stay on the server.
 2. Edit the query, choose any combination of arXiv, OpenAlex and Crossref, and set an initial lookback
-   (1–3650 days), overlap (0–30 days, default 1), page size (1–100) and check interval. Required terms must
+   (1–3650 days), overlap (0–30 days, default 7), page size (1–100) and check interval. Required terms must
    all appear in the title or abstract. Any excluded term removes the match.
    These comma-separated filters run locally and ignore case.
 3. Pick a source label that can appear in schedules. Choose a Watchlist or
@@ -126,8 +126,8 @@ Removing one membership from a shared watch leaves the other lists running.
 
 **Read** distinguishes a quiet check from incomplete coverage. Check **Runs**
 for counts, provider errors, last completed date and next check. Each check
-fetches at most one page per outstanding provider. **Check now** continues
-unfinished pages or missed windows. Runs shows the earliest retry time when
+reads up to 10 pages per provider, pausing three seconds between pages.
+**Check now** continues unfinished pages or missed windows. Runs shows the earliest retry time when
 a provider asks for a delay. Without a usable hint, the first delay is 15
 minutes for rate limits and one minute for temporary failures. Repeated
 failures increase that delay up to one hour. Other providers can still
@@ -151,7 +151,8 @@ one UTC day ahead, or cannot support the configured overlap and lookback.
 items collected in that check. Provider dates refer to arXiv submissions,
 OpenAlex publication dates or Crossref deposits and revisions. Increasing
 overlap revisits more days before the last completed date and can catch
-late indexing. Older arXiv and OpenAlex revisions can still be missed.
+late indexing. The default of 7 covers arXiv papers submitted before a weekend
+and announced after it. Older arXiv and OpenAlex revisions can still be missed.
 
 Preview and collection check dates against both ends of the requested window.
 Timestamps count on their UTC day. A year or month alone is eligible if it
@@ -164,7 +165,10 @@ time when available, then the deposit timestamp or supplied date parts.
 
 Preview and collection check the same paper links and identifiers. A malformed
 DOI, journal DOI or unsafe link leaves the whole provider page pending with
-no examples. Other providers can finish. Resolver tracking parameters and
+no examples. Other providers can finish. If the record is still malformed
+after three checks, Radar skips it, collects the rest of the page and reports
+incomplete coverage with the number skipped. A page where every record is
+malformed stays pending. Resolver tracking parameters and
 fragments do not change a DOI. A punctuation mark can belong to the DOI
 itself, so check a trailing period if two papers look alike.
 
@@ -174,7 +178,8 @@ flags a conflict and keeps both reading histories. Dated arXiv results need
 a versioned record link without a query or fragment.
 Two versions of one arXiv paper count as a repeated work within one search
 window. A later check can still collect a new version. Inconsistent totals or repeated records restart the affected
-date window at page one. The last complete date stays unchanged until a
+date window at page one. If that happens past the first page, the next check
+covers half as many days, and later checks collect the rest. The last complete date stays unchanged until a
 consistent replay finishes. Previously collected papers remain available.
 
 For an identifier conflict, select the source's run and open **Radar analysis**.
@@ -220,8 +225,8 @@ notice. A mixed briefing waits as a whole. Your selection stays pending. You can
 still generate a briefing from a selection containing only ordinary feeds.
 
 1. In **Watchlists → Sources**, inspect each academic watch and its provider
-   queries. Pause any watch you want to keep offline. **Preview** is a separate,
-   explicit network request.
+   queries. Pause any watch you want to keep offline. **Edit radar → Preview** is a
+   separate, explicit network request.
 2. In **Runs → Radar analysis**, check the provider, model, daily limits and
    outstanding jobs. Disable analysis if you do not want paid calls. Review each
    list's briefing schedule and model separately.
@@ -262,7 +267,8 @@ papers. Radar can only report changes returned by the selected searches.
 Older papers outside the date window may have newer notices that a query misses.
 
 If a returned record no longer matches the watch, an explicit correction or
-retraction can still warn about a known paper in that watch. Radar skips
+retraction can still warn about a known paper. A notice found by one watch
+applies to the same paper in all your watches. Radar skips
 ambiguous links and keeps excluded paper text out of the reading list.
 **Current input** identifies the record supplying the title and abstract.
 It can differ from the discovery record when another provider fills in an
@@ -296,6 +302,9 @@ Disabling analysis or failing the final restore check before sending uses
 no budget or retry attempt. Once the model call starts, the estimate counts
 even if the call fails or you cancel it. After three transport failures,
 **Retry** authorizes a new attempt cycle within the remaining allowance.
+Each attempt sends one request, without automatic resends. For a model that
+always reasons, Radar asks for the least reasoning and reserves a larger
+reply, so fewer papers fit in the same allowance.
 
 Automatic analysis skips papers with blocking notices, including corrections,
 retractions and superseded versions. A notice found before dispatch releases
@@ -307,7 +316,9 @@ to changed inputs.
 **Unusable** means the model returned malformed output. It produces no card
 and does not count as a completion. Choose **Retry** for another paid attempt
 on the same input, up to three attempts in total. The queue shows how many
-are eligible and how many reached that limit. A valid answer with missing
+are eligible and how many reached that limit. After three different papers in
+a row return malformed output, Radar turns analysis off for that watch. Change
+the model, or choose **Enable / update** to try again. A valid answer with missing
 fields still shows **Unknown**. If only some quotations match, only those
 passages appear. Discovery and briefings can continue without a card.
 

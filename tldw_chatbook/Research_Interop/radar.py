@@ -113,6 +113,7 @@ class ProviderPage:
     total: int | None = None
     reason: str | None = None
     retry_after: str | None = None
+    skipped: int = 0
     _evidence: _DatedEvidence | None = field(default=None, repr=False, compare=False)
 
     def publications(self, window: tuple[date, date]) -> tuple[Publication, ...]:
@@ -212,7 +213,7 @@ class Publication(BaseModel):
         # Keep escaped percent signs escaped so repeated validation is idempotent.
         value = unquote(value, errors="strict").lower().replace("%", "%25")
         if not value.isprintable() or not re.fullmatch(
-            r"10\.[0-9]{4,9}/\S{1,1024}", value
+            r"10\.[0-9]{4,9}(?:\.[0-9]+)*/\S{1,1024}", value
         ):
             raise ValueError("Invalid DOI")
         return value
@@ -299,8 +300,13 @@ def checked_page(
     number: int,
     *,
     date_window: tuple[date, date] | None = None,
+    skip_invalid: bool = False,
 ) -> ProviderPage:
-    """Validate provider evidence before filtering, merging, or storing records."""
+    """Validate provider evidence before filtering, merging, or storing records.
+
+    ``skip_invalid`` drops malformed records but counts their result slots. A page
+    of several records with none valid still fails: the format itself changed.
+    """
 
     def failed(reason):
         return ProviderPage(
@@ -332,19 +338,20 @@ def checked_page(
         )
     total = page.total
     offset = (number - 1) * limit
+    slots = page.count + page.skipped
     if (
         type(total) is not int
         or total < 0
         or number < 1
         or not isinstance(page.items, tuple)
-        or page.count > limit
-        or total < offset + page.count
-        or (offset and not page.count)
+        or slots > limit
+        or total < offset + slots
+        or (offset and not slots)
     ):
         return failed("inconsistent_page")
-    if page.count < min(limit, total - offset):
+    if slots < min(limit, total - offset):
         return failed("short_page")
-    expected = "complete" if offset + page.count == total else "truncated"
+    expected = "complete" if offset + slots == total else "truncated"
     if page.status != expected:
         return failed("inconsistent_page")
     if date_window is not None and page._evidence is not None:
@@ -356,28 +363,37 @@ def checked_page(
     keys = set()
     validated = []
     snapshots = []
-    try:
-        for item in page.items:
+    skipped = 0
+    for item in page.items:
+        try:
             metadata = _Metadata.model_validate(item, strict=True)
             # Reject unencodable strings before any SQLite binding.
             metadata.model_dump_json()
+            key = page_key(page.provider, item)
             if date_window is not None:
-                validated.append(publication(page.provider, item))
-                snapshots.append(
-                    _freeze(metadata.model_dump(by_alias=True, exclude_unset=True))
-                )
+                paper = publication(page.provider, item)
                 days = provider_dates(page.provider, item)
-                if days and (days[1] < date_window[0] or days[0] > date_window[1]):
-                    return failed("outside_window")
-            keys.add(page_key(page.provider, item))
-    except (OverflowError, TypeError, ValueError):
+        except (OverflowError, TypeError, ValueError):
+            if not skip_invalid:
+                return failed("invalid_record")
+            skipped += 1
+            continue
+        if date_window is not None:
+            if days and (days[1] < date_window[0] or days[0] > date_window[1]):
+                return failed("outside_window")
+            validated.append(paper)
+            snapshots.append(
+                _freeze(metadata.model_dump(by_alias=True, exclude_unset=True))
+            )
+        keys.add(key)
+    if skipped > 1 and skipped == page.count:
         return failed("invalid_record")
-    if len(keys) != page.count:
+    if len(keys) != page.count - skipped:
         return failed("inconsistent_page")
     if date_window is not None:
         rows = tuple(snapshots)
         evidence = _DatedEvidence(page.provider, date_window, rows, tuple(validated))
-        return replace(page, items=rows, _evidence=evidence)
+        return replace(page, items=rows, skipped=skipped, _evidence=evidence)
     return page
 
 
@@ -386,6 +402,7 @@ async def preview_pages(
     *,
     date_window: tuple[date, date] | None = None,
     page_number: int = 1,
+    skip_invalid: bool = False,
 ) -> tuple[ProviderPage, ...]:
     """Fetch first pages for a policy-authorized local request."""
     from . import academic_providers as api
@@ -411,6 +428,8 @@ async def preview_pages(
         options = {}
         if date_window:
             options = dict(date_window=date_window, page=page_number, max_retries=0)
+        if skip_invalid:
+            options["skip_invalid"] = True
         if filters:
             options["identity_filters"] = filters
         try:
@@ -478,6 +497,7 @@ async def preview_pages(
             request.limit,
             page_number,
             date_window=date_window,
+            skip_invalid=skip_invalid,
         )
 
     return tuple(await asyncio.gather(*(page(name) for name in request.providers)))
@@ -486,12 +506,12 @@ async def preview_pages(
 DATE_BASIS = {"arxiv": "submission", "openalex": "publication", "crossref": "update"}
 PAGE_RECOVERY = {
     "outside_window": "Provider returned dates outside the requested window. Retry this check in Runs.",
-    "invalid_record": "Invalid paper details or link. Retry later or narrow this search.",
+    "invalid_record": "Invalid paper details or link. Retry later. After three checks, Radar skips the invalid record.",
     "inconsistent_page": "Repeated works or inconsistent results. Retry from page one.",
 }
 DATE_LIMITS = {
-    "arxiv": "submission only · older revisions may be missed",
-    "openalex": "publication only · later updates may be missed",
+    "arxiv": "submission only · papers announced after the overlap and older revisions may be missed",
+    "openalex": "publication only · papers indexed after the overlap and later updates may be missed",
     "crossref": "update · member deposits and revisions",
 }
 # Maximum depth of these adapters' offset-based result windows.

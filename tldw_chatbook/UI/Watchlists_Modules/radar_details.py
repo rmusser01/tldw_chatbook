@@ -13,6 +13,7 @@ from ...DB.research_radar import RadarStore
 from ...Subscriptions.db_offload import run_db_off_loop
 from ...Subscriptions.radar_analysis import (
     AnalysisQueue,
+    WatchInactive,
     cards_with_notices,
     default_route,
 )
@@ -98,6 +99,13 @@ def _read(queue, source, item):
     )
 
 
+def _run_id(run) -> str | None:
+    """Identify a run by id. Its record is replaced as the check progresses."""
+    if not run:
+        return None
+    return str(run.get("run_id") or run.get("id") or "").rpartition(":")[2] or None
+
+
 async def open_details(
     owner, *, source: int | None = None, item: int | None = None
 ) -> None:
@@ -107,7 +115,7 @@ async def open_details(
     policy = app.service_policy_enforcer
     scope = owner.tree_scope
     section = owner.active_section
-    selected_run = owner.selected_run
+    selected_run = _run_id(owner.selected_run)
 
     def current():
         return (
@@ -115,7 +123,7 @@ async def open_details(
             and owner.runtime_backend == "local"
             and owner.tree_scope == scope
             and owner.active_section == section
-            and (source is None or owner.selected_run == selected_run)
+            and (source is None or _run_id(owner.selected_run) == selected_run)
             and (
                 item is None
                 or str((owner._selected_content_item or {}).get("item_id")) == str(item)
@@ -313,7 +321,21 @@ class AnalysisDialog(DetailDialog):
         )
         return f"{state}\n{self.summary}"
 
-    async def on_button_pressed(self, event: Button.Pressed) -> None:
+    async def _perform_safe_cancel(self, *, source: str) -> None:
+        if not self.busy:
+            await super()._perform_safe_cancel(source=source)
+
+    async def confirm_quit(self) -> bool:
+        """Stay while a write runs, as Escape and Close do (ADR-299)."""
+        if not self.busy:
+            return True
+        from ...Widgets.quit_while_working import refuse_quit_while_working
+
+        return await refuse_quit_while_working(
+            self, "The analysis settings are still saving."
+        )
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
         action = event.button.id
         if self.busy or not action:
@@ -347,7 +369,12 @@ class AnalysisDialog(DetailDialog):
                 )
             )
             return
+        # Set before returning, so a queued second press cannot approve twice.
         self.busy = True
+        self.query_one("#analysis-status", Static).update("Working…")
+        self.run_worker(self._act(action), group="radar-analysis-action")
+
+    async def _act(self, action: str) -> None:
         try:
             q = self.queue
             if action in ("conflicts-prev", "conflicts-next"):
@@ -386,11 +413,19 @@ class AnalysisDialog(DetailDialog):
             _, self.settings, self.summary, _ = await run_db_off_loop(
                 q.db, _read, q, self.source, None
             )
-            if self.is_mounted:
-                self.query_one("#analysis-status", Static).update(self._status())
+        except WatchInactive:
+            self.notify(
+                "Resume this watch in Sources → Edit radar, and link it to a Watchlist, first.",
+                severity="warning",
+            )
         except Exception:  # noqa: BLE001 - avoid surfacing private data
             self.notify(
                 "Check the budget, model and local permissions.", severity="warning"
             )
         finally:
-            self.busy = False
+            self._settle()
+
+    def _settle(self) -> None:
+        self.busy = False
+        if self.is_mounted:
+            self.query_one("#analysis-status", Static).update(self._status())

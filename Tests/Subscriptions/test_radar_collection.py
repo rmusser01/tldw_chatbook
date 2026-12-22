@@ -42,6 +42,9 @@ def setup(tmp_path, monkeypatch):
     )
     clock = [datetime(2026, 12, 10, tzinfo=UTC)]
     monkeypatch.setattr(radar, "now_utc", lambda: clock[0])
+    # One page per check keeps the resume paths in reach of a two-page fixture.
+    monkeypatch.setattr(radar, "PAGES_PER_CHECK", 1)
+    monkeypatch.setattr(radar, "PAGE_PAUSE", 0)
     service = LocalWatchlistsService(db_factory=lambda: db, radar_policy=Mock())
     yield db, service, sid, wid, clock
     db.close()

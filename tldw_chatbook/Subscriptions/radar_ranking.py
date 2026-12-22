@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from ..DB.research_radar import RadarStore
 from ..Utils.input_validation import validate_text_input
+from .radar_history import notices_for
 
 if TYPE_CHECKING:
     from ..DB.Subscriptions_DB import SubscriptionsDB
@@ -180,11 +181,15 @@ def rank(
             1, len(words[i].keys() | words[j].keys())
         )
 
+    notices = notices_for(db, [row["id"] for row in rows])
     results = []
     for i, row in enumerate(rows, 1):
         hits = sorted(terms.intersection(words[i]))
         score = len(hits) / max(1, len(terms))
         reasons = [f"Matched {', '.join(hits) or 'no terms'} (+{score:.2f})"]
+        if notice := notices.get(row["id"]):
+            # The order is unchanged. Say first why the paper needs a check.
+            reasons.insert(0, "Notice: " + ", ".join(sorted({n[0] for n in notice})))
         if vectors:
             sim = similarity(i, 0)
             score += sim

@@ -40,6 +40,11 @@ from .overview_pane import OverviewPane
 from .watchlist_tree import AddSourceToWatchlistRequested, TreeScope
 
 
+def can_preview(source: dict[str, Any] | None) -> bool:
+    """Academic watches preview their provider queries under Edit radar."""
+    return bool(source) and not str(source.get("url") or "").startswith("radar:")
+
+
 class PreviewRequested(Message):
     """Posted when the user requests a preview of the selected entity."""
 
@@ -612,7 +617,10 @@ class InspectorPane(RecomposeCaptureGuard, Vertical):
         with Vertical(id="inspector-actions"):
             if deepest.kind == "source":
                 yield Button(
-                    "Preview", id="inspector-preview-button", variant="primary"
+                    "Preview",
+                    id="inspector-preview-button",
+                    variant="primary",
+                    disabled=bool(deepest.entity) and not can_preview(deepest.entity),
                 )
                 # TASK-2309: this is a SECOND activation site for the same
                 # `CheckNowRequested` write the Sources pane's own button

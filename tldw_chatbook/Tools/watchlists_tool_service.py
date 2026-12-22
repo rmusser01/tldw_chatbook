@@ -680,7 +680,11 @@ class WatchlistsToolService:
         )
         selected = [self._shape_provenance(item) for item in provenance["selected"]]
         cited = [self._shape_provenance(item) for item in provenance["cited"]]
-        body = strip_control_characters(row.get("body_markdown") or "")
+        from ..Subscriptions.radar_briefing import with_warning
+
+        body = strip_control_characters(
+            with_warning(database, row).get("body_markdown") or ""
+        )
         bounded_body, body_truncated = self._bounded_text(body, _BRIEFING_BODY_BUDGET)
         briefing = self._shape_briefing_receipt(row)
         briefing["content"] = {

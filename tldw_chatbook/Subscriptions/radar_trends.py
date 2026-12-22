@@ -28,7 +28,10 @@ def record_day(conn, source, profile, previous, progress, now, *, conflicts=0) -
     settings = profile.model_dump_json(exclude={"overlap_days"} if legacy else None)
     scope = hashlib.sha256(settings.encode()).hexdigest()
     complete = not conflicts and all(
-        p in progress and progress[p].state == "complete" and progress[p].end == today
+        p in progress
+        and progress[p].state == "complete"
+        and not progress[p].skipped
+        and progress[p].end == today
         for p in profile.providers
     )
     # A reset loses the prior bound even for a one-day lookback.

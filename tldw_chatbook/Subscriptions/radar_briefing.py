@@ -18,6 +18,7 @@ _NARRATIVE = (
     "## Unverified model interpretation · literal text, item IDs identify sources only"
 )
 _COMPARISONS = "\n\n## Paper comparisons\n\n"
+_HISTORICAL = "**Historical report · Review before relying on these conclusions.** "
 
 
 def _literal_narrative(body: str) -> str:
@@ -146,11 +147,7 @@ def _quotations(db, ids):
     return quotes
 
 
-def reports_with_warnings(db, rows):
-    """Overlay current warnings on historical reports without altering storage."""
-    ids = [row["id"] for row in rows if row.get("status") == "complete"]
-    if not ids:
-        return rows
+def _radar_links(db, ids):
     links = {}
     for report, item in db.conn.execute(
         """SELECT DISTINCT bi.briefing_id,bi.item_id
@@ -159,8 +156,11 @@ def reports_with_warnings(db, rows):
         (json.dumps(ids),),
     ):
         links.setdefault(report, []).append(item)
-    with db.transaction():
-        quotes = _quotations(db, ids)
+    return links
+
+
+def _warning_lines(db, ids, links) -> dict[int, str]:
+    """Describe what changed under each report since it was written."""
     items = list({i for group in links.values() for i in group})
     warnings = {key: _warning(value) for key, value in notices_for(db, items).items()}
     revised = {
@@ -174,6 +174,51 @@ def reports_with_warnings(db, rows):
             (json.dumps(ids),),
         )
     }
+    lines = {}
+    for report, linked in links.items():
+        details = []
+        for item in sorted(linked):
+            reason = warnings.get(item)
+            if not reason and (report, item) in revised:
+                reason = "revised evidence"
+            if reason:
+                details.append(f"[item {item}] {reason}")
+        if details:
+            lines[report] = _HISTORICAL + ", ".join(details)
+    return lines
+
+
+def same_report(source, copy) -> bool:
+    """Match a copy to its report, with or without a warning line above it."""
+    body, kept = source.get("body_markdown"), copy.get("body_markdown")
+    return body == kept or bool(
+        body
+        and kept
+        and kept.startswith(_HISTORICAL)
+        and kept.partition("\n\n")[2] == body
+    )
+
+
+def with_warning(db, row):
+    """Put current notices above a report that leaves the Reports view."""
+    if not row or row.get("status") != "complete":
+        return row
+    ids = [row["id"]]
+    line = _warning_lines(db, ids, _radar_links(db, ids)).get(row["id"])
+    if not line:
+        return row
+    return dict(row, body_markdown=f"{line}\n\n{row.get('body_markdown') or ''}")
+
+
+def reports_with_warnings(db, rows):
+    """Overlay current warnings on historical reports without altering storage."""
+    ids = [row["id"] for row in rows if row.get("status") == "complete"]
+    if not ids:
+        return rows
+    links = _radar_links(db, ids)
+    with db.transaction():
+        quotes = _quotations(db, ids)
+    warnings = _warning_lines(db, ids, links)
     result = []
     for row in rows:
         body = row.get("body_markdown") or ""
@@ -202,20 +247,9 @@ def reports_with_warnings(db, rows):
                         + separator
                         + overflow,
                     )
-        details = []
-        for item in sorted(links.get(row["id"], ())):
-            reason = warnings.get(item)
-            if not reason and (row["id"], item) in revised:
-                reason = "revised evidence"
-            if reason:
-                details.append(f"[item {item}] {reason}")
-        if details:
-            prefix = (
-                "**Historical report · Review before relying on these conclusions.** "
-                + ", ".join(details)
-            )
+        if line := warnings.get(row["id"]):
             row = dict(
-                row, body_markdown=prefix + "\n\n" + (row.get("body_markdown") or "")
+                row, body_markdown=line + "\n\n" + (row.get("body_markdown") or "")
             )
         if lines := quotes.get(row["id"]):
             row = dict(
@@ -507,8 +541,8 @@ def finalize(body: str, items: list[dict], pattern: re.Pattern) -> str:
         )
     elif warning:
         notes.insert(0, "Coverage incomplete. Review provider checks in Runs.")
+    if any("radar_input" in item for item in items):
+        body = _literal_narrative(body)
     return (
-        _literal_narrative(body)
-        + "\n\n## Research evidence\n\n"
-        + "\n".join("- " + note for note in notes)
+        body + "\n\n## Research evidence\n\n" + "\n".join("- " + note for note in notes)
     )

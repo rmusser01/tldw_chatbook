@@ -5,6 +5,7 @@ dev a3142cb35 during merge qualification. Historical layouts are not qualified b
 Imported history stays inert; activation consumers must allocate fresh live claims.
 """
 
+import re
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
@@ -1289,6 +1290,7 @@ def _radar_history_base(catalog: tuple[str, ...]) -> tuple[int | None, tuple[str
     """Resolve only registered Radar catalogs to the corresponding clocked history."""
     version = None
     for stamp, predecessors in (
+        (11, _RADAR_INDEX_PREDECESSORS),
         (10, _PASSAGE_PREDECESSORS),
         (9, _EVIDENCE_PREDECESSORS),
         (8, _PAIRS_PREDECESSORS),
@@ -1440,13 +1442,17 @@ _RADAR_TABLES = tuple(
 )
 
 
+@cache
+def _table_name(sql: str) -> str | None:
+    """Parse each distinct statement once; the catalogs repeat them by the hundred."""
+    match = re.match(r"""CREATE (?:VIRTUAL )?TABLE ["'`]?([^"'` (]+)""", sql)
+    return match[1] if match else None
+
+
 def _radar_catalog(schema, tables=_RADAR_TABLES):
     """Insert the contiguous radar_* tables in SQLite type/name order."""
-    import re
-
     for index, sql in enumerate(schema):
-        match = re.match(r"""CREATE (?:VIRTUAL )?TABLE ["'`]?([^"'` (]+)""", sql)
-        if match and match[1] > "radar_":
+        if (_table_name(sql) or "") > "radar_":
             return schema[:index] + tables + schema[index:]
     raise ValueError("Missing subscriptions tables")
 
@@ -1565,6 +1571,33 @@ _PASSAGE_PREDECESSORS = {
 }
 _SUBSCRIPTIONS_SCHEMA = (
     tuple((10, schema) for schema in _PASSAGE_PREDECESSORS) + _SUBSCRIPTIONS_SCHEMA
+)
+
+_RADAR_INDEX_MIGRATION = _subscriptions_migration(
+    Path(__file__).parent / "migrations" / "subscriptions_v10_to_v11_radar_indexes.sql"
+)
+# SQLite stores neither the file's leading comment nor the closing semicolon.
+_RADAR_INDEXES = tuple(
+    sql[start:].rstrip("; \n")
+    for sql in _RADAR_INDEX_MIGRATION
+    if (start := sql.find("CREATE INDEX")) >= 0
+)
+
+
+def _radar_index_catalog(schema):
+    """Insert the contiguous idx_radar_* indexes in SQLite type/name order."""
+    for position, sql in enumerate(schema):
+        match = re.match(r"""CREATE (?:UNIQUE )?INDEX ["'`]?([^"'` (]+)""", sql)
+        if match is None or match[1] > "idx_radar_":
+            return schema[:position] + _RADAR_INDEXES + schema[position:]
+    raise ValueError("Missing subscriptions tables")
+
+
+_RADAR_INDEX_PREDECESSORS = {
+    _radar_index_catalog(v10): v10 for v10 in _PASSAGE_PREDECESSORS
+}
+_SUBSCRIPTIONS_SCHEMA = (
+    tuple((11, schema) for schema in _RADAR_INDEX_PREDECESSORS) + _SUBSCRIPTIONS_SCHEMA
 )
 
 _AGENT_RUNS_SCHEMA += tuple(

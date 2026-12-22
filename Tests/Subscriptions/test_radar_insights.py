@@ -141,7 +141,7 @@ async def test_card_rechecks_input_and_briefing_reads_available_passages(setup):
 
 def test_feedback_is_local_reversible_and_seeds_never_override_exclusions(setup):
     db, service, sid, wid, clock = setup
-    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 10
+    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
     from tldw_chatbook.Subscriptions.radar_ranking import rank, decide, reset, set_seed
 
     store = RadarStore(db)
@@ -195,7 +195,7 @@ def test_feedback_is_local_reversible_and_seeds_never_override_exclusions(setup)
 @pytest.mark.asyncio
 async def test_daily_receipts_are_atomic_and_idempotent(setup, monkeypatch):
     db, service, sid, wid, clock = setup
-    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 10
+    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
 
     async def fetch(profile, provider, window):
         return shared.ProviderPage(provider, "q", "complete", (shared.PAPER,), 1)
@@ -234,7 +234,7 @@ def add_discovery(db, sid, title, number, day, **kwargs):
 
 def test_equal_periods_unique_works_and_cooccurrence(setup):
     db, service, sid, wid, clock = setup
-    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 10
+    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
     from tldw_chatbook.Subscriptions.radar_trends import report
 
     for n in range(3):

@@ -72,7 +72,7 @@ def test_v3_legacy_clocks_survive_reopening_and_match_fresh_schema(tmp_path, rec
         assert validate_candidate(_owner(), path, Event(), migrate=True) == ()
         with closing(sqlite3.connect(path)) as conn:
             assert conn.execute("SELECT version FROM schema_version").fetchall() == [
-                (10,)
+                (11,)
             ]
     with closing(SubscriptionsDB(tmp_path / "new.db")) as fresh:
         expected = _catalog(fresh.conn)
@@ -81,7 +81,7 @@ def test_v3_legacy_clocks_survive_reopening_and_match_fresh_schema(tmp_path, rec
             assert _catalog(db.conn) == expected
             assert [
                 r[0] for r in db.conn.execute("SELECT version FROM schema_version")
-            ] == [10]
+            ] == [11]
             rows = [db.get_briefing_schedule(i) for i in (1, 2, 3)]
             assert [r["briefing_cadence_seconds"] for r in rows] == [None, 86400, 9000]
             assert db.list_briefing_schedules() == rows[1:]
