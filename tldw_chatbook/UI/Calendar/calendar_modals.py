@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Any, ClassVar, Generic, TypeVar
+from typing import Any, ClassVar, Generic, Literal, TypeVar
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -186,16 +186,12 @@ def _validate_and_normalize_caldav_url(
     return normalized, None
 
 
-class _CalendarFormModal(SafeModalDismissMixin, ModalScreen[_T], Generic[_T]):
-    """Shared safe dismissal and Ctrl+Q dirty guard."""
+class _CalendarSafeModal(SafeModalDismissMixin, ModalScreen[_T], Generic[_T]):
+    """Shared safe dismissal, backdrop handling, and quit-confirmation parity."""
 
     BINDINGS: ClassVar = [
         Binding("escape", "request_safe_cancel", "Cancel", show=False),
     ]
-
-    _error_selector: ClassVar[str] = ""
-    _cancel_button_id: ClassVar[str] = ""
-    _save_button_id: ClassVar[str] = ""
 
     def __init__(
         self,
@@ -209,6 +205,41 @@ class _CalendarFormModal(SafeModalDismissMixin, ModalScreen[_T], Generic[_T]):
             else "calendar-modal-screen"
         )
         super().__init__(id=id, classes=combined)
+
+    def _focus_auto_target(self) -> None:
+        if self.focused is None and self.AUTO_FOCUS:
+            try:
+                target = self.query_one(self.AUTO_FOCUS)
+                if not target.disabled and target.can_focus:
+                    target.focus()
+            except (NoMatches, QueryError):
+                pass
+
+    def on_mount(self) -> None:
+        """Focus the modal's default control after mount."""
+        # Do not call super().on_mount(): Textual dispatches SafeModalDismissMixin.on_mount
+        # separately for this Mount event.
+        self._focus_auto_target()
+
+    async def confirm_quit(self) -> bool:
+        """Allow clean quit by default; dirty form subclasses override."""
+        return True
+
+
+class _CalendarFormModal(_CalendarSafeModal[_T], Generic[_T]):
+    """Shared safe dismissal and Ctrl+Q dirty guard for form modals."""
+
+    _error_selector: ClassVar[str] = ""
+    _cancel_button_id: ClassVar[str] = ""
+    _save_button_id: ClassVar[str] = ""
+
+    def __init__(
+        self,
+        *,
+        id: str | None = None,
+        classes: str | None = None,
+    ) -> None:
+        super().__init__(id=id, classes=classes)
         self._initial_state: Any = None
 
     def on_mount(self) -> None:
@@ -217,13 +248,7 @@ class _CalendarFormModal(SafeModalDismissMixin, ModalScreen[_T], Generic[_T]):
         # separately for this Mount event.
         self._after_form_mount()
         self._initial_state = self._snapshot_state()
-        if self.focused is None and self.AUTO_FOCUS:
-            try:
-                target = self.query_one(self.AUTO_FOCUS)
-                if not target.disabled and target.can_focus:
-                    target.focus()
-            except (NoMatches, QueryError):
-                pass
+        self._focus_auto_target()
 
     def _after_form_mount(self) -> None:
         """Hook for subclasses to sync mount-time control state."""
@@ -272,6 +297,127 @@ class _CalendarFormModal(SafeModalDismissMixin, ModalScreen[_T], Generic[_T]):
         elif btn_id and btn_id == self._save_button_id:
             event.stop()
             self._save()
+
+
+class CalendarOccurrenceScopeModal(_CalendarSafeModal[str | None]):
+    """Modal for selecting recurrence scope when editing or deleting an occurrence."""
+
+    SAFE_MODAL_CONTENT = "#calendar-scope-modal"
+    AUTO_FOCUS = "#calendar-scope-single"
+
+    BINDINGS: ClassVar = [
+        Binding("escape", "request_safe_cancel", "Cancel", show=False),
+        Binding("1", "choose_scope('single')", "This occurrence", show=False),
+        Binding("2", "choose_second", "Following or series", show=False),
+        Binding("3", "choose_third", "Entire series", show=False),
+    ]
+
+    def __init__(
+        self,
+        *,
+        mode: Literal["edit", "delete"],
+        item_title: str,
+        occurrence_label: str = "",
+        id: str | None = None,
+        classes: str | None = None,
+    ) -> None:
+        if mode not in {"edit", "delete"}:
+            raise ValueError(f"Unsupported occurrence scope modal mode: {mode!r}")
+        super().__init__(id=id, classes=classes)
+        self._mode: Literal["edit", "delete"] = mode
+        self._item_title = item_title
+        self._occurrence_label = occurrence_label
+
+    def compose(self) -> ComposeResult:
+        is_edit = self._mode == "edit"
+        title = "Edit Recurring Occurrence" if is_edit else "Delete Recurring Occurrence"
+        prompt = (
+            "Choose which occurrences to edit (1: this only, 2: this & following, 3: entire series):"
+            if is_edit
+            else "Choose whether to cancel only this occurrence or delete the entire series (1/2):"
+        )
+        with VerticalScroll(id="calendar-scope-modal", classes="calendar-modal-dialog"):
+            yield Static(title, classes="dialog-title", markup=False)
+            if self._item_title:
+                yield Static(
+                    f"Item: {self._item_title}",
+                    id="calendar-scope-item-title",
+                    classes="form-description",
+                    markup=False,
+                )
+            if self._occurrence_label:
+                yield Static(
+                    f"Occurrence: {self._occurrence_label}",
+                    id="calendar-scope-occurrence",
+                    classes="form-description",
+                    markup=False,
+                )
+            yield Static(prompt, classes="form-description", markup=False)
+            if is_edit:
+                yield Button(
+                    Content("This occurrence only"),
+                    id="calendar-scope-single",
+                    variant="primary",
+                    classes="action-button primary",
+                )
+                yield Button(
+                    Content("This and following"),
+                    id="calendar-scope-following",
+                    classes="action-button",
+                )
+                yield Button(
+                    Content("Entire series"),
+                    id="calendar-scope-series",
+                    classes="action-button",
+                )
+            else:
+                yield Button(
+                    Content("Cancel this occurrence"),
+                    id="calendar-scope-single",
+                    variant="primary",
+                    classes="action-button primary",
+                )
+                yield Button(
+                    Content("Delete entire series"),
+                    id="calendar-scope-series",
+                    variant="error",
+                    classes="action-button",
+                )
+            with HorizontalGroup(classes="dialog-buttons button-group-right"):
+                yield Button(
+                    Content("Cancel"),
+                    id="calendar-scope-cancel",
+                    classes="action-button",
+                )
+
+    def action_choose_scope(self, scope: str) -> None:
+        """Dismiss with the chosen occurrence scope."""
+        self.dismiss_safe_once(scope)
+
+    def action_choose_second(self) -> None:
+        """Shortcut '2': 'following' in edit mode, 'series' in delete mode."""
+        self.dismiss_safe_once("following" if self._mode == "edit" else "series")
+
+    def action_choose_third(self) -> None:
+        """Shortcut '3': 'series' in edit mode; ignored in delete mode."""
+        if self._mode == "edit":
+            self.dismiss_safe_once("series")
+
+    @on(Button.Pressed)
+    async def _handle_scope_buttons(self, event: Button.Pressed) -> None:
+        btn_id = event.button.id
+        if btn_id == "calendar-scope-single":
+            event.stop()
+            self.dismiss_safe_once("single")
+        elif btn_id == "calendar-scope-following" and self._mode == "edit":
+            event.stop()
+            self.dismiss_safe_once("following")
+        elif btn_id == "calendar-scope-series":
+            event.stop()
+            self.dismiss_safe_once("series")
+        elif btn_id == "calendar-scope-cancel":
+            event.stop()
+            await self.request_safe_cancel(source="button")
 
 
 class CalendarCreateModal(_CalendarFormModal[CalendarCreateRequest | None]):
@@ -400,18 +546,28 @@ class CalendarItemModal(
         calendars: Sequence[CalendarResponse] = (),
         editing_item: CalendarViewItemResponse | None = None,
         *,
+        edit_scope: Literal["series", "single", "following"] = "series",
+        capability_notice: str | None = None,
         default_calendar_id: int | None = None,
         default_timezone: str = "UTC",
         default_date: str | None = None,
         id: str | None = None,
         classes: str | None = None,
     ) -> None:
+        if edit_scope not in {"series", "single", "following"}:
+            raise ValueError(f"Unsupported edit_scope: {edit_scope!r}")
         super().__init__(id=id, classes=classes)
         self._calendars: list[CalendarResponse] = list(calendars)
         self._editing_item = editing_item
+        self._edit_scope: Literal["series", "single", "following"] = edit_scope
+        self._capability_notice: str | None = (
+            capability_notice.strip()
+            if isinstance(capability_notice, str) and capability_notice.strip()
+            else None
+        )
         self._occurrence_locked = (
             is_occurrence_edit_locked(editing_item)
-            if editing_item is not None
+            if (editing_item is not None and edit_scope == "series")
             else False
         )
         self._default_calendar_id = default_calendar_id
@@ -454,8 +610,12 @@ class CalendarItemModal(
         tz_val = str(
             metadata.get("timezone") or cal_tz or self._default_timezone or "UTC"
         )
-        start_val = str(metadata.get("item_start_at") or item.start_at or "")
-        due_val = str(metadata.get("item_due_at") or item.due_at or "")
+        if self._edit_scope in {"single", "following"}:
+            start_val = str(item.start_at or "")
+            due_val = str(item.due_at or "")
+        else:
+            start_val = str(metadata.get("item_start_at") or item.start_at or "")
+            due_val = str(metadata.get("item_due_at") or item.due_at or "")
         return {
             "calendar_id": item.calendar_id,
             "kind": str(item.kind or "event"),
@@ -486,17 +646,44 @@ class CalendarItemModal(
         ro_cls = "calendar-readonly-field"
 
         with VerticalScroll(id="calendar-item-modal", classes="calendar-modal-dialog"):
-            heading = (
-                "Edit Recurring Series Details"
-                if lock_time_and_kind
-                else ("Edit Calendar Item" if is_edit else "New Calendar Item")
-            )
+            if not is_edit:
+                heading = "New Calendar Item"
+            elif self._edit_scope == "single":
+                heading = "Edit Single Occurrence"
+            elif self._edit_scope == "following":
+                heading = "Edit This and Following Occurrences"
+            elif lock_time_and_kind:
+                heading = "Edit Recurring Series Details"
+            else:
+                heading = "Edit Calendar Item"
             yield Static(heading, classes="dialog-title", markup=False)
-            if lock_time_and_kind:
-                yield Static(
+
+            banner_text: str | None = None
+            if is_edit and self._edit_scope == "single":
+                banner_text = (
+                    "Editing this occurrence only: saving detaches this occurrence "
+                    "from the recurring series."
+                )
+            elif is_edit and self._edit_scope == "following":
+                banner_text = (
+                    "Editing this and following occurrences: saving splits the "
+                    "recurring series starting at this occurrence. Leave RRULE blank "
+                    "to preserve the split rule."
+                )
+            elif lock_time_and_kind:
+                banner_text = (
                     "Recurring occurrence selected: kind, dates/times, and all-day are "
                     "locked. Changes to title, description, location, timezone, status, "
-                    "or tags update the recurring series.",
+                    "or tags update the recurring series."
+                )
+                if self._capability_notice:
+                    banner_text = f"{banner_text} {self._capability_notice}"
+            elif is_edit and self._capability_notice:
+                banner_text = self._capability_notice
+
+            if banner_text:
+                yield Static(
+                    banner_text,
                     id="calendar-item-occurrence-banner",
                     classes="calendar-warning-banner",
                     markup=False,
@@ -627,11 +814,16 @@ class CalendarItemModal(
                 classes="form-input",
             )
 
-            if not is_edit:
+            if not is_edit or self._edit_scope == "following":
                 yield Label("Recurrence Rule (RRULE)", classes="form-label", markup=False)
+                rrule_placeholder = (
+                    "Optional RRULE override (leave blank to preserve split rule)"
+                    if is_edit
+                    else "Optional (e.g. FREQ=WEEKLY;BYDAY=TU)"
+                )
                 yield Input(
                     value="",
-                    placeholder="Optional (e.g. FREQ=WEEKLY;BYDAY=TU)",
+                    placeholder=rrule_placeholder,
                     id="calendar-item-rrule",
                     classes="form-input",
                 )
@@ -661,7 +853,7 @@ class CalendarItemModal(
             else int(cal_val)  # type: ignore[arg-type]
         )
         rrule = ""
-        if self._editing_item is None:
+        if self._editing_item is None or self._edit_scope == "following":
             rrule = self.query_one("#calendar-item-rrule", Input).value.strip()
         return {
             "calendar_id": calendar_id,
@@ -786,6 +978,11 @@ class CalendarItemModal(
                     raise ValueError("Calendar events require start_at")
                 if effective_kind == "todo" and not (effective_start or effective_due):
                     raise ValueError("Calendar todos require due_at or start_at")
+            if self._edit_scope == "following" and fields["rrule"]:
+                changed["recurrence"] = CalendarRecurrenceRequest(
+                    rrule=fields["rrule"],
+                    timezone=fields["timezone"] or None,
+                )
             patch = CalendarItemUpdateRequest(**changed)
         except (PydanticValidationError, ValueError) as exc:
             self._show_error(_format_pydantic_error(exc))
@@ -1764,6 +1961,7 @@ __all__ = [
     "CalendarCreateModal",
     "CalendarItemModal",
     "CalendarLinksModal",
+    "CalendarOccurrenceScopeModal",
     "CalendarReminderModal",
     "CalendarTagsModal",
 ]
