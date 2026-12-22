@@ -144,6 +144,11 @@ async def test_speech_pending_edit_capture_rejects_older_queued_projection(
         await pilot.pause()
         assert screen._speech_tts_draft_snapshot is None
         screen.handle_speech_tts_draft_modified(obsolete)
+        # The message is a published one, so the handler skips it; the
+        # publish's closed-owner check must reject its snapshot too.
+        CATEGORY_PANELS[SettingsCategoryId.SPEECH_TTS].publish(
+            screen, panel, obsolete.snapshot
+        )
         assert screen._speech_tts_draft_snapshot is None
         await _open_speech_tts(host, pilot)
         await _settle(pilot)
@@ -151,6 +156,10 @@ async def test_speech_pending_edit_capture_rejects_older_queued_projection(
         current = screen._speech_tts_draft_snapshot
         assert replacement is not panel
         screen.handle_speech_tts_draft_modified(obsolete)
+        # Likewise the replaced-owner check.
+        CATEGORY_PANELS[SettingsCategoryId.SPEECH_TTS].publish(
+            screen, panel, obsolete.snapshot
+        )
         assert screen._speech_tts_draft_snapshot is current
 
 
