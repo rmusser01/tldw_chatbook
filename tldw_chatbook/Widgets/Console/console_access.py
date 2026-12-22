@@ -56,6 +56,10 @@ class ConsoleAccessModal(SafeModalDismissMixin, ModalScreen[str | None]):
                 )
                 yield Button("Close", id="access-close", compact=True)
 
+    def on_mount(self) -> None:
+        # A read may finish after compose but before mount; show its result.
+        self.call_after_refresh(lambda: self.update_view(self.view))
+
     def update_view(self, view: AccessView) -> None:
         """Keep keyboard focus and disclosure state across refreshes."""
         self.view = view
