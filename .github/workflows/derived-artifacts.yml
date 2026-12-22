@@ -1192,9 +1192,9 @@ jobs:
     # shards took 26-45 min against about 29 recorded test-minutes, and shard 5
     # was cancelled at 45 min with no failed test five times on 2026-12-22
     # (#3569 twice and #4026 at 97-100%, #4257 and #4322 at 88-89%). The
-    # 12-20..12-22 nightlies (hybrid) refreshed the stream times and gave 508
-    # untimed entries a serial time estimated from them; the other 2,825 timed
-    # entries keep their 2026-11-29 serial seconds. Re-dealt, the heaviest shard
+    # 12-20..12-22 nightlies (hybrid) refreshed the stream times, gave 508
+    # untimed entries a serial time estimated from them and 2 a new serial time;
+    # the other 2,825 timed entries keep their 2026-11-29 serial seconds. Re-dealt, the heaviest shard
     # records 33.6 test-minutes: 70% of the 48.25 min this cap leaves after the fixed
     # 1.75 and 5 min for a hung test's report (test_ui_lane_durations.py reads
     # this cap). 55 holds on GitHub-hosted runners only: the ADR-359 self-hosted
