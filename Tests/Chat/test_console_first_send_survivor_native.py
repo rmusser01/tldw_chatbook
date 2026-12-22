@@ -421,9 +421,18 @@ def test_ordinary_body_error_and_global_workspace_close_refusal_keep_custody(tmp
     source = "    source = preparation.capture_console_received_configuration_preparation(app, store, controller, session_id=session.id)\n"
     assert script.count(source) == 1
     script = script.replace(source, setup + source, 1)
-    spawn = "fence(SPAWN_TOOL_NAME, {'task': 'survive original parent'})"
-    assert script.count(spawn) == 1
-    script = script.replace(spawn, "fence('calculator', {'expression': '2 + 2'})", 1)
+    # The full catalog does not fit this model's direct-schema allowance, so the
+    # reply loads the calculator first, as the runtime tells a model to.
+    reply = """(fence(SPAWN_TOOL_NAME, {'task': 'survive original parent'})
+                   if self.parent_calls == 1 else 'actual parent returned')"""
+    assert script.count(reply) == 1
+    script = script.replace(
+        reply,
+        """{1: fence('load_tools', {'ids': ['calculator']}),
+                   2: fence('calculator', {'expression': '2 + 2'}),
+                   }.get(self.parent_calls, 'actual parent returned')""",
+        1,
+    )
     proof = r"""
     async with asyncio.timeout(60):
         result = await task
