@@ -336,3 +336,31 @@ def test_headless_rpc_rejects_notifications_reply_and_out_of_root_cwd(tmp_path: 
     assert None not in ids
     err_frame = next(f for f in frames if f.get("id") == 2)
     assert err_frame["error"]["code"] == -32602
+
+
+def test_headless_rpc_without_cwd_rejects_arbitrary_per_turn_cwd_and_suppresses_notif_errors(
+    tmp_path: Path,
+):
+    rpc_in = io.StringIO(
+        "\n".join(
+            [
+                json.dumps({"jsonrpc": "2.0", "method": "unknown.notification"}),
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 10,
+                        "method": "turn.submit",
+                        "params": {"prompt": "hi", "cwd": str(tmp_path)},
+                    }
+                ),
+                json.dumps({"jsonrpc": "2.0", "id": 11, "method": "shutdown"}),
+            ]
+        )
+        + "\n"
+    )
+    rpc_out = io.StringIO()
+    server = hc.HeadlessRpcServer(stdin=rpc_in, stdout=rpc_out, cwd=None)
+    assert server.serve_forever() == hc.EXIT_OK
+    frames = [json.loads(line) for line in rpc_out.getvalue().splitlines() if line.strip()]
+    assert [f.get("id") for f in frames] == [10, 11]
+    assert frames[0]["error"]["code"] == -32602

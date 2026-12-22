@@ -272,3 +272,34 @@ def test_mcp_oauth_enforces_https_issuer_csrf_and_incremental_sse():
     assert mcp_interop.resolve_sse_post_endpoint("https://mcp.example.com:443/sse", first) == (
         "https://mcp.example.com:443/messages?session=1"
     )
+
+
+def test_mcp_oauth_validates_origin_before_first_get_and_requires_issuer():
+    called = False
+
+    def _never_called(_url: str):
+        nonlocal called
+        called = True
+        return 200, {}
+
+    client = mcp_interop.McpOAuth21Client(http_get=_never_called)
+    with pytest.raises(ValueError, match="HTTPS"):
+        client.discover_metadata("http://169.254.169.254/latest/meta-data")
+    assert called is False
+
+    # Missing issuer in authorization-server metadata must fail closed
+    client_no_issuer = mcp_interop.McpOAuth21Client(
+        http_get=lambda url: (
+            (404, {})
+            if "protected-resource" in url
+            else (
+                200,
+                {
+                    "authorization_endpoint": "https://mcp.example.com/authorize",
+                    "token_endpoint": "https://mcp.example.com/token",
+                },
+            )
+        )
+    )
+    with pytest.raises(RuntimeError, match="missing required issuer"):
+        client_no_issuer.discover_metadata("https://mcp.example.com/rpc")

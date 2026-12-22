@@ -158,6 +158,25 @@ class _WindowsJobApi:
         if hasattr(kernel32, "ResumeThread"):
             kernel32.ResumeThread.argtypes = [wintypes.HANDLE]
             kernel32.ResumeThread.restype = wintypes.DWORD
+        if hasattr(kernel32, "CreateToolhelp32Snapshot"):
+            kernel32.CreateToolhelp32Snapshot.argtypes = [
+                wintypes.DWORD,
+                wintypes.DWORD,
+            ]
+            kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        if hasattr(kernel32, "Thread32First"):
+            kernel32.Thread32First.argtypes = [wintypes.HANDLE, wintypes.LPVOID]
+            kernel32.Thread32First.restype = wintypes.BOOL
+        if hasattr(kernel32, "Thread32Next"):
+            kernel32.Thread32Next.argtypes = [wintypes.HANDLE, wintypes.LPVOID]
+            kernel32.Thread32Next.restype = wintypes.BOOL
+        if hasattr(kernel32, "OpenThread"):
+            kernel32.OpenThread.argtypes = [
+                wintypes.DWORD,
+                wintypes.BOOL,
+                wintypes.DWORD,
+            ]
+            kernel32.OpenThread.restype = wintypes.HANDLE
 
     def _last_error(self, operation: str) -> OSError:
         error = self._ctypes.get_last_error()

@@ -749,21 +749,28 @@ class HeadlessRpcServer:
                         )
                     continue
                 resolved_cwd = self._cwd
-                if params.get("cwd"):
+                if params.get("cwd") is not None:
+                    if self._cwd is None:
+                        if not is_notification:
+                            self._send_error(
+                                req_id,
+                                -32602,
+                                "Server started without an admitted --cwd root; per-turn cwd is not allowed",
+                            )
+                        continue
                     candidate_cwd = Path(str(params["cwd"])).expanduser().resolve()
-                    if self._cwd is not None:
-                        base_cwd = self._cwd.resolve()
-                        if not (
-                            candidate_cwd == base_cwd
-                            or candidate_cwd.is_relative_to(base_cwd)
-                        ):
-                            if not is_notification:
-                                self._send_error(
-                                    req_id,
-                                    -32602,
-                                    f"Requested cwd {candidate_cwd} is outside admitted root {base_cwd}",
-                                )
-                            continue
+                    base_cwd = self._cwd.resolve()
+                    if not (
+                        candidate_cwd == base_cwd
+                        or candidate_cwd.is_relative_to(base_cwd)
+                    ):
+                        if not is_notification:
+                            self._send_error(
+                                req_id,
+                                -32602,
+                                f"Requested cwd {candidate_cwd} is outside admitted root {base_cwd}",
+                            )
+                        continue
                     if not candidate_cwd.is_dir():
                         if not is_notification:
                             self._send_error(
@@ -794,24 +801,28 @@ class HeadlessRpcServer:
                 with self._state_lock:
                     entry = self._pending_approvals.get(approval_id)
                 if entry is None:
-                    self._send_error(req_id, -32602, f"Unknown approval_id: {approval_id}")
+                    if not is_notification:
+                        self._send_error(req_id, -32602, f"Unknown approval_id: {approval_id}")
                     continue
                 gate, holder = entry
                 holder[0] = approved
                 gate.set()
-                self._send_result(req_id, {"accepted": True})
+                if not is_notification:
+                    self._send_result(req_id, {"accepted": True})
             elif method == "turn.steer":
                 text = str(params.get("message") or "").strip()
                 if text:
                     with self._state_lock:
                         self._steering_queue.append(text)
-                self._send_result(req_id, {"queued": bool(text)})
+                if not is_notification:
+                    self._send_result(req_id, {"queued": bool(text)})
             elif method == "turn.cancel":
                 with self._state_lock:
                     cancel = self._active_cancel
                 if cancel is not None:
                     cancel.set()
-                self._send_result(req_id, {"cancelled": cancel is not None})
+                if not is_notification:
+                    self._send_result(req_id, {"cancelled": cancel is not None})
             elif method == "shutdown":
                 with self._state_lock:
                     cancel = self._active_cancel
@@ -820,10 +831,12 @@ class HeadlessRpcServer:
                     cancel.set()
                 if worker is not None:
                     worker.join(timeout=2.0)
-                self._send_result(req_id, {"ok": True})
+                if not is_notification:
+                    self._send_result(req_id, {"ok": True})
                 return EXIT_OK
             else:
-                self._send_error(req_id, -32601, f"Method not found: {method}")
+                if not is_notification:
+                    self._send_error(req_id, -32601, f"Method not found: {method}")
 
         with self._state_lock:
             worker = self._active_thread
@@ -839,11 +852,31 @@ def run_headless_cli(
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
     turn_runner: HeadlessTurnRunner = default_headless_turn_runner,
+    consent_store_path: Path | None = None,
+    grant_cwd_consent: bool = False,
 ) -> int:
     """Parse headless CLI flags and dispatch to print, json, or rpc mode (no Textual import)."""
     args = build_launch_parser().parse_args(argv)
     mode = args.mode or ("print" if args.print_prompt is not None else "tui")
-    cwd = Path(args.cwd) if args.cwd else None
+    cwd: Path | None = None
+    if args.cwd:
+        try:
+            binding = resolve_cwd_binding(
+                args.cwd,
+                workspace_name=args.workspace,
+                consent_store_path=consent_store_path,
+                grant_consent=grant_cwd_consent,
+            )
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr if stderr is None else stderr)
+            return EXIT_ERROR
+        if consent_store_path is not None and not binding.consent_verified:
+            print(
+                f"error: repository root {binding.root} has not been consented for headless access",
+                file=sys.stderr if stderr is None else stderr,
+            )
+            return EXIT_DENIED
+        cwd = binding.root
 
     if mode == "rpc":
         server = HeadlessRpcServer(

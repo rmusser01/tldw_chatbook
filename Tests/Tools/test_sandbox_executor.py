@@ -72,6 +72,7 @@ def test_seatbelt_and_bwrap_confine_writes_exclusions_and_network(tmp_path: Path
     assert f'(deny file-read* file-write* (subpath "{(repo / ".env").resolve()}"))' in profile
     assert "(deny network*)" in profile
 
+    (repo / "secrets").mkdir()
     bw_policy = sb.SandboxPolicy(
         backend="bwrap",
         mounts=(
@@ -200,3 +201,38 @@ def test_seatbelt_live_executes_and_confines_write_outside_admitted_root(tmp_pat
     assert "CONFINED" in res.stdout_preview
     assert (allowed / "ok.txt").read_text() == "yes"
     assert not (forbidden / "nope.txt").exists()
+
+
+def test_seatbelt_places_home_credential_denies_after_mount_and_scratch_allows(tmp_path: Path):
+    from tldw_chatbook.Tools import sandbox_executor as sb
+
+    policy = sb.SandboxPolicy(
+        backend="seatbelt",
+        mounts=(sb.WorkspaceMountSpec(host_path=tmp_path, container_path="/workspace", read_only=False),),
+        scratch_dir=tmp_path / "scratch",
+    )
+    profile = sb.build_seatbelt_profile(policy)
+    lines = profile.splitlines()
+    last_allow_idx = max(i for i, line in enumerate(lines) if line.startswith("(allow file-write*"))
+    ssh_deny_idx = next(i for i, line in enumerate(lines) if ".ssh" in line and line.startswith("(deny file-read*"))
+    assert ssh_deny_idx > last_allow_idx
+
+
+def test_docker_and_bwrap_skip_missing_exclusions_on_readonly_mounts(tmp_path: Path):
+    from tldw_chatbook.Tools import sandbox_executor as sb
+
+    policy = sb.SandboxPolicy(
+        backend="docker",
+        mounts=(
+            sb.WorkspaceMountSpec(
+                host_path=tmp_path,
+                container_path="/workspace",
+                read_only=True,
+                excluded_relpaths=("does-not-exist.env",),
+            ),
+        ),
+    )
+    docker_argv = sb.build_container_run_argv(policy, ["true"])
+    bwrap_argv = sb.build_bwrap_argv(policy, ["true"])
+    assert not any("does-not-exist.env" in tok for tok in docker_argv)
+    assert not any("does-not-exist.env" in tok for tok in bwrap_argv)

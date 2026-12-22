@@ -623,6 +623,9 @@ def chat_with_openai(
 
     final_api_key = api_key or resolve_provider_api_key(openai_config.get("api_key"))
     if not final_api_key:
+        from tldw_chatbook.LLM_Calls.oauth_subscriptions import resolve_oauth_subscription_bearer
+        final_api_key = resolve_oauth_subscription_bearer("openai", loaded_config_data)
+    if not final_api_key:
         logger.error("OpenAI: API key is missing.")
         raise ChatConfigurationError(
             provider="openai", message="OpenAI API Key is required but not found."
@@ -1616,9 +1619,12 @@ def chat_with_anthropic(
         subscription_token = _sub_cred.access_token
         logger.debug("Anthropic: using Claude subscription credential (read-only).")
     elif not final_api_key:
-        raise ChatConfigurationError(
-            provider="anthropic", message="Anthropic API Key is required."
-        )
+        from tldw_chatbook.LLM_Calls.oauth_subscriptions import resolve_oauth_subscription_bearer
+        subscription_token = resolve_oauth_subscription_bearer("anthropic", loaded_config_data)
+        if not subscription_token:
+            raise ChatConfigurationError(
+                provider="anthropic", message="Anthropic API Key is required."
+            )
     else:
         logger.debug("Anthropic: API key provided.")
 
