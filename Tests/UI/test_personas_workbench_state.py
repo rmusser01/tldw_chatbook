@@ -112,8 +112,8 @@ async def test_restart_restores_selection_open_collapsed_and_geometry(
     mock_app_instance.runtime_backend = "local"
     mock_app_instance.character_persona_scope_service = scope
     mock_app_instance.persona_buddy_controller = controller
-    mock_app_instance.ensure_persona_buddy_controller = (
-        lambda: mock_app_instance.persona_buddy_controller
+    mock_app_instance.ensure_persona_buddy_controller = lambda: (
+        mock_app_instance.persona_buddy_controller
     )
     mock_app_instance.reconcile_persona_buddy_view = AsyncMock(return_value=True)
 
@@ -369,7 +369,11 @@ class TestPreviewRestore:
         app2 = _RestoringPersonasTestApp(mock_app_instance, saved)
         async with app2.run_test() as pilot2:
             screen2 = await _mounted(pilot2)
-            await wait_until(pilot2, lambda: screen2._pending_restore is None)
+            await wait_until(
+                pilot2,
+                lambda: screen2._pending_restore is None,
+                what="pending restore applied",
+            )
             readout = str(
                 screen2.query_one("#personas-preview-provider", Static).renderable
             )
@@ -412,7 +416,11 @@ class TestPreviewRestore:
         app2 = _RestoringPersonasTestApp(mock_app_instance, saved)
         async with app2.run_test() as pilot2:
             screen2 = await _mounted(pilot2)
-            await wait_until(pilot2, lambda: screen2._pending_restore is None)
+            await wait_until(
+                pilot2,
+                lambda: screen2._pending_restore is None,
+                what="pending restore applied",
+            )
             pane2 = screen2.query_one(PersonasPreviewPane)
             assert pane2.greeting_text == "Greetings, traveller."
             # the chosen greeting index survives the round-trip (task-438 review)
@@ -448,7 +456,11 @@ class TestPreviewRestore:
         app2 = _RestoringPersonasTestApp(mock_app_instance, saved)
         async with app2.run_test() as pilot2:
             screen2 = await _mounted(pilot2)
-            await wait_until(pilot2, lambda: screen2._pending_restore is None)
+            await wait_until(
+                pilot2,
+                lambda: screen2._pending_restore is None,
+                what="pending restore applied",
+            )
             pane2 = screen2.query_one(PersonasPreviewPane)
             assert screen2.preview.seeded_for == "char-1"
 
