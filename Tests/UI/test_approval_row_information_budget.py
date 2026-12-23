@@ -305,12 +305,12 @@ async def test_the_longest_decision_label_paints_on_one_line():
 
 
 @pytest.mark.asyncio
-async def test_the_reused_single_row_keeps_a_live_scope_line_below_its_controls():
+async def test_the_reused_single_row_keeps_a_live_scope_line_above_its_controls():
     """`_update_mounted_single_row` rebuilds the controls in place.
 
-    It appends the replacement `Horizontal`, so an unhandled scope line ends
-    up ABOVE the controls it annotates -- and bound to the previous round's
-    Select, which no longer exists.
+    The scope line is read before the controls (TASK-45500.1), so the
+    replacement `Horizontal` must land below it -- and the line must follow
+    the new Select, not the previous round's, which no longer exists.
     """
     from textual.containers import Horizontal
     from textual.widgets import Select
@@ -346,7 +346,7 @@ async def test_the_reused_single_row_keeps_a_live_scope_line_below_its_controls(
             for i, k in enumerate(kinds)
             if k != "controls" and "approval-row-scope" in k
         )
-        assert scope_at > controls_at, f"scope line above the controls: {kinds}"
+        assert scope_at < controls_at, f"scope line below the controls: {kinds}"
 
         scope = app.query_one(".approval-row-scope", Static)
         assert _text(scope) == DECISION_SCOPE_COPY["approve_once"]

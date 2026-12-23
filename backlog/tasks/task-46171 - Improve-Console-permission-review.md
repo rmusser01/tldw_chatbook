@@ -56,6 +56,8 @@ Rebased onto dev `3386f816d3` on 2026-12-22 without conflicts and renumbered the
 
 First-open deadline misses: the row and painted waits took up to 21 s on clean dev and 33 s here against a 5 s budget, and both pass with a longer wait. The cause is machine load, not a mount race, so only the test deadlines changed.
 
+Two card tests that also fail on dev were corrected: the scope-line test asserted the order that TASK-45500.1 reversed, and the Escape test read Details before its worker finished. The diagnostic inventory gains one fixed-text debug line for an unavailable saved-input hint.
+
 Live check on a scratch profile with a scripted model, 160×50 and 80×24: composer typing stays in the composer, Keys, options, Details, Grants and Escape work, instructions survive a chat switch and reach the model as user text, and a denied write creates no file.
 
 Not done: the participant usability study below, so its timing and comprehension targets are unmeasured. Details masks recognized keys and token formats only, so a `password = …` line inside file content stays readable there, as on dev.
