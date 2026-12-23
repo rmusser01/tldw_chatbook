@@ -101,6 +101,7 @@ ChatApprovalCard.ds-approval-card {
    wrap and push Deny below the fold. */
 .approval-row-decision > SelectOverlay {
   width: auto;
+  max-width: $ds-size-76;
   constrain: inside inside;
 }
 

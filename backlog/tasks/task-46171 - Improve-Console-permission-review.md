@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-11T18:00:00Z'
-updated_date: '2026-12-12T05:42:17Z'
+updated_date: '2026-12-22T19:10:00Z'
 labels:
   - console
 dependencies: []
@@ -45,6 +45,20 @@ Reason: Extend the review interaction defined by ADR-235, ADR-299 and ADR-332.
 Implemented [ADR-430](../decisions/430-console-permission-review.md) in the Console card, presentation snapshot, draft and MCP provider. Added request-only edit previews, saved-input hints, expanded scope explanations, Grants navigation, explicit keyboard review, optional instructions with discard, and outstanding batch counts. Rebuilt the CSS bundle and updated the Console guide and architecture reference. Pending requests display `~~ Approval Required ~~` in bold while finishing requests keep the existing status. Verified the mounted title at four terminal sizes and refreshed the guide image using a sample edit. No grant or dispatch policy changes.
 
 The initial implementation passed 324 distinct targeted tests across runs, including compact production Console focus, keyboard replacement, denial delivery, provider hints and token governance. Changed ranges pass formatting and introduce no lint findings. Baseline checks on dev show three B905 findings in the provider, three unused imports in the diagnostic probe and existing formatting drift. Participant timing and comprehension targets remain unmeasured.
+
+Rebased onto dev `3386f816d3` on 2026-12-22 without conflicts and renumbered the ADR from 401 to 430. Two independent local reviews stood in for Qodo. Fixes made after the rebase:
+
+- Request text and trusted facts no longer share a widget. The action and target, shell directory, stated reason, advisory summary and preview sit behind a bar on every painted line, so a word-wrapped path or reason cannot pose as the profile or scope line.
+- `fs_patch` names the files its own parser would write. Its preview is hidden when a secret sits behind the `+`/`-` column.
+- Replacing a request while its instructions panel opened crashed the card; it no longer does.
+- Typed instructions survive a chat switch and never move to a changed request. Escape from options returns to Keys. The Keys hint and the Deny button both say "Deny and send" when text will be sent. Expanded choices fit on one line, and long profile names wrap.
+- The saved-input hint no longer takes part in authority equality, which had removed the wider choices from grouped calls.
+
+First-open deadline misses: the row and painted waits took up to 21 s on clean dev and 33 s here against a 5 s budget, and both pass with a longer wait. The cause is machine load, not a mount race, so only the test deadlines changed.
+
+Live check on a scratch profile with a scripted model, 160×50 and 80×24: composer typing stays in the composer, Keys, options, Details, Grants and Escape work, instructions survive a chat switch and reach the model as user text, and a denied write creates no file.
+
+Not done: the participant usability study below, so its timing and comprehension targets are unmeasured. Details masks recognized keys and token formats only, so a `password = …` line inside file content stays readable there, as on dev.
 <!-- SECTION:NOTES:END -->
 
 ## Usability validation

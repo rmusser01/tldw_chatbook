@@ -259,7 +259,11 @@ def _captured_row_profile(row: ApprovalRowView, entry: Mapping[str, Any]) -> str
     """Name the profile and location that own this request's permission."""
     owner = row.authority
     warning = _PATH_PRECHECK_SUFFIX if entry.get("path_precheck_failed") else ""
-    text = f"Profile: {owner.profile_label} · {owner.location_label}{warning}"
+    # A shell's location is the directory the request chose; the barred
+    # metadata block already shows it.
+    chosen = owner.provider_kind == "raw_shell"
+    location = "" if chosen else f" · {owner.location_label}"
+    text = f"Profile: {owner.profile_label}{location}{warning}"
     if owner.has_saved_inputs:
         text += "\nSaved input rules did not authorize this request. Review inputs in Details."
     return text
@@ -771,7 +775,9 @@ class ChatApprovalCard(Container):
         # __init__). markup=True because the dim/italic styling requires
         # markup; the payload text goes through rich's ``escape()`` before
         # it lands here, so brackets in model output cannot inject tags.
-        summary = Static("", id="approval-summary", markup=True)
+        summary = Static(
+            "", id="approval-summary", classes="approval-row-request", markup=True
+        )
         summary.display = False
         yield summary
         # task-17500: built hidden, like the deadline above -- see __init__.
@@ -1632,7 +1638,7 @@ class ChatApprovalCard(Container):
                     Static(
                         _raw_shell_metadata(entry),
                         markup=False,
-                        classes="approval-row-raw-metadata",
+                        classes="approval-row-raw-metadata approval-row-request",
                     ),
                     Static(
                         "DANGER: "
@@ -1676,6 +1682,7 @@ class ChatApprovalCard(Container):
                         f"[dim italic]{CONTEXT_LABEL} {escape(context)}[/dim italic]",
                         markup=True,
                         id=f"approval-context-{generation}-{index}",
+                        classes="approval-row-request",
                     )
                 )
             if single_row:

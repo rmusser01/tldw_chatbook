@@ -647,9 +647,9 @@ Read the action and target first. **Agent stated reason** is the model's explana
 Check the actual command and working directory or the file and proposed changes
 before deciding. A local edit shows the requested removal (−) and insertion (+).
 Write previews show proposed contents. Patch previews show supplied patch text,
-and the target line names the files the patch would write. The action and target
-and every preview line start with a vertical bar: that text comes from the
-request, not from Chatbook. The profile, scope and policy lines carry no bar.
+and the target line names the files the patch would write. The action and target,
+a shell command's directory, **Agent stated reason** and every preview line start
+with a vertical bar: that text comes from the request, not from Chatbook. The profile, scope and policy lines carry no bar.
 A preview that looks like it holds a password, key or token is hidden, but
 **Details** masks only recognized keys and token formats and may still show it.
 These bounded excerpts use the request alone. The file may have changed and no

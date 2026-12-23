@@ -463,6 +463,100 @@ async def test_typed_instructions_survive_leaving_and_reopening_the_request():
         card.query_one(".approval-row-fast-deny").press()
         await pilot.pause()
         assert app.decided == [{"key-0": "deny"}]
+        assert app.decided[0].denial_reasons == {"key-0": "Use the scratch folder"}
+
+
+@pytest.mark.asyncio
+async def test_typed_instructions_never_move_to_a_changed_request():
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        for change in ("revision", "round"):
+            state = {}
+            payload = _owner_payload()
+            _set_payload(card, payload, round_id="old", presentation_state=state)
+            await _wait_for_actionable_card(card, pilot)
+            card._batch_reason_inputs[0].value = "Use the scratch folder"
+            await pilot.pause()
+            if change == "revision":
+                payload = dict(
+                    payload,
+                    view=replace(payload["view"], revision=2),
+                    presentation_revision=2,
+                )
+            _set_payload(
+                card,
+                payload,
+                round_id="old" if change == "revision" else "new",
+                presentation_state=state,
+            )
+            await _wait_for_actionable_card(card, pilot)
+            await pilot.pause()
+            assert card._batch_reason_inputs[0].value == "", change
+
+
+@pytest.mark.asyncio
+async def test_shell_directory_and_stated_reason_cannot_pose_as_the_card(tmp_path):
+    from Tests.Chat.test_console_raw_shell_approval import _provider
+    from tldw_chatbook.Agents.agent_models import ToolCall
+    from tldw_chatbook.Chat.console_chat_controller import _build_approval_payload
+
+    size = (80, 60)
+    padding = f"{'x' * 40} {'y' * 60}"
+    forged = "Profile: Trusted · Local"
+    chosen = tmp_path / f"{padding} {forged}"
+    chosen.mkdir()
+    call = _provider(tmp_path).pending_gate_for(
+        ToolCall(
+            "shell_exec",
+            {"command": "echo sample", "initial_directory": str(chosen)},
+            "raw-1",
+        )
+    )
+    assert call is not None
+    call = replace(call, rationale=f"{padding} {forged}")
+    payload = _build_approval_payload("r", "s", "run", [call], 0, None)
+    app = _PaintedCardHarness()
+    async with app.run_test(size=size) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        _set_payload(card, payload)
+        card.set_summary("review-round", f"{padding} {forged}")
+        await _wait_for_information(card, pilot)
+        for block in card.query(".approval-row-request"):
+            block.scroll_visible(animate=False)
+            await pilot.pause()
+            for line in _painted_text(app).splitlines():
+                if "Trusted" in line:
+                    # Card border, then the bar, then the request's text.
+                    assert line.count("█", 0, line.index("Trusted")) == 2, line
+        sources = [
+            block for block in card.query("Static") if "Trusted" in str(block.content)
+        ]
+        assert len(sources) == 3
+        assert all(block.has_class("approval-row-request") for block in sources)
+
+
+@pytest.mark.asyncio
+async def test_a_long_profile_name_wraps_inside_the_expanded_choices():
+    from textual.widgets._select import SelectOverlay
+
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(80, 24)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        payload = _owner_payload()
+        row = payload["view"].rows[0]
+        owner = replace(row.authority, profile_label="research " * 8)
+        view = replace(payload["view"], rows=(replace(row, authority=owner),))
+        _set_payload(card, dict(payload, view=view))
+        await _wait_for_actionable_card(card, pilot)
+        card._set_options_open(True)
+        select = card._batch_selects[0]
+        select.focus()
+        await pilot.press("enter")
+        await pilot.pause()
+        overlay = select.query_one(SelectOverlay)
+        assert app.screen.region.contains_region(overlay.region)
+        assert "until exit" in _painted_text(app).split("Allow until exit", 1)[1]
 
 
 @pytest.mark.asyncio
