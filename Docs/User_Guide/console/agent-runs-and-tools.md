@@ -840,7 +840,9 @@ A header's credential is one base64-style word that ends there, so
   the wrapper (`sudo`, `env` …), its options and their values, `NAME=x`,
   and the program itself. Each may hold only letters, digits and
   `. _ + / : -`, and the options, their values and `NAME=x` may also hold
-  `=`; otherwise the program is not known and curl's `-u` and mysql's `-p`
+  `=`, `,`, `@`, `%` and an empty `{}` (so `xargs -I {} curl` and
+  `sudo --preserve-env=PATH,HOME curl` still hide, while `{a,b}` does not);
+  otherwise the program is not known and curl's `-u` and mysql's `-p`
   show. Under a
   shell, `["sed -i/curl", "-u", …]`, `[">/tmp/curl", "sed", …]` and
   `["X=/curl", "sed", …]` run `sed`, and `["env", "-u", ">", "curl", "v",

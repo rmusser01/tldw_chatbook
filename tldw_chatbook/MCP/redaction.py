@@ -104,7 +104,15 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
   backtick, ``\\``, ``"``, ``'``, the pattern characters ``*``, ``?`` and
   ``[``, brace expansion's ``{`` and ``}``, ``~`` and ``#``; ``=`` is
   allowed after the first word only, since a shell reads an assignment only
-  before the command name. ``["X=/curl", "sed", ...]`` runs sed under a
+  before the command name. The words between also take ``,``, ``@``, ``%``
+  and an empty ``{}`` (round 29: ``xargs -I {}``, ``sudo -u u@d`` and
+  ``--preserve-env=PATH,HOME`` showed): a ``,`` matters only inside a brace
+  expansion, which needs a ``{`` with content before its ``}``; ``@``
+  expands only as ``$@`` or ``@(``, which need ``$`` or ``(``; ``%`` is a
+  job spec only as a command word, which these words never are; and an
+  empty ``{}`` is never expanded. A ``{`` must be followed at once by ``}``,
+  so ``{,}``, ``{a}`` and ``{a,b}`` still fail.
+  ``["X=/curl", "sed", ...]`` runs sed under a
   shell, and ``["env", "-u", ">", "curl", "v", "sed", ...]`` redirects into
   a file named curl and runs sed; both show. The price: a ``\\``, ``$``,
   ``*`` or space in those words shows curl's and mysql's passwords
@@ -535,9 +543,10 @@ _WRAPPERS = {
 _ASSIGN_ARG_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.S)  # a ``NAME=x`` that env and sudo read
 #: Round 28: words a shell reads as themselves (Rule A's argv note): a
 #: program word, wrapper name or ``program`` key (round 26), and the
-#: wrapper options, values and ``NAME=x`` after the first word.
+#: wrapper options, values and ``NAME=x`` after the first word (round 29:
+#: with ``,``, ``@``, ``%`` and an empty ``{}``).
 _PROGRAM_WORD_RE = re.compile(r"[A-Za-z0-9._+/:-]++")
-_LITERAL_ARG_RE = re.compile(r"[A-Za-z0-9._+/:=-]++")
+_LITERAL_ARG_RE = re.compile(r"(?:[A-Za-z0-9._+/:=,@%-]|\{\})++")
 _SPAN_PATTERNS = (  # token patterns are run separately: they extend
     # Userinfo up to the LAST @ before the host: a password may hold an @.
     # Round 18: only ``info`` hides; the scheme picks a ``git-remote-*``.

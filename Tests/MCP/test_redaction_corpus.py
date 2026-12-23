@@ -1061,6 +1061,12 @@ STRUCTURED = [
         ["sudo", "sed -i/curl"], [">/tmp/curl", "sed"], ["2>/tmp/curl", "sed"], ["</tmp/curl", "sed"],
         ["X=/curl", "sed"], ["X=/env", "curl"], ["env", ">/tmp/curl", "sed"], ["env", "-u", ">", "curl", "v", "sed"])],
     ({"command": "C:\\bin\\curl.exe", "args": ["-u", "a:S1"]}, None),  # the price: a \ in a key too
+    # Round 29 (m1): the words between may hold ``,``, ``@``, ``%`` and an
+    # empty ``{}``, which a shell passes through; a ``{`` with content fails.
+    *[({"argv": [*lead, "curl", "-u", "a:S1"]}, {"argv": [*lead, "curl", "-u", "a:***"]}) for lead in (
+        ["xargs", "-I", "{}"], ["xargs", "-I{}"], ["xargs", "-i{}"], ["xargs", "-I", "%"], ["xargs", "-d", ","],
+        ["sudo", "--preserve-env=PATH,HOME"], ["sudo", "-u", "u@d"], ["env", "A=a,b"], ["env", "A=@x"])],
+    *[({"argv": ["xargs", "-I", braces, "curl", "-u", "a:S1"]}, None) for braces in ("{,}", "{a,b}", "{a}")],
     *[({"argv": [*lead, "-u", "a:SECRET1", "https://h"]}, {"argv": [*lead, "-u", "a:***", "https://h"]}) for lead in (
         ["sudo", "--login", "curl"], ["env", "--ignore-environment", "curl"], ["xargs", "--null", "curl"])],
     # Round 16 (M1): an MCP command or url argument keeps its URL as written.

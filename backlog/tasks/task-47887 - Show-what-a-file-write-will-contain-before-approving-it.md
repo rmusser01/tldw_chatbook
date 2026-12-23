@@ -678,7 +678,7 @@ Round 28 (2026-12-23, the round-27 review of 1be701fabf: 1 Minor; one commit).
   - `_program_at` now returns None unless two checks pass:
     - every wrapper name and the program word match `_PROGRAM_WORD_RE` (`[A-Za-z0-9._+/:-]`);
     - every word before the program matches `_LITERAL_ARG_RE`, which is the same class plus `=`.
-  - The classes come from POSIX quoting. They leave out every character that is special in a word: whitespace, `| & ; < > ( ) $`, the backtick, `\ " '`, `* ? [`, `{ }`, `~` and `#`. `=` is allowed only after the first word, because a shell reads an assignment only before the command name. No existing row needed `,`, `@` or `%`, so neither class has them.
+  - The classes come from POSIX quoting. They leave out every character that is special in a word: whitespace, `| & ; < > ( ) $`, the backtick, `\ " '`, `* ? [`, `{ }`, `~` and `#`. `=` is allowed only after the first word, because a shell reads an assignment only before the command name. No existing row needed `,`, `@` or `%`, so neither class had them. That was too narrow: round 29 added them, with an empty `{}`, to `_LITERAL_ARG_RE` after the review found `xargs -I {}` and `--preserve-env=PATH,HOME` showing.
   - `\` is out of both classes, for keys too, since `_PROGRAM_WORD_RE` is also the key check. A shell reads `\` as an escape, so the invariant has no exceptions.
     - The price, stated in the docstring and the User Guide: `C:\Windows\System32\curl.exe` as argv[0], and `C:\bin\curl.exe` as a key, show curl's password. This sits beside the existing `C:\Program Files` price.
     - The argv[0] row changed from a hide row to a show row. No `C:\bin\curl.exe` or `y\curl` hide row existed, so the key row is new.
@@ -705,6 +705,38 @@ Round 28 (2026-12-23, the round-27 review of 1be701fabf: 1 Minor; one commit).
   - `Tests/MCP` alone: 3179 passed, 13 failed. 11 are the known reds. The other 2 are the `test_external_catalog_worker_ownership` custody[False] and custody[True] timing flakes, which passed when run alone three times.
   - Ratchets, run serially: 265 passed. `ruff --select F`, `ruff_gate.py` and the markup check pass. `preflight.sh`, run with a scratch HOME, passes.
 - redaction.py: 1416 -> 1441 lines. 5 code lines are changed or added (2 of them new), 3 are comment lines, and the rest are docstring.
+
+Round 29 (2026-12-23, the round-28 review of 96e9e8edbc: 1 Minor, display only; one commit).
+
+- m1: round 28's in-between class, `_LITERAL_ARG_RE`, was narrower than POSIX needs. `,`, `@`, `%` and an empty `{}` all reach the program unchanged in bash 5 and dash (the reviewer's `r28/literal_out.txt` and `r28/braces_out.txt`), yet these shapes showed curl's password:
+  - `xargs -I {}`, `xargs -I{}` and `xargs -i{}`;
+  - `xargs -I %` and `xargs -d ,`;
+  - `sudo --preserve-env=PATH,HOME` and `sudo -u u@d`;
+  - `env A=a,b` and `env A=@x`.
+
+  `xargs -I {}` had hidden at round 27, so this was a round-28 regression.
+  - `_LITERAL_ARG_RE` is now `(?:[A-Za-z0-9._+/:=,@%-]|\{\})++`, and `_PROGRAM_WORD_RE` is unchanged. The docstring gives the reason for each addition:
+    - `,` matters only inside a brace expansion, which needs a `{` with content before its `}`;
+    - `@` expands only as `$@` or `@(`, which need `$` or `(`;
+    - `%` is a job spec only as a command word, and these words never are one;
+    - an empty `{}` is never expanded.
+  - A `{` must be followed at once by `}`, so `{,}`, `{a}` and `{a,b}` still fail. Bash expands `{,}`, though the reviewer's run shows it leaves `{a}` literal.
+  - Rows:
+    - nine hide rows, which are the shapes above;
+    - three show rows: `xargs -I` with `{,}`, `{a,b}` and `{a}`.
+- Verified on fix/console-ux-E-chrome, 2026-12-23. Line 1 of every log gives 96e9e8edbc plus the git blob ids of the changed files.
+  - Tests first: on 96e9e8edbc's redaction.py, 9 of 1580 are red, all of them the new hide rows. The three show rows pass there, as pins should.
+  - Mutations: 5 of 5 red (`r29_mut.py`), each checked in memory first, and redaction.py was unchanged afterwards (cmp). This covers the over-narrowing that round 28's battery missed. Red count per mutant:
+    - `,` dropped: 3;
+    - the `\{\}` alternative dropped: 3;
+    - any `{…}` allowed (`\{[^}]*\}`): 3, the brace show rows;
+    - `@` dropped: 2;
+    - `%` dropped: 1.
+  - Redaction plus every approval suite: 1580 passed.
+  - `Tests/UI/test_mcp_servers_mode.py` plus `Tests/UI/test_mcp_workbench.py`: 432 passed.
+  - `Tests/MCP` alone: 3194 passed, 10 failed, and all 10 are the known reds.
+  - Ratchets, run serially: 265 passed. `ruff --select F`, `ruff_gate.py` and the markup check pass. `preflight.sh`, run with a scratch HOME, passes.
+- redaction.py: 1441 -> 1450 lines. One code line changed (the class); the other changes are 1 comment line and 8 docstring lines.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
