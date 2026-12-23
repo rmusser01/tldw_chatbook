@@ -23029,7 +23029,7 @@ def reject_incompatible_preview(db_path: str | Path) -> None:
 def _reject_incompatible_preview_target(selected: Path, identity: stat_result) -> None:
     from .private_sqlite import connect_private_sqlite
 
-    deadline = time.monotonic() + 5.0
+    deadline = time.monotonic() + 60.0
     connection = connect_private_sqlite(
         "db.chachanotes.read",
         selected,

@@ -1077,7 +1077,7 @@ def _reject_incompatible_preview_target(selected: Path, identity: stat_result) -
     from .mobile_preview_lineage import _reject_preview_connection
     from .private_sqlite import connect_private_sqlite
 
-    deadline = time.monotonic() + 5.0
+    deadline = time.monotonic() + 60.0
     connection = connect_private_sqlite(
         "db.workspaces.preflight",
         selected,

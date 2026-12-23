@@ -725,7 +725,11 @@ def _existing_preview_target(path: str | Path):
 
 
 def _reject_preview_connection(connection, family, deadline):
-    """Inspect only fixed schema names/stamps in one bounded live read snapshot."""
+    """Inspect only fixed schema names/stamps in one bounded live read snapshot.
+
+    Every ordinary open of these stores runs this check, so callers allow 60 s:
+    a busy computer must not fail startup. Lock waits keep their own 5 s limit.
+    """
     if family not in {"chat", "workspaces", "runs"}:
         raise ValueError("preview_preflight_family_invalid")
     connection.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
@@ -790,7 +794,7 @@ def _reject_incompatible_runs_preview(db_path: str | Path) -> None:
     if target is None:
         return
     selected, identity = target
-    deadline = time.monotonic() + 5.0
+    deadline = time.monotonic() + 60.0
     connection = connect_private_sqlite(
         "db.agent_runs.read",
         selected,

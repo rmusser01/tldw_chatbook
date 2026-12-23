@@ -106,6 +106,34 @@ def test_actual_constructor_refuses_preview_before_writer_setup(
             assert Path(str(path) + "-shm").exists()
 
 
+@pytest.mark.parametrize("family", ["chat", "workspaces", "runs"])
+def test_a_slow_computer_does_not_fail_the_check_every_open_runs(
+    tmp_path, monkeypatch, family
+):
+    """Startup runs this on each store: 20 s of delay must not refuse a good one."""
+    import time
+
+    from tldw_chatbook.DB import private_sqlite
+
+    path = tmp_path / (family + ".db")
+    _preview(path, family, 1, None).close()
+    opened = []
+    connect = private_sqlite.connect_private_sqlite
+    clock = time.monotonic
+
+    def slow(*args, **kwargs):
+        connection = connect(*args, **kwargs)
+        opened.append(kwargs["timeout"])
+        monkeypatch.setattr(time, "monotonic", lambda: clock() + 20)
+        return connection
+
+    monkeypatch.setattr(private_sqlite, "connect_private_sqlite", slow)
+    reject_incompatible_console_stores(
+        *(tmp_path / (name + ".db") for name in ("chat", "workspaces", "runs"))
+    )
+    assert opened == [5.0]
+
+
 def test_all_selected_stores_checked_before_first_owner_upgrade(tmp_path):
     paths = tuple(tmp_path / name for name in ("chat.db", "workspaces.db", "runs.db"))
     for path, family, version, marker in zip(
