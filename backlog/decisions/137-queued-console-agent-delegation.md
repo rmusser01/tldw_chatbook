@@ -319,8 +319,11 @@ Retained continuation requires the original run store. For queued work, it
 also requires a wake authorized for the original chain and the retained
 source owners on its active path. Check before transcript or route access and
 again before child admission. Temporary work additionally requires the
-original live scope, which Save or close revokes. Ordinary Main can inspect or
-steer the live child through existing controls.
+original live scope, which Save or close revokes. In a Temporary Chat no turn
+reads or steers an agent whose run is in the other store: a turn's own steps are
+kept, so they would carry that agent's text across. An ordinary Main there is only
+told how many private agents are running. In a saved Chat, ordinary Main can inspect
+or steer the live child through existing controls.
 
 ## Alternatives considered
 

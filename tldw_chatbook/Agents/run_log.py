@@ -481,6 +481,7 @@ class RunLogWriter:
         root: Path | None = None,
         access_scope: Callable[[], ContextManager[Path]] | None = None,
         on_bound: Callable[[str, Path], None] | None = None,
+        enabled: bool = True,
     ) -> None:
         """Build an UNBOUND writer. Explicit args override ``[agents]`` config.
 
@@ -496,7 +497,10 @@ class RunLogWriter:
                 every filesystem access.
             on_bound: Optional callback receiving the primary run id and
                 resolved confinement root after a successful bind.
+            enabled: False for a run that may leave no file, whatever the
+                settings say.
         """
+        self._enabled = enabled
         # Coerce dir_name defensively using shared helper.
         if dir_name is not None:
             self._dir_name = _coerce_dir_name(dir_name, DEFAULT_DIR_NAME)
@@ -560,7 +564,7 @@ class RunLogWriter:
             return
         self._bind_attempted = True
 
-        if not _setting("run_log_enabled", True):
+        if not self._enabled or not _setting("run_log_enabled", True):
             self._active = False
             return
         try:

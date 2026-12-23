@@ -129,6 +129,9 @@ class FleetHandle:
     managed_resume_pin: str | None = dataclasses.field(default=None, repr=False)
     managed_resume_run_id: str | None = None
     managed_resume_handle_id: str | None = None
+    # Its run is only in a Temporary Chat's memory (TASK-41285). A turn whose own
+    # steps are saved must not be told its task, nor the two steer each other.
+    private: bool = False
     # Frozen run selection; no endpoint credentials or sampling parameters.
     resolved_provider: str | None = None
     resolved_model: str | None = None
@@ -270,6 +273,7 @@ class FleetCoordinator:
         definition_wall_seconds: float | None = None,
         resolved_provider: str | None = None,
         resolved_model: str | None = None,
+        private: bool = False,
     ) -> FleetHandle | None:
         """Reserve a slot for a new task, returning a handle or None if at cap.
 
@@ -283,6 +287,8 @@ class FleetCoordinator:
                 a later retention/resume can see it (finding 7).
             resolved_provider: Frozen provider selection for this child.
             resolved_model: Frozen model selection for this child.
+            private: Whether the child's run is only in a Temporary Chat's
+                memory.
 
         Returns:
             A copy of the new FleetHandle if a slot is available, else
@@ -315,6 +321,7 @@ class FleetCoordinator:
                 definition_wall_seconds=definition_wall_seconds,
                 resolved_provider=resolved_provider,
                 resolved_model=resolved_model,
+                private=private,
             )
             self._handles[handle_id] = handle
             self._live_ids.add(handle_id)
@@ -739,6 +746,11 @@ class FleetCoordinator:
             if handle_id not in self._handles:
                 return None
             return self._copy_with_queued(self._handles[handle_id])
+
+    def private_live(self) -> bool:
+        """Whether a child still uses a Temporary Chat's in-memory run store."""
+        with self._lock:
+            return any(self._handles[live].private for live in self._live_ids)
 
     def snapshot(self) -> list[FleetHandle]:
         """Return a snapshot of all handles.

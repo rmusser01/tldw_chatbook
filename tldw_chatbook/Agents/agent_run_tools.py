@@ -458,6 +458,12 @@ class AgentRunTools:
             if not launched:
                 self.sub_agent_spawns -= 1
 
+    def _shares_store(self, handle: FleetHandle) -> bool:
+        """Whether an agent's run is kept where this turn's own steps go."""
+        return handle.private == (
+            getattr(self.service.db, "is_memory_db", False) is True
+        )
+
     def _outside_queued_scope(self, run_id: str | None) -> bool:
         """Whether this turn may not continue a finished run (TASK-41284).
 
@@ -1164,6 +1170,10 @@ class AgentRunTools:
             if handle.handle_id not in mine
             and handle.status not in TERMINAL_RUN_STATUSES
         ]
+        # This answer becomes a step of this run. A saved run may say that a
+        # Temporary Chat's private agents exist, and nothing they are doing.
+        shown = [h for h in others if self._shares_store(h)]
+        hidden, others = len(others) - len(shown), shown
         progress_note = ""
         if self.progress_reader is not None and self.progress_authorized():
             from .fleet_messages import MessageError
@@ -1174,10 +1184,20 @@ class AgentRunTools:
                 )
             except MessageError:
                 pass
+        if hidden:
+            progress_note = (
+                f"\n{hidden} other background agent{'s are' if hidden > 1 else ' is'} "
+                "still running." + progress_note
+            )
         if not handles and not others:
             return ToolResult(
                 ok=True,
-                content="No sub-agents have been started yet." + progress_note,
+                content=(
+                    "You have started no sub-agents."
+                    if hidden
+                    else "No sub-agents have been started yet."
+                )
+                + progress_note,
             )
         now = self.service.clock()
 
@@ -1672,7 +1692,14 @@ class AgentRunTools:
                     f"again."
                 ),
             )
-        handles = self.fleet.snapshot()
+        fleet = self.fleet.snapshot()
+        handles = [handle for handle in fleet if self._shares_store(handle)]
+        if any(
+            target_id in (handle.handle_id, handle.run_id)
+            for handle in fleet
+            if not self._shares_store(handle)
+        ):
+            return ToolResult(ok=False, error=QUEUED_SCOPE_REFUSED)
         live = [
             handle
             for handle in handles
@@ -1720,7 +1747,7 @@ class AgentRunTools:
                         "before retrying. This message was not queued."
                     ),
                 )
-            handles = self.fleet.snapshot()
+            handles = [h for h in self.fleet.snapshot() if self._shares_store(h)]
             live = [
                 handle
                 for handle in handles

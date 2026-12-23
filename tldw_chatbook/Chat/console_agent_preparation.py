@@ -1952,7 +1952,13 @@ def _prepare_native_reply(
             plugin_service.check_entries_from_agent(active_plugin_entries)
 
     run_log_writer = None
-    if scratch_root is not None and scratch_lease is not None:
+    if private_run:
+        from tldw_chatbook.Agents.run_log import RunLogWriter
+
+        # A log is a file, in the user's project if the chat has one. Passed even
+        # with no folder: without a writer the service would make its own.
+        run_log_writer = RunLogWriter(enabled=False)
+    elif scratch_root is not None and scratch_lease is not None:
         from tldw_chatbook.Agents.run_log import RunLogWriter, resolve_log_root
 
         from .console_preparation_reads import current_agent_sources

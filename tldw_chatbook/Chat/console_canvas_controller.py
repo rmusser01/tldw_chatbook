@@ -1404,6 +1404,13 @@ class ConsoleCanvasController:
                 return False
             return self.abort_settlement(settlement.run_id, error_code)
 
+    def abort_assistant_run(self, assistant_message_id: str) -> None:
+        """Discard what a reply left unsettled: it ended without completing."""
+        with self._lock:
+            for run_id, stage in tuple(self._runs.items()):
+                if stage.assistant_message_id == assistant_message_id:
+                    self.abort_settlement(run_id, "reply_ended")
+
     def discard_session(self, session_id: str) -> None:
         with self._lock:
             if session_id in self._promotion_leases:

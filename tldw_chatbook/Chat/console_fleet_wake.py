@@ -1340,9 +1340,10 @@ class ConsoleFleetWakeCoordinator:
                 )
             store = self._controller.store
             lost = {
-                row["work_chain_id"]
+                row["work_chain_id"]: owner.automatic_work
+                for owner, pending in stores
                 for row in eligible
-                if sources[str(row["id"])] is None
+                if row["id"] in pending and sources[str(row["id"])] is None
             }
             held = {
                 run_id: found
@@ -1377,15 +1378,16 @@ class ConsoleFleetWakeCoordinator:
             for mid, source_id, candidate in progress_sources:
                 sources[mid] = senders[source_id]
                 if senders[source_id] is None:
-                    lost.add(candidate)
+                    lost[candidate] = ledger
                 if not shows(store, session_id, senders[source_id]):
                     held[mid] = senders[source_id]
             progress_sources = tuple(
                 item for item in progress_sources if item[0] not in held
             )
-            for candidate in lost:  # no branch could ever show it
+            for candidate, owner in lost.items():  # no branch could ever show it
                 await self._pause(
-                    conversation_id, candidate, REQUEST_MISSING, review=True
+                    conversation_id, candidate, REQUEST_MISSING, review=True,
+                    ledger=owner,
                 )
             if held:
                 self._off_branch[conversation_id] = held

@@ -1103,6 +1103,7 @@ def _launch_prepared_child_result(
             # resolved_* kwargs remain the original persisted audit.
             resolved_provider=child_kwargs["config"].provider,
             resolved_model=child_kwargs["config"].model,
+            private=getattr(self.db, "is_memory_db", False) is True,
         )
         if handle is None:
             # At the live cap. Unlike a budget refusal this is

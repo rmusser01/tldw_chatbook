@@ -15,6 +15,7 @@ from Tests.Chat.test_console_queued_agent_entry import _finish, rig  # noqa: F40
 from Tests.Chat.test_console_queued_dispatch import _contents, _idle, _queue, _resume
 from tldw_chatbook.Chat.console_queued_delegation import TemporarySaveBlocked
 from tldw_chatbook.Chat.message_metadata import is_delegated_message
+from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
 pytestmark = [
     pytest.mark.bootstrap_profile,
@@ -181,6 +182,133 @@ async def test_closing_during_the_wake_marks_nothing(chat, monkeypatch):
     assert _dump(chat) == before
 
 
+async def test_main_hears_that_a_private_agent_runs_but_not_its_task(
+    chat, monkeypatch
+):
+    """Main's own steps are saved, and so is everything a tool told it."""
+    _autowake(monkeypatch, False)
+    chat.gateway.child_gate = Event()
+    _queue(chat, "@SECRETTASK please")
+    await _resume(chat)
+    try:
+        _scripted_main(chat, monkeypatch, _fence("check_agents", {}), "ok")
+        await chat.controller.submit_draft("what runs", session_id=chat.session.id)
+        saved = str(_dump(chat))
+    finally:
+        chat.gateway.child_gate.set()
+    await _finish()
+    assert "1 other background agent is still running." in saved
+    assert "No sub-agents have been started" not in saved
+    assert "SECRETTASK" not in saved
+
+
+async def test_main_cannot_steer_a_running_private_agent(chat, monkeypatch):
+    _autowake(monkeypatch, False)
+    chat.gateway.child_gate = Event()
+    _queue(chat, "@SECRETTASK please")
+    await _resume(chat)
+    try:
+        [run] = _private(chat).list_runs(chat.session.id, agent_kind="subagent")
+        _scripted_main(
+            chat, monkeypatch,
+            _fence("send_to_agent", {"id": run["id"], "message": "hurry"}), "ok",
+        )
+        await chat.controller.submit_draft("steer it", session_id=chat.session.id)
+    finally:
+        chat.gateway.child_gate.set()
+    await _finish()
+    assert "original run scope" in str(chat.gateway.main_requests[-1])
+    assert "hurry" not in str(_private(chat).get_run(run["id"])["steps"])
+
+
+async def test_a_private_wake_cannot_write_into_a_saved_agent(chat, monkeypatch):
+    """The saved agent's steering step would hold the private Main's words."""
+    _autowake(monkeypatch, False)
+    chat.wake.wire()
+    gate, real, turns = Event(), chat.gateway.stream_chat, []
+
+    async def stream(resolution, messages, tools=None, **kwargs):
+        if str(messages[0].get("content", "")).startswith(SUBAGENT_PROMPT_PREFIX):
+            if "ordinary job" in str(messages):
+                await asyncio.to_thread(gate.wait, 30)
+            async for chunk in real(resolution, messages, tools=tools, **kwargs):
+                yield chunk
+            return
+        turns.append([dict(row) for row in messages])
+        if len(turns) == 1:
+            yield _fence("spawn_subagent", {"task": "ordinary job"})
+        elif len(turns) == 3:
+            [saved] = chat.db.list_runs(chat.session.id, agent_kind="subagent")
+            yield _fence("send_to_agent", {"id": saved["id"], "message": "PRIVSTEER"})
+        else:
+            yield "ok"
+
+    monkeypatch.setattr(chat.gateway, "stream_chat", stream)
+    await chat.controller.submit_draft("go", session_id=chat.session.id)
+    try:
+        _queue(chat, "@only task")
+        await _resume(chat)
+        assert await _settle(
+            lambda: _private(chat).pending_wake_results(chat.session.id), 20
+        )
+        _autowake(monkeypatch, True)
+        chat.wake.retry_soon()
+        assert await _settle(lambda: len(turns) == 4, 20)
+    finally:
+        gate.set()
+    await _finish()
+    assert "original run scope" in str(turns[3])
+    assert "PRIVSTEER" not in str(_dump(chat))
+
+
+async def test_a_private_run_writes_no_log_file(chat, monkeypatch):
+    """A run log is a file in the chat's folder, or in the user's project."""
+    from tldw_chatbook.Agents.run_log import RunLogWriter
+
+    logged, real = [], RunLogWriter._bind_under_scope
+    monkeypatch.setattr(
+        RunLogWriter, "_bind_under_scope",
+        lambda self, run_id: (logged.append(run_id), real(self, run_id))[1],
+    )
+    chat.wake.wire()
+    run_id = await _run_agent(chat)
+    assert await _settle(lambda: _delivered(chat, run_id), 20)
+    assert await _settle(lambda: not chat.wake.delivering_session_ids())
+    assert logged == []
+    await chat.controller.submit_draft("a question", session_id=chat.session.id)
+    assert logged == [run["id"] for run in chat.db.list_runs(chat.session.id)]
+
+
+async def test_a_chat_closed_while_its_results_are_checked_pauses_nothing(
+    chat, monkeypatch
+):
+    marked, checked, real = [], [], AgentRunsDB.queued_wake_sources
+    monkeypatch.setattr(
+        "tldw_chatbook.Chat.console_fleet_wake.set_fleet_unseen_completion",
+        lambda _app, conversation_id: marked.append(conversation_id),
+    )
+    _autowake(monkeypatch, False)
+    chat.wake.wire()
+    await _run_agent(chat)
+    chat.wake._app = object()
+
+    def lost(self, conversation_id, run_ids):
+        found = real(self, conversation_id, run_ids)
+        if run_ids and self.is_memory_db:
+            chat.wake.private.retire(conversation_id)
+            checked.extend(run_ids)
+            return dict.fromkeys(found)
+        return found
+
+    monkeypatch.setattr(AgentRunsDB, "queued_wake_sources", lost)
+    _autowake(monkeypatch, True)
+    chat.wake.retry_soon()
+    assert await _settle(lambda: checked, 20)
+    assert await _settle(lambda: not chat.wake.delivering_session_ids(), 20)
+    assert marked == []
+    assert not chat.wake._paused
+
+
 # --- AC#2: Save waits ---------------------------------------------------------
 
 
@@ -198,23 +326,173 @@ async def test_save_waits_for_the_wake(chat):
     assert chat.store.promote_ephemeral_session(chat.session.id)
 
 
-async def test_the_wakes_canvas_turn_does_not_block_save(chat):
-    """No dispatch record settles a wake's reply, so nothing confirmed its turn."""
+def _canvas(rig):
+    """Offer canvases in this chat, as the app does by default."""
     from tldw_chatbook.Chat.console_canvas_controller import ConsoleCanvasController
 
     canvas = ConsoleCanvasController()
-    chat.store.canvas_turn_controller = canvas
-    chat.store.canvas_promotion_participant = canvas
-    canvas.activate_session(chat.session.id)
-    chat.controller._canvas_enabled_reader = lambda: True
-    chat.controller._canvas_disabled_reader = lambda: False
+    rig.store.canvas_turn_controller = canvas
+    rig.store.canvas_promotion_participant = canvas
+    canvas.activate_session(rig.session.id)
+    rig.controller._canvas_enabled_reader = lambda: True
+    rig.controller._canvas_disabled_reader = lambda: False
+    return canvas
+
+
+def _canvas_states(canvas):
+    return {stage.state.value for stage in canvas._runs.values()}
+
+
+async def test_the_wakes_canvas_turn_does_not_block_save(chat):
+    """No dispatch record settles a wake's reply, so nothing confirmed its turn."""
+    canvas = _canvas(chat)
     chat.wake.wire()
     run_id = await _run_agent(chat)
     assert await _settle(lambda: _delivered(chat, run_id), 20)
     assert await _settle(lambda: _save_allowed(chat), 20)
-    assert canvas._runs  # The wake's turn did offer canvases.
-    assert {stage.state.value for stage in canvas._runs.values()} == {"committed"}
+    assert _canvas_states(canvas) == {"committed"}  # The wake did offer canvases.
     assert chat.store.promote_ephemeral_session(chat.session.id)
+
+
+@pytest.mark.parametrize("partial", ["", "half an ans"])
+async def test_stopping_the_wake_ends_its_reply_and_frees_save(
+    chat, monkeypatch, partial
+):
+    canvas, streaming, gate = _canvas(chat), Event(), Event()
+    real = chat.gateway.stream_chat
+
+    async def stream(resolution, messages, tools=None, **kwargs):
+        if str(messages[0].get("content", "")).startswith(SUBAGENT_PROMPT_PREFIX):
+            async for chunk in real(resolution, messages, tools=tools, **kwargs):
+                yield chunk
+            return
+        if partial:
+            yield partial
+        streaming.set()
+        await asyncio.to_thread(gate.wait, 20)
+        yield " never shown"
+
+    monkeypatch.setattr(chat.gateway, "stream_chat", stream)
+    chat.wake.wire()
+    await _run_agent(chat)
+    assert await _settle(streaming.is_set, 20)
+    if partial:
+        assert await _settle(
+            lambda: partial in _contents(chat)[-1], 20
+        )
+    chat.store.active_session_id = chat.session.id
+    try:
+        chat.controller.stop_active_run()
+    finally:
+        gate.set()
+    assert await _settle(lambda: not chat.wake.delivering_session_ids(), 20)
+    assert not any(
+        row.status == "streaming"
+        for row in chat.store.messages_for_session(chat.session.id)
+    )
+    assert await _settle(lambda: _save_allowed(chat), 20)
+    assert await _settle(lambda: _canvas_states(canvas) == {"discarded"}, 20)
+    assert chat.store.promote_ephemeral_session(chat.session.id)
+
+
+@pytest.mark.parametrize("wake", [False, True], ids=["ordinary", "wake"])
+async def test_a_stop_after_the_run_ended_does_not_block_save(chat, monkeypatch, wake):
+    """The turn's canvases were ready, and no completed reply will claim them."""
+    canvas, loop, stopped = _canvas(chat), asyncio.get_running_loop(), []
+    real = type(canvas).finish_assistant_run
+    chat.store.active_session_id = chat.session.id
+
+    def finish(self, *args, **kwargs):
+        settlement = real(self, *args, **kwargs)
+        if not stopped:
+            done = Event()
+
+            def stop():
+                stopped.append(chat.controller.stop_active_run())
+                done.set()
+
+            loop.call_soon_threadsafe(stop)
+            done.wait(10)
+        return settlement
+
+    monkeypatch.setattr(type(canvas), "finish_assistant_run", finish)
+    if wake:
+        chat.wake.wire()
+        await _run_agent(chat)
+        assert await _settle(lambda: stopped, 20)
+        assert await _settle(lambda: not chat.wake.delivering_session_ids(), 20)
+    else:
+        await chat.controller.submit_draft("q", session_id=chat.session.id)
+    assert stopped == [True]
+    assert await _settle(lambda: _save_allowed(chat), 20)
+    assert not _canvas_states(canvas) & {"open", "ready"}
+    assert chat.store.promote_ephemeral_session(chat.session.id)
+
+
+async def test_a_reply_that_never_started_does_not_block_save(chat, monkeypatch):
+    canvas = _canvas(chat)
+
+    def refuse(*_args, **_kwargs):
+        raise RuntimeError("private run store is no longer live")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            "tldw_chatbook.Chat.console_queued_private.automatic_run_store", refuse
+        )
+        await chat.controller.submit_draft("q", session_id=chat.session.id)
+    assert _canvas_states(canvas) == {"discarded"}
+    assert chat.store.promote_ephemeral_session(chat.session.id)
+
+
+async def test_save_waits_for_a_wakes_own_agent_to_wind_down(chat, monkeypatch):
+    """Its row says done a moment before its worker lets go of the store."""
+    from tldw_chatbook.Agents.agent_service import AgentService
+
+    ended, gate, real = Event(), Event(), AgentService._set_terminal_status
+    chat.wake.wire()
+
+    def slow(self, run_id, *args, **kwargs):
+        settled = real(self, run_id, *args, **kwargs)
+        run = self.db.get_run_metadata(run_id)
+        if (
+            self.db.is_memory_db
+            and run["agent_kind"] == "subagent"
+            and chat.gateway.main_requests
+        ):
+            ended.set()
+            gate.wait(20)
+        return settled
+
+    monkeypatch.setattr(AgentService, "_set_terminal_status", slow)
+    _scripted_main(
+        chat, monkeypatch, _fence("spawn_subagent", {"task": "check it"}), "waiting"
+    )
+    await _run_agent(chat)
+    try:
+        assert await _settle(ended.is_set, 20)
+        await _settle(lambda: not chat.wake.delivering_session_ids(), 5)
+        assert not _save_allowed(chat)
+    finally:
+        gate.set()
+    await _finish()
+    assert await _settle(lambda: _save_allowed(chat), 20)
+
+
+async def test_a_retirement_error_leaves_no_save_in_progress(chat, monkeypatch):
+    _autowake(monkeypatch, False)
+    chat.wake.wire()
+    await _run_agent(chat)
+    launches = chat.bridge.starting_launches
+
+    def fail(_conversation_id):
+        raise RuntimeError("close failed")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(launches, "forget", fail)
+        with pytest.raises(RuntimeError, match="close failed"):
+            chat.store.promote_ephemeral_session(chat.session.id)
+    assert not chat.store._ephemeral_promotion_reservations
+    assert not chat.wake._pending.get(chat.session.id)
 
 
 # --- AC#3: what Save keeps ----------------------------------------------------

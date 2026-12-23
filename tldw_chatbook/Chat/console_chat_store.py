@@ -17317,6 +17317,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             message.id,
             message.persisted_message_id,
         )
+        self._abort_temporary_canvas_turn(message)
         self._settle_message_library_destination(session_id, message.id)
         return self._snapshot(message)
 
@@ -17399,6 +17400,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             message.id,
             message.persisted_message_id,
         )
+        self._abort_temporary_canvas_turn(message)
         self._settle_message_library_destination(session_id, message.id)
         return self._snapshot(message)
 
@@ -18081,6 +18083,17 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         self._attach_canvas_cards(message, settlement)
         canvas.confirm_exact_settlement(settlement)
 
+    def _abort_temporary_canvas_turn(self, message: ConsoleChatMessage) -> None:
+        """Let go of a Temporary Chat reply's canvases: it did not complete.
+
+        Its run may have ended well before the Stop, or never have started.
+        """
+        canvas = self.canvas_turn_controller
+        session = self._sessions[self._message_session_index[message.id]]
+        abort = getattr(canvas, "abort_assistant_run", None)
+        if session.ephemeral and callable(abort):
+            abort(message.id)
+
     def _persist_terminal_generation(
         self,
         message: ConsoleChatMessage,
@@ -18095,6 +18108,8 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             and message.id not in self._pending_persistence_message_ids
         ):
             return
+        if self._sessions[self._message_session_index[message.id]].ephemeral:
+            return  # Save writes the whole transcript; there is no row until then.
         canvas_settlement = None
         canvas_contributions: tuple[ConsolePromotionTransactionContribution, ...] = ()
         canvas_controller = self.canvas_turn_controller
@@ -18923,9 +18938,11 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     canvas_contribution,
                 )
             finally:
-                if reservation.committed:
-                    self.temporary_save_fence.saved(session)
-                self._release_ephemeral_promotion(reservation)
+                try:
+                    if reservation.committed:
+                        self.temporary_save_fence.saved(session)
+                finally:
+                    self._release_ephemeral_promotion(reservation)
 
     def _promote_ephemeral_session_atomically(
         self,

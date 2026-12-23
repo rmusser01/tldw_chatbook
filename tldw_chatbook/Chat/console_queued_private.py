@@ -153,14 +153,23 @@ class PrivateNews:
         """Whether an agent of this Temporary Chat's private store still works."""
         launches = self._launches()
         scope = launches and launches.private_scope(session.id)
-        return bool(scope) and scope.store.has_unfinished_runs()
+        if not scope:
+            return False
+        # An agent's row ends a moment before its worker lets go of the store.
+        bridge = self._wake._controller._agent_bridge
+        fleet = bridge._fleet_coordinators.get(session.id)
+        return scope.store.has_unfinished_runs() or (
+            fleet is not None and fleet.private_live()
+        )
 
     def saved(self, session: ConsoleChatSession) -> None:
         """The chat is durable now: what it did not write down is gone."""
         launches = self._launches()
-        if launches is not None:
-            launches.forget(session.id)
-        self.retire(session.id)
+        try:
+            if launches is not None:
+                launches.forget(session.id)
+        finally:
+            self.retire(session.id)
 
     def retire(self, conversation_id: str) -> None:
         """Drop every private result waiting for this chat."""

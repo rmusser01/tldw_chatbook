@@ -135,7 +135,10 @@ root. Retain its admitted log-root/scratch authority through writes and final
 flush, and finalize it under the real child owner. Do not borrow the last
 primary's writer or fabricate a primary to bind it. Ordinary model children
 retain their existing shared-parent writer behavior; logging-disabled execution
-remains supported.
+remains supported. A run kept only in a Temporary Chat's memory writes no log: a
+log is a file, in the user's project when the chat has one. The configured run
+webhook still fires for it, as for any Temporary Chat run; it sends the event
+name, run ID and time only.
 
 The shared launcher must use its parentless messaging path: without a real
 spawning run, create no supervisor or peer sender capability that requires one.
@@ -683,8 +686,12 @@ native child admission after any route setup. Saved branches share a store, so
 store equality alone grants no continuation authority. Temporary continuation
 also requires the exact live storage scope. Refuse a mismatch with “This
 background agent can only be continued from its original run scope.”
-Ordinary Main can still inspect or steer the live child through existing
-scoped controls. An authorized wake resumes under the existing automatic
+In a Temporary Chat a turn never crosses between the in-memory run store and the
+saved one, because its own steps would carry the other side's text. An ordinary
+Main is told how many other background agents are running, without their names or
+tasks, and neither side can steer the other's live agents. The user can still
+steer and stop any of them from the agent list. In a saved Chat ordinary Main can
+inspect or steer the live child through existing scoped controls. An authorized wake resumes under the existing automatic
 budget and child gates. Save or close revokes temporary continuation authority.
 
 Temporary completion discovery must survive a missed individual event while
