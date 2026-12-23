@@ -26,6 +26,9 @@ from tldw_chatbook.Agents.session_todo_store import SessionTodoStore
 from tldw_chatbook.Chat.console_project_instructions import EPHEMERAL_ORIGIN_KEY
 from tldw_chatbook.LLM_Calls.LLM_API_Calls import _google_tools_payload
 
+# The real dispatcher reads provider configuration through recovery admission.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def _gemini_text_response(text="ok"):
     return {
@@ -821,6 +824,25 @@ def test_streaming_malformed_function_call_is_skipped_not_fatal(mock_post):
     texts = [c["choices"][0].get("delta", {}).get("content") for c in parsed]
     assert "still alive" in texts
     assert not any("error" in c for c in parsed)
+
+
+@patch("requests.Session.post")
+def test_streaming_call_nested_too_deeply_is_skipped_not_fatal(mock_post):
+    """TASK-48414 review round 10: an event whose functionCall args nest past
+    the decoder's limit raised RecursionError, which only the outer handler
+    caught, so the stream ended in an error and the rest of the reply was
+    lost. It is now skipped like a malformed event."""
+    deep = "[" * 20000 + "]" * 20000
+    part = '{"functionCall": {"name": "calculator", "args": {"x": ' + deep + "}}}"
+    event = '{"candidates": [{"content": {"role": "model", "parts": [' + part
+    event += ']}, "index": 0}]}'
+    text = {"candidates": [{"content": {"parts": [{"text": "after"}]}, "index": 0}]}
+    lines = [f"data: {event}", *_gemini_stream_lines([text])]
+    raw = _call_google_stream(mock_post, lines, [{"role": "user", "content": "go"}])
+    parsed = _decode_sse_chunks(raw)
+    assert not [c["error"] for c in parsed if "error" in c]
+    texts = [c["choices"][0].get("delta", {}).get("content") for c in parsed]
+    assert "after" in texts
 
 
 @patch("requests.Session.post")
