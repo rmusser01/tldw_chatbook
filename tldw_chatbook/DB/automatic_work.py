@@ -1643,8 +1643,15 @@ class AutomaticWorkLedger:
                     if (
                         row["agent_kind"] == "primary"
                         or row["status"] not in {"done", "error", "cancelled"}
-                        or row["parent_status"] not in TERMINAL_RUN_STATUSES
-                        or row["updated_at"] < row["parent_updated_at"]
+                        or (
+                            # A queued request's agent has no parent turn: its
+                            # confirmed end stands in for one (TASK-41283).
+                            row["queued_settled_at"] is None
+                            and (
+                                row["parent_status"] not in TERMINAL_RUN_STATUSES
+                                or row["updated_at"] < row["parent_updated_at"]
+                            )
+                        )
                     ):
                         raise ValueError("wake result must be a terminal survivor")
                     if (
@@ -1986,6 +1993,28 @@ class AutomaticWorkLedger:
                 "UPDATE workflow_runs SET status='awaiting_resume',control_revision=control_revision+1 WHERE id=? AND status NOT IN ('removed','closed','completed','stopped')",
                 (phase["workflow_id"],),
             )
+
+    def review_wake(self, attempt_id: str, *, owner_id: str, reason: str) -> bool:
+        """Leave one accepted attempt, and its chain, for review.
+
+        Its charge and claims stay, and its results stay undelivered. Unlike an
+        attempt left ``accepted``, it no longer holds back the conversation's
+        other wakes (``_target_active``).
+        """
+        with self.transaction() as conn:
+            attempt = self._attempt(conn, attempt_id, owner_id)
+            if attempt["state"] != "accepted":
+                return False
+            conn.execute(
+                "UPDATE automatic_wake_attempts SET state='review_required' WHERE id=?",
+                (attempt_id,),
+            )
+            conn.execute(
+                "UPDATE automatic_work_chains SET status='review_required', "
+                "pause_reason=? WHERE id=? AND status!='review_required'",
+                (reason, self._allowance_chain(conn, attempt["chain_id"])["id"]),
+            )
+        return True
 
     def recover(self, *, current_owner_id: str) -> int:
         """Explicit startup recovery; handle/view reopen must never call this.

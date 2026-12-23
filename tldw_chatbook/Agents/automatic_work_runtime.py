@@ -110,6 +110,48 @@ def _owned_goal_call(function):
     return invoke
 
 
+class QueuedWakeSource:
+    """The branch one queued wake belongs to, and the reports it may read.
+
+    A wake is shown under the messages it came from. Leaving them ends it, even
+    if the user comes straight back, until its reply reaches the model; from
+    then on it is that branch's answer (TASK-41283). Path changes, the owner
+    loop and provider threads all ask here, so each step is one locked move.
+    """
+
+    REFUSED = "source_branch_changed"
+
+    def __init__(self, sources: frozenset[str], message_ids: frozenset[str]) -> None:
+        self.sources = sources
+        self.message_ids = message_ids
+        self._lock = threading.Lock()
+        self._left = self._published = self._sent = False
+
+    @property
+    def left(self) -> bool:
+        """Whether the chat left this branch before the wake could answer."""
+        with self._lock:
+            return self._left
+
+    def leave(self) -> None:
+        """Record that the chat no longer shows this wake's messages."""
+        with self._lock:
+            self._left = self._left or not self._sent
+
+    def publish(self) -> bool:
+        """Claim the transcript for this wake's own rows; False once left."""
+        with self._lock:
+            self._published = not self._left
+            return self._published
+
+    def begin_call(self) -> None:
+        """Admit one provider call; helpers before the rows do not commit it."""
+        with self._lock:
+            if self._left:
+                raise AutomaticWorkRefused(self.REFUSED)
+            self._sent = self._sent or self._published
+
+
 @dataclass(frozen=True)
 class AutomaticWorkContext:
     """Immutable chain authority with a process-local acceptance latch.
@@ -129,6 +171,9 @@ class AutomaticWorkContext:
         default=None, repr=False, compare=False
     )
     workflow: object | None = field(default=None, repr=False, compare=False)
+    queued_source: QueuedWakeSource | None = field(
+        default=None, repr=False, compare=False
+    )
     _accepted: threading.Event = field(
         default_factory=threading.Event, init=False, repr=False, compare=False
     )
@@ -307,6 +352,8 @@ class AutomaticWorkContext:
     def begin_call(self, input_tokens: int, output_tokens: int) -> str:
         """Durably admit one physical provider generation and its token budget."""
         self.check()
+        if self.queued_source is not None:
+            self.queued_source.begin_call()
         reservation = self.ledger.admit_call(
             self.chain_id,
             call_id=uuid4().hex,

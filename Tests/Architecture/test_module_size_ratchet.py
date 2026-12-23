@@ -569,8 +569,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-22, queued delegation (TASK-41278..41281; growth by the change's own
     # lines, owner rule 2026-10-04): 29248 -> 29261, exact.
     # 2026-12-23, TASK-41282 (growth by the change's own lines, owner rule
-    # 2026-10-04): 29261 -> 29278, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29278,
+    # 2026-10-04): 29261 -> 29278, exact; TASK-41283: 29278 -> 29298, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29298,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -682,8 +682,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-22, queued delegation (TASK-41278..41280; growth by the change's own
     # lines, owner rule 2026-10-04): 22411 -> 22432, exact.
     # 2026-12-23, TASK-41282 (growth by the change's own lines, owner rule
-    # 2026-10-04): 22432 -> 22459, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22459,
+    # 2026-10-04): 22432 -> 22459, exact; TASK-41283: 22459 -> 22462, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22462,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1508,8 +1508,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-05, dev ratchet catch-up (PR #3973, rebased onto dev
     # 93a831b28e): 4,006 -> 4,077, dev's exact measurement.
     # 2026-12-22, queued delegation (TASK-41278..41280; growth by the change's own
-    # lines, owner rule 2026-10-04): 4077 -> 3926, exact.
-    "tldw_chatbook/DB/AgentRuns_DB.py": 3926,
+    # lines, owner rule 2026-10-04): 4077 -> 3926, exact; TASK-41283: 3926 -> 3932, exact.
+    "tldw_chatbook/DB/AgentRuns_DB.py": 3932,
     #: 2026-10-31, PR #3155 / TASK-18925: explicit user size-limit waiver.
     #: The OS notification defaults add 12 lines; pin the exact measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -1756,7 +1756,9 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits), 2026-12-11: TASK-34100.5.3.1
     # +39 (the planner's light rung after compact discovery). Re-measured
     # 2026-12-13 after rebasing onto dev 82fb2072c4: 7,789 -> 7,828, exact.
-    "tldw_chatbook/Agents/agent_service.py": 7828,
+    # 2026-12-23, TASK-41283 (growth by the change's own lines, owner rule
+    # 2026-10-04): 7828 -> 7833, exact.
+    "tldw_chatbook/Agents/agent_service.py": 7833,
     # 2026-10-31, PR #3259: explicit user size-limit waiver. Pin the
     # actual current-base N-32 file-body F6 integration at 9,541 lines.
     # TASK-36513, 2026-11-03 (size waiver per the burn-down brief: re-pin at

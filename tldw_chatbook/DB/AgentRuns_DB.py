@@ -3462,7 +3462,10 @@ class AgentRunsDB(AgentRunStoreKernel, QueuedRunReceipts, BaseDB):
           UTC strings of one fixed format (``_now_iso``), where
           lexicographic order IS chronological order. ``>=`` (not ``>``)
           so a restart-reconcile sweep that stamps an orphaned child and
-          its parent in the same pass still reports the child.
+          its parent in the same pass still reports the child;
+        - or, for a queued request's own agent, which no turn started: whose
+          end was confirmed (``queued_settled_at``). An unconfirmed end is
+          never owed (TASK-41283).
 
         Rows come back oldest-settled first, so a coalesced wake notice
         reads in the order the children actually finished.
@@ -3477,15 +3480,16 @@ class AgentRunsDB(AgentRunStoreKernel, QueuedRunReceipts, BaseDB):
         with self.connection() as conn:
             rows = conn.execute(
                 "SELECT child.* FROM agent_runs AS child "
-                "JOIN agent_runs AS parent ON parent.id = child.parent_run_id "
+                "LEFT JOIN agent_runs AS parent ON parent.id = child.parent_run_id "
                 "WHERE child.conversation_id = ? "
                 "AND child.agent_kind = 'subagent' "
                 "AND child.wake_delivered_at IS NULL "
                 "AND NOT EXISTS (SELECT 1 FROM automatic_wake_claims AS claim WHERE claim.run_id=child.id) "
                 "AND child.status IN ('done', 'error', 'cancelled') "
                 "AND NOT EXISTS (SELECT 1 FROM workflow_task_attempts w WHERE w.run_id=child.id) "
-                f"AND parent.status IN ({', '.join('?' for _ in TERMINAL_RUN_STATUSES)}) "
-                "AND child.updated_at >= parent.updated_at "
+                "AND (child.queued_settled_at IS NOT NULL OR ("
+                f"parent.status IN ({', '.join('?' for _ in TERMINAL_RUN_STATUSES)}) "
+                "AND child.updated_at >= parent.updated_at)) "
                 "ORDER BY child.updated_at ASC, child.id ASC",
                 (conversation_id, *sorted(TERMINAL_RUN_STATUSES)),
             ).fetchall()
@@ -3500,12 +3504,13 @@ class AgentRunsDB(AgentRunStoreKernel, QueuedRunReceipts, BaseDB):
         with self.connection() as conn:
             rows = conn.execute(
                 "SELECT DISTINCT child.conversation_id FROM agent_runs AS child "
-                "JOIN agent_runs AS parent ON parent.id=child.parent_run_id "
+                "LEFT JOIN agent_runs AS parent ON parent.id=child.parent_run_id "
                 "WHERE child.wake_delivered_at IS NULL AND child.agent_kind!='primary' "
                 "AND child.status IN ('done','error','cancelled') "
                 "AND NOT EXISTS (SELECT 1 FROM workflow_task_attempts w WHERE w.run_id=child.id) "
-                f"AND parent.status IN ({', '.join('?' for _ in TERMINAL_RUN_STATUSES)}) "
-                "AND child.updated_at>=parent.updated_at ORDER BY child.conversation_id",
+                "AND (child.queued_settled_at IS NOT NULL OR ("
+                f"parent.status IN ({', '.join('?' for _ in TERMINAL_RUN_STATUSES)}) "
+                "AND child.updated_at>=parent.updated_at)) ORDER BY child.conversation_id",
                 tuple(sorted(TERMINAL_RUN_STATUSES)),
             ).fetchall()
         return tuple(str(row[0]) for row in rows)
@@ -3515,12 +3520,13 @@ class AgentRunsDB(AgentRunStoreKernel, QueuedRunReceipts, BaseDB):
         with self.connection() as conn:
             rows = conn.execute(
                 "SELECT child.id, child.status, child.work_chain_id FROM agent_runs AS child "
-                "JOIN agent_runs AS parent ON parent.id=child.parent_run_id "
+                "LEFT JOIN agent_runs AS parent ON parent.id=child.parent_run_id "
                 "WHERE child.conversation_id=? AND child.wake_delivered_at IS NULL "
                 "AND child.agent_kind!='primary' AND child.status IN ('done','error','cancelled') "
                 "AND NOT EXISTS (SELECT 1 FROM workflow_task_attempts w WHERE w.run_id=child.id) "
-                f"AND parent.status IN ({', '.join('?' for _ in TERMINAL_RUN_STATUSES)}) "
-                "AND child.updated_at>=parent.updated_at ORDER BY child.updated_at, child.id",
+                "AND (child.queued_settled_at IS NOT NULL OR ("
+                f"parent.status IN ({', '.join('?' for _ in TERMINAL_RUN_STATUSES)}) "
+                "AND child.updated_at>=parent.updated_at)) ORDER BY child.updated_at, child.id",
                 (conversation_id, *sorted(TERMINAL_RUN_STATUSES)),
             ).fetchall()
         return [dict(row) for row in rows]

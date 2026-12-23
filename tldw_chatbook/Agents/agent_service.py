@@ -7065,6 +7065,11 @@ class AgentService:
                         run_id,
                         chain_id=message_chain_id,
                         automatic=self.work_origin is WorkOrigin.AUTOMATIC,
+                        message_ids=getattr(
+                            getattr(self._automatic_work, "queued_source", None),
+                            "message_ids",
+                            None,
+                        ),
                     )
                 except MessageError:
                     pass

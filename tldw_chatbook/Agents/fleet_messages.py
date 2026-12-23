@@ -420,9 +420,18 @@ class MessageInbox:
             return sender
 
     def reader(
-        self, run_id: str, *, chain_id: str | None, automatic: bool
+        self,
+        run_id: str,
+        *,
+        chain_id: str | None,
+        automatic: bool,
+        message_ids: frozenset[str] | None = None,
     ) -> MessageReader:
-        """Bind one active primary; automatic readers require a known chain."""
+        """Bind one active primary; automatic readers require a known chain.
+
+        ``message_ids`` narrows the reader to those reports (a queued wake reads
+        only what it was accepted for); ``None`` leaves it unnarrowed.
+        """
         _validate_text(run_id, MAX_IDENTITY_CHARS)
         if chain_id is not None:
             _validate_text(chain_id, MAX_IDENTITY_CHARS)
@@ -432,7 +441,9 @@ class MessageInbox:
             self._check_locked()
             if self._reader is not None:
                 raise MessageError("reader_busy")
-            reader = MessageReader(self, run_id, chain_id, automatic)
+            reader = MessageReader(
+                self, run_id, chain_id, automatic, message_ids
+            )
             self._reader = reader
             return reader
 
@@ -593,6 +604,7 @@ class MessageReader:
     _run_id: str
     _chain_id: str | None
     _automatic: bool
+    _message_ids: frozenset[str] | None = None
 
     def _eligible_locked(self) -> list[ProgressMessage]:
         self._inbox._check_locked()
@@ -601,7 +613,8 @@ class MessageReader:
         return [
             m
             for m in self._inbox._messages
-            if not self._automatic or m.identity.chain_id == self._chain_id
+            if (not self._automatic or m.identity.chain_id == self._chain_id)
+            and (self._message_ids is None or m.message_id in self._message_ids)
         ]
 
     def pending_count(self) -> int:

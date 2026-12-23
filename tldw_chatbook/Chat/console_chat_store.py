@@ -1995,6 +1995,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         self._session_mru: deque[str] = deque()
         self._active_session_epoch = 0
         self.on_active_session_changed: Callable[[], None] | None = None
+        self.on_active_path_changed: Callable[[str], None] | None = None
         self._speech_preference_epoch_sequence = 0
         self._progress_identity_lock = threading.RLock()
         self._progress_message_store: MessageStore | None = None
@@ -22126,6 +22127,8 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             session_id, path
         )
         self._bump_display_projection_revision(session_id)
+        if self.on_active_path_changed is not None:
+            self.on_active_path_changed(session_id)
 
     def _with_tool_markers(
         self, session_id: str, path: list[ConsoleChatMessage]

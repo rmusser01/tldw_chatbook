@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import closing, contextmanager
 from threading import RLock
 from typing import Any
@@ -295,6 +295,55 @@ class QueuedRunReceipts:
             ):
                 raise ValueError("queued receipt scope conflict")
             return receipt
+
+    def queued_wake_sources(
+        self: Any, conversation_id: str, run_ids: Iterable[str]
+    ) -> dict[str, frozenset[str] | None]:
+        """Name the messages each run's news belongs under (TASK-41283).
+
+        Args:
+            conversation_id: The runs' conversation.
+            run_ids: Runs whose result or report would wake the chat.
+
+        Returns:
+            Per run, the queued request it goes back to and the reply of every
+            wake between them. Empty for work no queued request began; ``None``
+            when queued work cannot name them, so it belongs on no branch.
+        """
+        sources: dict[str, frozenset[str] | None] = {}
+        with self.connection() as conn:
+            for run_id in run_ids:
+                row = _lineage_row(conn, run_id)
+                chain_id = row["work_chain_id"] if row is not None else None
+                try:
+                    receipt = chain_id and self.queued_receipt_for_chain(
+                        conversation_id, chain_id
+                    )
+                except ValueError:
+                    sources[run_id] = None
+                    continue
+                if not receipt:
+                    sources[run_id] = frozenset()
+                    continue
+                owners: set[str | None] = {receipt.owner_message_id}
+                seen: set[str] = set()
+                while row is not None and row["id"] not in seen:
+                    seen.add(row["id"])
+                    if row["agent_kind"] == "primary":
+                        owners.add(row["assistant_message_id"])
+                    parent = row["parent_run_id"]
+                    row = _lineage_row(conn, parent) if parent else None
+                named = frozenset(owner for owner in owners if owner is not None)
+                sources[run_id] = named if len(named) == len(owners) else None
+        return sources
+
+
+def _lineage_row(conn, run_id):
+    return conn.execute(
+        "SELECT id, agent_kind, parent_run_id, work_chain_id, assistant_message_id "
+        "FROM agent_runs WHERE id=?",
+        (run_id,),
+    ).fetchone()
 
 
 @contextmanager

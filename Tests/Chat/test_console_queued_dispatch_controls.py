@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from Tests.Chat.test_console_fleet_wake import _settle
 from Tests.Chat.test_console_queued_agent_entry import _finish, rig  # noqa: F401
 from Tests.Chat.test_console_queued_dispatch import (  # noqa: F401
     _contents,
@@ -527,3 +528,26 @@ async def test_emptying_a_queue_retries_a_held_back_wake(
         )
     assert not rig.controller.prompt_queue_coordinator.controls_generation(session_id)
     assert retries == [1]
+
+
+async def test_a_queued_agents_result_reaches_main_once_the_queue_ends(rig):
+    """From the queue to the wake: real launch, settlement, claim and reply."""
+    rig.gateway.release_main.set()
+    rig.controller._fleet_wake.wire()
+    _queue(rig, "@only task")
+    await _resume(rig)
+    await _finish()
+    await _idle(rig)
+    [run_id] = [
+        row.metadata.delegated_run_id
+        for row in rig.store.messages_for_session(rig.session.id)
+        if row.metadata is not None and row.metadata.delegated_run_id
+    ]
+    assert await _settle(
+        lambda: rig.db.get_run(run_id)["wake_delivered_at"] is not None, 20
+    )
+    [request] = rig.gateway.main_requests
+    assert "child result" in str(request)
+    assert _contents(rig)[-1] == "main answer"
+    await asyncio.sleep(0.5)
+    assert len(rig.gateway.main_requests) == 1

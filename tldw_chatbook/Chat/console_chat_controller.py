@@ -431,6 +431,13 @@ from tldw_chatbook.Chat.console_prompt_queue_coordinator import (
     publish_queue_chain_terminal,
 )
 from tldw_chatbook.Chat.console_queued_delegation import submit_queued_agent
+from tldw_chatbook.Chat.console_queued_wake import (
+    BRANCH_LEFT_COPY,
+    left_branch,
+    may_publish,
+    refuse_left_branch,
+    wake_failure_copy,
+)
 from tldw_chatbook.Chat.console_fleet_wake import (
     AgentWakeAuthorization,
     ConsoleFleetWakeCoordinator,
@@ -4605,6 +4612,7 @@ class ConsoleChatController:
         #: state`'s terminal retry hook always has it; registered on the
         #: bridge fan-out next to the usage fold above.
         self._fleet_wake = ConsoleFleetWakeCoordinator(self)
+        self.store.on_active_path_changed = self._fleet_wake.on_active_path_changed
         self._code_review_lock = threading.RLock()
         self._code_review = None
         self._review_ledger = None
@@ -11291,11 +11299,15 @@ class ConsoleChatController:
             try:
                 accepted = await coordinator.accept(wake_authorization, session.id)
             except (SQLiteError, OSError, AutomaticWorkRefused):
+                if left_branch(wake_authorization):
+                    return refuse_left_branch(self, session.id)
                 return self._block(
                     session.id,
                     "Automatic work paused. Results are saved; send a message to continue.",
                 )
             if not accepted:
+                if left_branch(wake_authorization):
+                    return refuse_left_branch(self, session.id)
                 return self._block(
                     session.id,
                     "Manual work has priority. Background results are saved.",
@@ -11927,6 +11939,8 @@ class ConsoleChatController:
             ConsoleSubmissionOrigin.AGENT_WAKE,
             ConsoleSubmissionOrigin.GOAL_ITERATION,
         ):
+            if not may_publish(wake_authorization):
+                return refuse_left_branch(self, session.id)
             echoed_user = self.store.append_message(
                 session.id,
                 role=ConsoleMessageRole.SYSTEM,
@@ -23419,6 +23433,8 @@ class ConsoleChatController:
 
     def _append_failure_system_row(self, session_id: str, visible_copy: str) -> None:
         """Append a transcript-only system row describing a provider failure."""
+        if visible_copy == BRANCH_LEFT_COPY:
+            return  # its reply is on another branch than the one shown now
         try:
             self.store.append_message(
                 session_id,
@@ -25024,6 +25040,8 @@ class ConsoleChatController:
         # The transcript owner supplies the anchor, never a tool/hook role=user row.
         # A wake or goal iteration (the turns given a wake authorization) writes
         # none, so it takes no anchor and no attempt (ADR-286 point 5, TASK-39119).
+        if left_branch(wake_authorization):
+            return refuse_left_branch(self, owner_id, assistant_message_id)
         transcript = self.store.messages_for_session(owner_id)
         assistant_position = next(
             i for i, row in enumerate(transcript) if row.id == assistant_message_id
@@ -26813,7 +26831,9 @@ class ConsoleChatController:
             # Provider failures are surfaced as run status plus a transcript
             # system row; they must never be written into assistant message
             # content, which is persisted and replayed as model context.
-            visible_copy = console_failure_copy(exc, "Provider stream failed")
+            visible_copy = wake_failure_copy(
+                console_failure_copy(exc, "Provider stream failed")
+            )
             visible_copy += image_refusal_hint(
                 exc, lambda: self._session_history_carries_images(owner_id)
             )
@@ -27557,7 +27577,7 @@ class ConsoleChatController:
         never-persisted reply no-ops (row stays NULL -> ordinal fallback -- see
         ``_record_run_assistant_message``).
         """
-        visible_copy = self._agent_failure_visible_copy(outcome)
+        visible_copy = wake_failure_copy(self._agent_failure_visible_copy(outcome))
         visible_copy += image_refusal_hint(  # TASK-33621.11 AC#3: typed
             outcome, lambda: self._session_history_carries_images(session_id)
         )
