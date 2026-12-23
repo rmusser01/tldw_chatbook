@@ -14,6 +14,7 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
 from textual.errors import NoWidget
+from textual.geometry import Size
 from textual.widgets import Button, Collapsible, Static
 from textual.widget import Widget
 
@@ -189,6 +190,7 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
         # rebuild (the ingest canvas's template-name cache pattern), so the
         # fetched line survives `sync_state` recomposes without re-querying.
         self._legacy_chunk_report: str = ""
+        self._panel_size: Size | None = None
         # TASK-34000.34 L-13 (final review C1): the stray-press guard's state.
         # The last pointer landing on Run or the query box as `(landed_at,
         # target_id)`; the last pointer release as `(widget it landed on,
@@ -336,9 +338,35 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
             if target.focusable and target is not focused:
                 self.screen.set_focus(target, scroll_visible=False)
 
-    def on_resize(self) -> None:
+    def on_resize(self, event: events.Resize) -> None:
         """Keep the current keyboard control visible after text reflows."""
         self.call_after_refresh(self._reveal_focused_control)
+        # Resize also arrives when only the content grew. Re-anchoring then
+        # would scroll away what a rail Enter just revealed (the paid line).
+        previous, self._panel_size = self._panel_size, event.size
+        if previous not in (None, event.size) and self._rail_search_has_focus():
+            self.call_after_refresh(self._reanchor_evidence)
+
+    def _rail_search_has_focus(self) -> bool:
+        return getattr(self.screen.focused, "id", None) == "library-search-input"
+
+    def _reanchor_evidence(self) -> None:
+        """Keep the evidence in view when the rail held focus as the size changed.
+
+        Not when focus reached the rail later: that offset is the user's.
+        """
+        if not self.is_attached or not self._rail_search_has_focus():
+            return
+        if self.query(
+            "#library-rag-results-count-line, #library-rag-empty-state, "
+            "#library-rag-service-error"
+        ):
+            self.scroll_to_widget(
+                self.query_one("#library-rag-results-heading"),
+                animate=False,
+                immediate=True,
+                top=True,
+            )
 
     def reveal_heading_and_first_line(
         self, heading: Widget, body: Widget, *, passes: int = 3
@@ -395,18 +423,6 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
         if focused is not None and self in focused.ancestors:
             self.scroll_to(y=self.scroll_y, animate=False, immediate=True)
             focused.scroll_visible(animate=False, immediate=True)
-        elif getattr(focused, "id", None) == "library-search-input":
-            # The rail retains keyboard focus across resize. Re-anchor the
-            # evidence after reflow instead of retaining the old row offset.
-            if self.query("#library-rag-results-count-line") or self.query(
-                "#library-rag-empty-state, #library-rag-service-error"
-            ):
-                self.scroll_to_widget(
-                    self.query_one("#library-rag-results-heading"),
-                    animate=False,
-                    immediate=True,
-                    top=True,
-                )
 
     @on(Button.Pressed, "#library-rag-jump")
     def _jump_to_evidence(self, event: Button.Pressed) -> None:
@@ -686,12 +702,6 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
                 _scope_summary(self.state),
                 id="library-rag-scope-summary",
             )
-            yield Static(
-                _scope_note(self.state),
-                id="library-rag-scope-note",
-                classes="library-rag-quiet-line",
-                markup=False,
-            )
             with Horizontal(id="library-rag-scope-toggles", classes="ds-toolbar"):
                 for toggle in library_rag_scope_toggle_children(self.state):
                     yield toggle
@@ -729,6 +739,15 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
             )
             for child in library_rag_results_body_children(self.state):
                 yield child
+
+        # Below the results: a line above them costs a short terminal its
+        # Answer or Evidence heading, and moves the source toggles.
+        yield Static(
+            _scope_note(self.state),
+            id="library-rag-scope-note",
+            classes="library-rag-quiet-line",
+            markup=False,
+        )
 
         with Collapsible(
             title="Recent searches",

@@ -35,4 +35,6 @@ Search names the four types it covers and where the others live. RAG Answer name
 
 Rebased on 2026-12-22 over TASK-34000.34, which had reworked the same panel. Kept from dev: the **Run** label, the per-mode placeholders and the provider line. Dropped from this task: the separate "Search words" and "Ask with sources" labels, and hiding the panel's query box in short terminals, because dev moves focus to that box.
 
+The line naming the excluded types sits under the evidence, not above the source toggles: there it pushed the Evidence and Answer headings off an 80x24 screen, which this task originally avoided by hiding the query box. The evidence is re-anchored only when the panel's own size changes with focus already in the rail box. Textual sends `Resize` for content changes too, and re-anchoring then hid the paid-provider line that a repeated rail Enter had just revealed.
+
 The agent walkthrough and its limits are in Docs/QA/library-ux-agent-validation-2026-12-11.md.
