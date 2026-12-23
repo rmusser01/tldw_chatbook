@@ -366,7 +366,7 @@ def _restore_nested_rename(
                 aside.rename(target)
             except OSError:
                 raise OSError(
-                    f"{error}; {new_path} was kept as {aside.name}"
+                    f"{new_path} was kept as {aside.name}: {error}"
                 ) from error
         raise
     if aside is not None:
