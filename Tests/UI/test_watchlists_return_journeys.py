@@ -228,7 +228,7 @@ async def test_read_focus_help_and_search_without_colour():
         assert await pilot.click("#wl-help")
         await _focus(pilot, host, "workbench-help-scroll")
         await pilot.press("escape")
-        await _focus(pilot, host, "items-table")
+        await _focus(pilot, host, "wl-help")
         await pilot.press("/", "n", "d", "s", "?")
         search = screen.query_one("#items-search-input")
         assert search.value == "nds?" and host.focused is search

@@ -12,6 +12,7 @@ from tldw_chatbook.UI.Watchlists_Modules.article_transfer import (
 )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_confirmed_copy_uses_local_owner_and_staging_does_not_send(tmp_path):
     from Tests.UI.library_quit_guard_support import _NotesProfile

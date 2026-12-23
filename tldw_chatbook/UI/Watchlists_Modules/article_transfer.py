@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Mapping
 
 from ...Chat.chat_handoff_models import ChatHandoffPayload
 from ...Constants import LIBRARY_NAV_CONTEXT_NOTE_ID, TAB_LIBRARY
 from ...Subscriptions.html_text import readable_body_text, strip_control_characters
+from ...Utils.timestamps import utc_now_iso
 from ...Widgets.confirmation_dialog import ConfirmationDialog
 from ..Navigation.main_navigation import NavigateToScreen
 from .screen_diagnostics import logger
@@ -48,7 +48,7 @@ class ArticleExcerpt:
         if not text:
             raise ValueError("No article body available")
         truncated = len(text) > EXCERPT_LIMIT or not item.get("content")
-        captured = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        captured = utc_now_iso()
         body = (
             f"{title}\nSource: {source}\nItem: {label(item.get('id'))}\nCaptured: {captured}\n\n"
             + text[:EXCERPT_LIMIT]

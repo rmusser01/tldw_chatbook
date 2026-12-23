@@ -19,6 +19,8 @@ from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import Button, Static
 
+from ...Utils.input_validation import escape_markup
+
 
 SECTIONS: tuple[tuple[str, str], ...] = (
     ("items", "Read"),
@@ -101,7 +103,7 @@ class ActivityTabs(WatchlistsTabStrip):
                 id=f"wl-tab-{section_id}",
                 compact=True,
                 classes=f"watchlists-tab{active}",
-                tooltip=f"Open the {labels[section_id]} section",
+                tooltip=f"Open the {escape_markup(labels[section_id])} section",
             )
 
     def show_section(self, section: str) -> None:
