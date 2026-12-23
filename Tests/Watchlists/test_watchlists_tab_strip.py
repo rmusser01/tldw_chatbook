@@ -5,6 +5,7 @@ from tldw_chatbook.UI.Watchlists_Modules.watchlists_tab_strip import (
     SECTIONS,
     ActivityTabs,
     SectionSelected,
+    WatchlistsCentreStatus,
     WatchlistsTabStrip,
 )
 
@@ -68,7 +69,6 @@ async def test_clicking_the_first_tab_posts_section_selected_for_items():
 async def test_clicking_a_tab_posts_section_selected():
     app = _StripApp()
     async with app.run_test() as pilot:
-        assert not app.query("#wl-tab-overview")
         assert str(app.query_one("#wl-tab-artifacts").label) == "Briefings"
         await pilot.click("#wl-tab-activity")
         await pilot.pause()
@@ -81,6 +81,24 @@ async def test_the_active_tab_is_marked():
     async with app.run_test():
         assert app.query_one("#wl-tab-rules").has_class("is-active")
         assert not app.query_one("#wl-tab-runs").has_class("is-active")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["items", "runs"])
+async def test_the_activity_row_shows_only_on_activity_sections(first):
+    class _HeaderApp(App):
+        def compose(self) -> ComposeResult:
+            yield WatchlistsCentreStatus(first, [])
+
+    app = _HeaderApp()
+    async with app.run_test():
+        row = app.query_one("#wl-activity-tabs")
+        assert row.display is (first == "runs")
+        for section, _label in SECTIONS:
+            await app.query_one(WatchlistsCentreStatus).show(section, [])
+            assert row.display is (
+                section in {"runs", "rules", "notifications", "overview"}
+            ), section
 
 
 @pytest.mark.asyncio

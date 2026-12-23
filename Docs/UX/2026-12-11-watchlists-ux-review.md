@@ -30,7 +30,7 @@ The captures described in this review showed an earlier design, so the images ar
 
 **O** · Three competing instructions appear together. “No Watchlists sources yet” offers useful actions, “No matching items” suggests a failed search and “Select a feed” points to an object that does not exist.
 
-**O** · The compact view at 80 columns contains a populated subscription. The arrows are real controls. Their destination must be inferred. Compare 100×30, 120×40, 160×50 and 200×60. Captures are separate frames during resize, with synthetic content. See §C-I for scale and evidence limits.
+**O** · The compact view at 80 columns contains a populated subscription. The arrows are real controls. Their destination must be inferred. The 100×30, 120×40, 160×50 and 200×60 views were captured as separate frames during resize, with synthetic content. See §C-I for scale and evidence limits.
 
 ### Working model and proposed hierarchy
 
@@ -266,7 +266,7 @@ Severity **4** blocks an essential task or risks serious loss, **3** significant
 
 **WL16 · Shortcuts need local context.** Compare ? on a Sources table, outside it and on Read. S 13637–13660 sends one long notification, including next-unread outside its effective pane. S 536 limits selection palette commands to table focus. The observed footer advertises global help alone. Preserve scoped commands and a compact local hint line with persistent expanded help. One line competes with content, so replace promotional copy. **Pass** when each advertised key works at that focus, typing remains literal and help can be dismissed back to the invoking control.
 
-**WL17 · Scanning cost.** Compare the 120 and 200 captures. W article_list.py renders multiple excerpt lines even when the reader can show the body. Cap repeated preview text before truncating distinguishing title or source. Trade-off is weaker relevance judgment for vague headlines. **Pass** with four distinguishable titles at 120×40 in the fixture and access to full Unicode text without clipping the status marker.
+**WL17 · Scanning cost.** Seen in the 120- and 200-column captures. W article_list.py renders multiple excerpt lines even when the reader can show the body. Cap repeated preview text before truncating distinguishing title or source. Trade-off is weaker relevance judgment for vague headlines. **Pass** with four distinguishable titles at 120×40 in the fixture and access to full Unicode text without clipping the status marker.
 
 **WL18 · Verify beyond Pilot.** Repeat §I with native screen-reader output, light/dark and low-color themes, zoom and terminal multiplexers. Symbols and legend help, but internal grip names and styled focus do not guarantee spoken labels. Use semantic status words and existing readable tokens. Trade-off is space. **Pass** when testers can identify focused object, selection, read state, disabled reason and terminal outcome without hue, hover or a disappearing toast. No accessibility conformance claim is made.
 

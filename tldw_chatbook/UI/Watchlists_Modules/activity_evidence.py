@@ -129,3 +129,12 @@ async def notification_evidence(
     else:
         return "This event has no supported Watchlists detail view."
     return "The linked record is missing or has no stored content."
+
+
+def rules_unavailable(screen: WatchlistsCollectionsScreen) -> None:
+    """Say on Runs that its rule comparison is missing, not that no rule applies."""
+    screen._runs_rules = None
+    if not screen._dom_is_live:
+        return
+    for runs in screen.query("#watchlists-runs-pane").results(RunsPane):
+        runs.check_rules = None

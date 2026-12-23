@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from typing import Any
 
 from loguru import logger
@@ -22,9 +23,14 @@ from .table_selection import highlight_is_user_driven, row_with_id
 
 
 def _rule_comparison(
-    run: dict[str, Any], rules: list[dict[str, Any]], kept: int, ratio: float
+    run: dict[str, Any],
+    rules: Sequence[dict[str, Any]] | None,
+    kept: int,
+    ratio: float,
 ) -> str:
     """Describe loaded conditions against saved counts, never infer delivery."""
+    if rules is None:
+        return "\nAlert rules could not be loaded. Open Rules (4) to retry."
     source = run.get("job_id") or run.get("source_id")
     lines = []
     for rule in rules:
@@ -47,7 +53,7 @@ def _rule_comparison(
                 formula, matches = "status = failed", run.get("status") == "failed"
             elif condition == "error_rate_above":
                 limit = 0.5 if threshold is None else float(threshold)
-                formula, matches = f"rate {ratio:.4g} > {limit:.4g}", ratio > limit
+                formula, matches = f"rate {ratio:.6g} > {limit:.6g}", ratio > limit
             elif condition in {"items_below", "items_above"}:
                 below = condition == "items_below"
                 bound = (1 if below else 1000) if threshold is None else int(threshold)
@@ -119,7 +125,8 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
     #: `SourcesPane._SELECTED_ROW_STYLE` -- see that attribute's docstring.
     _SELECTED_ROW_STYLE = "reverse bold"
 
-    check_rules = reactive[list[dict[str, Any]]](list)
+    #: `None` when the rules could not be loaded.
+    check_rules = reactive[list[dict[str, Any]] | None](list)
     runs = reactive[list[dict[str, Any]]](list, recompose=True)
     selected_run = reactive[dict[str, Any] | None](None)
     #: task-2306. Deliberately NOT `recompose=True`, unlike `runs`: both are
@@ -328,7 +335,7 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
 
     @staticmethod
     def _stats_text(
-        run: dict[str, Any] | None, rules: list[dict[str, Any]] | None = None
+        run: dict[str, Any] | None, rules: Sequence[dict[str, Any]] | None = ()
     ) -> str:
         if not run:
             return "No run selected."
@@ -418,7 +425,7 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
                 f"\nRule inputs: {kept} retained of {found} found · "
                 f"error rate {ratio:.2%} (includes filtered items)"
                 + (" · 1 − retained/found" if found else " · zero found gives 0")
-                + _rule_comparison(run, rules or [], kept, ratio)
+                + _rule_comparison(run, rules, kept, ratio)
             )
         recovery = project_watchlist_failure(
             run,

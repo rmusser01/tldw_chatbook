@@ -758,6 +758,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         # exists, rather than springing into being on the first item opened.
         self._tree_counts_refresh_timer: Any = None
         self._loaded_rules: list[dict[str, Any]] = []
+        self._runs_rules: list[dict[str, Any]] | None = []  # None: load failed
         # Artifacts (spec #2 phase 1, task 4): the same rebuild-survival
         # mirror as the four lists above, plus the selection the pane's
         # detail area renders.
@@ -2741,7 +2742,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             # status until a manual refresh) -- and none of the four is
             # `recompose=True`, so none of them costs the extra rebuild this
             # task removes.
-            runs_pane.set_reactive(RunsPane.check_rules, self._loaded_rules)
+            runs_pane.set_reactive(RunsPane.check_rules, self._runs_rules)
             runs_pane.set_reactive(RunsPane.runs, self._loaded_runs)
             runs_pane.selected_run = self.selected_run
             # After `selected_run`, never before: setting the selection clears
@@ -3047,7 +3048,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         if self.active_section == "items" and self._read_recovery_active:
             return Vertical(
                 Static(
-                    "Read and its permanent Reader are local-only. "
+                    "Read and its Reader are local-only. "
                     "Switch to Local to browse items stored on this device.",
                     id="watchlists-read-local-only-copy",
                 ),
@@ -3297,7 +3298,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         "items": {
             "label": "Read: local",
             "tooltip": (
-                "Read and its permanent Reader use items stored on this device. "
+                "Read and its Reader use items stored on this device. "
                 "Switch to Local to load them."
             ),
         },
@@ -5455,7 +5456,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
 
     def watch_runtime_backend(self) -> None:
         self._briefing_setup = None
-        self._loaded_rules = []
+        self._loaded_rules = self._runs_rules = []
         self._source_form_generation += 1
         self._item_detail_generation += 1
         # Backend identity is part of every Runs/detail publication. Advance
@@ -5580,7 +5581,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     "run_items": self._run_detail_items,
                     "run_logs": self._run_detail_logs,
                     "run_items_note": self._run_detail_items_note,
-                    "check_rules": self._loaded_rules,
+                    "check_rules": self._runs_rules,
                 },
             ),
             ("#watchlists-rules-pane", RulesPane, {"rules": self._loaded_rules}),
@@ -11713,8 +11714,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         so BOTH filters can now return a page without the open item, and the
         pin applies unconditionally. Under "all" the common case still
         short-circuits on the open item being present; the pin only fires
-        when the item genuinely fell out of the query -- e.g. it was ignored
-        while open, which is exactly the "the article I'm reading vanished"
+        when the item genuinely fell out of the query -- e.g. a search it does
+        not match, which is exactly the "the article I'm reading vanished"
         moment this method exists to prevent.
 
         Args:
@@ -11934,11 +11935,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             backend_rows = list(page.items)
             first_page_rows = backend_rows
             displaced_rows: list[dict[str, Any]] = []
-            # Do not pin an unrelated open article into the recovery or
-            # arrival views, or carry a dismissed row back to normal Read.
-            if reason == "filter" and (
-                self._effective_items_status_filter() in {"dismissed", "arrivals"}
-                or (self._selected_content_item or {}).get("status") == "ignored"
+            if reason == "filter" and reader_actions().closes_open_article(
+                self, backend_rows, query
             ):
                 clear_reader_on_commit = True
             if reason in {"filter", "search"} and not clear_reader_on_commit:
@@ -12921,7 +12919,6 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         )
 
     async def _load_rules(self) -> None:
-        notify = getattr(self.app_instance, "notify", None)
         try:
             backend = self.runtime_backend
             rules = await self._controller.list_alert_rules(runtime_backend=backend)
@@ -12930,7 +12927,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             # Mirror to screen state (Finding 2, fix round 2) — see the note
             # on `_loaded_sources` in `_load_sources` above; same rebuild,
             # same gap, same fix.
-            self._loaded_rules = [dict(rule) for rule in rules]
+            self._loaded_rules = self._runs_rules = [dict(rule) for rule in rules]
             if self._dom_is_live:
                 for runs in self.query("#watchlists-runs-pane").results(RunsPane):
                     runs.check_rules = self._loaded_rules
@@ -12941,8 +12938,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     pass
         except BACKEND_ERRORS:
             logger.opt(exception=True).debug("Failed to load alert rules.")
-            if callable(notify) and self.active_section == "rules":
-                notify("Failed to load alert rules.", severity="error")
+            if self.active_section == "rules":
+                self._notify_watchlists("Failed to load alert rules.", severity="error")
+            else:
+                from ..Watchlists_Modules.activity_evidence import rules_unavailable
+
+                rules_unavailable(self)
 
     @on(RuleSelected)
     def handle_rule_selected(self, event: RuleSelected) -> None:

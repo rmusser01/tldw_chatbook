@@ -16,9 +16,10 @@ from typing import TYPE_CHECKING, Any
 from textual.css.query import NoMatches
 from textual.widgets import Input
 
+from ...Utils.timestamps import as_utc
 from .article_list import ArticleListPane
 from .content_pane import ContentPane
-from .reader_item_snapshot import ReaderItemSnapshot
+from .reader_item_snapshot import ReaderItemQuery, ReaderItemSnapshot
 from .region_layout import (
     CENTRE_COMFORT_WIDTH,
     PANE_GRIP_WIDTH,
@@ -164,6 +165,7 @@ def seed_list_status(
     pane.arrival_boundary = (
         str(floor)[:16].replace("T", " ") + " UTC" if floor else "last 30 days"
     )
+    pane.arrival_date = (screen._arrival_floor or "")[:10]
     pane.batch_receipt = screen._reader_batch_receipt
 
 
@@ -193,6 +195,35 @@ def forget_missing_article(
         screen.action_reader_back()
 
 
+def closes_open_article(
+    screen: WatchlistsCollectionsScreen,
+    rows: list[dict[str, Any]],
+    query: ReaderItemQuery,
+) -> bool:
+    """Whether a filter change should close the open article.
+
+    An article the new list holds stays open, even when it sorts past the first
+    page in `rows`. One it lacks is not pinned into Ignored or Arrivals, and an
+    ignored one is not carried back to normal Read. A search term is not
+    checked: searching never closes the open article in any view.
+    """
+    item = screen._selected_content_item
+    if not item or any(row.get("id") == item.get("id") for row in rows):
+        return False
+    view = screen._effective_items_status_filter()
+    ignored = item.get("status") == "ignored"
+    if view == "dismissed" or ignored:
+        return not (view == "dismissed" and ignored)
+    if view != "arrivals":
+        return False
+    arrived = as_utc(item.get("created_at"))
+    floor = as_utc(query.as_kwargs().get("arrived_since"))
+    if arrived is None or floor is None or item.get("status") == "error":
+        return True
+    # The query compares whole seconds.
+    return arrived.replace(microsecond=0) < floor.replace(microsecond=0)
+
+
 def set_arrival_floor(
     screen: WatchlistsCollectionsScreen, event: Input.Submitted
 ) -> None:
@@ -219,25 +250,15 @@ def set_arrival_floor(
                 severity="warning",
             )
             return
-    previous, screen._arrival_floor = screen._arrival_floor, floor
-    event.input.value = ""
+    # A failed load keeps the old rows under their old label. The requested date
+    # stays in the field and the query, so Enter or Refresh retries it.
+    screen._arrival_floor = floor
     screen._supersede_items_query_intent()
-
-    async def load() -> None:
-        loaded = await screen._replace_items_snapshot(
-            reason="filter", clear_reader_on_commit=True
-        )
-        # A failed load leaves the old rows up, so keep the floor they used.
-        # A superseded one leaves the newer request's floor alone.
-        if (
-            not loaded
-            and screen._arrival_floor == floor
-            and not screen._items_page_loading
-            and screen._items_pending_query_key is None
-        ):
-            screen._arrival_floor = previous
-
-    screen.run_worker(load(), exclusive=True, group="wc_items")
+    screen.run_worker(
+        screen._replace_items_snapshot(reason="filter"),
+        exclusive=True,
+        group="wc_items",
+    )
 
 
 # --- Next unread ---------------------------------------------------------
