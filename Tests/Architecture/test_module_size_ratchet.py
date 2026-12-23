@@ -2471,7 +2471,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-23, TASK-48413 (same rule): 4326 -> 4332 (+6), exact. The split
     # of a fenced reply shares that bounded scan, so fences that do not parse
     # no longer cost quadratic time (the shared generator and its docstring).
-    "tldw_chatbook/Agents/agent_runtime.py": 4332,
+    # 2026-12-23, TASK-48402 review round 9 (same rule): 4332 -> 4333 (+1),
+    # exact. The tag-padding rule StreamGate shares with the cut-off fence.
+    "tldw_chatbook/Agents/agent_runtime.py": 4333,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.
