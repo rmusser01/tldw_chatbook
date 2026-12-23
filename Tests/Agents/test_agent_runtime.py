@@ -3,6 +3,7 @@
 
 import itertools
 import json
+import time
 from collections import deque
 from dataclasses import replace
 
@@ -31,7 +32,12 @@ from tldw_chatbook.Agents.agent_models import (
     ToolResult,
     ToolSchema,
 )
-from tldw_chatbook.Agents.agent_runtime import LoopDeps, _detect_cycle, run_agent_loop
+from tldw_chatbook.Agents.agent_runtime import (
+    LoopDeps,
+    _detect_cycle,
+    run_agent_loop,
+    text_beside_tool_fence,
+)
 from tldw_chatbook.Agents.mcp_tool_provider import KILL_SWITCH_REFUSAL
 from tldw_chatbook.Agents.run_context import current_tool_call_id
 
@@ -1804,6 +1810,12 @@ _WRAP_FENCE = fence("calculator", {"expression": "9"})
 _CUT_OFF = 'So far: 43.\n```tool_call\n{"name": "calculator", "argu'
 _BAD_JSON = "So far: 43.\n```tool_call\n{name: calculator}\n```"
 _LOOK_ALIKE = 'So far: 43.\n```tool_calls\n{"name": "calculator", "arguments": {}}\n```'
+#: Round 8: a padded tag line is a fence too; prose after a fence that never
+#: closes goes with it, as the live stream gate hid it from the tag on.
+_PADDED_CUT_OFF = 'So far: 43.\n```tool_call  \n{"name": "calculator", "argu'
+_UNCLOSED_THEN_PROSE = (
+    'So far: 43.\n```tool_call\n{"name": "t", "arguments": {}}\nThe answer is 43.'
+)
 
 
 @pytest.mark.parametrize(
@@ -1820,6 +1832,8 @@ _LOOK_ALIKE = 'So far: 43.\n```tool_calls\n{"name": "calculator", "arguments": {
         (_NONE_OFFERED, _CUT_OFF, "So far: 43."),
         (_NONE_OFFERED, _BAD_JSON, _BAD_JSON),
         (_NONE_OFFERED, _LOOK_ALIKE, _LOOK_ALIKE),
+        (_NONE_OFFERED, _PADDED_CUT_OFF, "So far: 43."),
+        (_NONE_OFFERED, _UNCLOSED_THEN_PROSE, "So far: 43."),
     ],
     ids=[
         "prose-around",
@@ -1829,6 +1843,8 @@ _LOOK_ALIKE = 'So far: 43.\n```tool_calls\n{"name": "calculator", "arguments": {
         "cut-off",
         "bad-json",
         "look-alike",
+        "padded-cut-off",
+        "unclosed-then-prose",
     ],
 )
 def test_a_budget_wrap_up_never_closes_on_a_tool_fence(first, wrap, closing):
@@ -1855,3 +1871,17 @@ def test_a_turn_of_a_thousand_fences_keeps_its_answer():
     out = run([ModelTurn(text=text, offered_tool_names=_NONE_OFFERED), fallback])
 
     assert out.status == RUN_DONE and out.final_text == "The answer is 42."
+    assert out.console_replace_stream is True
+
+
+@pytest.mark.parametrize(
+    "tail", ["", "\n", "\n```"], ids=["no-newline", "newline-at-end", "far-close"]
+)
+def test_tags_the_parser_refuses_are_cut_in_linear_time(tail):
+    """TASK-48402 review round 8: a tag whose line holds more than whitespace
+    cannot parse, yet each was searched to the end again: 100k bare tags took
+    about 1.7 s (9 s with a close at the end), four times longer per doubling."""
+    text = "```tool_call" * 100_000 + tail
+    started = time.perf_counter()
+    assert text_beside_tool_fence(text) == text.strip()
+    assert time.perf_counter() - started < 1.0  # linear: well under 0.1 s

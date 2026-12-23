@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from collections import deque
 from collections.abc import Mapping
@@ -164,6 +165,7 @@ def safe_utc_timestamp(wall_clock: Callable[[], datetime]) -> str:
 
 FENCE_OPEN = "```tool_call"
 _FENCE_CLOSE = "```"
+_TAG_LINE_END = re.compile(r"[^\S\n]*\n")  # the parser's rule: whitespace, then LF
 
 STREAM_TOOL_CALL = "tool_call"
 STREAM_TEXT = "text"
@@ -325,8 +327,8 @@ def text_beside_tool_fence(text: str) -> str:
     parts, cut, start = [], 0, 0
     while (idx := text.find(FENCE_OPEN, start)) != -1:
         start = idx + len(FENCE_OPEN)
-        line_end = text.find("\n", start)
-        close = -1 if line_end == -1 else text.find(_FENCE_CLOSE, line_end)
+        line = _TAG_LINE_END.match(text, start)  # a tag line the parser takes
+        close = -1 if line is None else text.find(_FENCE_CLOSE, line.end())
         end = close + len(_FENCE_CLOSE)
         if close != -1 and parse_fenced_tool_call(text[idx:end]) is not None:
             parts.append(text[cut:idx].strip())
@@ -342,14 +344,15 @@ def strip_trailing_open_fence(text: str) -> str:
     plus partial JSON with no closing fence. Shipping that as assistant
     context baits the model into resuming the call the user just cancelled.
     Only the dangling-open case is truncated: a look-alike tag
-    (```tool_call_schema in prose) has a non-line-end character right after
-    the tag and stays; a CLOSED fence (parseable or not) stays -- the
+    (```tool_call_schema in prose) has a non-line-end character after the
+    tag's padding and stays; a CLOSED fence (parseable or not) stays -- the
     caller's ``split_visible_text_and_tool_call`` already decided its fate.
     """
     idx = text.rfind(FENCE_OPEN)
     if idx == -1:
         return text
     after = text[idx + len(FENCE_OPEN) :]
+    after = after[re.match(r"[^\S\r\n]*", after).end() :]  # padding, as StreamGate
     if after[:1] not in ("", "\n", "\r"):
         return text
     if _FENCE_CLOSE in after.lstrip("\r\n"):
