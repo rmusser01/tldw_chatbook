@@ -340,11 +340,13 @@ def _first_list_item_present(app) -> bool:
     """Roleplay is up once its list shows a row, or its empty, no-match or recovery line."""
     screen = app.screen
     # The navigation stack can expose the screen before composition.
-    if not isinstance(screen, PersonasScreen) or not screen.query("#personas-library-rows"):
+    if not isinstance(screen, PersonasScreen) or not screen.query(
+        "#personas-library-rows"
+    ):
         return False
-    return (
-        bool(visible_item_ids(screen))
-        or list_state(screen).state not in ("rows", "loading")
+    return bool(visible_item_ids(screen)) or list_state(screen).state not in (
+        "rows",
+        "loading",
     )
 
 

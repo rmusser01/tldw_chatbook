@@ -125,8 +125,7 @@ def sync_work_effect(
     if state.active_mode == "personas" and not state.selected_entity_id:
         if screen._edit_mode == "view":
             details.append(
-                "Choose a profile instead of a character. "
-                "Your name is set in Console."
+                "Choose a profile instead of a character. Your name is set in Console."
             )
     if state.active_mode in {"lore", "dictionaries"}:
         if state.active_mode in screen._resource_list_failed:
@@ -253,7 +252,9 @@ def shortcut_context(
             # advertised in those two modes only (never claim a key that does
             # nothing in context).
             ShortcutAction(
-                "space", "toggle", available=has_row and mode in ("dictionaries", "lore")
+                "space",
+                "toggle",
+                available=has_row and mode in ("dictionaries", "lore"),
             ),
         ),
     )

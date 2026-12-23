@@ -890,11 +890,8 @@ async def test_console_action_enablement_is_explicitly_screen_owned():
             pilot.app.query_one("#personas-attach-to-console", Button).disabled is True
         )
         assert pilot.app.query_one("#personas-start-chat", Button).disabled is True
-        assert (
-            "New chat and Add to draft blocked: prompts are not attachable"
-            in str(
-                pilot.app.query_one("#personas-readiness-console", Static).renderable
-            )
+        assert "New chat and Add to draft blocked: prompts are not attachable" in str(
+            pilot.app.query_one("#personas-readiness-console", Static).renderable
         )
 
 

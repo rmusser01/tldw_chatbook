@@ -209,12 +209,18 @@ class PersonasInspectorPane(VerticalScroll):
     def console_buttons() -> ComposeResult:
         """Build the guarded card actions once, wherever the pane is mounted."""
         yield Button(
-            "New chat", id="personas-start-chat", disabled=True,
-            classes="roleplay-items-action console-action-primary", tooltip=_NO_SELECTION_GUIDANCE,
+            "New chat",
+            id="personas-start-chat",
+            disabled=True,
+            classes="roleplay-items-action console-action-primary",
+            tooltip=_NO_SELECTION_GUIDANCE,
         )
         yield Button(
-            "Add to draft", id="personas-attach-to-console", disabled=True,
-            classes="roleplay-items-action console-action-secondary", tooltip=_NO_SELECTION_GUIDANCE,
+            "Add to draft",
+            id="personas-attach-to-console",
+            disabled=True,
+            classes="roleplay-items-action console-action-secondary",
+            tooltip=_NO_SELECTION_GUIDANCE,
         )
 
     def compose(self) -> ComposeResult:
@@ -1022,9 +1028,7 @@ class PersonasInspectorPane(VerticalScroll):
                 reason = self._console_action_block_reason or "unavailable"
                 # task-2232: the gate closed blocks BOTH CTAs, so the copy
                 # names the pair (one vocabulary everywhere).
-                readiness.update(
-                    f"New chat and Add to draft blocked: {reason}"
-                )
+                readiness.update(f"New chat and Add to draft blocked: {reason}")
         elif self._provider_block_reason:
             # Per-intent (task-523): Add to draft stays available;
             # only New chat is blocked because it needs an immediate reply
@@ -1033,11 +1037,14 @@ class PersonasInspectorPane(VerticalScroll):
         else:
             readiness.update("Ready to chat in Console.")
         scope = self.query_one("#personas-chat-scope", Static)
-        scope.display = bool(selected and kind in ("character", "persona") and self._card_actions_visible)
+        scope.display = bool(
+            selected and kind in ("character", "persona") and self._card_actions_visible
+        )
         if scope.display:
             fields = (
                 "name, description, personality, scenario and system prompt"
-                if kind == "character" else "name, description and system prompt"
+                if kind == "character"
+                else "name, description and system prompt"
             )
             scope.update(
                 f"Draft adds {fields} when set. Review the text before sending. "
@@ -1117,10 +1124,15 @@ class PersonasInspectorPane(VerticalScroll):
             start_btn.tooltip = None
         if self._work_actions is not None:
             self._work_actions.display = bool(
-                selected and console_applies and self._card_actions_visible and not unsaved
+                selected
+                and console_applies
+                and self._card_actions_visible
+                and not unsaved
             )
             setup = actions.query_one("#personas-setup-provider", Button)
-            setup.display = bool(self._provider_block_reason and self._console_actions_enabled)
+            setup.display = bool(
+                self._provider_block_reason and self._console_actions_enabled
+            )
             start_btn.display = console_applies and not setup.display
         # Frame slice B2a (spec 3.6, 3.7): these act on the open item only;
         # bulk Export and Delete moved to the list's marks bar.

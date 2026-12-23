@@ -255,7 +255,12 @@ class RoleplayDraftNavigationDialog(ModalScreen[str | None]):
         with Container(id="roleplay-draft-navigation-dialog"):
             yield Static("Finish Roleplay drafts before leaving")
             if self.item_name:
-                yield Static(self.item_name, markup=False, id="roleplay-draft-item", classes="h-1")
+                yield Static(
+                    self.item_name,
+                    markup=False,
+                    id="roleplay-draft-item",
+                    classes="h-1",
+                )
             yield Static(
                 "Affected: " + ", ".join(self.domains),
                 id="roleplay-draft-navigation-domains",

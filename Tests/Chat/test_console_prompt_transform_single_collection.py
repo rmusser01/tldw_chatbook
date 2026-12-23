@@ -221,9 +221,9 @@ async def test_one_console_send_collects_world_books_and_dictionaries_once(
     # One send, one collection per side (TASK-34435).
     assert counts["dicts"] == 1, f"dictionary collection ran {counts['dicts']}x"
     assert counts["books"] == 1, f"world-book collection ran {counts['books']}x"
-    assert (
-        counts["book_fetch"] == 1
-    ), f"underlying world-book fetch ran {counts['book_fetch']}x"
+    assert counts["book_fetch"] == 1, (
+        f"underlying world-book fetch ran {counts['book_fetch']}x"
+    )
     assert counts["captures"] >= 1
 
 

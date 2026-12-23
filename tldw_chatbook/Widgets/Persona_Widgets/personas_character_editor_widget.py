@@ -1544,11 +1544,16 @@ class PersonasCharacterEditorWidget(Container):
         """
         validation = self.query_one("#personas-char-editor-validation", Static)
         if errors:
-            validation.update("Validation errors:\n" + "\n".join(
-                "Character name: required. Enter a name to save."
-                if error in {"personas-char-editor-name: required", "name: required"}
-                else error for error in errors
-            ))
+            validation.update(
+                "Validation errors:\n"
+                + "\n".join(
+                    "Character name: required. Enter a name to save."
+                    if error
+                    in {"personas-char-editor-name: required", "name: required"}
+                    else error
+                    for error in errors
+                )
+            )
         else:
             validation.update("")
 
