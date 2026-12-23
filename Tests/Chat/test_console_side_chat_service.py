@@ -16,6 +16,7 @@ import httpx
 import pytest
 
 from tldw_chatbook.Provider_Contract import ChatProviderError
+from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleChatMessage,
@@ -25,6 +26,9 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleWorkspaceContext,
 )
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+from tldw_chatbook.Chat.console_conversation_hydration import (
+    console_messages_from_conversation_tree,
+)
 from tldw_chatbook.Chat.console_library_destination import resolve_console_destination
 from tldw_chatbook.Chat.console_provider_gateway import (
     ConsoleProviderGateway,
@@ -558,22 +562,59 @@ def test_saved_replies_reach_the_snapshot_but_failed_rows_do_not(tmp_path):
         done = turn("first", "finished answer", store.mark_message_complete)
         stopped = turn("second", "stopped answer", store.mark_message_stopped)
         failed = turn("third", "failed answer", store.mark_message_failed)
+        store.append_message(
+            session_id,
+            role=ConsoleMessageRole.USER,
+            content="(no speech detected)",
+            persist=True,
+            metadata=MessageMetadata(transcript_status="empty"),
+        )
         assert done.metadata.terminal_receipt_id, "the live omission needs a receipt"
         assert (stopped.status, failed.status) == ("stopped", "failed")
 
-        snap = capture_side_chat_snapshot(
-            store.iter_read_only_messages_newest_first(session_id), workspace_id="test"
+        # Reloading turns the failed row's status into "complete".
+        reopened = ConsoleChatStore(persistence=ChatPersistenceService(db))
+        conversation_id = store.ensure_session().persisted_conversation_id
+        tree = ChatConversationService(db).get_conversation_tree(conversation_id)
+        restored = reopened.restore_persisted_session(
+            title="Reopened",
+            workspace_id=None,
+            persisted_conversation_id=conversation_id,
+            all_nodes=console_messages_from_conversation_tree(tree, db=db),
+        )
+        live, reloaded = (
+            capture_side_chat_snapshot(
+                owner.iter_read_only_messages_newest_first(owner_id),
+                workspace_id="test",
+            )
+            for owner, owner_id in ((store, session_id), (reopened, restored.id))
         )
     finally:
         db.close_connection()
-    assert snap.messages == (
+    assert live.messages == (
         ("user", "first"),
         ("assistant", "finished answer"),
         ("user", "second"),
         ("assistant", "stopped answer"),
         ("user", "third"),
     )
-    assert snap.omitted
+    assert reloaded.messages == live.messages
+    assert live.omitted and reloaded.omitted
+
+
+def test_partial_reply_is_included_while_it_streams():
+    snap = _capture(
+        [
+            _row("user", "question"),
+            _row(
+                "assistant",
+                "so far",
+                status="streaming",
+                assistant_generation_state="streaming",
+            ),
+        ]
+    )
+    assert snap.messages == (("user", "question"), ("assistant", "so far"))
 
 
 def test_capture_stops_scanning_and_bounds_text():

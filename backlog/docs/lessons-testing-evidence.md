@@ -1364,11 +1364,13 @@ before allowing a retry. Side Chat now stops the advisor at
 
 **Live check, same task.** The first real consultation answered two questions:
 the one asked, and an earlier one the main chat had already answered. The
-snapshot dropped every saved reply because the store adds a
-`terminal_receipt_id` when a reply finishes. All the snapshot tests passed,
+snapshot dropped every completed reply because the store adds a
+`terminal_receipt_id` when a saved reply completes or fails. All the snapshot tests passed,
 since they used hand-built rows with no metadata. When a filter reads message
 metadata, build at least one test row by finishing it through
-`ConsoleChatStore` with real persistence.
+`ConsoleChatStore` with real persistence. Then reload the conversation: the
+first fix checked only `status`, and a reload turns a failed row's status into
+`complete`. Only `assistant_generation_state` still says it failed.
 
 ## A slash command typed with real keys needs a second Enter, and /help leaves its text behind as a draft (TASK-33628.16, 2026-11-06)
 
