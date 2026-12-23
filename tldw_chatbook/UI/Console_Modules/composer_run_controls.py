@@ -1065,7 +1065,6 @@ def _project_console_received_input(self, session_id: str, *, _captured_stash=No
         # TASK-33620.15.8: this runs inside run start's post-commit step, so
         # Send's readiness restyles wait for the composer's next callback.
         composer.load_draft(store.session_draft(session_id), defer_action_state=True)
-        composer.clear_history()  # An accepted send ends recall (TASK-1364).
         self._session._console_visible_draft_revision = store.session_input_snapshot(
             session_id
         ).draft_revision
@@ -1625,6 +1624,7 @@ def _project_console_saved_input(
         composer.spend_captured_draft(composer.capture_draft_for_send())
         self._session._console_undo_histories.pop(session_id, None)
         self._project_console_received_input(session_id)
+        composer.clear_history()  # An accepted send ends recall (TASK-1364).
     self._project_console_received_input(
         session_id,
         _captured_stash=_captured_stash,

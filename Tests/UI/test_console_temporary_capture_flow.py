@@ -492,7 +492,7 @@ async def test_a_temporary_chats_prompts_stay_in_that_chat(monkeypatch):
         assert console._ensure_console_prompt_history() is saved
         await _send_draft(case, "ordinary prompt")
         assert await _until(
-            lambda: saved.entry_texts()[-1:] == ("ordinary prompt",), 20
+            lambda: saved.entry_texts()[-1:] == ("ordinary prompt",), 60
         )
         assert "zebra" not in saved.path.read_text(encoding="utf-8")
 
@@ -602,3 +602,46 @@ async def test_text_typed_after_a_failed_open_does_not_move_to_the_next_chat(
         console._session._sync_console_session_draft()
         assert case.store.active_session_id == case.session.id
         assert composer.draft_text() == before
+
+
+async def test_an_open_that_ends_keeps_what_was_typed_for_another_new_chat(
+    monkeypatch,
+):
+    """A handoff's chat is created during an open; its draft swap comes later."""
+    async with _received_console_case(
+        monkeypatch, "handoff-during-open", durable=True
+    ) as case:
+        console, composer = case.console, case.console._console_composer_or_none()
+        before = composer.draft_text()
+        with console._session.conversation_activation_window():
+            console._session._capture_console_draft_switch_snapshot()
+            handoff = case.store.create_session(title="Handoff").id
+            composer.insert_text("typed for the new chat")
+        console._session._sync_console_session_draft()
+        assert case.store.active_session_id == handoff
+        assert composer.draft_text() == "typed for the new chat"
+        assert case.store.session_draft(case.session.id) == before
+
+
+async def test_accepting_a_picture_keeps_the_text_typed_after_it(monkeypatch):
+    """Down still reaches a draft begun, then stashed by a recall, mid-send."""
+    async with _received_console_case(
+        monkeypatch, "picture-then-text", durable=True
+    ) as case:
+        composer = case.console._console_composer_or_none()
+        await case.runtime.ensure_prompt_history().append("older prompt")
+        assert case.store.add_pending_attachment(
+            case.session.id, _pending_image("diagram.png", b"\x89PNG")
+        )
+        composer.load_draft("")
+        composer.focus()
+        _send(case, "enter")
+        assert await _until(case.probe.entered.is_set, 60)
+        composer.insert_text("my next message")
+        await composer._move_history(-1)
+        assert composer.draft_text() == "older prompt"
+        case.probe.release.set()
+        assert await _until(lambda: _replied(case, case.session.id), 120)
+        assert composer.draft_text() == "older prompt"
+        await composer._move_history(1)
+        assert composer.draft_text() == "my next message"

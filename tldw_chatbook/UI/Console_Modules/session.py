@@ -773,8 +773,13 @@ class _conversation_activation_window:
     def __exit__(self, *exc_info: object) -> None:
         depth = self._controller._conversation_activation_depth - 1
         self._controller._conversation_activation_depth = max(0, depth)
-        if depth <= 0:  # A failed open must not hand later typing to another chat.
-            self._controller._console_draft_switch_snapshot = None
+        # A failed open must not hand later typing to another chat, but a switch
+        # still waiting for its draft swap (a handoff's new chat) needs its own.
+        controller = self._controller
+        if depth <= 0 and controller._console_visible_draft_session_id == (
+            controller._ensure_console_chat_store().active_session_id
+        ):
+            controller._console_draft_switch_snapshot = None
 
 
 class ConsoleSessionController:

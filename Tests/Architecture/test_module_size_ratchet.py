@@ -2023,9 +2023,9 @@ _BUDGETS: dict[str, int] = {
     # exactly its row): "Save this chat" runs its promotion through
     # run_owned_db_call so the worker handle retires: 7012 + 6 = 7018.
     # 2026-12-22, TASK-48345 (owner rule: raise by the change's own lines):
-    # 6980 -> 6986 (+6). A Temporary Chat's recalled prompts are not carried
+    # 6980 -> 6991 (+11). A Temporary Chat's recalled prompts are not carried
     # into the chat a switch opens, and a failed open drops its draft snapshot.
-    "tldw_chatbook/UI/Console_Modules/session.py": 6986,
+    "tldw_chatbook/UI/Console_Modules/session.py": 6991,
     # 2026-12-19, TASK-47810: 6996 -> 6992, measured; the lost-claim refusal is
     # the Scheduling claim's own `refuse()`, not an upward import.
     "tldw_chatbook/DB/Subscriptions_DB.py": 6992,
