@@ -119,6 +119,10 @@ with `listening_profile_collision` when the archived database already holds a
 session for the destination config, and moving a config file hides its session,
 because the selector path is the session's identity.
 
+2026-12-23, longer articles: one saved WAV may be 384 MiB (34.9 minutes) instead
+of 64 MiB. Listening has its own constant; the shared speech buffer cap is
+unchanged. Backup and restore needed no change.
+
 One nonblocking performance follow-up remains: detached import can copy an
 unclaimed WAV from an already privately acquired tree into private staging
 before its final dependency check refuses sealing. Existing import limits and

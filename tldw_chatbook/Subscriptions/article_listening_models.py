@@ -15,7 +15,6 @@ from tldw_chatbook.Backup_Recovery.profile_paths import lexical_path
 from tldw_chatbook.Backup_Recovery.recovery_files import (
     _ARTICLE_KEY as _KEY,  # noqa: F401 - re-exported to the store and schema
 )
-from tldw_chatbook.TTS.audio_limits import MAX_BUFFERED_AUDIO_BYTES
 from tldw_chatbook.TTS.controlled_wav_profile import (
     PADDING_FRAMES,
     RATE,
@@ -31,6 +30,8 @@ _UNAVAILABLE_REASONS = ("missing_item", "unsupported_content", "empty_body")
 MAX_ENTRIES = 256
 MAX_TEXT_BYTES = 256 * 1024
 MAX_SESSION_BYTES = 2 * 1024 * 1024
+#: One saved article: 384 MiB is 34.9 minutes of 48 kHz stereo.
+MAX_ARTICLE_AUDIO_BYTES = 384 * 1024 * 1024
 _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
@@ -367,7 +368,7 @@ class AudioMetadata:
             self.sample_rate != RATE
             or self.file_frames != self.content_frames + PADDING_FRAMES
             or not (
-                44 + self.file_frames * 4 <= self.byte_size <= MAX_BUFFERED_AUDIO_BYTES
+                44 + self.file_frames * 4 <= self.byte_size <= MAX_ARTICLE_AUDIO_BYTES
             )
         ):
             raise ValueError("invalid_article_audio_shape")
@@ -426,7 +427,7 @@ class GeneratedArticleAudio:
     def __post_init__(self):
         if (
             type(self.wav_bytes) is not bytes
-            or len(self.wav_bytes) > MAX_BUFFERED_AUDIO_BYTES
+            or len(self.wav_bytes) > MAX_ARTICLE_AUDIO_BYTES
         ):
             raise ValueError("invalid_article_audio_size")
         self.metadata()

@@ -388,14 +388,20 @@ def test_cleanup_obeys_commit_retries_and_preserves_rowless_files(
     assert not store.pending_deletions()
 
 
+def test_a_thirty_minute_file_validates():
+    frames = 30 * 60 * 48000
+    data = wav(frames)
+    models.validate_article_audio(io.BytesIO(data), metadata(data, frames))
+
+
 def test_complete_wav_cap_precedes_hashing_and_parsing():
     with pytest.raises(ValueError, match="size"):
-        models.GeneratedArticleAudio(bytes(64 * 1024 * 1024 + 1), "0" * 64, 8)
+        models.GeneratedArticleAudio(bytes(models.MAX_ARTICLE_AUDIO_BYTES + 1), "0" * 64, 8)
     data = wav()
 
     class TooLarge:
         def seek(self, offset, whence):
-            return 64 * 1024 * 1024 + 1
+            return models.MAX_ARTICLE_AUDIO_BYTES + 1
 
         def read(self, size):
             pytest.fail("oversize file was read")

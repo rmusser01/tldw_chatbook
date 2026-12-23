@@ -194,7 +194,7 @@ a lease, so stores that never used listening keep their earlier behaviour.
 `Subscriptions/article_audio_assets.py` binds an explicit profile data directory
 and stores flat UUID WAV keys under `article_audio`, including when the DB lives
 elsewhere. Its inert model validator checks the complete digest, PCM16 stereo
-48 kHz shape and 12,000 zero-tail frames, with a 64 MiB file cap, 65,536-byte
+48 kHz shape and 12,000 zero-tail frames, with a 384 MiB file cap, 65,536-byte
 header allowance and 1,024 parser-read budget. Reuse verifies the physical file
 and repeats source identity and revision checks before attachment.
 

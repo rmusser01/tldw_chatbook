@@ -19,13 +19,13 @@ from tldw_chatbook.Backup_Recovery.native_files import (
     pinned_directory,
     require_regular_file_effects,
 )
-from tldw_chatbook.TTS.audio_limits import MAX_BUFFERED_AUDIO_BYTES
 from tldw_chatbook.TTS.controlled_wav_profile import RetainedWav
 from tldw_chatbook.Utils.path_validation import validate_recovery_relative_path
 from tldw_chatbook.Utils.platform_files import os
 
 from .article_listening_lease import ListeningLease
 from .article_listening_models import (
+    MAX_ARTICLE_AUDIO_BYTES,
     ArticleAudio,
     AudioMetadata,
     AudioReservation,
@@ -107,7 +107,7 @@ def _witness(image, generation, key, physical, digest, size, *, rejected_stage=F
 
 def _measure(held):
     size = held.stream.seek(0, 2)
-    if not 0 <= size <= MAX_BUFFERED_AUDIO_BYTES:
+    if not 0 <= size <= MAX_ARTICLE_AUDIO_BYTES:
         raise ArticleAudioError("article_audio_custody_uncertain")
     held.stream.seek(0)
     return hashlib.file_digest(held.stream, "sha256").hexdigest(), size
