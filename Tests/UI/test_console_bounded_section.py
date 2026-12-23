@@ -1012,6 +1012,7 @@ async def test_held_updates_wait_for_a_layout_instead_of_requeuing(
         assert section._reconcile_layout_signal is None
         assert section._reconcile_scheduled is False
         assert passes[1] == settled
+        assert len(passes) <= 3
 
 
 class _ScopeRecordingSection(ConsoleBoundedSection):
