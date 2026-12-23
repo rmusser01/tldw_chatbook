@@ -883,7 +883,7 @@ async def test_submission_backend_governs_creation_filing_and_confirmation():
 
         original_create_source = screen._create_source
 
-        async def gate_before_create_body(payload, *, runtime_backend):
+        async def gate_before_create_body(payload, *, runtime_backend, check=False):
             """Pause the worker before production can consult screen state."""
             submitted_backends.append(runtime_backend)
             create_worker_entered.set()
@@ -891,6 +891,7 @@ async def test_submission_backend_governs_creation_filing_and_confirmation():
             await original_create_source(
                 payload,
                 runtime_backend=runtime_backend,
+                check=check,
             )
 
         screen._create_source = gate_before_create_body

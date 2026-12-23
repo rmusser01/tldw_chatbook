@@ -229,7 +229,7 @@ async def test_selecting_run_updates_inspector_actions():
         await _until_inspector_shows(
             pilot,
             inspector,
-            "#inspector-stage-console-button",
+            "#inspector-delete-button",
             "the run's actions in the Inspector",
         )
 
@@ -290,7 +290,7 @@ async def test_a_run_selected_while_the_runs_reload_is_in_flight_stays_selected(
         await _until_inspector_shows(
             pilot,
             inspector,
-            "#inspector-stage-console-button",
+            "#inspector-delete-button",
             "the run's actions in the Inspector",
         )
         assert (screen.selected_run or {}).get("id") == "run-1"

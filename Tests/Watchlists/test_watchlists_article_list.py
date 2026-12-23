@@ -218,7 +218,7 @@ async def test_ingested_row_renders_read_styled_with_a_marker():
         await pilot.pause()
 
         renderable = _item_rows(pane)[0].render()
-        assert "ingested" in str(renderable)
+        assert "Ingested" in str(renderable)
         assert pane._UNREAD_DOT not in str(renderable)
         assert not [span for span in renderable.spans if "bold" in str(span.style)]
 
@@ -696,7 +696,7 @@ async def test_repaints_never_write_back_to_the_stored_item_dict():
         )
         assert not items[0].get("queued_for_briefing"), "same for the queued flag"
         rendered = str(_item_rows(pane)[0].render())
-        assert "· ingested" in rendered and pane._QUEUED_GLYPH in rendered, (
+        assert "Ingested · " in rendered and pane._QUEUED_GLYPH in rendered, (
             "and the row itself must still show both"
         )
 

@@ -143,7 +143,10 @@ async def test_content_pane_shows_placeholder_with_no_item():
     async with app.run_test() as pilot:
         await pilot.pause()
         placeholder = app.query_one("#content-empty", Static)
-        assert str(placeholder.renderable) == "Choose an article to read. Opening it marks it read."
+        assert (
+            str(placeholder.renderable)
+            == "Choose an article to read. Opening it marks it read."
+        )
         assert not app.query("#content-body-scroll"), (
             "the empty-state path stays a direct placeholder rather than an empty scroller"
         )
@@ -1216,14 +1219,14 @@ async def test_opening_an_item_repaints_its_row_in_the_list():
         items = screen._loaded_items
         item_id = str(items[0]["id"])
 
-        assert _row_text(pane, item_id).startswith("● "), (
+        assert _row_text(pane, item_id).removeprefix("> ").startswith("● "), (
             "precondition: an unread row leads with the unread dot"
         )
 
         pane.select_item_by_id(item_id)
         await pilot.pause(0.6)
 
-        assert not _row_text(pane, item_id).startswith("● "), (
+        assert not _row_text(pane, item_id).removeprefix("> ").startswith("● "), (
             "the row must stop showing unread the moment the user has read it"
         )
         # And it must have got there WITHOUT a recompose (Task 5's CRITICAL).
@@ -2573,7 +2576,10 @@ async def test_reader_offers_open_while_inspector_offers_ingest_and_queue():
     async with app.run_test() as pilot:
         await pilot.pause()
         assert str(app.query_one("#content-open-button", Button).label) == "Open"
-        assert str(app.query_one("#inspector-ingest-button", Button).label) == "Mark as ingested"
+        assert (
+            str(app.query_one("#inspector-ingest-button", Button).label)
+            == "Mark as ingested"
+        )
         assert (
             str(app.query_one("#inspector-queue-briefing-button", Button).label)
             == "Queue for briefing"

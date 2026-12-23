@@ -132,6 +132,8 @@ def test_the_filter_speaks_the_readers_vocabulary():
     assert ArticleListPane._FILTER_OPTIONS == [
         ("Unread", "unread"),
         ("All", "all"),
+        ("Ignored", "dismissed"),
+        ("Arrivals", "arrivals"),
     ]
     assert ArticleListPane._READER_STATUSES == {"new", "reviewed", "ingested"}
     assert ArticleListPane._UNREAD_DOT == "●"
@@ -227,11 +229,11 @@ async def test_every_reader_status_appears_in_the_list_and_is_distinguishable(re
         assert by_status["new"].startswith("● "), (
             f"the unread row must lead with the unread dot; got {by_status['new']!r}"
         )
-        assert "· ingested" in by_status["ingested"], (
+        assert "Ingested · " in by_status["ingested"], (
             f"the ingested row must carry its marker; got {by_status['ingested']!r}"
         )
         reviewed = by_status["reviewed"]
-        assert not reviewed.startswith("●") and "· ingested" not in reviewed, (
+        assert not reviewed.startswith("●") and "Ingested · " not in reviewed, (
             f"the read row must carry neither mark; got {reviewed!r}"
         )
 
@@ -317,7 +319,7 @@ async def test_ingest_repaints_the_live_row_instead_of_removing_it(request):
             "ingesting must not remove the row from a view whose filter includes it"
         )
         row_text = _row_texts_by_id(pane).get(str(target["id"]), "")
-        assert "· ingested" in row_text, (
+        assert "Ingested · " in row_text, (
             "the row the user acted on must show its new status immediately; "
             f"rendered {row_text!r}"
         )
@@ -620,7 +622,7 @@ async def test_the_open_item_survives_a_reload_under_a_narrow_filter(request):
                 break
         assert [row["title"] for row in pane.displayed_items()] == [SEEDED["new"]]
 
-        target = pane.items[0]
+        target = pane.displayed_items()[0]
         pane.select_item_by_id(str(target["id"]))
         for _ in range(60):
             await pilot.pause(0.05)
@@ -670,7 +672,7 @@ async def test_the_carried_open_item_keeps_the_pages_ordering(request):
         screen._selected_content_item = {
             "id": "local:watchlist_item:99999",
             "title": "The oldest thing here",
-            "status": "ignored",
+            "status": "reviewed",
             "created_at": "2000-01-01T00:00:00+00:00",
         }
         # The pre-reader per-status value, poked directly: TASK-3072's

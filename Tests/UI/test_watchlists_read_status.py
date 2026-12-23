@@ -286,9 +286,9 @@ async def test_selecting_an_item_does_not_break_keyboard_navigation():
 
     ListView shape note (TASK-3072): the four seeded items share one
     `created_at`, so they render under a single date-group header -- child 0
-    is the disabled header, the rows are children 1-4. `_ArticleListView`
-    starts the cursor at the first enabled row, so the first `down` selects
-    "Item 0" (index 1) and the second "Item 1" (index 2).
+    is the disabled header, the rows are children 1-4. The cursor starts on
+    "Item 0" (index 1) without selecting it, so the first `down` selects
+    "Item 1" (index 2) and the second "Item 2" (index 3).
     """
     app = _build_test_app()
     db = app.local_watchlists_service._db()
@@ -325,8 +325,10 @@ async def test_selecting_an_item_does_not_break_keyboard_navigation():
         assert len(pane.items) == 4, "all four seeded items must reach the Items pane"
 
         list_view = pane.query_one("#items-table", ListView)
-        list_view.focus()
+        # Read opens with the cursor on the first article, not yet selected.
+        pane.focus_first_row_without_selecting()
         await pilot.pause(0.2)
+        assert list_view.index == 1
 
         await pilot.press("down")
         # Let the silent, now non-refreshing mark-read worker run to
@@ -349,11 +351,11 @@ async def test_selecting_an_item_does_not_break_keyboard_navigation():
             "a recompose drops focus entirely -- the list must still be "
             "focused after a plain row selection"
         )
-        assert current_list.index == 1, "the cursor must stay where the user put it"
+        assert current_list.index == 2, "the cursor must stay where the user put it"
 
         await pilot.press("down")
         await pilot.pause(0.3)
-        assert current_list.index == 2, (
+        assert current_list.index == 3, (
             "a SECOND arrow key must still move the cursor -- before the fix "
             "this did nothing at all once the list had been replaced"
         )
