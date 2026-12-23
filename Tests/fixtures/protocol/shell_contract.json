@@ -1,0 +1,1825 @@
+{
+  "keybindings": {
+    "global": [
+      {
+        "action": "quit",
+        "description": "Quit App",
+        "key": "ctrl+q",
+        "priority": true,
+        "show": true
+      },
+      {
+        "action": "command_palette",
+        "description": "Palette Menu",
+        "key": "ctrl+p",
+        "priority": false,
+        "show": true
+      },
+      {
+        "action": "show_workbench_help",
+        "description": "Help",
+        "key": "f1",
+        "priority": false,
+        "show": true
+      },
+      {
+        "action": "focus_next_workbench_pane",
+        "description": "Next Pane",
+        "key": "f6",
+        "priority": false,
+        "show": true
+      },
+      {
+        "action": "library_artifacts",
+        "description": "Library Artifacts",
+        "key": "ctrl+6",
+        "priority": false,
+        "show": false
+      },
+      {
+        "action": "settings_tools_hub",
+        "description": "Settings Tools & MCP",
+        "key": "ctrl+9",
+        "priority": false,
+        "show": false
+      },
+      {
+        "action": "toggle_focus_mode",
+        "description": "Focus Mode",
+        "key": "ctrl+shift+f",
+        "priority": false,
+        "show": false
+      }
+    ],
+    "logs": {
+      "bindings": [
+        {
+          "action": "focus_filter",
+          "description": "Filter",
+          "key": "/",
+          "priority": false,
+          "show": false
+        },
+        {
+          "action": "toggle_pause",
+          "description": "Pause",
+          "key": "p",
+          "priority": false,
+          "show": false
+        },
+        {
+          "action": "level('all')",
+          "description": "All",
+          "key": "1",
+          "priority": false,
+          "show": false
+        },
+        {
+          "action": "level('info')",
+          "description": "Info+",
+          "key": "2",
+          "priority": false,
+          "show": false
+        },
+        {
+          "action": "level('warning')",
+          "description": "Warnings+",
+          "key": "3",
+          "priority": false,
+          "show": false
+        },
+        {
+          "action": "level('error')",
+          "description": "Errors",
+          "key": "4",
+          "priority": false,
+          "show": false
+        },
+        {
+          "action": "next_error",
+          "description": "Next error",
+          "key": "n",
+          "priority": false,
+          "show": false
+        },
+        {
+          "action": "prev_error",
+          "description": "Previous error",
+          "key": "N",
+          "priority": false,
+          "show": false
+        },
+        {
+          "action": "copy_visible",
+          "description": "Copy visible",
+          "key": "y",
+          "priority": false,
+          "show": false
+        }
+      ],
+      "footer_hints": [
+        {
+          "key": "/",
+          "label": "filter"
+        },
+        {
+          "key": "1-4",
+          "label": "level"
+        },
+        {
+          "key": "p",
+          "label": "pause"
+        },
+        {
+          "key": "n",
+          "label": "next error"
+        },
+        {
+          "key": "y",
+          "label": "copy"
+        }
+      ],
+      "level_filters": [
+        {
+          "chip_id": "all",
+          "label": "All",
+          "levels": []
+        },
+        {
+          "chip_id": "info",
+          "label": "Info+",
+          "levels": [
+            "CRITICAL",
+            "ERROR",
+            "INFO",
+            "WARNING"
+          ]
+        },
+        {
+          "chip_id": "warning",
+          "label": "Warnings+",
+          "levels": [
+            "CRITICAL",
+            "ERROR",
+            "WARNING"
+          ]
+        },
+        {
+          "chip_id": "error",
+          "label": "Errors",
+          "levels": [
+            "CRITICAL",
+            "ERROR"
+          ]
+        }
+      ]
+    }
+  },
+  "protocol": {
+    "control_protocol_version": 2,
+    "logs_protocol_schema_version": 1,
+    "max_logs_filter_text_chars": 1024
+  },
+  "routes": {
+    "compatibility_shortcuts": {
+      "artifacts": "ctrl+6",
+      "mcp": "ctrl+9"
+    },
+    "destinations": [
+      {
+        "accessible_label": "Home",
+        "destination_id": "home",
+        "label": "Home",
+        "legacy_routes": [],
+        "navigation_priority": 10,
+        "primary_route": "home",
+        "purpose": "Dashboard, notifications, status, and next actions.",
+        "related_routes": [],
+        "shortcut": "ctrl+1",
+        "tooltip": "Open dashboard, notifications, and active work."
+      },
+      {
+        "accessible_label": "Console",
+        "destination_id": "console",
+        "label": "Console",
+        "legacy_routes": [
+          "chat",
+          "coding"
+        ],
+        "navigation_priority": 20,
+        "primary_route": "chat",
+        "purpose": "Live agent conversations, approvals, tools, RAG, and runs.",
+        "related_routes": [],
+        "shortcut": "ctrl+2",
+        "tooltip": "Open the live agent Console."
+      },
+      {
+        "accessible_label": "Library",
+        "destination_id": "library",
+        "label": "Library",
+        "legacy_routes": [
+          "notes",
+          "media",
+          "ingest",
+          "search",
+          "conversation",
+          "study",
+          "chunking_lab",
+          "prompts",
+          "skills",
+          "artifacts",
+          "chatbooks"
+        ],
+        "navigation_priority": 30,
+        "primary_route": "library",
+        "purpose": "Workspaces, source material, imports, notes, media, conversations, Study, flashcards, quizzes, and Search/RAG.",
+        "related_routes": [],
+        "shortcut": "ctrl+3",
+        "tooltip": "Browse Workspaces, imports, notes, media, Study, flashcards, quizzes, search, and source material."
+      },
+      {
+        "accessible_label": "Roleplay",
+        "destination_id": "personas",
+        "label": "Roleplay",
+        "legacy_routes": [
+          "ccp",
+          "conversations_characters_prompts",
+          "characters",
+          "roleplay"
+        ],
+        "navigation_priority": 50,
+        "primary_route": "personas",
+        "purpose": "Characters, user profiles, dictionaries, and behavior profiles.",
+        "related_routes": [],
+        "shortcut": "ctrl+4",
+        "tooltip": "Manage behavior profiles and user profile context."
+      },
+      {
+        "accessible_label": "Watchlists",
+        "destination_id": "watchlists_collections",
+        "label": "Watchlists",
+        "legacy_routes": [
+          "subscriptions",
+          "subscription"
+        ],
+        "navigation_priority": 40,
+        "primary_route": "watchlists_collections",
+        "purpose": "Monitored sources, runs, alerts, and recovery.",
+        "related_routes": [],
+        "shortcut": "ctrl+5",
+        "tooltip": "Open Watchlists for monitored sources, runs, alerts, and recovery."
+      },
+      {
+        "accessible_label": "Schedules",
+        "destination_id": "schedules",
+        "label": "Schedules",
+        "legacy_routes": [],
+        "navigation_priority": 50,
+        "primary_route": "schedules",
+        "purpose": "When scheduled tasks fire and recurring questions run.",
+        "related_routes": [],
+        "shortcut": "ctrl+7",
+        "tooltip": "Manage run timing, triggers, and recovery."
+      },
+      {
+        "accessible_label": "Workflows",
+        "destination_id": "workflows",
+        "label": "Workflows",
+        "legacy_routes": [],
+        "navigation_priority": 50,
+        "primary_route": "workflows",
+        "purpose": "Reusable procedures, recipes, dry-runs, and outputs.",
+        "related_routes": [],
+        "shortcut": "ctrl+8",
+        "tooltip": "Build and launch repeatable agent workflows."
+      },
+      {
+        "accessible_label": "ACP",
+        "destination_id": "acp",
+        "label": "ACP",
+        "legacy_routes": [],
+        "navigation_priority": 50,
+        "primary_route": "acp",
+        "purpose": "Agent Client Protocol agents, sessions, runtimes, diffs, and terminals.",
+        "related_routes": [],
+        "shortcut": "ctrl+0",
+        "tooltip": "Manage ACP agents and sessions."
+      },
+      {
+        "accessible_label": "Lab",
+        "destination_id": "lab",
+        "label": "Lab",
+        "legacy_routes": [
+          "llm_management",
+          "stts",
+          "evals"
+        ],
+        "navigation_priority": 45,
+        "primary_route": "llm",
+        "purpose": "Models, speech, and evaluation runs.",
+        "related_routes": [],
+        "shortcut": "f2",
+        "tooltip": "Manage models, speech, and evaluation runs."
+      },
+      {
+        "accessible_label": "Logs",
+        "destination_id": "logs",
+        "label": "Logs",
+        "legacy_routes": [],
+        "navigation_priority": 50,
+        "primary_route": "logs",
+        "purpose": "Application logs and diagnostics.",
+        "related_routes": [],
+        "shortcut": "f3",
+        "tooltip": "View application logs and diagnostics."
+      },
+      {
+        "accessible_label": "Settings",
+        "destination_id": "settings",
+        "label": "Settings",
+        "legacy_routes": [
+          "stats"
+        ],
+        "navigation_priority": 50,
+        "primary_route": "settings",
+        "purpose": "Global app preferences, appearance, accounts, and storage.",
+        "related_routes": [],
+        "shortcut": "f4",
+        "tooltip": "Configure application preferences."
+      },
+      {
+        "accessible_label": "Research",
+        "destination_id": "research",
+        "label": "Research",
+        "legacy_routes": [],
+        "navigation_priority": 35,
+        "primary_route": "research_workspace",
+        "purpose": "Grounded workspaces and durable research-run observation.",
+        "related_routes": [
+          "research"
+        ],
+        "shortcut": "f5",
+        "tooltip": "Open Research Workspace for grounded research and research runs."
+      },
+      {
+        "accessible_label": "Meetings",
+        "destination_id": "meetings",
+        "label": "Meetings",
+        "legacy_routes": [],
+        "navigation_priority": 75,
+        "primary_route": "meetings",
+        "purpose": "Record a call or a room with a live labelled transcript, then file it in the Library.",
+        "related_routes": [],
+        "shortcut": "f7",
+        "tooltip": "Record and transcribe a meeting."
+      },
+      {
+        "accessible_label": "Plugins",
+        "destination_id": "plugins",
+        "label": "Plugins",
+        "legacy_routes": [],
+        "navigation_priority": 50,
+        "primary_route": "plugins",
+        "purpose": "Installed plugins, source-qualified browsing, and marketplaces.",
+        "related_routes": [],
+        "shortcut": "f8",
+        "tooltip": "Browse plugins and inspect device installation and workspace activation."
+      },
+      {
+        "accessible_label": "Kanban",
+        "destination_id": "kanban",
+        "label": "Kanban",
+        "legacy_routes": [],
+        "navigation_priority": 80,
+        "primary_route": "kanban",
+        "purpose": "A keyboard-first kanban board of columns and cards over the local Kanban store.",
+        "related_routes": [],
+        "shortcut": "f9",
+        "tooltip": "Open the kanban board."
+      },
+      {
+        "accessible_label": "Writing",
+        "destination_id": "writing",
+        "label": "Writing",
+        "legacy_routes": [],
+        "navigation_priority": 45,
+        "primary_route": "writing",
+        "purpose": "Distractionless two-mode prose editor with outline and minimal assistant.",
+        "related_routes": [],
+        "shortcut": "f10",
+        "tooltip": "Open the Writing harness."
+      },
+      {
+        "accessible_label": "Calendar",
+        "destination_id": "calendar",
+        "label": "Calendar",
+        "legacy_routes": [],
+        "navigation_priority": 78,
+        "primary_route": "calendar",
+        "purpose": "Agenda and week calendar over local events, tasks, scheduled runs, and CalDAV calendars.",
+        "related_routes": [],
+        "shortcut": "f11",
+        "tooltip": "Open Calendar."
+      }
+    ],
+    "route_aliases": {
+      "acp": {
+        "canonical_route": "acp",
+        "destination_id": "acp"
+      },
+      "artifacts": {
+        "canonical_route": "library",
+        "destination_id": "library"
+      },
+      "calendar": {
+        "canonical_route": "calendar",
+        "destination_id": "calendar"
+      },
+      "ccp": {
+        "canonical_route": "personas",
+        "destination_id": "personas"
+      },
+      "characters": {
+        "canonical_route": "personas",
+        "destination_id": "personas"
+      },
+      "chat": {
+        "canonical_route": "chat",
+        "destination_id": "console"
+      },
+      "chatbooks": {
+        "canonical_route": "chatbooks",
+        "destination_id": "library"
+      },
+      "chunking_lab": {
+        "canonical_route": "chunking_lab",
+        "destination_id": "library"
+      },
+      "coding": {
+        "canonical_route": "chat",
+        "destination_id": "console"
+      },
+      "console": {
+        "canonical_route": "chat",
+        "destination_id": "console"
+      },
+      "conversation": {
+        "canonical_route": "conversation",
+        "destination_id": "library"
+      },
+      "conversations_characters_prompts": {
+        "canonical_route": "personas",
+        "destination_id": "personas"
+      },
+      "evals": {
+        "canonical_route": "evals",
+        "destination_id": "lab"
+      },
+      "home": {
+        "canonical_route": "home",
+        "destination_id": "home"
+      },
+      "ingest": {
+        "canonical_route": "ingest",
+        "destination_id": "library"
+      },
+      "kanban": {
+        "canonical_route": "kanban",
+        "destination_id": "kanban"
+      },
+      "lab": {
+        "canonical_route": "llm",
+        "destination_id": "lab"
+      },
+      "library": {
+        "canonical_route": "library",
+        "destination_id": "library"
+      },
+      "llm": {
+        "canonical_route": "llm",
+        "destination_id": "lab"
+      },
+      "llm_management": {
+        "canonical_route": "llm",
+        "destination_id": "lab"
+      },
+      "logs": {
+        "canonical_route": "logs",
+        "destination_id": "logs"
+      },
+      "mcp": {
+        "canonical_route": "settings",
+        "destination_id": "settings"
+      },
+      "media": {
+        "canonical_route": "media",
+        "destination_id": "library"
+      },
+      "meetings": {
+        "canonical_route": "meetings",
+        "destination_id": "meetings"
+      },
+      "notes": {
+        "canonical_route": "notes",
+        "destination_id": "library"
+      },
+      "personas": {
+        "canonical_route": "personas",
+        "destination_id": "personas"
+      },
+      "plugins": {
+        "canonical_route": "plugins",
+        "destination_id": "plugins"
+      },
+      "prompts": {
+        "canonical_route": "prompts",
+        "destination_id": "library"
+      },
+      "research": {
+        "canonical_route": "research",
+        "destination_id": "research"
+      },
+      "research_workspace": {
+        "canonical_route": "research_workspace",
+        "destination_id": "research"
+      },
+      "roleplay": {
+        "canonical_route": "personas",
+        "destination_id": "personas"
+      },
+      "schedules": {
+        "canonical_route": "schedules",
+        "destination_id": "schedules"
+      },
+      "search": {
+        "canonical_route": "search",
+        "destination_id": "library"
+      },
+      "settings": {
+        "canonical_route": "settings",
+        "destination_id": "settings"
+      },
+      "skills": {
+        "canonical_route": "skills",
+        "destination_id": "library"
+      },
+      "stats": {
+        "canonical_route": "stats",
+        "destination_id": "settings"
+      },
+      "stts": {
+        "canonical_route": "stts",
+        "destination_id": "lab"
+      },
+      "study": {
+        "canonical_route": "study",
+        "destination_id": "library"
+      },
+      "subscription": {
+        "canonical_route": "subscriptions",
+        "destination_id": "watchlists_collections"
+      },
+      "subscriptions": {
+        "canonical_route": "subscriptions",
+        "destination_id": "watchlists_collections"
+      },
+      "tools_settings": {
+        "canonical_route": "settings",
+        "destination_id": "settings"
+      },
+      "watchlists_collections": {
+        "canonical_route": "watchlists_collections",
+        "destination_id": "watchlists_collections"
+      },
+      "workflows": {
+        "canonical_route": "workflows",
+        "destination_id": "workflows"
+      },
+      "writing": {
+        "canonical_route": "writing",
+        "destination_id": "writing"
+      }
+    }
+  },
+  "schema_version": 1,
+  "sources": [
+    "tldw_chatbook/Canvas/control_protocol.py",
+    "tldw_chatbook/Logs/protocol.py",
+    "tldw_chatbook/UI/Navigation/shell_destinations.py",
+    "tldw_chatbook/UI/Logs_Window.py",
+    "tldw_chatbook/Utils/logs_service.py",
+    "tldw_chatbook/app.py",
+    "tldw_chatbook/app_command_providers.py",
+    "tldw_chatbook/css/core/_variables.tcss",
+    "tldw_chatbook/css/Themes/themes.py"
+  ],
+  "theme": {
+    "dark": true,
+    "default_theme": "agentic_terminal",
+    "palette": {
+      "accent": "#22D3EE",
+      "background": "#08111F",
+      "error": "#FE5A6A",
+      "foreground": "#D7E8F7",
+      "panel": "#0D1626",
+      "primary": "#4CC9F0",
+      "secondary": "#38BDF8",
+      "success": "#39D98A",
+      "surface": "#101A2A",
+      "warning": "#FABF24"
+    },
+    "semantic_colors": {
+      "active_fg": "#88DBF5",
+      "background": "#08111F",
+      "border": "#636A78",
+      "control_edge": "#636A78",
+      "focus_accent": "#4CC9F0",
+      "focus_bg": "#214E65",
+      "focus_fg": "#DFE1E3",
+      "footer_key": "#4CC9F0",
+      "panel": "#0D1626",
+      "status_error": "#FE5A6A",
+      "status_error_readable": "#FF929C",
+      "status_info": "#22D3EE",
+      "status_paused": "#FABF24",
+      "status_ready": "#39D98A",
+      "status_ready_readable": "#7CE5B1",
+      "status_running": "#4CC9F0",
+      "status_warning": "#FABF24",
+      "status_warning_readable": "#FCD46E",
+      "surface": "#101A2A",
+      "surface_raised": "#101A2A",
+      "surface_sunken": "#00061A",
+      "text_disabled": "#6A717A",
+      "text_muted": "#7C8EA6",
+      "text_primary": "#DFE1E3",
+      "value_fg": "#6DE1F3"
+    },
+    "tokens": {
+      "ds-action-focus": {
+        "raw": "$primary",
+        "resolved": "#4CC9F0"
+      },
+      "ds-active-fg": {
+        "raw": "$text-primary",
+        "resolved": "#88DBF5"
+      },
+      "ds-agentic-mcp-compact-canvas-share": {
+        "raw": "7fr",
+        "resolved": "7fr"
+      },
+      "ds-agentic-mcp-compact-row-share": {
+        "raw": "9fr",
+        "resolved": "9fr"
+      },
+      "ds-agentic-mcp-row-share": {
+        "raw": "8fr",
+        "resolved": "8fr"
+      },
+      "ds-agentic-mcp-table-cap": {
+        "raw": "70%",
+        "resolved": "70%"
+      },
+      "ds-agentic-prompt-vars-pane": {
+        "raw": "27",
+        "resolved": "27"
+      },
+      "ds-approval-compact-body-height": {
+        "raw": "6",
+        "resolved": "6"
+      },
+      "ds-approval-decision-width": {
+        "raw": "28",
+        "resolved": "28"
+      },
+      "ds-authority-local": {
+        "raw": "$success",
+        "resolved": "#39D98A"
+      },
+      "ds-authority-remote-only": {
+        "raw": "$warning",
+        "resolved": "#FABF24"
+      },
+      "ds-authority-server": {
+        "raw": "$primary",
+        "resolved": "#4CC9F0"
+      },
+      "ds-authority-workspace": {
+        "raw": "$accent",
+        "resolved": "#22D3EE"
+      },
+      "ds-chat-assistant-accent-dark": {
+        "raw": "#ffc473",
+        "resolved": "#FFC473"
+      },
+      "ds-chat-assistant-accent-light": {
+        "raw": "#704000",
+        "resolved": "#704000"
+      },
+      "ds-chat-rp-action-dark": {
+        "raw": "#d7b2ff",
+        "resolved": "#D7B2FF"
+      },
+      "ds-chat-rp-action-light": {
+        "raw": "#5e3578",
+        "resolved": "#5E3578"
+      },
+      "ds-chat-rp-speech-dark": {
+        "raw": "#8bd5ff",
+        "resolved": "#8BD5FF"
+      },
+      "ds-chat-rp-speech-light": {
+        "raw": "#004d6d",
+        "resolved": "#004D6D"
+      },
+      "ds-chat-rp-strong-dark": {
+        "raw": "#fff0a6",
+        "resolved": "#FFF0A6"
+      },
+      "ds-chat-rp-strong-light": {
+        "raw": "#665000",
+        "resolved": "#665000"
+      },
+      "ds-chat-rp-thought-dark": {
+        "raw": "#2dd4bf",
+        "resolved": "#2DD4BF"
+      },
+      "ds-chat-rp-thought-light": {
+        "raw": "#0b5d4a",
+        "resolved": "#0B5D4A"
+      },
+      "ds-chat-settings-width": {
+        "raw": "176",
+        "resolved": "176"
+      },
+      "ds-chat-user-accent": {
+        "raw": "$text-primary",
+        "resolved": "#88DBF5"
+      },
+      "ds-chat-user-accent-dark": {
+        "raw": "#8bd5ff",
+        "resolved": "#8BD5FF"
+      },
+      "ds-chat-user-accent-light": {
+        "raw": "#004d6d",
+        "resolved": "#004D6D"
+      },
+      "ds-column-line": {
+        "raw": "$tldw-boundary",
+        "resolved": "#636A78"
+      },
+      "ds-console-composer-height": {
+        "raw": "1",
+        "resolved": "1"
+      },
+      "ds-console-frame": {
+        "raw": "#6f7782",
+        "resolved": "#6F7782"
+      },
+      "ds-console-workspace-grid-height": {
+        "raw": "1fr",
+        "resolved": "1fr"
+      },
+      "ds-control-action-min-width": {
+        "raw": "6",
+        "resolved": "6"
+      },
+      "ds-control-edge": {
+        "raw": "$tldw-boundary",
+        "resolved": "#636A78"
+      },
+      "ds-control-height": {
+        "raw": "3",
+        "resolved": "3"
+      },
+      "ds-control-height-compact": {
+        "raw": "1",
+        "resolved": "1"
+      },
+      "ds-conversation-action-ascii-width": {
+        "raw": "9",
+        "resolved": "9"
+      },
+      "ds-conversation-action-width": {
+        "raw": "4",
+        "resolved": "4"
+      },
+      "ds-conversation-menu-width": {
+        "raw": "30",
+        "resolved": "30"
+      },
+      "ds-conversations-ai-generate-share": {
+        "raw": "12%",
+        "resolved": "12%"
+      },
+      "ds-destination-compact-strip-height": {
+        "raw": "1",
+        "resolved": "1"
+      },
+      "ds-destination-header-comfortable-min-height": {
+        "raw": "4",
+        "resolved": "4"
+      },
+      "ds-destination-header-compact-min-height": {
+        "raw": "2",
+        "resolved": "2"
+      },
+      "ds-destination-header-height": {
+        "raw": "1",
+        "resolved": "1"
+      },
+      "ds-destination-header-min-height": {
+        "raw": "3",
+        "resolved": "3"
+      },
+      "ds-disabled-bg": {
+        "raw": "$surface-darken-1",
+        "resolved": "#00061A"
+      },
+      "ds-duration-fast": {
+        "raw": "0.2s",
+        "resolved": "0.2s"
+      },
+      "ds-duration-medium": {
+        "raw": "0.3s",
+        "resolved": "0.3s"
+      },
+      "ds-duration-slow": {
+        "raw": "0.5s",
+        "resolved": "0.5s"
+      },
+      "ds-field-row-min-height": {
+        "raw": "2",
+        "resolved": "2"
+      },
+      "ds-focus-accent": {
+        "raw": "$primary",
+        "resolved": "#4CC9F0"
+      },
+      "ds-focus-bg": {
+        "raw": "$block-cursor-blurred-background",
+        "resolved": "#214E65"
+      },
+      "ds-focus-fg": {
+        "raw": "$ds-text-primary",
+        "resolved": "#DFE1E3"
+      },
+      "ds-focus-list-tint": {
+        "raw": "12%",
+        "resolved": "12%"
+      },
+      "ds-fr-13": {
+        "raw": "13fr",
+        "resolved": "13fr"
+      },
+      "ds-fr-2": {
+        "raw": "2fr",
+        "resolved": "2fr"
+      },
+      "ds-fr-3": {
+        "raw": "3fr",
+        "resolved": "3fr"
+      },
+      "ds-fr-4": {
+        "raw": "4fr",
+        "resolved": "4fr"
+      },
+      "ds-fr-5": {
+        "raw": "5fr",
+        "resolved": "5fr"
+      },
+      "ds-fr-6": {
+        "raw": "6fr",
+        "resolved": "6fr"
+      },
+      "ds-grid-line": {
+        "raw": "$tldw-boundary",
+        "resolved": "#636A78"
+      },
+      "ds-height-auto": {
+        "raw": "auto",
+        "resolved": "auto"
+      },
+      "ds-height-fill": {
+        "raw": "1fr",
+        "resolved": "1fr"
+      },
+      "ds-height-full": {
+        "raw": "100%",
+        "resolved": "100%"
+      },
+      "ds-home-compact-row-height": {
+        "raw": "1",
+        "resolved": "1"
+      },
+      "ds-home-control-button-height": {
+        "raw": "1",
+        "resolved": "1"
+      },
+      "ds-home-dashboard-grid-height": {
+        "raw": "18",
+        "resolved": "18"
+      },
+      "ds-home-followup-row-height": {
+        "raw": "6",
+        "resolved": "6"
+      },
+      "ds-hover-bg": {
+        "raw": "$surface-lighten-1",
+        "resolved": "#1F293A"
+      },
+      "ds-hover-fg": {
+        "raw": "$ds-text-primary",
+        "resolved": "#DFE1E3"
+      },
+      "ds-input-focus-accent": {
+        "raw": "$primary",
+        "resolved": "#4CC9F0"
+      },
+      "ds-input-focus-bg": {
+        "raw": "$ds-focus-bg",
+        "resolved": "#214E65"
+      },
+      "ds-input-focus-border": {
+        "raw": "$primary",
+        "resolved": "#4CC9F0"
+      },
+      "ds-inspector-modal-height": {
+        "raw": "42",
+        "resolved": "42"
+      },
+      "ds-inspector-modal-width": {
+        "raw": "120",
+        "resolved": "120"
+      },
+      "ds-inspector-recovery-max-height": {
+        "raw": "6",
+        "resolved": "6"
+      },
+      "ds-inspector-section-width": {
+        "raw": "28",
+        "resolved": "28"
+      },
+      "ds-inspector-usage-list-width": {
+        "raw": "60",
+        "resolved": "60"
+      },
+      "ds-library-mode-chip-height": {
+        "raw": "1",
+        "resolved": "1"
+      },
+      "ds-library-mode-chip-min-width": {
+        "raw": "10",
+        "resolved": "10"
+      },
+      "ds-library-source-action-height": {
+        "raw": "1",
+        "resolved": "1"
+      },
+      "ds-library-source-action-min-width": {
+        "raw": "0",
+        "resolved": "0"
+      },
+      "ds-library-source-action-width": {
+        "raw": "auto",
+        "resolved": "auto"
+      },
+      "ds-library-source-browser-width": {
+        "raw": "31",
+        "resolved": "31"
+      },
+      "ds-messages-scroll-cap": {
+        "raw": "50vh",
+        "resolved": "50vh"
+      },
+      "ds-messages-text-scroll-cap": {
+        "raw": "40vh",
+        "resolved": "40vh"
+      },
+      "ds-model-switcher-width": {
+        "raw": "140",
+        "resolved": "140"
+      },
+      "ds-new-ingest-activity-panel-share": {
+        "raw": "35%",
+        "resolved": "35%"
+      },
+      "ds-new-ingest-card-desc-leading": {
+        "raw": "1.2",
+        "resolved": "1.2"
+      },
+      "ds-new-ingest-file-panel-share": {
+        "raw": "55%",
+        "resolved": "55%"
+      },
+      "ds-new-ingest-media-panel-share": {
+        "raw": "65%",
+        "resolved": "65%"
+      },
+      "ds-new-ingest-scrollbar-gutter": {
+        "raw": "6px",
+        "resolved": "6px"
+      },
+      "ds-note-folder-picker-max-height": {
+        "raw": "50vh",
+        "resolved": "50vh"
+      },
+      "ds-opacity-dim": {
+        "raw": "70%",
+        "resolved": "70%"
+      },
+      "ds-panel-min-height": {
+        "raw": "3",
+        "resolved": "3"
+      },
+      "ds-percent-25": {
+        "raw": "25%",
+        "resolved": "25%"
+      },
+      "ds-percent-30": {
+        "raw": "30%",
+        "resolved": "30%"
+      },
+      "ds-percent-34": {
+        "raw": "34%",
+        "resolved": "34%"
+      },
+      "ds-percent-40": {
+        "raw": "40%",
+        "resolved": "40%"
+      },
+      "ds-percent-42": {
+        "raw": "42%",
+        "resolved": "42%"
+      },
+      "ds-percent-45": {
+        "raw": "45%",
+        "resolved": "45%"
+      },
+      "ds-percent-50": {
+        "raw": "50%",
+        "resolved": "50%"
+      },
+      "ds-percent-70": {
+        "raw": "70%",
+        "resolved": "70%"
+      },
+      "ds-percent-75": {
+        "raw": "75%",
+        "resolved": "75%"
+      },
+      "ds-percent-80": {
+        "raw": "80%",
+        "resolved": "80%"
+      },
+      "ds-percent-85": {
+        "raw": "85%",
+        "resolved": "85%"
+      },
+      "ds-percent-90": {
+        "raw": "90%",
+        "resolved": "90%"
+      },
+      "ds-percent-92": {
+        "raw": "92%",
+        "resolved": "92%"
+      },
+      "ds-percent-94": {
+        "raw": "94%",
+        "resolved": "94%"
+      },
+      "ds-percent-95": {
+        "raw": "95%",
+        "resolved": "95%"
+      },
+      "ds-percent-96": {
+        "raw": "96%",
+        "resolved": "96%"
+      },
+      "ds-percent-99": {
+        "raw": "99%",
+        "resolved": "99%"
+      },
+      "ds-portrait-blink-max": {
+        "raw": "7s",
+        "resolved": "7s"
+      },
+      "ds-portrait-blink-min": {
+        "raw": "3s",
+        "resolved": "3s"
+      },
+      "ds-portrait-idle-cycle": {
+        "raw": "6s",
+        "resolved": "6s"
+      },
+      "ds-portrait-idle-offset-px": {
+        "raw": "0",
+        "resolved": "0"
+      },
+      "ds-portrait-review-cols": {
+        "raw": "24",
+        "resolved": "24"
+      },
+      "ds-portrait-review-lines": {
+        "raw": "13",
+        "resolved": "13"
+      },
+      "ds-profile-link-modal-body-share": {
+        "raw": "82%",
+        "resolved": "82%"
+      },
+      "ds-profile-link-modal-cols": {
+        "raw": "88",
+        "resolved": "88"
+      },
+      "ds-research-chat-pane-floor": {
+        "raw": "58",
+        "resolved": "58"
+      },
+      "ds-setup-provider-list-max-height": {
+        "raw": "40vh",
+        "resolved": "40vh"
+      },
+      "ds-setup-voice-medium-share": {
+        "raw": "14fr",
+        "resolved": "14fr"
+      },
+      "ds-setup-voice-narrow-share": {
+        "raw": "11fr",
+        "resolved": "11fr"
+      },
+      "ds-setup-voice-wide-share": {
+        "raw": "21fr",
+        "resolved": "21fr"
+      },
+      "ds-sidebar-max-width": {
+        "raw": "80",
+        "resolved": "80"
+      },
+      "ds-sidebar-min-width": {
+        "raw": "35",
+        "resolved": "35"
+      },
+      "ds-sidebar-width": {
+        "raw": "25%",
+        "resolved": "25%"
+      },
+      "ds-size-0": {
+        "raw": "0",
+        "resolved": "0"
+      },
+      "ds-size-1": {
+        "raw": "1",
+        "resolved": "1"
+      },
+      "ds-size-10": {
+        "raw": "10",
+        "resolved": "10"
+      },
+      "ds-size-100": {
+        "raw": "100",
+        "resolved": "100"
+      },
+      "ds-size-104": {
+        "raw": "104",
+        "resolved": "104"
+      },
+      "ds-size-11": {
+        "raw": "11",
+        "resolved": "11"
+      },
+      "ds-size-110": {
+        "raw": "110",
+        "resolved": "110"
+      },
+      "ds-size-12": {
+        "raw": "12",
+        "resolved": "12"
+      },
+      "ds-size-120": {
+        "raw": "120",
+        "resolved": "120"
+      },
+      "ds-size-13": {
+        "raw": "13",
+        "resolved": "13"
+      },
+      "ds-size-14": {
+        "raw": "14",
+        "resolved": "14"
+      },
+      "ds-size-15": {
+        "raw": "15",
+        "resolved": "15"
+      },
+      "ds-size-150": {
+        "raw": "150",
+        "resolved": "150"
+      },
+      "ds-size-16": {
+        "raw": "16",
+        "resolved": "16"
+      },
+      "ds-size-17": {
+        "raw": "17",
+        "resolved": "17"
+      },
+      "ds-size-170": {
+        "raw": "170",
+        "resolved": "170"
+      },
+      "ds-size-18": {
+        "raw": "18",
+        "resolved": "18"
+      },
+      "ds-size-2": {
+        "raw": "2",
+        "resolved": "2"
+      },
+      "ds-size-20": {
+        "raw": "20",
+        "resolved": "20"
+      },
+      "ds-size-21": {
+        "raw": "21",
+        "resolved": "21"
+      },
+      "ds-size-22": {
+        "raw": "22",
+        "resolved": "22"
+      },
+      "ds-size-23": {
+        "raw": "23",
+        "resolved": "23"
+      },
+      "ds-size-24": {
+        "raw": "24",
+        "resolved": "24"
+      },
+      "ds-size-25": {
+        "raw": "25",
+        "resolved": "25"
+      },
+      "ds-size-26": {
+        "raw": "26",
+        "resolved": "26"
+      },
+      "ds-size-28": {
+        "raw": "28",
+        "resolved": "28"
+      },
+      "ds-size-29": {
+        "raw": "29",
+        "resolved": "29"
+      },
+      "ds-size-3": {
+        "raw": "3",
+        "resolved": "3"
+      },
+      "ds-size-30": {
+        "raw": "30",
+        "resolved": "30"
+      },
+      "ds-size-31": {
+        "raw": "31",
+        "resolved": "31"
+      },
+      "ds-size-32": {
+        "raw": "32",
+        "resolved": "32"
+      },
+      "ds-size-34": {
+        "raw": "34",
+        "resolved": "34"
+      },
+      "ds-size-35": {
+        "raw": "35",
+        "resolved": "35"
+      },
+      "ds-size-36": {
+        "raw": "36",
+        "resolved": "36"
+      },
+      "ds-size-38": {
+        "raw": "38",
+        "resolved": "38"
+      },
+      "ds-size-4": {
+        "raw": "4",
+        "resolved": "4"
+      },
+      "ds-size-40": {
+        "raw": "40",
+        "resolved": "40"
+      },
+      "ds-size-42": {
+        "raw": "42",
+        "resolved": "42"
+      },
+      "ds-size-44": {
+        "raw": "44",
+        "resolved": "44"
+      },
+      "ds-size-45": {
+        "raw": "45",
+        "resolved": "45"
+      },
+      "ds-size-46": {
+        "raw": "46",
+        "resolved": "46"
+      },
+      "ds-size-48": {
+        "raw": "48",
+        "resolved": "48"
+      },
+      "ds-size-5": {
+        "raw": "5",
+        "resolved": "5"
+      },
+      "ds-size-50": {
+        "raw": "50",
+        "resolved": "50"
+      },
+      "ds-size-52": {
+        "raw": "52",
+        "resolved": "52"
+      },
+      "ds-size-6": {
+        "raw": "6",
+        "resolved": "6"
+      },
+      "ds-size-60": {
+        "raw": "60",
+        "resolved": "60"
+      },
+      "ds-size-64": {
+        "raw": "64",
+        "resolved": "64"
+      },
+      "ds-size-66": {
+        "raw": "66",
+        "resolved": "66"
+      },
+      "ds-size-7": {
+        "raw": "7",
+        "resolved": "7"
+      },
+      "ds-size-70": {
+        "raw": "70",
+        "resolved": "70"
+      },
+      "ds-size-76": {
+        "raw": "76",
+        "resolved": "76"
+      },
+      "ds-size-8": {
+        "raw": "8",
+        "resolved": "8"
+      },
+      "ds-size-80": {
+        "raw": "80",
+        "resolved": "80"
+      },
+      "ds-size-84": {
+        "raw": "84",
+        "resolved": "84"
+      },
+      "ds-size-9": {
+        "raw": "9",
+        "resolved": "9"
+      },
+      "ds-size-90": {
+        "raw": "90",
+        "resolved": "90"
+      },
+      "ds-size-92": {
+        "raw": "92",
+        "resolved": "92"
+      },
+      "ds-size-94": {
+        "raw": "94",
+        "resolved": "94"
+      },
+      "ds-size-96": {
+        "raw": "96",
+        "resolved": "96"
+      },
+      "ds-source-role-context": {
+        "raw": "$accent",
+        "resolved": "#22D3EE"
+      },
+      "ds-source-role-editable-target": {
+        "raw": "$warning",
+        "resolved": "#FABF24"
+      },
+      "ds-source-role-evidence": {
+        "raw": "$accent",
+        "resolved": "#22D3EE"
+      },
+      "ds-source-role-output-seed": {
+        "raw": "$secondary",
+        "resolved": "#38BDF8"
+      },
+      "ds-space-0": {
+        "raw": "0",
+        "resolved": "0"
+      },
+      "ds-space-1": {
+        "raw": "1",
+        "resolved": "1"
+      },
+      "ds-space-2": {
+        "raw": "2",
+        "resolved": "2"
+      },
+      "ds-space-3": {
+        "raw": "3",
+        "resolved": "3"
+      },
+      "ds-space-inline": {
+        "raw": "$ds-space-1",
+        "resolved": "1"
+      },
+      "ds-space-inset": {
+        "raw": "$ds-space-1",
+        "resolved": "1"
+      },
+      "ds-space-section": {
+        "raw": "$ds-space-2",
+        "resolved": "2"
+      },
+      "ds-space-stack": {
+        "raw": "$ds-space-1",
+        "resolved": "1"
+      },
+      "ds-splash-progress-cap": {
+        "raw": "100",
+        "resolved": "100"
+      },
+      "ds-status-approval-required": {
+        "raw": "$warning",
+        "resolved": "#FABF24"
+      },
+      "ds-status-blocked": {
+        "raw": "$error",
+        "resolved": "#FE5A6A"
+      },
+      "ds-status-error": {
+        "raw": "$error",
+        "resolved": "#FE5A6A"
+      },
+      "ds-status-error-readable": {
+        "raw": "$text-error",
+        "resolved": "#FF929C"
+      },
+      "ds-status-info": {
+        "raw": "$accent",
+        "resolved": "#22D3EE"
+      },
+      "ds-status-paused": {
+        "raw": "$warning",
+        "resolved": "#FABF24"
+      },
+      "ds-status-ready": {
+        "raw": "$success",
+        "resolved": "#39D98A"
+      },
+      "ds-status-ready-readable": {
+        "raw": "$text-success",
+        "resolved": "#7CE5B1"
+      },
+      "ds-status-recovered": {
+        "raw": "$success",
+        "resolved": "#39D98A"
+      },
+      "ds-status-running": {
+        "raw": "$primary",
+        "resolved": "#4CC9F0"
+      },
+      "ds-status-unsaved": {
+        "raw": "$warning",
+        "resolved": "#FABF24"
+      },
+      "ds-status-warning": {
+        "raw": "$warning",
+        "resolved": "#FABF24"
+      },
+      "ds-status-warning-readable": {
+        "raw": "$text-warning",
+        "resolved": "#FCD46E"
+      },
+      "ds-surface-inspector": {
+        "raw": "$surface",
+        "resolved": "#101A2A"
+      },
+      "ds-surface-panel": {
+        "raw": "$panel",
+        "resolved": "#0D1626"
+      },
+      "ds-surface-raised": {
+        "raw": "$surface",
+        "resolved": "#101A2A"
+      },
+      "ds-surface-sunken": {
+        "raw": "$surface-darken-1",
+        "resolved": "#00061A"
+      },
+      "ds-text-disabled": {
+        "raw": "$text-disabled",
+        "resolved": "#6A717A"
+      },
+      "ds-text-disabled-readable": {
+        "raw": "$text-muted",
+        "resolved": "#7C8EA6"
+      },
+      "ds-text-emphasis": {
+        "raw": "italic",
+        "resolved": "italic"
+      },
+      "ds-text-muted": {
+        "raw": "$text-muted",
+        "resolved": "#7C8EA6"
+      },
+      "ds-text-placeholder": {
+        "raw": "$text-muted",
+        "resolved": "#7C8EA6"
+      },
+      "ds-text-primary": {
+        "raw": "$text",
+        "resolved": "#DFE1E3"
+      },
+      "ds-text-strong": {
+        "raw": "bold",
+        "resolved": "bold"
+      },
+      "ds-textarea-min-height": {
+        "raw": "5",
+        "resolved": "5"
+      },
+      "ds-theme-preset-blues-0": {
+        "raw": "#0099FF",
+        "resolved": "#0099FF"
+      },
+      "ds-theme-preset-blues-1": {
+        "raw": "#006FB3",
+        "resolved": "#006FB3"
+      },
+      "ds-theme-preset-blues-2": {
+        "raw": "#004D80",
+        "resolved": "#004D80"
+      },
+      "ds-theme-preset-blues-3": {
+        "raw": "#003366",
+        "resolved": "#003366"
+      },
+      "ds-theme-preset-blues-4": {
+        "raw": "#002244",
+        "resolved": "#002244"
+      },
+      "ds-theme-preset-dark-0": {
+        "raw": "#1A1A1A",
+        "resolved": "#1A1A1A"
+      },
+      "ds-theme-preset-dark-1": {
+        "raw": "#2D2D2D",
+        "resolved": "#2D2D2D"
+      },
+      "ds-theme-preset-dark-2": {
+        "raw": "#404040",
+        "resolved": "#404040"
+      },
+      "ds-theme-preset-dark-3": {
+        "raw": "#525252",
+        "resolved": "#525252"
+      },
+      "ds-theme-preset-dark-4": {
+        "raw": "#656565",
+        "resolved": "#656565"
+      },
+      "ds-theme-preset-grays-0": {
+        "raw": "#FFFFFF",
+        "resolved": "#FFFFFF"
+      },
+      "ds-theme-preset-grays-1": {
+        "raw": "#CCCCCC",
+        "resolved": "#CCCCCC"
+      },
+      "ds-theme-preset-grays-2": {
+        "raw": "#999999",
+        "resolved": "#999999"
+      },
+      "ds-theme-preset-grays-3": {
+        "raw": "#666666",
+        "resolved": "#666666"
+      },
+      "ds-theme-preset-grays-4": {
+        "raw": "#333333",
+        "resolved": "#333333"
+      },
+      "ds-theme-preset-greens-0": {
+        "raw": "#00CC66",
+        "resolved": "#00CC66"
+      },
+      "ds-theme-preset-greens-1": {
+        "raw": "#009944",
+        "resolved": "#009944"
+      },
+      "ds-theme-preset-greens-2": {
+        "raw": "#006633",
+        "resolved": "#006633"
+      },
+      "ds-theme-preset-greens-3": {
+        "raw": "#004422",
+        "resolved": "#004422"
+      },
+      "ds-theme-preset-greens-4": {
+        "raw": "#002211",
+        "resolved": "#002211"
+      },
+      "ds-theme-preset-material-0": {
+        "raw": "#2196F3",
+        "resolved": "#2196F3"
+      },
+      "ds-theme-preset-material-1": {
+        "raw": "#4CAF50",
+        "resolved": "#4CAF50"
+      },
+      "ds-theme-preset-material-2": {
+        "raw": "#FF9800",
+        "resolved": "#FF9800"
+      },
+      "ds-theme-preset-material-3": {
+        "raw": "#F44336",
+        "resolved": "#F44336"
+      },
+      "ds-theme-preset-material-4": {
+        "raw": "#9C27B0",
+        "resolved": "#9C27B0"
+      },
+      "ds-theme-preset-pastels-0": {
+        "raw": "#FFB3BA",
+        "resolved": "#FFB3BA"
+      },
+      "ds-theme-preset-pastels-1": {
+        "raw": "#BAFFC9",
+        "resolved": "#BAFFC9"
+      },
+      "ds-theme-preset-pastels-2": {
+        "raw": "#BAE1FF",
+        "resolved": "#BAE1FF"
+      },
+      "ds-theme-preset-pastels-3": {
+        "raw": "#FFFFBA",
+        "resolved": "#FFFFBA"
+      },
+      "ds-theme-preset-pastels-4": {
+        "raw": "#FFDFBA",
+        "resolved": "#FFDFBA"
+      },
+      "ds-theme-preset-purples-0": {
+        "raw": "#9966FF",
+        "resolved": "#9966FF"
+      },
+      "ds-theme-preset-purples-1": {
+        "raw": "#7744DD",
+        "resolved": "#7744DD"
+      },
+      "ds-theme-preset-purples-2": {
+        "raw": "#5522BB",
+        "resolved": "#5522BB"
+      },
+      "ds-theme-preset-purples-3": {
+        "raw": "#330099",
+        "resolved": "#330099"
+      },
+      "ds-theme-preset-purples-4": {
+        "raw": "#220066",
+        "resolved": "#220066"
+      },
+      "ds-theme-preset-reds-0": {
+        "raw": "#FF3333",
+        "resolved": "#FF3333"
+      },
+      "ds-theme-preset-reds-1": {
+        "raw": "#CC0000",
+        "resolved": "#CC0000"
+      },
+      "ds-theme-preset-reds-2": {
+        "raw": "#990000",
+        "resolved": "#990000"
+      },
+      "ds-theme-preset-reds-3": {
+        "raw": "#660000",
+        "resolved": "#660000"
+      },
+      "ds-theme-preset-reds-4": {
+        "raw": "#330000",
+        "resolved": "#330000"
+      },
+      "ds-theme-preview-dark-ink": {
+        "raw": "#000000",
+        "resolved": "#000000"
+      },
+      "ds-theme-preview-invalid": {
+        "raw": "#808080",
+        "resolved": "#808080"
+      },
+      "ds-theme-preview-light-ink": {
+        "raw": "#FFFFFF",
+        "resolved": "#FFFFFF"
+      },
+      "ds-tool-preview-max-height": {
+        "raw": "3",
+        "resolved": "3"
+      },
+      "ds-toolbar-min-height": {
+        "raw": "1",
+        "resolved": "1"
+      },
+      "ds-value-fg": {
+        "raw": "$text-accent",
+        "resolved": "#6DE1F3"
+      },
+      "ds-watchlists-artifacts-detail-share": {
+        "raw": "8fr",
+        "resolved": "8fr"
+      },
+      "ds-watchlists-rail-left-share": {
+        "raw": "28fr",
+        "resolved": "28fr"
+      },
+      "ds-watchlists-rail-right-share": {
+        "raw": "34fr",
+        "resolved": "34fr"
+      },
+      "ds-watchlists-region-share": {
+        "raw": "44fr",
+        "resolved": "44fr"
+      },
+      "ds-watchlists-region-share-read": {
+        "raw": "50fr",
+        "resolved": "50fr"
+      },
+      "ds-widgets-skeleton-title-share": {
+        "raw": "60%",
+        "resolved": "60%"
+      },
+      "ds-width-auto": {
+        "raw": "auto",
+        "resolved": "auto"
+      },
+      "ds-width-fill": {
+        "raw": "1fr",
+        "resolved": "1fr"
+      },
+      "ds-width-full": {
+        "raw": "100%",
+        "resolved": "100%"
+      },
+      "ds-wizards-voice-long-share": {
+        "raw": "21fr",
+        "resolved": "21fr"
+      },
+      "ds-wizards-voice-mid-share": {
+        "raw": "14fr",
+        "resolved": "14fr"
+      },
+      "ds-wizards-voice-short-share": {
+        "raw": "11fr",
+        "resolved": "11fr"
+      },
+      "ds-workflow-dialog-max-width": {
+        "raw": "100",
+        "resolved": "100"
+      },
+      "ds-workflow-navigator-width": {
+        "raw": "27",
+        "resolved": "27"
+      },
+      "ds-writing-list-modal-width": {
+        "raw": "72",
+        "resolved": "72"
+      },
+      "ds-writing-measure-focused": {
+        "raw": "82",
+        "resolved": "82"
+      },
+      "ds-writing-measure-wide": {
+        "raw": "108",
+        "resolved": "108"
+      },
+      "ds-writing-metadata-modal-width": {
+        "raw": "68",
+        "resolved": "68"
+      },
+      "ds-writing-modal-height": {
+        "raw": "88%",
+        "resolved": "88%"
+      },
+      "ds-writing-name-modal-width": {
+        "raw": "56",
+        "resolved": "56"
+      }
+    }
+  }
+}
