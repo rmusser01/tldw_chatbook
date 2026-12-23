@@ -43,5 +43,5 @@ The case uses the approach of dce4aaffcb: the start on the invented profile must
 
 The light lane of CI runs a changed test file, but it installed the search packages only for a fixed list of files. This file was not on the list, so all 16 cases failed there. It is on the list now.
 
-**Checked.** 2026-12-23, base dev acb876154a, macOS, scratch profiles, machine load 75-180. Red on dev, green here; the whole file: 16 passed.
+**Checked.** 2026-12-23, base dev acb876154a, macOS, scratch profiles, machine load 75-180. Red on dev, green here; the whole file: 16 passed. Linux, CI run 51430108957: 16 passed.
 <!-- SECTION:NOTES:END -->

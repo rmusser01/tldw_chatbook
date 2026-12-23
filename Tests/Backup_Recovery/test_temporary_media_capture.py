@@ -665,14 +665,14 @@ def _first_temporary_roundtrip(tmp_path, *, delete_one=False):
     _run(original, "temporary", "complete", script=_PUBLIC, timeout=150)
     restored = tmp_path / "restored"
     restored.mkdir()
-    _run(restored, str(original / "home"), "isolated", script=_RESTORE)
+    _run(restored, str(original / "home"), "isolated", script=_RESTORE, timeout=150)
     flags = ["--delete-one-before-rebackup"] if delete_one else []
     _run_restored(restored, _REOPEN, *flags)
     return restored
 
 
-# Each child fails on a hang by itself; the sum of slow children is no defect.
-@pytest.mark.timeout(1500)
+# Three children of at most 600 s each.
+@pytest.mark.timeout(1800)
 def test_temporary_capture_isolated_restore_reopens_without_ttl_sources(tmp_path):
     _first_temporary_roundtrip(tmp_path)
 
@@ -743,8 +743,8 @@ print('retired and reopened')
 """
 
 
-# Five children; their own limits add up to 2160 s.
-@pytest.mark.timeout(2400)
+# Five children of at most 600 s each.
+@pytest.mark.timeout(3000)
 def test_second_temporary_archive_restores_ready_assets_and_deleted_references(
     tmp_path,
 ):
@@ -754,7 +754,7 @@ def test_second_temporary_archive_restores_ready_assets_and_deleted_references(
     first = _first_temporary_roundtrip(tmp_path, delete_one=True)
     second = tmp_path / "second-restored"
     second.mkdir()
-    _run(second, str(first / "home"), "second-archive", script=_RESTORE)
+    _run(second, str(first / "home"), "second-archive", script=_RESTORE, timeout=150)
     assert not (first / "home").exists()
     _run_restored(second, _SECOND_REOPEN)
 

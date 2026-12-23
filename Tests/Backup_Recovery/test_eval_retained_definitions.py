@@ -108,7 +108,8 @@ if owned_temp is not None:
 )
 
 
-# Inside the 20 minutes of the Eval recovery job, so that pytest reports a slow run.
+# Below the 20 minutes of the Eval recovery job. A slow runner can still reach the job
+# limit first, because the other files of that job need up to 10 minutes.
 @pytest.mark.timeout(900)
 def test_complete_rebackup_retains_eval_after_source_and_candidate_removal(tmp_path):
     original = tmp_path / "original"
@@ -122,7 +123,13 @@ def test_complete_rebackup_retains_eval_after_source_and_candidate_removal(tmp_p
     )
     restored = tmp_path / "restored"
     restored.mkdir()
-    _run(restored, str(original / "home"), "isolated", script=_RETAIN_RESTORE)
+    _run(
+        restored,
+        str(original / "home"),
+        "isolated",
+        script=_RETAIN_RESTORE,
+        timeout=150,
+    )
     _run_restored(restored, _RETAIN_REOPEN)
 
 

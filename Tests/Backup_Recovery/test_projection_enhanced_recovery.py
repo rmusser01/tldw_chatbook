@@ -187,6 +187,8 @@ print('retired and reopened')
 '''
 
 
+# Above the limits in ``_run``; the light CI lane allows 180 s otherwise.
+@pytest.mark.timeout(600)
 @pytest.mark.parametrize(
     "route",
     [

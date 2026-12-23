@@ -530,3 +530,12 @@ def test_staged_media_read_asks_for_the_file_and_not_for_the_whole_limit(tmp_pat
     assert payload == b"payload"
     with pytest.raises(ValueError, match="temporary_capture_member_limit"):
         _read_captured_media(scope, member, 6, threading.Event())
+
+    def grow():
+        with member.open("ab") as stream:
+            stream.write(b"!")
+        return False
+
+    # The read asks for cancellation after it took the size and before it reads.
+    with pytest.raises(ValueError, match="temporary_capture_source_changed"):
+        _read_captured_media(scope, member, 2**46, SimpleNamespace(is_set=grow))

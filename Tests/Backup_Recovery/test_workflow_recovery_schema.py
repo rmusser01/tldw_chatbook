@@ -155,8 +155,8 @@ def test_settled_removed_payload_tombstones_remain_valid_archive(tmp_path):
     assert validate_candidate(owner(), path, Event(), migrate=False) == ()
 
 
-# Each child fails on a hang by itself; the sum of slow children is no defect.
-@pytest.mark.timeout(1500)
+# Three children of at most 600 s each.
+@pytest.mark.timeout(1800)
 def test_complete_backup_restore_and_rebackup_preserve_private_workflow_results(
     tmp_path,
 ):
@@ -220,7 +220,7 @@ def test_complete_backup_restore_and_rebackup_preserve_private_workflow_results(
     _run(original, "temporary", "complete", script=public, timeout=150)
     restored = tmp_path / "restored"
     restored.mkdir()
-    _run(restored, str(original / "home"), "isolated", script=restore)
+    _run(restored, str(original / "home"), "isolated", script=restore, timeout=150)
     _run_restored(restored, reopen)
     assert (restored / "home" / "second.tldw-backup.zip").is_file()
 
