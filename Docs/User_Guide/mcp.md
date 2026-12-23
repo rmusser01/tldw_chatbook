@@ -758,19 +758,19 @@ by named profiles; temporary cache grants use the exact profile key.
 
 ### Exact-input allow rules
 
-Under **More options**, a supported MCP tool can offer **Always · these args**
-(remember these inputs), alongside Until Chatbook exits and Always. Unlike
-**Always** — which sets the whole tool to Allow — this remembers only the
+Under **More options**, a supported MCP tool can offer **Remember inputs**,
+alongside Until Chatbook exits and Always allow tool. Unlike
+**Always allow tool** — which sets the whole tool to Allow — this remembers only the
 *original captured arguments reviewed on that card*: the same tool called again with
 different arguments still asks. It's scoped per tool, tied to that tool's
-current definition the same way **Always** is (a server that changes the
+current definition the same way **Always allow tool** is (a server that changes the
 tool's definition invalidates the rule, same rug-pull guard).
 
 Repeated-tool batches also withhold independent exact-input choices when shared
 stamps cannot preserve them. They do not replace that choice with a broader
 grant. Display redaction and schema defaults do not change the matching inputs.
 
-The card does **not** offer **Always · these args** for a high-risk tool
+The card does **not** offer **Remember inputs** for a high-risk tool
 (one tagged `mutates` or `process`): the risk floor beats an argument rule,
 so such a rule would never quiet a call. If one is already stored —
 hand-written, or left by an earlier version — the inspector lists it as

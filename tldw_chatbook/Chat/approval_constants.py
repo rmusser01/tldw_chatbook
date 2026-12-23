@@ -89,10 +89,11 @@ _APPROVING_DECISIONS: tuple[str, ...] = (
 
 
 APPROVAL_OPTIONS = (
-    ("Once", "approve_once"),
+    ("Allow once", "approve_once"),
     ("Until Chatbook exits", "approve_session"),
-    ("Always · these args", "allow_matching"),
-    ("Always", "always_allow"),
+    # TASK-26012: scoped to exactly the arguments shown; others still ask.
+    ("Remember inputs", "allow_matching"),
+    ("Always allow tool", "always_allow"),
     ("Deny", "deny"),
 )
 

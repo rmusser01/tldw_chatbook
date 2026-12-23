@@ -81,6 +81,12 @@ from tldw_chatbook.Widgets.Chat_Widgets.chat_task_cards import ChatTaskCards
 # ---------------------------------------------------------------------------
 
 
+#: A ceiling for a full Console mount, not an expected time: the wait returns as
+#: soon as the rows exist. On a machine at load ~80 the rows took up to 33 s to
+#: appear, on dev and here alike, and always did; 5 s reported that as a failure.
+_MOUNT_SECONDS = 60.0
+
+
 def _compositor_text(svg: str) -> str:
     """Rejoin an exported-screenshot SVG's `<text>` nodes into plain text.
 
@@ -102,7 +108,7 @@ def _card_paint_state(app) -> str:
     """One-line summary quoted by every failure message."""
     painted = _painted(app)
     return (
-        f"title_painted={'Approval required' in painted} "
+        f"title_painted={'~~ Approval Required ~~' in painted} "
         f"tool_painted={'write_file' in painted} "
         f"controls_painted={'Allow once' in painted}"
     )
@@ -151,7 +157,7 @@ async def _assert_card_paints_answerable(app, pilot, chat_screen, box) -> None:
     """The shared verdict: rendered on the frame, then answerable by press."""
     deadline_msg = _card_paint_state(app)
     painted = _painted(app)
-    assert "Approval required" in painted, (
+    assert "~~ Approval Required ~~" in painted, (
         f"the approval card is not painted at all ({deadline_msg}); the round "
         "is invisible and unanswerable"
     )
@@ -192,7 +198,7 @@ async def test_first_open_paints_an_answerable_card_nav_away_path(
     the FIRST open must paint the full card -- no session switch.
 
     RED before the fix: after the deferred mount work lands (as it does
-    last on a real terminal), the frame shows 'Approval required' and
+    last on a real terminal), the frame shows '~~ Approval Required ~~' and
     nothing else, exactly the close-out pane.
 
     TASK-45820: since fed0b7257a (TASK-31520) a plain return resumes the
@@ -236,14 +242,16 @@ async def test_first_open_paints_an_answerable_card_nav_away_path(
             chat2 = await _navigate(app, pilot, "chat", expect="ChatScreen")
             assert chat2 is not chat, "the return resumed the cached Console view"
             assert await _settle(
-                lambda: bool(list(chat2.query(".approval-row"))), seconds=5.0
+                lambda: bool(list(chat2.query(".approval-row"))), seconds=_MOUNT_SECONDS
             ), (
                 "harness precondition: the mount sync must have built the rows; "
                 f"round_claimable={_round_is_claimable(controller, session_id)} "
                 f"active_session={store.active_session_id == session_id} "
                 f"card_state={_card_paint_state(app)}"
             )
-            assert await _settle(lambda: "write_file" in _painted(app), seconds=5.0), (
+            assert await _settle(
+                lambda: "write_file" in _painted(app), seconds=_MOUNT_SECONDS
+            ), (
                 "harness precondition: the card must be PAINTED before the "
                 "deferred work is delivered, or the delivery proves nothing: "
                 f"{_card_paint_state(app)}"
@@ -315,14 +323,16 @@ async def test_first_ever_open_paints_an_answerable_card_launch_path(tmp_path):
                 "this test must not take"
             )
             assert await _settle(
-                lambda: bool(list(chat.query(".approval-row"))), seconds=5.0
+                lambda: bool(list(chat.query(".approval-row"))), seconds=_MOUNT_SECONDS
             ), (
                 "harness precondition: the mount sync must have built the rows; "
                 f"round_claimable={_round_is_claimable(controller, session_id)} "
                 f"active_session={store.active_session_id == session_id} "
                 f"card_state={_card_paint_state(app)}"
             )
-            assert await _settle(lambda: "write_file" in _painted(app), seconds=5.0), (
+            assert await _settle(
+                lambda: "write_file" in _painted(app), seconds=_MOUNT_SECONDS
+            ), (
                 "harness precondition: the card must be PAINTED before the "
                 f"deferred work is delivered: {_card_paint_state(app)}"
             )
@@ -433,9 +443,9 @@ async def test_a_mounted_but_never_synced_surface_paints_nothing():
         ), "harness precondition: the card's children must be attached"
         await pilot.pause()
         painted = _painted(app)
-        assert "Approval required" not in painted and "Allow once" not in painted, (
-            f"an empty task surface painted card chrome: {painted!r}"
-        )
+        assert (
+            "~~ Approval Required ~~" not in painted and "Allow once" not in painted
+        ), f"an empty task surface painted card chrome: {painted!r}"
         assert app.query_one("#approval-batch-body").display is False
 
 

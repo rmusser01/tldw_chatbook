@@ -623,7 +623,7 @@ refused while that worker is retiring.
 ### Approvals — tools ask before they run
 
 When current policy requires approval, the affected run waits and an
-**Approval required** card appears above the transcript. Other chats and
+`~~ Approval Required ~~` card appears above the transcript. Other chats and
 navigation remain available.
 
 ![The approval card with a captured file request](../images/console/approval-card.svg)
@@ -639,8 +639,41 @@ and danger warnings.
 Identifying fields show line breaks and terminal formatting as visible escapes,
 such as `\n`. **Agent stated reason** labels the agent's advisory explanation.
 While a round remains pending, revisiting Console preserves your staged choices,
+typed denial instructions,
 deliberate raw-command review, open disclosures and Details page/scroll position.
 Returning to the card requires a fresh decision gesture.
+
+Read the action and target first. **Agent stated reason** is the model's explanation.
+Check the actual command and working directory or the file and proposed changes
+before deciding. A local edit shows the requested removal (−) and insertion (+).
+Write previews show proposed contents, or the text to append. Patch previews show
+the lines the patch removes and adds in its first file, and the target line names
+the files it would write, or counts those that do not fit. The action and target,
+a shell command's directory, **Agent stated reason** and every preview line start
+with a vertical bar: that text comes from the request, not from Chatbook. The profile, scope and policy lines carry no bar.
+A preview that looks like it holds a password, key or token is hidden, but
+**Details** masks only recognized keys and token formats and may still show it.
+These bounded excerpts use the request alone. The file may have changed and no
+file is opened for preview. Use **Details** to inspect the redacted inputs,
+including omitted lines. For grouped actions check every listed target.
+
+For keyboard review, focus **Keys** on the row and press Enter. The hint line
+shows available commands. Leaving Keys ends the mode. A new request always
+requires entering it again.
+
+| Key | Action in keyboard review |
+|---|---|
+| a / d | Allow once or deny a single request immediately when available |
+| ↑ / ↓ | Move between rows |
+| n | Jump to the next row still requiring explicit review |
+| i | Inspect the request |
+| m | Show options and focus the row’s choice |
+| e | Edit instructions to send on denial |
+| Esc | Leave keyboard review |
+
+Use Tab and Enter for ordinary controls. In the instruction field Esc closes
+the editor and retains the text. Choose **Discard instructions** to clear the text without deciding.
+Escape also closes Details or the options panel without submitting.
 
 For one call, **Allow once** and **Deny** answer immediately. **More options**
 reveals supported broader choices and their scope; the selected broader choice
@@ -649,11 +682,17 @@ current policy:
 
 | Choice | What it covers |
 |---|---|
-| **Once** / **Allow once** | The captured call only, or all calls sharing this verdict. |
-| **Until Chatbook exits** | Ordinary MCP-backed, local and built-in grants cover this tool across chats using the exact displayed permission profile, until exit or revocation. Raw-shell grants cover future commands in this Console chat until Disarm or exit. |
-| **Always · these args** (remember these inputs) | A supported exact-input rule in the displayed profile. Matching uses original captured arguments, not redacted previews or normalized inputs. Remove it under Settings ▸ Tools & MCP ▸ Tools ▸ this tool. |
-| **Always** (always allow this tool) | A persistent tool-level rule in the displayed profile. Change it under Settings ▸ Tools & MCP ▸ Permissions. Default rules may affect named profiles inheriting that policy. |
+| **Allow once** | The captured call only, or all calls sharing this verdict. |
+| **Allow until exit** (shown as **Until Chatbook exits** when closed) | Ordinary MCP-backed, local and built-in grants cover this tool across chats using the exact displayed permission profile, until exit or revocation. Raw-shell grants cover future commands in this Console chat until Disarm or exit. |
+| **Remember inputs** | A supported exact-input rule in the displayed profile. Matching uses original captured arguments, not redacted previews or normalized inputs. Remove it under Settings ▸ Tools & MCP ▸ Tools ▸ this tool. |
+| **Always allow tool** | A persistent tool-level rule in the displayed profile. Change it under Settings ▸ Tools & MCP ▸ Permissions. Default rules may affect named profiles inheriting that policy. |
 | **Deny** | Deny this captured call or group, retaining the model-facing refusal. |
+
+**Grants** opens Settings → Tools & MCP → Permissions for profile-backed
+requests. Use the Tools view for temporary grants and exact-input rules.
+Opening Settings leaves the request pending. A configured deadline keeps running.
+If saved input rules exist but did not authorize this request, compare the
+inputs in Details. Policy checks or changed inputs can still require review.
 
 Existing mandatory checks still apply after approval. Not every row offers all
 choices: built-ins do not persist an Always rule from this card; ordinary local
@@ -663,17 +702,21 @@ Repeated-tool requests also withhold independent remembered-input choices when
 shared stamps cannot honor them. The card explains this and keeps one-time
 approval available.
 
+The batch heading counts requests by action or provider. Each row retains
+its original decision scope. **Review individually** moves to the first
+required choice when available. The hint identifies remaining reviews.
+
 For an eligible ordinary batch, counted **Allow all N once** and **Deny all N**
 answer the complete captured batch immediately. **More options** opens staged row
 choices; **Review individually** opens that same area for an ineligible batch
 without deciding. Closing it preserves selections. Bulk approval never substitutes
 a broader scope and cannot cover raw-shell or explicit-review rows. Mixed
 choices stay staged until **Apply**; its summary includes the complete allowed
-and denied counts and any broader scopes. Ordinary rows start on Once. A raw
+and denied counts and any broader scopes. Ordinary rows start on Allow once. A raw
 row starts on Deny but still needs a deliberate choice, including reselecting
 Deny; **Deny all** is an explicit negative choice when every row supports it.
 
-Expand **Reason if denied (optional)** to add up to 1,000 characters before
+Expand **Add instructions if denied** to add up to 1,000 characters before
 answering. Immediate Deny and counted Deny all keep each denied row's own reason;
 staged decisions send it when you press Apply. The model receives quoted,
 explicitly user-authored text for that refusal. A blank reason preserves the
@@ -790,12 +833,12 @@ Closing that Console chat
 removes its finishing row because the session no longer exists; it does not
 retroactively cancel a mutation that already started.
 
-**Always** applies to MCP tools *and* local workspace tools — built-in tools
+**Always allow tool** applies to MCP tools *and* local workspace tools — built-in tools
 are the exception, and only ever get a decision that lasts to the end of the
 session. A remembered allow is tied to the tool's current definition: if the
 server later changes the tool, the approval card comes back with a
 "(definition changed)" badge. Change a remembered allow under **Settings ▸ Tools & MCP ▸
-Permissions**; **Always · these args** stores a narrower rule instead — the
+Permissions**; **Remember inputs** stores a narrower rule instead — the
 same tool with different arguments still asks — and is removed from the
 tool's row in [Settings ▸ Tools & MCP ▸ Tools](../mcp.md#exact-input-allow-rules). A **This
 session** grant is listed there too, with a **Revoke** beside it.
@@ -975,7 +1018,7 @@ and review it again when its behavior changes.
 **Verdict rules — hooks can only deny.** Just two events are blocking
 (`UserPromptSubmit`, `PreToolUse`), and neither can *grant* anything: an
 `allow` decision is parsed, ignored, and logged, and no hook verdict ever
-bypasses the permission store or the "Approval required" card. Hooks add
+bypasses the permission store or the `~~ Approval Required ~~` card. Hooks add
 restrictions, never permissions.
 
 - **`PreToolUse`** — exit 2, or stdout JSON `{"decision": "deny",
@@ -2224,8 +2267,8 @@ Once a run's cumulative returned output passes an aggregate budget
 (256 KiB), results above a 4 KiB floor spill even under the ceiling.
 Standalone providers without a scratch root keep today's truncation exactly.
 
-For ordinary MCP/catalog tools, the approval card offers **Always · these
-args** alongside the other decisions: it saves an allow scoped to exactly the
+For ordinary MCP/catalog tools, the approval card offers **Remember
+inputs** alongside the other decisions: it saves an allow scoped to exactly the
 arguments displayed on the card — the same tool called with different
 arguments still asks. Argument-scoped rules obey the same definition-hash
 rug-pull guard as whole-tool allows (a changed tool definition silently
@@ -2720,7 +2763,7 @@ Servers you configure in [Settings ▸ Tools & MCP](../mcp.md) surface in Consol
 extra tools the agent can call. The Inspector's **MCP** row (under Tools)
 shows their state: "N tools ready", or "N servers enabled, not connected" when
 servers are configured but unreachable. MCP tool calls go through the same
-"Approval required" card as everything else.
+`~~ Approval Required ~~` card as everything else.
 
 When Console cannot use the profile's MCP settings file
 (`local_mcp_store.json`), a Send carries no MCP tools, neither your servers'
@@ -3128,8 +3171,8 @@ disagree.
    tab, and send another. The first tab's strip entry shows `●` while its run
    continues; when it finishes unseen the marker flips to `✓` (cleared when
    you visit the tab).
-2. **Approve a tool call once.** When the "Approval required" card appears
-   with a single pending tool, click its fast **Approve once** button — the
+2. **Approve a tool call once.** When the `~~ Approval Required ~~` card appears
+   with a single pending tool, click its fast **Allow once** button — the
    run resumes immediately.
 3. **Deny a risky tool call.** On the card, check the row's badges (e.g.
    "(high risk)"), set its select to **Deny** (or click the fast **Deny**

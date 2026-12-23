@@ -1390,11 +1390,11 @@ class MCPToolProvider:
             # TASK-26012: a stored argument-scoped allow quiets exactly this
             # call; non-matching arguments for the same tool still ask.
             return None
-        from tldw_chatbook.Chat.approval_presentation import profile_authority
-
         return MCPPendingCall(
             llm_name=llm_name,
-            presentation_authority=profile_authority("mcp", captured_profile_kwargs.get("profile_id", "default"), tool.server_label, "tool_name"),
+            presentation_authority=self._review_authority(
+                tool, captured_profile_kwargs.get("profile_id", "default")
+            ),
             server_key=tool.server_key,
             tool_name=tool.name,
             server_label=tool.server_label,
@@ -1668,15 +1668,10 @@ class MCPToolProvider:
             self._record_decision_safe(tool, decision=POLICY_DENIED_DECISION)
             return ToolResult.blocked(DENY_REFUSAL)
 
-        from tldw_chatbook.Chat.approval_presentation import profile_authority
-
         pending = MCPPendingCall(
             llm_name=tool_id,
-            presentation_authority=profile_authority(
-                "mcp",
-                captured_profile_kwargs.get("profile_id", "default"),
-                tool.server_label,
-                "tool_name",
+            presentation_authority=self._review_authority(
+                tool, captured_profile_kwargs.get("profile_id", "default")
             ),
             server_key=tool.server_key,
             tool_name=tool.name,
@@ -1787,6 +1782,21 @@ class MCPToolProvider:
                 f"MCPToolProvider: get_kill_switch failed during invoke: {exc}"
             )
             return False
+
+    def _review_authority(self, tool: HubTool, profile_id: str) -> ApprovalAuthority:
+        """Explain an unresolved ask without carrying rule bodies into the UI."""
+        from tldw_chatbook.Chat.approval_presentation import profile_authority
+
+        owner = profile_authority("mcp", profile_id, tool.server_label, "tool_name")
+        try:
+            lookup = getattr(self._service, "list_tool_arg_rules", None)
+            if callable(lookup):
+                rules = lookup(tool.server_key, tool.name, profile_id=profile_id)
+                if isinstance(rules, list) and rules:
+                    return replace(owner, has_saved_inputs=True)
+        except Exception:
+            logger.debug("Saved-input hint unavailable during MCP review")
+        return owner
 
     def _arg_rule_allows_safe(
         self, tool: HubTool, args: Mapping[str, Any] | dict

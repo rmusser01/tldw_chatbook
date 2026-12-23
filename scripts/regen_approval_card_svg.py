@@ -19,6 +19,8 @@ from pathlib import Path
 
 from textual.app import ComposeResult
 
+import tldw_chatbook.css.Themes.themes  # noqa: F401 - register theme variables for standalone capture
+
 from scripts.capture_user_guide import write_guide_svg
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from tldw_chatbook.Agents.mcp_tool_provider import MCPPendingCall
@@ -34,11 +36,17 @@ from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import ChatApprovalCa
 _DOCS_ROOT = Path(__file__).resolve().parent.parent / "Docs"
 
 CALL = {
-    "llm_name": "fs_read",
-    "tool_name": "fs_read",
+    "llm_name": "fs_edit",
+    "tool_name": "fs_edit",
     "server_key": "local:__local__",
     "server_label": "Local tools",
-    "arguments": {"path": "notes/release.md"},
+    "arguments": {
+        "path": "src/settings.py",
+        "old_string": "timeout = 15",
+        "new_string": "timeout = 30",
+    },
+    "effects": ("mutates_local",),
+    "rationale": "Give slow connections 30 seconds to respond.",
     "call_id": "call_1",
     "reason": "ask",
     "options": ("approve_once", "approve_session", "always_allow", "deny"),
@@ -73,7 +81,7 @@ def main() -> int:
 
     async def _run() -> None:
         app = _CardApp()
-        async with app.run_test(size=(120, 20)) as pilot:
+        async with app.run_test(size=(82, 19)) as pilot:
             card = app.query_one(ChatApprovalCard)
             card.display = True
             pending = MCPPendingCall(
@@ -96,7 +104,10 @@ def main() -> int:
                 view=view,
                 presentation_revision=view.revision,
             )
-            await pilot.pause()
+            async with asyncio.timeout(10):
+                while not card._information_ready:
+                    await pilot.pause()
+            card.focus_first_decision()
             await pilot.pause()
             write_guide_svg(out, app.export_screenshot())
 

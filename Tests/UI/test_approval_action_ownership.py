@@ -69,7 +69,9 @@ def test_mixed_submission_paths_lock_before_publishing_and_decide_once(fast_firs
     fast = SimpleNamespace(disabled=False)
     reason = SimpleNamespace(value="Keep this private.", disabled=False)
     toolbar = [SimpleNamespace(disabled=False) for _ in range(3)]
+    review_tools = [SimpleNamespace(disabled=False) for _ in range(3)]
     card = SimpleNamespace(
+        query=lambda selector: review_tools,
         _draft=None,
         _information_ready=True,
         _view_retired=False,
@@ -110,7 +112,7 @@ def test_mixed_submission_paths_lock_before_publishing_and_decide_once(fast_firs
         assert card._batch_submitted
         card._close_details.assert_called_once_with()
         assert select.disabled and fast.disabled and reason.disabled
-        assert all(b.disabled for b in toolbar)
+        assert all(b.disabled for b in [*toolbar, *review_tools])
         published.append(message)
 
     card.post_message = publish

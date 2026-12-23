@@ -108,7 +108,7 @@ def test_native_and_phone_approval_options_have_one_canonical_owner() -> None:
         review.approval_options is card.approval_options is constants.approval_options
     )
     assert constants.approval_options(["approve_once", "deny"]) == [
-        ("Once", "approve_once"),
+        ("Allow once", "approve_once"),
         ("Deny", "deny"),
     ]
     assert constants.approval_options(["unknown"]) == list(constants.APPROVAL_OPTIONS)

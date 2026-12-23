@@ -296,7 +296,7 @@ def _owner_payload(*, count=1, warning=False, args=None, stamp_domain="call"):
     return payload
 
 
-def _set_payload(card, payload, *, round_id="review-round"):
+def _set_payload(card, payload, *, round_id="review-round", **extra):
     from dataclasses import replace
 
     card.set_batch(
@@ -305,6 +305,7 @@ def _set_payload(card, payload, *, round_id="review-round"):
         round_id=round_id,
         view=replace(payload["view"], round_id=round_id),
         presentation_revision=payload["presentation_revision"],
+        **extra,
     )
 
 
@@ -333,9 +334,9 @@ async def test_captured_warning_survives_reused_row_and_is_painted():
             if round_id == "replacement":
                 _set_payload(card, payload, round_id=round_id)
                 await pilot.pause()
-            header = card.query_one(".approval-row-header", Static)
-            assert "will fail even if approved" in str(header.content).lower()
-            _assert_painted(app, header)
+            profile = card.query_one(".approval-row-profile", Static)
+            assert "will fail even if approved" in str(profile.content).lower()
+            _assert_painted(app, profile)
 
 
 @pytest.mark.asyncio
@@ -518,7 +519,9 @@ async def test_many_tool_scope_summary_keeps_commit_painted_at_compact_size():
         assert len(headers) == 10
         for index, header in enumerate(headers):
             assert f"tool-{index}" in str(header.content)
-            assert "Writer" in str(header.content)
+        profiles = list(card.query(".approval-row-profile"))
+        assert len(profiles) == 10
+        assert all("Writer" in str(profile.content) for profile in profiles)
         scopes = list(card.query(".approval-row-scope"))
         assert len(scopes) == 10
         assert all("Until Chatbook exits" in str(scope.content) for scope in scopes)
