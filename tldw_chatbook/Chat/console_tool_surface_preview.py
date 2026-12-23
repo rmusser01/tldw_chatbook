@@ -208,6 +208,9 @@ def preview_tool_surface(
     )
 
 
+_UNSET = object()
+
+
 async def owned_preflight_tool_surface(
     controller,
     resolution,
@@ -219,6 +222,7 @@ async def owned_preflight_tool_surface(
     _capacity_assessor=None,
     _gateway=None,
     _prepare=None,
+    app=_UNSET,
 ):
     """Retain only the stock switch read; all planning stays on the caller loop."""
     from functools import partial
@@ -252,7 +256,8 @@ async def owned_preflight_tool_surface(
     if bridge is None:
         return preflight_tool_surface(bridge, resolution, **kwargs)
     callback = getattr(bridge, "_tool_kill_switch", None)
-    app = controller.app
+    runtime = getattr(controller, "_hooks_v2_runtime", None)
+    app = runtime._app if runtime is not None else (None if app is _UNSET else app)
     try:
         app_sources = vars(app)
     except TypeError:
@@ -367,6 +372,7 @@ async def owned_preflight_tool_surface(
                 controller,
                 session_id,
                 require_current=current,
+                app=app,
             )(read)
     try:
         return bridge.preview_tool_surface(

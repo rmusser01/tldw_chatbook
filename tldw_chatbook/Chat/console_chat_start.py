@@ -456,8 +456,15 @@ class ConsoleChatStartCoordinator:
             # which its own provider request (or its end) closes.
             with item.context.scope():
                 if request.configuration.skill_capture_pending:
+                    from tldw_chatbook.app_services import read_console_runtime
+
                     runtime = controller._hooks_v2_runtime
-                    if runtime is None or runtime is not controller.app.console_runtime:
+                    if (
+                        runtime is None
+                        or runtime._chat_controller is not controller
+                        or read_console_runtime(getattr(runtime, "_app", None))
+                        is not runtime
+                    ):
                         raise RuntimeError("Chat Start custody is unavailable.")
                     await runtime.hold_automatic_work_for_tools_check()  # TASK-43755
                     turn_id = runtime.accept_turn(

@@ -241,7 +241,7 @@ class _PreparedWorkflowReply:
             require_workflow_runtime(phase) if phase is not None else controller._hooks_v2_runtime
         )
         self.store = self.controller.store
-        self.app = self.controller.app
+        self.app = self.runtime._app
         self._planning_gateway = self.bridge._gateway
         self.session = phase._session if phase is not None else session
         self.project_state = self.session.project_instruction_state
@@ -400,6 +400,7 @@ class _PreparedWorkflowReply:
                 raise PermissionError("planning provider return remains uncertain")
         if (
             config.current_config_identity() != self._config_identity
+            or self.runtime._app is not self.app
             or self.runtime.agent_bridge is not self.bridge
             or self.runtime.chat_controller is not self.controller
             or self.controller._agent_bridge is not self.bridge
@@ -1481,7 +1482,7 @@ class _PreparedWorkflowReply:
             agent_runtime_enabled=self.controller._agent_runtime_enabled,
         )
         metadata = capture_console_received_configuration_preparation(
-            self.controller.app, self.store, self.controller, session_id=self.session.id
+            self.app, self.store, self.controller, session_id=self.session.id
         )
         if metadata is None:
             raise PermissionError("original workflow configuration source unavailable")
@@ -1493,7 +1494,7 @@ class _PreparedWorkflowReply:
             and metadata.trust_source is not None
         ):
             catalog = await capture_console_skill_catalog_owned(
-                self.controller.app,
+                self.app,
                 self.store,
                 self.controller,
                 session_id=self.session.id,
@@ -1577,7 +1578,7 @@ class _PreparedWorkflowReply:
                     mcp_definition_capture="captured",
                 )
             roots, aliases, skipped = capture_change_review_admission(
-                self.controller.app, self.session.workspace_id
+                self.app, self.session.workspace_id
             )
             configuration = replace(
                 configuration,

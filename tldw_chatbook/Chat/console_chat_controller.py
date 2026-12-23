@@ -21611,6 +21611,7 @@ class ConsoleChatController:
             persistence=persistence,
             preparation_owner=self,
             settings_durability_owner=settings_durability_owner,
+            app=self.app,
         )
 
     async def capture_turn_configuration_snapshot(
@@ -21740,7 +21741,7 @@ class ConsoleChatController:
         ):
             from .console_configuration_preparation import remember_pending_mcp_capture
 
-            remember_pending_mcp_capture(self, session, configuration)
+            remember_pending_mcp_capture(self, session, configuration, app=self.app)
         return configuration
 
     def resolve_turn_execution_context(
@@ -21964,7 +21965,7 @@ class ConsoleChatController:
     async def _current_mixin_configuration(self, session_id):
         from .console_configuration_preparation import current_mixin_configuration
 
-        return await current_mixin_configuration(self, session_id)
+        return await current_mixin_configuration(self, session_id, app=self.app)
 
     def _current_mixin_refusal(self, session_id, current):
         from .console_prompt_mixins import (
@@ -24566,7 +24567,9 @@ class ConsoleChatController:
     async def _preflight_tool_surface(self, resolution, **kwargs):
         from .console_tool_surface_preview import owned_preflight_tool_surface
 
-        return await owned_preflight_tool_surface(self, resolution, **kwargs)
+        return await owned_preflight_tool_surface(
+            self, resolution, app=self.app, **kwargs
+        )
 
     def _assess_request_capacity_only(
         self,

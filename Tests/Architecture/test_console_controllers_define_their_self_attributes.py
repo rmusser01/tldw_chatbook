@@ -565,3 +565,43 @@ def test_controller_app_scan_leaves_other_receivers(source: str) -> None:
     """Negative control: apps that are not a controller's are not flagged."""
 
     assert _controller_app_lines(source) == []
+
+
+# --- TASK-36947.4.2: Console custody takes the app from the runtime ---
+
+_CUSTODY_MODULES = (
+    "tldw_chatbook/Agents/native_source_storage.py",
+    "tldw_chatbook/Agents/ordinary_tree.py",
+    "tldw_chatbook/Agents/workflow_phase.py",
+    "tldw_chatbook/Agents/workflow_run_service.py",
+    "tldw_chatbook/Agents/workflow_task_scope.py",
+    "tldw_chatbook/Chat/console_chat_start.py",
+    "tldw_chatbook/Chat/console_configuration_preparation.py",
+    "tldw_chatbook/Chat/console_hook_preparation.py",
+    "tldw_chatbook/Chat/console_plugin_hook_preparation.py",
+    "tldw_chatbook/Chat/console_plugin_tests.py",
+    "tldw_chatbook/Chat/console_prompt_mixin_service.py",
+    "tldw_chatbook/Chat/console_received_dispatch.py",
+    "tldw_chatbook/Chat/console_reference_preparation.py",
+    "tldw_chatbook/Chat/console_run_start_tools.py",
+    "tldw_chatbook/Chat/console_runtime.py",
+    "tldw_chatbook/Chat/console_tool_surface_preview.py",
+    "tldw_chatbook/Chat/console_workflow_preparation.py",
+    "tldw_chatbook/Chat/console_workflow_runs.py",
+)
+
+
+def test_no_custody_module_reads_the_console_controllers_app() -> None:
+    """No Console custody module sets or reads a controller's ``app`` (TASK-36947.4.2)."""
+
+    offenders: list[str] = []
+    for rel in _CUSTODY_MODULES:
+        path = _REPO_ROOT / rel
+        assert path.is_file(), f"missing custody module {rel}"
+        text = path.read_text(encoding="utf-8")
+        if _MENTIONS_APP.search(text):
+            offenders += [f"{rel}:{line}" for line in _controller_app_lines(text)]
+    assert not offenders, (
+        f"{offenders} set or read a Console controller's ``app``; "
+        "take the app from the controller's runtime instead (TASK-36947.4.2)"
+    )

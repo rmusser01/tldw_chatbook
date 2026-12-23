@@ -34,6 +34,7 @@ from .console_turn_context import (
 )
 
 _mcp_capture_witness = ContextVar("console_mcp_capture_witness", default=None)
+_UNSET = object()
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,7 +184,7 @@ async def publish_cold_skill_trust(app: Any) -> None:
 
 
 async def current_mixin_configuration(
-    controller: Any, session_id: str
+    controller: Any, session_id: str, *, app: Any = _UNSET
 ) -> tuple[Any, Callable[[], None]]:
     """Capture a turn's configuration with fresh prompt mixins, as a send does.
 
@@ -202,7 +203,9 @@ async def current_mixin_configuration(
         The configuration snapshot carrying the captured prompt mixins, and
         the check that the mixin capture is still current.
     """
-    await publish_cold_skill_trust(controller.app)
+    runtime = getattr(controller, "_hooks_v2_runtime", None)
+    resolved_app = runtime._app if runtime is not None else (None if app is _UNSET else app)
+    await publish_cold_skill_trust(resolved_app)
     service = controller.prompt_mixin_service()
     revision = service.preferences(session_id).revision
     current = service._capture_currentness(session_id, expected_revision=revision)
@@ -1743,12 +1746,12 @@ async def capture_console_turn_configuration_owned(
             actual is not session
             or getattr(creator, "_disposed", False)
             or getattr(creator, "store", store) is not store
-            or getattr(creator, "app", app) is not app
             or config.current_config_identity() != config_identity
             or (
                 runtime is not None
                 and (
                     getattr(creator, "_hooks_v2_runtime", None) is not runtime
+                    or runtime._app is not app
                     or runtime._disposed
                     or runtime._chat_store is not runtime_store
                     or runtime._chat_controller is not runtime_controller
@@ -2111,9 +2114,10 @@ def original_mcp_capture_matches(
         consent_source,
         mcp_source,
     ) = witness
+    runtime = getattr(controller, "_hooks_v2_runtime", None)
     if (
         creator is not controller
-        or app is not controller.app
+        or (runtime is not None and runtime._app is not app)
         or store is not controller.store
         or captured_session is not session
         or not _same_configuration_session(identity, session)
@@ -2267,7 +2271,7 @@ def consume_native_mcp_permission_publication(source):
     source.native_permission_publication = None
 
 
-def remember_pending_mcp_capture(controller, session, configuration):
+def remember_pending_mcp_capture(controller, session, configuration, *, app=_UNSET):
     """Retain the original synchronous pending source outside the snapshot."""
     if not (
         configuration.mcp_capture_pending
@@ -2277,12 +2281,16 @@ def remember_pending_mcp_capture(controller, session, configuration):
         return
     from tldw_chatbook import config
 
-    app, store = controller.app, controller.store
-    refs = _source_references(app, store, controller, session)
+    runtime = getattr(controller, "_hooks_v2_runtime", None)
+    resolved_app = (
+        runtime._app if runtime is not None else (None if app is _UNSET else app)
+    )
+    store = controller.store
+    refs = _source_references(resolved_app, store, controller, session)
     _mcp_capture_witness.set(
         (
             controller,
-            app,
+            resolved_app,
             store,
             session,
             _configuration_session_identity(session),
@@ -2494,11 +2502,15 @@ async def capture_runtime_configuration_owned(
     selection=None,
     prepared_skills=None,
     deferred_skills=None,
+    app=_UNSET,
 ):
     """Use the existing runtime's selected values and physical read observers."""
     store = controller.store
     session = next(row for row in store.sessions() if row.id == session_id)
     runtime = getattr(controller, "_hooks_v2_runtime", None)
+    resolved_app = (
+        runtime._app if runtime is not None else (None if app is _UNSET else app)
+    )
 
     def current():
         require_current()
@@ -2509,7 +2521,8 @@ async def capture_runtime_configuration_owned(
             or (
                 runtime is not None
                 and (
-                    runtime._disposed
+                    runtime._app is not resolved_app
+                    or runtime._disposed
                     or runtime._chat_controller is not controller
                     or runtime._chat_store is not store
                     or session_id in runtime._admission_fenced_sessions
@@ -2532,7 +2545,7 @@ async def capture_runtime_configuration_owned(
             agent_runtime_enabled=controller._agent_runtime_enabled,
         )
     result = await capture_console_turn_configuration_owned(
-        controller.app,
+        resolved_app,
         store,
         session_id,
         selection=selection,
@@ -2584,7 +2597,14 @@ def _same_bound_attribute(holder, name, original, slot) -> bool:
 
 
 async def capture_mounted_configuration_owned(
-    controller, session_id, owner, provider, *, require_current, _with_current=False
+    controller,
+    session_id,
+    owner,
+    provider,
+    *,
+    require_current,
+    _with_current=False,
+    app=_UNSET,
 ):
     """Prepare a qualified mounted selection; custom producers retain fallback."""
     from tldw_chatbook.UI.Console_Modules import turn_admission
@@ -2594,11 +2614,25 @@ async def capture_mounted_configuration_owned(
         _class_slot(owner, "_build_console_turn_execution_context"),
         _class_slot(owner, "_build_console_turn_capture_selection"),
     )
-    app, store = controller.app, controller.store
+    runtime = getattr(controller, "_hooks_v2_runtime", None)
+    if runtime is not None:
+        resolved_app = runtime._app
+    elif app is not _UNSET:
+        resolved_app = app
+    else:
+        resolved_app = getattr(owner, "app_instance", None)
+        if resolved_app is None:
+            mounted_adapter = getattr(owner, "_scratch_snapshot_provider", None)
+            mounted_args = getattr(mounted_adapter, "args", ())
+            if mounted_args:
+                resolved_app = getattr(mounted_args[0], "app_instance", None)
+    store = controller.store
     cold_preparation = None
-    if not standard_console_configuration_sources(app, store, controller, session_id=session_id):
+    if not standard_console_configuration_sources(
+        resolved_app, store, controller, session_id=session_id
+    ):
         cold_preparation = capture_console_received_configuration_preparation(
-            app,
+            resolved_app,
             store,
             controller,
             session_id=session_id,
@@ -2637,7 +2671,9 @@ async def capture_mounted_configuration_owned(
             or adapter.args != (screen,)
             or adapter.keywords
             or getattr(screen, "_session", None) is not owner
-            or screen.app_instance is not app
+            or screen.app_instance is not resolved_app
+            or getattr(controller, "_hooks_v2_runtime", None) is not runtime
+            or (runtime is not None and runtime._app is not resolved_app)
             or not _same_bound_attribute(
                 screen, "_console_runtime", runtime_accessor, runtime_slot
             )
@@ -2660,17 +2696,19 @@ async def capture_mounted_configuration_owned(
             if cold_preparation is not None
             else None
         ),
+        app=resolved_app,
     )
     return (result, current) if _with_current else result
 
 
 async def capture_received_configuration_owned(
-    controller, session_id, *, selection, prepared_skills=None
+    controller, session_id, *, selection, prepared_skills=None, app=_UNSET
 ):
     """Capture a detached receipt selection through the existing domain owner."""
     import sys
 
     from tldw_chatbook import config
+    from tldw_chatbook.app_services import read_app_config, read_mcp_service
     from tldw_chatbook.MCP.console_snapshot import (
         standard_console_sources,
         unbound_console_sources,
@@ -2680,49 +2718,55 @@ async def capture_received_configuration_owned(
         raise RecoveryRequired("console_snapshot_owner_changed")
     if not isinstance(selection, ConsoleTurnCaptureSelection):
         raise TypeError("selection must be ConsoleTurnCaptureSelection")
-    app, store = controller.app, controller.store
+    runtime = getattr(controller, "_hooks_v2_runtime", None)
+    resolved_app = (
+        runtime._app if runtime is not None else (None if app is _UNSET else app)
+    )
+    store = controller.store
     session = next((row for row in store.sessions() if row.id == session_id), None)
     if session is None:
         raise KeyError(session_id)
-    service = getattr(app, "unified_mcp_service", None)
+    service = read_mcp_service(resolved_app)
     if service is not None and not (
         standard_console_sources(service) or unbound_console_sources(service)
     ):
         raise RecoveryRequired("console_snapshot_owner_changed")
-    app_config = getattr(app, "app_config", None)
+    app_config = read_app_config(resolved_app)
     scratch, provider_config = controller._scratch_spaces, controller._provider_config
     identity = _configuration_session_identity(session)
     config_identity = config.current_config_identity()
 
     def current():
         if (
-            controller.app is not app
+            getattr(controller, "_hooks_v2_runtime", None) is not runtime
+            or (runtime is not None and runtime._app is not resolved_app)
             or controller.store is not store
             or next((row for row in store.sessions() if row.id == session_id), None)
             is not session
             or _configuration_session_identity(session) != identity
             or controller._scratch_spaces is not scratch
             or controller._provider_config is not provider_config
-            or getattr(app, "app_config", None) is not app_config
-            or getattr(app, "unified_mcp_service", None) is not service
+            or read_app_config(resolved_app) is not app_config
+            or read_mcp_service(resolved_app) is not service
             or sys.modules.get("tldw_chatbook.config") is not config
             or config.current_config_identity() != config_identity
         ):
             raise RecoveryRequired("console_snapshot_owner_changed")
         if prepared_skills is not None:
             require_prepared_skill_context(
-                prepared_skills, app, store, controller,
+                prepared_skills, resolved_app, store, controller,
                 session_id=session_id, selection=selection,
             )
 
     current()
     if prepared_skills is None and not standard_console_configuration_sources(
-        app, store, controller, session_id=session_id
+        resolved_app, store, controller, session_id=session_id
     ):
         raise RecoveryRequired("console_snapshot_owner_changed")
     return await capture_runtime_configuration_owned(
         controller, session_id, selection=selection,
         prepared_skills=prepared_skills, require_current=current,
+        app=resolved_app,
     )
 
 
@@ -2752,7 +2796,11 @@ async def _controller_capture_turn_configuration_snapshot(
             capture_received_configuration_owned,
         )
         return await capture_received_configuration_owned(
-            self, session_id, selection=selection, prepared_skills=_prepared_skills
+            self,
+            session_id,
+            selection=selection,
+            prepared_skills=_prepared_skills,
+            app=self.app,
         )
     original_provider = self._turn_context_provider
     provider = (
@@ -2782,7 +2830,8 @@ async def _controller_capture_turn_configuration_snapshot(
         standard_screen = is_stock_session_provider(provider)
     if provider is not None and not standard_screen:
         return synchronous_capture()
-    app = self.app
+    runtime = getattr(self, "_hooks_v2_runtime", None)
+    app = runtime._app if runtime is not None else self.app
     attachment = _mcp_attachment_source(app, self)
     app_config = getattr(app, "app_config", None)
     service = getattr(app, "unified_mcp_service", None)
@@ -2791,7 +2840,6 @@ async def _controller_capture_turn_configuration_snapshot(
         return synchronous_capture()
     store = self.store
     session = next(item for item in store.sessions() if item.id == session_id)
-    runtime = getattr(self, "_hooks_v2_runtime", None)
     scratch = self._scratch_spaces
     provider_config = self._provider_config
     configuration_identity = config.current_config_identity()
@@ -2832,7 +2880,7 @@ async def _controller_capture_turn_configuration_snapshot(
                 or runtime._chat_controller is not self
                 or runtime._chat_store is not store
                 or session_id in runtime._admission_fenced_sessions))
-            or self.app is not app
+            or (runtime._app is not app if runtime is not None else self.app is not app)
             or self.store is not store
             or current_session is not session
             or self._turn_context_provider is not original_provider
@@ -2866,7 +2914,11 @@ async def _controller_capture_turn_configuration_snapshot(
             capture_mounted_configuration_owned,
         )
         captured = await capture_mounted_configuration_owned(
-            self, session_id, screen_owner, provider, require_current=require_current
+            self,
+            session_id,
+            screen_owner,
+            provider,
+            require_current=require_current,
         ) if stock_mcp or unbound_console_sources(service) else None
         if captured is not None:
             return captured
@@ -2879,7 +2931,7 @@ async def _controller_capture_turn_configuration_snapshot(
             app, store, self, session_id=session_id
         ):
             return await capture_runtime_configuration_owned(
-                self, session_id, require_current=require_current
+                self, session_id, require_current=require_current, app=app
             )
     if standard_screen:
         from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker

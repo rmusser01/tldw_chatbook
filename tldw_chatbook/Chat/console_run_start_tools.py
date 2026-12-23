@@ -103,12 +103,18 @@ def _require_current(local_read):
         local_read._current()
 
 
-def capture_run_tool_read(controller, session_id, turn_context, project_guard, *, plugins):
+_UNSET = object()
+
+
+def capture_run_tool_read(
+    controller, session_id, turn_context, project_guard, *, plugins, app=_UNSET
+):
     """Attach demand/currentness to the existing run-local switch observation."""
     result = LocalKillSwitchRead(_share=False)
     if plugins:
         return result
     from tldw_chatbook import config
+    from tldw_chatbook.app_services import read_app_config, read_mcp_service
     from tldw_chatbook.Agents import mcp_tool_provider as providers
     from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
     from tldw_chatbook.MCP import console_snapshot as snapshot
@@ -134,8 +140,11 @@ def capture_run_tool_read(controller, session_id, turn_context, project_guard, *
                 return False
         return True
 
-    app = controller.app
-    service = getattr(app, "unified_mcp_service", None)
+    runtime = getattr(controller, "_hooks_v2_runtime", None)
+    resolved_app = (
+        runtime._app if runtime is not None else (None if app is _UNSET else app)
+    )
+    service = read_mcp_service(resolved_app)
     maximum = turn_context.mcp_tool_maximum if turn_context is not None else None
     include_mcp = not (type(maximum) is frozenset and not maximum)
     # An empty frozen maximum reads no catalog, so an unrelated custom catalog
@@ -152,7 +161,7 @@ def capture_run_tool_read(controller, session_id, turn_context, project_guard, *
         or not qualifier(service)
     ):
         return result
-    app_config = getattr(app, "app_config", None)
+    app_config = read_app_config(resolved_app)
     store = controller.store
     session = next((item for item in store.sessions() if item.id == session_id), None)
     revision = store.session_settings_revision(session_id) if session is not None else None
@@ -163,11 +172,12 @@ def capture_run_tool_read(controller, session_id, turn_context, project_guard, *
         if (
             not original_methods()
             or not providers.controller_factory_current(owner.MCPToolProvider)
-            or controller.app is not app
-            or getattr(app, "app_config", None) is not app_config
+            or getattr(controller, "_hooks_v2_runtime", None) is not runtime
+            or (runtime is not None and runtime._app is not resolved_app)
+            or read_app_config(resolved_app) is not app_config
             or controller.store is not store
             or controller._scratch_spaces is not scratch
-            or getattr(app, "unified_mcp_service", None) is not service
+            or read_mcp_service(resolved_app) is not service
             or sys.modules.get("tldw_chatbook.config") is not config
             or config.current_config_identity() != identity
             or next((item for item in store.sessions() if item.id == session_id), None) is not session
