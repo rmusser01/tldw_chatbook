@@ -22,6 +22,7 @@ spec demands:
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
@@ -88,6 +89,21 @@ def _unsafe_reason(path: str) -> str | None:
     if parts.is_absolute() or ".." in parts.parts:
         return "absolute or traversal path refused"
     return None
+
+
+def reverted_paths(row: dict) -> set[str]:
+    """Paths a ``change_snapshots`` row records as already undone.
+
+    Args:
+        row: One snapshot row; ``reverted`` is a JSON list or empty.
+
+    Returns:
+        The recorded paths, or an empty set when the field is unreadable.
+    """
+    try:
+        return {str(path) for path in json.loads(row.get("reverted") or "[]")}
+    except (TypeError, ValueError):
+        return set()
 
 
 def preflight_revert(

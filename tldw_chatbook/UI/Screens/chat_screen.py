@@ -20089,7 +20089,7 @@ class ChatScreen(BaseAppScreen):
     def handle_console_turn_file_card_review_requested(
         self, event: ConsoleTurnFileCard.ReviewRequested
     ) -> None:
-        """Open the Change Review screen from a card's own `Review` button.
+        """Open Change Review from a card's `Review` or per-file open button.
 
         TASK-16800 (V1.5): the same opener recipe as `v` and the run
         inspector's own button above, except the run id needs no lookup at
@@ -20097,14 +20097,16 @@ class ChatScreen(BaseAppScreen):
         which run it renders.
         """
         event.stop()
-        self._open_change_review(event.run_id)
+        self._open_change_review(
+            event.run_id, initial_path=event.path, initial_snapshot_id=event.snapshot_id
+        )
 
     @on(ConsoleTurnFileCard.UndoAllRequested)
     @guard_transcript_action
     async def handle_console_turn_file_card_undo_all_requested(
         self, event: ConsoleTurnFileCard.UndoAllRequested
     ) -> None:
-        """Prepare and confirm a direct whole-turn revert off the UI thread."""
+        """Prepare and confirm a direct turn or file revert off the UI thread."""
         event.stop()
         card = event.card
         if self._console_turn_undo_token is not None:
@@ -20123,13 +20125,14 @@ class ChatScreen(BaseAppScreen):
 
         token = object()
         self._console_turn_undo_token = token
+        target = (event.run_id, event.path, event.snapshot_id)
         try:
             from tldw_chatbook.Workspaces.change_revert_ownership import capture_undo
 
             undo = await capture_undo(provider)
             plan = (
                 await undo.prepare(
-                    lambda: prepare_console_turn_undo(provider, event.run_id),
+                    lambda: prepare_console_turn_undo(provider, *target),
                     marshal=self.app.call_from_thread,
                     current=lambda: (
                         self in self.app.screen_stack
@@ -20138,7 +20141,7 @@ class ChatScreen(BaseAppScreen):
                 )
                 if undo is not None
                 else await asyncio.to_thread(
-                    prepare_console_turn_undo, provider, event.run_id
+                    prepare_console_turn_undo, provider, *target
                 )
             )
         except ConsoleTurnUndoAmbiguousError as exc:
@@ -20146,7 +20149,7 @@ class ChatScreen(BaseAppScreen):
             self.app_instance.notify(
                 f"{exc} Opening Review to undo safely.", severity="warning"
             )
-            self._open_change_review(event.run_id)
+            self._open_change_review(event.run_id, initial_path=event.path)
             return
         except ConsoleTurnUndoUnavailableError as exc:
             self._finish_console_turn_undo(token, card, success=False)
@@ -20198,7 +20201,7 @@ class ChatScreen(BaseAppScreen):
 
         self.app.push_screen(
             ChangeRevertConfirmModal(
-                f"Undo all {plan.total_files} files from this turn?",
+                plan.question,
                 list(plan.edited_since),
             ),
             callback=_confirmed,
