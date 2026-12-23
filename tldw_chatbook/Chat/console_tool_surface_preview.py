@@ -235,7 +235,9 @@ async def owned_preflight_tool_surface(
         _CONSOLE_TOOL_PREVIEW_METHODS,
         _CONSOLE_PREVIEW_KILL_SOURCE,
         _CONSOLE_PREVIEW_APP_KILL_SOURCE,
+        _PREVIEW_KILL_SERVICE_VIEW,
         _PreviewAppToolKillSwitch,
+        _preview_stock_app_kill_switch,
     )
     from .console_change_review_read import _function_current
     from .console_received_dispatch import (
@@ -278,7 +280,9 @@ async def owned_preflight_tool_surface(
         return (
             type(callback) is _PreviewAppToolKillSwitch
             and plain_chat_tool_surface.AppToolKillSwitch is _PreviewAppToolKillSwitch
-            and callback.app is app
+            and plain_chat_tool_surface._KillSwitchServiceView
+            is _PREVIEW_KILL_SERVICE_VIEW
+            and _preview_stock_app_kill_switch(callback, app)
             and inspect.getattr_static(callback, "__call__", None)
             is _CONSOLE_PREVIEW_APP_KILL_SOURCE[0]
             and _function_current(_CONSOLE_PREVIEW_APP_KILL_SOURCE)
