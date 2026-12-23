@@ -73,11 +73,14 @@ def require_workflow_runtime(phase: WorkflowPhaseAuthorization) -> WorkflowRunti
 
 def require_workflow_runtime_for_controller(controller) -> WorkflowRuntime:
     """Require the runtime attached to this original controller and bridge."""
-    runtime = getattr(getattr(controller, "app", None), "console_runtime", None)
-    if runtime is None:
-        runtime = getattr(controller, "_hooks_v2_runtime", None)
+    from tldw_chatbook.app_services import read_console_runtime
+
+    runtime = getattr(controller, "_hooks_v2_runtime", None)
+    app = getattr(runtime, "_app", None)
+    attached = read_console_runtime(app)
     if (
         runtime is None
+        or (attached is not None and attached is not runtime)
         or runtime.chat_controller is not controller
         or runtime.agent_bridge is not controller._agent_bridge
     ):

@@ -283,14 +283,16 @@ class _Preparation:
 
         configuration = self.configuration
         controller, session = self.source.controller, self.source.session
-        mcp = read_mcp_service(controller.app)
+        app = self.issuer.runtime._app
+        mcp = read_mcp_service(app)
         permission = getattr(mcp, "_permission_store", None)
         def reservation_current():
             self.check(self.service)
             if (
                 not self.owner.is_admitted
                 or self.operation is None
-                or read_mcp_service(controller.app) is not mcp
+                or self.issuer.runtime._app is not app
+                or read_mcp_service(app) is not mcp
             ):
                 raise PermissionError("Original compaction MCP reservation changed.")
 
@@ -344,7 +346,7 @@ class _Preparation:
                 )
             else:
                 selected = await run_native(partial(
-                    _capture_mcp_definition_selection, controller.app, **policy,
+                    _capture_mcp_definition_selection, app, **policy,
                 ))
             current()
         return replace(
