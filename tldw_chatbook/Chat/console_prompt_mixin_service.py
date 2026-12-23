@@ -123,12 +123,14 @@ class ConsolePromptMixinService:
         persistence: Any,
         preparation_owner: Any = None,
         settings_durability_owner: Any = None,
+        app: Any = None,
     ) -> None:
         self.store = store
         self.prompt_scope_service = prompt_scope_service
         self.persistence = persistence
         self.preparation_owner = preparation_owner
         self.settings_durability_owner = settings_durability_owner
+        self._app = app
         self._origins: dict[str, tuple[Any, str, int]] = {}
 
     def _session(self, session_id: str):
@@ -354,7 +356,8 @@ class ConsolePromptMixinService:
         except Exception:  # noqa: BLE001 - source uncertainty must refuse exact capture.
             raise MixinSnapshotUnavailableError("mixin_source_unavailable") from None
 
-        owner_app = getattr(self.preparation_owner, "app", None)
+        owner_runtime = getattr(self.preparation_owner, "_hooks_v2_runtime", None)
+        owner_app = owner_runtime._app if owner_runtime is not None else self._app
 
         def current():
             if (
@@ -368,7 +371,9 @@ class ConsolePromptMixinService:
             if self.preferences(session_id).revision != expected_revision:
                 raise MixinPreferenceConflictError("mixin_preference_conflict")
             if (
-                getattr(self.preparation_owner, "app", None) is not owner_app
+                getattr(self.preparation_owner, "_hooks_v2_runtime", None)
+                is not owner_runtime
+                or (owner_runtime is not None and owner_runtime._app is not owner_app)
                 or self.prompt_scope_service is not scope
             ) or (
                 owner_app is not None

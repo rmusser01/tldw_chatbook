@@ -342,6 +342,7 @@ async def _compose_agent_request_providers(
         turn_context,
         project_authority_guard,
         plugins="plugin_maximum" in mcp_profile_kwargs,
+        app=self.app,
     )
     mcp_provider = await self._compose_mcp_provider(
         session_id,

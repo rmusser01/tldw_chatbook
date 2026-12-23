@@ -76,11 +76,9 @@ class OrdinaryTurn:
         self, controller, session, configuration, origin, source, agent_eligible
     ):
         self.controller, self.session = controller, session
-        self.runtime, self.store, self.app = (
-            controller._hooks_v2_runtime,
-            controller.store,
-            controller.app,
-        )
+        self.runtime = controller._hooks_v2_runtime
+        self.store = controller.store
+        self.app = self.runtime._app
         self.source, self.configuration = source, configuration
         self.original_configuration = configuration
         self.agent_eligible = agent_eligible
@@ -147,6 +145,7 @@ class OrdinaryTurn:
     def check(self):
         if (
             self.controller._hooks_v2_runtime is not self.runtime
+            or self.runtime._app is not self.app
             or self.runtime._chat_controller is not self.controller
             or self.runtime._chat_store is not self.store
             or self.controller.store is not self.store

@@ -476,7 +476,9 @@ def require_remaining_unused(read, service, phase):
     ):
         raise AutomaticWorkRefused("workflow_original_unused_acceptance_required")
     read.check_source()
-    runtime = read.controller.app.console_runtime
+    from .workflow_task_scope import require_workflow_runtime_for_controller
+
+    runtime = require_workflow_runtime_for_controller(read.controller)
     runtime.worktree_activity.validate_opaque_claim(read.claim, owner=read.owner)
     if not any(
         record.source is read
@@ -542,7 +544,11 @@ def accept_workflow_phase(
                 != read.decision
             ):
                 raise AutomaticWorkRefused("workflow_owned_remaining_review_required")
-            controller.app.console_runtime.worktree_activity.validate_opaque_claim(
+            from .workflow_task_scope import require_workflow_runtime_for_controller
+
+            require_workflow_runtime_for_controller(
+                controller
+            ).worktree_activity.validate_opaque_claim(
                 read.claim, owner=read.owner
             )
     if _planning is not None:
