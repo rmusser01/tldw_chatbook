@@ -1756,9 +1756,10 @@ def _assert_required_aggregation(workflow: dict) -> None:
     ui = workflow["jobs"]["ui-fast-lane"]
     assert ui["runs-on"] == PR_TEST_RUNNER
     assert list(ui["strategy"]["matrix"]) == ["shard"]
-    # TASK-43400: 16 longer shards in one wave; each fits its 45-min cap at its
+    # TASK-43400: 16 longer shards in one wave; each fits its cap at its
     # recorded worst (Tests/CI/test_ui_lane_durations.py pins the sum).
-    assert ui["timeout-minutes"] <= 45
+    # TASK-48340 (owner decision 2026-12-22): that cap is 55 min, not 45.
+    assert ui["timeout-minutes"] <= 55
     assert not ui.get("continue-on-error", False)
     assert all(not step.get("continue-on-error", False) for step in ui["steps"])
     ui_commands = "\n".join(str(step.get("run", "")) for step in ui["steps"])
