@@ -838,7 +838,8 @@ async def test_more_options_shows_each_decision_once():
         select = card.query_one(".approval-row-decision", Select)
         select.value = "deny"
         await pilot.pause()
-        assert _shown_decision_labels(card) == ["Deny"]
+        # TASK-45500.1 on dev names a single call's submit by its decision ("Deny call").
+        assert _shown_decision_labels(card) == ["Deny call"]
         await pilot.press("escape")
         await pilot.pause()
         assert _shown_decision_labels(card) == closed

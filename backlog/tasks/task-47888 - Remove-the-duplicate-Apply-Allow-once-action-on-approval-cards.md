@@ -42,6 +42,7 @@ Test: Tests/UI/test_approval_interaction.py::test_more_options_shows_each_decisi
 Docs: Docs/User_Guide/console/agent-runs-and-tools.md (single-call paragraph).
 
 Approval suites with the change (approval_interaction, console_mcp_approval, approval_details, approval_details_privacy, approval_review_repairs, console_approval_compact_layout, chat_approval_card, console_approval_ux_journeys, console_headless_approval, approval_row_information_budget, approval_argument_budget, approval_action_ownership, console_approval_first_open_render, approval_context_lines, approval_feedback, console_denial_reasons, css_class_coverage_contract), -n 3: 436 passed, 1 failed. The failure is test_css_class_coverage_contract::test_every_composed_class_is_styled_or_registered, which already failed on the base. Its 42 unstyled tokens do not include any class this task touches.
+Rebased onto dev 3be33fae3c (2026-12-23): dev's TASK-45500.1 now labels a single call's submit by its decision, so with More options open and Deny chosen the card shows "Deny call". The test now expects that label. It still checks that each decision is shown once.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
