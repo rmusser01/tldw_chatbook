@@ -688,6 +688,29 @@ async def test_resolve_keeps_all_missing_indexes_for_a_maximum_label_warning() -
 
 
 @pytest.mark.asyncio
+async def test_resolve_keeps_variants_of_a_long_repository_id_distinguishable() -> None:
+    """The label becomes the Installed title, so it must keep the file name."""
+    repository = ("o" * 96) + "/" + ("r" * 96)
+    adapter = HuggingFaceRemoteAdapter(
+        client_factory=_client_factory(
+            lambda _: httpx.Response(
+                200,
+                json=_model_info(
+                    [_lfs_file("model-Q4_0.gguf"), _lfs_file("model-Q8_0.gguf")]
+                ),
+            )
+        )
+    )
+
+    candidates = (await adapter.resolve(repository)).candidates
+
+    assert [item.label.rsplit(" · ", 1)[-1] for item in candidates] == [
+        "model-Q4_0.gguf",
+        "model-Q8_0.gguf",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_resolve_rejects_malformed_or_oversized_shard_sets() -> None:
     """Catches invalid shard cardinalities returning an installable candidate."""
     siblings = [

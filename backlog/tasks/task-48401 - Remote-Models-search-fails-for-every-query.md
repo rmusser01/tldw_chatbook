@@ -53,6 +53,8 @@ Remote Models search returns results again.
 
 Local code review findings: the length limit and one host-screen test that pinned the old URL, both fixed. Not done: logging how many entries were left out. The length limit was the only cause seen in live results, and a response with nothing usable already fails visibly.
 
+Second review, 2026-12-23: with the longer IDs now allowed, the 160-character variant label, which becomes the Installed title, could lose the whole file name. The repository part is now cut at 96 characters. Labels for IDs that already worked are unchanged, because a stored label must match on reinstall.
+
 Verified 2026-12-22 in the real app on a scratch profile: "smollm3 gguf" lists results with access, counts and dates; a result opens; the Recommended Models cards come back; an install started from a search result opens its review (cancelled, nothing downloaded).
 
 Files: `Model_Artifacts/remote_huggingface.py`, `UI/Screens/model_remote_view.py`, `Tests/Model_Artifacts/test_remote_huggingface.py`, `Tests/UI/test_model_remote_view.py`, `Tests/UI/test_model_remote_recommended.py`, `Tests/UI/test_llm_screen_lab_adoption.py`.

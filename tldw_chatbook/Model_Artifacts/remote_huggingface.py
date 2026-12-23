@@ -37,6 +37,8 @@ _MAX_GGUF_CANDIDATES = 100
 _MAX_PATH_BYTES = 1_024
 _MAX_LICENSE_CHARACTERS = 128
 _MAX_LABEL_CHARACTERS = 160
+# Longer IDs are shortened so the file name, which tells variants apart, stays.
+_MAX_LABEL_REPOSITORY_CHARACTERS = 96
 _MAX_COUNTER = (2**63) - 1
 # Hugging Face LFS byte counts must fit the signed 64-bit artifact size domain.
 _MAX_LFS_SIZE_BYTES = (2**63) - 1
@@ -599,7 +601,8 @@ def _group_display_path(directory: str, stem: str) -> str:
 
 
 def _candidate_label(repository: str, path: str) -> str:
-    return f"{repository} · {path}"[:_MAX_LABEL_CHARACTERS]
+    shown = repository[:_MAX_LABEL_REPOSITORY_CHARACTERS]
+    return f"{shown} · {path}"[:_MAX_LABEL_CHARACTERS]
 
 
 def _incomplete_warning(

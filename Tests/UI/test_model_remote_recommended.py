@@ -7,6 +7,7 @@ request count and the parsing of auxiliary files and shards are the real ones.
 from __future__ import annotations
 
 import re
+import threading
 from unittest.mock import MagicMock
 
 import httpx
@@ -203,16 +204,72 @@ async def test_card_works_while_another_repository_id_is_typed() -> None:
         assert _selected_files(view) == _STARTING_PICK.files
 
 
+class _SlowHub(_Hub):
+    """Holds requests for one path until the test releases them."""
+
+    def __init__(self, slow_path: str) -> None:
+        super().__init__()
+        self.slow_path = slow_path
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/api/models").strip("/")
+        if path == self.slow_path:
+            self.entered.set()
+            assert self.release.wait(60)
+        return super()._handle(request)
+
+
+async def _wait_until(pilot, predicate) -> None:
+    for _ in range(200):
+        if predicate():
+            return
+        await pilot.pause(0.05)
+    assert predicate()
+
+
 @pytest.mark.asyncio
-async def test_choosing_a_card_supersedes_a_running_search() -> None:
-    view, app, _ = _hub_app(_Hub())
+@pytest.mark.parametrize(
+    ("query", "slow_path"), [("found", ""), ("owner/slow", "owner/slow")]
+)
+async def test_choosing_a_card_supersedes_a_running_request(query, slow_path) -> None:
+    hub = _SlowHub(slow_path)
+    view, app, _ = _hub_app(hub)
     async with app.run_test(size=(120, 60)) as pilot:
         await pilot.pause()
-        started = view._search_generation
-        await _choose(app, pilot, _STARTING_PICK.repository)
-        view._apply_search_result(started, "", (), None)
+        try:
+            view.query_one("#remote-model-query", Input).value = query
+            view.query_one("#remote-model-search", Button).press()
+            await _wait_until(pilot, hub.entered.is_set)
+            _card(view, _STARTING_PICK.repository).press()
+            await _wait_until(pilot, lambda: view._resolved is not None)
+        finally:
+            hub.release.set()
+        await app.workers.wait_for_complete()
         await pilot.pause()
+
         assert _selected_files(view) == _STARTING_PICK.files
+        assert view._results == ()
+        assert view.query_one("#remote-model-search", Button).disabled is False
+
+
+@pytest.mark.asyncio
+async def test_show_recommended_is_disabled_while_a_repository_is_inspected() -> None:
+    hub = _SlowHub("owner/found")
+    view, app, _ = _hub_app(hub)
+    async with app.run_test(size=(120, 60)) as pilot:
+        await _submit(app, pilot, "found")
+        try:
+            _card(view, "owner/found").press()
+            await _wait_until(pilot, hub.entered.is_set)
+            await pilot.pause()
+            assert view.query_one(".remote-show-recommended", Button).disabled is True
+        finally:
+            hub.release.set()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert view.query_one(".remote-show-recommended", Button).disabled is False
 
 
 @pytest.mark.asyncio
@@ -326,11 +383,12 @@ async def test_variant_controls_after_an_install_leave_the_result_alone() -> Non
             "done", completed_reference=ArtifactRef("model", "a" * 40, "q4_0")
         )
         await pilot.pause()
-        view.query(".remote-candidate").first(Button).press()
-        await pilot.pause()
+        # Selecting has no effect until a repository is reopened, so do not offer it.
+        assert all(b.disabled for b in view.query(".remote-candidate").results(Button))
         view._variant_filter = "Q2_K"
         view._apply_variant_filter()
         await pilot.pause()
+        assert all(b.disabled for b in view.query(".remote-candidate").results(Button))
         assert view.query("#remote-model-open-installed")
         assert _selected_files(view) == _STARTING_PICK.files
 
@@ -358,3 +416,31 @@ async def test_narrow_cards_open_the_model_and_show_a_failed_search() -> None:
         await _choose(app, pilot, _STARTING_PICK.repository)
         assert _selected_files(view) == _STARTING_PICK.files
         assert "Remote request failed. Retry." not in _text(pane)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("after_install", [False, True])
+async def test_narrow_card_moves_focus_to_the_open_model(after_install) -> None:
+    """The pressed card is hidden, so focus must not stay behind or vanish."""
+    view, app, _ = _hub_app(_Hub())
+    async with app.run_test(size=(71, 40)) as pilot:
+        await pilot.pause()
+        if after_install:
+            await _choose(app, pilot, _SHARDED.repository)
+            view.finish_install(
+                "done", completed_reference=ArtifactRef("model", "a" * 40, "q4_0")
+            )
+            await pilot.pause()
+            view.query_one("#remote-back-to-results", Button).press()
+            await pilot.pause()
+        _card(view, _STARTING_PICK.repository).focus()
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await _wait_until(
+            pilot,
+            lambda: getattr(app.focused, "id", None) == "remote-back-to-results",
+        )
+        await pilot.pause(0.2)
+        assert app.focused is view.query_one("#remote-back-to-results", Button)

@@ -58,6 +58,8 @@ Remote Models now shows four models picked by Chatbook until search results repl
 
 Local code review findings, all fixed: an id on the "Show Recommended Models" button raised `DuplicateIds` when the host restored an install started from search results, which left the install lock held; the message for missing files claimed too much for repositories past the 100-file cap; the variant controls after an install; the hidden search outcome, and then that message outliving the next successful choice; test gaps.
 
+Second review, 2026-12-23, by an independent reviewer. Fixed: the filter guard broke two tests in `test_model_variant_filter_debounce.py`, which PR CI does not run; the variant button stayed enabled after an install but did nothing; choosing a card in a narrow window dropped keyboard focus, which now moves to "Back to repositories" (checked in the real app at 80x30). The test for a card chosen during a search now holds a real request open. Left as they are: showing the recommendations clears the search results, and sizes use the app's shared MiB format.
+
 Verified 2026-12-22 on a branch from `origin/dev` 3386f816d3, in the real app on scratch profiles. With a network: all four cards, the Qwen shard set selected among 8 choices, the review dialog (31373.8 MiB, cancelled, nothing downloaded), and the drill-down at 80x30. With the network blocked: the cards, and a failed choice that keeps them. Repositories, files, sizes and licences were read from Hugging Face the same day.
 
 Bringing the cards back after a search, and installing from a search result, were checked live after TASK-48401 repaired search.

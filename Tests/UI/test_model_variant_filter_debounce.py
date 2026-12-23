@@ -29,6 +29,7 @@ def _view(resolved):
     view = _FilterView()
     view._resolved = resolved
     view._selected_candidate = None
+    view._completed_reference = None
     view._variant_filter_timer = None
     timers = []
 

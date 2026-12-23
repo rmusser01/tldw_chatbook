@@ -969,6 +969,8 @@ class RemoteView(Widget):
                 markup=False,
             )
             return
+        # A finished install is shown as it is until a repository is opened again.
+        disabled = disabled or self._completed_reference is not None
         recommended = recommended_candidate(resolved.repository, resolved.candidates)
         for row in rows:
             candidate = resolved.candidates[row.source_index]
@@ -1379,7 +1381,8 @@ class RemoteView(Widget):
             self.call_after_refresh(
                 self._begin_inspection, repository, self._resolve_generation
             )
-            self.call_after_refresh(self._focus_repository, repository)
+            if not self.has_class("-single-pane"):
+                self.call_after_refresh(self._focus_repository, repository)
             return
         self._begin_inspection(repository, self._resolve_generation)
 
@@ -1390,6 +1393,11 @@ class RemoteView(Widget):
         self._set_search_controls_disabled(True)
         self._set_selected_result_variant()
         self._show_repository_detail(repository)
+        if self.has_class("-single-pane"):
+            # The pressed button is now hidden; keep the keyboard in this pane.
+            self.call_after_refresh(
+                self.query_one("#remote-back-to-results", Button).focus
+            )
         self._refresh_details_with_status("Inspecting repository…")
         relevant_input = self.query_one("#remote-model-query", Input).value.strip()
         self._resolve_remote(repository, resolve_generation, relevant_input)

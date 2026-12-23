@@ -885,6 +885,7 @@ async def test_drill_down_controls_are_reachable_by_tab() -> None:
         saw_candidate = False
         for _ in range(18):
             await pilot.press("tab")
+            await pilot.pause()
             focused = app.focused
             if focused is None:
                 continue
