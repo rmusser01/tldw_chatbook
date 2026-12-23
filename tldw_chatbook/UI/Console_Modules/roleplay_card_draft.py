@@ -47,12 +47,20 @@ def take_roleplay_card_draft(screen: ChatScreen, payload: ChatHandoffPayload) ->
     """Handle ``payload`` when it is an explicit Add to draft.
 
     A card is not a deliverable Library citation, so it takes the editable
-    paste path and leaves any staged evidence alone.
+    paste path and leaves any staged evidence alone. A New chat that could not
+    be opened also lands here; it is staged as before, but said out loud.
 
     Returns:
         Whether the payload was one (and must not be staged as evidence).
     """
     if not is_roleplay_card_draft(payload):
+        if payload.source == "personas" and (
+            (payload.metadata or {}).get("intent") == "start_chat"
+        ):
+            screen.app.notify(
+                "Could not open a new chat. The card was added to the current chat.",
+                severity="warning",
+            )
         return False
     screen._roleplay_draft_receipt = add_roleplay_card_to_draft(screen, payload)
     screen.run_worker(

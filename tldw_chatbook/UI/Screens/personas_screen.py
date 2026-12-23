@@ -393,10 +393,7 @@ from ...Widgets.Persona_Widgets.personas_state import (
 from ..Persona_Modules import roleplay_frame_state as frame_state
 from ..Persona_Modules import roleplay_work_area
 from ..Workbench.workbench_widgets import FittedText
-from ...Widgets.workbench_focus import (
-    WorkbenchPaneTarget,
-    focus_relative_workbench_pane,
-)
+from ...Widgets.workbench_focus import focus_relative_workbench_pane
 from ..CCP_Modules import ccp_character_handler
 from ..CCP_Modules.ccp_character_handler import CCPCharacterHandler
 from ..CCP_Modules.ccp_enhanced_handlers import setup_ccp_enhancements
@@ -665,42 +662,7 @@ class PersonasScreen(BaseAppScreen):
             "right_square_bracket", "personas_mode_cycle(1)", "Next mode", show=False
         ),
     ]
-    _WORKBENCH_FOCUS_TARGETS = (
-        WorkbenchPaneTarget(
-            "personas-library-rail-handle",
-            ("personas-library-rail-open",),
-        ),
-        WorkbenchPaneTarget(
-            "personas-library-pane",
-            (
-                "personas-library-search",
-                "personas-library-rail-collapse",
-                "personas-library-new",
-            ),
-        ),
-        WorkbenchPaneTarget(
-            "personas-work-area",
-            (
-                "personas-conversation-resume",
-                "personas-preview-input",
-                "personas-start-chat",
-                "personas-setup-provider",
-                "personas-attach-to-console",
-                "personas-preview-toggle",
-            ),
-        ),
-        WorkbenchPaneTarget(
-            "personas-inspector-pane",
-            (
-                "personas-conversations-list",
-                "personas-inspector-rail-collapse",
-            ),
-        ),
-        WorkbenchPaneTarget(
-            "personas-inspector-rail-handle",
-            ("personas-inspector-rail-open",),
-        ),
-    )
+    _WORKBENCH_FOCUS_TARGETS = roleplay_work_area.FOCUS_TARGETS
 
     # Baseline workbench geometry so the screen renders correctly even without
     # the app stylesheet (e.g. harness tests). The agentic-terminal TCSS uses
@@ -7400,8 +7362,7 @@ class PersonasScreen(BaseAppScreen):
                 **(extra_metadata or {}),
             },
         )
-        open_handoff(payload)
-        return True
+        return open_handoff(payload) is not False  # False: refused, already notified
 
     def _console_action_allowed(self) -> bool:
         """True when a saved character/persona profile selection is attachable."""
@@ -16767,12 +16728,21 @@ class PersonasScreen(BaseAppScreen):
             self._bump_import_intent()
             await continuation()
             self._sync_title_and_console_actions()
+            self.call_after_refresh(roleplay_work_area.focus_open_card_action, self)
         finally:
             self._guard_active = False
 
     async def _confirm_discard_unsaved(self) -> bool:
-        """Use the same safe, retryable decision for item changes and navigation."""
-        return await self.confirm_navigation()
+        """Use the same safe, retryable decision for item changes and navigation.
+
+        Unlike leaving, this asks at once while reactions are generating:
+        Discard cancels that work, and only Save waits for it.
+        """
+        from ..Persona_Modules.roleplay_draft_guard import confirm_roleplay_drafts
+
+        return await confirm_roleplay_drafts(
+            self, self.app.push_screen_wait, wait_for_generation=False
+        )
 
     def _notify(
         self,
@@ -17023,8 +16993,8 @@ class PersonasScreen(BaseAppScreen):
         if not force and self._focus_steal_blocked():
             return
         try:
-            self.query_one("#personas-library-rows", RoleplayItemList).focus()
-            self.call_later(roleplay_work_area.focus_open_card_action, self)
+            self.set_focus(self.query_one("#personas-library-rows", RoleplayItemList))
+            roleplay_work_area.focus_open_card_action(self)
         except QueryError:
             pass
 

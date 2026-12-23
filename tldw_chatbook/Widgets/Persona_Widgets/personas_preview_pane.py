@@ -153,11 +153,10 @@ class PersonasPreviewPane(Vertical):
                     classes="console-action-subdued",
                 )
                 yield Button(
-                    # task-2232: the one secondary Console CTA, verbatim. The
-                    # handoff stages a draft (suggested prompt, no auto-send),
-                    # so it takes the pair's secondary label - same as the
-                    # inspector's. (It continues the preview chat, but by
-                    # staging, not by starting a live reply.)
+                    # task-2232: a secondary Console CTA. It stages this
+                    # preview chat as a draft (no auto-send), worded like the
+                    # transcript view's. The card's own Add to draft is a
+                    # different action (ADR-404): it adds text to the open chat.
                     "Send to Console draft",
                     id="personas-preview-open-console",
                     classes="console-action-secondary",

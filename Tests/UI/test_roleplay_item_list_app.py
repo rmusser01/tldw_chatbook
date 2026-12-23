@@ -1459,6 +1459,38 @@ async def test_space_turns_a_lore_book_off_with_the_undo_toast_and_on_again(
         assert notices == ["Codex Arcana turned off · space to undo"]
 
 
+async def test_a_lore_book_opened_on_a_narrow_terminal_can_be_reached_by_key(
+    mock_app_instance, volume_348
+):
+    """Opening hides the list: the focus and F6 both land in the open book."""
+    from tldw_chatbook.Character_Chat.world_book_manager import WorldBookManager
+
+    book = f"lore:{WorldBookManager(volume_348).create_world_book('Codex Arcana')}"
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(68, 50), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await screen._apply_mode("lore")
+        await wait_until(
+            pilot, lambda: book in visible_item_ids(screen), what="the lore list"
+        )
+        screen._reveal_library_for_input()
+        screen.query_one(RoleplayItemList).focus()
+        await select_roleplay_item(pilot, screen, book)
+        await settle(pilot)
+        assert screen.state.selected_entity_name == "Codex Arcana"
+        focused = screen.focused
+        assert focused is not None and focused.region.area > 0, focused
+        assert screen.query_one("#personas-work-area") in focused.ancestors
+        assert not isinstance(focused, Input)
+        visited = []
+        for _ in range(4):
+            await pilot.press("f6")
+            await pilot.pause()
+            visited.append(screen.focused.id)
+        assert "personas-lore-entries-table" in visited, visited
+
+
 async def test_narrow_switch_focus_returns_to_the_filtered_list(
     mock_app_instance, volume_348
 ):

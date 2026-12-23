@@ -384,6 +384,10 @@ budget if a sample differs from a conversation.
 
 Before changing the open item, mode or editor, choose **Save and continue**,
 **Discard and continue** or **Stay**. Escape keeps your work open.
+If reaction images are still generating, **Discard** cancels them and
+**Save** waits for them. Lore book and dictionary entries are not part of
+this question: use the entry's own **Add** or **Update** button before you
+move on.
 Deletion has a separate confirmation. Check whether you are deleting the
 open item or the marked set before confirming.
 

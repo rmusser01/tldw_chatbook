@@ -21,11 +21,55 @@ from ...Widgets.Persona_Widgets.personas_dictionary_tryit import (
 from ...Widgets.Persona_Widgets.personas_inspector_pane import PersonasInspectorPane
 from ...Widgets.Persona_Widgets.personas_lore_tryit import PersonasLoreTryItWidget
 from ...Widgets.Persona_Widgets.roleplay_item_list import RoleplayItemList
+from ...Widgets.workbench_focus import WorkbenchPaneTarget
 from ..Navigation.shortcut_context import ShortcutAction, ShortcutContext
 
 if TYPE_CHECKING:
     from ..Navigation.character_conversation_navigation import RoleplayDraftSnapshot
     from ..Screens.personas_screen import PersonasScreen
+
+#: F6 order, and the control each pane offers first.
+FOCUS_TARGETS = (
+    WorkbenchPaneTarget(
+        "personas-library-rail-handle",
+        ("personas-library-rail-open",),
+    ),
+    WorkbenchPaneTarget(
+        "personas-library-pane",
+        (
+            "personas-library-search",
+            "personas-library-rail-collapse",
+            "personas-library-new",
+        ),
+    ),
+    WorkbenchPaneTarget(
+        "personas-work-area",
+        (
+            "personas-conversation-resume",
+            "personas-preview-input",
+            "personas-start-chat",
+            "personas-setup-provider",
+            "personas-attach-to-console",
+            "personas-preview-toggle",
+            "personas-sample-toggle",
+            "personas-lore-entries-table",
+            "personas-dict-entries-table",
+            "personas-lore-name",
+            "personas-dict-name",
+        ),
+    ),
+    WorkbenchPaneTarget(
+        "personas-inspector-pane",
+        (
+            "personas-conversations-list",
+            "personas-inspector-rail-collapse",
+        ),
+    ),
+    WorkbenchPaneTarget(
+        "personas-inspector-rail-handle",
+        ("personas-inspector-rail-open",),
+    ),
+)
 
 #: Below this width one pane shows at a time (list, open item or details).
 SINGLE_PANE_WIDTH = 80
@@ -143,12 +187,18 @@ def focus_open_card_action(screen: PersonasScreen) -> None:
         return
     if screen.focused is not None and screen.focused.id != "personas-library-rows":
         return
-    actions = screen.query_one("#personas-work-actions")
-    if actions.display and screen._compact_active_pane == "work":
-        for button in actions.query(Button):
-            if button.display and not button.disabled:
-                screen.set_focus(button)
-                return
+    if screen._compact_active_pane != "work":
+        return
+    if not screen.state.selected_entity_id:
+        # Nothing is open (a cancelled New): show the list that has the focus.
+        screen._reveal_library_for_input()
+        return
+    work_area = screen.query_one("#personas-work-area")
+    for widget in screen.focus_chain:
+        # Never a text field: the next letter key would edit it.
+        if work_area in widget.ancestors and not isinstance(widget, (Input, TextArea)):
+            screen.set_focus(widget)
+            return
 
 
 def shortcut_context(
@@ -209,8 +259,16 @@ def shortcut_context(
     )
 
 
-def aggregate_draft_snapshot(screen: PersonasScreen) -> RoleplayDraftSnapshot:
-    """Capture every Roleplay draft and save owner in one stable snapshot."""
+def aggregate_draft_snapshot(
+    screen: PersonasScreen, *, generation: bool = True
+) -> RoleplayDraftSnapshot:
+    """Capture every Roleplay draft and save owner in one stable snapshot.
+
+    Args:
+        screen: The Roleplay screen.
+        generation: Whether cancellable reaction work counts as in flight,
+            next to saves and publications.
+    """
     from ..Navigation.character_conversation_navigation import RoleplayDraftSnapshot
 
     detail = screen._selected_settings_detail()
@@ -248,7 +306,7 @@ def aggregate_draft_snapshot(screen: PersonasScreen) -> RoleplayDraftSnapshot:
             screen._persona_visual_operation_task,
         ),
     ):
-        if publishing or (task is not None and not task.done()):
+        if publishing or (generation and task is not None and not task.done()):
             inflight.append(domain)
     attachments_dirty = False
     # The cached demand-mounted editor, never a DOM query: the 0.25 s

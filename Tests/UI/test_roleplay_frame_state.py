@@ -356,7 +356,7 @@ async def test_the_leave_and_quit_guard_decides_on_the_same_predicate(monkeypatc
     dirty = _snapshot(form_dirty=True)
     screen = SimpleNamespace(
         _aggregate_roleplay_draft_snapshot=lambda: dirty,
-        state=SimpleNamespace(active_mode="characters"),
+        state=SimpleNamespace(active_mode="characters", selected_entity_name=None),
     )
     asked = []
 

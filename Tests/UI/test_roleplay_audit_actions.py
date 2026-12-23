@@ -80,3 +80,22 @@ async def test_leaving_an_editor_on_a_narrow_terminal_keeps_a_visible_focus(tmp_
             assert screen.focused is screen.query_one("#personas-library-rows")
     finally:
         db.close_connection()
+
+
+async def test_cancelling_a_new_card_on_a_narrow_terminal_shows_the_list(tmp_path):
+    """Nothing is open after the cancel, so the focused list must be visible."""
+    db = CharactersRAGDB(tmp_path / "cancel-new.db", "roleplay-audit")
+    try:
+        async with roleplay_full_app(size=(68, 22), character_db=db) as pilot:
+            screen = pilot.app.screen
+            await pilot.press("ctrl+n", "enter")
+            await settle(pilot)
+            assert screen._edit_mode == "create"
+            await pilot.press("escape")
+            await settle(pilot)
+            assert screen._edit_mode == "view"
+            focused = screen.focused
+            assert focused is not None and focused.region.area > 0, focused
+            assert focused.id == "personas-library-rows"
+    finally:
+        db.close_connection()

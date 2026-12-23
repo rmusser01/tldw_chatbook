@@ -21,6 +21,7 @@ the quit worker.
 from __future__ import annotations
 
 import asyncio
+import threading
 
 import pytest
 from textual.screen import ModalScreen
@@ -478,13 +479,13 @@ async def test_ctrl_q_during_roleplay_work_says_it_is_waiting_then_asks(
             await operation
 
 
-async def test_opening_another_item_during_roleplay_work_says_it_is_waiting(
+async def test_opening_another_item_during_a_roleplay_save_says_it_is_waiting(
     monkeypatch,
 ):
-    """An item change waits for running Roleplay work out loud, then happens.
+    """An item change waits for a running save out loud, then happens.
 
-    The wait can last a whole reaction generation and further clicks do
-    nothing meanwhile, so a silent wait reads as a dead list (TASK-33910.52).
+    Further clicks do nothing meanwhile, so a silent wait reads as a dead
+    list (TASK-33910.52).
     """
     events: list[object] = []
     _Store(monkeypatch, events)
@@ -494,6 +495,7 @@ async def test_opening_another_item_during_roleplay_work_says_it_is_waiting(
         finish = asyncio.Event()
         operation = asyncio.get_running_loop().create_task(finish.wait())
         screen._visual_identity_operation_task = operation
+        screen._visual_identity_publication_inflight = True
 
         async def open_item() -> None:
             events.append("opened")
@@ -509,10 +511,55 @@ async def test_opening_another_item_during_roleplay_work_says_it_is_waiting(
             assert "character visuals" in _waiting_notice(app)
             assert "quitting" not in _waiting_notice(app)
             assert events == []
+            screen._visual_identity_publication_inflight = False
             finish.set()
             await _until(pilot, lambda: events == ["opened"], "the item to open")
         finally:
             finish.set()
+            await operation
+
+
+async def test_opening_another_item_can_cancel_a_running_reaction_generation(
+    monkeypatch,
+):
+    """An item change asks at once while reactions generate; Discard cancels them.
+
+    Waiting for the generation first left no way out but waiting for every
+    image (TASK-33910.52).
+    """
+    events: list[object] = []
+    _Store(monkeypatch, events)
+    app = _build_test_app(configured_default="personas")
+    async with app.run_test(size=(160, 48)) as pilot:
+        screen, _name = await _roleplay_editor(app, pilot)
+        cancelled = threading.Event()
+
+        async def generate() -> None:
+            while not cancelled.is_set():
+                await asyncio.sleep(0.01)
+
+        operation = asyncio.get_running_loop().create_task(generate())
+        screen._visual_identity_operation_task = operation
+        screen._visual_identity_operation_event = cancelled
+
+        async def open_item() -> None:
+            events.append("opened")
+
+        try:
+            await screen._run_guarded(open_item)
+            await _until(
+                pilot,
+                lambda: isinstance(app.screen, RoleplayDraftNavigationDialog),
+                "the item change to ask without waiting",
+                timeout=5.0,
+            )
+            assert _waiting_notice(app) is None
+            assert not operation.done()
+            app.screen.dismiss("discard")
+            await _until(pilot, lambda: events == ["opened"], "the item to open")
+            assert cancelled.is_set() and operation.done()
+        finally:
+            cancelled.set()
             await operation
 
 

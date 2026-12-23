@@ -46,6 +46,7 @@ from ..Navigation.character_conversation_navigation import (
     RoleplayDraftSnapshot,
 )
 from .roleplay_frame_state import roleplay_has_unsaved_work
+from .roleplay_work_area import aggregate_draft_snapshot
 
 if TYPE_CHECKING:
     from ..Screens.personas_screen import PersonasScreen
@@ -77,7 +78,11 @@ async def confirm_roleplay_quit(screen: PersonasScreen) -> bool:
 
 
 async def confirm_roleplay_drafts(
-    screen: PersonasScreen, ask: AskPrompt, *, before: str = "continuing"
+    screen: PersonasScreen,
+    ask: AskPrompt,
+    *,
+    before: str = "continuing",
+    wait_for_generation: bool = True,
 ) -> bool:
     """Run the aggregate Save / Discard / Stay veto over every Roleplay draft.
 
@@ -90,18 +95,29 @@ async def confirm_roleplay_drafts(
         screen: The Roleplay screen holding the drafts.
         ask: Awaits one prompt and returns its answer (``None`` is Stay).
         before: What the wait is holding up, for its toast.
+        wait_for_generation: Whether to wait for reaction work before asking.
+            When False, only saves are waited for: Discard cancels the
+            reaction work and Save waits for it.
 
     Returns:
         True when the drafts are clean, saved or discarded; False to stay.
     """
     snapshot = screen._aggregate_roleplay_draft_snapshot()
-    if snapshot.inflight_save_domains:
-        screen.app.notify(
-            f"Waiting for Roleplay work to finish before {before}: "
-            f"{', '.join(snapshot.inflight_save_domains)}."
-        )
-        await _await_roleplay_save_owners(screen)
-        snapshot = screen._aggregate_roleplay_draft_snapshot()
+
+    async def settle(domains: tuple[str, ...]) -> RoleplayDraftSnapshot:
+        if domains:
+            screen.app.notify(
+                f"Waiting for Roleplay work to finish before {before}: "
+                f"{', '.join(domains)}."
+            )
+            await _await_roleplay_save_owners(screen)
+        return screen._aggregate_roleplay_draft_snapshot()
+
+    snapshot = await settle(
+        snapshot.inflight_save_domains
+        if wait_for_generation
+        else aggregate_draft_snapshot(screen, generation=False).inflight_save_domains
+    )
     if not roleplay_has_unsaved_work(snapshot):
         return True
     domains = tuple(
@@ -120,6 +136,9 @@ async def confirm_roleplay_drafts(
         )
         return False
     if choice == "save":
+        snapshot = await settle(
+            screen._aggregate_roleplay_draft_snapshot().inflight_save_domains
+        )
         while True:
             failures = await _save_aggregate_roleplay_drafts(screen, snapshot)
             if not failures and not roleplay_has_unsaved_work(
@@ -133,7 +152,7 @@ async def confirm_roleplay_drafts(
     if choice == "discard":
         await screen._drain_visual_identity_authoring()
         await screen._drain_persona_shared_visual_identity_authoring()
-        await screen._discard_persona_visual_authoring_async()
+        await screen._drain_persona_visual_authoring()
         await screen._drain_actor_pack_creation()
         for editor in (
             *screen.query(PersonasCharacterEditorWidget),
@@ -144,8 +163,13 @@ async def confirm_roleplay_drafts(
         if detail is not None:
             detail.discard_settings()
         screen.state.has_unsaved_changes = False
-        return not roleplay_has_unsaved_work(
-            screen._aggregate_roleplay_draft_snapshot()
+        left = screen._aggregate_roleplay_draft_snapshot()
+        if not roleplay_has_unsaved_work(left):
+            return True
+        domains = dict.fromkeys(left.dirty_domains + left.inflight_save_domains)
+        screen.app.notify(
+            f"Could not discard everything: {', '.join(domains)}. Try again.",
+            severity="warning",
         )
     return False
 

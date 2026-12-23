@@ -87,8 +87,8 @@ async def test_buttons_carry_shared_flat_button_classes():
             "console-action-secondary"
         )
         # task-2232: the preview's Console handoff stages a draft (suggested
-        # prompt, no auto-send), so it takes the pair's secondary label
-        # verbatim - identical to the inspector's secondary CTA.
+        # prompt, no auto-send), worded like the transcript view's
+        # "Send transcript to Console draft".
         assert (
             str(pilot.app.query_one("#personas-preview-open-console", Button).label)
             == "Send to Console draft"

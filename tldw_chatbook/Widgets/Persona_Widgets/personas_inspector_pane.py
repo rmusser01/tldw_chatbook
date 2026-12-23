@@ -972,8 +972,10 @@ class PersonasInspectorPane(VerticalScroll):
         selected = self._has_selection
         unsaved = self._is_unsaved
         kind = self._selected_kind
+        actions = self._work_actions if self._work_actions is not None else self
         try:
             self.query_one("#personas-validation-summary", Static)
+            actions.query_one("#personas-start-chat", Button)
         except QueryError:
             # Children not composed yet (pre-mount push) — the on_mount
             # replay applies the retained state once they exist (task-2727).
@@ -1093,7 +1095,6 @@ class PersonasInspectorPane(VerticalScroll):
         )
         # Add to draft: the selection gate only (staging context
         # defers the reply).
-        actions = self._work_actions if self._work_actions is not None else self
         attach_btn = actions.query_one("#personas-attach-to-console", Button)
         attach_btn.display = console_applies
         attach_btn.disabled = not self._console_actions_enabled
