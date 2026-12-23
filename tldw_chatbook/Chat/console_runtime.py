@@ -2329,8 +2329,6 @@ class ConsoleRuntime:
                 observe_preparation_reads(reads, self._preparation_reads)
             value._hooks_v2_runtime = self
             value._original_mcp_capture_runtime = self
-        if value is not None and self._app is not None:
-            value.app = self._app
         if value is not None:
             # These are domain-admission seams, not detachable view hooks:
             # ``None`` makes a newly armed skill round deny immediately and

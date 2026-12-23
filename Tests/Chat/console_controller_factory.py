@@ -1,16 +1,14 @@
-"""The one place tests reach a Console controller's app/host (TASK-36947.4.1/.3).
+"""The one place tests reach a Console controller's host (TASK-36947.4.1/.3/.6).
 
 ``ConsoleChatController`` receives a frozen ``ConsoleControllerHost`` of
-service members and narrow callables (TASK-36947.4.3). Until TASK-36947.4.6
-removes ``controller.app``, both ``controller._host`` and ``controller.app``
-are kept in sync here so interrupt rounds, UI readers (TASK-36947.4.4), and
-migrated controller paths all see the same app.
+service members and narrow callables and holds no ``app`` attribute
+(TASK-36947.4.6).
 
 Test apps rarely publish ``app.services``, so ``host_for_app`` reads members
 from the fake's alias attributes, and ``_LiveHost`` rebuilds from the fake on
 every attribute access so tests that patch a fake app after binding keep
 working. ``test_no_test_sets_or_reads_the_console_controllers_app`` enforces
-that every test goes through this module.
+that no test sets or reads ``controller.app``.
 """
 
 from __future__ import annotations
@@ -67,30 +65,32 @@ class _LiveHost:
 
 
 def bind_app(controller: Any, app: Any) -> None:
-    """Give ``controller`` the app and its live host.
+    """Give ``controller`` a live host over ``app`` (without setting ``.app``).
 
     Args:
         controller: A ``ConsoleChatController`` or a test double of one.
-        app: The app, a fake app, or ``None`` for a controller with no app.
+        app: The app, a fake app, or ``None`` for a controller with no host.
     """
-    controller.app = app
     controller._host = _LiveHost(app) if app is not None else NO_HOST
     if not isinstance(getattr(type(controller), "host", None), property):
         controller.host = controller._host
     try:
-        _BOUND[controller] = app
+        if app is None:
+            _BOUND.pop(controller, None)
+        else:
+            _BOUND[controller] = app
     except TypeError:
         pass
 
 
 def bound_app(controller: Any) -> Any:
-    """Return the app ``controller`` holds.
+    """Return the app bound to ``controller`` via ``bind_app`` or its runtime.
 
     Args:
         controller: A ``ConsoleChatController`` or a test double of one.
 
     Returns:
-        The app, or ``None`` when the controller holds none.
+        The app, or ``None`` when none is bound.
     """
     try:
         bound = _BOUND.get(controller)
@@ -98,7 +98,8 @@ def bound_app(controller: Any) -> Any:
         bound = None
     if bound is not None:
         return bound
-    return getattr(controller, "app", None)
+    runtime = getattr(controller, "_hooks_v2_runtime", None)
+    return getattr(runtime, "_app", None)
 
 
 def update_app(controller: Any, **attributes: Any) -> None:

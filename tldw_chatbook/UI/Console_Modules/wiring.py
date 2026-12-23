@@ -3494,7 +3494,6 @@ def attach_review_presenter(controller: Any, app: Any) -> None:
         controller: The Console chat controller a view is attaching to.
         app: The application object, which outlives every view.
     """
-    controller.app = app
     controller.review_report_presenter = present_code_review_original
     # The runtime calls this after every store activation (ADR-281).
     controller.review_session_activated = partial(review_session_activated, controller)

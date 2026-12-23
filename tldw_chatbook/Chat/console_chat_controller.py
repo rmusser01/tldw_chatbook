@@ -4512,13 +4512,6 @@ class ConsoleChatController:
         self._mcp_provider: Any | None = None
 
         # -- MCP batch-approval bridge (task-5) ------------------------------
-        #: Textual App-like object exposing ``call_from_thread`` -- assigned
-        #: by the owning screen (``ChatScreen._ensure_console_chat_
-        #: controller``), mirroring how ``on_submission_accepted`` is wired.
-        #: ``None`` (e.g. in most existing controller-only tests) makes
-        #: ``request_mcp_approvals`` a safe no-op UI bridge that still
-        #: resolves via cancellation/timeout.
-        self.app: Any | None = None
         #: TASK-32954: one CharacterReadGuard per Console session, kept
         #: across turns (never rebuilt per turn) -- a full read of a field
         #: in one turn must still permit character_save on a later turn of

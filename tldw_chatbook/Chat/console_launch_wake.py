@@ -216,11 +216,6 @@ def _ensure_launch_runtime(app: Any) -> Any:
         agent_runtime_enabled=_gate("agent_runtime"),
         skills_service=getattr(app, "skills_scope_service", None),
     )
-    # Deliberately NOT a view-hook slot: this is the APP, which outlives
-    # every view, and a headless approval round's `call_from_thread` bridge
-    # (and its app-wide toast) needs it. `ChatScreen` sets the same handle
-    # one line after its own construction call.
-    controller.app = app
     return controller
 
 

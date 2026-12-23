@@ -1,6 +1,6 @@
 # ADR-250: Application services bundle
 
-Status: Accepted (amended 2026-11-28: section 2 rule 3, the MCP server's SubscriptionsDB; TASK-41046)
+Status: Accepted (amended 2026-11-28: section 2 rule 3, the MCP server's SubscriptionsDB, TASK-41046; amended 2026-12-23: section 1 narrow-callable definition and member list, section 7 Console custody exception, TASK-36947.4.6)
 Date: 2026-10-27
 Accepted: 2026-10-27 by the owner, with yes to Q1 to Q5 (see "Owner rulings").
 Related tasks: [TASK-36947.1](<../tasks/task-36947.1 - Record-the-application-services-bundle-decision-as-an-ADR-ADR-036-follow-up.md>) (this record), [TASK-36947.2](<../tasks/task-36947.2 - Application-services-are-built-once-into-a-typed-bundle.md>) (implements it), TASK-36947.3 to TASK-36947.6 (first consumers), [TASK-36947.7](<../tasks/task-36947.7 - The-MCP-server-mobile-service-and-RAG-backfill-open-profile-databases-through-the-shared-factory.md>) (the other roots, Q5)
@@ -236,6 +236,36 @@ What this changes:
 - **Who opens it.** `_LazyWatchlistsDBResolver` opens it on first use with `SubscriptionsDB(get_subscriptions_db_path(), read_only=True)`. The standalone server's provider (`build_server_local_provider`) and each of the in-app Hub's provider handles hold their own resolver. A Hub handle is a `HubLocalProviderHandle`; `_build_hub_local_provider_handle` builds it for both `build_hub_local_provider` and `build_hub_local_inspection_provider`.
 - **Section 6 is unchanged.** The `open_profile_storage` signature, the openers and the MCP row stay as written. The TUI's own `subscriptions_db` stays in the `watchlists` slice under rule 3, as before.
 - **No code change.** The code already follows this rule.
+
+The accepted text above is left as it was. Where it differs, this amendment governs.
+
+## Amendment 2026-12-23, owner decision (section 7 custody exception, 2026-11-30) and coordinator ruling (section 1, 2026-12-01); TASK-36947.4.6
+
+### Section 1: narrow-callable definition and remaining app-capturing members
+
+Coordinator ruling (2026-12-01), carrying TASK-43107's burn-down into section 1:
+
+- **Narrow-callable definition.** The narrow-hand-off guard (`Tests/Architecture/test_application_services_bundle.py`) refuses a value that hands over the app itself (`self`, `self.app`, `lambda: self`, `partial(f, self)`, `Cls.from_app(self)`, or storing `self` onto another object). A value that reads one member or calls one method on the app — `self.member`, `getattr(self, "member", ...)`, a `lambda` over those, or a bound method `self.method` — counts as a narrow callable and passes.
+- **Burn-down of section 1's legacy list (`backlog/decisions/250-application-services-bundle.md:66-70`).**
+  - Removed by TASK-41051: Study, Quiz and Research (`notification_app=self`), and the `lambda: self` getters (Daily Report, scheduling, briefing, reminder).
+  - Removed by TASK-43107: `media.local` and `watchlists.local` (`notification_app = self`), and `LibraryLocalRagSearchService(self)`.
+  - Retained: the server provider's narrow credential-store lambda (`credential_store_factory=lambda: self.server_credential_store`), which reads one lazily initialized member.
+
+### Section 7: Console controller host and custody exception
+
+The Console chat controller (`Chat/console_chat_controller.py`) no longer holds an `app` attribute (TASK-36947.4). It receives a frozen `ConsoleControllerHost` (`Chat/console_controller_host.py`) of typed service members from `app.services` and narrow UI capability callables, and idle objects reachable from a runtime-built controller hold no app outside `ConsoleRuntime` (TASK-36947.4.5). Mobile's `HeadlessAppContext` (`Web_Server/mobile_service.py`) carries only `chachanotes_db` and `chat_conversation_scope_service` for its resume helpers.
+
+Per-turn source custody (`#3480`) must still compare live app/service identities to refuse work when services are swapped mid-turn. On 2026-11-30 the owner agreed ("yes to all", recorded in `backlog/tasks/task-36947.4`) to keep option (a) — custody code takes the app from `ConsoleRuntime._app` — and approved the following exception wording for section 7:
+
+> "The custody objects and functions named in the task notes may hold or receive the app, taken from the Console runtime, only to refuse work if the app or one of its services changed. Nothing else the controller reaches may, and a test fails if the list grows."
+
+Named custody objects and functions under this exception:
+- **Held ordinary-turn objects reachable from `ConsoleChatController`** (enforced to the exact set by `test_held_ordinary_turn_reaches_only_named_custody_app_holders` in `Tests/Architecture/test_console_controllers_define_their_self_attributes.py`; released when the turn settles):
+  - `OrdinaryTurn` (`Agents/ordinary_tree.py`: `app` and `local_source_values`)
+  - `_AgentSources` (`Agents/native_source_storage.py`: `app`)
+  - `_NativeLegacyHookSource` (`Agents/legacy_hook_ownership.py`: `app`)
+- **Other turn/operation-scoped runtime custody objects** taking `runtime._app` for the same swap-refusal checks: `_ReferencePreparationSource` (`Chat/console_reference_preparation.py`), `_WorkflowPreparationSource` (`Chat/console_workflow_preparation.py`), `_NativePreparationReadIssuer` (`Chat/console_preparation_reads.py`), `_RawCliNativeIssuer` (`Chat/console_raw_cli.py`), `_HooksV2NativeIssuer` (`Agents/hooks_v2/native_commands.py`), and `NativeRevertIssuer` (`Workspaces/change_revert_ownership.py`). (`_NativeInitializationIssuer` in `Workspaces/change_tracking.py` was narrowed off storing `self.app` in TASK-36947.4.5.)
+- **Custody functions** receiving the app from `ConsoleRuntime._app` (never from `controller.app`, enforced by `test_no_module_reads_the_console_controllers_app` and `test_no_test_sets_or_reads_the_console_controllers_app`): the preparation, capture, dispatch, preview, and workflow custody helpers in `Chat/console_configuration_preparation.py`, `Chat/console_received_dispatch.py`, `Chat/console_run_start_tools.py`, `Chat/console_tool_surface_preview.py`, `Chat/console_workflow_preparation.py`, `Chat/console_workflow_runs.py`, `Chat/console_reference_preparation.py`, `Chat/console_plugin_hook_preparation.py`, `Chat/console_plugin_tests.py`, `Chat/console_prompt_mixin_service.py`, `Chat/console_automatic_submission.py`, `Chat/console_ordinary_tree.py`, `Chat/console_chat_start.py`, `Agents/ordinary_tree.py`, `Agents/native_source_storage.py`, `Agents/workflow_phase.py`, `Agents/workflow_run_service.py`, and `Agents/workflow_task_scope.py`.
 
 The accepted text above is left as it was. Where it differs, this amendment governs.
 

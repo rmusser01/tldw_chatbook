@@ -284,3 +284,7 @@ capture. The report reuses the scoped skill catalog and adds no path authority,
 provider call, or capability startup.
 The visibility limits for project instructions in ADR-317 still apply. See the
 [approved design](../../Docs/superpowers/specs/2026-11-23-console-skill-cost-report-design.md).
+
+## Console custody exception pointer (2026-12-23; TASK-36947.4.6)
+
+Per-turn Console source-custody objects and functions take the app from `ConsoleRuntime._app` solely to refuse work if the app or one of its services changed, as recorded in [ADR-250 section 7's 2026-12-23 amendment](250-application-services-bundle.md#section-7-console-controller-host-and-custody-exception).
