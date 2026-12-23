@@ -16,6 +16,7 @@ import httpx
 import pytest
 
 from tldw_chatbook.Provider_Contract import ChatProviderError
+from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleChatMessage,
     ConsoleMessageRole,
@@ -23,6 +24,7 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleVariantSet,
     ConsoleWorkspaceContext,
 )
+from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 from tldw_chatbook.Chat.console_library_destination import resolve_console_destination
 from tldw_chatbook.Chat.console_provider_gateway import (
     ConsoleProviderGateway,
@@ -42,6 +44,7 @@ from tldw_chatbook.Chat.console_side_chat import (
     cap_reply_buffer,
     render_prompt,
 )
+from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.config import (
     DEFAULT_CONSOLE_SIDECHAT_PROMPT_TEMPLATE as CONFIG_DEFAULT_TEMPLATE,
 )
@@ -530,6 +533,47 @@ def test_capture_copies_only_visible_dialogue_and_current_variant():
     assert snap.omitted
     assert "shortened" in snap.summary
     assert "visible answer" not in repr(snap)
+
+
+def test_saved_replies_reach_the_snapshot_but_failed_rows_do_not(tmp_path):
+    """Finished replies carry a terminal receipt, so rows come from the real store."""
+    db = CharactersRAGDB(tmp_path / "chat.db", "side-chat-test")
+    try:
+        store = ConsoleChatStore(persistence=ChatPersistenceService(db))
+        session_id = store.ensure_session().id
+
+        def turn(question, answer, finish):
+            user, reply = (
+                store.append_message(
+                    session_id, role=role, content=content, persist=True
+                )
+                for role, content in (
+                    (ConsoleMessageRole.USER, question),
+                    (ConsoleMessageRole.ASSISTANT, ""),
+                )
+            )
+            store.append_stream_chunk(reply.id, answer)
+            return finish(reply.id)
+
+        done = turn("first", "finished answer", store.mark_message_complete)
+        stopped = turn("second", "stopped answer", store.mark_message_stopped)
+        failed = turn("third", "failed answer", store.mark_message_failed)
+        assert done.metadata.terminal_receipt_id, "the live omission needs a receipt"
+        assert (stopped.status, failed.status) == ("stopped", "failed")
+
+        snap = capture_side_chat_snapshot(
+            store.iter_read_only_messages_newest_first(session_id), workspace_id="test"
+        )
+    finally:
+        db.close_connection()
+    assert snap.messages == (
+        ("user", "first"),
+        ("assistant", "finished answer"),
+        ("user", "second"),
+        ("assistant", "stopped answer"),
+        ("user", "third"),
+    )
+    assert snap.omitted
 
 
 def test_capture_stops_scanning_and_bounds_text():

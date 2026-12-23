@@ -24,7 +24,9 @@ The composer menu and transcript selection actions open the same
 `ConsoleSideChatModal`. At opening, `ConsoleChatStore.iter_read_only_messages_newest_first`
 supplies active-branch snapshots without folding buffered chunks into the
 primary run. `Chat/console_side_chat_context.py` freezes bounded conversation
-text and the observed parent provider's exact endpoint identity. The gateway
+text and the observed parent provider's exact endpoint identity. It drops
+`failed` rows, as the main history does. A terminal receipt only marks a reply
+as finished, so it never excludes a row. The gateway
 uses a credential-free fingerprint in live state so two tenant paths on the
 same host remain distinct. `ConsoleSideChatService` prepares the request for
 the resolved side model and checks that the parent still owns it before
