@@ -78,7 +78,6 @@ MODAL_WIDE_TIER_SKIPPED: dict[str, str] = {
     "PluginRestoreAdoptionModal": "shared plugin-review-shell is already 90% of the viewport",
     "VoiceBlendDialog": "inventory #74: fixed 15-column slider grid, extra width is dead space",
     "ConfirmationDialog": "inventory #76: tiny-by-design confirm",
-    "UnsavedChangesDialog": "tiny-by-design confirm (ConfirmationDialog family)",
     "GeneratedVideoConfirmation": "tiny-by-design confirm (ConfirmationDialog family)",
     "CancelConfirmationDialog": "inventory #77: tiny-by-design confirm",
     "RecoveryPassphraseDialog": "inventory #78: tiny passphrase entry",

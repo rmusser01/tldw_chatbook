@@ -757,15 +757,12 @@ async def test_dirty_navigation_decline_preserves_draft_and_approval_discards_it
             continued.append("continued")
 
         monkeypatch.setattr(
-            screen, "_confirm_discard_unsaved", AsyncMock(return_value=False)
+            app, "push_screen_wait", AsyncMock(side_effect=[None, "discard"])
         )
         await screen._confirm_then_run(continuation)
         assert screen._persona_visual_authoring is state
         assert continued == []
 
-        monkeypatch.setattr(
-            screen, "_confirm_discard_unsaved", AsyncMock(return_value=True)
-        )
         await screen._confirm_then_run(continuation)
         assert screen._persona_visual_authoring is None
         assert continued == ["continued"]
