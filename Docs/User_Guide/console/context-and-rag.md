@@ -172,23 +172,25 @@ the wait counts. A goal run's iterations send the goal's handoff instead of
 the chat's history, so the trigger does not apply to them.
 
 You can see a pause coming. Once the chat's history is over its trigger
-under **Ask**, the header badge, Inspect's "What happens if I send now?" Run
-line and the Context chip say so, in one of two ways:
+under **Ask**, the header badge and Inspect's "What happens if I send now?"
+Run line say so, and the Context chip's tooltip explains why; the status
+strip does not repeat it, so the Context chip's figures stay on screen. It
+reads in one of two ways:
 
 - **Next send pauses to compact** when every input of the next send is
   measured: the header badge reads it (on narrow terminals, a short
-  **Pauses**), the Run line and the run chip at the start of the status
-  strip read **Pauses for compaction**, and the Context chip starts with it.
-  Its tooltip gives the estimate ("Next send pauses to compact (estimated
+  **Pauses**) and the Run line reads **Pauses for compaction**. The Context
+  chip's tooltip gives the estimate ("Next send pauses to compact (estimated
   ~1,656 of 1,500 conversation tokens)").
 - **May pause to compact** when some input is only estimated, as in an agent
   chat, which is the default. The agent's tools (their definitions, or the
   tool text a provider without native tool calls carries in the system
   prompt) are counted from the largest send this session has measured with
   the same model and tool settings, and the next send's tools may differ.
-  The pause is likely but not certain. The header badge, the Run line and
-  the Context chip read **May pause to compact**, and the tooltip gives the
-  estimated history and names what was estimated. Below the trigger such a
+  The pause is likely but not certain. The header badge (on narrow
+  terminals, **May pause**) and the Run line read **May pause to compact**,
+  and the Context chip's tooltip gives the estimated history and names what
+  was estimated. Below the trigger such a
   chat simply reads **Ready**. The measured figure is kept across restarts
   for each combination of model and tool settings. Until a send has measured
   the tools for the current combination (for example after you change the
@@ -200,8 +202,8 @@ line and the Context chip say so, in one of two ways:
   the last send stands until the next send measures again.
 - **Next send won't fit** when the system prompt and attached context alone
   leave no room for the conversation. The send would be refused before
-  anything is sent, so the badge, the Run line and the Context chip say so
-  instead of Ready; the tooltip says what to remove. **Next send may not
+  anything is sent, so the badge and the Run line say so instead of Ready;
+  the Context chip's tooltip says what to remove. **Next send may not
   fit** when only the agent's tools, as an earlier send carried them, tip it
   over: the send may carry fewer tools and fit.
 

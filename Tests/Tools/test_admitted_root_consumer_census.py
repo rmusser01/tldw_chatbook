@@ -53,6 +53,11 @@ _PINNED: dict[str, int] = {
     "tldw_chatbook/Agents/local_tool_provider.py::_invoke_allowed": 4,
     "tldw_chatbook/Agents/local_tool_provider.py::admit_run_workspace_root": 3,
     "tldw_chatbook/Agents/local_tool_provider.py::path_targets": 1,
+    # TASK-47886/47887: display-only reads, shared by batch and invoke-time
+    # gates. locate_gate names a RemoteRoot by host and remote path (never a
+    # laptop path); write_disposition returns "" for one.
+    "tldw_chatbook/Agents/local_approval_state.py::place_local_gate": 3,
+    "tldw_chatbook/Agents/virtual_cli_provider.py::pending_gate_for": 2,
     "tldw_chatbook/Agents/virtual_cli_provider.py::__init__": 3,
     "tldw_chatbook/Agents/virtual_cli_provider.py::_error_redaction_root": 3,
     "tldw_chatbook/Agents/virtual_cli_provider.py::execute": 3,

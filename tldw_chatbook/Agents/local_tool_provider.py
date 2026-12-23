@@ -2107,17 +2107,6 @@ class LocalToolProvider:
         gate, _resolve_failed = self._resolve_pending_gate(
             name, args, self.hub_tool_for(name), call_id=call_id, rationale=rationale
         )
-        if (
-            gate is not None
-            and gate.presentation_authority is not None
-            and authority is not None
-        ):
-            gate = replace(
-                gate,
-                presentation_authority=replace(
-                    gate.presentation_authority, location_label=authority.alias
-                ),
-            )
         return gate
 
     def _pending_promotion_gate(
@@ -2386,7 +2375,9 @@ class LocalToolProvider:
                 else ("approve_once", "approve_session", "always_allow", "deny")
             ),
         )
-        return gate, False
+        from .local_approval_state import place_local_gate  # TASK-47886/47887
+
+        return place_local_gate(self, gate, name, args), False
 
     # -- invocation -----------------------------------------------------
 

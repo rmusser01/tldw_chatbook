@@ -1806,17 +1806,17 @@ class ConsoleRuntime:
             if revision != self._attention_revision:
                 self._notifying_terminal_receipts.discard(receipt_id)
                 return False
-        message = (
-            "A Console turn failed while hidden. Return to Console to review."
-            if failed
-            else "A Console turn completed while hidden. Return to Console to review."
+        from .console_terminal_notice import terminal_notice_copy  # TASK-47883
+        message = terminal_notice_copy(
+            failed=failed, console_on_screen=self._console_is_on_screen(),
+            store=self._chat_store, conversation_id=conversation_id,
         )
         severity = "error" if failed else "information"
         delivered = False
         recorded = False
         try:
             try:
-                notify(message, severity=severity)
+                notify(message, severity=severity, markup=False)
             except TypeError:
                 notify(message)
             delivered = True

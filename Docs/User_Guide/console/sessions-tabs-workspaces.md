@@ -43,8 +43,10 @@ visit that tab (see [Agent runs & tools](agent-runs-and-tools.md)).
 
 The first time you open a second tab, a one-time coach-mark appears under the
 strip: "Each tab runs its own agent — up to 3 in parallel (change in
-Settings > Console Behavior)." Dismiss it with its "✕". The "3" is the
-default limit — the banner shows whatever your configured limit is.
+Settings > Console Behavior)." It stays until you choose **Don't show
+again** at its right end; after that it stays hidden on every tab and after
+a restart. The "3" is the default limit — the banner shows whatever your
+configured limit is.
 
 **Workspaces section** (left rail). Shows the active workspace on one compact
 line, keeps **Switch**, **New**, and **RAG** together, and renders every
@@ -667,8 +669,9 @@ conversations remain in Library, with the workspace marked archived. This is
 separate from individually archiving a conversation.
 
 Closing a tab removes the open session. Saved history stays in Library; the
-close dialog identifies the tab by its position (Tab 1, Tab 2, and so on,
-from left to right) and lists only the consequences that apply: unsaved
+close dialog names the tab by the title its tab strip shows (cut to the same
+width, with an ellipsis; a blank title reads "Untitled chat") and lists only
+the consequences that apply: unsaved
 messages, drafts, attachments, unsent turns needing attention, live or queued work,
 and pending human decisions.
 The dialog keeps both actions visible when the terminal is short. Press Shift+Tab
@@ -683,8 +686,10 @@ Quitting the app (**Ctrl+Q**, from any screen) closes every open tab, so it asks
 the same question for all of them at once. **Quit Chatbook?** appears whenever
 closing any open tab would lose something: it adds up the same counts the close
 dialog shows for each tab, lists only the ones that are not zero, and names the
-affected tabs by those same positions. Tab titles, draft and message text never
-appear in the loss dialogs, even for renamed chats. It also reminds you that open tabs are not reopened the next time Chatbook starts;
+affected tabs by those same strip titles, adding the position when two
+tabs share one (every Temporary chat is titled "Temporary"):
+`"Temporary" (tab 2)`. Draft and message text never appear
+in the loss dialogs, and tab titles appear only on screen, never in the logs. It also reminds you that open tabs are not reopened the next time Chatbook starts;
 saved chats stay in the Chats rail. **Stay** keeps every draft, Temporary chat,
 staged attachment and unsent turn as it was. With nothing to lose, Ctrl+Q quits
 without asking. Command output such as `/help` or `/doctor`, and error notices,

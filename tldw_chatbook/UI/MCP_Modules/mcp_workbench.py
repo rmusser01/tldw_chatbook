@@ -556,7 +556,9 @@ def _redact_external_server_record(record: Any) -> Any:
         # redact_args handles `--api-key VALUE` / `key=value` CLI-arg shapes
         # that redact_mapping's generic key-based redaction below doesn't
         # reach (args is a plain list of strings, not a mapping).
-        record["args"] = redact_args([str(a) for a in args])
+        # Round 20 (TASK-47887): `command` is the program, apart from args.
+        command = record.get("command")
+        record["args"] = redact_args([str(a) for a in args], program=str(command) if command else None)
     return redact_mapping(record)
 
 

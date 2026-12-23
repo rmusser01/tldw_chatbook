@@ -2140,3 +2140,39 @@ async def test_the_risk_floor_still_raises_a_card_in_a_headless_turn(
     assert verdicts.get("c1") not in (None, "proceed"), (
         f"the refusal did not reach the runtime: {verdicts}"
     )
+
+
+@pytest.mark.asyncio
+async def test_a_round_names_workspace_profiles_on_its_worker_thread():
+    """TASK-47886 review: the card looked workspace names up itself, opening
+    SQLite on the UI thread once per row on every set_batch."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.approval_presentation import profile_authority
+
+    runtime, controller, _store, session, app = _detached_rig()
+    await _leave(runtime)
+    lookups: list[threading.Thread] = []
+
+    def get_workspace(workspace_id):
+        lookups.append(threading.current_thread())
+        return SimpleNamespace(name="Pac-Man") if workspace_id == "workspace-local-1" else None
+
+    app.workspace_registry_service = SimpleNamespace(get_workspace=get_workspace)
+    call = replace(
+        _risk_row(),
+        presentation_authority=profile_authority(
+            "local", "ws-workspace-local-1", "pacman", "call"
+        ),
+    )
+    thread, _box = _arm(controller, session.id, call=call)
+    assert await _wait_for_round(controller, session.id), "the round never armed"
+    (payload,) = controller._parked_approval_payloads.values()
+    assert payload["view"].rows[0].authority.profile_label == "Pac-Man workspace"
+    assert lookups == [thread]
+    controller.resolve_pending_approval(
+        {"builtin__write_file": "deny"},
+        round_id=_armed_round_ids(controller, session.id)[0],
+    )
+    thread.join(timeout=5)

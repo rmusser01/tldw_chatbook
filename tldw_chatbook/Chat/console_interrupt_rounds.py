@@ -4310,6 +4310,14 @@ class InterruptRoundHost(InitialHookReviewMixin):
             self._record_cancelled_approval_decisions(unique_keys, call_by_key, error=None)
             logger.warning("Console approval arguments exceeded the review nesting limit")
             return refuse_unanswered()
+        registry = getattr(self.read_controller_app(), "workspace_registry_service", None)
+        if registry is not None and payload.get("view") is not None:
+            # TASK-47886: name workspace profiles here, on the worker, never on the card.
+            from tldw_chatbook.Chat.approval_presentation import name_workspace_profiles
+
+            payload["view"] = name_workspace_profiles(
+                payload["view"], lambda wid: getattr(registry.get_workspace(wid), "name", None)
+            )
         from tldw_chatbook.Chat.console_approval_feedback import (
             bind_round_observations,
         )

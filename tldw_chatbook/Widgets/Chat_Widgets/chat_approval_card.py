@@ -28,6 +28,7 @@ and_resume.py``) without also removing the now-orphaned widget code;
 
 from __future__ import annotations
 
+from contextlib import suppress
 from copy import deepcopy
 import math
 import time
@@ -35,10 +36,11 @@ from typing import TYPE_CHECKING, Any, Iterable, Mapping, Sequence
 
 from rich.cells import cell_len
 from rich.text import Text
+from loguru import logger
 from textual import events, on
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal, Vertical
-from textual.css.query import NoMatches
+from textual.css.query import NoMatches, QueryError
 from textual.events import Resize, Key
 from textual.message import Message
 from textual.timer import Timer
@@ -154,6 +156,9 @@ def _is_raw_shell_row(call: Mapping[str, Any]) -> bool:
 _EFFECT_LABELS: dict[str, str] = {
     "private_read": "may read private local data",
     "mutates_local": "may modify local data",
+    # TASK-47886 review: the same effects on a folder an SSH host holds.
+    "private_read_remote": "may read private data on the remote host",
+    "mutates_remote": "may modify data on the remote host",
     "network": "may access the network",
     "llm_spend": "may incur LLM usage costs",
 }
@@ -206,9 +211,8 @@ def _default_decision_for_row(
 def _bounded_text(value: Any, byte_limit: int) -> str:
     """Return a UTF-8-safe bounded string for one optional approval field."""
     text = value if isinstance(value, str) else str(value or "")
-    encoded = text.encode("utf-8")
-    if len(encoded) <= byte_limit:
-        return text
+    # A lone surrogate becomes a visible escape instead of raising (TASK-47887 review).
+    encoded = text.encode("utf-8", "backslashreplace")
     return encoded[:byte_limit].decode("utf-8", errors="ignore")
 
 
@@ -247,6 +251,61 @@ def _captured_row_header(row: ApprovalRowView, entry: Mapping[str, Any]) -> str:
             target = f"{target} · {continuation}" if target else continuation
     warning = _PATH_PRECHECK_SUFFIX if entry.get("path_precheck_failed") else ""
     return f"{row.action_label} · {target}\nProfile: {owner.profile_label} · {owner.location_label}{warning}"
+
+
+def _captured_row_ids(row: ApprovalRowView | None) -> str | None:
+    """Hover detail: the id of a profile shown by name, and the folder's
+    full path or SSH locator (TASK-47886)."""
+    owner = row.authority if row is not None else None
+    if owner is None:
+        return None
+    lines = []
+    if owner.profile_id and owner.profile_id != owner.profile_label:
+        lines.append(f"Profile id: {escape(owner.profile_id)}")
+    if owner.location_detail:
+        lines.append(f"Folder: {escape(owner.location_detail)}")
+    return "\n".join(lines) or None
+
+
+def _write_preview_children(
+    entry: Mapping[str, Any], generation: int, reveal: bool
+) -> list[Any]:
+    """Size, create-or-overwrite, and a scrollable preview of one fs_write.
+
+    TASK-47887: the run's worker built the texts (``_write_preview``), so
+    the card only places them. A preview with something hidden or cut gets
+    a "Show hidden" button that swaps in the raw text (security re-review).
+    """
+    preview = entry.get("write_preview")
+    if not isinstance(preview, Mapping):
+        return []
+    area = TextArea(
+        str(preview.get("raw" if reveal and "raw" in preview else "text", "")),
+        read_only=True,
+        show_line_numbers=False,
+        classes="approval-row-write-preview",
+    )
+    area.approval_preview = (generation, preview)
+    children = [
+        Static(str(preview.get("facts", "")), markup=False, classes="approval-row-write-facts"),
+        area,
+    ]
+    if "raw" in preview:
+        children.append(
+            ApprovalActionButton(
+                _REVEAL_LABELS[reveal],
+                generation=generation,
+                compact=True,
+                classes="approval-reveal-hidden",
+            )
+        )
+    return children
+
+
+_REVEAL_LABELS = {False: "Show hidden", True: "Hide again"}
+#: Round 10: Details shows one row's raw arguments on request, so a value
+#: hidden by mistake can always be read.
+_VALUES_LABELS = {False: "Show hidden values", True: "Hide values again"}
 
 
 def _raw_shell_metadata(entry: Mapping[str, Any]) -> str:
@@ -595,10 +654,13 @@ class ChatApprovalCard(Container):
         self._rows_area: Vertical | None = None
         self._details_opener: ApprovalActionButton | None = None
         self._details: ApprovalDetailsController | None = None
+        self._reveal_hidden = False  # local to one round: never logged or kept
+        self._revealable_keys: set[str] = set()  # rows whose write has a raw view
         self._information_ready = False
         self._view_retired = False
         self._presentation_state: dict[str, Any] | None = None
         self._restore_details_scroll: tuple[float, float] | None = None
+        self._details_refocus: Button | None = None  # the Details button a load took focus from
         self._batch_view: ApprovalBatchView | None = None
         self._draft: ApprovalDraft | None = None
         self._presentation_revision: int | None = None
@@ -710,6 +772,7 @@ class ChatApprovalCard(Container):
                         for label, name in (
                             ("Previous", "previous"),
                             ("Next", "next"),
+                            (_VALUES_LABELS[False], "values"),
                             ("Close", "close"),
                         ):
                             button = ApprovalActionButton(
@@ -804,6 +867,9 @@ class ChatApprovalCard(Container):
                 paint_loading=lambda: self._paint_details_loading(),
             )
         row = self._details_buttons[opener]
+        # Round 6: the raw view lifts a write's content, nothing else.
+        self._details.raw_text = "content" if row.verdict_key in self._revealable_keys else None
+        self._details.reveal = self._reveal_hidden
         self._details_opener = opener
         self._details_area = self.query_one("#approval-details-page", TextArea)
         self._details_page_index = 0
@@ -828,11 +894,48 @@ class ChatApprovalCard(Container):
             generation=self._details_identity[2],
         )
 
+    def _toggle_hidden(self) -> None:
+        """Swap this round's write previews and Details to the raw content.
+
+        TASK-47887 security re-review: seeing what a write does outranks
+        hiding a secret. The state is local; nothing here is logged. Hiding
+        again works at any time; showing only while the round is open.
+        """
+        if not self._reveal_hidden and (
+            self._batch_submitted or self._batch_phase == "finishing"
+        ):
+            return
+        areas = [
+            area
+            for area in self.query(".approval-row-write-preview")
+            if getattr(area, "approval_preview", (None,))[0] == self._batch_generation
+            and "raw" in area.approval_preview[1]
+        ]
+        if not areas:
+            return
+        self._reveal_hidden = not self._reveal_hidden
+        for area in areas:
+            area.load_text(str(area.approval_preview[1]["raw" if self._reveal_hidden else "text"]))
+        for button in self.query(".approval-reveal-hidden"):
+            button.label = _REVEAL_LABELS[self._reveal_hidden]
+        if self._details is not None and self._current_details_identity() is not None:
+            self._details.set_reveal(self._reveal_hidden)
+
     def _paint_details_loading(self) -> None:
         self.query_one("#approval-details-status", Static).update("Preparing details")
-        self.query_one("#approval-details-page", TextArea).load_text("")
-        for name in ("previous", "next"):
-            self.query_one(f"#approval-details-{name}", Button).disabled = True
+        page = self.query_one("#approval-details-page", TextArea)
+        page.load_text("")
+        # Round 11: the label follows this row's reveal at once, and nothing
+        # can be pressed until its page paints; focus moves to the page, as
+        # a disabled button would leave nothing focused, and back once the
+        # page paints (round 12).
+        self.query_one("#approval-details-values", Button).label = _VALUES_LABELS[self._details.reveal_values]
+        buttons = [self.query_one(f"#approval-details-{name}", Button) for name in ("previous", "next", "values")]
+        self._details_refocus = next((button for button in buttons if button.has_focus), None)
+        if self._details_refocus is not None:
+            page.focus()
+        for button in buttons:
+            button.disabled = True
 
     def _paint_details_page(self, page: ApprovalDetailsPage) -> None:
         self._details_page_index = page.index
@@ -875,17 +978,34 @@ class ChatApprovalCard(Container):
         continuation = (
             " · More content available" if page.has_more else " · End of arguments"
         )
+        shown = self._details.reveal_values
+        hidden = (
+            " · Hidden values shown" if shown
+            else f" · {page.hidden} value{'s' * (page.hidden != 1)} hidden" if page.hidden
+            else ""
+        )
         self.query_one("#approval-details-status", Static).update(
-            f"Page {page.index + 1}{continuation}"
+            f"Page {page.index + 1}{continuation}{hidden}"
         )
         self.query_one("#approval-details-previous", Button).disabled = page.index == 0
         self.query_one("#approval-details-next", Button).disabled = not page.has_more
+        values = self.query_one("#approval-details-values", Button)
+        values.label = _VALUES_LABELS[shown]
+        values.disabled = not (shown or page.hidden)
+        refocus, self._details_refocus = self._details_refocus, None
+        if refocus is not None and self.app.focused in (None, area, refocus):
+            # The button pressed, else the other page button (round 13: on
+            # the last page, Close made more Enter presses close Details),
+            # else Close.
+            pages = [self.query_one(f"#approval-details-{name}", Button) for name in ("previous", "next")]
+            close = self.query_one("#approval-details-close", Button)
+            next(button for button in (refocus, *pages, close) if not button.disabled).focus()
 
     def _close_details(self, *, restore_focus: bool = False) -> None:
         if self._details is not None:
             self._details.close()
         self._details_identity = None
-        self._restore_details_scroll = None
+        self._restore_details_scroll = self._details_refocus = None
         for button in self.query("#approval-details-navigation Button"):
             button.display = False
         try:
@@ -1190,7 +1310,60 @@ class ChatApprovalCard(Container):
 
     # -- batch-approval API (task-5) -----------------------------------------
 
-    def set_batch(
+    def set_batch(self, calls: list[dict[str, Any]], **options: Any) -> None:
+        """Render a round's rows; see ``_render_batch``.
+
+        TASK-47887 review: ``_render_batch`` records the round id before it
+        builds rows. If a row fails, forget it, or every later sync for the
+        round returns early and the card stays empty until it auto-denies.
+        A ``QueryError`` (an unmounted card) still goes to the caller, which
+        swallows it and reports the sync undone. Any other error stops here,
+        so it never reaches the timer or ``call_from_thread``; only its type
+        is logged, because rows hold user content. The round is then denied
+        at once (security review): stale rows with dead buttons must not sit
+        on screen until the auto-deny.
+        """
+        try:
+            self._render_batch(calls, **options)
+        except Exception as exc:  # noqa: BLE001 - the round is denied below
+            self._batch_round_id = None
+            if isinstance(exc, QueryError):
+                raise
+            logger.warning(f"Approval card could not render a round ({type(exc).__name__})")
+            self._deny_unshowable(calls, options)
+
+    def _deny_unshowable(self, calls: list[dict[str, Any]], options: Mapping[str, Any]) -> None:
+        """Deny a round whose rows could not be built, with a reason the model reads."""
+        self._disable_batch_submit_controls()
+        round_id = options.get("round_id")
+        posts = round_id is not None and options.get("phase") != "finishing"
+        with suppress(NoMatches):
+            # Round 6: the last round's rows (raw content too) must not stay.
+            self.query_one("#approval-batch-rows", Vertical).remove_children(".approval-row")
+            self.query_one("#approval-title", Static).update(
+                "Couldn't show this request, so it was denied. Ask again."
+                if posts
+                else "Couldn't show this request, and this card can't answer it."
+            )
+        self._batch_round_id = round_id  # a re-sync of this round keeps the notice
+        if not posts:
+            return
+        view = options.get("view")
+        keys = (
+            [row.verdict_key for row in view.rows]
+            if view is not None
+            else [str(call.get("call_id") or call.get("llm_name") or "") for call in calls]
+        )
+        reason = "The approval card could not show this request."
+        self.post_message(
+            self.ApprovalDecided(
+                dict.fromkeys(keys, "deny"),
+                round_id=round_id,
+                denial_reasons=dict.fromkeys(keys, reason),
+            )
+        )
+
+    def _render_batch(
         self,
         calls: list[dict[str, Any]],
         *,
@@ -1264,6 +1437,7 @@ class ChatApprovalCard(Container):
         self._information_ready = False
         self._close_details()
         self._details_buttons = {}
+        self._revealable_keys = set()
         self._batch_view = view if normalized_phase != "finishing" else None
         self._draft = None
         if self._batch_view is not None:
@@ -1279,6 +1453,8 @@ class ChatApprovalCard(Container):
         self._batch_generation += 1
         generation = self._batch_generation
         self._batch_submitted = False
+        if round_id != self._batch_round_id:
+            self._reveal_hidden = False
         self._batch_round_id = round_id
         self._batch_phase = normalized_phase
         self._batch_calls_snapshot = [] if view is not None else deepcopy(calls)
@@ -1454,6 +1630,7 @@ class ChatApprovalCard(Container):
                 markup=False,
                 classes="approval-row-header",
             )
+            header_static.tooltip = _captured_row_ids(captured.get(names[-1]))
             # task-32278 AC#3: the badge's explanation is a line on the row,
             # directly under the header it explains, not a hover tooltip.
             reason_copy = format_approval_reason(entry)
@@ -1536,7 +1713,13 @@ class ChatApprovalCard(Container):
                 # Captured headers already show safe request facts. Originals are
                 # serialized only by the Details worker; keep the reuse slot empty.
                 args_preview.display = names[-1] not in captured
-                detail_children = [args_preview]
+                detail_children = [
+                    args_preview,
+                    *_write_preview_children(entry, generation, self._reveal_hidden),
+                ]
+                preview = entry.get("write_preview")
+                if isinstance(preview, Mapping) and "raw" in preview:
+                    self._revealable_keys.add(names[-1])
             effect_copy = format_approval_effects(entry)
             if effect_copy:
                 detail_children.append(
@@ -1749,6 +1932,8 @@ class ChatApprovalCard(Container):
         row = rows[0]
         if not row.is_mounted or row.query(".approval-row-full-command"):
             return False
+        if entry.get("tool_name") == "fs_write" or row.query(".approval-row-write-preview"):
+            return False  # TASK-47887: a write preview is rebuilt, never patched.
 
         try:
             header = row.query_one(".approval-row-header", Static)
@@ -1807,6 +1992,9 @@ class ChatApprovalCard(Container):
             else _format_row_header(entry)
         )
         header.update(base_header)
+        header.tooltip = _captured_row_ids(
+            self._batch_view.rows[0] if self._batch_view else None
+        )
         args.update("" if self._batch_view else _summarize_row_arguments(entry))
         args.display = self._batch_view is None
         if effect_widgets:
@@ -1947,12 +2135,17 @@ class ChatApprovalCard(Container):
         if (
             event.batch_generation != self._batch_generation
             or self not in event.button.ancestors
-            or self._batch_submitted
+        ):
+            return
+        if event.button.has_class("approval-reveal-hidden"):
+            self._toggle_hidden()  # Hide again works after a decision too
+        elif (
+            self._batch_submitted
             or self._batch_phase == "finishing"
             or not self._batch_names
         ):
             return
-        if button_id.startswith("approval-details-open-"):
+        elif button_id.startswith("approval-details-open-"):
             if event.button in self._details_buttons:
                 self._open_details(event.button)
         elif button_id.startswith("approval-details-"):
@@ -1968,6 +2161,9 @@ class ChatApprovalCard(Container):
                 self._details.request_page(max(0, self._details_page_index - 1))
             elif button_id == "approval-details-next":
                 self._details.request_page(self._details_page_index + 1)
+            elif button_id == "approval-details-values":
+                # This row only; the write reveal is the card's own (round 10).
+                self._details.set_reveal(self._details.reveal, values=not self._details.reveal_values)
         elif button_id == "approval-approve-all":
             event.stop()
             if self._bulk_once_available:

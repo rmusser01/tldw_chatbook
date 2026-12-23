@@ -330,10 +330,14 @@ async def test_command_rows_beside_temporary_messages_are_left_out_of_the_count(
         labels = (_UNSAVED_LABEL, "Unsent drafts")
         assert _counts(rows, labels) == {_UNSAVED_LABEL: len(real_unsaved)}, rows
         tabs_row = next(row for row in rows if row.startswith("Affected tabs:"))
-        saved_title = console._session._session_close_display_title(saved_id)
         temporary_title = console._session._session_close_display_title(temporary_id)
         assert f'"{temporary_title}"' in tabs_row
-        assert f'"{saved_title}"' not in tabs_row, tabs_row
+        # TASK-47884: both tabs can share one strip title ("Reply with exactly…"),
+        # so which tabs are listed is read from the content-free projection.
+        from tldw_chatbook.UI.Console_Modules.loss_inventory import console_quit_impact
+
+        listed = {loss.session_id for _label, loss in console_quit_impact(app.console_runtime).tabs}
+        assert temporary_id in listed and saved_id not in listed, (listed, tabs_row)
         # Quit's totals are exactly the per-tab close impacts' sum.
         impacts = [
             console._session._session_close_impact(session.id)

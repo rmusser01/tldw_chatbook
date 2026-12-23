@@ -81,6 +81,9 @@ ChatApprovalCard.ds-approval-card {
 .approval-row, .approval-row-controls {height:auto;min-height:$ds-size-1;width:$ds-width-fill;}
 .approval-row-header,.approval-row-args{width:$ds-width-fill;}
 .approval-row-full-command{width:$ds-width-fill;height:$ds-size-6;min-height:$ds-size-3;}
+/* TASK-47887: what a file write will contain, before it is allowed. */
+.approval-row-write-facts{width:$ds-width-fill;height:auto;}
+.approval-row-write-preview{width:$ds-width-fill;height:$ds-size-10;min-height:$ds-size-3;}
 /* task-32278: the row's reason line (why this is asking -- the visible
    replacement for the old header tooltip) and its scope line (what the
    selected decision commits to, and where to undo it). Both carry full
@@ -158,6 +161,12 @@ ChatApprovalCard.ds-approval-card {
 .approval-single.approval-options-open #approval-submit {
   display: block;
 }
+/* TASK-47888: with More options open, the decision list and Apply carry
+   every choice; the fast Allow once / Deny would repeat two of them. */
+.approval-single.approval-options-open .approval-row-fast-approve,
+.approval-single.approval-options-open .approval-row-fast-deny {
+  display: none;
+}
 #approval-request-summary, #approval-choices-hint {
   height: auto;
   width: $ds-width-fill;
@@ -219,7 +228,7 @@ ChatApprovalCard.ds-approval-card {
   height: $ds-size-3;
   width: $ds-width-fill;
 }
-#approval-details-navigation ApprovalActionButton, .approval-details-open {
+#approval-details-navigation ApprovalActionButton, .approval-details-open, .approval-reveal-hidden {
   width: auto;
   min-width: $ds-size-0;
   padding: $ds-space-0;

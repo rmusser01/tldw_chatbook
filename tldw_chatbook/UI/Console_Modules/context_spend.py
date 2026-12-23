@@ -1195,7 +1195,7 @@ class ConsoleContextSpendController:
         return state is not None and state.compaction_pause_forecast is not None
 
     def compaction_forecast_note(self) -> str:
-        """What the header, Inspect and an idle run chip say before a send.
+        """What the header badge and Inspect say before a send (not the run chip).
 
         TASK-33621.4 AC#3, owner decision 2026-11-20 ("ready, then may
         pause"): "May pause to compact" when an inexact forecast is over the

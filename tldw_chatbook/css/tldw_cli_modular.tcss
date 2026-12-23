@@ -3552,6 +3552,9 @@ ChatApprovalCard.ds-approval-card {
 .approval-row-header,.approval-row-args{width:$ds-width-fill;}
 .approval-row-full-command{width:$ds-width-fill;height:$ds-size-6;min-height:$ds-size-3;}
 
+.approval-row-write-facts{width:$ds-width-fill;height:auto;}
+.approval-row-write-preview{width:$ds-width-fill;height:$ds-size-10;min-height:$ds-size-3;}
+
 .approval-row-reason,.approval-row-scope,.approval-row-raw-label,.approval-row-raw-metadata,.approval-row-raw-warning,.approval-row-raw-scope{width:$ds-width-fill;height:auto;}
 
 .approval-row-decision{width:$ds-approval-decision-width;}
@@ -3606,6 +3609,11 @@ ChatApprovalCard.ds-approval-card {
 }
 .approval-single.approval-options-open #approval-submit {
   display: block;
+}
+
+.approval-single.approval-options-open .approval-row-fast-approve,
+.approval-single.approval-options-open .approval-row-fast-deny {
+  display: none;
 }
 #approval-request-summary, #approval-choices-hint {
   height: auto;
@@ -3667,7 +3675,7 @@ ChatApprovalCard.ds-approval-card {
   height: $ds-size-3;
   width: $ds-width-fill;
 }
-#approval-details-navigation ApprovalActionButton, .approval-details-open {
+#approval-details-navigation ApprovalActionButton, .approval-details-open, .approval-reveal-hidden {
   width: auto;
   min-width: $ds-size-0;
   padding: $ds-space-0;
@@ -8219,7 +8227,7 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
 .console-composer-menu-item:disabled {
     text-style: none;
     text-opacity: 1;
-    color: rgb(245,245,245);
+    color: $ds-text-disabled-readable;
 }
 
 .console-frame-solid, .console-frame-quiet { border: none !important; }

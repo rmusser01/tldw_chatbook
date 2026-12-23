@@ -148,17 +148,21 @@ class _App:
         self.conversation_local_marks_service = marks
         self.console_attention_updates: list[bool] = []
         self.notifications: list[tuple[str, str]] = []
+        self.notify_markup: list[bool] = []
         self.notify_failures = 0
         self.chachanotes_db: Any | None = None
 
     def set_console_attention_projection(self, value: bool) -> None:
         self.console_attention_updates.append(value)
 
-    def notify(self, message: str, *, severity: str = "information") -> None:
+    def notify(
+        self, message: str, *, severity: str = "information", markup: bool = True
+    ) -> None:
         if self.notify_failures:
             self.notify_failures -= 1
             raise RuntimeError("notification renderer unavailable")
         self.notifications.append((message, severity))
+        self.notify_markup.append(markup)
 
 
 def test_runtime_attention_is_receipt_or_hidden_decision_and_exact_ack() -> None:
@@ -414,7 +418,71 @@ def test_terminal_notice_is_sanitized_severity_aware_and_retries_after_failure()
         "/private/path",
     ):
         assert secret not in rendered
+    # Console is not on screen here, so "Return to Console" is the way back.
     assert "Return to Console" in rendered
+    # TASK-47883: the copy can carry a tab title, so it is never markup.
+    assert app.notify_markup == [False, False]
+
+
+def test_terminal_notice_names_the_other_tab_while_console_shows() -> None:
+    """TASK-47883: Console on screen, the turn ended in another open tab.
+
+    "Return to Console" told a user already on Console to go where they were;
+    the toast names the tab instead. A title is user text, so it is passed
+    as plain text (markup off), and one line.
+    """
+    marks = _Marks((("conv-a", RECEIPT_A),))
+    app = _App(marks)
+    app.chachanotes_db = SimpleNamespace(
+        get_messages_for_conversation=lambda _conversation_id, **_kwargs: [
+            {
+                "metadata_json": MessageMetadata(
+                    terminal_receipt_id=RECEIPT_A
+                ).to_json(),
+                "assistant_generation_state": "failed",
+            }
+        ]
+    )
+    runtime = ConsoleRuntime(app)
+    sessions = [
+        SimpleNamespace(id="shown", persisted_conversation_id="conv-x", title="Notes"),
+        SimpleNamespace(
+            id="other", persisted_conversation_id="conv-a", title="Pac-Man [b]\nbuild"
+        ),
+    ]
+    runtime.set_chat_store(
+        SimpleNamespace(active_session_id="shown", sessions=lambda: sessions)
+    )
+    runtime._console_is_on_screen = lambda: True
+
+    assert runtime.recompute_console_attention() is True
+    assert app.notifications == [
+        (
+            'A Console turn failed in the "Pac-Man [b] build" tab. '
+            "Switch to it to review.",
+            "error",
+        )
+    ]
+    assert app.notify_markup == [False]
+
+
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [("", "Untitled chat"), ("A rather long chat title here", "A rather long chat…")],
+)
+def test_terminal_notice_names_a_tab_as_its_strip_does(stored: str, shown: str) -> None:
+    """TASK-47883 review: the toast cut titles at 40 characters and called a
+    blank one "Untitled"; the strip and the loss dialogs say otherwise."""
+    from tldw_chatbook.Chat.console_terminal_notice import terminal_notice_copy
+
+    store = SimpleNamespace(
+        sessions=lambda: [
+            SimpleNamespace(id="other", persisted_conversation_id="conv-a", title=stored)
+        ]
+    )
+    assert terminal_notice_copy(
+        failed=False, console_on_screen=True, store=store, conversation_id="conv-a"
+    ) == f'A Console turn completed in the "{shown}" tab. Switch to it to review.'
 
 
 def test_mark_query_failure_preserves_last_known_attention_and_notice_dedupe() -> None:

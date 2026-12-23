@@ -497,12 +497,13 @@ async def test_a_held_send_reads_blocked_and_after_cancel_the_pause_is_forecast(
             await settle(lambda: badge() == COMPACTION_PAUSE_FORECAST_COPY)
             assert run_line() == "Pauses for compaction"
             assert badge() == COMPACTION_PAUSE_FORECAST_COPY
-            # The status strip's first segment, which every width shows
-            # (live 2026-10-29: at 80x24 the header badge is just "Ready").
-            assert console._native_run_status_copy() == "Pauses for compaction"
+            # TASK-47881: said once, by the badge (narrow widths have shown
+            # its short word "Pauses" since 2026-11-23); the run chip and the
+            # Context chip's label no longer repeat it.
+            assert "ause" not in console._native_run_status_copy()
             chip = console._context_spend._build_console_cost_state()
-            assert chip.label.startswith(COMPACTION_PAUSE_FORECAST_COPY)
-            # The tooltip opens with the label's own words (dev's read
+            assert COMPACTION_PAUSE_FORECAST_COPY not in chip.label
+            # The tooltip opens with the badge's own words (dev's read
             # "Estimated next send pauses for compaction approval", which
             # this pin no longer matched), then says who decides.
             assert "Next send pauses to compact (estimated ~" in chip.tooltip
@@ -524,8 +525,9 @@ async def test_a_default_agent_chat_reads_ready_then_may_pause_and_the_send_hold
     exists. On dev, from the first exchange on, the header read "Compaction
     forecast unavailable" and Inspect's Run line "Forecast unavailable".
     Below the displayed trigger it now reads Ready. Once the estimated
-    history is over the trigger, the header, the Run line and the Context
-    chip read "May pause to compact", and the next send is held on the card.
+    history is over the trigger, the header and the Run line read "May pause
+    to compact" (the Context chip's tooltip explains it, TASK-47881), and the
+    next send is held on the card.
     The copy is pinned literally so this collects, and fails, on dev.
     """
     from Tests.UI.test_console_native_chat_flow import _sync_console_control_bar_now
@@ -596,7 +598,8 @@ async def test_a_default_agent_chat_reads_ready_then_may_pause_and_the_send_hold
             assert badge() == "May pause to compact", badge()
             assert run_line() == "May pause to compact"
             chip = console._context_spend._build_console_cost_state()
-            assert chip.label.startswith("May pause to compact · "), chip.label
+            # TASK-47881: the badge says it once; the chip's tooltip explains.
+            assert "May pause to compact" not in chip.label, chip.label
             assert "May pause to compact: the estimated history (~" in chip.tooltip
             assert "you approve before anything is summarized" in chip.tooltip
 

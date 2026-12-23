@@ -299,7 +299,7 @@ def test_captured_url_targets_redact_query_credentials_without_changing_inputs()
     ]
     rows = capture(*calls).rows
     for index, (row, call) in enumerate(zip(rows, calls)):
-        expected = prefix + f"{index}.md?api_key=%2A%2A%2A&page=2"
+        expected = prefix + f"{index}.md?api_key=***&page=2"  # as written (round 16)
         assert row.targets == (expected,)
         assert row.argument_sets == (call.arguments,)
         assert f"synthetic-{index}" in next(iter(call.arguments.values()))
@@ -318,19 +318,23 @@ def test_captured_view_masks_deeply_nested_url_values(separator, component):
     assert target.startswith(prefix)
     while target.startswith(prefix):
         target = parse_qs(getattr(urlsplit(target), component))["next"][0]
-    assert target == "***"
+    # Round 20 (TASK-47887): a ``?`` globs, so a remainder past the depth
+    # cap that holds one is no inert word and shows; after ``#`` it hides.
+    assert target == ("x:deep-tail" if separator == "?" else "***")
     assert row.argument_sets == ({"url": original},)
     assert call.arguments == {"url": original}
 
 
-def test_captured_view_preserves_shallow_nested_url_masks():
+def test_captured_view_masks_a_nested_url_whole_where_it_stands():
+    """Round 16: the outer URL is never re-serialized, so a nested URL that
+    hides anything is masked whole, in place."""
     inner = "x:?token=synthetic-credential&page=2"
     original = f"x:?next={quote(inner, safe='')}#return={quote(inner, safe='')}"
     row = capture(pending(owner=authority(), args={"url": original})).rows[0]
 
     (target,) = row.targets
     parts = urlsplit(target)
-    expected = ["x:?token=%2A%2A%2A&page=2"]
+    expected = ["***"]
     assert parse_qs(parts.query)["next"] == expected
     assert parse_qs(parts.fragment)["return"] == expected
     assert row.argument_sets == ({"url": original},)

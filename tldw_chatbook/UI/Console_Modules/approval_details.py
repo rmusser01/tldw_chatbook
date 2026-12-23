@@ -10,7 +10,7 @@ from threading import Event
 from typing import TYPE_CHECKING
 from unicodedata import category
 
-from tldw_chatbook.MCP.redaction import redact_args, redact_mapping
+from tldw_chatbook.MCP.redaction import redact_for_review
 
 if TYPE_CHECKING:
     from tldw_chatbook.Chat.approval_presentation import ApprovalRowView
@@ -27,6 +27,16 @@ class ApprovalDetailsPage:
     index: int
     text: str
     has_more: bool
+    hidden: int = 0  # values the redaction hid in this row (round 10)
+
+
+def _hidden_values(raw: object, safe: object) -> int:
+    """How many leaf values of ``raw`` the redaction changed."""
+    if isinstance(raw, Mapping) and isinstance(safe, Mapping):
+        return sum(_hidden_values(item, safe.get(key)) for key, item in raw.items())
+    if isinstance(raw, (list, tuple)) and isinstance(safe, (list, tuple)):
+        return sum(map(_hidden_values, raw, safe))
+    return int(raw is not safe and raw != safe)
 
 
 def iter_redacted_details(
@@ -34,6 +44,9 @@ def iter_redacted_details(
     *,
     page_chars: int = 4096,
     targets: Sequence[str] = (),
+    raw_text: str | None = None,
+    reveal: bool = False,
+    reveal_values: bool = False,
 ) -> Iterator[ApprovalDetailsPage]:
     """Encode all captured sets incrementally after display-only redaction.
 
@@ -42,6 +55,11 @@ def iter_redacted_details(
         page_chars: Maximum characters in each displayed page.
         targets: Complete already-redacted captured display targets; when supplied,
             prepend a target record without changing the default argument-list shape.
+        raw_text: The top-level text the card can show raw (a write's
+            ``content``); every other value stays redacted (round 6).
+        reveal: The approver asked to see ``raw_text`` unredacted and uncapped.
+        reveal_values: The approver asked to see this row's arguments raw,
+            every value of them (round 10: any over-hiding is recoverable).
 
     Yields:
         Complete consecutive pages of one JSON array, or a safe error page.
@@ -50,26 +68,40 @@ def iter_redacted_details(
         raise ValueError("Invalid page size")
     encoder = json.JSONEncoder(ensure_ascii=False, indent=2)
 
-    def chunks() -> Iterator[str]:
+    def shown(arguments: Mapping[str, object]) -> Mapping[str, object]:
+        if reveal_values:
+            return dict(arguments)  # the capture's top level is read-only
+        # Text hides each secret span, as the write preview does (TASK-47887
+        # reviews), and all of it: the page view reaches every character.
+        # Rules A and B apply at every level (round 7).
+        raw = arguments.get(raw_text) if reveal and raw_text else None
+        safe = redact_for_review(
+            {key: "" if key == raw_text and isinstance(raw, str) else value
+             for key, value in arguments.items()},
+            path=arguments.get("path"),
+        )
+        if isinstance(raw, str):
+            safe[raw_text] = raw
+        return safe  # an argv list reads as redact_args reads it (round 18)
+
+    def chunks(sets: Sequence[Mapping[str, object]]) -> Iterator[str]:
         yield "["
         if targets:
             yield from encoder.iterencode({"captured_targets": targets})
-        for index, arguments in enumerate(argument_sets):
+        for index, safe in enumerate(sets):
             if index or targets:
                 yield ","
-            display_arguments = dict(arguments)
-            argv = display_arguments.get("argv")
-            if isinstance(argv, (list, tuple)) and all(
-                isinstance(arg, str) for arg in argv
-            ):
-                display_arguments["argv"] = redact_args(argv)
-            yield from encoder.iterencode(redact_mapping(display_arguments))
+            yield from encoder.iterencode(safe)
         yield "]"
 
     buffer = ""
     index = 0
     try:
-        for chunk in chunks():
+        # Every set is redacted before the first page, so each page can say
+        # how many values the row hides (round 10).
+        sets = [shown(arguments) for arguments in argument_sets]
+        hidden = sum(map(_hidden_values, argument_sets, sets))
+        for chunk in chunks(sets):
             # Keep JSON whitespace and ordinary Unicode literal; prevent TextArea
             # line splitting, bidi controls and unencodable surrogates in data.
             chunk = "".join(
@@ -84,10 +116,10 @@ def iter_redacted_details(
                 buffer += chunk[offset : offset + count]
                 offset += count
                 if len(buffer) > page_chars:
-                    yield ApprovalDetailsPage(index, buffer[:page_chars], True)
+                    yield ApprovalDetailsPage(index, buffer[:page_chars], True, hidden)
                     index += 1
                     buffer = buffer[page_chars:]
-        yield ApprovalDetailsPage(index, buffer, False)
+        yield ApprovalDetailsPage(index, buffer, False, hidden)
     except Exception:  # noqa: BLE001 - malformed captures expose only a safe error page
         yield ApprovalDetailsPage(index, _UNAVAILABLE, False)
 
@@ -115,6 +147,9 @@ class ApprovalDetailsController:
         self._requested = 0
         self._cancel = Event()
         self._pages: OrderedDict[int, ApprovalDetailsPage] = OrderedDict()
+        self.reveal = False  # the card's raw view: local, never logged or kept
+        self.raw_text: str | None = None  # the one value that view lifts
+        self.reveal_values = False  # this row's raw arguments; reset on close
 
     def open(
         self, row: ApprovalRowView, *, round_id: str, revision: int, generation: int
@@ -150,13 +185,17 @@ class ApprovalDetailsController:
         arguments = self._arguments
         targets = self._targets
         post_page = self._post_page
+        reveal, raw_text, reveal_values = self.reveal, self.raw_text, self.reveal_values
 
         # shortcut: replay from the capture after two-page cache eviction; retain a
         # worker-owned iterator if measured navigation cost warrants more state.
         def prepare() -> None:
             if cancel.is_set():
                 return
-            for page in iter_redacted_details(arguments, targets=targets):
+            for page in iter_redacted_details(
+                arguments, targets=targets, raw_text=raw_text, reveal=reveal,
+                reveal_values=reveal_values,
+            ):
                 if cancel.is_set():
                     return
                 if page.index == index:
@@ -188,6 +227,18 @@ class ApprovalDetailsController:
         self._paint_page(page)
         return True
 
+    def set_reveal(self, reveal: bool, *, values: bool | None = None) -> None:
+        """Swap between redacted and raw pages; repaint the current page.
+
+        ``values`` swaps the row's whole raw view (round 10); ``close``
+        resets it, so it never outlives this row's Details.
+        """
+        self.reveal = reveal
+        if values is not None:
+            self.reveal_values = values
+        self._pages.clear()
+        self.request_page(self._requested)
+
     def close(self) -> None:
         """Cancel cooperatively and release every prepared page/capture reference."""
         self._cancel.set()
@@ -195,3 +246,4 @@ class ApprovalDetailsController:
         self._arguments = ()
         self._targets = ()
         self._pages.clear()
+        self.reveal_values = False

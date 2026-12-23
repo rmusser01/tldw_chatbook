@@ -2045,7 +2045,7 @@ class LifecycleMixin:
                 return True
             dialog = ConfirmationDialog(
                 title="Quit Chatbook?",
-                message=loss_inventory.quit_dialog_message(impact),
+                message=loss_inventory.quit_dialog_message(impact, runtime.chat_controller.store),
                 confirm_label="Quit",
                 cancel_label="Stay",
             )

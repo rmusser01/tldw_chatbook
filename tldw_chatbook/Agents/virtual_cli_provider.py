@@ -417,11 +417,8 @@ class VirtualCliProvider:
             # `_arg_rule_allows_safe` short-circuit) -- non-matching
             # arguments for the same command still ask.
             return None
-        owner = self._presentation_authority
-        if owner is not None and authority is not None:
-            owner = replace(owner, location_label=authority.alias)
-        return MCPPendingCall(
-            presentation_authority=owner,
+        gate = MCPPendingCall(
+            presentation_authority=self._presentation_authority,
             llm_name=VIRTUAL_CLI_TOOL_NAME,
             server_key=VIRTUAL_CLI_SERVER_KEY,
             tool_name=command,
@@ -438,6 +435,12 @@ class VirtualCliProvider:
             legacy_observation_key=not bool(call.call_id),
             effects=approval_effects_for_tool(hub),
         )
+        if authority is None:
+            return gate
+        from .local_approval_state import locate_gate  # TASK-47886
+
+        siblings = tuple(admitted.root for admitted in (self._admitted_roots or {}).values())
+        return locate_gate(gate, authority.root, siblings)
 
     def apply_batch_decisions(
         self,

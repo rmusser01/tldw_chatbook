@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import shlex
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -12,7 +13,12 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
 from unicodedata import category
 
-from tldw_chatbook.MCP.redaction import redact_args, redact_mapping
+from tldw_chatbook.MCP.redaction import (
+    is_secret_name,
+    redact_args,
+    redact_for_review,
+    redact_text_spans,
+)
 
 if TYPE_CHECKING:
     from tldw_chatbook.Agents.mcp_tool_provider import MCPPendingCall
@@ -32,6 +38,8 @@ class ApprovalAuthority:
     stamp_domain: Literal["call", "tool_name", "shared_group"]
     revocation_label: str
     inherits_default: bool = False
+    #: TASK-47886 review: the folder's full path or SSH locator, for hover only.
+    location_detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -83,14 +91,98 @@ _ACTIONS = {
 }
 
 
+def _literal(char: str, keep: str = "") -> str:
+    """One character as shown: controls, bidi, zero-width and surrogate
+    characters become visible escapes unless ``keep`` names them."""
+    if char not in keep and category(char) in {"Cc", "Cf", "Cs", "Zl", "Zp"}:
+        return char.encode("unicode_escape").decode("ascii")
+    return char
+
+
 def display_literal(value: str) -> str:
     """Expose line, terminal and Unicode formatting controls in display facts."""
-    return "".join(
-        char.encode("unicode_escape").decode("ascii")
-        if category(char) in {"Cc", "Cf", "Cs", "Zl", "Zp"}
-        else char
-        for char in value
-    )
+    return "".join(_literal(char) for char in value)
+
+
+#: TASK-47887: how much of a file write the card shows. Only the output of
+#: this many original characters is shown, so a hidden span's shrink cannot
+#: pull part of a later secret into view (security re-review).
+WRITE_PREVIEW_BYTES = 64 * 1024
+_WRITE_ACTIONS = {
+    "create": "Creates a new file",
+    "overwrite": "Overwrites the existing file",
+    "dry_run": "Dry run: nothing is written",
+    "refused": "Will be refused: the file already exists",
+    "repeat": "Creates the file, or overwrites it if an earlier call here writes it first",
+    "guarded_repeat": "Creates the file; refused if an earlier call here creates it first",
+}
+
+
+def _escaped_prefix(text: str) -> tuple[str, bool]:
+    """Escaped preview text within 64 KB, and whether it was cut there.
+
+    CRLF reads as one line break; every other control, bidi and zero-width
+    character shows as an escape, and the cut never splits one.
+    """
+    pieces, used = [], 0
+    for char in text.replace("\r\n", "\n"):
+        piece = _literal(char, keep="\n\t")
+        used += len(piece.encode("utf-8"))
+        if used > WRITE_PREVIEW_BYTES:
+            return "".join(pieces), True
+        pieces.append(piece)
+    return "".join(pieces), False
+
+
+def _write_preview(call: MCPPendingCall, disposition: str) -> dict[str, str] | None:
+    """The fs_write card's facts line and preview, built on the run's worker.
+
+    TASK-47887 reviews: counts survive a lone surrogate. Each secret span of
+    the first 64 K characters is hidden (as in Details) and counted with the
+    lines it covers. When something is hidden or cut, ``raw`` carries the
+    same prefix unredacted, escaped the same way, for the card's reveal.
+    """
+    content = (call.arguments or {}).get("content")
+    if call.tool_name != "fs_write" or not isinstance(content, str):
+        return None
+    lines = content.count("\n") + (not content.endswith("\n") and bool(content))
+    size = len(content.encode("utf-8", "surrogatepass"))
+    # Its file's name says how its lines read (round 7: .env; round 12: Rule C).
+    redacted = redact_text_spans(content, limit=WRITE_PREVIEW_BYTES, path=(call.arguments or {}).get("path"))
+    text, cut = _escaped_prefix(redacted.text)
+    cut = cut or len(content) > WRITE_PREVIEW_BYTES
+    action = _WRITE_ACTIONS.get(disposition, "Writes the file")
+    facts = f"{action} · {lines:,} lines · {size:,} bytes"
+    if cut:
+        facts += " · preview cut at 64 KB"
+    if redacted.secrets:
+        facts += f" · {redacted.secrets} hidden"
+        facts += f" ({redacted.lines:,} lines)" if redacted.lines else ""
+    if not (cut or redacted.secrets):
+        return {"facts": facts, "text": text}
+    facts += " · Show hidden below"  # ADR-299: no chord; the button is focusable
+    return {"facts": facts, "text": text, "raw": _escaped_prefix(content[:WRITE_PREVIEW_BYTES])[0]}
+
+
+def _write_previews(pending: Sequence[MCPPendingCall]) -> list[dict[str, str] | None]:
+    """Each call's write preview; a later write to a path this batch already
+    writes cannot promise to create it (TASK-47887 review)."""
+    seen: set[tuple[str, object, str]] = set()
+    previews = []
+    for call in pending:
+        disposition = str(getattr(call, "write_disposition", "") or "")
+        args = call.arguments or {}
+        if call.tool_name == "fs_write":
+            # ponytail: same spelling after normpath only; "a" vs "/root/a" is
+            # not matched. Carry the resolved target if that case matters.
+            key = (call.server_key, args.get("root_alias"), os.path.normpath(str(args.get("path", ""))))
+            if key in seen and disposition == "create":
+                guarded = args.get("expected_absent") is True
+                disposition = "guarded_repeat" if guarded else "repeat"
+            if disposition in ("create", "overwrite", ""):
+                seen.add(key)  # only a write that can land changes the path
+        previews.append(_write_preview(call, disposition))
+    return previews
 
 
 def profile_authority(
@@ -155,10 +247,13 @@ def _capture_arguments(call: MCPPendingCall) -> Mapping[str, object]:
 
 def _display_target(arguments: Mapping[str, object], provider_kind: str) -> str:
     """Keep identifying targets complete and label bounded parameter excerpts."""
-    safe = redact_mapping(dict(arguments or {}))
-    if provider_kind == "virtual_cli" and isinstance(safe.get("argv"), (list, tuple)):
-        tokens = [str(safe.get("command", "")), *(str(value) for value in safe["argv"])]
-        return shlex.join(redact_args(tokens))
+    # Round 7: Rules A and B, as in Details, on only what is shown; a token
+    # in a path hides the token, not the traversal after it.
+    arguments = dict(arguments or {})
+    argv = arguments.get("argv")
+    if provider_kind == "virtual_cli" and isinstance(argv, (list, tuple)):
+        tokens = [str(arguments.get("command", "")), *(str(value) for value in argv)]
+        return shlex.join(redact_args(tokens, secret_name=is_secret_name))
     for key in (
         "path",
         "file_path",
@@ -170,8 +265,12 @@ def _display_target(arguments: Mapping[str, object], provider_kind: str) -> str:
         "destination",
         "filename",
     ):
-        if key in safe:
-            return str(safe[key])
+        if key in arguments:
+            return str(redact_for_review({key: arguments[key]})[key])
+    # Argv as redact_args reads it (round 6, round 18); round 19 (m3): only
+    # what the preview's bytes can show, read as a cut text is (no secret
+    # across the cut shows; a megabyte argument cost about a second).
+    safe = redact_for_review(arguments, limit=_PARAMETER_PREVIEW_BYTES)
     text = display_literal(json.dumps(safe, ensure_ascii=False, default=str))
     encoded = text.encode("utf-8")
     if len(encoded) > _PARAMETER_PREVIEW_BYTES:
@@ -251,6 +350,7 @@ def capture_approval_view(
             owner,
             profile_label=display_literal(owner.profile_label),
             location_label=display_literal(owner.location_label),
+            location_detail=display_literal(owner.location_detail),
             revocation_label=display_literal(owner.revocation_label),
         )
         action = first.tool_name
@@ -294,6 +394,30 @@ def capture_approval_view(
         ),
         bool(captured) and all("deny" in row.legal_decisions for row in captured),
     )
+
+
+def name_workspace_profiles(
+    view: ApprovalBatchView, workspace_name: Callable[[str], str | None]
+) -> ApprovalBatchView:
+    """Show a workspace's own profile (``ws-<workspace id>``) by its name.
+
+    TASK-47886: cards read 'Profile: ws-workspace-local-1'. The id stays on
+    ``profile_id`` for the hover detail; other profiles keep their label.
+    """
+    rows = []
+    for row in view.rows:
+        owner = row.authority
+        profile_id = owner.profile_id or ""
+        try:
+            name = workspace_name(profile_id[3:]) if profile_id.startswith("ws-") else None
+        except Exception:  # noqa: BLE001 - the profile id stays the label
+            name = None
+        if name:
+            label = name if name.lower().endswith("workspace") else f"{name} workspace"
+            row = replace(row, authority=replace(owner, profile_label=display_literal(label)))
+        rows.append(row)
+    rows = tuple(rows)
+    return view if rows == view.rows else replace(view, rows=rows)
 
 
 def scope_copy(row: ApprovalRowView, decision: str) -> str:
@@ -392,10 +516,11 @@ def _build_approval_payload(
                 "full_command": call.full_command,
                 "warning": call.warning,
                 "scope_notice": call.scope_notice,
+                "write_preview": write_preview,
                 "rationale": str(getattr(call, "rationale", "") or ""),
                 "description": str(getattr(call, "description", "") or ""),
             }
-            for call in pending
+            for call, write_preview in zip(pending, _write_previews(pending))
         ],
         "timeout_seconds": timeout_seconds,
         "deadline_monotonic": deadline,

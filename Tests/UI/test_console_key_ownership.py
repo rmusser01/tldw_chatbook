@@ -36,7 +36,7 @@ from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
-from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole, message_dom_token
 from tldw_chatbook.Chat.console_conversation_actions import ConversationMenuTarget
 from tldw_chatbook.Chat.console_workspace_actions import WorkspaceMenuTarget
 from tldw_chatbook.UI.Console_Modules import composer_run_controls as run_controls
@@ -1056,3 +1056,52 @@ async def test_terminal_escape_ownership_keeps_the_composer_cue_truthful(
             assert _COMPOSER_CUE in painted, (visible.content_size, painted)
     finally:
         manager.finalize_shutdown()
+
+
+@pytest.mark.asyncio
+async def test_assistant_more_opens_by_mouse_and_by_keyboard_at_235x52():
+    """TASK-47890: More… on an assistant message 'appeared not to open' in the
+    2026-12-19 walkthrough. At 235x52, with the answer long enough to put its
+    actions at the foot of the viewport, both a click and Enter open the menu
+    on screen."""
+    host = _host()
+    async with host.run_test(size=(235, 52)) as pilot:
+        console, composer, transcript = await _mounted(host, pilot, messages=False)
+        store = console._ensure_console_chat_store()
+        session_id = store.active_session_id
+        store.append_message(session_id, role=ConsoleMessageRole.USER, content="q")
+        answer = store.append_message(
+            session_id,
+            role=ConsoleMessageRole.ASSISTANT,
+            content="\n\n".join(f"Paragraph {n}." for n in range(40)),
+        )
+        await console._sync_native_console_chat_ui()
+        await _wait_for(
+            pilot,
+            lambda: len(transcript._visible_messages()) == 2,
+            "the seeded messages never reached the transcript",
+        )
+        transcript.select_message(answer.id)
+        selector = f"#console-message-action-more-{message_dom_token(answer.id)}"
+        await _wait_for(pilot, lambda: bool(transcript.query(selector)), "no More…")
+        more = transcript.query_one(selector, Button)
+        more.scroll_visible(animate=False)
+        await pilot.pause()
+
+        def menu_on_screen() -> bool:
+            menus = message_more_menus_on_screen(console)
+            return bool(menus) and bool(
+                menus[0].region.intersection(console.region).area
+            )
+
+        await pilot.click(more)
+        await _wait_for(pilot, menu_on_screen, "a click on More… opened no menu")
+        await pilot.press("escape")
+        await _wait_for(
+            pilot, lambda: not message_more_menus_on_screen(console), "menu stayed"
+        )
+
+        more.focus()
+        await _wait_for(pilot, lambda: console.focused is more, "More never focused")
+        await pilot.press("enter")
+        await _wait_for(pilot, menu_on_screen, "Enter on More… opened no menu")

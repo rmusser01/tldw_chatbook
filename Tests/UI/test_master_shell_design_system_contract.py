@@ -266,15 +266,14 @@ def test_disabled_menu_rows_survive_textuals_compounded_dim():
     )
     body = match.group(1)
 
-    colour = re.search(r"color:\s*rgb\((\d+),\s*(\d+),\s*(\d+)\)", body)
-    assert colour, "the disabled colour must be stated explicitly, not left to a token"
-    channels = [int(c) for c in colour.groups()]
-    # Textual halves it; the post-dim value must still clear 3:1 on the
-    # modal's near-black background, which needs ~123+ after halving.
-    assert min(channels) >= 240, (
-        f"disabled colour {channels} is too dark to survive Textual's dim "
-        f"halving -- it would render near {min(channels) // 2}, measured "
-        "1.25:1 at rgb(150,150,150)"
+    # TASK-47889: the literal rgb(245,245,245) that stood here never painted.
+    # `Button.-style-default:disabled` (components/_buttons.tcss) outranks
+    # this rule on specificity and paints $ds-text-disabled-readable, which
+    # the compositor measured at 3.67:1 or better across the five themes in
+    # test_console_modal_theme_frames.py, where the legibility floor lives.
+    colour = re.search(r"color:\s*([^;]+);", body)
+    assert colour and colour.group(1).strip() == "$ds-text-disabled-readable", (
+        "the disabled colour must be the design-system token Button paints"
     )
 
 

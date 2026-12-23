@@ -629,12 +629,305 @@ navigation remain available.
 ![The approval card with a captured file request](../images/console/approval-card.svg)
 
 The card shows the captured action and targets, permission profile and location.
+A workspace's own profile is named after the workspace ("Pac-Man workspace"),
+and a workspace folder by its folder name. When two of the run's folders share a
+name, the card adds parent folders until they differ ("a/src", "b/src"). A folder
+on a remote host names the host ("src on devbox"). It adds the user or the
+port only when another folder with the same host and path differs in it ("src
+on alice@devbox", "src on devbox:2222"), and its effects line says
+**on the remote host** instead of **local data**. Hover the line for the
+folder's full path or SSH address and the profile id that Settings ▸ Tools &
+MCP ▸ Permissions lists; open **Details** for the folder id when the call named
+one.
 A grouped row covers every captured call sharing that verdict; its count is not
 limited to the calls currently visible. **Details** opens complete redacted
 captured inputs in read-only pages. **Previous** and **Next** expose the rest,
 with an explicit continuation label. It uses the captured data without new file
 reads or network calls. Raw shell retains its separate complete-command viewport
 and danger warnings.
+
+A **Write file** card also says what the write does: it creates a new file,
+overwrites an existing one, is a dry run that writes nothing, or will be refused
+because it requires the file to be absent. It also gives the size in lines and
+bytes, and shows the content in a scrollable read-only preview (the first 64 KB).
+This is checked when the request is captured, including a request made while a tool runs. When an earlier call in
+the same card writes the same path, the later one says it creates the file or
+overwrites what that call wrote; if it requires the file to be absent, it says
+it is refused if the earlier call creates the file first. A dry run does not
+count as an earlier write. For a folder on a remote host the card just says
+"Writes the file". The preview keeps line breaks (a Windows CRLF reads as one)
+and tabs, and shows every other control, bidi and zero-width character as a
+visible escape (`\x1b`, `\u202e`), so file content cannot move the cursor or
+set the clipboard. Each credential in the content is hidden as `***` in the
+preview and in **Details**. That covers API keys and tokens to their last
+character, a URL's password or secret query value, an `Authorization:`
+header's credential after `Bearer`, `Basic` or `token`, and the value of a
+secret-named key. In a file's text `curl -u`'s password shows as written
+(`curl -u admin:S1 https://h`): telling where `curl` is the command takes
+the shell's whole grammar, and each simpler reading let a command hide that
+the shell ran as something else (`sed -u s:...:...:e` runs its script). In
+a tool's argument list it is hidden, as described below.
+
+A header's credential is one base64-style word that ends there, so
+`Authorization: token PATH=ab:/abs/bin` shows. Two rules decide the last case:
+
+- The key's last word must name a secret, such as `DB_PASSWORD`, `api_key`,
+  `clientSecret`, `pin` or `passcode`. Trailing words such as `_PROD`,
+  `_TEST`, `_value`, `_hash`, `_b64` or `_v2` are skipped first, so
+  `API_KEY_PROD`, `password_hash` and Rails' `SECRET_KEY_BASE` count. A bare
+  `key`, `session` or `auth` needs a word before it that makes it a secret
+  (`api_key`, `session_key`, `basic_auth`), so `{"key": "users/123"}` or
+  `{"session": "work"}` shows. A plural counts as its singular
+  (`passwords`, `apiKeys`), except `pins` and `tokens`: `gpio_pins` shows,
+  and `tokens` is secret only after a word such as `access`, `refresh` or
+  `api` (`access_tokens`), so `max_tokens` shows. `totp` is secret. A `code`
+  is secret only after `pin`, `otp`, `mfa`, `2fa`, `oauth`, `login`,
+  `reset`, `recovery`, `backup`, `one_time` or a similar word (`pin_code`,
+  `recovery_codes`), so `code`, `status_code` and `exit_code` show. A key
+  like `EXFIL_TOKEN_HOST`, `token_endpoint`, `TOKEN_TTL` or
+  `credential_process` only mentions one, so its value stays readable. A
+  `value` next to a secret `name`, before or after it, is a secret too:
+  Kubernetes `- name: DB_PASSWORD` then `value: hunter2`, and JSON
+  `{"name": "DB_PASSWORD", "value": "hunter2"}`. A public key is never hidden,
+  whatever its key is named, since it grants access rather than being a
+  secret. It must be whole public keys as `authorized_keys` holds them: each
+  line has a type (`ssh-ed25519`, `ssh-rsa`, `ssh-dss`, `ecdsa-sha2-nistp256`,
+  `sk-…@openssh.com`, or a `…-cert-v01@openssh.com` certificate), an `AAAA…`
+  body and an optional comment, perhaps after options such as `no-pty` or
+  `command="…"` (which then show too). RFC 4716
+  `---- BEGIN SSH2 PUBLIC KEY ----` blocks count too. `#` comment lines and
+  blank lines may sit between keys only under an SSH name such as `ssh_keys`,
+  `authorized_keys`, `known_hosts`, `public_key` or `pubkey`: its last word
+  is `key`, `keys`, `pubkey` or `pubkeys` (or it ends in `known_hosts`), and
+  no other word in it names a secret, so `ssh_password`, `ssh_private_key`
+  and `ssh_api_key` are not SSH names. A tool argument named `password` that
+  holds `ssh-rsa hunter2`, a comment on its own, or a comment line first is
+  still hidden whole; in a file's text those hold a space, so they show (see
+  the next point).
+- The value, quoted or not, must be one inert word: no whitespace of any
+  kind (the Unicode line breaks NEL, LS and PS included), no shell
+  characters such as `|`, `;`, `&`, `(` or a backtick, no quote or
+  backslash (a hidden one would change how the rest of the line reads),
+  nothing a shell expands into a path or more words: no `$` at all
+  (`env$IFS/abs/x` splits into `env /abs/x`), no `{` (bash, run as `sh` too,
+  runs `{env,/abs/x}` as `env /abs/x`), no `*`, `?` or `[`, and no `=` first
+  (zsh reads `=cmd` as that command's path),
+  not a path starting with `/`, `./`, `../`, `~` (`~/`, `~root/`, `~+/`) or a
+  drive (`C:/`), not starting with `$` or `!` (a git alias `!cmd`, or
+  history expansion), none of those right after an `=` or `:` inside it
+  either (`GIT_SSH=/abs/helper` names a program git runs, and
+  `PATH=ab:/abs/bin` puts one on its path), no `/..` anywhere in it
+  (`Docs/../../abs/x` climbs from a folder that exists to any path; a value
+  such as `x/...` shows for the same reason), and not a YAML tag such as
+  `!!python/name:os.system`. Its shape does not matter: `12345678`, `yes`
+  and `my.secret.value` are all hidden, and so are `password="hunter2"` and
+  `api_key='sk-…'`. A password that holds `$`, `{`, `*`, `?` or `[`, such as
+  `Pa$$w0rd!`, shows. A quoted passphrase with a space, such as
+  `password: "correct horse"`, shows: a quote opened earlier on the line can
+  close at the secret's own opening quote, which makes the code after it the
+  "value" (`NOTE="see password="; /abs/marker; echo "done"` runs the marker),
+  and a quoted path such as git's `askPass = "/abs/helper"` runs too. After
+  `NAME=` with a space before the value (`TOKEN= reboot`), a shell runs the
+  value, so it shows, in any file: a YAML, TOML or Python file can hold a
+  shell script too. A key that is also a command name (`pwd`, `passwd`,
+  `pass`, `htpasswd`, `smbpasswd`, `jwt`, `totp` and the like) is hidden
+  only at the start of its statement, where it names a variable: at a line
+  start (unless the line before ends in an odd number of `\`, or in 256 or
+  more of them, which count as continuing it), after `;`, `&`, `|` or `(`
+  (but not a redirect such as `>|`, `>&`, `2>&1` or `<&0`), after the shell
+  words `then`, `do`, `else`, `elif`, `if`, `while`, `until`, `!`, `time` or
+  `coproc`, after `function f` or `f ()` before its `{`, after `NAME=x`
+  prefixes, or after `export`, `local`, `declare`, `readonly` or `typeset`. After any other
+  word, such as `alias` in any spelling, `eval`, `case …)` or a command it
+  is an argument of, its value shows, so `alias pwd='reboot'` shows. A line
+  after a comment that ends in `\` (`# C:\dir\`) and a line after a lone
+  carriage return show such a value too. ODBC's `Server=x;Uid=sa;Pwd=hunter2;` is still
+  hidden, and so are secrets on an alias line
+  (`alias db='mysql --password=hunter2'`). A quoted value that goes on past
+  its line shows in every file. Anything that could run stays readable in
+  full, so you see it: `token: x $(curl … | sh)` shows as written. The
+  limits: a single word used as a command name is hidden like any other
+  value, such as npm's `"scripts": {"token": "reboot"}`; the list of
+  command names is fixed, so a secret word that is a command only on your
+  `PATH` is hidden too (as `alias jwt=reboot` was before `jwt` joined the
+  list); a relative path such as `dir/file` that never climbs (no `/..`) is
+  hidden, as it runs only a program someone already placed there; and a
+  hidden word glued onto
+  a visible path runs with it (`/abs/dir/"password="x"` runs
+  `/abs/dir/password=x`), though the visible `/abs/dir/` shows that
+  something runs. **Show hidden values** in **Details** reads each.
+- Nothing hidden runs past the end of its line, with two exceptions. JSON's
+  `"password":` with the value on the next line is hidden in a file named
+  `*.json`, `*.jsonc` or `*.json5`, when its key starts the line and the
+  value is one inert word: a JSON string cannot hold a line break, so it
+  cannot carry a script. Anywhere else that value shows. A private-key
+  block is the other exception, as described below. A YAML `key: |` block
+  shows in every file, as a CI `run: |` block holds shell. A token after
+  `Bearer` or `Basic` on the next line, or one that starts with `/`, shows
+  too, and so does `Bearer` or `Basic` before a `NAME=…` word. A URL is shown
+  exactly as written: each secret value in it is replaced by `***` where it
+  stands, its scheme stays readable (`evil://***@host` tells git which helper
+  it runs), and nothing else changes (a nested URL that holds a secret is
+  replaced whole). A tab or line break inside a URL, even one split over
+  lines, does not stop its password being hidden, but a value shows from a
+  tab or line break after its `=` on, since a shell splits words there and
+  may run the word after it (`api_key=S<TAB>K` shows `K`). In a command's
+  argument list, each argument is read as file text is, and nothing hides a
+  whole argument for what is inside it: a `user:password@`, a token such as
+  `ghp_…`, `sk-…` or `AKIA…`, a header such as `X-Api-Key: …`, a cookie, a
+  JSON `"password"`, the `export API_KEY=…` of an `sh -c` script, or a private
+  key that checks out as one is replaced by `***` where it stands, and the
+  rest of the argument stays readable. An argument that is only a token
+  still shows as `***`; a `-----BEGIN … PRIVATE KEY-----` header with no real
+  key after it shows as written. The argument after a secret-named flag
+  (`--api-key …`), the value of a secret-named `key=value` argument, the
+  password of curl's `-u` or `--user` argument (`alice:***`: the part after
+  the first `:`, so the user name always shows, and a password that holds a
+  `:`, as in `alice:pa:ss`, shows whole; for other programs `-u` is
+  something else, so `date -u +%H:%M` shows), and, for
+  `mysql`, `mysqldump`, `mariadb` or `mysqladmin`, a glued `-pPASSWORD` (for
+  any other program `-p2222` is a port, so it shows) are hidden whole, but
+  only when they are one inert word, as above: arguments run, so in
+  `sh -c "GH_TOKEN=abc; /abs/x"` only `abc` is hidden, and a path, or a value
+  with a space or a line break, shows. The program is the tool's `program`
+  or `command` argument when the list (`argv`, `args` or `arguments`)
+  starts with an option (`-…`), which cannot name its own program, each of
+  `program` and `command` that the tool gives is one plain word (ASCII letters,
+  digits and `. _ + / \ : -`, so no space, quote or `$`), and they name the
+  same program (`/usr/bin/curl` and `curl` do). Otherwise it is the list's
+  first argument: `{"command": "curl", "argv": ["sed", "-u", …]}` is read
+  as `sed`; `{"command": "sed -i/curl", "args": ["-u", …]}` and a `program`
+  that is a list or a number name no program; and
+  `{"command": "curl", "args": ["https://h", "-u", "alice:…"]}` shows the
+  password, since the list might be the whole command. So does
+  `C:\Program Files\curl\curl.exe` as the `command`, since it holds a
+  space, and `C:\bin\curl.exe`, since a shell reads `\` as an escape. It
+  is read past
+  `sudo`, `env`, `nohup`, `xargs`, `exec` and `command` and their options
+  as each wrapper reads them (`["sudo", "-u", "root", "curl", "-u",
+  "alice:…"]` hides the password); `-u` and `-p` count only after it:
+
+  - An option that takes a value takes the next argument
+    (`["sudo", "-u", "curl", "sed", …]` runs `sed`), and a short cluster's
+    first value letter takes the rest (`env -uC` names `C`).
+  - GNU xargs' `-i`, `-e` and `-l` take only a value glued on
+    (`["xargs", "-in", "sed", …]` runs `sed`).
+  - A long option that takes no value takes no argument, abbreviated too
+    (`["sudo", "--login", "curl", …]` runs `curl`).
+  - After `--` the next argument is the program, even one that starts with
+    `-` or looks like `NAME=x`.
+  - Only `env` and `sudo` take `NAME=x` arguments before the program (after
+    `nohup`, `FOO=1` is the program), and no option after one.
+  - A long option that takes no value, given one (`sudo --login=`), an
+    option the wrapper does not have (`sudo -Z`), an abbreviation that fits
+    more than one option, or `env -S` (whose value is the command itself)
+    means the program is not known, so curl's `-u` shows after it, and so
+    does a program after any other wrapper (`nice curl`). Options that take
+    an optional value still take one (`sudo --preserve-env=PATH curl`).
+
+  A tool may join its list into one line for a shell (`sh -c`), where a
+  `;`, `&`, `|`, `(`, line break or backtick starts another command
+  (`["curl", "h", ";", "sed", "-u", …]` runs `sed`). So from the first
+  argument that holds one of those, curl's `-u` and mysql's `-p` show. A
+  shell starts a command nowhere else: `&&`, `||`, `$(`, `<(` and the rest
+  begin with one of those characters, and words such as `then` or `{` count
+  only after one. A carriage return or other line separator is not a line
+  break to `sh` or `bash`. The price: `["curl", "https://h/?a=1&b=2", "-u",
+  "u:…"]` shows the password, because the `&` comes before `-u`; with `-u`
+  first it is still hidden.
+
+  A shell must also read each word up to the program as that same word:
+  the wrapper (`sudo`, `env` …), its options and their values, `NAME=x`,
+  and the program itself. Each may hold only letters, digits and
+  `. _ + / : -`, and the options, their values and `NAME=x` may also hold
+  `=`, `,`, `@`, `%` and an empty `{}` (so `xargs -I {} curl` and
+  `sudo --preserve-env=PATH,HOME curl` still hide, while `{a,b}` does not);
+  otherwise the program is not known and curl's `-u` and mysql's `-p`
+  show. Under a
+  shell, `["sed -i/curl", "-u", …]`, `[">/tmp/curl", "sed", …]` and
+  `["X=/curl", "sed", …]` run `sed`, and `["env", "-u", ">", "curl", "v",
+  "sed", …]` writes to a file named `curl` and runs `sed`, so all of them
+  show. The price: `["C:\bin\curl.exe", "-u", "a:…"]`, `["env", "-u",
+  "$E", "curl", …]` and `["sudo", "-p", "*", "curl", …]` show the
+  password.
+
+  The
+  MCP hub's server details name a local server's `command` as its
+  program when it is such a word, since the hub launches `command` with
+  `args`. A flag with its
+  value glued on
+  (`env -uGH_TOKEN`, `sudo -pToken`), a flag that takes no value
+  (`--no-password`, `--skip-password`, `--ask-pass`, `--prompt-password`,
+  `--password-stdin`) and mysql's bare `--password` (it prompts) hide nothing
+  after them. The limit: one word after a secret flag is hidden even when it
+  is a command name (`--token reboot`). A query
+  value is hidden only up to a `;`, `|`, `(` or backtick in it, and a user
+  name and password that hold one, or a `&`, show whole: a shell splits the
+  URL there and runs the rest.
+
+In code (`password = value` with spaces around `=`, or `api_key=api_key,` in a
+call), a variable name without a digit (`getpass`, `self.token`, `None`) stays
+readable. Lines after an INI or TOML `[section]` header, and every line of a
+file named `.env`, `*.ini`, `*.cfg`, `*.conf`, `*.toml`, `*.yaml`, `*.yml`,
+`*.json` or `*.properties`, are config lines, where a plain word is a value
+and is hidden (a `key=value` right after a URL's `?` or `&` is a query value
+either way). This covers flow mappings (`{user: a, password: letmein}`), JSON numbers, one-line TOML `"""`
+strings, and shell forms such as `export`, `local`, `set "…"` and `setx`. A
+private-key block is hidden whole only when its body decodes
+to exactly one key, and the size line then gives the lines hidden ("1 hidden
+(28 lines)"). Otherwise only its BEGIN and END lines, any long base64 runs, and
+a short line right after a run (a key's last line) are hidden, so a planted
+marker cannot hide the code next to it; a run that starts with a path, or a
+short last line that holds `/`, shows, since it could be a path that runs.
+Only the real key labels count (`PRIVATE KEY`, with `RSA`, `DSA`, `EC`,
+`ENCRYPTED`, `OPENSSH`, `ANY` or `SM2` before it, and
+`PGP PRIVATE KEY BLOCK`): glued to `x=`, a label's
+first word runs as a command, so a block with a made-up label is no key and
+shows. A block of short lines forged to decode
+like a key is still hidden whole; its line count shows, and **Show hidden**
+opens it. The rest of the file stays readable, and the size line says how many
+spans were hidden: "2 hidden · Show hidden below".
+
+Press **Show hidden** under the preview to see the raw content in the preview
+and in that write's **Details**; press it again (**Hide again**) to hide it.
+**Hide again** works even after you answer. Other rows' **Details** stay
+hidden, and so do any argument values beyond the written content. It applies
+only to the card on screen and hides again when the next request arrives;
+nothing it shows is logged or saved. For content over 64 KB, the preview shows
+the first 64 KB and says so. **Details** pages through every character of every
+argument with **Next** and **Previous**, each secret hidden. An argument under
+a secret-named key, at any depth or after a `--flag`, is hidden whole unless it
+runs something, so a `credential_process` command stays readable. A `true`,
+`false` or `null` is never hidden. Inside a secret-named object, a member such
+as `value` or `data` is hidden too, but one that describes it (`url`, `type`,
+`region`, `profile`, `user`, `expires_at`) stays readable. A `value` whose
+`name` or `key` names a secret is hidden, and so is the second item of each
+pair in a list of pairs such as `[["Authorization", "Bearer …"]]` (a lone
+`["passwd", "root"]` shows). A form field's label can be hidden this way
+(`{"name": "password", "value": "Enter your password"}`). A row's one-line
+summary while the card finishes hides secrets the same way. The target line
+hides a token in a path but keeps the rest, so `***/../.ssh/authorized_keys`
+still shows the traversal. The written file's name sets how the written
+content reads, and only that argument's: any other argument is read as text
+with no file name.
+
+Any value Details hides can be read. The status line under the page says how
+many values that row hides ("Page 1 · End of arguments · 3 values hidden").
+Press **Show hidden values** to see that row's arguments exactly as the agent
+sent them, headers and nested values included; the status then reads "Hidden
+values shown", and **Hide values again** hides them. It applies to the open
+row only. Closing Details or opening another row's Details hides them again,
+and it does not change the write preview or its **Show hidden** button. While
+a page is being prepared, its buttons can't be pressed and focus moves to the
+page text. Once the page shows, focus goes back to the button you pressed. If
+that button can no longer be pressed, focus goes to the other page button
+(**Previous** on the last page), and to **Close** only when neither works.
+
+If the card cannot show a request at all, it clears the previous request's rows
+and denies the round at once, and says so ("Couldn't show this request, so it
+was denied. Ask again."). The agent is told why, and can make the request
+again. If no denial could be sent, the card says "Couldn't show this request,
+and this card can't answer it."
 
 Identifying fields show line breaks and terminal formatting as visible escapes,
 such as `\n`. **Agent stated reason** labels the agent's advisory explanation.
@@ -644,7 +937,9 @@ Returning to the card requires a fresh decision gesture.
 
 For one call, **Allow once** and **Deny** answer immediately. **More options**
 reveals supported broader choices and their scope; the selected broader choice
-requires an explicit Apply. The available choices depend on the provider and
+requires an explicit Apply. While it is open, the quick **Allow once** and
+**Deny** buttons step aside, so each choice appears once: pick it in the list
+and press its **Apply** button. The available choices depend on the provider and
 current policy:
 
 | Choice | What it covers |

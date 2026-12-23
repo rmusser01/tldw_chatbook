@@ -22,6 +22,7 @@ Migration shape (Phases 3b/3c tighten it):
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -164,3 +165,42 @@ def local_root_path(root: Path | AdmittedRoot, *, site: str) -> Path:
     if isinstance(root, Path):
         return root
     return Path(root)
+
+
+def _locator(root: Path | AdmittedRoot) -> tuple[str, str, str, tuple[str, ...]]:
+    """``(user, host, port, path parts)``; all but the parts are "" for a
+    local root. An IPv6 host keeps its brackets (TASK-47886 review)."""
+    if not isinstance(root, RemoteRoot):
+        return "", "", "", (root.path if isinstance(root, LocalRoot) else Path(root)).parts
+    authority = _ssh_display_uri(root.canonical_locator)[len("ssh://") :].partition("/")[0]
+    user, _at, host = authority.rpartition("@")
+    head, colon, port = host.rpartition(":")
+    if colon and port.isdigit() and (not head.startswith("[") or head.endswith("]")):
+        return user.partition(":")[0], head, port, root.root.parts
+    return user.partition(":")[0], host, "", root.root.parts
+
+
+def root_display_name(
+    root: Path | AdmittedRoot, siblings: Iterable[Path | AdmittedRoot] = ()
+) -> str:
+    """The folder's own name for display; a root alias is an id (TASK-47886).
+
+    A remote root adds its host ("src on devbox"). The user and the port
+    appear only when another admitted root with the same host and path
+    differs in them ("src on alice@devbox", "src on devbox:2222"). When
+    another root on the same host has the same name, parent folders are
+    added until the two differ ("a/src", "b/src").
+    """
+    user, host, port, parts = _locator(root)
+    peers = [(u, pt, p) for u, h, pt, p in map(_locator, siblings) if h == host]
+    others = [p for _u, _pt, p in peers if p != parts]
+    depth = 1
+    while depth < len(parts) and any(p[-depth:] == parts[-depth:] for p in others):
+        depth += 1
+    name = "/".join(parts[-depth:]).replace("//", "/") or str(root)
+    twins = [(u, pt) for u, pt, p in peers if p == parts]
+    if user and any(u != user for u, _pt in twins):
+        host = f"{user}@{host}"
+    if port and any(pt != port for _u, pt in twins):
+        host = f"{host}:{port}"
+    return f"{name} on {host}" if host else name

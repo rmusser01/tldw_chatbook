@@ -3405,21 +3405,18 @@ class ConsoleSessionController:
             )
 
     def _session_close_display_title(self, session_id: str) -> str:
-        """The tab's label as the close dialog, its toasts and quit name it."""
-        from .loss_inventory import tab_display_title
+        """The tab's strip title as the close dialog, its toasts and quit name it.
+
+        TASK-47884 (ADR-098 amendment): dialog and toast text only, never
+        logged; "Tab" once the tab is gone.
+        """
+        from .loss_inventory import visible_tab_titles
 
         try:
-            store = self._ensure_console_chat_store()
-            tab_number = next(
-                (
-                    index for index, item in enumerate(store.sessions(), start=1)
-                    if item.id == session_id
-                ),
-                None,
-            )
+            titles = visible_tab_titles(self._ensure_console_chat_store())
         except Exception:  # noqa: BLE001 -- a label must never block a close
-            tab_number = None
-        return tab_display_title(tab_number)
+            titles = {}
+        return titles.get(session_id, "Tab")
 
     async def _report_session_close_failure(
         self, session_id: str, title: str, exc: Exception

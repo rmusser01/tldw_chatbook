@@ -37,7 +37,15 @@ def test_paged_arguments_reconstruct_complete_redacted_capture():
     assert not pages[-1].has_more
     reconstructed = json.loads("".join(page.text for page in pages))
     assert reconstructed[0]["password"] == "***"
+    # TASK-47887 security re-review (round 7): every character is reachable.
     assert reconstructed[0]["content"] == "x" * 1048576
+    raw = json.loads(
+        "".join(
+            page.text
+            for page in details.iter_redacted_details(originals, raw_text="content", reveal=True)
+        )
+    )
+    assert raw[0]["content"] == "x" * 1048576
     assert reconstructed[0]["path"] == originals[0]["path"]
     assert reconstructed[0]["paths"] == [f"target-{index}.md" for index in range(1000)]
     assert originals[0]["password"] == "synthetic-secret"
@@ -527,11 +535,11 @@ def test_complete_details_pages_redact_captured_nested_urls_and_preserve_origina
     assert "synthetic-url-credential" not in text
     assert "synthetic-uri-credential" not in text
     records = json.loads(text)
-    safe_url = prefix + "last.md?api_key=%2A%2A%2A&page=2"
+    safe_url = prefix + "last.md?api_key=***&page=2"  # as written (round 16)
     assert records[0]["captured_targets"] == [safe_url]
     assert records[1]["url"] == safe_url
     assert records[1]["nested"]["items"] == [
-        "postgres://database.test/catalog?password=%2A%2A%2A&page=3",
+        "postgres://database.test/catalog?password=***&page=3",
         {"destination": safe_url},
     ]
     assert records[1]["content"] == arguments["content"]

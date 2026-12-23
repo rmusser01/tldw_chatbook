@@ -75,11 +75,12 @@ def test_admitted_inline_url_redacts_summary_and_details(
         f"https://example.test/callback?{query_prefix}access_token="
         "synthetic-assignment-credential&page=2"
     ) + wrapper
-    expected = prefix + wrapper + (
-        "https://example.test/callback?access_token=%2A%2A%2A&page=2"
+    expected = prefix + wrapper + (  # masked where it stands (round 16)
+        f"https://example.test/callback?{query_prefix}access_token=***&page=2"
     ) + wrapper
     row, arguments, originals = captured_row(tmp_path, ["--", raw])
-    assert shlex.split(row.targets[0]) == ["grep", "--", expected]
+    # The target line escapes the kept line break; Details keeps it as JSON.
+    assert shlex.split(row.targets[0]) == ["grep", "--", expected.replace("\n", "\\n")]
     pages = iter_redacted_details(row.argument_sets, targets=row.targets, page_chars=41)
     safe = json.loads("".join(page.text for page in pages))
     assert safe == [

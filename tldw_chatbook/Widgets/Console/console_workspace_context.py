@@ -2362,12 +2362,21 @@ class ConsoleWorkspaceContextTray(
             action.add_class("w-full")
             yield action
         if show_selected_summary:
-            yield self._static(
+            summary = self._static(
                 browser.selected_summary or "No active conversation.",
                 id="console-workspace-selected-conversation",
                 classes="console-workspace-selected-conversation"
                 + _selected_conversation_active_class(browser.selected_summary),
             )
+            # TASK-47885: a summary that only repeats the selected row shown
+            # below read as the chat listed twice ("Chat 1" / "Chat 1").
+            summary.display = not any(
+                row.selected and row.title == browser.selected_summary
+                for section in browser.sections
+                if not section.collapsed
+                for row in section.rows
+            )
+            yield summary
         retained_row = self._retained_filter_row
         if retained_row is not None:
             # TASK-33622.6: a rebuild keeps the mounted filter row (see

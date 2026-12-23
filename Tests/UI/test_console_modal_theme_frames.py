@@ -585,3 +585,30 @@ async def test_console_modals_paint_theme_frames_and_readable_copy(
         lines = await _measure_all(app, pilot, failures, tmp_path)
     print("\n" + "\n".join(lines))
     assert failures == [], "\n".join(failures)
+
+
+#: TASK-1801's floor for a disabled row's label (enabled rows read ~12:1).
+DISABLED_FLOOR = 3.0
+
+
+@pytest.mark.parametrize("theme", THEMES)
+async def test_disabled_composer_menu_rows_read_in_every_theme(theme) -> None:
+    """TASK-47889: the disabled row colour was the literal rgb(245,245,245).
+
+    Measured from the compositor, so Textual's own disabled dimming counts."""
+    app = _ModalThemeApp()
+    async with app.run_test(size=(235, 52)) as pilot:
+        app.theme = theme
+        await _settle(pilot)
+        await app.push_screen(ConsoleComposerMenuModal(attachment_kind="none"))
+        await _settle(pilot)
+        screen = app.screen
+        disabled = [
+            button
+            for button in screen.query(".console-composer-menu-item").results(Button)
+            if button.disabled
+        ]
+        assert disabled, "the menu shows no disabled row to measure"
+        _, _, ink, fill = _first_ink(screen, disabled[0])
+        ratio = _contrast_ratio(ink, fill)
+        assert ratio >= DISABLED_FLOOR, f"{ink.hex} on {fill.hex} is {ratio:.2f}:1"

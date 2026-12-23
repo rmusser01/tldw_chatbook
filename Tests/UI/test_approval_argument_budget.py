@@ -181,3 +181,34 @@ def test_a_non_string_argument_key_never_crashes_rendering():
 
     assert "/x" in rendered, rendered
     assert isinstance(rendered, str)
+
+
+# -- TASK-47887 round 9: the summary hides secrets as the card's other views do
+
+
+@pytest.mark.unit
+def test_a_summary_cut_after_a_hidden_value_still_says_it_was_cut():
+    """Hiding shrinks text, so a cut summary can fit its budget; the mark
+    must still say more follows."""
+    rendered = _summarize_arguments({"content": "DB_PASSWORD=" + "a" * 100 + "\n" + "more " * 100})
+    assert rendered == '{"content":"DB_PASSWORD=***…"}', rendered  # a real ellipsis (round 11)
+
+
+@pytest.mark.unit
+def test_a_summary_reads_a_config_file_as_config():
+    """In a .env file a plain word after ``password =`` is a value."""
+    rendered = _summarize_arguments({"path": "app.env", "content": "password = letmein"})
+    assert "letmein" not in rendered and "***" in rendered, rendered
+
+
+@pytest.mark.unit
+def test_a_summary_that_fails_never_shows_the_raw_arguments():
+    class _Key:  # the redaction reads every key as text; this one breaks it
+        def __str__(self):
+            raise RuntimeError("boom")
+
+        def __repr__(self):
+            return "key"
+
+    rendered = _summarize_arguments({_Key(): "x", "password": "hunter2"})
+    assert "hunter2" not in rendered, rendered

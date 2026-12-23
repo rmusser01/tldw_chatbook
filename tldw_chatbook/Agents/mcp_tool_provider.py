@@ -425,6 +425,10 @@ class MCPPendingCall:
     warning: str = ""
     #: Optional plain-text explanation of a broader approval scope.
     scope_notice: str = ""
+    #: TASK-47887: "create", "overwrite", "dry_run" or "refused" for a local
+    #: fs_write, read when the gate was built so the card never touches the
+    #: disk; "" when unknown.
+    write_disposition: str = ""
     #: Code-owned action effects supplied by local descriptors. Existing
     #: MCP and builtin callers intentionally retain the empty default.
     effects: tuple[str, ...] = ()
