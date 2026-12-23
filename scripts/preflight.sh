@@ -129,6 +129,8 @@ run_check "markup interpolation census" \
   "$PYTHON" scripts/check_markup_interpolation.py
 run_check "gated Tests/UI census" \
   "$PYTHON" scripts/check_ui_pr_gate_census.py
+run_check "shell contract (ADR-385 Rule 7)" \
+  "$PYTHON" scripts/check_shell_contract.py
 if [ "${PREFLIGHT_REQUIRE_MYPY:-0}" = "1" ] || "$PYTHON" -c \
   "import sys; from pathlib import Path; sys.path.insert(0, '.'); from Tests.lint.mypy_gate import find_mypy; sys.exit(0 if find_mypy(Path('.')) else 1)" \
   >/dev/null 2>&1
