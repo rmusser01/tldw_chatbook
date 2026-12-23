@@ -963,16 +963,22 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
     ),
     (
         "tldw_chatbook/Widgets/Chat_Widgets/chat_approval_card.py",
-        "ChatApprovalCard._update_mounted_single_row",
+        "None._show_row_identity",
         "header",
     ): (
-        "NOT-PER-TICK: set_batch's unchanged-round early return gates the "
-        "whole reuse path -- an unchanged poll tick never re-renders a row."
+        "NOT-PER-TICK: called only from set_batch's rebuild and reuse paths, "
+        "whose unchanged-round early return means an unchanged poll tick "
+        "never re-renders a row."
     ),
     (
         "tldw_chatbook/Widgets/Chat_Widgets/chat_approval_card.py",
-        "ChatApprovalCard._update_mounted_single_row",
-        "args",
+        "None._show_row_identity",
+        "profile",
+    ): ("NOT-PER-TICK: behind set_batch's unchanged-round guard, as header above."),
+    (
+        "tldw_chatbook/Widgets/Chat_Widgets/chat_approval_card.py",
+        "None._show_row_preview",
+        "preview",
     ): ("NOT-PER-TICK: behind set_batch's unchanged-round guard, as header above."),
     (
         "tldw_chatbook/Widgets/Chat_Widgets/chat_approval_card.py",

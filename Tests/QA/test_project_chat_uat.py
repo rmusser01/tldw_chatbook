@@ -472,7 +472,9 @@ async def test_project_chat_uat(
                         assert len(rows) == 1
                         header = " ".join(
                             str(item.renderable)
-                            for item in rows[0].query(".approval-row-header")
+                            for item in rows[0].query(
+                                ".approval-row-header, .approval-row-profile"
+                            )
                         )
                         assert "Built-in" in header and "List directory" in header
                         pending = controller._head_round_payload(
