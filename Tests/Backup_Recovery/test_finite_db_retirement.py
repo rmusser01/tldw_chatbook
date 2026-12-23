@@ -1325,3 +1325,27 @@ def test_agent_tool_worker_reuses_returned_thread_and_retires_native_handles(
         database.close_connection()
         media.close_connection()
     assert not worker_leases(database) and not worker_leases(media)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("connected", [True, False])
+async def test_library_purge_lookup_keeps_no_worker_connection(
+    tmp_path, local_root, connected
+):
+    """An idle lookup lease would stop a backup or restore from pausing the app."""
+    from tldw_chatbook.Sync_Interop.server_sync_service import ServerSyncService
+    from tldw_chatbook.Sync_Interop.sync_state_repository import SyncStateRepository
+
+    db = CharactersRAGDB(tmp_path / "notes.db", "test")
+    state = SyncStateRepository(tmp_path / "state.db")
+    service = ServerSyncService(
+        None,
+        client_provider=SimpleNamespace() if connected else None,
+        state_repository=state,
+    )
+    try:
+        assert await service.latest_library_note_purge(db) is None
+        assert worker_leases(db) == []
+    finally:
+        state.close()
+        db.close_connection()

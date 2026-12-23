@@ -621,6 +621,25 @@ async def test_library_purge_follows_selected_home_after_legacy_enrollment(owner
 
 
 @pytest.mark.asyncio
+async def test_linked_library_purge_lookup_keeps_no_worker_connection(owner):
+    """An idle lookup lease would stop a backup or restore from pausing the app."""
+    import threading
+
+    from tldw_chatbook.Backup_Recovery import storage_admission
+
+    db, _, service, _ = owner
+    assert (await service.enable_manual_database_notes(db, **SCOPE))["enabled"]
+    assert (await notes_purge_sync.for_verified_library(service, db)) is not None
+    with storage_admission._lock:
+        assert not [
+            lease
+            for lease in storage_admission._live_leases
+            if lease.resource_path == db.db_path
+            and lease.resource_thread is not threading.current_thread()
+        ]
+
+
+@pytest.mark.asyncio
 async def test_server_trash_pages_only_witnessed_notes_of_the_selected_home(owner):
     from Tests.Sync_Interop.test_notes_replica_repository import envelope
 

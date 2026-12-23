@@ -198,11 +198,13 @@ def _receipt_status(
 
 def offline_receipt_status(service, db, sequence: int | None) -> dict | None:
     """Read only a uniquely attributed device's receipts while the server provider is disconnected."""
+    from tldw_chatbook.DB.base_db import operation_owned_connection
+
     state = service.state_repository
     if service.client_provider is not None or state is None:
         return None
     source = db.db_path.stat()
-    with db.transaction() as cursor:
+    with operation_owned_connection(db), db.transaction() as cursor:
         if getattr(db._local, "notes_restore_gate", None) is not None:
             return None
         verified = {
@@ -728,9 +730,18 @@ def _witness_matches(path: Path, server: str, principal: str, scope: dict) -> bo
 
 def for_library_database(service, db, *, check_unlinked=False, recovered=None):
     """Reattach only to the Notes database and account that recorded the original publication."""
+    from tldw_chatbook.DB.base_db import operation_owned_connection
+
     from .sync_state_repository import automatic_profile_worker
 
-    with automatic_profile_worker(), publication_attachment_lock:
+    # A pool thread that keeps its Notes connection stops a backup or restore from
+    # pausing the app (admission_timeout). Not run_owned_db_call: inside its counted
+    # Notes operation, a linked library may not open the sync state store.
+    with (
+        automatic_profile_worker(),
+        publication_attachment_lock,
+        operation_owned_connection(db),
+    ):
         return _selected_library(
             service, db, check_unlinked=check_unlinked, recovered=recovered
         )

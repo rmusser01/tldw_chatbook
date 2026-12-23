@@ -41,5 +41,5 @@ The `fresh` case of `test_projection_enhanced_recovery.py` fails with `replaceme
 <!-- SECTION:NOTES:BEGIN -->
 The case uses the approach of dce4aaffcb: the start on the invented profile must be refused, and a second registered config then reopens the same index. The two child processes have 120 s each instead of 25 s; `_run` still stops the whole tree when it hangs.
 
-**Checked.** 2026-12-23, base dev acb876154a, macOS, scratch profiles, machine load 75-180. Red on dev, green here; the whole file (16 cases) is part of the neighbour run.
+**Checked.** 2026-12-23, base dev acb876154a, macOS, scratch profiles, machine load 75-180. Red on dev, green here; the whole file: 16 passed.
 <!-- SECTION:NOTES:END -->
