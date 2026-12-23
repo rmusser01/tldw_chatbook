@@ -3248,7 +3248,8 @@ with stray left-edge border fragments), and padding 0 1 so the full
    in narrow terminals. */
 #library-prompt-actions-primary,
 #library-prompt-actions-content,
-#library-prompt-actions-lifecycle {
+#library-prompt-actions-lifecycle,
+#library-prompt-more-actions-region {
     width: $ds-width-full;
     height: auto;
     min-height: $ds-size-0;
