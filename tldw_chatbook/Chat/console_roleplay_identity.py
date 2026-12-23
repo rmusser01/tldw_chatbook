@@ -361,7 +361,7 @@ def session_identity_fields(
     session_id: str,
     settings: ConsoleSessionSettings,
 ) -> dict[str, str]:
-    """Name a chat and its AI for the conversation settings title.
+    """Name a chat and its AI for the Chat settings title.
 
     Args:
         sessions: The open Console sessions.

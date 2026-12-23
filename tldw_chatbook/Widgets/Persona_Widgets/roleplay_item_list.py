@@ -103,6 +103,7 @@ class RoleplayItemList(OptionList):
         self._prompts: dict[str, frame_state.ItemPrompt] = {}
         self._marked: dict[str, dict[str, LibraryRow]] = {}
         self._kind = "character"
+        self._new_kind = False
         self._kind_total = 0
         self._active_id: str | None = None
         self._density = 1
@@ -177,6 +178,7 @@ class RoleplayItemList(OptionList):
         """
         if kind != self._kind:
             self._window.kind_switched()
+            self._new_kind = True
         self._kind = kind
 
     def _measured_width(self) -> int | None:
@@ -236,9 +238,12 @@ class RoleplayItemList(OptionList):
             cursor_index=anchor.cursor_index if anchor is not None else None,
             top_index=anchor.top_index if anchor is not None else 0,
         )
-        # Rows arriving under a focused list (a mode switch): Enter needs a target.
-        if self.has_focus and self.option_count and self.highlighted is None:
-            self.highlighted = 0
+        if self.option_count and self._new_kind:
+            # A kind switch focuses the list: Enter needs a target. A search or
+            # sort may leave no cursor on purpose (TASK-33910.34).
+            self._new_kind = False
+            if self.has_focus and self.highlighted is None:
+                self.highlighted = 0
         self._apply_pending_active()
         self._position_changed()
         return dropped

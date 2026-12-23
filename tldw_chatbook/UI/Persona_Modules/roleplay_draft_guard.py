@@ -108,7 +108,8 @@ async def confirm_roleplay_drafts(
         if domains:
             screen.app.notify(
                 f"Waiting for Roleplay work to finish before {before}: "
-                f"{', '.join(domains)}."
+                f"{', '.join(domains)}.",
+                markup=False,
             )
             await _await_roleplay_save_owners(screen)
         return screen._aggregate_roleplay_draft_snapshot()
@@ -172,6 +173,7 @@ async def confirm_roleplay_drafts(
         screen.app.notify(
             f"Could not discard everything: {', '.join(domains)}. Try again.",
             severity="warning",
+            markup=False,
         )
     return False
 
