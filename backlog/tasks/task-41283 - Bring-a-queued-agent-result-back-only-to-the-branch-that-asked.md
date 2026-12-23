@@ -1,7 +1,7 @@
 ---
 id: TASK-41283
 title: Bring a queued agent result back only to the branch that asked
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-23 02:50'
@@ -68,4 +68,9 @@ Checks (2026-12-23, `feat/queued-delegation`, merge base ea7c6ad61f):
 - 33 tests in `Tests/Chat/test_console_queued_wake.py`, both reply paths on the real gateway, and one run from the queue to the wake in `test_console_queued_dispatch_controls.py`. 20 of the first 21 were seen failing first; the other is the ordinary-result control.
 - The wake, wake budget, progress, code-review and ledger suites pass, except three `test_console_fleet_wake_safety.py` tests that fail the same way on unmodified code (gated tool card, deferral behind a card, second wake during an approval).
 - In the running app, on a sandboxed scratch profile with a stand-in model: a result that arrived on another branch was held for 8 seconds with no attempt, was delivered once on return, and used one generation and one model call. A stand-in that reports no token usage stops the chain for review (`usage_unknown`), as for any automatic wake.
+
+Second independent review (2026-12-23), fixed:
+- A wake that failed before it was accepted kept its attempt open, which refused every other result in the chat once a second. Such an attempt is now aborted, and an attempt no delivery could settle is settled by the chat's next delivery (`release_leftover_wakes`). Four failing cases in `test_console_queued_wake.py`, and the same failure forced in the running app: the next result arrived on its first claim.
+
+Known, and the same on unmodified `dev`: a wake accepted and then blocked before any model call marks its result delivered, and trace capture refuses the message after some wakes.
 <!-- SECTION:NOTES:END -->

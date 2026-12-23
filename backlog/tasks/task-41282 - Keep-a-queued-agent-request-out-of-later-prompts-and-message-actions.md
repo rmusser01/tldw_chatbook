@@ -1,7 +1,7 @@
 ---
 id: TASK-41282
 title: Keep a queued agent request out of later prompts and message actions
-status: In Progress
+status: Done
 created_date: 2026-12-23 02:50
 dependencies:
 - TASK-41281

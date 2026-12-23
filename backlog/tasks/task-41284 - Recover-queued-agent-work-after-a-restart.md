@@ -1,7 +1,7 @@
 ---
 id: TASK-41284
 title: Recover queued agent work after a restart
-status: In Progress
+status: Done
 created_date: 2026-12-23 02:50
 dependencies:
 - TASK-41283
@@ -57,4 +57,8 @@ Files: `DB/automatic_work.py`, `DB/queued_run_storage.py`, `Chat/console_queued_
 Checks (2026-12-23, `feat/queued-delegation`, merge base ea7c6ad61f):
 - `Tests/Chat/test_console_queued_recovery.py` (23, on new database handles, a new store and the launch entry point) and `Tests/Agents/test_queued_continuation.py` (8). All but one control in each file were seen failing first.
 - In the running app, on a sandboxed scratch profile with a stand-in model, killed with SIGKILL and started again: a result held on another branch was still waiting, uncharged, and was delivered once on return with one model call. An agent cut off mid-reply made no call; its chat showed the request again, and the Inspector showed Agents "Paused".
+
+Second independent review (2026-12-23), fixed: a pause the user can act on is now named before old interrupted work.
+
+Known: nothing lets the user dismiss the "Paused" notice of an agent whose end was never confirmed, so it returns at every start.
 <!-- SECTION:NOTES:END -->

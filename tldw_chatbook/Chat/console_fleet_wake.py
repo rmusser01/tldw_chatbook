@@ -594,23 +594,26 @@ class ConsoleFleetWakeCoordinator:
         return tuple(item.session_id for item in self._active.values())
 
     def pause_reason(self, conversation_id: str) -> str | None:
-        """Read the recovery failure or first stored pause for a conversation.
+        """Read the recovery failure or one stored pause for a conversation.
+
+        Old interrupted work is named last: the user can act on the others.
 
         Args:
             conversation_id: Durable conversation whose pause to inspect.
 
         Returns:
-            Recovery failure code, first matching chain pause code, or None.
+            Recovery failure code, matching chain pause code, or None.
         """
         if self._recovery_failure_reason is not None:
             return self._recovery_failure_reason
-        return next(
+        return min(
             (
                 reason
                 for (cid, _), reason in self._paused.items()
                 if cid == conversation_id
             ),
-            None,
+            key=lambda reason: reason == "interrupted_work",
+            default=None,
         )
 
     def on_progress_enqueued(
@@ -1536,6 +1539,14 @@ class ConsoleFleetWakeCoordinator:
         except AutomaticWorkRefused as exc:
             if authorization is None and str(exc) == "conversation_wake_active":
                 self._back_off(conversation_id)  # a wait, no fault of this chain
+                with suppress(Exception):  # Unsettled still: the retry asks again.
+                    await self._agent_runs_call(
+                        "settlement",
+                        ledger._db,
+                        ledger.release_leftover_wakes,
+                        conversation_id,
+                        owner_id=self._owner_id,
+                    )
             else:
                 await self._pause(conversation_id, chain_id, str(exc))
         except asyncio.CancelledError:
@@ -1608,13 +1619,16 @@ class ConsoleFleetWakeCoordinator:
                 "settlement", ledger._db,
                 ledger.read_attempt, authorization.attempt_id, owner_id=self._owner_id,
             )
-            if attempt.state == "prepared" and authorization.preflight_refused:
+            if attempt.state == "prepared":
+                # Nothing was accepted. Left open, it would refuse every other
+                # result in this chat.
                 await self._agent_runs_call(
                     "settlement", ledger._db,
                     ledger.abort_wake, attempt.id, owner_id=self._owner_id,
                 )
-                self._back_off(cid)
-                return
+                if authorization.preflight_refused:
+                    self._back_off(cid)
+                    return
             snapshot = await self._agent_runs_call(
                 "settlement", ledger._db, ledger.snapshot, chain_id
             )

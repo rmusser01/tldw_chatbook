@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sqlite3
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -741,3 +742,71 @@ async def test_a_result_whose_branch_cannot_be_named_is_shown_for_review(rig):
     )
     await withheld(rig, asked)
     assert attempts(rig.db) == []
+
+
+# --- an attempt that never settled --------------------------------------------
+
+
+@pytest.mark.parametrize("failing", ["accept", "resolve", "claim", "settle"])
+async def test_a_wake_that_failed_early_lets_the_next_result_through(
+    rig, monkeypatch, failing
+):
+    """Its open attempt refused every other result of the chat, once a second."""
+    ledger, failures, claims = rig.db.automatic_work, [1], []
+
+    def fail_once(owner, name, *, after=False):
+        real = getattr(owner, name)
+
+        def call(*args, **kwargs):
+            if failures and not after:
+                failures.pop()
+                raise sqlite3.OperationalError("database is locked")
+            result = real(*args, **kwargs)
+            if failures:
+                failures.pop()
+                raise sqlite3.OperationalError("database is locked")
+            return result
+
+        monkeypatch.setattr(owner, name, call)
+
+    if failing == "accept":
+        fail_once(ledger, "accept_wake")
+    elif failing == "claim":  # It is committed; only the answer is lost.
+        fail_once(ledger, "claim_wake", after=True)
+    elif failing == "settle":
+        fail_once(ledger, "read_attempt")
+    else:
+        resolve = rig.gateway.resolve_for_send
+
+        async def broken(selection):
+            if failures:
+                failures.pop()
+                raise RuntimeError("no provider")
+            return await resolve(selection)
+
+        monkeypatch.setattr(rig.gateway, "resolve_for_send", broken)
+    real_claim = ledger.claim_wake
+
+    def claim(*args, **kwargs):
+        claims.append(args[0])
+        return real_claim(*args, **kwargs)
+
+    monkeypatch.setattr(ledger, "claim_wake", claim)
+    first = ask(rig)
+    settle(rig, first)
+    assert await _settle(lambda: not failures and not rig.wake._active)
+    second = ask(rig, "another task")
+    settle(rig, second, result="second answer")
+    assert await _settle(lambda: delivered(rig, second.run_id), 10)
+    assert claims.count(second.receipt.work_chain_id) <= 2
+    assert {row["state"] for row in attempts(rig.db)} <= {
+        "aborted", "completed", "review_required",
+    }
+
+
+async def test_a_newer_pause_is_shown_before_old_interrupted_work(rig):
+    chat = rig.session.id
+    rig.wake._paused[(chat, "old")] = "interrupted_work"
+    assert rig.wake.pause_reason(chat) == "interrupted_work"
+    rig.wake._paused[(chat, "new")] = "generation_budget"
+    assert rig.wake.pause_reason(chat) == "generation_budget"

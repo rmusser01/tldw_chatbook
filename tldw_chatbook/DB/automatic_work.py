@@ -2018,6 +2018,35 @@ class AutomaticWorkLedger:
             )
         return True
 
+    def release_leftover_wakes(self, conversation_id: str, *, owner_id: str) -> int:
+        """Settle wakes of one chat whose own delivery could not.
+
+        The caller owns the chat's only delivery, so any other open attempt is
+        dead: it is aborted, or kept for review once accepted.
+
+        Args:
+            conversation_id: The chat being delivered to.
+            owner_id: The caller's runtime owner; other owners are left alone.
+
+        Returns:
+            How many attempts were settled.
+        """
+        with self._db.connection() as conn:
+            rows = conn.execute(
+                "SELECT id, state FROM automatic_wake_attempts "
+                "WHERE conversation_id=? AND owner_id=? "
+                "AND attempt_kind='fleet_wake' AND state IN ('prepared', 'accepted')",
+                (conversation_id, owner_id),
+            ).fetchall()
+        return sum(
+            self.abort_wake(row["id"], owner_id=owner_id)
+            if row["state"] == "prepared"
+            else self.review_wake(
+                row["id"], owner_id=owner_id, reason="interrupted_work"
+            )
+            for row in rows
+        )
+
     def recover(self, *, current_owner_id: str) -> int:
         """Explicit startup recovery; handle/view reopen must never call this.
 
