@@ -790,13 +790,18 @@ A header's credential is one base64-style word that ends there, so
   only when they are one inert word, as above: arguments run, so in
   `sh -c "GH_TOKEN=abc; /abs/x"` only `abc` is hidden, and a path, or a value
   with a space or a line break, shows. The program is the tool's `program`
-  or `command` argument when the list (`argv`, `args` or `arguments`) starts
-  with an option (`-…`), which cannot name its own program, and, if the tool
-  gives both, `program` and `command` name the same one (`/usr/bin/curl` and
-  `curl` do). Otherwise it is the list's first argument:
-  `{"command": "curl", "argv": ["sed", "-u", …]}` is read as `sed`, and
+  or `command` argument when the list (`argv`, `args` or `arguments`)
+  starts with an option (`-…`), which cannot name its own program, each of
+  `program` and `command` that the tool gives is one plain word (ASCII letters,
+  digits and `. _ + / \ : -`, so no space, quote or `$`), and they name the
+  same program (`/usr/bin/curl` and `curl` do). Otherwise it is the list's
+  first argument: `{"command": "curl", "argv": ["sed", "-u", …]}` is read
+  as `sed`; `{"command": "sed -i/curl", "args": ["-u", …]}` and a `program`
+  that is a list or a number name no program; and
   `{"command": "curl", "args": ["https://h", "-u", "alice:…"]}` shows the
-  password, since the list might be the whole command. It is read past
+  password, since the list might be the whole command. So does
+  `C:\Program Files\curl\curl.exe` as the `command`, since it holds a
+  space. It is read past
   `sudo`, `env`, `nohup`, `xargs`, `exec` and `command` and their options
   as each wrapper reads them (`["sudo", "-u", "root", "curl", "-u",
   "alice:…"]` hides the password); `-u` and `-p` count only after it:

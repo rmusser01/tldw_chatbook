@@ -588,7 +588,7 @@ Round 25 (2026-12-22, the round-24 review of c3e2719e23: no Major, 1 Minor and 3
 - n2: ceiling (i) now says what a misread hides: the colon-free inert part after the first `:`. That part is a sed script's command and `e` flag when the `:` sits in its regex (`s,^.*:,m,e` hides `,m,e`). A misread needs a wrong wrapper table, or a believed key over a list that starts with an option. Round 24's notes are corrected in place.
 - n3: the header pattern is out of the crossing scan again (`_SPAN_PATTERNS[2:]`), on this reasoning rather than a test.
   - `_window_cut` cuts only just after a `\n` (`_LINE_START_RE`), and `_crossing_end` counts a match only when `match.start() < cut <= end`. So a crossing match would have to hold the `\n` at `cut - 1`.
-  - The header pattern is built from `[ \t]`, literal letters, `:`, `[A-Za-z0-9._~+/-]` and `=`. Under `re.I` its letters also match `ſ` and `K`, never a line break, so no match holds one. The URL userinfo pattern, never in the scan, excludes `\s` in the same way.
+  - The header pattern is built from `[ \t]`, literal letters, `:`, `[A-Za-z0-9._~+/-]` and `=`. Under `re.I` its letters also match `İ`, `ı`, `ſ` and `K` (the full list, by a scan of every code point), never a line break, so no match holds one. The URL userinfo pattern, never in the scan, excludes `\s` in the same way.
   - `_crossing_end` has no other caller; a `limit` cut does not use it.
   - So no input can tell `[1:]` from `[2:]`, and no slice mutation can go red. The slice's comment gives the reason.
 - Corpus: STRUCTURED 195 -> 202.
@@ -607,6 +607,28 @@ Round 25 (2026-12-22, the round-24 review of c3e2719e23: no Major, 1 Minor and 3
   - `Tests/MCP` alone: 3141 passed, 11 failed. 10 are known base reds. The 11th, the typed-result cancellation (`before_write`), passed alone 3 of 3.
   - Ratchets 265 passed (serially). ruff F, ruff_gate, the markup check and preflight (scratch HOME) pass on the final code. `/verify` was not run; the coordinator runs it after a clean review.
 - redaction.py: 1371 -> 1387 lines; the docstring and comments account for most of it.
+Round 26 (2026-12-22, the round-25 review of 3c5d4855d0: no Major, 1 Minor and 2 Nits; one commit). The review confirmed both round-25 departures from the code: hub args come only from LocalMCPStore profiles and run through `create_subprocess_exec`, and virtual_cli runs `registry.execute(command, argv)` over a command enum.
+- m1 (present since round 24): a command line in a `program` or `command` key was read as the program its last `/` segment names, since `_file_name` keeps only the text after the last `/` or `\`. So `{"command": "sed -i/curl", "args": ["-u", "s,^.*:,m17,e", "/tmp/f"]}` hid `,m17,e`, and so did `sed${IFS}-i/curl`, `sed --in-place=/curl` and the `program` form; the reviewer ran m17 to m19 in a container. A key that is no string was skipped rather than counted as a disagreement, so `{"program": ["sed"], "command": "curl", ...}` hid too.
+  - `redact_for_review` now believes the keys only when every `program` or `command` key present (by `in`, so `None`, a list, a number or a mapping counts) is a string that fullmatches the new `_PROGRAM_WORD_RE`, `[A-Za-z0-9._+/\\:-]++`. No existing regex fits: `_INERT_RE` refuses a leading `/` (`/usr/bin/curl`), and `_REFERENCE_RE` holds no `/`. Otherwise no program comes from the keys and the list is read alone.
+  - The price: `C:\Program Files\curl\curl.exe` holds a space, so curl's password shows under it. It is in the docstring and the User Guide.
+  - The hub path is unchanged (it exec-launches `command`, so a command line there is a relative file, ceiling (i)); its pin passes.
+  - The User Guide's program sentence and the docstring state the rule. That also removes the round-25 contradiction, where "if the tool gives both, `program` and `command` name the same one" was false for a key that is no string.
+- n1: the n3 note now lists every character that `[A-Za-z]` matches under `re.I` outside ASCII: `İ`, `ı`, `ſ` and `K`. A scan of every code point found exactly those four; the conclusion is unchanged.
+- Battery hygiene: the unused `P = approval_presentation.py` is gone from `r25_mut.py`, and `r26_mut.py` has none. Departure (ii) cannot be pinned by any valid call: the reviewer's brute force (`r25_vcli.py`) found no valid virtual_cli call where Details and the target differ. The command enum (`ls`, `cat`, `grep`, `find`, `stat` and the `git_*` commands) holds no curl, mysql or wrapper, and `parse_request` accepted no list that, read alone, names one.
+- Corpus: STRUCTURED 202 -> 211.
+  - These show: the four command-line repros, a `program` that is a list, a number or a mapping beside `command: curl`, and the `C:\Program Files\…` price.
+  - This hides `a:***`: `command: /usr/bin/curl`.
+- Verified on fix/console-ux-E-chrome, 2026-12-22 to 2026-12-23. Line 1 of every log gives 3c5d4855d0 plus the git blob ids of the changed files.
+  - Tests first: on 3c5d4855d0's redaction.py, the 8 new show rows are red (the `/usr/bin/curl` pin passes there). A 9th red in that run, the approval row's "Until Chatbook exits" label paint, fails under load on both codes and passed alone 3 of 3. It holds no redacted text.
+  - Mutations: 4 of 4 red (`r26_mut.py`), each first checked in memory to change what it targets:
+    - the plain-word check dropped (5);
+    - a non-string key skipped (3);
+    - the word admits a space (3);
+    - the word admits `${}` (1).
+  - Redaction plus every approval suite: 1536 passed and 1 failed, the label flake above. `Tests/UI/test_mcp_servers_mode.py`: 67 passed.
+  - `Tests/MCP` alone: 3147 passed, 14 failed. 11 are known base reds. The other 3 are the two custody tests and the typed-result cancellation (`after_write`), which passed alone 3 of 3.
+  - Ratchets 265 passed (serially). ruff F, ruff_gate, the markup check and preflight (scratch HOME) pass on the final code. `/verify` was not run; the coordinator runs it after a clean review.
+- redaction.py: 1387 -> 1396 lines.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

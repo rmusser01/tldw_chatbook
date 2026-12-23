@@ -1026,6 +1026,15 @@ STRUCTURED = [
     ({"program": "/usr/bin/curl", "command": "CURL.exe", "args": ["-u", "a:S1"]},
      {"program": "/usr/bin/curl", "command": "CURL.exe", "args": ["-u", "a:***"]}),  # read as program words are
     ({"command": "curl", "argv": ["curl", "-u", "a:S1"]}, {"command": "curl", "argv": ["curl", "-u", "a:***"]}),
+    # Round 26 (m1): a key is believed only as one plain program word; a
+    # command line in it, or a key that is no string, names no program.
+    *[({key: line, "args": ["-u", "s,^.*:,m17,e", "/tmp/f"]}, None) for key, line in (
+        ("command", "sed -i/curl"), ("command", "sed${IFS}-i/curl"), ("command", "sed --in-place=/curl"),
+        ("program", "sed -i/curl"))],
+    *[({"program": program, "command": "curl", "args": ["-u", "s,^.*:,m,e", "f"]}, None)
+      for program in (["sed"], 123, {"name": "sed"})],
+    ({"command": "/usr/bin/curl", "args": ["-u", "a:S1"]}, {"command": "/usr/bin/curl", "args": ["-u", "a:***"]}),
+    ({"command": "C:\\Program Files\\curl\\curl.exe", "args": ["-u", "a:S1"]}, None),  # the price: a space
     *[({"argv": [*lead, "-u", "a:SECRET1", "https://h"]}, {"argv": [*lead, "-u", "a:***", "https://h"]}) for lead in (
         ["sudo", "--login", "curl"], ["env", "--ignore-environment", "curl"], ["xargs", "--null", "curl"])],
     # Round 16 (M1): an MCP command or url argument keeps its URL as written.

@@ -42,21 +42,26 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
   and the glued ``-pPASSWORD`` of the mysql family (elsewhere ``-p2222`` is
   a port). The program is the first element, or a ``program`` or
   ``command`` key beside ``argv``, ``args`` or ``arguments`` when the list
-  starts with an option (it cannot name its own program) and the two keys,
-  if both are given, name the same program (round 25: ``{"command":
-  "curl", "argv": ["sed", ...]}`` hid sed's script); a hub launch config's
-  ``command`` always is, since the hub runs it with ``args``. It is read
-  past a wrapper (``sudo``, ``env``, ``nohup``, ``xargs``, ``exec``,
-  ``command``), its options and their values as getopt reads them
-  (``_program_at``, rounds 20 to 23: a cluster's first value letter takes
-  the rest, an option takes a word only when it is listed as taking one, a
-  unique long prefix reads as its name, after ``--`` the next word is the
-  program, only env and sudo take ``NAME=x``, and an unknown option, an
-  ambiguous prefix, ``env -S`` or ``=x`` on a long option that takes none
-  reads as no program), and ``-u`` or ``-p`` counts only after it. A flag
-  takes no value when it is a glued ``-xVALUE`` (``env -uGH_TOKEN /abs/x``
-  hid the path), when a word of it is ``no``, ``skip``, ``ask``, ``prompt``
-  or ``stdin``, or when it is mysql's bare ``--password``, which prompts.
+  starts with an option (it cannot name its own program), each of the two
+  keys given is a string of one plain word (``_PROGRAM_WORD_RE``), and they
+  name the same program (round 25: ``{"command": "curl", "argv": ["sed",
+  ...]}`` hid sed's script; round 26: ``"sed -i/curl"`` read as curl, and a
+  list-valued ``program`` was skipped). The price: a key with a space, such
+  as ``C:\\Program Files\\curl\\curl.exe``, names no program, so curl's
+  password shows. A hub launch config's ``command`` always is the program,
+  since the hub runs it with ``args`` (a command line there is a relative
+  file, ceiling (i)). It is read past a wrapper (``sudo``, ``env``,
+  ``nohup``, ``xargs``, ``exec``, ``command``), its options and their
+  values as getopt reads them (``_program_at``, rounds 20 to 23: a
+  cluster's first value letter takes the rest, an option takes a word only
+  when it is listed as taking one, a unique long prefix reads as its name,
+  after ``--`` the next word is the program, only env and sudo take
+  ``NAME=x``, and an unknown option, an ambiguous prefix, ``env -S`` or
+  ``=x`` on a long option that takes none reads as no program), and ``-u``
+  or ``-p`` counts only after it. A flag takes no value when it is a glued
+  ``-xVALUE`` (``env -uGH_TOKEN /abs/x`` hid the path), when a word of it is
+  ``no``, ``skip``, ``ask``, ``prompt`` or ``stdin``, or when it is mysql's
+  bare ``--password``, which prompts.
   Position rule: a key that is also a command (the closed
   ``_COMMAND_SECRETS`` list: ``pwd``, ``passwd``, ``pass``, ``jwt``...) is
   hidden only at the start of its statement
@@ -493,6 +498,7 @@ _WRAPPERS = {
     "nohup": _Wrapper("", ""),
 }
 _ASSIGN_ARG_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.S)  # a ``NAME=x`` that env and sudo read
+_PROGRAM_WORD_RE = re.compile(r"[A-Za-z0-9._+/\\:-]++")  # a ``program`` key believed as one word (round 26)
 _SPAN_PATTERNS = (  # token patterns are run separately: they extend
     # Userinfo up to the LAST @ before the host: a password may hold an @.
     # Round 18: only ``info`` hides; the scheme picks a ``git-remote-*``.
@@ -1117,8 +1123,11 @@ def redact_for_review(
         # Round 25: only when ``program`` and ``command`` agree, and (below)
         # only for a list that starts with an option, which cannot name its
         # own; ``{"command": "curl", "argv": ["sed", ...]}`` hid sed's script.
-        programs = [value[name] for name in ("program", "command") if isinstance(value.get(name), str)]
-        program = programs[0] if len({_file_name(name).removesuffix(".exe") for name in programs}) == 1 else None
+        # Round 26: each key given must be one plain word (``"sed -i/curl"``
+        # read as curl, and a list-valued ``program`` was skipped).
+        programs = [value[name] for name in ("program", "command") if name in value]
+        plain = all(isinstance(name, str) and _PROGRAM_WORD_RE.fullmatch(name) for name in programs)
+        program = programs[0] if plain and len({_file_name(name).removesuffix(".exe") for name in programs}) == 1 else None
         for key, item in value.items():
             hidden = (
                 is_secret_name(key)
