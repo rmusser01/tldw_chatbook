@@ -627,7 +627,14 @@ class ConsoleTurnFileCard(Vertical):
             event.stop()
             await self._delete_note(button)
             return
-        if await self._press_file_action(button):
+        try:
+            handled = await self._press_file_action(button)
+        except Exception:
+            # Same rule as every handler here: a card that is going away must
+            # not take the app down with it.
+            logger.opt(exception=True).warning("Turn file card row action failed.")
+            handled = True
+        if handled:
             event.stop()
             return
         idx = getattr(button, "entry_index", None)
@@ -706,11 +713,45 @@ class ConsoleTurnFileCard(Vertical):
             self._reverted.update(
                 range(len(self._entries)) if index is None else (index,)
             )
-            self._undo_complete = len(self._reverted) == len(self._entries)
-            for button in self.query(".console-turn-file-undo-btn"):
-                button.disabled = button.entry_index in self._reverted
-            self._refresh_row_labels()
+            self._sync_undone_rows()
+        else:
+            # Some files of a failed Undo All may have been restored.
+            self.run_worker(self._reload_undone(), exit_on_error=False)
         self._sync_undo_button()
+
+    def _sync_undone_rows(self) -> None:
+        """Project the undone entries onto the rows and their actions."""
+        self._undo_complete = len(self._reverted) == len(self._entries)
+        for button in self.query(".console-turn-file-undo-btn"):
+            if button.entry_index in self._reverted:
+                if button.has_focus:
+                    # Disabling the focused button would drop the keyboard.
+                    button.parent.more_button.focus()
+                button.disabled = True
+        self._refresh_row_labels()
+
+    async def _reload_undone(self) -> None:
+        """Mark the files the database records as undone, off the UI thread."""
+        try:
+            provider = self._provider_factory()
+            read_turn = getattr(provider, "turn_for_run", None)
+            if not callable(read_turn):
+                return
+            from tldw_chatbook.Workspaces.change_revert import reverted_paths
+
+            turn = await asyncio.to_thread(read_turn, self._run_id)
+            if turn is None or not self.is_mounted:
+                return
+            undone = {row.get("id"): reverted_paths(row) for row in turn.rows}
+            self._reverted.update(
+                idx
+                for idx, entry in enumerate(self._entries)
+                if entry.path in undone.get(self._row_for_entry[idx].get("id"), ())
+            )
+            self._sync_undone_rows()
+            self._sync_undo_button()
+        except Exception:
+            logger.opt(exception=True).warning("Turn file card undo state read failed.")
 
     def _sync_undo_button(self) -> None:
         """Project card undo state onto the mounted header button."""
@@ -1162,12 +1203,20 @@ class ConsoleTurnFileCard(Vertical):
         """
         try:
             focused = self.app.focused
-            actions = getattr(focused, "parent", None)
-            if event.key == "escape" and hasattr(actions, "more_button"):
+            if event.key == "enter" and isinstance(focused, Button):
+                # ConsoleTranscript stops Enter before the Button's own
+                # binding is checked, so press it here (see the docstring).
                 event.stop()
                 event.prevent_default()
-                await self._toggle_file_actions(actions.more_button)
+                focused.press()
                 return
+            if event.key == "escape":
+                for actions in self.query(".console-turn-file-actions"):
+                    if focused in (actions.more_button, *actions.children):
+                        event.stop()
+                        event.prevent_default()
+                        await self._toggle_file_actions(actions.more_button)
+                        return
             if focused is None or not focused.has_class("console-turn-file-note-input"):
                 return
             if event.key == "enter":

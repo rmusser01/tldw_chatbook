@@ -221,3 +221,101 @@ def test_one_failing_path_reports_itself_and_the_rest_complete(turn):
     assert not by_path["not-in-this-turn.txt"].ok
     assert by_path["edit.txt"].ok, "an earlier exception stranded later paths"
     assert (root / "edit.txt").read_text() == "before\n"
+
+
+def _swap_turn(tmp_path, before, change):
+    """Track one real turn: write ``before`` files, then run ``change(root)``."""
+    root = tmp_path / "swap"
+    root.mkdir()
+    for name, text in before.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    service = ShadowRepoService(data_dir=tmp_path / "swap-appdata")
+    tracker = ChangeTurnTracker(service=service)
+    db = AgentRunsDB(tmp_path / "swap.db", client_id="t")
+    run = db.create_run(conversation_id="c", agent_kind="primary")
+    handle = tracker.begin_turn([root])
+    handle.await_baseline()
+    change(root)
+    [rec] = tracker.end_turn(handle)
+    db.record_change_snapshot(
+        run_id=run,
+        root=rec.root,
+        baseline_sha=rec.baseline_sha,
+        end_sha=rec.end_sha,
+        files_changed=rec.files_changed,
+        adds=rec.adds,
+        dels=rec.dels,
+    )
+    row = db.change_snapshots_for_run(run)[0]
+    changed = service.repo_for_root(root).changed_files(
+        row["baseline_sha"], row["end_sha"]
+    )
+
+    def revert(*paths):
+        return revert_paths(service, db, row, list(paths), run_active=lambda: False)
+
+    return root, revert, [c.path for c in changed]
+
+
+def _file_to_folder(root):
+    (root / "foo").unlink()
+    (root / "foo").mkdir()
+    (root / "foo" / "bar.py").write_text("agent\n" * 9)
+
+
+def _folder_to_file(root):
+    (root / "foo" / "a.txt").unlink()
+    (root / "foo" / "b.txt").unlink()
+    (root / "foo").rmdir()
+    (root / "foo").write_text("agent file\n" * 9)
+
+
+def test_undoing_a_file_never_deletes_the_folder_that_replaced_it(tmp_path):
+    """TASK-48411: `git checkout` clears whatever blocks the path."""
+    root, revert, _ = _swap_turn(tmp_path, {"foo": "before\n"}, _file_to_folder)
+    (root / "foo" / "mine.txt").write_text("user file\n")
+
+    [outcome] = revert("foo")
+
+    assert not outcome.ok and "folder" in outcome.error
+    assert (root / "foo" / "mine.txt").read_text() == "user file\n"
+    assert (root / "foo" / "bar.py").exists()
+
+
+def test_undoing_a_file_never_deletes_the_file_that_replaced_its_folder(tmp_path):
+    root, revert, _ = _swap_turn(
+        tmp_path, {"foo/a.txt": "a\n", "foo/b.txt": "b\n"}, _folder_to_file
+    )
+
+    [outcome] = revert("foo/a.txt")
+    assert not outcome.ok and "foo" in outcome.error
+    assert (root / "foo").is_file()
+
+    # Undoing the new file removes that file alone; it must not bring the
+    # folder's other files back.
+    [outcome] = revert("foo")
+    assert outcome.ok and not (root / "foo").exists()
+
+
+@pytest.mark.parametrize(
+    "before, change",
+    [
+        ({"foo": "before\n"}, _file_to_folder),
+        ({"foo/a.txt": "a\n", "foo/b.txt": "b\n"}, _folder_to_file),
+    ],
+)
+def test_undoing_the_whole_turn_still_reverses_a_file_folder_swap(
+    tmp_path, before, change
+):
+    root, revert, paths = _swap_turn(tmp_path, before, change)
+
+    outcomes = revert(*paths)
+
+    assert all(o.ok for o in outcomes), outcomes
+    assert [o.path for o in outcomes] == paths, "outcomes keep the request's order"
+    assert {
+        p.relative_to(root).as_posix(): p.read_text()
+        for p in root.rglob("*")
+        if p.is_file() and ".git" not in p.parts
+    } == before

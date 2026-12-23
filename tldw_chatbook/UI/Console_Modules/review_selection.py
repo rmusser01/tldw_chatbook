@@ -456,6 +456,8 @@ def prepare_console_turn_undo(
     if not rows_paths:
         raise ConsoleTurnUndoUnavailableError(
             "Undo All is unavailable because no changed files can be restored."
+            if path is None
+            else "This file is already undone or can no longer be restored."
         )
 
     multi_root = len(rows_paths) > 1

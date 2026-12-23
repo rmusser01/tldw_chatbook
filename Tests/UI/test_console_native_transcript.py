@@ -4765,3 +4765,54 @@ async def test_mounted_console_refreshes_tool_status_after_assistant_preamble():
         await pilot.pause()
         assert "Stopped" in disclosure.header.status_widget.content.plain
         assert screen.query_one(f"#console-activity-disclosure-{row.id}") is disclosure
+
+
+@pytest.mark.asyncio
+async def test_enter_presses_the_cards_buttons_inside_the_real_transcript():
+    """``ConsoleTranscript.on_key`` stops Enter before a Button's own binding."""
+    from Tests.UI.test_console_turn_file_card import (
+        MARKER,
+        _FolderProvider,
+        _press,
+        _rows_loaded,
+    )
+    from tldw_chatbook.Widgets.Console.console_turn_file_card import (
+        ConsoleTurnFileCard,
+    )
+
+    app = MutableTranscriptHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        transcript = app.query_one("#console-native-transcript", ConsoleTranscript)
+        transcript.set_change_review_provider_factory(lambda: _FolderProvider())
+        transcript.set_messages(
+            [
+                ConsoleChatMessage(
+                    role=ConsoleMessageRole.TOOL,
+                    content=MARKER,
+                    id="m-card",
+                    change_review_run_id="run-1",
+                )
+            ]
+        )
+        await transcript.refresh_messages()
+        card = transcript.query_one(ConsoleTurnFileCard)
+        for _ in range(200):
+            if _rows_loaded(card):
+                break
+            await pilot.pause(0.02)
+
+        more = card.query(".console-turn-file-more-btn")[1]
+        await _press(pilot, more)
+        assert card.query(".console-turn-file-actions")
+        assert transcript.selected_message_id is None
+        more.focus()
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not card.query(".console-turn-file-actions")
+
+        await _press(pilot, card.query(".console-turn-file-row")[1])
+        for _ in range(100):
+            if card.query(".console-turn-file-diff")[1].display:
+                break
+            await pilot.pause(0.02)
+        assert card.query(".console-turn-file-diff")[1].display

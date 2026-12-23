@@ -1347,6 +1347,10 @@ It asks the same way and follows the same rules, but touches only that file,
 and its row is then marked **undone**. A later **Undo All** skips files that
 are already undone.
 
+An undo never deletes a file that isn't named in the confirmation. If the turn
+turned a file into a folder, or a folder into a file, undoing just the old file
+is refused while the new one is in the way; **Undo All** reverses both.
+
 Undo All refuses while a run is active in any of the turn's folders, when
 change tracking failed for any of them, and when files change while the
 confirmation is open (open **Review** and try again). A turn can also hold

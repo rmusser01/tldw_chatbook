@@ -206,10 +206,15 @@ def revert_paths(
     end = str(row["end_sha"])
     changed = {c.path: c for c in repo.changed_files(baseline, end)}
 
+    def _created(path: str) -> bool:
+        return path in changed and changed[path].status == "A"
+
     outcomes: list[RevertOutcome] = []
     reverted: list[str] = []
     attempted = False
-    for path in paths:
+    # Created files go first: where a file and a folder swapped places, the
+    # new one has to leave before the old one can come back.
+    for path in sorted(paths, key=lambda path: not _created(path)):
         unsafe = _unsafe_reason(path)
         if unsafe is not None:
             outcomes.append(RevertOutcome(path=path, ok=False, error=unsafe))
@@ -231,17 +236,19 @@ def revert_paths(
             if change.status == "A":
                 _guarded_uncreate(repo, root, baseline, path)
             elif change.status == "R" and change.old_path:
-                repo.restore_paths(baseline, [change.old_path])
+                _guarded_restore(repo, root, baseline, change.old_path)
                 _guarded_uncreate(repo, root, baseline, path)
             else:
                 # M, D, and the verbatim rare letters all restore from B.
-                repo.restore_paths(baseline, [path])
+                _guarded_restore(repo, root, baseline, path)
             outcomes.append(RevertOutcome(path=path, ok=True))
             reverted.append(path)
         except Exception as exc:  # Native partial effects require snapshot.
             if native is None and not isinstance(exc, (ChangeTrackingError, OSError)):
                 raise
             outcomes.append(RevertOutcome(path=path, ok=False, error=str(exc)[:300]))
+
+    outcomes.sort(key=lambda outcome: list(paths).index(outcome.path))
 
     if reverted or native is not None and attempted:
         snapshot_proven = False
@@ -271,6 +278,33 @@ def revert_paths(
     return outcomes
 
 
+def _guarded_restore(repo, root: Path, baseline: str, path: str) -> None:
+    """Restore one baseline file without deleting anything else (TASK-48411).
+
+    ``git checkout`` clears whatever blocks the path: a folder now standing
+    where the file was, with every file in it, or a file now standing where
+    one of its folders was. Neither is in the confirmation, so refuse instead.
+
+    Args:
+        repo: The root's shadow repo.
+        root: The root directory.
+        baseline: The B snapshot sha.
+        path: Root-relative path, present at ``baseline``.
+
+    Raises:
+        OSError: Another file or a folder with files in it is in the way.
+    """
+    target = root / path
+    if target.is_dir() and not target.is_symlink():
+        if any(p.is_symlink() or not p.is_dir() for p in target.rglob("*")):
+            raise OSError(f"a folder with files in it is now at {path}")
+    for parent in list(Path(path).parents)[:-1]:
+        blocker = root / parent
+        if blocker.is_symlink() or (blocker.exists() and not blocker.is_dir()):
+            raise OSError(f"{parent.as_posix()} is no longer a folder")
+    repo.restore_paths(baseline, [path])
+
+
 def _guarded_uncreate(repo, root: Path, baseline: str, path: str) -> None:
     """Remove a turn-created file — explicitly, and only if absent at B.
 
@@ -290,7 +324,7 @@ def _guarded_uncreate(repo, root: Path, baseline: str, path: str) -> None:
         OSError: A non-empty directory occupies the path.
     """
     if repo.file_bytes(baseline, path) is not None:
-        repo.restore_paths(baseline, [path])
+        _guarded_restore(repo, root, baseline, path)
         return
     target = root / path
     if target.is_dir() and not target.is_symlink():

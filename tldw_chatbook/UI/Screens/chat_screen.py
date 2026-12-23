@@ -20149,7 +20149,9 @@ class ChatScreen(BaseAppScreen):
             self.app_instance.notify(
                 f"{exc} Opening Review to undo safely.", severity="warning"
             )
-            self._open_change_review(event.run_id, initial_path=event.path)
+            self._open_change_review(
+                target[0], initial_path=target[1], initial_snapshot_id=target[2]
+            )
             return
         except ConsoleTurnUndoUnavailableError as exc:
             self._finish_console_turn_undo(token, card, success=False)

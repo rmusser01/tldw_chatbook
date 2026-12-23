@@ -29,7 +29,8 @@ counts aligned on the right, and actions for each file.
 - [ ] #5 The more button on a row offers copying the path and undoing that file's changes, by mouse or keyboard
 - [ ] #6 Undoing one file uses the same confirmation, warnings and refusals as Undo All, changes no other file, and marks only that row as undone
 - [ ] #7 Undo All skips files that are already undone
-- [ ] #8 Expanding a diff, notes, expand all, Undo All and Review keep working
+- [ ] #8 Undoing a file never deletes another file, including when a file and a folder swapped places during the turn
+- [ ] #9 Expanding a diff, notes, expand all, Undo All and Review keep working
 
 ## Implementation Plan
 
@@ -41,4 +42,5 @@ whole-turn undo path with a file filter; no new store, owner or boundary.
 3. review_selection.py: `prepare_console_turn_undo(provider, run_id, path=None, snapshot_id=None)`.
 4. console_turn_file_card.py: Rich Text row label, the two row buttons, an inline actions line, and optional `path`/`snapshot_id` on ReviewRequested and UndoAllRequested.
 5. chat_screen.py: pass those two fields through, within its size limit.
-6. User Guide, rebuilt CSS, live check, preflight, review.
+6. change_revert.py and change_tracking.py: refuse a restore that would clear a folder with files or a file standing where a folder was; undo created files first.
+7. User Guide, rebuilt CSS, live check, preflight, review.
