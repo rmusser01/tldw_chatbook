@@ -1054,7 +1054,6 @@ The control owner now exclusively creates bounded version-1 before/after write i
 | tldw_chatbook/Local_Ingestion/OCR_Backends.py | DocextOCRBackend.process_pdf | os.unlink | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend.transcribe | os.unlink | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend.transcribe_buffer | os.unlink | 1 | unsupported | miscellaneous |
-| tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend._transcribe_with_parakeet_mlx | os.unlink | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend._transcribe_buffer_with_parakeet_mlx | os.unlink | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/video_processing.py | LocalVideoProcessor._discard_temp_cookiefile | os.unlink | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.save_file | os.unlink | 1 | external_input | external-notes-workspace-or-export |
@@ -2849,9 +2848,18 @@ private staged copies. Model lease rows retain their existing cohort status.
 | tldw_chatbook/Backup_Recovery/archive_writer.py | _package | write | 1 | disposable | private output staging |
 | tldw_chatbook/Backup_Recovery/capture.py | _capture_under_maintenance | create_private_file | 1 | disposable | private capture manifest |
 | tldw_chatbook/Backup_Recovery/capture.py | _capture_under_maintenance | write | 1 | disposable | private capture manifest |
+| tldw_chatbook/Backup_Recovery/credentials.py | _apply_caldav_remap | delete_password | 1 | unsupported | staged credential remap rollback |
+| tldw_chatbook/Backup_Recovery/credentials.py | _apply_caldav_remap._write_slot | set_password | 1 | unsupported | staged credential remap |
 | tldw_chatbook/Backup_Recovery/credentials.py | _read | open_private_binary | 1 | generic_boundary | staged credential input |
+| tldw_chatbook/Backup_Recovery/credentials.py | _rewrite_caldav_db_refs | connect_private_sqlite | 1 | disposable | staged credential reconstruction |
+| tldw_chatbook/Backup_Recovery/credentials.py | _rewrite_caldav_db_refs | open | 1 | disposable | staged credential reconstruction |
+| tldw_chatbook/Backup_Recovery/credentials.py | _rewrite_caldav_db_refs | open_private_binary | 1 | generic_boundary | staged credential input |
+| tldw_chatbook/Backup_Recovery/credentials.py | _rewrite_caldav_db_refs | os.replace | 1 | disposable | staged credential reconstruction |
+| tldw_chatbook/Backup_Recovery/credentials.py | _rewrite_caldav_db_refs | write | 1 | disposable | staged credential reconstruction |
 | tldw_chatbook/Backup_Recovery/credentials.py | _rewrite_database | connect_private_sqlite | 1 | disposable | staged credential reconstruction |
 | tldw_chatbook/Backup_Recovery/credentials.py | _write | atomic_private_write_text | 1 | disposable | staged credential rewrite |
+| tldw_chatbook/Backup_Recovery/credentials.py | apply_replacement_credential | set_password | 1 | unsupported | recovery credential replacement |
+| tldw_chatbook/Backup_Recovery/credentials.py | verify_rollback_credential | set_password | 1 | unsupported | recovery credential rollback |
 | tldw_chatbook/DB/recovery_workflow_schema.py | open_installed_schema | connect_private_sqlite | 1 | memory | recovery.validation_schema, installed DDL only |
 | tldw_chatbook/Backup_Recovery/rag_projection_validation.py | _native_validate | PersistentClient | 1 | disposable | backup_rag_projection_validation |
 | tldw_chatbook/Backup_Recovery/rag_projection_validation.py | _preflight | connect_private_sqlite | 1 | disposable | backup_rag_projection_validation |
@@ -3130,7 +3138,7 @@ subprocess writer is the owner review's job, not the census's.
 | tldw_chatbook/Local_Ingestion/parakeet_v2_installer.py | install_verified_parakeet_v2 | mkdtemp | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend._ensure_wav_format | NamedTemporaryFile | 1 | process_artifact | process |
 | tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend._transcribe_buffer_with_parakeet_mlx | NamedTemporaryFile | 1 | unsupported | miscellaneous |
-| tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend._transcribe_with_parakeet_mlx | NamedTemporaryFile | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend._transcribe_with_parakeet_mlx | TemporaryDirectory | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend.transcribe_buffer | NamedTemporaryFile | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/video_processing.py | LocalVideoProcessor._write_temp_cookiefile | NamedTemporaryFile | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/video_processing.py | LocalVideoProcessor.process_videos | TemporaryDirectory | 1 | process_artifact | process |
@@ -3622,6 +3630,8 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/Audio/wav_writer.py | patch_wav_header | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Audio/wav_writer.py | patch_wav_header | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Audio/wav_writer.py | wav_needs_patch | open | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Calendar_Interop/caldav_credentials.py | CalDavCredentialStore.delete_credentials | delete_password | 1 | unsupported | calendar; OS keyring CalDAV credential slot |
+| tldw_chatbook/Calendar_Interop/caldav_credentials.py | CalDavCredentialStore.store_credentials | set_password | 1 | unsupported | calendar; OS keyring CalDAV credential slot |
 | tldw_chatbook/Canvas/archive.py | _stream_repository_source | mkdir | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Canvas/archive.py | _stream_repository_source | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Canvas/archive.py | _stream_repository_source | write | 1 | unsupported | miscellaneous |
