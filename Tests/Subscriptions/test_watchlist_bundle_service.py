@@ -21,7 +21,10 @@ def service(db):
 
 def test_deletion_impact_distinguishes_memberships_from_working_results(service, db):
     source_id = db.add_subscription(
-        name="Desk", type="rss", source="https://desk.invalid/rss", auto_pause_threshold=3
+        name="Desk",
+        type="rss",
+        source="https://desk.invalid/rss",
+        auto_pause_threshold=3,
     )
     first = service.create("Morning")["id"]
     second = service.create("Evening")["id"]
@@ -37,7 +40,9 @@ def test_deletion_impact_distinguishes_memberships_from_working_results(service,
     impact = service.deletion_impact(kind="source", row_id=source_id)
     assert "Saved page versions: 1" in impact
     assert "Memberships: 2" in service.deletion_impact(kind="source", row_id=source_id)
-    assert "Working briefings: 1" in service.deletion_impact(kind="watchlist", row_id=first)
+    assert "Working briefings: 1" in service.deletion_impact(
+        kind="watchlist", row_id=first
+    )
     service.delete(first)
     assert db.get_subscription(source_id)["name"] == "Desk"
     assert "Memberships: 1" in service.deletion_impact(kind="source", row_id=source_id)
