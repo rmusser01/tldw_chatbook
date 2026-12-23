@@ -43,6 +43,15 @@ class StaticWatchlistsScopeService:
     async def count_reader_item_arrivals(self, **kwargs):
         return 0
 
+    async def list_items(self, **kwargs):
+        return []
+
+    async def list_runs(self, **kwargs):
+        return []
+
+    async def list_alert_rules(self, **kwargs):
+        return []
+
     def create_form_source_types(self, *, runtime_backend=None):
         return (
             ("rss", "site", "forum")
