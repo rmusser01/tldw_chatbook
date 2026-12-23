@@ -1721,7 +1721,7 @@ def chat_with_anthropic(
                 if isinstance(raw_args, str) and raw_args.strip():
                     try:
                         parsed = json.loads(raw_args)
-                    except json.JSONDecodeError:
+                    except (json.JSONDecodeError, RecursionError):  # TASK-48414
                         parsed = None
                     if isinstance(parsed, dict):
                         tool_input = parsed
@@ -3595,7 +3595,7 @@ def _google_function_response(name: str, content) -> dict:
     if isinstance(content, str) and content.strip():
         try:
             parsed = json.loads(content)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):  # TASK-48414
             parsed = None
         if isinstance(parsed, dict):
             response = parsed
@@ -3762,7 +3762,7 @@ def chat_with_google(
                 if isinstance(raw_args, str) and raw_args.strip():
                     try:
                         parsed = json.loads(raw_args)
-                    except json.JSONDecodeError:
+                    except (json.JSONDecodeError, RecursionError):  # TASK-48414
                         parsed = None
                     if isinstance(parsed, dict):
                         args = parsed
