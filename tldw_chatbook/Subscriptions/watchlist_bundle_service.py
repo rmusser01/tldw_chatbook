@@ -48,6 +48,38 @@ class WatchlistBundleService:
         """
         return self._db
 
+    def deletion_impact(
+        self, *, kind: Literal["watchlist", "source"], row_id: int
+    ) -> str:
+        """Describe current dependent records without loading any article bodies."""
+        with self._db.transaction() as conn:
+            if kind == "source":
+                items, pages, runs, rules, groups = conn.execute(
+                    """SELECT
+                       (SELECT COUNT(*) FROM subscription_items WHERE subscription_id=?),
+                       (SELECT COUNT(*) FROM url_snapshots WHERE subscription_id=?),
+                       (SELECT COUNT(*) FROM local_watchlist_runs WHERE source_id=?),
+                       (SELECT COUNT(*) FROM local_watchlist_alert_rules WHERE job_id=?),
+                       (SELECT COUNT(*) FROM watchlist_sources WHERE subscription_id=?)""",
+                    (row_id,) * 5,
+                ).fetchone()
+                return (
+                    f"Articles and changes (including starred): {items}. "
+                    f"Saved page versions: {pages}. Runs: {runs}. Alert rules: {rules}. Memberships: {groups}."
+                )
+            briefings, scripts, audio = conn.execute(
+                """SELECT COUNT(DISTINCT b.id), COUNT(DISTINCT s.id), COUNT(a.id)
+                   FROM briefings b
+                   LEFT JOIN briefing_scripts s ON s.briefing_id=b.id
+                   LEFT JOIN briefing_audio a ON a.script_id=s.id
+                   WHERE b.watchlist_id=?""",
+                (row_id,),
+            ).fetchone()
+            return (
+                f"Working briefings: {briefings}. Scripts: {scripts}. "
+                f"Audio records: {audio}."
+            )
+
     # --- Helpers ---
 
     @staticmethod
@@ -570,13 +602,23 @@ class WatchlistBundleService:
         reasoning `list_source_rows` documents for a single watchlist.
 
         Returns:
-            One dict per source with ``id``, ``name`` and ``type``, ordered
-            case-insensitively by name then id.
+            One dict per source with identity, name, type and check times,
+            ordered case-insensitively by name then id.
         """
         rows = self._db.conn.execute(
-            "SELECT id, name, type FROM subscriptions ORDER BY LOWER(name), id"
+            "SELECT id, name, type, last_checked, last_successful_check "
+            "FROM subscriptions ORDER BY LOWER(name), id"
         ).fetchall()
-        return [{"id": row[0], "name": row[1], "type": row[2]} for row in rows]
+        return [
+            {
+                "id": row[0],
+                "name": row[1],
+                "type": row[2],
+                "last_checked": row[3],
+                "last_successful_check": row[4],
+            }
+            for row in rows
+        ]
 
     def list_unassigned_source_rows(self) -> list[dict[str, Any]]:
         """Sources belonging to no watchlist.

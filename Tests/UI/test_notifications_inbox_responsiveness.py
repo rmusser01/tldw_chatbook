@@ -41,6 +41,8 @@ async def inbox(tmp_path):
     try:
         async with host.run_test(size=(180, 50)) as pilot:
             screen = host.screen_stack[-1]
+            await until(lambda: bool(screen.query("#wl-tab-activity")))
+            screen.query_one("#wl-tab-activity", Button).press()
             await until(lambda: bool(screen.query("#wl-tab-notifications")))
             # A press can be lost: the 12-07 nightly and 4 of 7 local runs
             # timed out here, and the one captured showed the section still

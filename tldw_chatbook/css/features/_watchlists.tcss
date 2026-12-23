@@ -204,6 +204,11 @@
     min-height: $ds-size-0;
 }
 
+/* A row is one line per field at any width, even before it knows its width. */
+.article-row {
+    text-wrap: nowrap;
+}
+
 .watchlists-read-mode #items-table {
     height: $ds-height-fill;
     min-height: $ds-size-1;
@@ -546,6 +551,10 @@
     align: center middle;
 }
 
+BriefingPresetModal,
+KeptBriefingsModal,
+SnapshotViewModal,
+SourceSettingsDialog,
 WatchlistNameDialog,
 WatchlistSourcePickerDialog,
 WatchlistPickerDialog {
@@ -553,6 +562,7 @@ WatchlistPickerDialog {
 }
 
 #watchlist-briefing-choose-dialog,
+#sources-settings-dialog,
 #watchlist-name-dialog,
 #watchlist-add-source-dialog,
 #watchlist-pick-dialog {
@@ -1106,7 +1116,7 @@ WatchlistPickerDialog {
 }
 
 #items-status-select {
-    width: $ds-size-9;
+    width: $ds-size-14;
     min-width: $ds-size-0;
 }
 
@@ -1406,9 +1416,6 @@ App.-wide-viewport #watchlists-schedule-dialog {
  * find that test and update it, rather than trip over it as a mystery
  * failure.
  */
-BriefingPresetModal {
-    align: center middle;
-}
 
 #bpm-dialog {
     width: $ds-size-96;
@@ -1576,9 +1583,6 @@ BriefingPresetModal {
  * sibling test's own `#kbm-dialog` pin and update it deliberately, not trip
  * over it as a mystery failure.
  */
-KeptBriefingsModal {
-    align: center middle;
-}
 
 #kbm-dialog {
     width: $ds-size-104;
@@ -1731,9 +1735,6 @@ KeptBriefingsModal {
  * both siblings' (96/104) -- see `#kbm-dialog`'s own comment on why a
  * shared width would let a geometry test pass against the wrong modal.
  */
-SnapshotViewModal {
-    align: center middle;
-}
 
 #svm-dialog {
     width: $ds-size-90;
@@ -1797,4 +1798,52 @@ SnapshotViewModal {
     width: auto;
     height: $ds-size-1;
     margin-left: $ds-space-inline;
+}
+
+/* ADR-402: compact Read keeps the list and article mounted, with only
+ * the task in use taking space. Named header buttons replace arrow grips. */
+#watchlists-header-bar Button {
+    width: auto;
+    min-width: $ds-size-6;
+    height: $ds-size-1;
+    padding: $ds-space-0 $ds-space-1;
+    border: none;
+}
+#wl-back,
+.wl-single .watchlists-pane-grip,
+.wl-single .watchlists-region-content,
+.wl-single .watchlists-region-items,
+.wl-single #watchlists-backend-label {
+    display: none;
+}
+.wl-show-content #wl-back,
+.wl-show-left_rail #wl-back,
+.wl-show-right_rail #wl-back,
+.wl-show-content .watchlists-region-content,
+.wl-show-items .watchlists-region-items {
+    display: block;
+}
+.wl-single .watchlists-read-mode .watchlists-region-items,
+.wl-single .watchlists-region-left_rail,
+.wl-single .watchlists-region-right_rail {
+    width: $ds-width-full;
+    max-width: $ds-width-full;
+    min-width: $ds-size-0;
+}
+.wl-single #watchlists-detail-pane,
+.wl-single #watchlists-items-pane {
+    padding: $ds-space-0;
+}
+/* At 80x24 every spare row here is an article title the list cannot show. */
+.wl-single #watchlists-header-bar {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+}
+.wl-single .watchlists-hint-line {
+    padding: $ds-space-0;
+}
+.wl-single #watchlists-collections-title,
+.wl-single #watchlists-detail-title,
+.wl-single #items-queued-legend {
+    display: none;
 }

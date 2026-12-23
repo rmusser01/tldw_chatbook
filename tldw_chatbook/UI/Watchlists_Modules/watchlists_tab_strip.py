@@ -31,6 +31,10 @@ SECTIONS: tuple[tuple[str, str], ...] = (
 )
 
 
+#: The operational sections the `Activity` tab stands for.
+ACTIVITY_SECTIONS = ("runs", "rules", "notifications", "overview")
+
+
 class SectionSelected(Message):
     """Posted when the user selects a section."""
 
@@ -50,7 +54,9 @@ class WatchlistsTabStrip(Horizontal):
         self.styles.min_height = 1
 
     def compose(self) -> ComposeResult:
-        for section_id, label in SECTIONS:
+        labels = dict(SECTIONS)
+        for section_id in ("items", "sources", "activity", "artifacts"):
+            label = "Activity" if section_id == "activity" else labels[section_id]
             tab = Button(
                 label,
                 id=f"wl-tab-{section_id}",
@@ -60,15 +66,18 @@ class WatchlistsTabStrip(Horizontal):
                 else f"Open the {label} section",
             )
             tab.add_class("watchlists-tab")
-            if section_id == self.active_section:
+            if section_id == self.active_section or (
+                section_id == "activity" and self.active_section in ACTIVITY_SECTIONS
+            ):
                 tab.add_class("is-active")
             yield tab
 
     def show_section(self, section: str) -> None:
         """Move the active mark to ``section``, keeping the mounted tabs."""
         self.active_section = section
+        top = "activity" if section in ACTIVITY_SECTIONS else section
         for tab in self.query(Button):
-            tab.set_class(tab.id == f"wl-tab-{section}", "is-active")
+            tab.set_class(tab.id in {f"wl-tab-{top}", f"wl-tab-{section}"}, "is-active")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         button_id = event.button.id or ""
@@ -76,32 +85,58 @@ class WatchlistsTabStrip(Horizontal):
         if not button_id.startswith(prefix):
             return
         event.stop()
-        self.post_message(SectionSelected(button_id[len(prefix) :]))
+        target = button_id[len(prefix) :]
+        self.post_message(SectionSelected("runs" if target == "activity" else target))
+
+
+class ActivityTabs(WatchlistsTabStrip):
+    """The Activity sections, one row down so the reader's tabs stay short."""
+
+    def compose(self) -> ComposeResult:
+        labels = dict(SECTIONS)
+        for section_id in ACTIVITY_SECTIONS:
+            active = " is-active" if section_id == self.active_section else ""
+            yield Button(
+                labels[section_id],
+                id=f"wl-tab-{section_id}",
+                compact=True,
+                classes=f"watchlists-tab{active}",
+                tooltip=f"Open the {labels[section_id]} section",
+            )
+
+    def show_section(self, section: str) -> None:
+        """Show this row only on an Activity section, with its tab marked."""
+        super().show_section(section)
+        self.display = section in ACTIVITY_SECTIONS
 
 
 class WatchlistsCentreStatus(Vertical):
-    """The tab strip, kept for the header's life, above swappable markers."""
+    """The tab strips, kept for the header's life, above swappable markers."""
 
     def __init__(self, section: str, markers: list[Widget]) -> None:
+        activity = ActivityTabs(active_section=section, id="wl-activity-tabs")
+        activity.display = section in ACTIVITY_SECTIONS
         super().__init__(
             WatchlistsTabStrip(active_section=section, id="wl-tabs"),
+            activity,
             *markers,
             id="wl-centre-status",
             classes="watchlists-centre-status",
         )
 
     async def show(self, section: str, markers: list[Widget]) -> None:
-        """Mark ``section``'s tab and replace everything below the strip.
+        """Mark ``section``'s tab and replace everything below the strips.
 
-        The strip is updated in place, never rebuilt. Rebuilding it lost a tab
+        A strip is updated in place, never rebuilt. Rebuilding it lost a tab
         press queued on the old button (`Button.press` posts `Pressed` to the
         button itself), so a click landing as data arrived (TASK-45540) or
         during a section swap (TASK-46020) never switched the section.
         """
-        strip = self.query_one("#wl-tabs", WatchlistsTabStrip)
-        strip.show_section(section)
+        strips = list(self.query(WatchlistsTabStrip))
+        for strip in strips:
+            strip.show_section(section)
         await self.remove_children(
-            [child for child in self.children if child is not strip]
+            [child for child in self.children if child not in strips]
         )
         if markers:
             await self.mount_all(markers)
