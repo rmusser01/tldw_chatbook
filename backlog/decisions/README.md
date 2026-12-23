@@ -285,3 +285,4 @@ Do not reuse numbers.
 | [ADR-363](363-console-render-pass-backdrop-tints.md) — Console backdrop tint reuse | Accepted | Reuse color pairs within one live render pass. |
 | [ADR-364](364-finalized-style-owner-retirement-rejected.md) — Finalized Style ownership | Accepted | Preserve Textual's native finalized Style ownership. |
 | [ADR-365](365-console-transcript-viewport-ownership.md) — Console transcript viewport ownership | Accepted | Fence actions to their activation and retain one passive previous viewport. |
+| [ADR-431](431-console-conversation-outputs-read-projection.md) — Conversation Outputs | Proposed | List outputs at read time from their existing owners, with no new store. |
