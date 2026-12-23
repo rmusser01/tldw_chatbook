@@ -120,9 +120,11 @@ class StreamGate:
     def result(self) -> tuple[str, ToolCall | None]:
         """Return the authoritative visible text and optional parsed tool call.
 
-        A trailing fence that never closed is cut from the visible text
-        (TASK-48402 review round 9), so the flush never releases it. The
-        gate held that fence from its tag on, so nothing streamed is lost.
+        With no call parsed, a trailing fence that never closed is cut from
+        the visible text (TASK-48402 review round 9), so the flush never
+        releases it. The gate held that fence from its tag on, so nothing
+        streamed is lost. With a call, the text is not cut (round 10): a tag
+        released just before the call stays, so the live text is its prefix.
         """
         visible, call = split_visible_text_and_tool_call(self.full_text)
-        return strip_trailing_open_fence(visible), call
+        return (strip_trailing_open_fence(visible) if call is None else visible), call

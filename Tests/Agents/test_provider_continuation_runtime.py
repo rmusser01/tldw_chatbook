@@ -1544,6 +1544,37 @@ def test_cycle_4d_tool_free_k3_first_create_uses_none_before_done() -> None:
     assert order.index("FinalContinuation") < order.index("step:model")
 
 
+def test_a_final_continuation_cut_off_inside_a_call_ends_without_it() -> None:
+    """TASK-48402 review round 10: the Console settles a final continuation only
+    when the message, the checkpoint's last round and the run's final text read
+    the same. The fragment of a call the reply never finished goes from all
+    three; the reasoning the provider replays is kept as it came."""
+    reply = 'Answer: 42.\n```tool_call\n{"name": "calculator", "argu'
+    final_round = ContinuationRound(
+        assistant_content=reply, reasoning_blocks=("private",), calls=()
+    )
+    checkpoint = _kimi_checkpoint(revision=1, state="complete", rounds=(final_round,))
+    events = []
+    outcome = run_agent_loop(
+        CONFIG,
+        [{"role": "user", "content": "go"}],
+        [CALCULATOR],
+        _deps(
+            [ModelTurn(text=reply, provider_continuation=checkpoint)],
+            order=[],
+            persist=events.append,
+            invoke=lambda call: pytest.fail("no tool expected"),
+        ),
+    )
+
+    assert outcome.status == RUN_DONE
+    (final,) = events
+    (stored,) = final.checkpoint.rounds
+    assert outcome.final_text == final.assistant_content == "Answer: 42."
+    assert stored == replace(final_round, assistant_content="Answer: 42.")
+    assert outcome.final_messages[-1]["content"] == "Answer: 42."
+
+
 @pytest.mark.parametrize(
     "checkpoint",
     [

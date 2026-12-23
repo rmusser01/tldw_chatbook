@@ -9,7 +9,7 @@ labels:
 priority: medium
 assignee:
 - '@claude'
-updated_date: 2026-12-23 14:47
+updated_date: 2026-12-23 17:11
 ---
 
 ## Description
@@ -26,6 +26,7 @@ When a run's budget runs out, the loop asks the model once more, with no tools, 
 - [x] #4 A wrap-up reply cut off inside a fence closes on the text before the fence, while a closed fence with bad JSON or a look-alike tag stays as text
 - [x] #5 A turn or wrap-up reply carrying thousands of fences is cut in linear time and never fails the run
 - [x] #6 On a streaming provider, a wrap-up reply cut off inside a fence reaches the Console bubble as the text before the fence, and the summary is not dropped from view
+- [x] #7 No run outcome ends with a dangling tool fence in its final text or bubble, on streaming or non-streaming providers
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -73,6 +74,20 @@ Implemented: a budget-exhausted run's closing text never shows a tool-call fence
 - Padding rule (Nit). The gate's tag-padding regex was written twice; _TAG_PADDING now lives in agent_runtime.py and agent_stream imports it. The round-8 differentials are unchanged: 60,044 cases, 0 mismatches for the cut and the split, and the cut-off helper still changes only padded tags (2,775 cases).
 - Tests (red at 488a5ef4ff): Tests/Agents/test_agent_stream.py::test_a_dangling_fence_never_leaves_the_gate[cut-off|unclosed-then-prose|padded] (every 1- and 2-cut chunking: live text always starts 'So far: 43.', and live plus tail is exactly that) and Tests/Agents/test_agent_runtime.py::test_a_streamed_wrap_up_shows_its_summary_without_the_fence[cut-off|unclosed-then-prose] (runtime, gate and the controller's two helpers: the bubble is the summary and the stuck row names the budget). test_live_text_is_always_the_start_of_the_final_text pins the invariant over 3,000 generated replies cut at random; it held before too. Mutations: result() without the strip turns all five red; `start = end` removed turns [shared-backticks] red.
 - Pin: agent_runtime.py 4,332 -> 4,333 (+1), dated.
+**Review round 10 (2026-12-23).**
+- Disagreement (Minor, mine, from round 9). Round 9 kept a dangling fence out of the bubble, but an ordinary no-call reply ending in one still ended RUN_DONE with the fragment in final_text and final_messages[-1]. On a provider continuation (kimi) it was also in the settled message, the FinalContinuation's content and the checkpoint's last round, and the store writes that content into the settled message, so by the code the bubble ended on the raw fence (read in console_chat_store.py, not run live). That bait was replayed to the model on the next turn. The text-turn seam (_phase_settle_text_turn, which every no-call turn passes before the late Stop, the final continuation and RUN_DONE) now cuts the fragment once (_without_cut_off_call), from the turn's text, its history row and a calls-free last checkpoint round whose content is that text. So final_text, final_messages[-1], the persisted message, the bubble and the checkpoint all read the same.
+- Streaming and non-streaming. Through the Console bridge, both resolutions already showed 'Answer: 42.' in the bubble: every Console provider turn goes through StreamGate, which yields one chunk when the reply is not streamed. The disagreement was the run's own text and history. The new test runs both resolutions, one chunk and chunked, through the bridge and _complete_agent_message.
+- Continuation comparison. provider_continuation_terminal_message settles only when the message, the checkpoint's last round and final_text are equal. All three are now cut together, so it settles as before. Only a last round without calls is touched; earlier rounds and the reasoning the provider replays are kept, so valid_final_update (rounds[:-1] equal to the current rounds) is unaffected. A checkpoint whose final rounds equal the current rounds ends on a tool round, and that round is left alone.
+- Only a cut-off call. The empty-turn guard still reads the raw text, so such a reply is not re-asked as empty. It ends RUN_DONE with no text, and the Console shows its existing copy, 'No response was generated.' On a kimi continuation the settled path returns before that copy, so the bubble is blank; left as is.
+- Other outcomes. The late Stop (RUN_CANCELLED) now goes through the seam. The kept answer beside an unoffered call, which feeds every RUN_STUCK ending except the budget wrap-up and the synthetic-fallback RUN_DONE, is now cut the same way. Unchanged: the budget wrap-up (round 7), the redirect (earlier rounds), and RUN_ERROR and the other RUN_CANCELLED paths, which carry no final text.
+- The run log and STEP_MODEL record of a no-call turn now show the cut text.
+- Tests (red at f5866b1b4e):
+  - Tests/Agents/test_agent_runtime.py: test_a_reply_ending_in_a_cut_off_call_ends_without_it (3 shapes x fenced/native), test_a_reply_that_is_only_a_cut_off_call_ends_with_no_text, test_a_stop_after_a_cut_off_reply_ends_without_the_call and test_a_kept_answer_never_keeps_a_cut_off_call.
+  - Tests/Agents/test_provider_continuation_runtime.py::test_a_final_continuation_cut_off_inside_a_call_ends_without_it.
+  - Tests/Chat/test_console_agent_bridge.py::test_a_reply_cut_off_inside_a_call_reads_the_same_everywhere (streaming and non-streaming, one chunk and chunked).
+- Mutations, each going red: the seam strip dropped (15 tests); the kept-answer strip dropped; the checkpoint round left raw; the empty guard reading the cut text; the history row left raw (the native cases).
+- Pin: agent_runtime.py 4,333 -> 4,355 (+22), dated. User Guide unchanged: its only cut-off text is the budget summary's, which still holds.
+- Gate prefix (Nit, mine, from round 9). StreamGate.result() always cut a trailing dangling fence, even when a call parsed. For 'A ' + two tags with no line end between them (adjacent or space-padded) + a call that parses, the gate streamed 'A ```tool_call' and result() then returned ('A', call): the live text was no longer the final text's prefix. The bridge resets the row, so nothing showed, but round 9's docstring, notes and property test said otherwise. result() now cuts only when no call parsed (the coordinator's first ruling). That corrects round 9's 'it strips whether or not a call parsed'. test_live_text_is_always_the_start_of_the_final_text now also runs both shapes over every chunking and every 2-cut; it is red under the always-cut version.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
