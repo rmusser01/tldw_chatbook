@@ -62,7 +62,7 @@ async def test_compact_list_article_back_and_activity_preserve_keyboard_navigati
         assert await pilot.click("#wl-help")
         await focused("workbench-help-scroll")
         await pilot.press("escape")
-        await focused("items-table")
+        await focused("wl-help")
         await pilot.resize_terminal(120, 40)
         await pilot.pause()
         assert await pilot.click("#wl-tab-activity")
