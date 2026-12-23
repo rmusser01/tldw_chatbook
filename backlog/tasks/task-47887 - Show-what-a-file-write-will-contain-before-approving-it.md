@@ -469,6 +469,68 @@ Round 22 (2026-12-22, the round-21 review of 18b9a31ceb: no Major, no Minor, 2 N
   - `Tests/MCP` alone: 2974 passed, 11 failed, all 11 known base reds.
   - Ratchets 265 passed (serially). ruff F, ruff_gate, the markup check and preflight (scratch HOME) pass on the final code. `/verify` was not run; the coordinator runs it after a clean review.
 - Left open: `sudo -u curl curl -u` in text (only the first curl word is tried) and `sudo time curl` both show (see above), and an option a later sudo, env or xargs adds now stops the parse and shows.
+Round 23 (2026-12-22, the round-22 review of 9039b4cdb4: 3 Majors, 2 Nits and 2 doc leftovers; one commit). All three Majors sit in the text-side curl scoping, and each already hid at 18b9a31ceb. Every repro ran a marker in a throwaway container.
+- M1: an unquoted expansion in a wrapper word was read as one word, but the shell can drop or split it. With `E` empty, `env -u $E curl sed -u s:x:m1:e` runs `env -u curl sed ...`. The same holds for `exec -a $E`, `xargs -I $E`, `env -u {,}`, `sudo -p ${E}`, `-p$E` and `-p *`.
+  - `_runs_curl` now keeps a match only when every wrapper word fullmatches `_PLAIN_WORD_RE`: `[A-Za-z0-9_@%+=:,./-]`, or `{}` alone (`xargs -I {}`).
+  - `~` and `#` are not plain either.
+  - Argv has no shell, so `$E` is just a word there (pinned).
+- M2: a line that a `\` line end joins to the one before started a statement (`env -u \`, then `curl sed ...` on the next line).
+  - `_starts_statement`'s parity check is now `_continued`.
+  - `_runs_curl` refuses a match that starts a continued line, unless a `;`, `&`, `|`, `(` or backtick starts it (`echo a \`, then `; curl` on the next line, still hides).
+- M3: a `#` comment did not end the statement, so its `\` continued it, and its quote (`# it's`, `# say "hi`) opened a string across lines.
+  - In the body, a blank or a `\` line end followed by `#` now ends the statement.
+  - The comment is left out of the span. Taking it in would change nothing, since the span only scopes curl's `-u`.
+  - In the wrapper words, `#` is not plain (`sudo -p #x curl`).
+- Defence in depth (the coordinator's decision): curl's `-u` password hides only when it has no `:`, in text (`_CURL_USER_RE`) and in argv.
+  - Every M1-M3 repro, and every round 19-22 program-confusion hole, hid a GNU sed `s:...:...:e` script, whose "password" always holds a `:`.
+  - What a misread can still hide is a word like the `x/e` of `s/x/m1:x/e`. That is ceiling (i).
+  - The cost, a curl password with a `:` shows, is on the price list.
+- mysql `-p`: there is no text-side rule (`-pX` hides only in argv, in `redact_args`), so text errs toward showing.
+  - In argv the program comes from `_program_at` over literal words, so no expansion, line end or comment can mislead it. Only a wrong option table could, and since round 22 an unknown option stops the parse. No change.
+- Nit: after `--` the next word is the program, `NAME=x` too, so `sudo -- FOO=bar curl -u` shows.
+  - This holds for every wrapper, so `env -- FOO=1 curl` shows too, though GNU env reads `FOO=1` there. That errs toward showing and is on the price list.
+- Nit: a long option that takes no value, given `=`, stops the parse (`sudo --login=`, `env --null=`, `xargs --verbose=x`).
+  - The names that take an optional `=x` moved to `long_optional`, and they still take it: sudo's `preserve-env`; env's `block-signal`, `default-signal` and `ignore-signal`; xargs' `eof`, `max-lines` and `replace`.
+- Nit: `_ASSIGN_ARG_RE`'s comment now names env and sudo.
+- Docs:
+  - the docstring's Rule B (a round-23 sentence) and its price list;
+  - the User Guide's curl paragraph (the no-`:` rule, `\` line ends, comments, continued lines);
+  - the User Guide's wrapper list (`--` before `NAME=x`, `--login=`, expansions in text).
+- Corpus: MUST_HIDE 252 -> 279, MUST_SHOW 400 -> 502, STRUCTURED 176 -> 186, plus four adversarial inputs (blanks before `#`, a `\` line end before `#`, continued lines, wrapper words that are not plain).
+  - Each repro is a MUST_SHOW row on plain text, a script, a Makefile recipe and a CI `run: |` block.
+  - So is the same shape with a password the no-colon rule still hides (`-u admin:S1`, or a `docker run -u admin:S1` line after the comment), so each row shows only by its own fix.
+  - MUST_HIDE rows on the same four surfaces: `curl ... # comment`, `sudo -u root curl`, `env -i FOO=1 curl`, `curl \` then `-u admin:S1`, a comment line before curl, `curl ... # ok` then a sed line, and `xargs -I {} curl`. Also optional-`=x` forms, and `echo a \` then `; curl`.
+- Verified on fix/console-ux-E-chrome, 2026-12-22.
+  - Tests first: on 9039b4cdb4's redaction.py, 109 of 1299 are red (102 MUST_SHOW, 7 STRUCTURED).
+    - Every new MUST_HIDE row, the argv `$E` pins and the optional-`=x` rows pass there, as pins should.
+    - One draft row, `sudo # curl -u admin:S1 h`, already showed on the base (a lone `#` reads as the program), so it became `sudo -p #x curl`.
+    - No existing row changed its expectation: none hid a curl password with a `:`.
+  - Mutations: 17 of 17 red (`r23_mut.py` in the session scratchpad). They covered:
+    - M1: the plain check removed, and each of `$`, `{}`, `*`, `?`, `[]` and `~` allowed back;
+    - M2: the continuation check removed, and applied to `;`-started statements too;
+    - M3: the blank-then-`#` stop removed, the line-end-then-`#` stop removed, and `#` allowed in wrapper words;
+    - the no-colon rule removed, in text and in argv;
+    - each Nit reverted: `NAME=x` after `--`, `=x` on a no-value long option, and the optional names left unread.
+    - One draft piece was dropped instead: a regex tail that took the comment into the span. Taking it in or leaving it out cannot change what hides, so no mutation could fail on it.
+  - CPU (thread time, best of 3, load about 84; the noise is about 0.1 s, and `token=x`, whose path did not change, moved 0.11), span mode at 1 MB, r22 -> r23:
+    - word 0.39 both ways, `sudo -u root curl` 0.59 -> 0.58, a URL query 0.73 -> 0.72;
+    - curl-dense text costs up to 0.1 s more, for the `sep` group and `_continued` on each match: `curl -u` 0.49 -> 0.60, `env -i FOO=1 curl` 0.52 -> 0.58, `curl ... # it's` 0.51 -> 0.57, `curl \` lines 0.58 -> 0.64;
+    - 20k argv wrapper words 0.19 -> 0.18 s;
+    - the four new adversarial inputs pass the linearity test.
+  - Affected files (round 18's 85 paths, the atomic-writes file and `Tests/UI/test_mcp_servers_mode.py`): 8179 passed, 73 failed, 2 errors, at load 85-95 (1 h 24 min).
+    - 49 of the failures are known base reds.
+    - 24 are load failures: run alone 3 times, 19 passed every time.
+    - Seven of the eight repeaters fail on 9039b4cdb4's redaction.py too: the client-catalog kill-retry, the `[hang]` audit owner, two local-hub deadline tests, corrupt-overrides, and the worktree child-write pair.
+    - The eighth, the approval focus-enter journey, failed 2 of 6 alone and 1 of 3 on the base, with the same focus-set assertion. Its cards hold no curl, comment or wrapper text.
+  - `Tests/MCP` alone: 3112 passed, 16 failed.
+    - 11 are known base reds.
+    - The other 5 are the timing tests above: three fail on the base, and both custody tests passed alone 3 of 3.
+  - Ratchets 265 passed (serially). ruff F, ruff_gate, the markup check and preflight (scratch HOME) pass on the final code. `/verify` was not run; the coordinator runs it after a clean review.
+- Left open, all erring toward showing:
+  - a curl statement a `\` line end joins to the line before (`sudo -u root \`, then `curl` on the next line);
+  - `env -- FOO=1 curl`;
+  - `sudo FOO=1 -u root curl` (sudo reads options after `NAME=x`; the parse does not);
+  - `foo\` then `#x` on the next line, read as a comment though the shell joins it into `foo#x`.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

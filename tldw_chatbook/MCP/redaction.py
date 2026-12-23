@@ -37,7 +37,11 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
   the options, only env and sudo take ``NAME=x``, and an unknown option, an
   ambiguous prefix or ``env -S`` reads as no curl), quoted or
   ``\\``-escaped too; the statement ends at ``$(`` or a backtick,
-  in double quotes too, and reads ``$'...'`` with its escapes (round 20). An
+  in double quotes too, and reads ``$'...'`` with its escapes (round 20).
+  Round 23: a ``#`` comment ends it, a line that a ``\\`` line end joins
+  to the one before starts none, a wrapper word with an expansion, ``~`` or
+  ``#`` runs no curl, and a password with a ``:`` never hides, so a sed
+  ``s:...:...:e`` script shows whatever the parse reads. An
   argv element reads as text does, masked in place, and is never hidden whole
   (rounds 17 to 18: git ran the ``--upload-pack`` marker beside a
   credential); only a key block that decodes hides there, and Rule A adds,
@@ -82,10 +86,14 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
   text view only: a passphrase with a space, ``&``, ``()``, a quote or a
   backslash, a bearer token or unverified key line starting with a path, in
   argv a value with a space, a path or a line break (``--password 'a b'``),
-  ``sshpass -pSECRET`` and curl's glued ``-uuser:pass``, curl's ``-u``
-  outside a curl statement, after another wrapper (``nice curl``, or
-  ``time`` after one), after a wrapper option the tables do not hold or an
-  ambiguous prefix (``sudo --frobnicate curl``, ``sudo -Z curl``,
+  ``sshpass -pSECRET`` and curl's glued ``-uuser:pass``, a curl password
+  with a ``:`` (``-u admin:pa:ss``), curl's ``-u`` outside a curl
+  statement, after another wrapper (``nice curl``, or ``time`` after one),
+  on a line a ``\\`` line end joins to the one before (``sudo -u root \\``
+  then ``curl``), after a wrapper word with an expansion, a glob or ``~``
+  (``sudo -u $U curl``), after ``--`` and ``NAME=x`` (``env -- FOO=1 curl``,
+  though GNU env reads ``FOO=1``), after a wrapper option the tables do not
+  hold or an ambiguous prefix (``sudo --frobnicate curl``, ``sudo -Z curl``,
   ``env --i curl``; in argv ``sudo -Z mysql -pX`` too), after ``env -S``
   (its value is the command), or after a curl word that is a wrapper
   option's value (``sudo -u curl curl``), a value with ``$``, ``{``,
@@ -437,10 +445,12 @@ _LINE_BREAK_RE = re.compile(r"[\r\n\x85\u2028\u2029]")  # YAML 1.1 reads NEL, LS
 #: curl's ``-u user:password`` (round 7); never an expansion. Round 19: only
 #: in a curl statement (``_CURL_STATEMENT_RE``): GNU sed ran ``sed -u
 #: s:.*:/x:e``, and ``docker run -u 1000:1000`` and ``date -u +%H:%M`` hid.
-#: It starts with its ``-`` so the scan skips ahead to one.
+#: Round 23: a password with a ``:`` shows, so a GNU sed ``s:...:...:e``
+#: script never hides, whatever program the parse misreads. It starts with
+#: its ``-`` so the scan skips ahead to one.
 _CURL_USER_RE = re.compile(
     r"-(?<=\s-)(?:u|-user)[ =]"
-    r"(?P<info>[^\s\"'`$|;&<>():]{1,256}+:[^\s\"'`$|;&<>()]{1,256}+)(?=[\s\"']|\Z)"
+    r"(?P<info>[^\s\"'`$|;&<>():]{1,256}+:[^\s\"'`$|;&<>():]{1,256}+)(?=[\s\"']|\Z)"
 )
 class _Wrapper(NamedTuple):
     """A wrapper's options, as getopt reads them (rounds 20 to 22)."""
@@ -448,7 +458,8 @@ class _Wrapper(NamedTuple):
     values: str  # short letters that take a value, glued or the next word
     flags: str  # short letters that take none
     long_values: tuple[str, ...] = ()  # long names that take ``=x`` or the next word
-    long_flags: tuple[str, ...] = ()  # long names that take none (an optional ``=x`` too)
+    long_flags: tuple[str, ...] = ()  # long names that take none; ``=x`` stops (round 23)
+    long_optional: tuple[str, ...] = ()  # long names that take only ``=x`` (``--preserve-env=PATH``)
     glued: str = ""  # short letters whose optional value is only glued (GNU xargs ``-in``)
     commands: tuple[str, ...] = ()  # options whose value is the command (``env -S``)
     assigns: bool = False  # ``NAME=x`` words before the program; no option after one
@@ -465,28 +476,30 @@ _WRAPPERS = {
         "ugCDhprtTURac", "ABbEeHiKklNnPSsVv",
         tuple("auth-type chdir chroot close-from command-timeout group host login-class other-user prompt role type "
               "user".split()),
-        tuple("askpass background bell edit help list login no-update non-interactive preserve-env preserve-groups "
+        tuple("askpass background bell edit help list login no-update non-interactive preserve-groups "
               "remove-timestamp reset-timestamp set-home shell stdin validate version".split()),
-        assigns=True, host="h",
+        ("preserve-env",), assigns=True, host="h",
     ),
     "env": _Wrapper(
         "uCSPaLU", "i0v", ("argv0", "chdir", "split-string", "unset"),
-        tuple("block-signal debug default-signal help ignore-environment ignore-signal list-signal-handling null "
-              "version".split()),
-        commands=("S", "split-string"), assigns=True,
+        ("debug", "help", "ignore-environment", "list-signal-handling", "null", "version"),
+        ("block-signal", "default-signal", "ignore-signal"), commands=("S", "split-string"), assigns=True,
     ),
     "xargs": _Wrapper(
         "nILPsdEaJRS", "0oprtx", ("arg-file", "delimiter", "max-args", "max-chars", "max-procs", "process-slot-var"),
-        tuple("eof exit help interactive max-lines no-run-if-empty null open-tty replace show-limits verbose "
-              "version".split()),
-        glued="eil",
+        tuple("exit help interactive no-run-if-empty null open-tty show-limits verbose version".split()),
+        ("eof", "max-lines", "replace"), glued="eil",
     ),
     "exec": _Wrapper("a", "cl"),
     "command": _Wrapper("", "pvV"),
     "nohup": _Wrapper("", ""),
 }
 _WORD = r"[^\s;&|()<>`'\"\\]"
-_ASSIGN_ARG_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.S)  # an ``env`` NAME=x
+_ASSIGN_ARG_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.S)  # a ``NAME=x`` that env and sudo read
+#: Round 23: a wrapper word the shell keeps as one word: no expansion that
+#: can drop out or split (``$E``, ``{,}``, ``*``), no ``~`` and no ``#``
+#: (a comment); ``{}`` alone is literal (``xargs -I {}``).
+_PLAIN_WORD_RE = re.compile(r"(?:[A-Za-z0-9_@%+=:,./-]|\{\})++")
 _CURL_NAME = rf"(?:{_WORD}*/)?curl(?:\.exe)?"
 #: A statement whose command word is curl, read to its end: from where
 #: ``_starts_statement`` starts one (or a backtick), past ``then``-style
@@ -494,14 +507,16 @@ _CURL_NAME = rf"(?:{_WORD}*/)?curl(?:\.exe)?"
 #: word too, over quotes and ``\`` line ends. Round 20: it ends at ``$(`` or
 #: a backtick, in double quotes too, and reads ``$'...'`` with its escapes.
 #: Round 22: a wrapper's words run up to the first curl word, and
-#: ``_runs_curl`` reads them as ``_program_at`` reads argv. Each alternative
-#: starts on its own character, so it is linear.
+#: ``_runs_curl`` reads them as ``_program_at`` reads argv. Round 23: ``#``
+#: after a blank or a ``\`` line end starts a comment, which ends the
+#: statement (its ``\`` and quotes are its own). Each alternative starts
+#: on its own character, so it is linear.
 _CURL_STATEMENT_RE = re.compile(
-    r"(?m)(?:^|(?<![\\<>])[;&|(`])[ \t]*+"
+    r"(?m)(?:^|(?<![\\<>])(?P<sep>[;&|(`]))[ \t]*+"
     rf"(?:(?:then|do|else|elif|if|while|until|!|time|\$)[ \t]++|{_ASSIGN_WORD})*+"
     rf"(?P<wrap>(?:{'|'.join(_WRAPPERS)})(?:[ \t]++(?!{_CURL_NAME}(?=[ \t\\])){_WORD}++)*+[ \t]++)?"
     rf"(?P<q>[\"']?)\\?{_CURL_NAME}(?P=q)(?=[ \t\\])"
-    r"(?:[^;&|()`\r\n\\\"'$]++|\\[\s\S]|\"(?:[^\"\\$`]++|\\[\s\S]|\$(?!\())*+\""
+    r"(?:[^;&|()`\r\n \t\\\"'$]++|[ \t]++(?!#)|\\(?!\r?\n#)[\s\S]|\"(?:[^\"\\$`]++|\\[\s\S]|\$(?!\())*+\""
     r"|\$'(?:[^'\\]++|\\[\s\S])*+'|\$(?!')|'[^']*+')*+"
 )
 _SPAN_PATTERNS = (  # token patterns are run separately: they extend
@@ -683,11 +698,18 @@ def _starts_statement(text: str, at: int) -> bool:
     which fills the slice read and so may be odd (round 18: 257 was even)."""
     lo = max(0, at - 256)
     line = max(lo, text.rfind("\n", lo, at) + 1)
-    end = line - 1 - text.endswith("\r\n", 0, line)
-    run = text[max(0, end - 256):end] if line and text[line - 1] == "\n" else ""
-    backslashes = len(run) - len(run.rstrip("\\"))
-    lead = _STATEMENT_MID_RE if backslashes % 2 or backslashes == 256 else _STATEMENT_LEAD_RE
+    lead = _STATEMENT_MID_RE if _continued(text, line) else _STATEMENT_LEAD_RE
     return lead.search(text, line, at) is not None
+
+
+def _continued(text: str, line: int) -> bool:
+    """Whether the line starting at ``line`` continues the one before."""
+    if not line or text[line - 1] != "\n":
+        return False
+    end = line - 1 - text.endswith("\r\n", 0, line)
+    run = text[max(0, end - 256):end]
+    backslashes = len(run) - len(run.rstrip("\\"))
+    return backslashes % 2 == 1 or backslashes == 256
 
 
 def _leads_its_line(match: re.Match[str]) -> bool:
@@ -1183,10 +1205,12 @@ def _option_width(wrapper: _Wrapper, word: str, following: str) -> int | None:
     when it is unknown, an ambiguous long prefix, or names the command."""
     if word.startswith("--"):
         name, equals, _ = word[2:].partition("=")
-        names = [full for full in (*wrapper.long_values, *wrapper.long_flags) if full.startswith(name)]
+        names = [
+            full for full in (*wrapper.long_values, *wrapper.long_optional, *wrapper.long_flags) if full.startswith(name)
+        ]
         full = name if name in names else names[0] if len(names) == 1 else None  # getopt takes a unique prefix
-        if full is None or full in wrapper.commands:
-            return None
+        if full is None or full in wrapper.commands or (equals and full in wrapper.long_flags):
+            return None  # round 23: ``--login=`` is refused, so nothing runs
         return 1 + (full in wrapper.long_values and not equals)
     for index, letter in enumerate(word[1:], 2):  # a cluster's first value letter takes the rest
         if letter in wrapper.glued:
@@ -1205,8 +1229,9 @@ def _program_at(words: list[str]) -> int | None:
     """The index of the program in ``words``, past wrappers (``sudo``,
     ``env``, ``nohup``...), their options, those options' values and, for
     env and sudo, ``NAME=x`` (rounds 20 to 22). After ``--`` the next word
-    is the program. None when a wrapper's option is unknown or names the
-    command itself (``env -S``): no program is known, so none is curl."""
+    is the program, ``NAME=x`` too (round 23). None when a wrapper's option
+    is unknown or names the command itself (``env -S``): no program is
+    known, so none is curl."""
     at = 0
     while at < len(words) and (wrapper := _WRAPPERS.get(_file_name(words[at]))):
         at += 1
@@ -1218,15 +1243,22 @@ def _program_at(words: list[str]) -> int | None:
             if width is None:
                 return None
             at += width
-        while wrapper.assigns and at < len(words) and _ASSIGN_ARG_RE.fullmatch(words[at]):
-            at += 1
+        else:  # no ``--``
+            while wrapper.assigns and at < len(words) and _ASSIGN_ARG_RE.fullmatch(words[at]):
+                at += 1
     return at
 
 
 def _runs_curl(match: re.Match[str]) -> bool:
-    """Whether a ``_CURL_STATEMENT_RE`` match's wrappers run its curl word."""
+    """Whether a ``_CURL_STATEMENT_RE`` match runs its curl word: no ``\\``
+    line end joins it to the line before, and its wrapper words are plain
+    and run that word (rounds 22 to 23)."""
+    if match.group("sep") is None and _continued(match.string, match.start()):
+        return False
     words = (match.group("wrap") or "").split()
-    return not words or _program_at([*words, "curl"]) == len(words)
+    return not words or (
+        all(map(_PLAIN_WORD_RE.fullmatch, words)) and _program_at([*words, "curl"]) == len(words)
+    )
 
 
 def _takes_secret(flag: str, secret_name: Callable[[str], bool], mysql: bool) -> bool:
@@ -1304,7 +1336,7 @@ def redact_args(
         if inline and secret_name(key) and _INERT_RE.fullmatch(value):
             redacted.append(f"{key}={REDACTED}")
             continue
-        if password and _INERT_RE.fullmatch(password):
+        if password and ":" not in password and _INERT_RE.fullmatch(password):  # round 23: no ``:``
             redacted.append(text[: -len(password)] + REDACTED)  # curl's ``-u user:password`` (round 18)
         elif mysql and text.startswith("-p") and _INERT_RE.fullmatch(text, 2):
             redacted.append(f"-p{REDACTED}")  # ``-pPASSWORD``: a port elsewhere (``ssh -p2222``)

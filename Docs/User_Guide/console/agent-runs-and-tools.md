@@ -662,15 +662,23 @@ set the clipboard. Each credential in the content is hidden as `***` in the
 preview and in **Details**. That covers API keys and tokens to their last
 character, a URL's password or secret query value, `curl -u`'s password, an
 `Authorization:` header's credential after `Bearer`, `Basic` or `token`, and
-the value of a secret-named key. `curl -u` counts only where `curl` is the
-command (also after a `$ ` prompt, `NAME=x` or a backtick, after `sudo`,
-`env`, `nohup`, `xargs`, `exec` or `command` and their options, as `\curl`,
-`"curl"` or `'curl'`, and over `\` line ends), so `sed -u s:a:b:`,
-`nohup sed -u s:a:b:` and `docker run -u 1000:1000` show. The command ends at
-`$(` or a backtick, even inside double quotes, so in
-`curl "$(sed -u s:a:b: f)"` the `sed` part shows. Wrapper options are read
-as the wrapper reads them, in a file's text and in a tool's argument list
-alike:
+the value of a secret-named key. `curl -u`'s password hides only when it
+holds no `:`, so `curl -u admin:pa:ss` shows it, and so does any
+`s:...:...:e` sed script, whatever command it belongs to. `curl -u` counts
+only where `curl` is the command: also after a `$ ` prompt, `NAME=x` or a
+backtick, after `sudo`, `env`, `nohup`, `xargs`, `exec` or `command` and
+their options, and as `\curl`, `"curl"` or `'curl'`. So `sed -u s:a:b:`,
+`nohup sed -u s:a:b:` and `docker run -u 1000:1000` show. The command
+continues over a `\` line end inside its own words (`curl \` then
+`-u admin:…` on the next line hides the password). It ends at `$(` or a
+backtick, even inside double quotes, so in `curl "$(sed -u s:a:b: f)"` the
+`sed` part shows. It also ends at a `#` comment, whose `\` and quotes are
+part of the comment, so in `curl -u a:b https://h # it's` the next line is
+read as its own command. A line that a `\` line end joins to the line
+before starts no command, so `env -u \` then `curl …` on the next line
+shows: the shell reads it as `env -u curl …`, which runs no curl. Wrapper
+options are read as the wrapper reads them, in a file's text and in a
+tool's argument list alike:
 
 - An option that takes a value takes the next word
   (`sudo -u curl sed -u s:a:b:` runs `sed`, so it shows), and a short
@@ -679,9 +687,17 @@ alike:
   runs `sed`).
 - A long option that takes no value takes no word, abbreviated too
   (`sudo --login curl` and `sudo --back curl` hide the password).
-- After `--` the next word is the program, even one that starts with `-`.
+- After `--` the next word is the program, even one that starts with `-` or
+  looks like `NAME=x` (`sudo -- FOO=bar curl` runs `FOO=bar`).
 - Only `env` and `sudo` take `NAME=x` words before the program (after
   `nohup FOO=1` the program is `FOO=1`), and no option after one.
+- A long option that takes no value, given one, stops the parse:
+  `sudo --login= curl` shows, because sudo refuses it. Options that take an
+  optional value still take one (`sudo --preserve-env=PATH curl` hides).
+- In a file's text, a wrapper word with an expansion the shell can drop or
+  split (`$E`, `${E}`, `{,}`, `*`, `?`, `[ab]`), a `~` or a `#` means no curl
+  is read: `env -u $E curl` runs `env -u curl` when `E` is empty. In a tool's
+  argument list nothing expands, so `$E` is just a word there.
 - An option the wrapper does not have, an abbreviation that fits more than
   one option, or `env -S` (whose value is the command itself) means the
   program is not known, so nothing after it is read as curl's.

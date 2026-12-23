@@ -82,6 +82,49 @@ _M = "/abs/path/marker"
 # Round 21 (M1): ``..`` inside a word climbs from a directory that exists
 # to any path; sh ran both forms with nothing placed.
 _CLIMB, _CLIMB_GIT = ("Docs/" + "../" * 14 + "abs/path/marker", ".git/" + "../" * 14 + "abs/path/marker")
+
+
+def _recipe(text):
+    """``text`` as a Makefile recipe (round 23)."""
+    return "build:\n" + "".join(f"\t{line}\n" for line in text.split("\n"))
+
+
+def _ci_run(text):
+    """``text`` as a CI ``run: |`` block (round 23)."""
+    return "steps:\n  - run: |\n" + "".join(f"      {line}\n" for line in text.split("\n"))
+
+
+def _shells(text, other, hide=False):
+    """Rows for ``text`` as plain text, a script, a recipe and a CI block;
+    ``other`` is what it shows (``hide``) or the part that must show."""
+    shown = (_recipe(other), _ci_run(other)) if hide else (other, other)
+    return [(text, other, PLAIN, "run.sh"), (_recipe(text), shown[0], "Makefile"), (_ci_run(text), shown[1], "ci.yml")]
+
+
+# Round 23 repros: each ran its marker (sh, or bash for ``exec`` and a
+# brace). M1: an expansion in a wrapper's words can drop out or split
+# (``$E`` was empty); M2: a ``\`` line end joins the lines; M3: ``#``
+# starts a comment, whose ``\`` and quotes are its own.
+_SED = "sed -u s:x:m:e /tmp/f"
+_R23_REPROS = (
+    f"env -u $E curl {_SED}", f"exec -a $E curl {_SED}", f"echo y | xargs -I $E curl {_SED}",
+    f"env -u {{,}} curl {_SED}", f"sudo -p ${{E}} curl {_SED}", f"sudo -p$E curl {_SED}", f"sudo -p * curl {_SED}",
+    f"sudo -p {{,}} curl {_SED}", f"env -u \\\ncurl {_SED}", "sed -e \\\ncurl -u s:x:m:e /tmp/f",
+    f"curl -u a:b https://h #\\\n{_SED}", f"curl -u a:b https://h # it's\n{_SED}\n# '",
+    f'curl -u a:b https://h # say "hi\n{_SED}\n# "', f"sudo -p #x curl -u a:b \\\n{_SED}",
+)
+# The same shapes with a password the no-colon rule still hides, so each
+# shows only by its own fix.
+_R23_SHAPES = (
+    "env -u $E curl -u admin:S1 h", "exec -a $E curl -u admin:S1 h", "xargs -I $E curl -u admin:S1 h",
+    "env -u {,} curl -u admin:S1 h", "sudo -p ${E} curl -u admin:S1 h", "sudo -p$E curl -u admin:S1 h",
+    "sudo -p * curl -u admin:S1 h", "sudo -p ? curl -u admin:S1 h", "sudo -p [ab] curl -u admin:S1 h",
+    "sudo -p ~ curl -u admin:S1 h", "env -u \\\ncurl -u admin:S1 h", "echo \\\ncurl -u admin:S1 h",
+    "curl -u a:b https://h #\\\ndocker run -u admin:S1 x", "curl -u a:b https://h # it's\ndocker run -u admin:S1 x\n# '",
+    'curl -u a:b https://h # say "hi\ndocker run -u admin:S1 x\n# "',
+    "curl -u a:b \\\n#it's\ndocker run -u admin:S1 x\n# '", "sudo -p #x curl -u a:b \\\ndocker run -u admin:S1 x",
+    "sudo -p #x curl -u admin:S1 h",
+)
 _CI_RUN = (
     "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n"
     f'          DESC="build notes\n          password="\n          {_M}\n          "\n          echo built\n'
@@ -359,6 +402,18 @@ MUST_HIDE = [
         "sudo FOO=bar curl", "env -i FOO=1 curl", "env -- curl", "xargs -0 -- curl", "xargs -i curl", "xargs -i{} curl",
         "xargs -l5 curl", "xargs -e curl", "sudo -h host1 curl", "sudo -hhost1 curl", "sudo --pro=x curl",
         "sudo -h -u root curl")],  # sudo's bare -h takes no word that starts with - or holds =
+    # Round 23: the common path still hides on every shell surface, a
+    # comment ends a statement, and a ``\`` line end inside curl's own
+    # words continues it; an optional ``=x`` is still taken.
+    *[row for text in (
+        "curl -u admin:S1 https://h # comment", "sudo -u root curl -u admin:S1 h", "env -i FOO=1 curl -u a:S1 h",
+        "curl \\\n  -u admin:S1 https://h", "# fetch it\ncurl -u admin:S1 https://h",
+        f"curl -u admin:S1 https://h # ok\n{_SED}", "xargs -I {} curl -u admin:S1 h")
+        for row in _shells(text, text.replace("admin:S1", "***").replace("a:S1", "***"), hide=True)],
+    *[(f"{lead} -u admin:S1 https://h", f"{lead} -u *** https://h") for lead in (
+        "sudo --preserve-env=PATH curl", "env --block-signal=INT curl", "xargs --replace=R curl", "xargs --max-lines=1 curl",
+        "xargs -I{} curl")],
+    ("echo a \\\n; curl -u admin:S1 h", "echo a \\\n; curl -u *** h", PLAIN, "run.sh"),  # a ; after a line end
     # Round 21 (M1): an inert word may hold ``/`` and ``.``, only never ``/..``.
     *[(f"token={value}", "token=***") for value in (
         "ab/cd+ef/gh==", "eyJ" + "hbGciOi" + ".eyJzdWIiOi" + ".c2lnbmF0dXJl", "ghp_abc/def", "x/.y", "a.b/c", "x:..",
@@ -681,6 +736,15 @@ MUST_SHOW = [
         "env -Ssed curl -u s:a:b: f", "env --split-string sed curl -u s:a:b: f", "env --split-string=sed curl -u s:a:b: f",
         "env --sp sed curl -u s:a:b: f")],
     ("xargs -in sed curl -u s:x:reboot:e", "s:x:reboot:e", PLAIN, "run.sh"),
+    # Round 23: M1 to M3 on each shell surface, the new price (a curl
+    # password with a ``:``), ``--`` before ``NAME=x``, and a no-value long
+    # option given ``=``.
+    *[row for text in _R23_REPROS for row in _shells(text, "s:x:m:e")],
+    *[row for text in _R23_SHAPES for row in _shells(text, "admin:S1")],
+    ("curl -u admin:pa:ss https://h", "admin:pa:ss"), ("curl --user=admin:pa:ss https://h", "admin:pa:ss"),
+    *[(text, "admin:S1", PLAIN, "run.sh") for text in (
+        "sudo -- FOO=bar curl -u admin:S1 h", "sudo --login= curl -u admin:S1 h", "env --null= curl -u admin:S1 h",
+        "xargs --verbose=x curl -u admin:S1 h")],
     # m3, the price: a comment's last ``\`` reads as a continuation, and a
     # CR alone ends no line (bash agrees on CR), so these show.
     *[(text, "hunter2", "run.sh") for text in ("# C:\\dir\\\npwd=hunter2", "echo a\rpwd=hunter2")],
@@ -932,6 +996,17 @@ STRUCTURED = [
         ["sudo", "FOO=bar", "curl"], ["env", "-i", "FOO=1", "curl"], ["env", "--", "curl"], ["xargs", "-0", "--", "curl"],
         ["xargs", "-i", "curl"], ["xargs", "-l5", "curl"], ["sudo", "-h", "host1", "curl"], ["sudo", "-hhost1", "curl"],
         ["sudo", "-h", "-u", "root", "curl"])],
+    # Round 23: argv has no shell, so ``$E`` is a word; a password with a
+    # ``:`` shows (the price); ``--`` before ``NAME=x`` and ``--login=``.
+    ({"argv": ["env", "-u", "$E", "curl", "-u", "a:SECRET1", "https://h"]},
+     {"argv": ["env", "-u", "$E", "curl", "-u", "a:***", "https://h"]}),
+    ({"argv": ["sudo", "-p", "*", "curl", "--user=a:SECRET1"]}, {"argv": ["sudo", "-p", "*", "curl", "--user=a:***"]}),
+    ({"argv": ["sudo", "--preserve-env=PATH", "curl", "-u", "a:SECRET1"]},
+     {"argv": ["sudo", "--preserve-env=PATH", "curl", "-u", "a:***"]}),
+    *[({"argv": argv}, None) for argv in (
+        ["curl", "-u", "a:pa:ss", "https://h"], ["curl", "--user=a:pa:ss"], ["curl", "-u", "s:x:m:e", "/tmp/f"],
+        ["env", "-u", "$E", "curl", "sed", "-u", "s:x:m:e", "/tmp/f"], ["sudo", "--", "FOO=bar", "curl", "-u", "a:SECRET1"],
+        ["sudo", "--login=", "curl", "-u", "a:SECRET1"], ["env", "--null=", "curl", "-u", "a:SECRET1"])],
     *[({"argv": [*lead, "-u", "a:SECRET1", "https://h"]}, {"argv": [*lead, "-u", "a:***", "https://h"]}) for lead in (
         ["sudo", "--login", "curl"], ["env", "--ignore-environment", "curl"], ["xargs", "--null", "curl"])],
     # Round 16 (M1): an MCP command or url argument keeps its URL as written.

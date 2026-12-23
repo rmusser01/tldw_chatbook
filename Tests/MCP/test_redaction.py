@@ -256,6 +256,10 @@ _ADVERSARIAL = {
     "sudo --login": "sudo --login " * 5041 + "curl -u a:b",
     "sudo --no-updatex": "sudo --no-updatex x " * 3276 + "curl",
     "sudo --": "sudo -- " * 9362 + "curl -u a:b",
+    "curl  #": "curl" + " \t" * 32768 + "#",  # round 23: a comment after blanks
+    "curl, line end, #": ";curl \\\n#" * 8192,  # a comment after a line end
+    "continued curl": "x \\\ncurl -u a:b\n" * 4096,  # a continued line
+    "sudo -u $E": "sudo " + "-u $E " * 10922 + "curl -u a:b",  # wrapper words that are not plain
     "env -uuC": "env -" + "u" * 65536 + "C x curl",
     "$'": ";curl $'\\'" * 7281,
     'curl "$': ';curl "$' * 9362,
