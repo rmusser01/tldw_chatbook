@@ -1986,10 +1986,10 @@ _BUDGETS: dict[str, int] = {
     # receipt says where the placeholders are): 7253 -> 7269 (+16), exact
     # measurement.
     # 2026-12-22, TASK-48345 (owner rule: raise by the change's own lines):
-    # 7269 -> 7316 (+47). The recall position and the draft behind it are banked
+    # 7269 -> 7358 (+89). The recall position and the draft behind it are banked
     # per chat, also when dictation ends in a hidden chat, and private recalled
-    # text is counted for the chat switch.
-    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7316,
+    # text is counted for the chat switch. Text typed during a recall is kept.
+    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7358,
     # TASK-33628.1 moves tab-close loss projection/copy into shared loss_inventory.
     # PR3303, 2026-10-31: explicit user size waiver; exact integrated measurement.
     # PR3312 integration: explicit user size waiver; measured 2026-11-01.
@@ -2026,11 +2026,11 @@ _BUDGETS: dict[str, int] = {
     # exactly its row): "Save this chat" runs its promotion through
     # run_owned_db_call so the worker handle retires: 7012 + 6 = 7018.
     # 2026-12-22, TASK-48345 (owner rule: raise by the change's own lines):
-    # 6980 -> 7037 (+57). A Temporary Chat's recalled prompts are not carried
+    # 6980 -> 7059 (+79). A Temporary Chat's recalled prompts are not carried
     # into the chat a switch opens, a failed open drops its draft snapshot, and
     # each chat keeps its place in a recall for a rebuilt Console and when its
     # hidden draft is written.
-    "tldw_chatbook/UI/Console_Modules/session.py": 7037,
+    "tldw_chatbook/UI/Console_Modules/session.py": 7059,
     # 2026-12-19, TASK-47810: 6996 -> 6992, measured; the lost-claim refusal is
     # the Scheduling claim's own `refuse()`, not an upward import.
     "tldw_chatbook/DB/Subscriptions_DB.py": 6992,

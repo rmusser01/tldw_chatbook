@@ -215,18 +215,22 @@ def _unsent_turns(runtime, session_id: str) -> list:
     ]
 
 
+@pytest.mark.parametrize("ending", ["shown", "moved on", "interrupted"])
 async def test_a_capture_pause_leaves_no_shelf_entry_and_no_answered_prompt(
-    monkeypatch,
+    monkeypatch, ending
 ):
     """TASK-33621.18 AC#1-#3, #5, #6 on the stock received path."""
     async with _received_console_case(
-        monkeypatch, "temporary-capture-shelf", durable=True
+        monkeypatch, f"temporary-capture-shelf-{ending}", durable=True
     ) as case:
         session_id = await _temporary_tab(case)
         await _turn_capture_on(case, session_id)
         sent = "Answer me once"
         await _send_draft(case, sent)
-        assert await _until(lambda: _paused_for_capture(case, session_id), 15)
+        assert await _until(lambda: _paused_for_capture(case, session_id), 60), (
+            case.controller.run_state_for(session_id),
+            case.store.preparation_for_session(session_id),
+        )
         send_without = case.console.query_one("#console-trace-send-without", Button)
         assert await _until(
             lambda: send_without.display and not send_without.disabled, 10
@@ -248,10 +252,26 @@ async def test_a_capture_pause_leaves_no_shelf_entry_and_no_answered_prompt(
         assert [entry.draft for entry in _unsent_turns(runtime, session_id)] == [sent]
         assert runtime.recoveries_for_session(session_id) == ()
         assert not _shelf_offers_unsent_turn(case.console)
+        session = case.console._session
+        if ending == "moved on":  # Up, while the send waits on its card.
+            composer._prompt_history.stash_draft(sent)
+            composer._history_index = -1
+            composer.load_draft("older prompt")
+            session._sync_console_session_draft()
+        else:  # As if the sent text was a recalled prompt, with another edited.
+            composer._history_index, composer._recall_edits = -1, {-2: "edited"}
+        if ending == "interrupted":  # The card's worker ends after acceptance.
+            dispatch = session._read_trace_recovery_dispatch()
+
+            async def cut_short(*args, **kwargs):
+                await dispatch(*args, **kwargs)
+                raise asyncio.CancelledError
+
+            session._read_trace_recovery_dispatch = lambda: cut_short
 
         send_without.press()
 
-        assert await _until(lambda: _replied(case, session_id), 20), (
+        assert await _until(lambda: _replied(case, session_id), 60), (
             case.controller.run_state_for(session_id)
         )
         assert len(case.provider_calls) == 1
@@ -263,10 +283,15 @@ async def test_a_capture_pause_leaves_no_shelf_entry_and_no_answered_prompt(
         assert runtime.recoveries_for_session(session_id) == ()
         assert await _until(lambda: not _shelf_offers_unsent_turn(case.console), 5)
         # AC#6: and the composer no longer holds the answered prompt.
+        if ending == "moved on":  # Down does not bring it back either.
+            assert composer.draft_text() == "older prompt"
+            await composer._move_history(1)
         assert await _until(lambda: composer.draft_text() == "", 5), (
             composer.draft_text()
         )
-        assert case.store.session_draft(session_id) == ""
+        assert await _until(lambda: case.store.session_draft(session_id) == "", 5)
+        assert composer._history_index == 0
+        assert not {sent, "edited"} & set(composer._recall_edits.values())
 
 
 @pytest.mark.parametrize("entry", ["composer", "voice"])

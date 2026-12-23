@@ -28,6 +28,11 @@ from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
 )
 from tldw_chatbook.Chat.prompt_history import PromptHistory
 from tldw_chatbook.UI.Console_Modules.dictation import ConsoleDictationController
+from tldw_chatbook.UI.Console_Modules.response_rules import ConsoleResponseRulesUI
+from tldw_chatbook.UI.Console_Modules.sent_draft import (
+    forget_sent_recall,
+    take_out_sent_draft,
+)
 from tldw_chatbook.UI.Console_Modules.session import ConsoleSessionController
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
@@ -679,6 +684,189 @@ async def test_a_clear_that_can_be_undone_keeps_the_draft_behind_a_recall():
     composer.clear_draft(record_history=True)
     await composer._move_history(1)
     assert composer.draft_text() == "my unsent draft"
+
+
+@pytest.mark.asyncio
+async def test_text_typed_in_a_recalled_prompts_place_survives_up_and_down():
+    """Up, Ctrl+U and a new prompt: the next Up threw the new prompt away."""
+    composer = _composer_with_history("oldest", "newest")
+
+    async def step(direction):
+        await composer._move_history(direction)
+        return composer.draft_text()
+
+    composer.load_draft("first draft")
+    assert await step(-1) == "newest"
+    composer.clear_draft(record_history=True)
+    composer.insert_text("second draft")
+    assert await step(-1) == "oldest"
+    assert await step(1) == "second draft"
+    assert await step(1) == "first draft"
+    assert await step(-1) == "second draft"
+
+    # Emptying it gives the place back to the recalled prompt.
+    composer.clear_draft(record_history=True)
+    assert await step(1) == "first draft"
+    assert await step(-1) == "newest"
+    # An edited recalled prompt is kept the same way.
+    composer.insert_text(" edited")
+    assert await step(1) == "first draft"
+    assert await step(-1) == "newest edited"
+    assert await step(-1) == "oldest"
+    composer.insert_text(" edited")
+    assert await step(1) == "newest edited"
+    composer.replace_draft_via_completion("/model ")
+    assert await step(-1) == "oldest edited"
+    assert await step(1) == "/model "
+
+
+@pytest.mark.asyncio
+async def test_a_send_and_a_new_chat_forget_text_typed_during_a_recall():
+    for end in ("clear_history", "clear_draft", "set_prompt_history"):
+        composer = _composer_with_history("oldest", "newest")
+        await composer._move_history(-1)
+        composer.insert_text(" secret")
+        await composer._move_history(-1)
+        history = composer._prompt_history
+        getattr(composer, end)(*([history] if end == "set_prompt_history" else []))
+        composer.load_draft("")
+        await composer._move_history(-1)
+        assert composer.draft_text() == "newest", end
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hidden", [False, True])
+async def test_text_sent_while_moving_on_is_not_offered_as_unsent(hidden):
+    """Enter, then Up before the send is accepted."""
+    composer = _composer_with_history("oldest", "newest")
+    composer.load_draft("first draft")
+    await composer._move_history(-1)
+    composer.insert_text(" sent")
+    stash = composer.capture_draft_for_send()
+    await composer._move_history(-1)
+    histories = {}
+    if hidden:
+        histories["a"] = composer.export_undo_history()
+        composer.set_prompt_history(None)
+    take_out_sent_draft(
+        "a",
+        stash,
+        composer=composer,
+        visible_session_id="b" if hidden else "a",
+        store=_DraftStore(a="oldest", b=""),
+        undo_histories=histories,
+        notify=lambda _text: None,
+    )
+    if hidden:
+        composer.set_prompt_history(_seeded_history("oldest", "newest"))
+        composer.load_draft("oldest")
+        composer.restore_undo_history(histories["a"])
+    await composer._move_history(1)
+    assert composer.draft_text() == "newest"
+    await composer._move_history(1)
+    assert composer.draft_text() == "first draft"
+
+
+@pytest.mark.asyncio
+async def test_only_a_chats_own_unsent_text_marks_a_saved_chats_recall():
+    """A tab switch then leaves that text with its chat."""
+    composer = _composer_with_history("oldest", "newest")
+    await composer._move_history(-1)
+    await composer._move_history(-1)
+    await composer._move_history(1)
+    assert composer.private_text_serial == 0
+    composer.insert_text(" mine")
+    await composer._move_history(-1)
+    assert composer.private_text_serial == 0
+    await composer._move_history(1)
+    assert composer.private_text_serial == 1
+    await composer._move_history(1)
+    assert (composer.draft_text(), composer.private_text_serial) == ("", 1)
+    composer.insert_text("unsent")
+    await composer._move_history(-1)
+    before = composer.private_text_serial
+    await composer._move_history(1)
+    assert composer.private_text_serial == before + 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hidden", [False, True])
+async def test_a_draft_sent_before_up_is_not_offered_as_unsent(hidden):
+    composer = _composer_with_history("oldest", "newest")
+    composer.load_draft("first draft")
+    await composer._move_history(-1)
+    histories = {}
+    if hidden:
+        histories["a"] = composer.export_undo_history()
+        composer.set_prompt_history(None)
+    forget_sent_recall(
+        "a",
+        " first draft\n",
+        composer=composer,
+        visible_session_id="b" if hidden else "a",
+        undo_histories=histories,
+    )
+    if hidden:
+        composer.set_prompt_history(_seeded_history("oldest", "newest"))
+        composer.load_draft("newest")
+        composer.restore_undo_history(histories["a"])
+    await composer._move_history(1)
+    assert composer.draft_text() == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("moved", [False, True])
+async def test_a_learned_rule_command_is_not_offered_as_unsent(moved):
+    composer = _composer_with_history("oldest", "newest")
+    composer.load_draft("/omfg cite sources")
+
+    class Runtime:
+        async def learn(self, _session_id, _complaint):
+            if moved:
+                await composer._move_history(-1)
+            return SimpleNamespace(state="active", reason="")
+
+    async def show_manager(_state):
+        raise AssertionError("not opened")
+
+    rules = ConsoleResponseRulesUI(
+        runtime_accessor=Runtime,
+        session_accessor=lambda: "a",
+        composer_accessor=lambda: composer,
+        show_manager=show_manager,
+        notify=lambda _text: None,
+    )
+    await rules.learn(SimpleNamespace(args="cite sources"))
+    assert composer.draft_text() == ("newest" if moved else "")
+    await composer._move_history(1)
+    assert composer.draft_text() == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("back_at_the_draft", [False, True])
+async def test_text_typed_during_a_recall_survives_a_chat_switch(back_at_the_draft):
+    composer = _composer_with_history("oldest", "newest")
+    composer.load_draft("first draft")
+    await composer._move_history(-1)
+    composer.clear_draft(record_history=True)
+    composer.insert_text("second draft")
+    await composer._move_history(1 if back_at_the_draft else -1)
+    banked, shown = composer.export_undo_history(), composer.draft_text()
+
+    composer.set_prompt_history(_seeded_history("other chat"))
+    composer.load_draft("")
+    composer.restore_undo_history(None)
+    await composer._move_history(-1)
+    assert composer.draft_text() == "other chat"
+
+    composer.set_prompt_history(_seeded_history("oldest", "newest"))
+    composer.load_draft(shown)
+    composer.restore_undo_history(banked)
+    await composer._move_history(-1 if back_at_the_draft else 1)
+    assert composer.draft_text() == "second draft"
+    if not back_at_the_draft:
+        await composer._move_history(1)
+        assert composer.draft_text() == "first draft"
 
 
 @pytest.mark.asyncio

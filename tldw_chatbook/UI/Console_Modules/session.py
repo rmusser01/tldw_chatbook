@@ -6815,6 +6815,23 @@ class ConsoleSessionController:
             and self._console_visible_draft_session_id == store.active_session_id
         )
 
+    def _end_answered_recall(self, session_id: str, sent: str, *, cleared: bool) -> None:
+        """End a prompt recall whose draft was sent; else take the sent text out."""
+        from .sent_draft import forget_sent_recall
+
+        composer = self._console_composer_or_none()
+        visible = self._console_visible_draft_session_id
+        if cleared and composer is not None and visible == session_id:
+            composer.clear_history()
+        elif sent:
+            forget_sent_recall(
+                session_id,
+                sent,
+                composer=composer,
+                visible_session_id=visible,
+                undo_histories=self._console_undo_histories,
+            )
+
     async def _dispatch_console_trace_recovery(
         self, action: str, preparation_id: str
     ) -> object:
@@ -6898,9 +6915,13 @@ class ConsoleSessionController:
                     interrupted=True,
                 )
                 if held is not None and getattr(completed_result, "accepted", False):
-                    clear_answered_draft(
-                        controller.store, held.session_id, held.executed_draft,
-                        inputs=original_inputs,
+                    self._end_answered_recall(
+                        held.session_id,
+                        held.executed_draft,
+                        cleared=clear_answered_draft(
+                            controller.store, held.session_id, held.executed_draft,
+                            inputs=original_inputs,
+                        ),
                     )
                 self.run_worker(sync_ui, exclusive=False, group="console-sync")
             raise
@@ -6973,6 +6994,7 @@ class ConsoleSessionController:
             cleared = clear_answered_draft(
                 controller.store, held.session_id, sent, inputs=original_inputs
             )
+            self._end_answered_recall(held.session_id, sent, cleared=cleared)
         if releasable or returned is not None or cleared:
             await sync_ui()  # the shelf (and the staged attachments) settled
         return result

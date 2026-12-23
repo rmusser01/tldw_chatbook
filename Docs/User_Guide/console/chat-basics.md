@@ -355,7 +355,9 @@ tool, code, and link styling keeps priority over immersive coloring.
   with a leading "... " and follow the caret.
 - **Up** on the draft's first row (and **Down** on its last) steps
   through this app's past prompts, most recent first; on middle rows they
-  move the caret between wrapped lines. While you type, a dim ghost
+  move the caret between wrapped lines. Your unsent draft waits below the
+  newest one. If you edit a past prompt, or clear it and type something else,
+  your text stays in that prompt's place until you send. While you type, a dim ghost
   completion of the most recent matching past prompt may appear after the
   caret — press **Right** at the end of the draft to accept it.
 - **The slash-command popup leads with what you use.** Typing `/` opens the
