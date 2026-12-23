@@ -1069,7 +1069,7 @@ class TestWorkbenchShell:
             assert item.value == ("New character", True)
 
     async def test_purpose_shows_active_mode_descriptor_and_updates_on_switch(
-        self, mock_app_instance, stub_characters
+        self, mock_app_instance, stub_characters, stub_scope_service
     ):
         app = PersonasTestApp(mock_app_instance)
         async with app.run_test() as pilot:
@@ -1082,7 +1082,7 @@ class TestWorkbenchShell:
             await pilot.pause()
             # F-033: the purpose line also carries the live count.
             assert str(screen.query_one("#personas-purpose", Static).renderable) == (
-                "Personas — reusable instructions for the AI · 0"
+                "Personas — reusable instructions for the AI · 1"
             )
 
 
@@ -1607,7 +1607,7 @@ class TestPersonasMode:
 
             assert screen.query_one("#personas-service-error", Static)
             assert not visible_item_ids(screen)
-            assert "Count unavailable" in str(
+            assert "· (?)" in str(
                 screen.query_one("#personas-purpose", Static).renderable
             )
 

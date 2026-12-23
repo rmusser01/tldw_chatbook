@@ -4775,9 +4775,8 @@ class PersonasScreen(BaseAppScreen):
         mode = self.state.active_mode
         count: int | str | None = None
         if mode == "characters":
-            # One page is loaded; ``_character_total`` counts the library. A failed
-            # read has no count: "(?)" as in the list title, never 0 (TASK-39101).
-            count = "(?)" if self._character_list_failed else self._character_total
+            # One page is loaded; ``_character_total`` counts the library.
+            count = self._character_total
         elif mode == "personas":
             count = len(self._profiles)
         elif mode == "dictionaries":
@@ -4789,7 +4788,9 @@ class PersonasScreen(BaseAppScreen):
             or (mode == "characters" and self._character_list_failed)
             or (mode == "personas" and self._profile_lookup_recovery_state is not None)
         ):
-            return frame_state.purpose_line(mode, None) + " · Count unavailable"
+            # A failed read has no count: "(?)" as in the list title, never 0
+            # (TASK-39101).
+            count = "(?)"
         return frame_state.purpose_line(mode, count)
 
     def _update_purpose_line(self) -> None:
@@ -16605,7 +16606,8 @@ class PersonasScreen(BaseAppScreen):
         # Hide that slot too, or every visited editor consumes another
         # fraction of the available rows even with its body hidden.
         for key, slot in _DEMAND_CENTER_VIEW_SLOTS.items():
-            self.query_one(slot).display = _DEMAND_CENTER_VIEW_ROOTS[key] == visible_id
+            # A query, not query_one: the slots are gone while the screen closes.
+            self.query(slot).set(display=_DEMAND_CENTER_VIEW_ROOTS[key] == visible_id)
         for selector in _CENTER_VIEW_IDS:
             try:
                 widget = self.query_one(selector)
