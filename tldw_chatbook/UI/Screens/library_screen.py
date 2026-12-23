@@ -4620,11 +4620,10 @@ class LibraryScreen(BaseAppScreen):
         so the three now share one spelling rather than three copies that
         can drift.
 
-        APPENDED, not prepended: the real footer keeps only the leading
-        chips that fit, and the <=64-column narrow stage fits about one
-        (``test_only_one_context_chip_paints_at_sixty_columns``), so a
-        LEADING "enter …" evicts the exit outright. Naming focus is the
-        smaller promise of the two, so it yields wherever they compete.
+        APPENDED: the footer keeps only the leading chips that fit, about
+        one at <=64 columns, where a leading "enter …" evicts the exit
+        (``test_only_one_context_chip_paints_at_sixty_columns``). Only
+        Return to results leads (``name_enter``).
 
         Args:
             tier: The region's own static ``(key, label)`` entries.
@@ -4843,9 +4842,9 @@ class LibraryScreen(BaseAppScreen):
             # task-32546 AC#1: the same honest-footer rule on a surface whose
             # static set has no "enter" chip to replace -- the Library
             # landing, where Enter opens the focused "From your Library"
-            # row. Appended, not prepended, for the reason task-32246 AC#2
-            # records: the narrow stage keeps only the leading chips that
-            # fit, and naming focus is the smaller promise of the two.
+            # row. Appended (but see ``name_enter``) for the reason
+            # task-32246 AC#2 records: the narrow stage keeps only the
+            # leading chips that fit.
             shortcuts = self._evidence.name_enter(shortcuts, enter_label)
         # TASK-34000.40 (N-31): the one typing-field transform, shared with
         # the Notes tiers (``_library_notes_footer_shortcuts``).
@@ -19017,9 +19016,10 @@ class LibraryScreen(BaseAppScreen):
                 # Arm dirty tracking on the editor's own recompose (task-15457).
                 self._apply_library_notes_stage_visibility()
                 self._arm_library_note_editor()
-                self._restore_library_notes_focus_identity(
-                    editor_identity, source_return_guard
-                )
+                if not self._evidence.has_focus:
+                    self._restore_library_notes_focus_identity(
+                        editor_identity, source_return_guard
+                    )
 
             return await self._project_library_note_entry_result(
                 entry_origin=entry_origin,

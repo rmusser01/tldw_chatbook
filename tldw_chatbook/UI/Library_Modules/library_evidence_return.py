@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from textual import on
+from textual.binding import Binding
 from textual.widgets import Button, Input
 
 from ...Library.library_rag_state import library_rag_enter_label
@@ -20,6 +21,7 @@ from ...Library.library_shell_state import (
     LIBRARY_ROW_BROWSE_PROMPTS,
     LIBRARY_ROW_BROWSE_SEARCH,
 )
+from .screen_support_types import LibraryEntryReconcileResult
 
 if TYPE_CHECKING:
     from ..Screens.library_screen import LibraryScreen
@@ -82,6 +84,14 @@ class EvidenceReturn:
 class _ReturnButton(Button):
     """The one "Return to results" control; its owner does the work."""
 
+    # It sits above every pane, so "previous" is the last one: the open item.
+    # Plain Tab order would start again at the header and the rail.
+    BINDINGS = [
+        Binding(
+            "tab", "screen.focus_previous_workbench_pane", "Into the item", show=False
+        )
+    ]
+
     def __init__(self, owner: EvidenceReturns) -> None:
         super().__init__("Return to results", id="library-return-results", compact=True)
         self._owner = owner
@@ -110,6 +120,11 @@ class EvidenceReturns:
         """Whether there is an origin and no navigation since has retired it."""
         generation = self.screen._library_navigation_context_generation
         return self.origin is not None and self.origin.generation == generation
+
+    @property
+    def has_focus(self) -> bool:
+        """Whether the way back holds focus, which a late load must not take."""
+        return isinstance(self.screen.focused, _ReturnButton)
 
     def button(self) -> Button:
         """Build the control for a compose of the Library screen."""
@@ -167,14 +182,15 @@ class EvidenceReturns:
         if not panels or generation != screen._library_navigation_context_generation:
             return
         scroll_y = panels.first().scroll_offset.y
-        await screen._open_library_item_by_id(
+        result = await screen._open_library_item_by_id(
             source_type, record_id, display_name=display_name
         )
         # Conversations open through the rail, which starts a new navigation
         # generation. The other types go straight to their detail and keep it.
         generation += int(source_type == "conversations")
         if (
-            screen._library_navigation_context_generation == generation
+            result is not LibraryEntryReconcileResult.SUPERSEDED
+            and screen._library_navigation_context_generation == generation
             and screen._library_selected_row_id == _SOURCE_ROWS.get(source_type)
             and not screen._library_screen_suspended
             and (authority[2] != "server" or authority[4] is not None)
@@ -190,9 +206,11 @@ class EvidenceReturns:
             return
         button = screen.query_one("#library-return-results", Button)
         # The user's own key put focus here, as a click or Tab would: a repaint
-        # that lands later (a note's text arriving) must not move it on.
+        # that lands later (a note's text arriving) must not move it on. Written
+        # at once: `Widget.focus` defers, and an older focus event landing in
+        # that gap would clear the mark.
         screen._library_input_focus = button
-        button.focus()
+        screen.set_focus(button)
 
     @staticmethod
     def name_enter(

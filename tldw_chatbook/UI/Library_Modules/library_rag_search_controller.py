@@ -1373,10 +1373,10 @@ class LibraryRagSearchController:
         target = run if run.focusable else field
         if not target.focusable:
             return
-        # The toggle and Run share one parent (the query controls), so their
-        # regions compare directly. Two minimal scrolls show the whole span:
+        # The toggle and Run's row share one parent (the query controls), so
+        # their regions compare directly. Two minimal scrolls show the whole span:
         # Run first, then the toggle above it, which keeps Run in view.
-        span = run.virtual_region_with_margin.bottom - toggle.virtual_region_with_margin.y
+        span = run.parent.virtual_region.bottom - toggle.virtual_region_with_margin.y
         if span <= panel.scrollable_content_region.height:
             panel.scroll_to_widget(run, animate=False, immediate=True)
             panel.scroll_to_widget(toggle, animate=False, immediate=True)
