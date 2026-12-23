@@ -337,6 +337,7 @@ jobs:
         if: >-
           contains(needs.preflight.outputs.targets, 'Tests/Backup_Recovery/test_activation_local_embedding.py') ||
           contains(needs.preflight.outputs.targets, 'Tests/Backup_Recovery/test_activation_rag.py') ||
+          contains(needs.preflight.outputs.targets, 'Tests/Backup_Recovery/test_projection_enhanced_recovery.py') ||
           contains(needs.preflight.outputs.targets, 'Tests/Backup_Recovery/test_projection_generation.py') ||
           contains(needs.preflight.outputs.targets, 'Tests/Backup_Recovery/test_rag_projection_capture.py') ||
           contains(needs.preflight.outputs.targets, 'Tests/Backup_Recovery/test_rag_projection_lifetimes.py') ||

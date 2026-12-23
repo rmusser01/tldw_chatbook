@@ -204,7 +204,11 @@ def offline_receipt_status(service, db, sequence: int | None) -> dict | None:
     if service.client_provider is not None or state is None:
         return None
     source = db.db_path.stat()
-    with operation_owned_connection(db), db.transaction() as cursor:
+    # ``read_only``: see for_library_database.
+    with (
+        operation_owned_connection(db, read_only=True),
+        db.transaction() as cursor,
+    ):
         if getattr(db._local, "notes_restore_gate", None) is not None:
             return None
         verified = {
@@ -737,10 +741,13 @@ def for_library_database(service, db, *, check_unlinked=False, recovered=None):
     # A pool thread that keeps its Notes connection stops a backup or restore from
     # pausing the app (admission_timeout). Not run_owned_db_call: inside its counted
     # Notes operation, a linked library may not open the sync state store.
+    # ``read_only`` only skips the TRUNCATE checkpoint at the close, which would fail
+    # another connection's open write (N-24). The writes made here stay safe without
+    # it: see CharactersRAGDB.retire_finite_worker_connection.
     with (
         automatic_profile_worker(),
         publication_attachment_lock,
-        operation_owned_connection(db),
+        operation_owned_connection(db, read_only=True),
     ):
         return _selected_library(
             service, db, check_unlinked=check_unlinked, recovered=recovered

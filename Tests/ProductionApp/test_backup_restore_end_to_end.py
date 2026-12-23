@@ -472,7 +472,8 @@ def _run_windows_console(
     )
     try:
         try:
-            returncode = process.wait(timeout=900)
+            # Above the journey's own limits, which name the step that hangs.
+            returncode = process.wait(timeout=1500)
         except subprocess.TimeoutExpired as error:
             diagnostic = (
                 receipt.read_text(encoding="utf-8")

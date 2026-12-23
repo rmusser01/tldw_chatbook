@@ -49,11 +49,11 @@ Several backup round-trip tests fail with `cancelled` or a timeout on a busy mac
 The tests now fail on a hang and not on a slow machine.
 
 **Change.** The numbers are those of TASK-41116: a capture cancels itself after 540 s, and its process is stopped after 60 to 150 s without CPU use or at 600 s.
-- `test_temporary_media_capture.py` (was 30 s) and `test_profile_pet_roundtrip.py` (was 50 s) use these limits.
+- `test_temporary_media_capture.py` (was 30 s) and `test_profile_pet_roundtrip.py` (was 50 s) use these limits. So does the fresh capture in `test_inventory_unused_owners.py`, which cancelled itself after 225 s once at load 100 to 157.
 - `_run_restored` in `test_temporary_media_capture.py` starts a fresh process on a restored home and waits with `_wait_while_busy`. It replaces four copies of a `subprocess.run(..., timeout=45)` block, in that file, in `test_workflow_recovery_schema.py` and in `test_eval_retained_definitions.py`.
 - `test_first_run_restore.py` waits 540 s for the whole restore (was 90 s).
 - The terminal journey in `test_backup_restore_end_to_end.py`, which `test_portrait_performance_restore.py` also drives, waits 540 s for a backup or restore (was 65 s) and 240 s for the restored app (was 45 s). The limit for the whole journey is 1500 s (was 180 s). Its waits for a screen are 60 or 120 s (was 20 or 30 s).
-- Several such steps, and the wheel build of `native_package`, add up to more than pytest's 300 s per test. These tests now carry a marker of 1500 or 2400 s, like others of the suite; that also holds for the files of TASK-48418.
+- Several such steps, and the wheel build of `native_package`, add up to more than pytest's 300 s per test. These tests now carry a marker of 900 to 2400 s, like others of the suite; that also holds for the files of TASK-48418.
 
 A first version with 180 s and 240 s was not enough: the workflow test ran into the 240 s at load 155.
 

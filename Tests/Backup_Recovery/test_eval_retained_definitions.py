@@ -108,8 +108,8 @@ if owned_temp is not None:
 )
 
 
-# Each child fails on a hang by itself; the sum of slow children is no defect.
-@pytest.mark.timeout(1500)
+# Inside the 20 minutes of the Eval recovery job, so that pytest reports a slow run.
+@pytest.mark.timeout(900)
 def test_complete_rebackup_retains_eval_after_source_and_candidate_removal(tmp_path):
     original = tmp_path / "original"
     original.mkdir()

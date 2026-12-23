@@ -509,3 +509,24 @@ def test_recovered_image_metadata_never_reads_historical_payloads(media, monkeyp
         store.root, "p", ["m", *[f"absent-{i}" for i in range(402)]]
     )
     assert list(metadata) == ["m"]
+
+
+def test_staged_media_read_asks_for_the_file_and_not_for_the_whole_limit(tmp_path):
+    """The archive limit is 256 GiB; Linux refuses a buffer of that size."""
+    import threading
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Backup_Recovery.recovered_media import _read_captured_media
+
+    staging = tmp_path.resolve()
+    member = staging / "member"
+    member.write_bytes(b"payload")
+    member.chmod(0o600)
+    scope = SimpleNamespace(check=lambda: None, staging=staging, sources=())
+
+    # 64 TiB fails on every platform; macOS grants 256 GiB lazily.
+    payload = _read_captured_media(scope, member, 2**46, threading.Event())
+
+    assert payload == b"payload"
+    with pytest.raises(ValueError, match="temporary_capture_member_limit"):
+        _read_captured_media(scope, member, 6, threading.Event())

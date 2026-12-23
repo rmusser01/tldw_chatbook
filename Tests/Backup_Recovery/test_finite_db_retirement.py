@@ -1349,3 +1349,38 @@ async def test_library_purge_lookup_keeps_no_worker_connection(
     finally:
         state.close()
         db.close_connection()
+
+
+@pytest.mark.parametrize("connected", [True, False])
+def test_library_purge_lookup_does_not_break_an_open_write(
+    tmp_path, local_root, connected
+):
+    """A TRUNCATE checkpoint at its close would fail this write (N-24)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tldw_chatbook.Sync_Interop import notes_purge_sync
+    from tldw_chatbook.Sync_Interop.server_sync_service import ServerSyncService
+    from tldw_chatbook.Sync_Interop.sync_state_repository import SyncStateRepository
+
+    db = CharactersRAGDB(tmp_path / "notes.db", "test")
+    state = SyncStateRepository(tmp_path / "state.db")
+    service = ServerSyncService(
+        None,
+        client_provider=SimpleNamespace() if connected else None,
+        state_repository=state,
+    )
+    lookup = (
+        partial(notes_purge_sync.for_library_database, service, db)
+        if connected
+        else partial(notes_purge_sync.offline_receipt_status, service, db, None)
+    )
+    try:
+        # A fully backfilled WAL, as after any earlier complete checkpoint.
+        db.get_connection().execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+        with ThreadPoolExecutor(1) as pool, db.transaction() as cursor:
+            cursor.execute("SELECT count(*) FROM notes").fetchone()
+            assert pool.submit(lookup).result(timeout=60) is None
+            cursor.execute("UPDATE notes SET title=title WHERE 0")
+    finally:
+        state.close()
+        db.close_connection()

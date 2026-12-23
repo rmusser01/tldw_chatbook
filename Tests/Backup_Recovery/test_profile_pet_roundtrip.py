@@ -210,9 +210,8 @@ print('FRESH_PROFILE_PETS_READ',selected_profile)
 _LEGACY = {"name": "Old shared pet", "happiness": 55, "hunger": 40, "energy": 60, "health": 88, "age": 9}
 
 
-@pytest.mark.timeout(1800 if os.name == "nt" else 900)
 # Each child fails on a hang by itself; the sum of slow children is no defect.
-@pytest.mark.timeout(1500)
+@pytest.mark.timeout(1800 if os.name == "nt" else 1500)
 def test_each_profile_keeps_its_own_pets_through_backup_and_isolated_restore(tmp_path):
     """TASK-42000 AC#1, AC#3 (isolated restore) and AC#4."""
     root = tmp_path.resolve()

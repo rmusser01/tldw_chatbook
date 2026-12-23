@@ -209,4 +209,6 @@ print('retired and reopened')
     ],
 )
 def test_actual_enhanced_factory_recovery(tmp_path, route):
-    _run(tmp_path, route, "enhanced", script=_SCRIPT)
+    # ``fresh`` starts two more processes, each with its own 120 s limit.
+    timeout = 90 if route == "fresh" else 45
+    _run(tmp_path, route, "enhanced", script=_SCRIPT, timeout=timeout)

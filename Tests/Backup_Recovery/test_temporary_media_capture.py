@@ -641,7 +641,8 @@ def _run_restored(root, script, *flags):
         TLDW_TEST_MODE="1",
         TLDW_DISABLE_CONFIG_WATCH="1",
     )
-    log = root / "reopen-output.log"
+    # eval-recovery-regressions.yml uploads this path after a failure.
+    log = root.parent / "reopen.log"
     with log.open("w", encoding="utf-8") as output:
         process = subprocess.Popen(
             [sys.executable, "-X", "utf8", "-c", script, *flags],
@@ -742,8 +743,8 @@ print('retired and reopened')
 """
 
 
-# Each child fails on a hang by itself; the sum of slow children is no defect.
-@pytest.mark.timeout(1500)
+# Five children; their own limits add up to 2160 s.
+@pytest.mark.timeout(2400)
 def test_second_temporary_archive_restores_ready_assets_and_deleted_references(
     tmp_path,
 ):
