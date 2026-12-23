@@ -209,15 +209,16 @@ async def test_items_status_filter_covers_the_reader_set_the_backend_produces():
     status to the backend without deciding whether a reader should see it
     fails here rather than silently making those items unreachable (which is
     TASK-2301's harm). The exclusions are named literally, not computed:
-    `ignored` was hidden by the user on purpose, `error` belongs to Runs.
+    `ignored` was hidden by the user on purpose and has its own Ignored view;
+    `error` belongs to Runs.
     """
     from tldw_chatbook.Subscriptions.local_watchlists_service import (
         LocalWatchlistsService,
     )
 
     filter_values = {value for _label, value in ArticleListPane._FILTER_OPTIONS}
-    assert filter_values == {"unread", "all"}, (
-        "the reader's filter is exactly the Unread/All pair"
+    assert filter_values == {"unread", "all", "dismissed", "arrivals"}, (
+        "the reader's filter is Unread/All plus the two recovery views"
     )
     assert ArticleListPane._READER_STATUSES == (
         set(LocalWatchlistsService.ITEM_STATUSES) - {"ignored", "error"}

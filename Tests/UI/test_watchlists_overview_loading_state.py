@@ -28,6 +28,7 @@ from Tests.UI.full_app_destination_context import (
     active_destination_screen as _active_destination_screen,
 )
 from Tests.UI.app_factory import _build_test_app
+from tldw_chatbook.Subscriptions.watchlist_item_page import WatchlistItemPage
 from tldw_chatbook.UI.Watchlists_Modules.inspector_pane import InspectorPane
 from tldw_chatbook.UI.Watchlists_Modules.overview_pane import OverviewPane
 
@@ -48,6 +49,12 @@ class SlowWatchlistsScopeService:
     async def get_overview_data(self, **kwargs):
         await self.release.wait()
         return {"total_sources": 0}
+
+    async def list_reader_items_page(self, **kwargs):
+        return WatchlistItemPage((), False, 0, 0, None, 0)
+
+    async def count_reader_item_arrivals(self, **kwargs):
+        return 0
 
 
 def test_profile_state_names_all_three_states():
@@ -75,9 +82,9 @@ async def test_the_overview_shows_a_loading_state_while_the_request_is_in_flight
         screen = _active_destination_screen(host)
         # The default section is Read since task-2513; the Overview pane
         # lives behind its own tab now.
-        await _wait_for_watchlists_tab(screen, pilot, "overview")
+        await _wait_for_watchlists_tab(screen, pilot, "activity")
         await pilot.click("#wl-tab-activity")
-        await pilot.pause()
+        await _wait_for_watchlists_tab(screen, pilot, "overview")
         await pilot.click("#wl-tab-overview")
         await _wait_for_section_settlement(screen, pilot, "overview")
         overview = await _wait_for_overview_pane(screen, pilot)
