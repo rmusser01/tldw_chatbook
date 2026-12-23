@@ -265,7 +265,7 @@ async def _save_aggregate_roleplay_drafts(
     if (
         snapshot.entry_draft
         and detail is not None
-        and detail.entry_draft  # an Add may have landed while the question was open
+        and detail.entry_draft  # an Add may have landed during the saves above
         and not detail.has_unsaved_settings
     ):
         # Not after refused settings: an entry's reload would clear their reason
