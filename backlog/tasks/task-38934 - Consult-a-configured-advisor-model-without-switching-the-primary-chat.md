@@ -1,11 +1,11 @@
 ---
 id: TASK-38934
 title: Consult a configured advisor model without switching the primary chat
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-05T16:08:00Z'
-updated_date: '2026-12-19T22:57:33Z'
+updated_date: '2026-12-23T03:00:00Z'
 labels:
   - agents
   - console
@@ -46,7 +46,7 @@ The advisor is the existing side chat, not a separate surface. `[console] sidech
 - [x] #4 The response identifies its actual provider/model, source consultation, available token/cost accounting, and any unknown pricing; unavailable destinations are not silently substituted.
 - [x] #5 Cancellation, provider failure, timeout, and exhausted capacity leave an explicit outcome without duplicate dispatch or loss of the primary conversation.
 - [x] #6 Automated checks against a scripted loopback provider (127.0.0.1; no real or paid provider) demonstrate a primary/advisor exchange that leaves the primary selection unchanged, resource accounting including unknown pricing, context limits, and rejection of unauthorized destinations.
-- [ ] #7 The owner runs one live consultation against a real configured provider and records the provider/model, the accounting shown, and the outcome in the Implementation Notes.
+- [x] #7 The owner runs one live consultation against a real configured provider and records the provider/model, the accounting shown, and the outcome in the Implementation Notes.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -76,5 +76,7 @@ A 127.0.0.1 test found that a named endpoint ignoring the stream flag triggered 
 
 Verification used 72 focused tests and a separate 10-test modal run (one overlapping case), Ruff check and format, git diff --check, and ./scripts/preflight.sh. All passed. No real or paid provider was used for automated verification.
 
-Owner verification remains open for AC #7. Record the real provider/model, displayed usage and price, and outcome here after the live consultation.
+Owner live check (AC #7, 2026-12-22, on this branch rebased onto dev `106ae994d5`, separate test profile): the primary chat ran `deepseek-v4-flash`; the owner reviewed and sent one consultation to `deepseek-v4-pro` at `https://api.deepseek.com`. The modal showed `Advisor #1 · deepseek·deepseek-v4-pro · 122 input · 256 output tokens · estimated $0.000276` and `Complete.`, which matches the catalog prices (0.435 / 0.87 USD per million). The answer covered the question asked ("how to carmelize onions") but also re-answered the earlier main-chat question.
+
+That second answer exposed a TASK-38932 defect: `capture_side_chat_snapshot` dropped every row with a `terminal_receipt_id`, a marker the store puts on each finished, saved reply. Side Chat therefore sent the parent's questions without its answers, for ordinary side questions as well as advisors. The snapshot now ignores the receipt and drops `failed` rows by status, as the main history does. `test_saved_replies_reach_the_snapshot_but_failed_rows_do_not` builds its rows through the real store and fails without either half of the change.
 <!-- SECTION:NOTES:END -->

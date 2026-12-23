@@ -141,6 +141,8 @@ def capture_side_chat_snapshot(
             break
         if (
             row.role not in (ConsoleMessageRole.USER, ConsoleMessageRole.ASSISTANT)
+            # Failed rows never reach the main model either (``skip_failed``).
+            or row.status == "failed"
             or row.generation_projection_quarantined
             or row.raw_cli_presentation is not None
             or row.attachments
@@ -150,7 +152,6 @@ def capture_side_chat_snapshot(
                 row.metadata
                 and (
                     row.metadata.origin
-                    or row.metadata.terminal_receipt_id
                     or row.metadata.template_kind
                     or row.metadata.canvas_cards
                 )
