@@ -30,6 +30,6 @@ Reason: Presentation fixes and tests preserve existing contracts including ADR-2
 
 ## Implementation Notes
 
-Clarified Media storage versus bookmarks, analysis and semantic readiness in library_ingest_state and library_ingest_canvas. Added 80-column receipt coverage. Verified the existing ADR-371 migration via SQLite reopen and process restart. No additional schema change. The recovery agent reported 42 focused passes including adjacent maintenance checks.
+Clarified Media storage versus bookmarks, analysis and semantic readiness in library_ingest_state and library_ingest_canvas. Added 80-column receipt coverage. The receipt sits below the queue rows: it appears when the first file finishes, and above them it moved **Cancel remaining** mid-batch. Verified the existing ADR-371 migration via SQLite reopen and process restart. No additional schema change. The recovery agent reported 42 focused passes including adjacent maintenance checks.
 
 See Docs/QA/library-ux-agent-validation-2026-12-11.md for limitations and outstanding validation.
