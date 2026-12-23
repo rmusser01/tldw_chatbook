@@ -114,10 +114,13 @@ def left_branch(authorization: Any) -> bool:
     return source is not None and source.left
 
 
-def may_publish(authorization: Any) -> bool:
-    """Claim the transcript for a wake's rows; False once its branch is left."""
+def may_answer(authorization: Any) -> bool:
+    """Let the reply's own model call go out; False once its branch is left.
+
+    Asked after the memory preflight: a compaction summary is not the reply.
+    """
     source = _source(authorization)
-    return source is None or source.publish()
+    return source is None or source.answer()
 
 
 def wake_failure_copy(copy: str) -> str:

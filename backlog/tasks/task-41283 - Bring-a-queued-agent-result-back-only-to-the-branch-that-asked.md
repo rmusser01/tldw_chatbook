@@ -55,10 +55,17 @@ A finished queued agent now wakes its chat like any other background agent, but 
 
 Deviation from the plan: no commit token inside the acceptance transaction. The guard remembers that the branch was left, so the checks around the transaction and at the model call give the result the criterion asks for with less machinery.
 
+Fixed after an independent review:
+- A wake that failed kept its attempt open, so the chat's next result was refused and its own chain paused. The attempt now goes to review with its chain, and a busy chat only delays a claim. Both apply to ordinary agents too.
+- A compaction summary counted as the reply's model call, so leaving the branch during it marked the result delivered unread. Only the reply's own call counts now.
+- A refused rewind ended a running wake, because the chat was briefly shown empty. The rewind is saved before it is shown.
+- An error raised by the agent loop could be written on the branch now shown.
+- A result whose branch cannot be named was held silently. It now shows the "could not be restored" notice.
+
 Not in this change: finding results after a restart (TASK-41284) and private results in a Temporary Chat (TASK-41285).
 
 Checks (2026-12-23, `feat/queued-delegation`, merge base ea7c6ad61f):
-- 24 tests in `Tests/Chat/test_console_queued_wake.py`, both reply paths on the real gateway, and one run from the queue to the wake in `test_console_queued_dispatch_controls.py`. 20 of the first 21 were seen failing first; the other is the ordinary-result control.
+- 33 tests in `Tests/Chat/test_console_queued_wake.py`, both reply paths on the real gateway, and one run from the queue to the wake in `test_console_queued_dispatch_controls.py`. 20 of the first 21 were seen failing first; the other is the ordinary-result control.
 - The wake, wake budget, progress, code-review and ledger suites pass, except three `test_console_fleet_wake_safety.py` tests that fail the same way on unmodified code (gated tool card, deferral behind a card, second wake during an approval).
 - In the running app, on a sandboxed scratch profile with a stand-in model: a result that arrived on another branch was held for 8 seconds with no attempt, was delivered once on return, and used one generation and one model call. A stand-in that reports no token usage stops the chain for review (`usage_unknown`), as for any automatic wake.
 <!-- SECTION:NOTES:END -->

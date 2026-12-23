@@ -58,6 +58,10 @@ A request to a named agent is still a user row, so the transcript, Copy and expo
   - A failed compaction's pause holds when the request is the last row.
   - A later reply is filed under the user's own prompt in activity, trajectory, mood and queue recovery labels.
 
+- **Fixes after the second review (2026-12-23).**
+  - Research chat sync counts only the rows it sends towards its size limit. A delegated request could hide that a thread was too long, so its last messages were left out of the upload.
+  - A whole chat deleted on another device is deleted here even with a delegated request in it. That request never syncs, so the delete would have waited for good.
+
 A message deleted on another device while a delegated request hangs directly below it is still held for review here, as for any reply that has not synced, so the request is never hidden by a remote delete.
 
 Trade-off: if a delegated request is the chat's last message, summarizing by hand is refused until something follows it.

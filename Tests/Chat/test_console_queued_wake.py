@@ -11,16 +11,23 @@ from Tests.Chat.test_automatic_provider_budget import response
 from Tests.Chat.test_automatic_wake_budget import attempts, close_rig, queue_result
 from Tests.Chat.test_automatic_wake_dispatch import real_gateway
 from Tests.Chat.test_console_fleet_wake import _controller_rig, _quiet, _settle
-from tldw_chatbook.Agents.automatic_work_runtime import AutomaticWorkContext
+from tldw_chatbook.Agents.automatic_work_runtime import (
+    AutomaticWorkContext,
+    current_automatic_work,
+)
 from tldw_chatbook.Agents.fleet_messages import MessageIdentity
 from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
-from tldw_chatbook.Chat.console_queued_wake import BRANCH_LEFT_COPY
+from tldw_chatbook.Chat.console_queued_wake import (
+    BRANCH_LEFT_COPY,
+    REQUEST_MISSING,
+)
 from tldw_chatbook.Chat.message_metadata import (
     MESSAGE_ORIGIN_QUEUED_DELEGATION,
     MessageMetadata,
 )
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+from tldw_chatbook.DB.ChaChaNotes_DB import InputError
 
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.asyncio]
 
@@ -573,3 +580,164 @@ async def test_sources_are_the_request_and_the_spawning_reply(rig, tmp_path):
         spawned.child: None
     }
     assert isinstance(rig.db, AgentRunsDB)
+
+
+# --- one wake's trouble stays its own ------------------------------------------
+
+
+@pytest.mark.parametrize("trouble", ["no usage", "provider error"])
+@pytest.mark.parametrize("agent", [False, True])
+async def test_a_wake_left_for_review_does_not_hold_back_the_next_result(
+    rig, agent, trouble
+):
+    replies = []
+
+    def provider(**_kwargs):
+        replies.append(1)
+        if len(replies) == 1:
+            if trouble == "provider error":
+                raise RuntimeError("boom")
+            return response(False)
+        return response()
+
+    gateway, _ = real_gateway(rig.parts, agent=agent, provider=provider)
+    first = ask(rig, "first task")
+    settle(rig, first)
+    assert await _settle(lambda: bool(replies), seconds=20)
+    await at_rest(rig)
+    assert not delivered(rig, first.run_id)
+    assert [row["state"] for row in attempts(rig.db)] == ["review_required"]
+
+    later = ask(rig, "later task")
+    settle(rig, later)
+    assert await _settle(lambda: delivered(rig, later.run_id), seconds=20)
+    assert not delivered(rig, first.run_id)
+    await gateway.aclose()
+
+
+async def test_a_busy_chat_only_delays_a_result(rig):
+    """Another automatic turn of this chat is a wait, not a reason to stop."""
+    ledger = rig.db.automatic_work
+    other = ask(rig, "other")
+    step = {"index": 10_000_010, "kind": "agent_run_completed", "status": "done"}
+    rig.db.set_terminal_with_step(
+        other.run_id, "done", "x", step, queued_receipt=other.receipt
+    )
+    ledger.claim_wake(
+        other.receipt.work_chain_id, attempt_id="busy",
+        owner_id=rig.wake.runtime_owner_id, session_id=rig.session.id,
+        run_ids=(other.run_id,),
+    )
+    asked = ask(rig)
+    settle(rig, asked)
+    await asyncio.sleep(0.8)
+    assert not delivered(rig, asked.run_id)
+    chain = ledger.snapshot(asked.receipt.work_chain_id)
+    assert (chain.status, chain.pause_reason) == ("active", None)
+
+    ledger.abort_wake("busy", owner_id=rig.wake.runtime_owner_id)
+    assert await _settle(lambda: delivered(rig, asked.run_id), seconds=10)
+
+
+async def test_leaving_during_compaction_does_not_spend_the_result(rig, monkeypatch):
+    """The summary is a helper's call; only the reply's call reads the result."""
+    gateway, calls = real_gateway(rig.parts)
+    real = rig.controller._apply_conversation_memory_preflight
+    left = []
+
+    async def preflight(*, session_id, assistant_message_id, provider_messages, **rest):
+        if rest.get("assessment_sink") is not None:
+            return await real(
+                session_id=session_id, assistant_message_id=assistant_message_id,
+                provider_messages=provider_messages, **rest,
+            )
+        current_automatic_work().begin_call(1, 1)  # the summary goes out
+        left.append(leave(rig))
+        return provider_messages, rig.controller._block_context_preflight(
+            session_id=session_id, assistant_message_id=assistant_message_id,
+            visible_copy="Conversation changed before compaction could finish.",
+        )
+
+    monkeypatch.setattr(
+        rig.controller, "_apply_conversation_memory_preflight", preflight
+    )
+    asked = ask(rig)
+    settle(rig, asked)
+    assert await _settle(lambda: bool(left), seconds=20)
+    await withheld(rig, asked)
+    assert calls == []
+    _review_kept(rig, asked)
+    assert contents(rig) == ["first question", "another way"]
+    await gateway.aclose()
+
+
+async def test_a_refused_rewind_leaves_a_running_wake_alone(rig, monkeypatch):
+    substitute = rig.controller._apply_skill_substitution
+    refused = []
+
+    def refuse(*_args, **_kwargs):
+        raise InputError("refused")
+
+    async def rewind_first(*args, **kwargs):
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                rig.store.persistence.db, "set_conversation_active_cursor", refuse
+            )
+            before = contents(rig)
+            refused.append(
+                rig.store.set_active_path_before(rig.session.id, rig.first.id)
+            )
+            assert contents(rig) == before
+        return await substitute(*args, **kwargs)
+
+    monkeypatch.setattr(rig.controller, "_apply_skill_substitution", rewind_first)
+    asked = ask(rig)
+    settle(rig, asked)
+    assert await _settle(lambda: delivered(rig, asked.run_id))
+    assert refused == [False]
+
+
+async def test_an_agent_error_after_leaving_writes_nothing_on_the_other_branch(
+    rig, monkeypatch
+):
+    gateway, _ = real_gateway(rig.parts, agent=True)
+    loop = asyncio.get_running_loop()
+
+    def fail(*_args, **_kwargs):
+        async def go():
+            leave(rig)
+
+        asyncio.run_coroutine_threadsafe(go(), loop).result(10)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(ConsoleAgentBridge, "run_reply", fail)
+    asked = ask(rig)
+    settle(rig, asked)
+    assert await _settle(
+        lambda: [row["state"] for row in attempts(rig.db)] == ["review_required"],
+        seconds=20,
+    )
+    await withheld(rig, asked)
+    assert contents(rig) == ["first question", "another way"]
+    state = rig.controller.run_state_for(rig.session.id)
+    assert state.visible_copy == BRANCH_LEFT_COPY
+    await gateway.aclose()
+
+
+async def test_a_result_whose_branch_cannot_be_named_is_shown_for_review(rig):
+    asked = ask(rig)
+    with rig.db.transaction() as conn:
+        conn.execute(
+            "UPDATE agent_runs SET queued_owner_message_id=NULL WHERE id=?",
+            (asked.run_id,),
+        )
+        conn.execute(
+            "UPDATE agent_runs SET status='done', queued_settled_at='now' WHERE id=?",
+            (asked.run_id,),
+        )
+    queue_result(rig.parts, asked.run_id)
+    assert await _settle(
+        lambda: rig.wake.pause_reason(rig.session.id) == REQUEST_MISSING
+    )
+    await withheld(rig, asked)
+    assert attempts(rig.db) == []

@@ -14238,60 +14238,50 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         if node.role is not ConsoleMessageRole.USER or parent_id is not None:
             raise ValueError("Before-first target must be a root user message.")
 
+        conversation_id = session.persisted_conversation_id
+        before_message_id = node.persisted_message_id
+        writer = getattr(
+            getattr(self.persistence, "db", None), "set_conversation_active_cursor", None
+        )
+        log = logger.bind(session_id=session_id, conversation_id=conversation_id)
+        persisted = conversation_id is None
+        if persisted:
+            pass
+        elif before_message_id is None:
+            log.warning("Console before-first cursor target is not durable.")
+        elif not callable(writer):
+            log.warning("Console before-first cursor persistence is unavailable.")
+        else:
+            # Saved first: a refused rewind must not show an empty chat for a
+            # moment, which would end a wake running on this branch.
+            try:
+                persisted = bool(
+                    writer(
+                        conversation_id,
+                        active_leaf_message_id=None,
+                        before_message_id=before_message_id,
+                    )
+                )
+            except InputError:
+                return False
+            except Exception:
+                log.exception(
+                    "Failed to persist Console before-first cursor; "
+                    "the in-memory rewind remains applied."
+                )
+            else:
+                if not persisted:
+                    log.warning(
+                        "Failed to persist Console before-first cursor; "
+                        "the in-memory rewind remains applied."
+                    )
+
         previous_leaf = self._active_leaf_by_session.get(session_id)
         self._active_leaf_by_session[session_id] = None
         self._recompute_active_path(session_id)
         self._bump_payload_revision(session_id)
         if previous_leaf is not None:
             self._bump_conversation_context_epoch(session_id)
-
-        conversation_id = session.persisted_conversation_id
-        if conversation_id is None:
-            return True
-        before_message_id = node.persisted_message_id
-        if before_message_id is None:
-            logger.bind(
-                session_id=session_id,
-                conversation_id=conversation_id,
-            ).warning("Console before-first cursor target is not durable.")
-            return False
-        persistence_db = getattr(self.persistence, "db", None)
-        writer = getattr(persistence_db, "set_conversation_active_cursor", None)
-        if not callable(writer):
-            logger.bind(
-                session_id=session_id,
-                conversation_id=conversation_id,
-            ).warning("Console before-first cursor persistence is unavailable.")
-            return False
-        try:
-            persisted = bool(
-                writer(
-                    conversation_id,
-                    active_leaf_message_id=None,
-                    before_message_id=before_message_id,
-                )
-            )
-        except InputError:
-            self._active_leaf_by_session[session_id] = previous_leaf
-            self._recompute_active_path(session_id)
-            return False
-        except Exception:
-            logger.bind(
-                session_id=session_id,
-                conversation_id=conversation_id,
-            ).exception(
-                "Failed to persist Console before-first cursor; "
-                "the in-memory rewind remains applied."
-            )
-            return False
-        if not persisted:
-            logger.bind(
-                session_id=session_id,
-                conversation_id=conversation_id,
-            ).warning(
-                "Failed to persist Console before-first cursor; "
-                "the in-memory rewind remains applied."
-            )
         return persisted
 
     @_fork_session_transition

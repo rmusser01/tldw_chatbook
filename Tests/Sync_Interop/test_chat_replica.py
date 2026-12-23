@@ -807,3 +807,51 @@ def test_a_request_sent_to_an_agent_stays_local_without_holding_the_chat(
     assert sent == {"c": None, **({} if top else {"u1": None}), "u2": parent}
     db.soft_delete_message("d2", 1)
     assert replica.next_request(lambda _c: next(sequence)) is None
+
+
+def test_a_chat_deleted_elsewhere_is_deleted_with_its_agent_request(db):
+    """The request never syncs, so waiting for it would keep the chat for good."""
+    replica = owner(db)
+    first = incoming(
+        "chat.conversation", "c", "upsert", {"title": "Chat", "root_id": "c"}, 14
+    )
+    replica.apply(first)
+    replica.apply(
+        incoming(
+            "chat.message", "u", "append",
+            {
+                "conversation_id": "c", "parent_message_id": None, "sender": "user",
+                "content": "Hello",
+            },
+            15,
+        )
+    )
+    _agent_request(db, "d", "u")
+    replica.apply(
+        incoming(
+            "chat.conversation", "c", "tombstone", {"id": "c", "deleted": True}, 16,
+            first,
+        )
+    )
+    assert db.get_conversation_by_id("c") is None
+
+
+def test_a_reply_written_here_still_holds_a_delete_made_elsewhere(db):
+    replica = owner(db)
+    first = incoming(
+        "chat.conversation", "c", "upsert", {"title": "Chat", "root_id": "c"}, 14
+    )
+    replica.apply(first)
+    _agent_request(db, "d", None)
+    db.add_message(
+        {"id": "u", "conversation_id": "c", "parent_message_id": "d", "sender": "user",
+         "content": "not sent yet"}
+    )
+    with pytest.raises(ChatSyncHold):
+        replica.apply(
+            incoming(
+                "chat.conversation", "c", "tombstone", {"id": "c", "deleted": True},
+                16, first,
+            )
+        )
+    assert db.get_conversation_by_id("c") is not None

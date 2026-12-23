@@ -43,6 +43,13 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
+      "call_count": 1,
+      "diagnostic_digest": "d4d635adcc0f07380f0e",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Agents/agent_run_tools.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
       "call_count": 16,
       "diagnostic_digest": "c1f5a640c7ccf24fbe09",
       "owner": "TASK-494",
@@ -583,7 +590,7 @@
     },
     {
       "call_count": 77,
-      "diagnostic_digest": "2e5964caa39957a52d61",
+      "diagnostic_digest": "90aeaeb8ee989b74ea56",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_chat_store.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"

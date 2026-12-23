@@ -131,7 +131,7 @@ class QueuedWakeSource:
         self.message_ids = message_ids
         self._shown = shown
         self._lock = threading.Lock()
-        self._left = self._published = self._sent = False
+        self._left = self._answering = self._sent = False
 
     @property
     def left(self) -> bool:
@@ -148,18 +148,18 @@ class QueuedWakeSource:
         with self._lock:
             self._left = self._left or not self._sent
 
-    def publish(self) -> bool:
-        """Claim the transcript for this wake's own rows; False once left."""
+    def answer(self) -> bool:
+        """The next provider call is the reply's own; False once left."""
         with self._lock:
-            self._published = not self._left
-            return self._published
+            self._answering = not self._left
+            return self._answering
 
     def begin_call(self) -> None:
-        """Admit one provider call; helpers before the rows do not commit it."""
+        """Admit one provider call; a helper's, before ``answer``, commits nothing."""
         with self._lock:
             if self._left:
                 raise AutomaticWorkRefused(self.REFUSED)
-            self._sent = self._sent or self._published
+            self._sent = self._sent or self._answering
 
 
 @dataclass(frozen=True)

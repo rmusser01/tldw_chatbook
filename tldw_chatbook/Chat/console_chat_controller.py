@@ -434,7 +434,7 @@ from tldw_chatbook.Chat.console_queued_delegation import submit_queued_agent
 from tldw_chatbook.Chat.console_queued_wake import (
     BRANCH_LEFT_COPY,
     left_branch,
-    may_publish,
+    may_answer,
     refuse_left_branch,
     wake_failure_copy,
 )
@@ -11939,7 +11939,7 @@ class ConsoleChatController:
             ConsoleSubmissionOrigin.AGENT_WAKE,
             ConsoleSubmissionOrigin.GOAL_ITERATION,
         ):
-            if not may_publish(wake_authorization):
+            if left_branch(wake_authorization):
                 return refuse_left_branch(self, session.id)
             echoed_user = self.store.append_message(
                 session.id,
@@ -25424,6 +25424,8 @@ class ConsoleChatController:
                 session.id for session in self.store.sessions()
             }:
                 return self._session_closed_result()
+            if not may_answer(wake_authorization):
+                return refuse_left_branch(self, owner_id, assistant_message_id)
             stream_signals.automatic_work_chain_id = work_chain_id
             stream_signals.skill_use_observer = observe_skills
             if self._agent_dispatch_is_eligible(

@@ -671,11 +671,15 @@ class ChatReplicaOwner:
             ):
                 raise ChatSyncHold("chat_invalid_parent")
             ancestry = (key, None) if env.domain == CONVERSATION else (None, key)
-            # A remote parent cannot hide an unclaimed or locally edited reply.
+            # A remote parent cannot hide an unclaimed or locally edited reply. A
+            # request sent to an agent never syncs, so it goes with its chat.
             if cursor.execute(
                 """SELECT 1 FROM messages AS m LEFT JOIN chat_sync_heads AS h
                    ON h.domain='chat.message' AND h.object_id=m.id
-                   WHERE (m.conversation_id=? OR m.parent_message_id=?)
+                   WHERE (m.conversation_id=?1 OR m.parent_message_id=?2)
+                   AND (?1 IS NULL OR CASE WHEN json_valid(m.metadata_json)
+                     THEN json_extract(m.metadata_json,'$.origin') END
+                     IS NOT 'queued_delegation')
                    AND ((m.deleted=0 AND h.object_id IS NULL) OR EXISTS(
                    SELECT 1 FROM chat_sync_intents WHERE domain='chat.message' AND object_id=m.id)) LIMIT 1""",
                 ancestry,

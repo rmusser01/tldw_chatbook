@@ -463,3 +463,41 @@ def test_a_request_sent_to_an_agent_is_left_out_of_the_thread(tmp_path):
         assert {m["id"]: m["parent_message_id"] for m in messages} == {
             "first": None, "later": "first"
         }
+
+
+def test_an_agent_request_does_not_hide_that_a_thread_is_too_long(
+    tmp_path, monkeypatch
+):
+    """The full thread is refused, never sent with its last messages missing."""
+    from tldw_chatbook.Chat.message_metadata import MessageMetadata
+    from tldw_chatbook.Sync_Interop.research_chat_contract import portable_id
+    from tldw_chatbook.Workspaces import research_chat_sync
+
+    monkeypatch.setattr(research_chat_sync, "MAX_MESSAGES", 3)
+    workspace, uid = str(uuid4()), portable_id("thread")
+    with device(tmp_path, workspace) as (sync, native):
+        db = sync.chat_db
+        db.add_conversation(
+            dict(
+                id="thread", title="Scoped", scope_type="workspace", workspace_id=native
+            )
+        )
+        row = dict(conversation_id="thread", sender="user")
+        asked = MessageMetadata(
+            origin="queued_delegation", delegated_run_id="run-1"
+        ).to_json()
+        parent = None
+        for key in ("first", "asked", "m2", "m3"):
+            db.add_message(
+                dict(
+                    row, id=key, content=key, parent_message_id=parent,
+                    metadata_json=asked if key == "asked" else None,
+                )
+            )
+            parent = key
+        sync.local_page("")
+        assert len(sync.outgoing(uid)["record"]["messages"]) == 3
+        db.add_message(dict(row, id="m4", content="m4", parent_message_id="m3"))
+        sync.local_page("")
+        with pytest.raises(ReadingBookmarkHold):
+            sync.outgoing(uid)

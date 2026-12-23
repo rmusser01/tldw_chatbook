@@ -329,8 +329,10 @@ class AutomaticWorkLedger:
                     else "paused"
                 )
                 # A stale callback has no authority to pause its replacement's
-                # otherwise healthy chain. Its admission alone is refused.
+                # otherwise healthy chain. Its admission alone is refused. A busy
+                # chat is a wait: the refused chain did nothing wrong either.
                 if reason not in {
+                    "conversation_wake_active",
                     "runtime_owner_replaced",
                     "settlement_unconfirmed",
                     "review_boundary_already_claimed",
@@ -1995,7 +1997,7 @@ class AutomaticWorkLedger:
             )
 
     def review_wake(self, attempt_id: str, *, owner_id: str, reason: str) -> bool:
-        """Leave one accepted attempt, and its chain, for review.
+        """Leave one accepted attempt, and a chain still active, for review.
 
         Its charge and claims stay, and its results stay undelivered. Unlike an
         attempt left ``accepted``, it no longer holds back the conversation's
@@ -2011,7 +2013,7 @@ class AutomaticWorkLedger:
             )
             conn.execute(
                 "UPDATE automatic_work_chains SET status='review_required', "
-                "pause_reason=? WHERE id=? AND status!='review_required'",
+                "pause_reason=? WHERE id=? AND status='active'",
                 (reason, self._allowance_chain(conn, attempt["chain_id"])["id"]),
             )
         return True

@@ -37,6 +37,7 @@ from tldw_chatbook.Chat.console_fleet_attention import (
     set_fleet_unseen_completion,
 )
 from tldw_chatbook.Chat.console_queued_wake import (
+    REQUEST_MISSING,
     left_branch,
     review_after_restart,
     shows,
@@ -1294,6 +1295,11 @@ class ConsoleFleetWakeCoordinator:
                 tuple(str(row["id"]) for row in eligible),
             )
             store = self._controller.store
+            lost = {
+                row["work_chain_id"]
+                for row in eligible
+                if sources[str(row["id"])] is None
+            }
             held = {
                 run_id: found
                 for run_id, found in sources.items()
@@ -1324,13 +1330,19 @@ class ConsoleFleetWakeCoordinator:
                 conversation_id,
                 tuple({source_id for _, source_id, _ in progress_sources}),
             )
-            for mid, source_id, _ in progress_sources:
+            for mid, source_id, candidate in progress_sources:
                 sources[mid] = senders[source_id]
+                if senders[source_id] is None:
+                    lost.add(candidate)
                 if not shows(store, session_id, senders[source_id]):
                     held[mid] = senders[source_id]
             progress_sources = tuple(
                 item for item in progress_sources if item[0] not in held
             )
+            for candidate in lost:  # no branch could ever show it
+                await self._pause(
+                    conversation_id, candidate, REQUEST_MISSING, review=True
+                )
             if held:
                 self._off_branch[conversation_id] = held
             else:
@@ -1522,7 +1534,10 @@ class ConsoleFleetWakeCoordinator:
                     )
             returned = True
         except AutomaticWorkRefused as exc:
-            await self._pause(conversation_id, chain_id, str(exc))
+            if authorization is None and str(exc) == "conversation_wake_active":
+                self._back_off(conversation_id)  # a wait, no fault of this chain
+            else:
+                await self._pause(conversation_id, chain_id, str(exc))
         except asyncio.CancelledError:
             pass
         except Exception as exc:  # noqa: BLE001 - preserve uncertain execution
@@ -1598,11 +1613,12 @@ class ConsoleFleetWakeCoordinator:
                     "settlement", ledger._db,
                     ledger.abort_wake, attempt.id, owner_id=self._owner_id,
                 )
-                self._retry_after[cid] = time.monotonic() + self.RETRY_DELAY_SECONDS
+                self._back_off(cid)
                 return
             snapshot = await self._agent_runs_call(
                 "settlement", ledger._db, ledger.snapshot, chain_id
             )
+            reason = snapshot.pause_reason or "interrupted_work"
             source = authorization.context.queued_source
             if attempt.state == "accepted" and source is not None and source.left:
                 await self._agent_runs_call(
@@ -1643,10 +1659,16 @@ class ConsoleFleetWakeCoordinator:
                     else:
                         set_fleet_unseen_completion(self._app, cid)
                 return
+            if attempt.state == "accepted":
+                # Still open, it would refuse every other result in this chat.
+                await self._agent_runs_call(
+                    "settlement", ledger._db, ledger.review_wake, attempt.id,
+                    owner_id=self._owner_id, reason=reason,
+                )
             await self._pause(
                 cid,
                 chain_id,
-                snapshot.pause_reason or "interrupted_work",
+                reason,
                 review=snapshot.status == "active"
                 or snapshot.status == "review_required",
                 path="settlement",

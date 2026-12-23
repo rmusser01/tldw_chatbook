@@ -10,7 +10,6 @@ import json
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from tldw_chatbook.Chat.message_metadata import is_delegated_message_json
 from tldw_chatbook.Sync_Interop.chat_attachments import MAX_TOTAL_BYTES
 from tldw_chatbook.Sync_Interop.chat_capture import (
     _root_fork,
@@ -176,7 +175,10 @@ def _messages(conn, chat, conversation, workspace, details, files):
               OR EXISTS(SELECT 1 FROM chat_sync_intents WHERE domain='chat.message'
                         AND object_id=m.id AND request_json IS NOT NULL)
              ) AS unsupported
-           FROM messages m WHERE m.conversation_id=? LIMIT ?""",
+           FROM messages m WHERE m.conversation_id=?
+             AND CASE WHEN json_valid(m.metadata_json)
+               THEN json_extract(m.metadata_json,'$.origin') END IS NOT 'queued_delegation'
+           LIMIT ?""",
         (conversation, MAX_MESSAGES + 1),
     )
     result = []
@@ -185,8 +187,6 @@ def _messages(conn, chat, conversation, workspace, details, files):
     with_cursor = chat.connection.cursor()
     try:
         for row in rows:
-            if is_delegated_message_json(row["metadata_json"]):
-                continue
             if row["unsupported"] or row["role"] != sender_role(row["sender"]):
                 raise _Dependency("unsupported_local_record")
             if (row["has_details"] or row["has_files"]) and not details:
