@@ -17,8 +17,8 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
   no ``/..`` anywhere (round 21: sh ran ``Docs/../../abs/x``, which climbs
   from a directory that exists to any path). Every
   text-mode span goes through that check in ``_literal_span`` (values, URL
-  userinfo, curl's ``-u``, an Authorization header's credential, a token68
-  that ends its word), and so do every word of a token, each value the URL
+  userinfo, an Authorization header's credential, a token68 that ends its
+  word), and so do every word of a token, each value the URL
   stage masks, and an unverified key block's runs and short last line (which
   shows if it holds ``/``); only a verified key block (Rule C b) and the
   fixed-shape BEGIN/END markers are exempt. A URL is masked where each value
@@ -41,20 +41,25 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
   or ``--user`` value when it holds no ``:`` (the user name always shows),
   and the glued ``-pPASSWORD`` of the mysql family (elsewhere ``-p2222`` is
   a port). The program is the first element, or a ``program`` or
-  ``command`` key beside ``argv``, ``args`` or ``arguments``, past a wrapper
-  (``sudo``, ``env``, ``nohup``, ``xargs``, ``exec``, ``command``), its
-  options and their values as getopt reads them (``_program_at``, rounds 20
-  to 23: a cluster's first value letter takes the rest, an option takes a
-  word only when it is listed as taking one, a unique long prefix reads as
-  its name, after ``--`` the next word is the program, only env and sudo
-  take ``NAME=x``, and an unknown option, an ambiguous prefix, ``env -S`` or
-  ``=x`` on a long option that takes none reads as no program), and ``-u``
-  or ``-p`` counts only after it. A flag takes no value when it is a glued
-  ``-xVALUE`` (``env -uGH_TOKEN /abs/x`` hid the path), when a word of it is
-  ``no``, ``skip``, ``ask``, ``prompt`` or ``stdin``, or when it is mysql's
-  bare ``--password``, which prompts. Position rule: a key that is also a
-  command (the closed ``_COMMAND_SECRETS`` list: ``pwd``, ``passwd``,
-  ``pass``, ``jwt``...) is hidden only at the start of its statement
+  ``command`` key beside ``argv``, ``args`` or ``arguments`` when the list
+  starts with an option (it cannot name its own program) and the two keys,
+  if both are given, name the same program (round 25: ``{"command":
+  "curl", "argv": ["sed", ...]}`` hid sed's script); a hub launch config's
+  ``command`` always is, since the hub runs it with ``args``. It is read
+  past a wrapper (``sudo``, ``env``, ``nohup``, ``xargs``, ``exec``,
+  ``command``), its options and their values as getopt reads them
+  (``_program_at``, rounds 20 to 23: a cluster's first value letter takes
+  the rest, an option takes a word only when it is listed as taking one, a
+  unique long prefix reads as its name, after ``--`` the next word is the
+  program, only env and sudo take ``NAME=x``, and an unknown option, an
+  ambiguous prefix, ``env -S`` or ``=x`` on a long option that takes none
+  reads as no program), and ``-u`` or ``-p`` counts only after it. A flag
+  takes no value when it is a glued ``-xVALUE`` (``env -uGH_TOKEN /abs/x``
+  hid the path), when a word of it is ``no``, ``skip``, ``ask``, ``prompt``
+  or ``stdin``, or when it is mysql's bare ``--password``, which prompts.
+  Position rule: a key that is also a command (the closed
+  ``_COMMAND_SECRETS`` list: ``pwd``, ``passwd``, ``pass``, ``jwt``...) is
+  hidden only at the start of its statement
   (``_starts_statement``), where it names a variable: after a line start,
   ``;``, ``&``, ``|`` or ``(`` (not a redirect's ``>|``, ``>&``, ``<&``),
   reserved words such as ``then``, ``!``, ``time`` or ``coproc``, a
@@ -67,16 +72,19 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
   (``NOTE="see password="; /abs/marker; echo "done"``). Accepted ceilings:
   (i) a single token used as a command name is hidden: npm's
   ``"scripts": {"token": "reboot"}``, an argv ``--token reboot``, an argv
-  under a ``program`` key that names another program (the key is believed,
-  round 20), a key block's short last line without ``/``, a name given by
+  that starts with an option under a ``program`` key that names another
+  program (the key is believed there), a key block's short last line
+  without ``/``, a name given by
   ``eval`` or a function, any secret word that is a command on the user's
   PATH but not in the closed list (``alias jwt=reboot`` hid until round 17
   added jwt-cli's ``jwt``), and a relative ``dir/file`` that never climbs
   (no ``/..``, round 21), which runs only an executable an attacker already
   placed (base64 values hold ``/``, so ``/`` alone cannot be refused), and
-  in argv, if a wrapper table were wrong, the colon-free inert part after
-  the first ``:`` of a "curl" ``-u`` value (``s,x,m8,ew:y`` hides ``y``; the
-  user part, where a sed script names its command, shows); (ii)
+  in argv, when the program is misread as curl, the colon-free inert part
+  after the first ``:`` of a ``-u`` value, which is a sed script's command
+  and ``e`` flag when the ``:`` sits in its regex (``s,^.*:,m,e`` hides
+  ``,m,e``). A misread needs a wrong wrapper table, or a believed key over a
+  list that starts with an option (round 25 narrowed it to that); (ii)
   a hidden token glued onto a visible word runs with it
   (``/abs/dir/"password="x"`` runs ``/abs/dir/password=x``), though the
   visible ``/abs/dir/`` shows that something runs; (iii) a BEGIN marker glued
@@ -620,7 +628,7 @@ def _literal_span(match: re.Match[str], config: bool, in_json: bool = False) -> 
     line after its key is hidden (Rule C a).
     """
     kind = match.lastgroup
-    if kind == "info":  # URL userinfo, curl's ``-u``, a header's credential: Rule B only
+    if kind == "info":  # URL userinfo, a header's credential: Rule B only
         return match.span("info") if _INERT_RE.fullmatch(match.group("info")) else None
     key, at = match.group("key"), match.start("key")
     if not is_secret_name(key) or (
@@ -899,7 +907,10 @@ def _crossing_end(text: str, cut: int) -> int | None:
     """Where a span that may cross ``cut`` ends, or None. Spans that can
     cross a line are short, so a bounded stretch around the cut holds them."""
     lo, hi = max(0, cut - _CUT_MARGIN), min(len(text), cut + _CUT_MARGIN)
-    for pattern in _SPAN_PATTERNS[1:]:  # the header, assignment and name/value patterns
+    # The assignment and name/value patterns. A cut follows a ``\n``, and the
+    # URL userinfo and header patterns match no line break, so no match of
+    # theirs can hold the ``\n`` that a crossing needs (round 25).
+    for pattern in _SPAN_PATTERNS[2:]:
         for match in pattern.finditer(text, lo, hi):
             # What it read ahead counts (a name after its value: round 10).
             end = max(group_end for _, group_end in match.regs)
@@ -1103,7 +1114,11 @@ def redact_for_review(
         )
         out = {}
         # Round 19 (m1): the program an argv list is for, when it is named.
-        program = next((value[name] for name in ("program", "command") if isinstance(value.get(name), str)), None)
+        # Round 25: only when ``program`` and ``command`` agree, and (below)
+        # only for a list that starts with an option, which cannot name its
+        # own; ``{"command": "curl", "argv": ["sed", ...]}`` hid sed's script.
+        programs = [value[name] for name in ("program", "command") if isinstance(value.get(name), str)]
+        program = programs[0] if len({_file_name(name).removesuffix(".exe") for name in programs}) == 1 else None
         for key, item in value.items():
             hidden = (
                 is_secret_name(key)
@@ -1116,9 +1131,10 @@ def redact_for_review(
             ):
                 # Round 18: as Details and the target read it (``redact_args``);
                 # round 19 (m2): ``args`` and ``arguments`` too.
+                own = program if item and item[0].startswith("-") else None  # round 25
                 out[key] = [
                     shown[:limit] + "\u2026" if limit is not None and len(arg) > limit else shown
-                    for arg, shown in zip(item, redact_args(item, secret_name=is_secret_name, limit=limit, program=program))
+                    for arg, shown in zip(item, redact_args(item, secret_name=is_secret_name, limit=limit, program=own))
                 ]
                 continue
             out[key] = redact_for_review(

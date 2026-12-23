@@ -603,10 +603,14 @@ def test_the_hub_reads_a_local_server_command_as_its_program():
     from tldw_chatbook.UI.MCP_Modules.mcp_servers_mode import MCPServersMode
     from tldw_chatbook.UI.MCP_Modules.mcp_workbench import _redact_external_server_record
 
-    detail = {"command": "curl", "args": ["-u", "admin:" + "SECRET1", "https://h"]}
-    assert _redact_external_server_record(detail)["args"] == ["-u", "admin:***", "https://h"]
-    snapshot = ReadinessSnapshot("local:x", "x", "local", ReadinessState.READY, (), "Ready", detail=detail)
-    assert "Command · curl -u admin:*** https://h" in MCPServersMode._detail_text(None, snapshot).splitlines()
+    for args, line in ((["-u", "admin:" + "SECRET1", "https://h"], "curl -u admin:*** https://h"),
+                       (["https://h", "-u", "admin:" + "SECRET1"], "curl https://h -u admin:***")):
+        # Round 25: the hub launches ``command`` with ``args``, so its args
+        # never name their own program, even when the first is no option.
+        detail = {"command": "curl", "args": args}
+        assert _redact_external_server_record(detail)["args"] == line.split()[1:]
+        snapshot = ReadinessSnapshot("local:x", "x", "local", ReadinessState.READY, (), "Ready", detail=detail)
+        assert f"Command · {line}" in MCPServersMode._detail_text(None, snapshot).splitlines()
 
 
 def test_an_argv_value_hides_only_as_one_inert_word_by_either_name_rule():

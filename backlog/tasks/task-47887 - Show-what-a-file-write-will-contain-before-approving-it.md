@@ -547,7 +547,7 @@ Round 24 (2026-12-22, the round-23 review of eb310e7495: 2 Majors, 1 Minor and 1
   - 1428 -> 1371 lines.
 - Text, and argv elements read as text (`["sh", "-c", "curl -u a:b h"]`, a `command` string): curl's `-u` or `--user` never hides.
 - Argv where the program is a literal word: unchanged. Only the part after the first `:` hides, and only when it holds no `:` and passes `_INERT_RE`, so the user name always shows (`["curl", "-u", "alice:S1", "h"]` gives `alice:***`, behind `sudo -u root` too).
-  - `["curl", "-u", "s,x,m8,ew:y", "f"]` shows `s,x,m8,ew:***`, which I think is acceptable. In argv no shell re-reads the words, so curl is the program and `y` is its password. Only a wrong wrapper table could misread the program, and an unknown option stops the parse. That is ceiling (i), now named in the docstring, and the `s,x,m8,ew` part still shows.
+  - `["curl", "-u", "s,x,m8,ew:y", "f"]` shows `s,x,m8,ew:***`, which I think is acceptable. In argv no shell re-reads the words, so curl is the program and `y` is its password. That is ceiling (i), now named in the docstring. (Corrected in round 25: a `program` or `command` key could misread the program too, and the part before the `:` is not always the one that names sed's command: `s,^.*:,m,e` hides `,m,e`.)
 - mysql `-p`: argv-only, unchanged.
 - The Nit (`curl -u a:b >#\`, then a sed line) went with the rule; it stays as MUST_SHOW rows.
 - The new price: curl's `-u` password in any file's text shows (`curl -u admin:S1 https://h`). It is on the docstring's price list and in the User Guide.
@@ -576,7 +576,37 @@ Round 24 (2026-12-22, the round-23 review of eb310e7495: 2 Majors, 1 Minor and 1
     - 11 are known base reds, the bridge outer-timeout hang among them.
     - The other 4: the lifecycle deadline above, and the two custody tests and the typed-result cancellation, which passed alone 3 of 3.
   - Ratchets 265 passed (serially). ruff F, ruff_gate, the markup check and preflight (scratch HOME) pass on the final code. `/verify` was not run; the coordinator runs it after a clean review.
-- Left open: none in text, since curl's `-u` no longer hides there. In argv, a wrong wrapper table could still hide a colon-free inert tail (ceiling (i)).
+- Left open: none in text, since curl's `-u` no longer hides there. In argv, a misread program could still hide a colon-free inert tail (ceiling (i); round 25 narrows the key case).
+Round 25 (2026-12-22, the round-24 review of c3e2719e23: no Major, 1 Minor and 3 Nits; one commit).
+- m1: a `program` or `command` key overrode the list's own first word in Details. `{"command": "curl", "argv": ["sed", "-u", "s,^.*:,m,e", "f"]}` hid `,m,e`, which is sed's command and its `e` flag; `{"program": "curl", "command": "sed", "args": [...]}` did too.
+  - `redact_for_review` now takes the program from the keys only when (a) `program` and `command`, if both are given, name the same program as program words are read (`_file_name`, lowercased, `.exe` dropped, so `/usr/bin/curl` and `CURL.exe` agree), and (b) the list starts with an option, which cannot name its own program.
+  - Any other list is read alone. So under `command: curl`, `["curl", "-u", "a:S1"]` still hides, and `["https://h", "-u", "a:S1"]` shows. That is the price: the list might be the whole command.
+  - The hub (`mcp_servers_mode.py`, `mcp_workbench.py`) still passes `program=command` straight to `redact_args`. A local server's launch config runs `command` with `args`, so its args never name their own program, and `["https://h", "-u", "admin:…"]` hides there. `test_the_hub_reads_a_local_server_command_as_its_program` now pins that form on both hub surfaces. Rule (b) is not applied there, because it would only show passwords that the hub knows are curl's.
+  - virtual_cli's card target still reads `command` plus `argv`, since that provider runs `command` with `argv`. The corpus harness skips its virtual_cli comparison for a list that Details reads alone.
+  - The docstring and the User Guide now say exactly this. The sentence "a `program` argument is believed over the list's first argument" is gone.
+- n1: curl's `-u` is gone from the docstring's `_literal_span` list and from the `info` comment.
+- n2: ceiling (i) now says what a misread hides: the colon-free inert part after the first `:`. That part is a sed script's command and `e` flag when the `:` sits in its regex (`s,^.*:,m,e` hides `,m,e`). A misread needs a wrong wrapper table, or a believed key over a list that starts with an option. Round 24's notes are corrected in place.
+- n3: the header pattern is out of the crossing scan again (`_SPAN_PATTERNS[2:]`), on this reasoning rather than a test.
+  - `_window_cut` cuts only just after a `\n` (`_LINE_START_RE`), and `_crossing_end` counts a match only when `match.start() < cut <= end`. So a crossing match would have to hold the `\n` at `cut - 1`.
+  - The header pattern is built from `[ \t]`, literal letters, `:`, `[A-Za-z0-9._~+/-]` and `=`. Under `re.I` its letters also match `ſ` and `K`, never a line break, so no match holds one. The URL userinfo pattern, never in the scan, excludes `\s` in the same way.
+  - `_crossing_end` has no other caller; a `limit` cut does not use it.
+  - So no input can tell `[1:]` from `[2:]`, and no slice mutation can go red. The slice's comment gives the reason.
+- Corpus: STRUCTURED 195 -> 202.
+  - These show: the two repros and the `https://h` price row.
+  - These hide `a:***`: under `command`; under an agreeing `program` and `command`; under `/usr/bin/curl` with `CURL.exe`; and with the list naming curl itself.
+  - The round-20 nit comment is reworded, since a key no longer beats a list that names sed.
+- Verified on fix/console-ux-E-chrome, 2026-12-22. Line 1 of every log gives c3e2719e23 plus the git blob ids of the changed files.
+  - Tests first: on c3e2719e23's redaction.py, 3 of 1323 are red (the two repros and the price row). The hide rows and the hub pin pass there, as pins should.
+  - Mutations: 5 of 5 red (`r25_mut.py` in the session scratchpad), each first checked in memory to change what it targets:
+    - the key always wins over the list (3);
+    - rule (a) dropped (1);
+    - rule (b)'s option check dropped (2);
+    - rule (a) on raw words (1);
+    - rule (b) applied to the hub too (1).
+  - Redaction plus every approval suite (`Tests/Chat/test_approval_*`, `Tests/UI/test_approval_*`): 1528 passed. `Tests/UI/test_mcp_servers_mode.py`: 67 passed.
+  - `Tests/MCP` alone: 3141 passed, 11 failed. 10 are known base reds. The 11th, the typed-result cancellation (`before_write`), passed alone 3 of 3.
+  - Ratchets 265 passed (serially). ruff F, ruff_gate, the markup check and preflight (scratch HOME) pass on the final code. `/verify` was not run; the coordinator runs it after a clean review.
+- redaction.py: 1371 -> 1387 lines; the docstring and comments account for most of it.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

@@ -789,12 +789,17 @@ A header's credential is one base64-style word that ends there, so
   any other program `-p2222` is a port, so it shows) are hidden whole, but
   only when they are one inert word, as above: arguments run, so in
   `sh -c "GH_TOKEN=abc; /abs/x"` only `abc` is hidden, and a path, or a value
-  with a space or a line break, shows. The program is the first argument, or
-  the tool's `program` or `command` argument when the list (`argv`, `args` or
-  `arguments`) leaves it out, read past `sudo`, `env`, `nohup`, `xargs`,
-  `exec` and `command` and their options as each wrapper reads them
-  (`["sudo", "-u", "root", "curl", "-u", "alice:…"]` hides the password);
-  `-u` and `-p` count only after it:
+  with a space or a line break, shows. The program is the tool's `program`
+  or `command` argument when the list (`argv`, `args` or `arguments`) starts
+  with an option (`-…`), which cannot name its own program, and, if the tool
+  gives both, `program` and `command` name the same one (`/usr/bin/curl` and
+  `curl` do). Otherwise it is the list's first argument:
+  `{"command": "curl", "argv": ["sed", "-u", …]}` is read as `sed`, and
+  `{"command": "curl", "args": ["https://h", "-u", "alice:…"]}` shows the
+  password, since the list might be the whole command. It is read past
+  `sudo`, `env`, `nohup`, `xargs`, `exec` and `command` and their options
+  as each wrapper reads them (`["sudo", "-u", "root", "curl", "-u",
+  "alice:…"]` hides the password); `-u` and `-p` count only after it:
 
   - An option that takes a value takes the next argument
     (`["sudo", "-u", "curl", "sed", …]` runs `sed`), and a short cluster's
@@ -815,9 +820,8 @@ A header's credential is one base64-style word that ends there, so
     an optional value still take one (`sudo --preserve-env=PATH curl`).
 
   The
-  MCP hub's server details name a local server's `command` as its program
-  too. A `program` argument is believed over the list's first argument, so a
-  list that runs something else is read as that program's. A flag with its
+  MCP hub's server details always name a local server's `command` as its
+  program, since the hub launches `command` with `args`. A flag with its
   value glued on
   (`env -uGH_TOKEN`, `sudo -pToken`), a flag that takes no value
   (`--no-password`, `--skip-password`, `--ask-pass`, `--prompt-password`,

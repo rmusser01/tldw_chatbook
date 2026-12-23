@@ -963,8 +963,8 @@ STRUCTURED = [
     *[({"argv": argv}, None) for argv in (
         ["nohup", "sed", "-u", "s:a:b:", "f"], ["sudo", "-u", "a:b", "curl", "x"], ["sudo", "-u", "curl", "sed", "-u", "s:a:b:"],
         ["sudo", "-pa:b", "mysql"], ["env", "-u", "mysql", "sed", "-pX"], ["sudo", "--user", "curl", "sed", "-u", "s:a:b:"])],
-    # Round 20 (nit): a ``program`` key is believed over argv[0], and Rule B
-    # bounds the spoof (``{`` is refused, so the sed script shows).
+    # Round 20 (nit): a ``program`` key was believed over argv[0], and Rule B
+    # bounded the spoof (``{`` is refused); since round 25 the list names sed.
     ({"program": "curl", "argv": ["sed", "-u", "{s:.*:,x}/tmp/marker:e", "f"]}, None),
     ({"program": "curl", "argv": ["sed", "-u", "s:a:{env,/tmp/marker}:e", "f"]}, None),
     # Round 21: the same in argv (M1's climb, m1's letters, the nit's flags).
@@ -1014,6 +1014,18 @@ STRUCTURED = [
     *[({"argv": ["curl", "-u", f"alice:{word}", "h"]}, None) for word in ("pa$$w0rd", "x/../marker", "{a,b}")],
     ({"argv": ["sh", "-c", "curl -u a:SECRET1 h"]}, None),
     ({"command": "curl -u admin:SECRET1 https://h"}, None),
+    # Round 25 (m1): a ``program`` or ``command`` key names the program only
+    # when both agree and the list starts with an option, which cannot name
+    # its own; any other list is read alone (it may be the whole command).
+    ({"command": "curl", "argv": ["sed", "-u", "s,^.*:,m,e", "f"]}, None),
+    ({"program": "curl", "command": "sed", "args": ["-u", "s,^.*:,m,e", "f"]}, None),
+    ({"command": "curl", "args": ["https://h", "-u", "a:S1"]}, None),  # the price: the list may name its program
+    ({"command": "curl", "args": ["-u", "a:S1"]}, {"command": "curl", "args": ["-u", "a:***"]}),
+    ({"program": "curl", "command": "curl", "args": ["-u", "a:S1"]},
+     {"program": "curl", "command": "curl", "args": ["-u", "a:***"]}),
+    ({"program": "/usr/bin/curl", "command": "CURL.exe", "args": ["-u", "a:S1"]},
+     {"program": "/usr/bin/curl", "command": "CURL.exe", "args": ["-u", "a:***"]}),  # read as program words are
+    ({"command": "curl", "argv": ["curl", "-u", "a:S1"]}, {"command": "curl", "argv": ["curl", "-u", "a:***"]}),
     *[({"argv": [*lead, "-u", "a:SECRET1", "https://h"]}, {"argv": [*lead, "-u", "a:***", "https://h"]}) for lead in (
         ["sudo", "--login", "curl"], ["env", "--ignore-environment", "curl"], ["xargs", "--null", "curl"])],
     # Round 16 (M1): an MCP command or url argument keeps its URL as written.
@@ -1090,6 +1102,8 @@ def test_structured(row):
     target = str(expected[destination]) if destination else "Parameters preview: " + json.dumps(expected, ensure_ascii=False)
     assert _display_target(arguments, "mcp") == target
     program = arguments.get("program", arguments.get("command"))
+    if program is not None and argv and not argv[0].startswith("-"):
+        return  # round 25: Details reads that list alone; a virtual CLI runs ``command`` with it
     if isinstance(program, str) or program is None:
         call = {"command": program, "argv": argv} if program else {"command": argv[0], "argv": argv[1:]}
         assert _display_target(call, "virtual_cli") == shlex.join([program, *expected["argv"]] if program else expected["argv"])
