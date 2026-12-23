@@ -1304,8 +1304,8 @@ def poll_source(self) -> dict | None:
         type(store) is not ConsoleChatStore
         or type(controller) is not ConsoleChatController
         or controller.store is not store
-        or controller.app is not app
         or runtime._app is not app
+        or controller.host.read_console_runtime_static() is not runtime
         or runtime._disposed
         or controller._disposed
         or controller._shutdown_requested.is_set()

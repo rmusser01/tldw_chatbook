@@ -31,10 +31,6 @@ from tldw_chatbook.Agents.agent_service import (
     coerce_autowake_enabled,
 )
 from tldw_chatbook.Agents.run_log import setting as _setting
-from tldw_chatbook.Chat.console_fleet_attention import (
-    clear_fleet_unseen_completion,
-    set_fleet_unseen_completion,
-)
 from tldw_chatbook.Chat.conversation_local_marks_service import (
     ConversationLocalMarksService,
 )
@@ -47,7 +43,6 @@ from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 
 if TYPE_CHECKING:  # pragma: no cover -- typing only
     from tldw_chatbook.Agents.fleet_messages import MessageIdentity
-    from tldw_chatbook.app import TldwCli
     from tldw_chatbook.Chat.console_agent_bridge import FleetChildSettled, FleetDrained
     from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 
@@ -299,7 +294,6 @@ class ConsoleFleetWakeCoordinator:
 
     def __init__(self, controller: ConsoleChatController) -> None:
         self._controller = controller
-        self._app = None
         self._loop = None
         self._registry_lock = threading.RLock()
         self._pending = {}
@@ -448,25 +442,21 @@ class ConsoleFleetWakeCoordinator:
     def wire(
         self,
         *,
-        app: TldwCli | None = None,
         loop: asyncio.AbstractEventLoop | None = None,
         startup_ready: Callable[[], bool] | None = None,
     ) -> None:
-        """Attach runtime services and the loop used to schedule wake delivery.
+        """Attach runtime callbacks and the loop used to schedule wake delivery.
 
-        Omitted services retain their current bindings. Without an explicit
+        Omitted arguments retain their current bindings. Without an explicit
         loop, capture the caller's running loop if one exists.
 
         Args:
-            app: Application owning durable completion marks and attention.
             loop: Explicit event loop override for delivery scheduling.
             startup_ready: Predicate allowing recovery after startup readiness;
                 retained when omitted and initially always true.
         """
         if startup_ready is not None:
             self._startup_ready = startup_ready
-        if app is not None:
-            self._app = app
         if loop is not None:
             self._loop = loop
         else:
@@ -1072,8 +1062,10 @@ class ConsoleFleetWakeCoordinator:
                     type(exc).__name__,
                 )
                 self._paused[(conversation_id, chain_id)] = "history_unavailable"
-        if self._app is not None:
-            set_fleet_unseen_completion(self._app, conversation_id)
+        host = self._host()
+        mark = host.set_fleet_unseen_completion if host is not None else None
+        if mark is not None:
+            mark(conversation_id)
         session_id = self._resolve_session_id(conversation_id)
         if session_id:
             self._notify_ui(session_id)
@@ -1190,9 +1182,6 @@ class ConsoleFleetWakeCoordinator:
         )
         from tldw_chatbook.Agents.automatic_work_runtime import AutomaticWorkContext
         from tldw_chatbook.Chat.console_chat_models import ConsoleSubmissionOrigin
-        from tldw_chatbook.Chat.console_configuration_preparation import (
-            publish_cold_skill_trust,
-        )
 
         authorization = None
         returned = False
@@ -1202,7 +1191,10 @@ class ConsoleFleetWakeCoordinator:
         try:
             # The runtime submitter captures synchronously, before any submit
             # could build the skill trust a cold Console lacks (TASK-41507).
-            await publish_cold_skill_trust(self._controller.app)
+            host = self._host()
+            publish = host.publish_cold_skill_trust if host is not None else None
+            if publish is not None:
+                await publish()
             if ledger is None:
                 self._back_off(conversation_id)
                 return
@@ -1520,11 +1512,19 @@ class ConsoleFleetWakeCoordinator:
                 with self._registry_lock:
                     nothing_pending = cid not in self._pending
                 self._release_exact_wakes(cid, attempt.run_ids)
-                if nothing_pending and self._app is not None and not self._disposed and cid not in self._conversation_fences:
-                    if self._conversation_in_view(cid, authorization.session_id):
-                        clear_fleet_unseen_completion(self._app, cid)
-                    else:
-                        set_fleet_unseen_completion(self._app, cid)
+                if nothing_pending and not self._disposed and cid not in self._conversation_fences:
+                    host = self._host()
+                    mark = (
+                        None
+                        if host is None
+                        else (
+                            host.clear_fleet_unseen_completion
+                            if self._conversation_in_view(cid, authorization.session_id)
+                            else host.set_fleet_unseen_completion
+                        )
+                    )
+                    if mark is not None:
+                        mark(cid)
                 return
             await self._pause(
                 cid,
@@ -1791,9 +1791,11 @@ class ConsoleFleetWakeCoordinator:
                 task.get_loop().call_soon_threadsafe(task.cancel)
             except RuntimeError:
                 continue
-        if self._app is not None:
+        host = self._host()
+        clear = host.clear_fleet_unseen_completion if host is not None else None
+        if clear is not None:
             try:
-                clear_fleet_unseen_completion(self._app, conversation_id)
+                clear(conversation_id)
             except Exception:  # noqa: BLE001, S110 - mark cleanup must not interrupt close
                 pass
 
@@ -1950,6 +1952,9 @@ class ConsoleFleetWakeCoordinator:
             )
         return None
 
+    def _host(self) -> Any:
+        return getattr(self._controller, "host", None)
+
     def _runs_db(self) -> Any | None:
         bridge = getattr(self._controller, "_agent_bridge", None)
         if bridge is None:
@@ -2068,7 +2073,9 @@ class ConsoleFleetWakeCoordinator:
                 delivery is None or delivery.authorization is None
             )
         self._release_exact_wakes(conversation_id, run_ids)
-        if clear_attention and idle and self._app is not None:
+        host = self._host()
+        clear = host.clear_fleet_unseen_completion if host is not None else None
+        if clear_attention and idle and clear is not None:
             # Tracked, but on this (child) thread, so the clear still runs
             # before the bridge's FleetDrained fan-out: a read past the grace
             # keeps AgentRuns unretired, and none starts after the fence
@@ -2081,10 +2088,7 @@ class ConsoleFleetWakeCoordinator:
             except Exception:  # noqa: BLE001 - retain attention on an unreadable ledger, or at the fence
                 return
             if not eligible:
-                try:  # the app's marks service (ADR-250 services)
-                    marks = self._app.services.chat.conversation_local_marks_service
-                except AttributeError:
-                    marks = None
+                marks = host.conversation_local_marks_service
                 marks_db = (
                     vars(marks)["db"]
                     if type(marks) is ConversationLocalMarksService
@@ -2095,7 +2099,7 @@ class ConsoleFleetWakeCoordinator:
                     if type(marks_db) is CharactersRAGDB and not marks_db.is_memory_db
                     else nullcontext()
                 ):
-                    clear_fleet_unseen_completion(self._app, conversation_id)
+                    clear(conversation_id)
 
     def _publish_active_wakes(
         self, conversation_id: str, run_ids: Sequence[str]

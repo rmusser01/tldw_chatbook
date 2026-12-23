@@ -581,7 +581,9 @@ _BUDGETS: dict[str, int] = {
     # app_services.read_served_relay_publisher instead of a by-name getattr
     # (the app-lookup census); its lazy import adds one line: 6,622 -> 6,623,
     # exact measurement.
-    "tldw_chatbook/Chat/console_interrupt_rounds.py": 6623,
+    # 2026-12-22, TASK-36947.4.4: InterruptRoundHost uses ConsoleControllerHost
+    # instead of read_controller_app; lowered 6,623 -> 6,575, exact measurement.
+    "tldw_chatbook/Chat/console_interrupt_rounds.py": 6575,
     # PR3295, 2026-10-31: explicit user size waiver; measured integrated owner.
     # 2026-10-31 PR3295 R1: user-waived cap; exact remembered-prompt-delta measurement.
     # TASK-46522 (dev 4b2bd65944 to 55bb23c284 measures 4,215): the Ask stop's

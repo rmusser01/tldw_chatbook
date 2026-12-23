@@ -242,15 +242,6 @@ def unpark_round_payload(
             _retire_presentation(payload)
 
 
-def _app_cannot_answer(app: Any) -> bool:
-    """ADR-314: a never-run or exited App shows no card and takes no answer (TASK-41637,
-    TASK-41948); a host without ``is_running`` is live. Disposal settles later exits."""
-    try:
-        return not app.is_running
-    except AttributeError:
-        return False
-
-
 @dataclass
 class _DecisionClock:
     """Volatile answerable-time budget; never included in a card payload."""
@@ -357,7 +348,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
         read_controller__unpark_round_payload: Callable[[], Any],
         read_controller_add_pending_round: Callable[[], Any],
         read_controller_announce_hidden_decision: Callable[[], Any],
-        read_controller_app: Callable[[], Any],
+        read_controller_host: Callable[[], Any],
         read_controller_ask_user_timeout_seconds: Callable[[], Any],
         read_controller_chat_create_confirm_timeout_seconds: Callable[[], Any],
         read_controller_decision_monotonic_clock: Callable[[], Any],
@@ -581,7 +572,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
         self.read_controller_announce_hidden_decision = (
             read_controller_announce_hidden_decision
         )
-        self.read_controller_app = read_controller_app
+        self.read_controller_host = read_controller_host
         self.read_controller_ask_user_timeout_seconds = (
             read_controller_ask_user_timeout_seconds
         )
@@ -978,8 +969,8 @@ class InterruptRoundHost(InitialHookReviewMixin):
                 payload, only when a head was pushed (the approvals bridge
                 fires its permission summary here).
         """
-        app = self.read_controller_app()
-        if app is None or self._setter(kind) is None:
+        marshal = self.read_controller_host().call_from_thread
+        if marshal is None or self._setter(kind) is None:
             return
 
         def _apply() -> None:
@@ -998,7 +989,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
             if hook is not None and isinstance(payload, dict):
                 hook(payload)
 
-        app.call_from_thread(_apply)
+        marshal(_apply)
 
     def pending_total(self) -> int:
         """How many rounds of every kind are registered right now.
@@ -1323,8 +1314,9 @@ class InterruptRoundHost(InitialHookReviewMixin):
             if not retained_decision:
                 is_head = self.park_round_payload(kind, round_id, payload)
         try:
-            app = self.read_controller_app()
-            app_gone = _app_cannot_answer(app)
+            host = self.read_controller_host()
+            marshal = host.call_from_thread
+            app_gone = host.app_cannot_answer()
             park_toast = self.read_controller_park_pending_approval()
             if hard_expired() or app_gone:
                 pass
@@ -1341,20 +1333,20 @@ class InterruptRoundHost(InitialHookReviewMixin):
                     self.read_controller__marshal_pending_decision_projection()()
                 else:
                     setter = self._setter(kind)
-                    if app is not None and setter is not None:
-                        app.call_from_thread(setter, payload)
+                    if marshal is not None and setter is not None:
+                        marshal(setter, payload)
             elif announce_detached is not None and announce_detached():
                 with self.lock:
                     state["attention_announced"] = True
             elif self.view_visible is False:
                 self.announce_hidden_decisions()
             elif is_parked:
-                if app is not None and park_toast is not None:
-                    app.call_from_thread(park_toast, session_id)
+                if marshal is not None and park_toast is not None:
+                    marshal(park_toast, session_id)
             elif is_head:
                 setter = self._setter(kind)
-                if app is not None and setter is not None:
-                    app.call_from_thread(setter, payload)
+                if marshal is not None and setter is not None:
+                    marshal(setter, payload)
             self.refresh_decision_clocks()
             # A sweep can revoke and pop the round between registration and
             # here; a round that is no longer registered never announces
@@ -1480,8 +1472,8 @@ class InterruptRoundHost(InitialHookReviewMixin):
             session_id: The round's owning session, used only to name the
                 conversation in the notice.
         """
-        app = self.read_controller_app()
-        notify = getattr(app, "notify", None) if app is not None else None
+        host = self.read_controller_host()
+        notify = host.notify if host.has_notify() else None
         if not callable(notify):
             return
         title = ""
@@ -1544,8 +1536,8 @@ class InterruptRoundHost(InitialHookReviewMixin):
             session_id: The round's owning session. It is routing context
                 only and is never interpolated into the notice.
         """
-        app = self.read_controller_app()
-        notify = getattr(app, "notify", None) if app is not None else None
+        host = self.read_controller_host()
+        notify = host.notify if host.has_notify() else None
         if not callable(notify):
             return
         label = {
@@ -1743,7 +1735,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
             A zero-arg callable returning the switch state, or ``None``
             when the app has no ``unified_mcp_service`` (nothing to honor).
         """
-        service = getattr(self.read_controller_app(), "unified_mcp_service", None)
+        service = self.read_controller_host().unified_mcp_service
         if service is None:
             return None
         getter = getattr(service, "get_kill_switch", None)
@@ -1994,13 +1986,10 @@ class InterruptRoundHost(InitialHookReviewMixin):
                 ``use_human_input_wait`` mark, so the hook's config read
                 cannot sit between payload delivery and the wait mark.
         """
-        if (
-            self.read_controller_app() is not None
-            and self.read_controller_set_pending_approval() is not None
-        ):
-            self.read_controller_app().call_from_thread(
-                self.read_controller_set_pending_approval(), payload
-            )
+        marshal = self.read_controller_host().call_from_thread
+        setter = self.read_controller_set_pending_approval()
+        if marshal is not None and setter is not None:
+            marshal(setter, payload)
         if fire_summary and isinstance(payload, dict):
             self.read_controller__maybe_fire_permission_summary()(payload)
 
@@ -2013,10 +2002,8 @@ class InterruptRoundHost(InitialHookReviewMixin):
         Args:
             payload: Proposed confirmation, or None to rederive the active head.
         """
-        if (
-            self.read_controller_app() is None
-            or self.read_controller_set_pending_chat_create() is None
-        ):
+        marshal = self.read_controller_host().call_from_thread
+        if marshal is None or self.read_controller_set_pending_chat_create() is None:
             return
 
         def _apply() -> None:
@@ -2049,15 +2036,13 @@ class InterruptRoundHost(InitialHookReviewMixin):
             # The UI owns Close/navigation; external sinks run outside locks.
             setter(payload)
 
-        self.read_controller_app().call_from_thread(_apply)
+        marshal(_apply)
 
     def _marshal_pending_decision_projection(self) -> None:
         """Worker-thread marshal of the active-session derived head."""
-        if self.read_controller_app() is None:
-            return
-        self.read_controller_app().call_from_thread(
-            self.read_controller_project_pending_decision_for_active_session()
-        )
+        marshal = self.read_controller_host().call_from_thread
+        if marshal is not None:
+            marshal(self.read_controller_project_pending_decision_for_active_session())
 
     def _marshal_pending_question(self, payload: dict[str, Any] | None) -> None:
         """WORKER THREAD: hand a question payload to the UI thread.
@@ -2065,31 +2050,25 @@ class InterruptRoundHost(InitialHookReviewMixin):
         Args:
             payload: The card payload to show, or None to hide the card.
         """
-        if (
-            self.read_controller_app() is not None
-            and self.read_controller_set_pending_question() is not None
-        ):
-            self.read_controller_app().call_from_thread(
-                self.read_controller_set_pending_question(), payload
-            )
+        marshal = self.read_controller_host().call_from_thread
+        setter = self.read_controller_set_pending_question()
+        if marshal is not None and setter is not None:
+            marshal(setter, payload)
 
     def _marshal_pending_skill_install(self, payload: dict[str, Any] | None) -> None:
         """WORKER THREAD: hand a skill-install confirm payload to the UI thread.
 
-        No-op when no UI bridge is wired (``self.app`` or
+        No-op when no UI bridge is wired (host lacks ``call_from_thread`` or
         ``set_pending_skill_install`` is None).
 
         Args:
             payload: The pending confirm's ``{"url", "timeout_seconds"}``
                 dict to show, or None to clear/hide the card.
         """
-        if (
-            self.read_controller_app() is not None
-            and self.read_controller_set_pending_skill_install() is not None
-        ):
-            self.read_controller_app().call_from_thread(
-                self.read_controller_set_pending_skill_install(), payload
-            )
+        marshal = self.read_controller_host().call_from_thread
+        setter = self.read_controller_set_pending_skill_install()
+        if marshal is not None and setter is not None:
+            marshal(setter, payload)
 
     def _marshal_pending_skill_script(self, payload: dict[str, Any] | None) -> None:
         """WORKER THREAD: hand a skill-script confirm payload to the UI thread.
@@ -2097,13 +2076,10 @@ class InterruptRoundHost(InitialHookReviewMixin):
         Args:
             payload: The pending confirm dict to show, or None to hide it.
         """
-        if (
-            self.read_controller_app() is not None
-            and self.read_controller_set_pending_skill_script() is not None
-        ):
-            self.read_controller_app().call_from_thread(
-                self.read_controller_set_pending_skill_script(), payload
-            )
+        marshal = self.read_controller_host().call_from_thread
+        setter = self.read_controller_set_pending_skill_script()
+        if marshal is not None and setter is not None:
+            marshal(setter, payload)
 
     def _marshal_pending_worktree_merge(self, payload: dict[str, Any] | None) -> None:
         """WORKER THREAD: hand a worktree-merge confirm payload to the UI thread.
@@ -2111,13 +2087,10 @@ class InterruptRoundHost(InitialHookReviewMixin):
         Args:
             payload: The pending confirm dict to show, or None to hide it.
         """
-        if (
-            self.read_controller_app() is not None
-            and self.read_controller_set_pending_worktree_merge() is not None
-        ):
-            self.read_controller_app().call_from_thread(
-                self.read_controller_set_pending_worktree_merge(), payload
-            )
+        marshal = self.read_controller_host().call_from_thread
+        setter = self.read_controller_set_pending_worktree_merge()
+        if marshal is not None and setter is not None:
+            marshal(setter, payload)
 
     def _marshal_task_panel(
         self, session_id: str, tasks: list[dict[str, object]]
@@ -2132,13 +2105,10 @@ class InterruptRoundHost(InitialHookReviewMixin):
             session_id: The session whose todo store changed.
             tasks: Its full task list after the change.
         """
-        if (
-            self.read_controller_app() is not None
-            and self.read_controller_set_task_panel() is not None
-        ):
-            self.read_controller_app().call_from_thread(
-                self.read_controller_set_task_panel(), session_id, tasks
-            )
+        marshal = self.read_controller_host().call_from_thread
+        setter = self.read_controller_set_task_panel()
+        if marshal is not None and setter is not None:
+            marshal(setter, session_id, tasks)
 
     def _maybe_fire_permission_summary(self, payload: dict[str, Any]) -> None:
         """Fire the external summarizer once per round, if configured.
@@ -2426,9 +2396,10 @@ class InterruptRoundHost(InitialHookReviewMixin):
             text = summarize_pending_round(resolution, tail, info)
         except Exception:  # noqa: BLE001 -- advisory only
             text = None
-        if not text or self.read_controller_app() is None:
+        marshal = self.read_controller_host().call_from_thread
+        if not text or marshal is None:
             return
-        self.read_controller_app().call_from_thread(
+        marshal(
             self.read_controller__deliver_permission_summary(), round_id, payload, text
         )
 
@@ -2517,7 +2488,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
         `MCPToolProvider._record_decision_safe`'s own never-raise
         contract.
         """
-        service = getattr(self.read_controller_app(), "unified_mcp_service", None)
+        service = self.read_controller_host().unified_mcp_service
         if service is None:
             return
         record = getattr(service, "record_tool_decision", None)
@@ -2627,13 +2598,12 @@ class InterruptRoundHost(InitialHookReviewMixin):
             session_id: The session whose head to push; None means the
                 store's active session.
         """
-        if self.read_controller_app() is None:
+        marshal = self.read_controller_host().call_from_thread
+        if marshal is None:
             return
 
         if self.read_controller_set_pending_decision() is not None:
-            self.read_controller_app().call_from_thread(
-                self.read_controller_project_pending_decision_for_active_session()
-            )
+            marshal(self.read_controller_project_pending_decision_for_active_session())
             return
         if setter is None:
             return
@@ -2649,7 +2619,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
             if isinstance(payload, dict):
                 self.read_controller__maybe_fire_permission_summary()(payload)
 
-        self.read_controller_app().call_from_thread(_apply)
+        marshal(_apply)
 
     def _remount_parked_chat_create(self, session_id: str) -> None:
         """Re-derive the mounted chat-create confirm card for ``session_id``.
@@ -3240,26 +3210,24 @@ class InterruptRoundHost(InitialHookReviewMixin):
         self, total: int, kind: str, raised: bool, *, session_id: str | None = None, round_id: str | None = None
     ) -> None:
         """Update Console attention badge and play audio notifications or interrupt bell."""
-        app = self.read_controller_app()
-        if app is None:
+        controller_host = self.read_controller_host()
+        marshal = controller_host.call_from_thread if controller_host.has_host else None
+        if not callable(marshal):
             return
         host = self
 
         def _apply() -> None:
-            from tldw_chatbook.UI.Navigation.main_navigation import set_console_attention
             from tldw_chatbook.Chat.console_audio_notifications import (
                 apply_interrupt_round_audio_attention,
             )
 
             current = host.pending_total() if host is not None else total
-            set_console_attention(app, current)
+            if controller_host.set_console_attention is not None:
+                controller_host.set_console_attention(current)
             apply_interrupt_round_audio_attention(
-                host, app, total=total, kind=kind, raised=raised, session_id=session_id, round_id=round_id, current=current
+                host, controller_host, total=total, kind=kind, raised=raised, session_id=session_id, round_id=round_id, current=current
             )
 
-        marshal = getattr(app, "call_from_thread", None)
-        if not callable(marshal):
-            return
         try:
             marshal(_apply)
         except Exception:  # noqa: BLE001 -- attention is best-effort, never the round
@@ -3577,10 +3545,11 @@ class InterruptRoundHost(InitialHookReviewMixin):
             if isinstance(token, self.read_global__ChatCreationToken()):
                 token.close()
             return {"allow": False, "remember": False}
+        host = self.read_controller_host()
         if (
-            self.read_controller_app() is None
+            not host.has_host
             or self.read_controller_set_pending_chat_create() is None
-            or _app_cannot_answer(self.read_controller_app())  # TASK-41947
+            or host.app_cannot_answer()  # TASK-41947
         ):
             if record is not None:
                 payload["_creation_token"].close()
@@ -3684,13 +3653,10 @@ class InterruptRoundHost(InitialHookReviewMixin):
             )
         try:
             if is_parked:
-                if (
-                    self.read_controller_app() is not None
-                    and self.read_controller_park_pending_approval() is not None
-                ):
-                    self.read_controller_app().call_from_thread(
-                        self.read_controller_park_pending_approval(), session_id
-                    )
+                marshal = self.read_controller_host().call_from_thread
+                park_toast = self.read_controller_park_pending_approval()
+                if marshal is not None and park_toast is not None:
+                    marshal(park_toast, session_id)
             elif is_head:
                 self.read_controller__marshal_pending_chat_create()(card_payload)
             chat_create_kind = self.read_global_CONSOLE_PENDING_CHAT_CREATE_KIND()
@@ -3811,17 +3777,16 @@ class InterruptRoundHost(InitialHookReviewMixin):
             display_value,
         )
         from tldw_chatbook.Workspaces.change_review_consent import ChangeReviewState
-        from tldw_chatbook.app_services import read_served_relay_publisher
 
         access, pin = request.access, request.pin
-        app = self.read_controller_app()
+        host = self.read_controller_host()
         run_id = self.read_global_current_run_id()()
         cancel_event = self.read_controller__bind_round_cancel_signal()(
             access.session_id
         )
         if (
-            app is None
-            or read_served_relay_publisher(app) is not None
+            not host.has_host
+            or host.has_served_relay_publisher()
             or not run_id
             or not access.workspace_id
             or cancel_event is None
@@ -4213,8 +4178,8 @@ class InterruptRoundHost(InitialHookReviewMixin):
             denied.unresolved_keys = frozenset(unique_keys)
             return denied
 
-        if self.read_controller_app() is None:
-            # Without an app there is no card or execution log. Keep the
+        if not self.read_controller_host().has_host:
+            # Without a host there is no card or execution log. Keep the
             # unanswered metadata so review hooks never attribute a user Deny.
             return refuse_unanswered()
         event = self.read_global_threading().Event()
@@ -4549,7 +4514,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
             True only on an explicit Allow; every other path (deny, cancel,
             stop, timeout, or no wired UI) returns False.
         """
-        if self.read_controller_app() is None or (
+        if not self.read_controller_host().has_host or (
             self.read_controller_set_pending_skill_install() is None
             and not self.has_retained_decision_target(session_id)
         ):
@@ -4656,7 +4621,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
             ``{"allow": bool, "remember": bool}``. Every non-Allow path (deny,
             cancel, stop, timeout, no wired UI) returns ``allow=False``.
         """
-        if self.read_controller_app() is None or (
+        if not self.read_controller_host().has_host or (
             self.read_controller_set_pending_skill_script() is None
             and not self.has_retained_decision_target(session_id)
         ):
@@ -4763,7 +4728,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
         )
         from tldw_chatbook.Chat.console_agent_bridge import format_question_marker
 
-        if self.read_controller_app() is None or (
+        if not self.read_controller_host().has_host or (
             self.read_controller_set_pending_question() is None
             and not self.has_retained_decision_target(session_id)
         ):
@@ -4938,7 +4903,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
             non-Allow path (deny, cancel, stop, timeout, no wired UI)
             returns ``allow=False``.
         """
-        if self.read_controller_app() is None or (
+        if not self.read_controller_host().has_host or (
             self.read_controller_set_pending_worktree_merge() is None
             and not self.has_retained_decision_target(session_id)
         ):
@@ -5500,7 +5465,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
     def worktree_confirmation_enabled(self) -> bool:
         """Only the real disposable worktree surface enables new tool disclosure."""
         return (
-            self.read_controller_app() is not None
+            self.read_controller_host().has_host
             and self.read_controller_set_pending_worktree_merge() is not None
         )
 

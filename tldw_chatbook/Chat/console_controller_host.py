@@ -29,6 +29,7 @@ MEMBER_SOURCES = {
     "local_watchlists_service": ("watchlists", "local"),
     "watchlist_bundle_service": ("watchlists", "watchlist_bundle_service"),
     "library_rag_search_service": ("library", "library_rag_search_service"),
+    "conversation_local_marks_service": ("chat", "conversation_local_marks_service"),
 }
 
 
@@ -70,14 +71,21 @@ class ConsoleControllerHost:
     local_watchlists_service: Any = None
     watchlist_bundle_service: Any = None
     library_rag_search_service: Any = None
+    conversation_local_marks_service: Any = None
     raw_cli_runtime: Any = None
     # UI capabilities (ADR-250 section 7).
     notify: Callable[..., Any] | None = None
+    has_notify: Callable[[], bool] = _return_false
     call_from_thread: Callable[..., Any] | None = None
     post_message: Callable[[Any], Any] | None = None
     on_ui_thread: Callable[[], bool] = _return_false
     is_headless: Callable[[], bool] = _return_false
-    console_attention: Callable[[int, bool], None] | None = None
+    app_cannot_answer: Callable[[], bool] = _return_false
+    has_served_relay_publisher: Callable[[], bool] = _return_false
+    set_console_attention: Callable[[int], None] | None = None
+    bell: Callable[[], None] | None = None
+    read_current_screen: Callable[[], Any] | None = None
+    push_screen: Callable[[Any], Awaitable[Any]] | None = None
     # The fleet wake's durable unseen-completion mark (Chat/console_fleet_attention).
     set_fleet_unseen_completion: Callable[[str], bool] | None = None
     clear_fleet_unseen_completion: Callable[[str], bool] | None = None
@@ -173,6 +181,7 @@ def console_controller_host(app: Any, **members: Any) -> ConsoleControllerHost:
         has_host=True,
         **members,
         notify=functools.partial(_notify_app, app),
+        has_notify=lambda: callable(getattr(app, "notify", None)),
         call_from_thread=(
             functools.partial(_call_from_thread, app)
             if callable(getattr(app, "call_from_thread", None))
@@ -181,7 +190,12 @@ def console_controller_host(app: Any, **members: Any) -> ConsoleControllerHost:
         post_message=functools.partial(_post_message, app),
         on_ui_thread=lambda: threading.get_ident() == getattr(app, "_thread_id", None),
         is_headless=lambda: bool(getattr(app, "is_headless", False)),
-        console_attention=functools.partial(_console_attention, app),
+        app_cannot_answer=functools.partial(_app_cannot_answer, app),
+        has_served_relay_publisher=functools.partial(_has_served_relay_publisher, app),
+        set_console_attention=functools.partial(_set_console_attention, app),
+        bell=functools.partial(_ring_bell, app),
+        read_current_screen=functools.partial(_read_current_screen, app),
+        push_screen=functools.partial(_push_screen, app),
         set_fleet_unseen_completion=functools.partial(_fleet_mark, "set", app),
         clear_fleet_unseen_completion=functools.partial(_fleet_mark, "clear", app),
         read_app_config=lambda default=None: getattr(app, "app_config", default),
@@ -259,11 +273,64 @@ def _read_personal_context_service(app: Any) -> Any:
     return getter() if callable(getter) else None
 
 
-def _console_attention(app: Any, pending: int, ring: bool) -> None:
-    """UI THREAD: show the pending-round badge and ring the bell when asked."""
-    from .console_interrupt_rounds import apply_console_attention
+def _app_cannot_answer(app: Any) -> bool:
+    """ADR-314: a never-run or exited App shows no card and takes no answer.
 
-    apply_console_attention(app, pending, ring)
+    A host without ``is_running`` is live; disposal settles later exits.
+    """
+    try:
+        return not app.is_running
+    except AttributeError:
+        return False
+
+
+def _has_served_relay_publisher(app: Any) -> bool:
+    """Whether ``app`` carries a served relay publisher."""
+    from tldw_chatbook.app_services import read_served_relay_publisher
+
+    return read_served_relay_publisher(app) is not None
+
+
+def _set_console_attention(app: Any, pending: int) -> None:
+    """UI THREAD: remember ``pending`` on the app and repaint mounted chrome."""
+    app._console_pending_interrupts = int(pending)
+    try:
+        stack = app.screen_stack
+    except AttributeError:
+        return
+    if not isinstance(stack, (list, tuple)):
+        return
+    try:
+        needs_attention = bool(app.console_needs_attention)
+    except AttributeError:
+        needs_attention = False
+    for screen in stack:
+        sync = getattr(screen, "sync_console_attention", None)
+        if callable(sync):
+            sync(needs_attention)
+        query = getattr(screen, "query", None)
+        if callable(query):
+            for bar in query("MainNavigationBar"):
+                apply_fn = getattr(bar, "apply_console_attention", None)
+                if callable(apply_fn):
+                    apply_fn()
+
+
+def _ring_bell(app: Any) -> None:
+    """UI THREAD: ring the host terminal bell when available."""
+    bell = getattr(app, "bell", None)
+    if callable(bell):
+        bell()
+
+
+def _read_current_screen(app: Any) -> Any:
+    """UI THREAD: return the host app's active screen."""
+    return app.screen
+
+
+async def _push_screen(app: Any, screen: Any) -> Any:
+    """UI THREAD: push a modal screen onto the host app."""
+    return await app.push_screen(screen)
 
 
 def _fleet_mark(action: str, app: Any, conversation_id: str) -> bool:

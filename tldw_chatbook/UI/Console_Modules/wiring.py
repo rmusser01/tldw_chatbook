@@ -841,7 +841,7 @@ async def _precapture_turn_authority(screen: Any, session_id: str) -> Any:
             or runtime._chat_controller is not controller
             or runtime._chat_store is not store
             or screen._session is not owner
-            or controller.app is not screen.app_instance
+            or controller.host.read_console_runtime_static() is not runtime
             or controller.store is not store
             or getattr_static(controller, "_hooks_v2_runtime", None) is not runtime
             or next((item for item in store.sessions() if item.id == session_id), None)
@@ -1091,7 +1091,7 @@ def environment_scope_stamp(screen: Any) -> tuple[Any, ...] | None:
         id(controller),
         active,
         session_change_review_admission_stamp(
-            controller.app, controller.store, active
+            getattr(controller, "host", None), controller.store, active
         ),
     )
 
@@ -2111,7 +2111,7 @@ def build_console_controllers(
         ensure_agent_bridge=lambda: screen._ensure_console_agent_bridge(),
         wire_wake_coordinator=(
             lambda: (
-                (wake.wire(app=screen.app_instance), True)[1]
+                (wake.wire(), True)[1]
                 if (
                     wake := getattr(
                         screen._console_chat_controller
@@ -3485,7 +3485,7 @@ _REVIEW_UNCLAIMED = object()
 
 
 def attach_review_presenter(controller: Any, app: Any) -> None:
-    """Give the controller the app, the report presenter, and pending originals.
+    """Install the report presenter and present pending originals on a fresh claim.
 
     Every Console ensure lands here, so pending originals are re-presented
     only on a fresh view claim, with at most one pass in flight.
@@ -3588,7 +3588,7 @@ def present_code_review_original(
         # A detached or suspended view must not push the modal over another
         # screen (modals over the Console keep it current); the original stays
         # pending until the next resume or fresh attach presents it.
-        runtime = getattr(controller.app, "console_runtime", None)
+        runtime = getattr(controller, "_hooks_v2_runtime", None) or controller.host.read_console_runtime()
         return (
             (runtime is None or getattr(runtime.view, "is_current", False))
             and not controller._disposed
@@ -3601,17 +3601,18 @@ def present_code_review_original(
         if not available():
             return False
         try:
+            host = controller.host
+            if host.read_current_screen is None or host.push_screen is None:
+                return False
             _, service = controller.code_review.report_service(session_id, review_id)
-            page = await asyncio.to_thread(
-                ConsoleCodeReviewModal.literal_page, report["original_page"]
-            )
-            modal = controller.app.screen
+            page = await asyncio.to_thread(ConsoleCodeReviewModal.literal_page, report["original_page"])
+            modal = host.read_current_screen()
             if (
                 not isinstance(modal, ConsoleCodeReviewModal)
                 or modal._review_id != review_id
             ):
                 modal = ConsoleCodeReviewModal(service=service, review_id=review_id)
-                await controller.app.push_screen(modal)
+                await host.push_screen(modal)
             if not available():
                 await modal.request_safe_cancel(source="review_closed")
                 return False
@@ -3628,10 +3629,8 @@ def present_code_review_original(
             return False
 
     loop, on_loop = owner_loop_state(controller._fleet_wake)
-    if not on_loop and loop is not None and loop.is_running():
-        call_from_thread = getattr(controller.app, "call_from_thread", None)
-        if callable(call_from_thread):
-            return bool(call_from_thread(present))
+    if not on_loop and loop is not None and loop.is_running() and callable(controller.host.call_from_thread):
+        return bool(controller.host.call_from_thread(present))
     return False
 
 
