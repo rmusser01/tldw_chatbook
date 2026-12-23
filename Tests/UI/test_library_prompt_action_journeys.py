@@ -23,6 +23,9 @@ from tldw_chatbook.Widgets.Library.prompt_delete_confirmation_modal import (
 )
 
 
+pytestmark = pytest.mark.bootstrap_profile
+
+
 def _saved_prompt_host(tmp_path, theme):
     db, service = _real_prompt_scope_service(tmp_path)
     prompt_id, _, _ = db.add_prompt(
@@ -39,7 +42,6 @@ def _saved_prompt_host(tmp_path, theme):
     return db, service, prompt_id, host
 
 
-@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(170, 48), (80, 24)])
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
