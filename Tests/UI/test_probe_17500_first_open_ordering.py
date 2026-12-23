@@ -36,6 +36,10 @@ from Tests.UI.test_console_store_continuity import (
 
 from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import ChatApprovalCard
 
+# Run alone, the per-test profile redirect no longer matches the config source
+# selected at collection, and building the app refuses to start.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def _compositor_text(svg: str) -> str:
     joined = "".join(re.findall(r"<text[^>]*>([^<]*)</text>", svg))
