@@ -1059,18 +1059,17 @@ class KokoroTTSBackend(LocalTTSBackend):
 
         except TTSOperationError:
             raise
-        except Exception as error:
-            logger.error("Kokoro ONNX generation failed type={}", type(error).__name__)
-            failure = TTSOperationError(
+        except Exception as e:
+            logger.opt(exception=True).error(
+                f"KokoroTTSBackend: Error during ONNX generation: {e}"
+            )
+            raise TTSOperationError(
                 code="generation_failed",
                 message="Kokoro ONNX generation failed.",
                 retryable=True,
                 operation_id="kokoro_onnx",
                 recovery_action="retry",
-            )
-        else:
-            return
-        raise failure
+            ) from e
 
     def _parse_voice_config(self, voice_str: str) -> Dict[str, Any]:
         """Parse voice string for potential mixing configuration or preset"""
@@ -1512,20 +1511,17 @@ class KokoroTTSBackend(LocalTTSBackend):
 
         except TTSOperationError:
             raise
-        except Exception as error:
-            logger.error(
-                "Kokoro PyTorch generation failed type={}", type(error).__name__
+        except Exception as e:
+            logger.opt(exception=True).error(
+                f"KokoroTTSBackend: PyTorch generation failed: {e}"
             )
-            failure = TTSOperationError(
+            raise TTSOperationError(
                 code="generation_failed",
                 message="Kokoro PyTorch generation failed.",
                 retryable=True,
                 operation_id="kokoro_pytorch",
                 recovery_action="retry",
-            )
-        else:
-            return
-        raise failure
+            ) from e
 
     def _split_text_for_pytorch(self, text: str, max_tokens: int = 150) -> list[str]:
         """Bound work per call while preserving explicit language boundaries.

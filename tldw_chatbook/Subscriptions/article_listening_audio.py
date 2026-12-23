@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import ExitStack, asynccontextmanager
 from dataclasses import asdict, replace
 from hashlib import sha256
+from importlib.util import find_spec
 from io import BytesIO
 import json
 from pathlib import Path
@@ -14,6 +15,7 @@ import sqlite3
 import struct
 from threading import Event, Lock
 from typing import TYPE_CHECKING
+from unicodedata import east_asian_width
 import wave
 
 from loguru import logger
@@ -35,8 +37,8 @@ from tldw_chatbook.Subscriptions.article_speech import (
     ArticleSpeechError,
     article_chunks,
 )
-from tldw_chatbook.TTS import audio_stitch
 from tldw_chatbook.TTS._async_lifecycle import join_retained_task
+from tldw_chatbook.TTS.base_backends import TTSRequestRefused
 from tldw_chatbook.TTS.controlled_wav_profile import (
     PADDING_FRAMES,
     RATE,
@@ -68,9 +70,12 @@ _WAV_OVERHEAD = 44 + 4 * PADDING_FRAMES
 #: Longest article accepted, by estimate, before any paid request. The saved
 #: file holds 34.9 minutes, so a voice slower than the estimate still fits.
 MAX_ARTICLE_SECONDS = 30 * 60
-#: Typical synthetic English pace at speed 1. Slower scripts are caught by
-#: ArticleWavAssembly.check_projection after the first chunk.
+#: Typical synthetic English pace at speed 1.
 SPEECH_CHARACTERS_PER_SECOND = 15
+#: One Chinese, Japanese or Korean character takes about as long as three letters.
+_WIDE_CHARACTER_COST = 3
+#: Text and voice pairs whose paid speech did not fit, until Chatbook restarts.
+_PAID_TOO_LONG: set[str] = set()
 #: These adapters return a whole WAV the caller cannot bound while it arrives.
 _UNBOUNDED_PROVIDERS = frozenset({"audio_cpp"})
 
@@ -94,6 +99,10 @@ def _exact(provider, model, voice, fmt, speed, options):
     )
 
 
+def _log_failure(error: Exception) -> None:
+    logger.warning("Listening voice lookup failed type={}", type(error).__name__)
+
+
 async def _bound_profile(identifier, service):
     try:
         resolution = await resolve_default_profile(
@@ -101,8 +110,8 @@ async def _bound_profile(identifier, service):
             default_profile_id=identifier,
             profile_service=service,
         )
-    except Exception:
-        pass
+    except Exception as error:
+        _log_failure(error)
     else:
         request = resolution.request
         if request is not None and str(resolution.profile_id) == identifier:
@@ -271,8 +280,8 @@ async def freeze_listening_voice(
         )
     except ArticleSpeechError:
         raise
-    except Exception:
-        pass
+    except Exception as error:
+        _log_failure(error)
     raise ArticleSpeechError("listening_voice_unavailable")
 
 
@@ -357,9 +366,20 @@ async def resolve_listening_voice(
         }
     except ArticleSpeechError:
         raise
-    except Exception:
-        pass
+    except Exception as error:
+        _log_failure(error)
     raise ArticleSpeechError("listening_voice_unavailable")
+
+
+def _speech_length(text: str) -> int:
+    """Count the letters of English that would take as long to read aloud."""
+    wide = sum(east_asian_width(character) in "WF" for character in text)
+    return len(text) + (_WIDE_CHARACTER_COST - 1) * wide
+
+
+def conversion_available() -> bool:
+    """Whether this Python has audioop: stdlib to 3.12, audioop-lts after."""
+    return find_spec("audioop") is not None
 
 
 def _check_length(characters: int, speed: float) -> None:
@@ -439,7 +459,7 @@ class ArticleWavAssembly:
                     return self._convert(
                         reader.readframes, nbytes, frames, width, rate, channels
                     )
-            except wave.Error:
+            except (wave.Error, EOFError):
                 raise ArticleSpeechError("invalid_article_audio") from None
         if fmt == "pcm":
             return self._convert(
@@ -459,7 +479,7 @@ class ArticleWavAssembly:
             raise ArticleSpeechError("invalid_article_audio")
         # Refuse before decoding when the finished file could not hold the result.
         self._budget((frames * RATE + rate - 1) // rate * 4 + _WAV_OVERHEAD)
-        import audioop  # stdlib to 3.12; the speech extras supply audioop-lts after
+        import audioop
 
         normalized, state = bytearray(), None
         while frames:
@@ -693,6 +713,7 @@ class ArticleListeningAudio:
             store, profile_data_root=self.root, authorize_commit=authorize_commit
         )
         claim = None
+        failure = "article_audio_unavailable"
         try:
             entry, image = await asyncio.to_thread(current)
             if type(regenerate) is not bool:
@@ -738,14 +759,21 @@ class ArticleListeningAudio:
             _require_reconstructible(entry.voice.provider, entry.voice.speed)
             _require_bounded(entry.voice.provider)
             chunks = await asyncio.to_thread(article_chunks, entry.text)
-            characters = sum(map(len, chunks))
+            characters = sum(map(_speech_length, chunks))
             _check_length(characters, entry.voice.speed)
-            if not audio_stitch.PYDUB_AVAILABLE:
-                raise ArticleSpeechError("article_conversion_unavailable")
+            too_long = _digest([entry.text, asdict(entry.voice)])
+            if too_long in _PAID_TOO_LONG:
+                raise ArticleSpeechError("article_audio_limit")
             if reason := await self.readiness():
                 raise ArticleSpeechError(reason)
+            if not conversion_available():
+                raise ArticleSpeechError("article_conversion_unavailable")
             if self.tts is None:
                 raise ArticleSpeechError("article_audio_unavailable")
+            seconds = characters / SPEECH_CHARACTERS_PER_SECOND / entry.voice.speed
+            # As much room a second as the slowest voice the file limit allows.
+            size = int(seconds * MAX_ARTICLE_AUDIO_BYTES / MAX_ARTICLE_SECONDS)
+            await asyncio.to_thread(assets.require_storage, size + _WAV_OVERHEAD)
             check()
             claim = await asyncio.to_thread(
                 store.reserve_audio,
@@ -817,7 +845,7 @@ class ArticleListeningAudio:
                         raise ArticleSpeechError(
                             "article_retirement_unconfirmed"
                         ) from None
-                spoken += len(chunk)
+                spoken += _speech_length(chunk)
                 assembly.check_projection(spoken, characters)
             candidate = await asyncio.to_thread(assembly.finish)
             await resolve_listening_voice(
@@ -838,7 +866,10 @@ class ArticleListeningAudio:
             )
             claim = None
             return artifact
-        except (ArticleSpeechError, ListeningConflict, ArticleAudioError):
+        except (ArticleSpeechError, ListeningConflict, ArticleAudioError) as error:
+            if claim is not None and str(error) == "article_audio_limit":
+                # Learned from paid speech; asking again would only pay again.
+                _PAID_TOO_LONG.add(too_long)
             raise
         except ListeningBusy:
             raise ArticleSpeechError("listening_busy") from None
@@ -846,6 +877,8 @@ class ArticleListeningAudio:
             logger.warning(
                 "Article speech preparation failed type={}", type(error).__name__
             )
+            if isinstance(error, TTSRequestRefused):
+                failure = f"speech_{error.category}"
         finally:
             if claim is not None:
                 try:
@@ -860,4 +893,4 @@ class ArticleListeningAudio:
                 except Exception:
                     self._unretired = self._unretired or claim
                     raise ArticleSpeechError("article_retirement_unconfirmed") from None
-        raise ArticleSpeechError("article_audio_unavailable")
+        raise ArticleSpeechError(failure)

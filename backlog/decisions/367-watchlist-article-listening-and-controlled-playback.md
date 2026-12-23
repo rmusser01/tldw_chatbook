@@ -693,10 +693,22 @@ voice up to 14% slower than the estimate from being refused after it was paid.
   saved queue protects every article in it. Audio nothing refers to stays within
   512 MiB and seven days, which can be a single long article.
 - Memory: the final join holds two copies for a moment, about 0.7 GB at 30
-  minutes. Restore checks one file at a time in memory.
+  minutes. Backup and restore read files in pieces.
 - Paid speech, list prices on 2026-12-23: 27,000 characters cost about $0.41 with
   OpenAI tts-1, $0.81 with tts-1-hd and $2.16 with ElevenLabs Multilingual v2.
   Pause, Stop or a failure during preparation pays again from the first piece.
+
+**Amendment, 2026-12-23: review.** A Chinese, Japanese or Korean character counts
+as three letters in the estimate, so about 9,000 of them fit. Other slow scripts,
+code and link lists can still pass the estimate and be refused by the measured
+pace after some pieces are paid for; that refusal is remembered until Chatbook
+restarts, so retries do not pay again. A drive that is not NTFS, or has too little
+free space for the estimated file, is refused before the first request. Markup that
+takes more than three CPU seconds to parse is refused as too long. Conversion needs
+only `audioop`, not pydub. Provider refusals carry a category (key refused, rate
+limited, service down, request rejected) and never the provider's own text.
+Stopping still waits for the response in flight, at most its connection and read
+limits of 60 seconds each, because its connection and reservation are released by one owner.
 
 Going further needs audio written to disk while it is made, and kept across a
 stop, rather than a larger number.

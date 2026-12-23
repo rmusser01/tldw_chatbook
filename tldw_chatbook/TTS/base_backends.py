@@ -111,31 +111,30 @@ class TTSBackendConnectionError(ValueError):
     """
 
 
-def http_status_failure(status_code: int) -> tuple[str, ValueError]:
+class TTSRequestRefused(ValueError):
+    """A provider's HTTP refusal, with a stable category for callers."""
+
+    def __init__(self, category: str, message: str) -> None:
+        super().__init__(message)
+        self.category = category
+
+
+def http_status_failure(status_code: int, detail: str = "") -> TTSRequestRefused:
+    """Describe an HTTP failure without repeating the provider's own text."""
     if status_code == 401:
-        return (
-            "authentication_failed",
-            ValueError(
-                "Authentication failed. Please check your API configuration (HTTP 401)."
-            ),
-        )
-    if status_code == 429:
-        return (
-            "rate_limited",
-            ValueError("Rate limit exceeded. Please try again later (HTTP 429)."),
-        )
-    if status_code >= 500:
-        return (
-            "service_unavailable",
-            ValueError(
-                "TTS service temporarily unavailable. Please try again later "
-                f"(HTTP {status_code})."
-            ),
-        )
-    return (
-        "request_rejected",
-        ValueError(f"TTS request was rejected by the service (HTTP {status_code})."),
-    )
+        category = "authentication_failed"
+        message = "Authentication failed. Please check your API configuration"
+    elif status_code == 429:
+        category = "rate_limited"
+        message = "Rate limit exceeded. Please try again later"
+    elif status_code >= 500:
+        category = "service_unavailable"
+        message = "TTS service temporarily unavailable. Please try again later"
+    else:
+        category = "request_rejected"
+        message = "TTS request was rejected by the service"
+    suffix = f", {detail}" if detail else ""
+    return TTSRequestRefused(category, f"{message} (HTTP {status_code}{suffix}).")
 
 
 class APITTSBackend(TTSBackendBase):

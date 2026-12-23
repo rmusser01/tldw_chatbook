@@ -29,10 +29,10 @@ def api():
     ],
 )
 def test_speaks_visible_words_only(fmt, body):
-    speech = api().prepare_article_speech(body, content_format=fmt, is_excerpt=True)
+    speech = api().prepare_article_speech(body, content_format=fmt)
     assert speech.text.split() == ["Start", "label", "code", "end"]
     assert speech.sha256 == sha256(speech.text.encode()).hexdigest()
-    assert speech.is_excerpt and speech.converter
+    assert speech.converter
 
 
 def test_raw_and_prepared_utf8_boundaries_and_empty():
@@ -58,6 +58,45 @@ def test_speech_chunks_preserve_the_entire_tail_and_bound_provider_calls():
         mod.article_chunks("x" * (128 * 1800 + 1))
 
 
+def test_chunks_break_after_a_sentence_when_one_ends_in_the_window():
+    english = "The quick brown fox jumps over the dog, again. " * 100
+    chinese = "敏捷的棕色狐狸跳过了懒狗。" * 300
+    quoted = "她说：「狐狸跳过了懒狗。」" * 300
+    for text, end in [(english, "."), (chinese, "。"), (quoted, "」")]:
+        pieces = api().article_chunks(text)
+        assert len(pieces) > 1 and all(p.rstrip().endswith(end) for p in pieces)
+        assert "".join("".join(pieces).split()) == "".join(text.split())
+
+
+@pytest.mark.parametrize(
+    "fmt,unit", [("html", "<a "), ("html", "<!--"), ("html", "</"), ("markdown", "[")]
+)
+def test_malformed_markup_stops_at_a_time_limit(fmt, unit, monkeypatch):
+    from time import thread_time
+
+    mod = api()
+    monkeypatch.setattr(mod, "MAX_PARSE_SECONDS", 0.2)
+    started = thread_time()
+    with pytest.raises(ValueError, match="article_text_limit"):
+        mod.prepare_article_speech(
+            unit * (MAX_TEXT_BYTES // len(unit)), content_format=fmt
+        )
+    assert thread_time() - started < 5
+
+
+@pytest.mark.parametrize(
+    "opening, spoken", [("", "*a *a"), ("Seen. <script> ", "Seen.")]
+)
+def test_unmatched_emphasis_is_read_in_linear_time(opening, spoken):
+    from time import thread_time
+
+    started = thread_time()
+    speech = api().prepare_article_speech(
+        opening + "*a " * (MAX_TEXT_BYTES // 3 - 10), content_format="markdown"
+    )
+    assert speech.text.startswith(spoken) and thread_time() - started < 5
+
+
 def test_long_dense_prose_preserves_punctuation_and_inline_code():
     prose = "First,,second,,,third; " * 420
     pieces = api().article_chunks(prose)
@@ -74,7 +113,11 @@ def test_html_output_limit_and_markdown_hidden_inline_html():
         "Before <script>secret</script> `<tag>` after", content_format="markdown"
     )
     assert speech.text.split() == ["Before", "<tag>", "after"]
-    assert not speech.is_excerpt
+    # Escaped characters and entities arrive as tokens of their own.
+    escaped = mod.prepare_article_speech(
+        r"\*plain\* a &amp; b **bold *word***", content_format="markdown"
+    )
+    assert escaped.text == "*plain* a & b bold word"
 
 
 def test_speech_list_requires_visible_prose():

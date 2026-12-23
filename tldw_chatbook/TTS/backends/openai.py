@@ -285,10 +285,10 @@ class OpenAITTSBackend(APITTSBackend):
 
         except httpx.HTTPStatusError as error:
             status_code = error.response.status_code
-            category, safe_failure = http_status_failure(status_code)
+            safe_failure = http_status_failure(status_code)
             logger.error(
                 "OpenAITTSBackend: Request failed "
-                f"(http_status={status_code}, category={category})"
+                f"(http_status={status_code}, category={safe_failure.category})"
             )
 
         except httpx.RequestError:

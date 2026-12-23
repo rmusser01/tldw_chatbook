@@ -2738,8 +2738,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 1,
-      "diagnostic_digest": "3cf53de4592af85eb8ef",
+      "call_count": 2,
+      "diagnostic_digest": "3b9f109fd8955438464c",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Subscriptions/article_listening_audio.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -2998,7 +2998,7 @@
     },
     {
       "call_count": 11,
-      "diagnostic_digest": "1a5849956d318d2fd7f1",
+      "diagnostic_digest": "1c46b0dad71cda1abe3d",
       "owner": "TASK-494",
       "path": "tldw_chatbook/TTS/backends/elevenlabs.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -3019,7 +3019,7 @@
     },
     {
       "call_count": 61,
-      "diagnostic_digest": "ac20e929dc02ac6e1dcd",
+      "diagnostic_digest": "863d9060c72a09fa6320",
       "owner": "TASK-494",
       "path": "tldw_chatbook/TTS/backends/kokoro.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -3033,7 +3033,7 @@
     },
     {
       "call_count": 14,
-      "diagnostic_digest": "7a12de4ba1293121c991",
+      "diagnostic_digest": "a16ec8d319e2a362d0f7",
       "owner": "TASK-494",
       "path": "tldw_chatbook/TTS/backends/openai.py",
       "reason": "remaining Chatbook production diagnostic owner"

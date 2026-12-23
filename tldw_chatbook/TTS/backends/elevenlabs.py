@@ -2,6 +2,7 @@
 # Description: ElevenLabs TTS API backend implementation
 #
 # Imports
+import re
 from typing import AsyncGenerator, Optional, Dict, Any
 import httpx
 from loguru import logger
@@ -39,6 +40,16 @@ def voice_settings(config) -> dict[str, float | bool]:
         ).lower()
         == "true",
     }
+
+
+async def _refusal_code(response: httpx.Response) -> str:
+    """Return ElevenLabs' short code, such as voice_not_found, never its free text."""
+    try:
+        await response.aread()
+        code = response.json()["detail"]["status"]
+        return code if re.fullmatch(r"[a-z_]{1,64}", code) else ""
+    except Exception:
+        return ""
 
 
 class ElevenLabsTTSBackend(APITTSBackend):
@@ -195,10 +206,14 @@ class ElevenLabsTTSBackend(APITTSBackend):
             f"speaker_boost={voice_settings['use_speaker_boost']}"
         )
 
+        refusal = ""
         try:
             async with self.client.stream(
                 "POST", url, headers=headers, json=payload
             ) as response:
+                if response.is_error:
+                    # The body can only be read while the stream is open.
+                    refusal = await _refusal_code(response)
                 response.raise_for_status()
 
                 # Stream the audio data
@@ -236,17 +251,21 @@ class ElevenLabsTTSBackend(APITTSBackend):
 
         except httpx.HTTPStatusError as error:
             status = error.response.status_code
-            category, safe_failure = http_status_failure(status)
+            safe_failure = http_status_failure(status, refusal)
             logger.error(
-                "ElevenLabs request failed (status={}, category={})", status, category
+                "ElevenLabs request failed (status={}, category={})",
+                status,
+                safe_failure.category,
             )
         except httpx.RequestError:
             logger.error("ElevenLabs network request failed")
             safe_failure = ValueError(
                 "Unable to connect to TTS service. Please check your internet connection."
             )
-        except Exception:
-            logger.error("ElevenLabs audio generation failed")
+        except Exception as error:
+            logger.error(
+                "ElevenLabs audio generation failed type={}", type(error).__name__
+            )
             safe_failure = ValueError(
                 "An unexpected error occurred during TTS generation."
             )

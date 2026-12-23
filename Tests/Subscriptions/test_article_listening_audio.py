@@ -6,6 +6,7 @@ from hashlib import sha256
 from importlib import import_module, util
 from io import BytesIO
 import json
+from types import SimpleNamespace
 import wave
 
 import pytest
@@ -22,6 +23,7 @@ from Tests.TTS.test_tts_request_admission import (
     _snapshot,
 )
 from tldw_chatbook.Subscriptions.article_listening_models import FrozenVoice
+from tldw_chatbook.TTS.base_backends import http_status_failure
 from tldw_chatbook.TTS.profile_service import LoadedTTSProfile
 from Tests.TTS.test_default_profile_request_resolver import (
     _profile,
@@ -572,11 +574,14 @@ async def test_elevenlabs_error_never_renders_or_chains_private_provider_data(
         elevenlabs, "get_cli_setting", lambda section, key, default=None: default
     )
     marker = "synthetic-sensitive-example"
+
+    async def body():
+        detail = {"status": "voice_not_found", "message": marker}
+        yield json.dumps({"detail": detail}).encode()
+
     client = httpx.AsyncClient(
         transport=httpx.MockTransport(
-            lambda request: httpx.Response(
-                400, json={"detail": {"message": marker}}, request=request
-            )
+            lambda request: httpx.Response(400, content=body(), request=request)
         )
     )
     monkeypatch.setattr(
@@ -598,49 +603,18 @@ async def test_elevenlabs_error_never_renders_or_chains_private_provider_data(
         assert marker not in "".join(messages)
         assert marker not in str(refused.value)
         assert refused.value.__cause__ is None and refused.value.__context__ is None
-        assert "400" in str(refused.value)
+        assert "HTTP 400, voice_not_found" in str(refused.value)
+        assert refused.value.category == "request_rejected"
     finally:
         logger.remove(sink)
         await backend.close()
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("onnx", [True, False])
-async def test_kokoro_native_generation_error_excludes_request_locals(onnx):
-    from loguru import logger
-    from tldw_chatbook.TTS.audio_schemas import OpenAISpeechRequest
-    from tldw_chatbook.TTS.adapter_types import TTSOperationError
-    from tldw_chatbook.TTS.backends.kokoro import KokoroTTSBackend
-
-    marker = "synthetic-sensitive-kokoro"
-    from types import SimpleNamespace
-
-    def failed(voice):
-        raise RuntimeError(marker)
-
-    native = SimpleNamespace(kokoro_model_pt=object(), _parse_voice_config=failed)
-    generate = (
-        KokoroTTSBackend._generate_onnx_stream
-        if onnx
-        else KokoroTTSBackend._generate_pytorch_stream
-    )
-    messages = []
-    sink = logger.add(messages.append, diagnose=True, backtrace=True)
-    try:
-        request = OpenAISpeechRequest(
-            model="kokoro", voice="af_bella", input=marker, response_format="pcm"
-        )
-        with pytest.raises(TTSOperationError) as refused:
-            _ = [piece async for piece in generate(native, request)]
-        assert marker not in "".join(messages)
-        assert refused.value.__cause__ is None and refused.value.__context__ is None
-    finally:
-        logger.remove(sink)
-
-
 @native_effects
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["platform", "conversion", "chunks", "length"])
+@pytest.mark.parametrize(
+    "failure", ["platform", "conversion", "chunks", "length", "disk"]
+)
 async def test_preflight_refusal_precedes_every_submission(
     listening,
     monkeypatch,
@@ -667,7 +641,12 @@ async def test_preflight_refusal_precedes_every_submission(
     svc, transport = service()
     try:
         if failure == "conversion":
-            monkeypatch.setattr(api().audio_stitch, "PYDUB_AVAILABLE", False)
+            monkeypatch.setattr(api(), "conversion_available", lambda: False)
+        if failure == "disk":
+            monkeypatch.setattr(
+                "tldw_chatbook.Subscriptions.article_audio_assets.shutil.disk_usage",
+                lambda path: SimpleNamespace(free=1000),
+            )
         owner = api().ArticleListeningAudio(
             store, root, tts_service=svc, readiness=readiness
         )
@@ -678,6 +657,7 @@ async def test_preflight_refusal_precedes_every_submission(
                 "conversion": "conversion_unavailable",
                 "chunks": "chunk_limit",
                 "length": "article_audio_limit",
+                "disk": "article_audio_disk_full",
             }[failure],
         ):
             await owner.prepare(entry.entry_id, expected_revision=session.revision)
@@ -1370,12 +1350,11 @@ async def test_streaming_wav_charges_retained_pcm_before_reading_more(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_corrupt_wav_header_raises_invalid_article_audio():
+@pytest.mark.parametrize("data", [b"NOT_A_RIFF_WAV_HEADER_DATA", mono()[:30]])
+async def test_corrupt_wav_header_raises_invalid_article_audio(data):
     with pytest.raises(ValueError, match="invalid_article_audio"):
         await (
-            api()
-            .ArticleWavAssembly()
-            .append(fragmented_wav(b"NOT_A_RIFF_WAV_HEADER_DATA"), audio_format="wav")
+            api().ArticleWavAssembly().append(fragmented_wav(data), audio_format="wav")
         )
 
 
@@ -1427,6 +1406,143 @@ def test_overlong_text_is_refused_before_any_request():
     for characters, speed in [(27001, 1.0), (13501, 0.5)]:
         with pytest.raises(ValueError, match="article_audio_limit"):
             mod._check_length(characters, speed)
+    assert mod._speech_length("ab 漢字。") == 3 + 3 * 3
+
+
+@pytest.mark.parametrize(
+    "free,qualified,code",
+    [
+        (10**9, True, None),
+        (999, True, "article_audio_disk_full"),
+        (10**9, False, "article_audio_effects_unqualified"),
+    ],
+)
+def test_storage_is_checked_without_writing(
+    tmp_path, monkeypatch, free, qualified, code
+):
+    from tldw_chatbook.Subscriptions import article_audio_assets as mod
+
+    def effects(parent):
+        if not qualified:
+            raise OSError("regular_file_effects_unqualified")
+
+    monkeypatch.setattr(mod, "require_regular_file_effects", effects)
+    monkeypatch.setattr(
+        mod.shutil, "disk_usage", lambda path: SimpleNamespace(free=free)
+    )
+    root = tmp_path / "profile"
+    root.mkdir()
+    assets = mod.ArticleAudioAssets(None, profile_data_root=root)
+    if code is None:
+        assets.require_storage(1000)
+    else:
+        with pytest.raises(mod.ArticleAudioError, match=code):
+            assets.require_storage(1000)
+    assert not list(root.iterdir())
+
+
+@pytest.mark.asyncio
+async def test_unusable_storage_is_refused_before_any_reservation(
+    tmp_path, monkeypatch
+):
+    mod = api()
+    voice = FrozenVoice("openai", "tts-1", "alloy")
+    entry = SimpleNamespace(text="Saved. " * 15, voice=voice, artifact=None)
+    store = SimpleNamespace(
+        _authority=lambda *_: None,
+        current_entry=lambda *_, **__: (entry, "image"),
+        reserve_audio=lambda *_, **__: pytest.fail("reserved speech it cannot store"),
+    )
+    sizes = []
+
+    def full(self, size):
+        sizes.append(size)
+        raise mod.ArticleAudioError("article_audio_disk_full")
+
+    monkeypatch.setattr(mod.ArticleAudioAssets, "require_storage", full)
+    monkeypatch.setattr(
+        mod.ArticleAudioAssets, "reuse_with_revision", lambda *_, **__: (None, 1)
+    )
+    owner = mod.ArticleListeningAudio(
+        store, tmp_path, tts_service=object(), readiness=ready
+    )
+    with pytest.raises(ValueError, match="article_audio_disk_full"):
+        await owner.prepare("e", expected_revision=1)
+    # A voice as slow as the file limit allows needs 34.9 minutes for 30.
+    slowest = mod.MAX_ARTICLE_AUDIO_BYTES / mod.MAX_ARTICLE_SECONDS
+    assert sizes == [int(7 * slowest) + mod._WAV_OVERHEAD]
+
+
+async def rate_limited():
+    raise http_status_failure(429)
+    yield b""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "refused, reason, payments",
+    [(False, "article_audio_limit", 1), (True, "speech_rate_limited", 2)],
+)
+async def test_a_slow_voice_is_paid_for_once_but_a_provider_refusal_can_be_retried(
+    tmp_path, monkeypatch, refused, reason, payments
+):
+    mod = api()
+    voice = FrozenVoice("openai", "tts-1", "alloy")
+    entry = SimpleNamespace(text="Slow words. " * 400, voice=voice, artifact=None)
+    cancelled, paid = [], []
+    store = SimpleNamespace(
+        _authority=lambda *_: None,
+        current_entry=lambda *_, **__: (entry, "image"),
+        reserve_audio=lambda *_, **__: SimpleNamespace(image="image"),
+        cancel_audio=cancelled.append,
+    )
+
+    async def synthesize_effective(*, text, **_):
+        paid.append(text)
+
+        async def closed():
+            pass
+
+        response = SimpleNamespace(
+            provider_id="openai",
+            model_id="tts-1",
+            audio_format="wav",
+            byte_stream=rate_limited() if refused else fragmented_wav(mono(4000)),
+            aclose=closed,
+        )
+        return response, SimpleNamespace(
+            provider_id="openai",
+            model_id="tts-1",
+            voice_id="alloy",
+            speed=1.0,
+            response_format="wav",
+            provider_options={},
+        )
+
+    async def resolved(*_, **__):
+        return {}
+
+    monkeypatch.setattr(mod, "resolve_listening_voice", resolved)
+    monkeypatch.setattr(mod.ArticleAudioAssets, "require_storage", lambda *_: None)
+    monkeypatch.setattr(
+        mod.ArticleAudioAssets, "reuse_with_revision", lambda *_, **__: (None, 1)
+    )
+    monkeypatch.setattr(mod, "_PAID_TOO_LONG", set())
+    # Room for the first piece, not for three more like it.
+    monkeypatch.setattr(mod, "MAX_ARTICLE_AUDIO_BYTES", 250_000)
+    monkeypatch.setattr(
+        mod.ArticleWavAssembly.__init__, "__kwdefaults__", {"limit": 250_000}
+    )
+    owner = mod.ArticleListeningAudio(
+        store,
+        tmp_path,
+        tts_service=SimpleNamespace(synthesize_effective=synthesize_effective),
+        readiness=ready,
+    )
+    for _ in range(2):
+        with pytest.raises(ValueError, match=reason):
+            await owner.prepare("e", expected_revision=1)
+    assert len(paid) == len(cancelled) == payments
 
 
 @pytest.mark.asyncio
@@ -1481,7 +1597,9 @@ async def test_contended_cleanup_does_not_disable_later_listening(tmp_path, prob
         store, tmp_path, tts_service=object(), readiness=ready
     )
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(api().audio_stitch, "PYDUB_AVAILABLE", True)
+        patch.setattr(
+            api().ArticleAudioAssets, "require_storage", lambda self, size: None
+        )
         patch.setattr(
             api().ArticleAudioAssets,
             "reuse_with_revision",

@@ -6,6 +6,7 @@ import errno
 import hashlib
 import json
 import os as stdlib_os
+import shutil
 import sqlite3
 import stat
 from collections.abc import Callable
@@ -196,9 +197,14 @@ class ArticleAudioAssets:
                 related_paths=paths,
             )
         )
+        with self._storage_errors(), guard as lease, lease.asset_operation():
+            yield lease
+
+    @staticmethod
+    @contextmanager
+    def _storage_errors():
         try:
-            with guard as lease, lease.asset_operation():
-                yield lease
+            yield
         except sqlite3.Error as exc:
             if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
                 raise ArticleAudioError("article_audio_disk_full") from None
@@ -209,6 +215,13 @@ class ArticleAudioAssets:
             if exc.errno == errno.ENOSPC or getattr(exc, "winerror", None) == 112:
                 raise ArticleAudioError("article_audio_disk_full") from None
             raise ArticleAudioError("article_audio_storage_unavailable") from None
+
+    def require_storage(self, size: int) -> None:
+        """Refuse a drive that cannot take the file, before any speech is paid for."""
+        with self._storage_errors(), pinned_directory(self.root.parent) as parent:
+            require_regular_file_effects(parent)
+            if shutil.disk_usage(self.root.parent).free < size:
+                raise ArticleAudioError("article_audio_disk_full")
 
     @contextmanager
     def _directory(self, *, create=False):
