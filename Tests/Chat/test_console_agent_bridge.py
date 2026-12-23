@@ -11455,6 +11455,44 @@ def test_a_request_that_does_not_accept_calls_keeps_its_prose(monkeypatch):
     assert content == "Here is my answer."
 
 
+_CUT_OFF_REPLY = 'Answer: 42.\n```tool_call\n{"name": "calculator", "argu'
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize("chunked", [False, True], ids=["one-chunk", "chunked"])
+@pytest.mark.parametrize("streaming", [True, False], ids=["streaming", "non-streaming"])
+def test_a_reply_cut_off_inside_a_call_reads_the_same_everywhere(
+    tmp_path, streaming, chunked
+):
+    """TASK-48402 review round 10: the stream gate kept a call the reply never
+    finished out of the bubble, but the run's final text and its history kept
+    it, so the run and the Console disagreed about the same reply."""
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+
+    reply = _CUT_OFF_REPLY
+    chunks = [reply[i : i + 5] for i in range(0, len(reply), 5)] if chunked else [reply]
+    gateway = _ChunkGateway([chunks])
+    bridge, _db, store, session, assistant_id = _bridge_with_gateway(
+        tmp_path / "b", gateway
+    )
+    outcome = _run(
+        bridge,
+        store,
+        session,
+        assistant_id,
+        resolution=_test_resolution(streaming=streaming),
+    )
+    bubble = store.get_message(assistant_id).content
+    controller = ConsoleChatController(
+        store=store, provider_gateway=gateway, agent_bridge=bridge
+    )
+    shown = controller._complete_agent_message(assistant_id, False, outcome).content
+
+    assert outcome.status == "done"
+    assert outcome.final_text == bubble == shown == "Answer: 42."
+    assert "```" not in str([row.get("content") for row in outcome.final_messages])
+
+
 @pytest.mark.bootstrap_profile
 def test_a_tool_call_that_stops_streaming_still_ends_as_a_stall(monkeypatch):
     """TASK-47845 AC#3: progress only counts while it keeps arriving."""

@@ -3050,10 +3050,31 @@ def _phase_persist_tool_batch(state: LoopState) -> RunOutcome | None:
     return None
 
 
+def _without_cut_off_call(turn: ModelTurn) -> ModelTurn:
+    """TASK-48402 review round 10: a call the reply never finished goes from its
+    text, its history row and its final checkpoint round alike."""
+    text = strip_trailing_open_fence(turn.text or "")
+    if text == (turn.text or ""):
+        return turn
+    message, checkpoint = turn.assistant_message, turn.provider_continuation
+    if message is not None and isinstance(message.get("content"), str):
+        message = {**message, "content": strip_trailing_open_fence(message["content"])}
+    if checkpoint is not None and checkpoint.rounds:
+        last = checkpoint.rounds[-1]
+        if not last.calls and last.assistant_content == turn.text:
+            rounds = (*checkpoint.rounds[:-1], replace(last, assistant_content=text))
+            checkpoint = replace(checkpoint, rounds=rounds)
+    return replace(
+        turn, text=text, assistant_message=message, provider_continuation=checkpoint
+    )
+
+
 def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
     """A turn without tool calls: late Stop, empty-turn guard, final continuation."""
     if state.calls:
         return None
+    raw_text = state.turn.text  # an only-a-cut-off-call reply is not empty
+    state.turn = _without_cut_off_call(state.turn)
     deps, turn, config = state.deps, state.turn, state.config
     # A Stop can land while this (tool-call-free) turn was still
     # streaming. There is no further step/tool-call boundary ahead.
@@ -3077,7 +3098,7 @@ def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
     # checkpoint in flight, a shape the validators were never written
     # for. Skipping persistence here also keeps blank model steps out
     # of the transcript and the run log.
-    if not str(turn.text or "").strip():
+    if not str(raw_text or "").strip():
         state.consecutive_empty_turns += 1
         if state.consecutive_empty_turns >= EMPTY_TURN_LIMIT:
             state.add(
@@ -3230,7 +3251,8 @@ def _phase_prepare(state: LoopState) -> RunOutcome | object | None:
         and turn.offered_tool_names == frozenset()
         and not turn.synthetic_text
     ):  # TASK-47849: kept before any call (held or not), so every stop ends on it
-        state.kept_answer = text_beside_tool_fence(turn.text) or state.kept_answer
+        kept = strip_trailing_open_fence(text_beside_tool_fence(turn.text))
+        state.kept_answer = kept or state.kept_answer
     for call in calls:
         if held is not None:
             scope_refusals[id(call)] = held

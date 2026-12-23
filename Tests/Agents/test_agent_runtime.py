@@ -1891,6 +1891,54 @@ def test_a_streamed_wrap_up_shows_its_summary_without_the_fence(wrap):
     assert row == "Agent run stuck: model-turn budget exhausted."
 
 
+#: Round 10: a reply that ends inside a call it never finished.
+_DANGLING = [_CUT_OFF, _PADDED_CUT_OFF, _UNCLOSED_THEN_PROSE]
+_DANGLING_IDS = ["cut-off", "padded-cut-off", "unclosed-then-prose"]
+
+
+@pytest.mark.parametrize("native", [False, True], ids=["fenced", "native"])
+@pytest.mark.parametrize("reply", _DANGLING, ids=_DANGLING_IDS)
+def test_a_reply_ending_in_a_cut_off_call_ends_without_it(reply, native):
+    """TASK-48402 review round 10: the stream gate kept the fragment out of the
+    bubble, but the run's final text and its history still ended on it."""
+    message = {"role": "assistant", "content": reply} if native else None
+    out = run([ModelTurn(text=reply, assistant_message=message)])
+
+    assert out.status == RUN_DONE and out.final_text == "So far: 43."
+    assert out.final_messages[-1] == {"role": "assistant", "content": "So far: 43."}
+
+
+def test_a_reply_that_is_only_a_cut_off_call_ends_with_no_text():
+    """Round 10: nothing is left to show, and the turn is not re-asked as an
+    empty reply (one scripted turn: a retry would run out of script)."""
+    out = run([ModelTurn(text=_CUT_OFF.removeprefix("So far: 43.\n"))])
+
+    assert out.status == RUN_DONE and out.final_text == ""
+
+
+@pytest.mark.parametrize("reply", _DANGLING, ids=_DANGLING_IDS)
+def test_a_stop_after_a_cut_off_reply_ends_without_the_call(reply):
+    """Round 10: a Stop that lands as the reply completes kept the fragment."""
+    flags = iter([False, True])
+    out = run([ModelTurn(text=reply)], cancel=lambda: next(flags, True))
+
+    assert out.status == RUN_CANCELLED and out.final_text == "So far: 43."
+
+
+def test_a_kept_answer_never_keeps_a_cut_off_call():
+    """Round 10: the answer kept beside an unoffered call was taken with a
+    call cut off after it, and the run ended on the fragment."""
+    text = "The answer is 42.\n" + fence("calculator", {"expression": "0+1"})
+    fallback = ModelTurn(
+        text=_FALLBACK, offered_tool_names=_NONE_OFFERED, synthetic_text=True
+    )
+    kept = ModelTurn(text=f"{text}\n{_CUT_OFF}", offered_tool_names=_NONE_OFFERED)
+    out = run([kept, fallback])
+
+    assert out.status == RUN_DONE
+    assert out.final_text == "The answer is 42.\n\nSo far: 43."
+
+
 def test_a_turn_of_a_thousand_fences_keeps_its_answer():
     """TASK-48402 review round 7: cutting fences recursed once per fence, so a
     tool-less turn repeating one call 1200 times (about 55 KB from a looping
