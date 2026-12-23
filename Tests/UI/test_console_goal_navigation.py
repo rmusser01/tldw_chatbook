@@ -89,7 +89,7 @@ async def test_production_styles_keep_goal_actions_visible_and_keyboard_accessib
         rail = console.query_one("#console-right-rail")
         assert rail.display and rail.region.width > 0
         await pilot.pause()
-        host.push_screen(ConsoleGoalStatus(co, goal.id))
+        host.push_screen(ConsoleGoalStatus(co, goal.id, app_instance=app))
         await pilot.pause()
         await wait_until(
             pilot,

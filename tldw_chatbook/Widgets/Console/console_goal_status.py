@@ -48,8 +48,6 @@ class ConsoleGoalStatus(SafeModalDismissMixin, ModalScreen[None]):
                 )
                 owner = read_runtime() if callable(read_runtime) else None
                 app_instance = getattr(owner, "_app", None)
-            if app_instance is None:
-                app_instance = getattr(coordinator.controller, "host", None)
         self.app_instance = app_instance
         self.snapshot = None
         self._unsubscribe = None
