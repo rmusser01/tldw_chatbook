@@ -21,12 +21,17 @@ inspect the JSON payload actually sent (or the normalized response returned).
 import json
 from unittest.mock import Mock, patch
 
+import pytest
+
 from tldw_chatbook.Chat.Chat_Functions import chat_api_call
 from tldw_chatbook.Chat.console_project_instructions import EPHEMERAL_ORIGIN_KEY
 from tldw_chatbook.LLM_Calls.LLM_API_Calls import (
     _anthropic_supports_caching,
     _anthropic_tools_payload,
 )
+
+# The real dispatcher reads provider configuration through recovery admission.
+pytestmark = pytest.mark.bootstrap_profile
 
 
 def _anthropic_text_response(text="ok"):

@@ -4086,7 +4086,7 @@ def chat_with_google(
                                     yield f"data: {json.dumps(sse_chunk)}\n\n"
                                 elif chunk_usage:
                                     yield f"data: {json.dumps({'id': completion_id, 'object': 'chat.completion.chunk', 'created': created_ts, 'model': current_model, 'choices': [], 'usage': chunk_usage})}\n\n"
-                            except json.JSONDecodeError:
+                            except (json.JSONDecodeError, RecursionError):  # TASK-48414
                                 logger.warning(
                                     f"Google Gemini: Could not decode JSON line: {safe_llm_error_detail(json_str)}"
                                 )
