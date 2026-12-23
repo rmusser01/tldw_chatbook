@@ -1984,7 +1984,7 @@ def open_recovery_validation(
     writable: bool,
     with_restrictions: bool = False,
     cancel=None,
-) -> Iterator[sqlite3.Connection | tuple[sqlite3.Connection, Any]]:
+) -> Iterator[Any]:
     """Open a disposable candidate with restrictions before any imported query.
 
     The caller owns staging and must never pass a live destination. This authority

@@ -878,9 +878,9 @@ def test_external_restore_cannot_create_llamacpp_device_local_state(
         "paths": {"data_dir": str(profile_root.parent)},
     }
     external = SimpleNamespace(
-        logical_id="profile:ada:external", owner_id="external.files"
+        logical_id="profile:ada:external", owner_id="external.files", root_id="root"
     )
-    doc = SimpleNamespace(files=(external,), directories=())
+    doc = SimpleNamespace(files=(external,), directories=(), producer_inventory=())
     destination = profile_root / leaf / filename
     plan = SimpleNamespace(
         destinations=(), restore=((external.logical_id, destination),), issues=()

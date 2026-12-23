@@ -16,6 +16,7 @@ from tldw_chatbook.DB.Subscriptions_DB import (
     SubscriptionsDBReadError,
 )
 from tldw_chatbook.DB.sql_validation import validate_identifier
+from tldw_chatbook.Utils.platform_files import os as native_os
 
 
 def _create_subscriptions_database(path: Path) -> None:
@@ -54,7 +55,7 @@ def _sqlite_artifact_snapshot(
             f"{path.name}-"
         ):
             continue
-        metadata = candidate.stat()
+        metadata = native_os.stat(candidate, follow_symlinks=False)
         snapshot[candidate.name] = (
             stat.S_IMODE(metadata.st_mode),
             metadata.st_size,

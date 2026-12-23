@@ -40,7 +40,7 @@ def _generated_target_case(tmp_path, relative_path, *, synthetic=False, renamed=
         relative_path="",
         synthetic=synthetic,
     )
-    doc = SimpleNamespace(files=(payload,), directories=(root,))
+    doc = SimpleNamespace(files=(payload,), directories=(root,), producer_inventory=())
     plan = SimpleNamespace(
         restore=((logical_id, destination),),
         destinations=((root.logical_id, expected),),

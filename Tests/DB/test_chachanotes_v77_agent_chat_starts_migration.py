@@ -313,8 +313,8 @@ def _v2_subscriptions(path):
     """Create the Subscriptions v2 catalog that native-76 and repaired-77 shared with.
 
     Today's constructor adds idx_subscriptions_source (task-34399), the v4
-    Watchlist clock columns (ADR-407) and stamps v4, so all three are undone
-    (TASK-42516, TASK-47812).
+    Watchlist clock columns (ADR-407) and the v5 listening objects (ADR-367),
+    so those and the stamp are undone (TASK-42516, TASK-47812).
     """
     from Tests.DB.fixtures.subscriptions_v3 import remove_clock_columns
     from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
@@ -585,6 +585,7 @@ def test_v77_constructor_catalog_matches_exact_native76_capture(
     )
     from tldw_chatbook.DB.recovery_operations import (
         _SUBSCRIPTIONS_CLOCK_PREDECESSORS,
+        _SUBSCRIPTIONS_LISTENING_PREDECESSORS,
         _SUBSCRIPTIONS_MERGED_V100_SCHEMAS,
     )
 
@@ -608,13 +609,15 @@ def test_v77_constructor_catalog_matches_exact_native76_capture(
         )
         # A fresh shared file pairs the current primary catalog with the
         # Subscriptions catalog that has idx_subscriptions_source (task-34399)
-        # and, from v4 (ADR-407, TASK-47812), the Watchlist clock DDL. Taken
-        # from recovery's registry so this also proves recovery admits it.
+        # and, from v4 (ADR-407, TASK-47812), the Watchlist clock DDL, then the
+        # v5 listening objects (ADR-367). Taken from recovery's registry so this
+        # also proves recovery admits it.
         expected = (
             next(
-                clocked
-                for clocked, predecessor in _SUBSCRIPTIONS_CLOCK_PREDECESSORS.items()
-                if predecessor == _SUBSCRIPTIONS_MERGED_V100_SCHEMAS[1]
+                current
+                for current, clocked in _SUBSCRIPTIONS_LISTENING_PREDECESSORS.items()
+                if _SUBSCRIPTIONS_CLOCK_PREDECESSORS[clocked]
+                == _SUBSCRIPTIONS_MERGED_V100_SCHEMAS[1]
             )
             if subscriptions
             else CHACHANOTES_V100_SCHEMAS[0]

@@ -465,9 +465,9 @@ APPROVED_EXCEPTIONS: tuple[ExceptionRule, ...] = (
         "tldw_chatbook/Backup_Recovery/detached_layout.py",
         "function:produce_detached_archive",
         "join:.local/share/tldw_cli",
-        2,
+        1,
         Disposition.RESOLVER_SEED,
-        "confined acquired default data suffixes used for lexical old-to-staged mapping only",
+        "confined acquired default data suffix used for lexical old-to-staged mapping only",
     ),
     ExceptionRule(
         "tldw_chatbook/Backup_Recovery/detached_layout.py",

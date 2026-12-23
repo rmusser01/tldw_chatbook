@@ -8,7 +8,10 @@ from unittest.mock import patch
 import pytest
 
 from Tests.DB.fixtures.chachanotes_histories import CHAT, NOTE, copy_history
-from Tests.DB.fixtures.subscriptions_v3 import remove_clock_columns
+from Tests.DB.fixtures.subscriptions_v3 import (
+    remove_clock_columns,
+    remove_listening_objects,
+)
 from tldw_chatbook.Backup_Recovery import sqlite_validation as validation
 from tldw_chatbook.DB.recovery_core import core_adapters
 
@@ -186,7 +189,7 @@ def test_catalogs_written_by_the_other_historical_constructor_are_refused(
 
 @pytest.mark.parametrize(
     ("history", "version", "subscriptions"),
-    [("common", 90, 2), ("dev", 92, 3), ("checkpoint", 91, 2), ("checkpoint", 97, 3), ("dev", 92, 4)],
+    [("common", 90, 2), ("dev", 92, 3), ("checkpoint", 91, 2), ("checkpoint", 97, 3), ("dev", 92, 4), ("dev", 92, 5)],
 )
 def test_shared_subscriptions_and_chachanotes_migrate_together(
     tmp_path, history, version, subscriptions
@@ -208,9 +211,11 @@ def test_shared_subscriptions_and_chachanotes_migrate_together(
         note_id = NOTE
     SubscriptionsDB(path).close()
     with closing(sqlite3.connect(path)) as conn, conn:
+        if subscriptions < 5:
+            remove_listening_objects(conn)
+            conn.execute("UPDATE schema_version SET version=?", (subscriptions,))
         if subscriptions < 4:
             remove_clock_columns(conn)
-            conn.execute("UPDATE schema_version SET version=?", (subscriptions,))
         if subscriptions == 2:
             conn.execute("DROP INDEX idx_subscriptions_source")
         conn.execute(
@@ -222,7 +227,7 @@ def test_shared_subscriptions_and_chachanotes_migrate_together(
     assert validation.validate_candidate(owner, path, Event(), migrate=True) == ()
     with closing(sqlite3.connect(path)) as conn:
         assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone() == (
-            4,
+            5,
         )
         assert conn.execute("SELECT version FROM db_schema_version").fetchone() == (100,)
         schema = tuple(
