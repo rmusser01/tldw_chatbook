@@ -67,5 +67,6 @@ def test_environment_driver_is_preserved(monkeypatch):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Default Unix driver")
-def test_non_windows_driver_is_unchanged():
-    assert GuardedApp().driver_class is App().driver_class
+def test_non_windows_driver_only_changes_how_it_starts():
+    """TASK-48440: its output outlives the terminal; the rest is Textual's own."""
+    assert GuardedApp().driver_class.__bases__ == (App().driver_class,)
