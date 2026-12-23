@@ -326,6 +326,17 @@ def _guarded_restore(repo, root: Path, baseline: str, path: str) -> None:
     repo.restore_paths(baseline, [path])
 
 
+def _refuse_linked_folders(root: Path, path: str) -> None:
+    """Refuse to remove a file reached through a link to another folder.
+
+    Raises:
+        OSError: One of the path's folders is now a symlink.
+    """
+    for parent in list(Path(path).parents)[:-1]:
+        if (root / parent).is_symlink():
+            raise OSError(f"{parent.as_posix()} is now a link to another folder")
+
+
 def _restore_nested_rename(
     repo, root: Path, baseline: str, old_path: str, new_path: str
 ) -> None:
@@ -338,6 +349,7 @@ def _restore_nested_rename(
         OSError: Something other than the new file is in the way.
         ChangeTrackingError: Git could not restore the old file.
     """
+    _refuse_linked_folders(root, new_path)
     _require_clear(root, old_path, leaving=new_path)
     target = root / new_path
     aside = None
@@ -373,9 +385,7 @@ def _guarded_uncreate(repo, root: Path, baseline: str, path: str) -> None:
         OSError: A non-empty directory occupies the path, or one of its
             folders is now a link to somewhere else.
     """
-    for parent in list(Path(path).parents)[:-1]:
-        if (root / parent).is_symlink():
-            raise OSError(f"{parent.as_posix()} is now a link to another folder")
+    _refuse_linked_folders(root, path)
     if repo.file_bytes(baseline, path) is not None:
         _guarded_restore(repo, root, baseline, path)
         return

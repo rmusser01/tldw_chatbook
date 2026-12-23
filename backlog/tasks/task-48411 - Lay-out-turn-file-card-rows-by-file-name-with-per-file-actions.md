@@ -59,7 +59,11 @@ the row (Copy path, Undo this file) instead of a floating menu.
   named, including untracked ones. `change_revert.py` now refuses such a restore, and
   undoes added files first, then renames, then the rest, so Undo All still reverses the
   swap. `ShadowRepo.file_bytes` reads blobs only, because `git show` also succeeds for
-  a folder. This also covers the Review screen.
+  a folder. An undo also refuses to remove a file through a folder that is now a link,
+  and a rename's new file is moved aside until git has restored the old one, so a git
+  failure cannot leave neither. All of this also covers the Review screen.
+- **Diagnostics.** Three fixed-text warnings added and one removed; none includes a
+  path or user content. Inventory regenerated after reading them.
 - **Enter in the transcript.** `ConsoleTranscript.on_key` stops Enter before a Button's
   own binding runs, so no card button, old or new, answered Enter there. The card now
   presses its focused button itself.

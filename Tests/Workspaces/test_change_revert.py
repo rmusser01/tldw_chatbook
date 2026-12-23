@@ -405,3 +405,15 @@ def test_undoing_a_new_file_never_deletes_through_a_symlinked_folder(tmp_path):
 
     assert not outcome.ok and "link" in outcome.error
     assert (root / "mine" / "new.txt").exists()
+
+
+def test_undoing_a_nested_rename_never_deletes_through_a_symlinked_folder(tmp_path):
+    root, revert, paths = _swap_turn(tmp_path, {"foo": _BODY}, _file_into_folder)
+    (root / "foo").rename(root / "bar")
+    (root / "foo").symlink_to(root / "bar", target_is_directory=True)
+
+    [outcome] = revert(*paths)
+
+    assert not outcome.ok and "link" in outcome.error
+    assert (root / "bar" / "main.sh").read_text() == _BODY
+    assert (root / "foo").is_symlink()
