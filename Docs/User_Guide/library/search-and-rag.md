@@ -50,9 +50,7 @@ Top to bottom on the main canvas:
   selected sources followed by what's off, e.g. "Scope: Notes, Conversations
   (Media, Prompts off)") and one toggle per source type — ☐/☑ **Notes**,
   **Media**, **Conversations**, **Prompts**, each with its count, e.g.
-  "☑ Media (1)". A quiet line between them names the types Search leaves
-  out, or in RAG Answer the retrieval your profile uses ("Retrieval profile ·
-  hybrid"). The toggles are laid out two to a row, so the block stays short and the
+  "☑ Media (1)". The toggles are laid out two to a row, so the block stays short and the
   Answer or Evidence heading lands in view after a run, even at 100x30.
 - **"Answer"** (RAG Answer mode only) — the generated answer, its
   citations, or an honest abstention; sits between "Sources" and the
@@ -72,6 +70,8 @@ Top to bottom on the main canvas:
   instead), and it tracks whichever rows a source-scope toggle currently
   shows — unlike "Evidence · top N" above it, which stays fixed across a
   toggle.
+- A quiet line under the evidence names the types Search leaves out, or in
+  RAG Answer the retrieval your profile uses ("Retrieval profile · hybrid").
 - **"Recent searches"** — a collapsible fold of your recent queries.
 
 ## Features & controls
