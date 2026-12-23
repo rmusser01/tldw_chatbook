@@ -35,6 +35,7 @@ _SECTIONS = "1=Read 2=Sources 3=Runs 4=Rules 5=Notifications 6=Briefings 7=Overv
 _READER = (
     ("j/k", "Move between items"),
     ("Space", "Next unread"),
+    ("l", "Listen to the open article"),
     ("m / s / o", "Toggle read / star / open in browser"),
     ("a / u", "Mark all read / undo"),
     ("/", "Search"),
@@ -80,7 +81,7 @@ def watchlists_help(section: str, focused: object) -> WorkbenchHelpPanel:
     )
 
 
-def quick_help(section: str, focused: object) -> str:
+def quick_help(section: str, focused: object, can_listen: bool = False) -> str:
     """Summarize the active commands for the question-mark shortcut."""
     if section == "artifacts":
         return (
@@ -91,7 +92,8 @@ def quick_help(section: str, focused: object) -> str:
         " ".join(f"{key}={label}" for key, label in SOURCE_SHORTCUTS)
         if source_table_focused(section, focused)
         else "Read: j/k=move space=next-unread m=read/unread s=star o=open "
-        "a=mark-all-read u=undo /=search r=refresh-all"
+        + ("l=listen " if can_listen else "")
+        + "a=mark-all-read u=undo /=search r=refresh-all"
     )
     return (
         f"{_SETUP}\n{_SECTIONS} | n=new d=delete/ignore c=check p=preview ?=help | "

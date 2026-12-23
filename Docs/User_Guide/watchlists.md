@@ -202,6 +202,43 @@ and choose a speaker **Preset** or create one in **Presets…**.
 **Create audio script** can use model quota. Speech synthesis requires
 a voice profile per speaker and may cost extra.
 
+## Listening to saved articles and briefings
+
+In **Watchlists → Read**, open a saved article and choose **Listen** or press **l**
+when the footer shows it. Chatbook reads the stored article body. Feed text may
+be an excerpt. Articles without a saved body and change reports show why
+listening is unavailable.
+
+In **Artifacts**, select a completed briefing and choose **Play cited excerpts**
+to queue its playable saved articles in citation order. The control shows the
+playable and unavailable counts before you start. Highlight a citation and
+choose **Listen to citation** to hear that article while keeping the briefing
+open. Starting a different queue asks before replacing your saved position.
+
+The Watchlists transport shows preparation, playback progress and any suspended
+queue. **Pause** or **Stop** keeps your position. **Skip** moves on and plays
+the next entry, and **Clear** removes the saved listening session. When you return later,
+choose **Resume saved listening** for unfinished work or **Play again** for a
+completed queue. If saved audio is missing or damaged, **Regenerate from start**
+prepares it again from the beginning. Press **Ctrl+P** to find the available
+Pause, Resume and Stop commands from another destination.
+
+Article listening needs **Windows**, Local Watchlists, a supported speech voice
+and the supported ffplay build. OpenAI-compatible voices work, and ElevenLabs
+voices work at normal speed. Kokoro, Pocket-TTS and audio.cpp voices do not yet. On macOS and Linux the **Listen** controls stay
+off and say so. When you use the served browser interface, audio plays on the
+computer running Chatbook.
+
+One recording holds about six minutes of speech (roughly 5,200 characters at
+normal speed). Longer articles are refused before anything is sent to your
+speech provider. Saved audio is reused when you listen again. If you press
+**Pause** or **Stop** while an article is still being prepared, the pieces made
+so far are dropped, and a paid provider charges for them again next time.
+
+Only one Chatbook window can use saved listening at a time. The other window
+shows **Retry**, and cannot delete sources until you close the first window or
+choose **Clear** in it.
+
 ## Exporting briefings and podcast feeds
 
 The **Briefings** section holds saved text, cast scripts and audio.

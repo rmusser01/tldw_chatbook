@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import inspect
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -1028,6 +1027,7 @@ async def test_reader_exposes_only_core_actions_in_the_approved_order() -> None:
         footer = app.query_one("#content-footer", Horizontal)
 
         assert _direct_child_ids(actions) == [
+            "watchlists-listen",
             "content-star-button",
             "content-mark-unread-button",
             "content-open-button",
