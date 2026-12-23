@@ -655,6 +655,8 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
                 "personas-more",
                 "personas-try",
                 "personas-policy",
+                "personas-dict",
+                "personas-lore",
                 "personas-dict-tryit",
                 "personas-lore-tryit",
                 "workbench-header-title",
