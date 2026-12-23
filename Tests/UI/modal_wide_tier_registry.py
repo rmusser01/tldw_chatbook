@@ -263,7 +263,7 @@ MODAL_WIDE_TIER: tuple[tuple[str, int, str], ...] = (
         "Widgets/Library/studio_compare_modal.py",
     ),
     # cap 150 -- base width 84-96
-    ("#radar-dialog", 150, "css/components/_dialogs.tcss"),
+    ("#radar-dialog", 150, "css/features/_research_radar.tcss"),
     (
         "#watchlists-schedule-dialog",
         150,

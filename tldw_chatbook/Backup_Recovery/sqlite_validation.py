@@ -2140,8 +2140,8 @@ def _check_details(connection, owner, policy, restrictions, *, scan=True):
     """Check one candidate's catalog, stamps and data.
 
     ``scan=False`` leaves out the two whole-database pragmas. Their steps grow
-    with the data, so a chain of migrations scans its source and its result,
-    not each step between. Each scan has its own step budget; the deadline
+    with the data, so a chain of migrations scans its source and its result
+    (again after an embedded ChaChaNotes merge), not each step between. Each scan has its own step budget; the deadline
     still covers the whole validation (TASK-48216).
     """
     from .mobile_preview_budget import current, integrity_cost, reserve

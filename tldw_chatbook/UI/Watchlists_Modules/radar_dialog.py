@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 from rich.text import Text
@@ -85,6 +86,9 @@ async def open_radar(
 class RadarDialog(SafeModalDismissMixin, ModalScreen[int | None]):
     """Preview and save the exact same local search settings."""
 
+    CSS_PATH = str(
+        Path(__file__).resolve().parents[2] / "css" / "screen_modal_research_radar.tcss"
+    )
     SAFE_MODAL_CONTENT = "#radar-dialog"
     BINDINGS = [("escape", "request_safe_cancel", "Cancel")]
 

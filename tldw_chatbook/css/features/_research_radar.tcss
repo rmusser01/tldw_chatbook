@@ -1,0 +1,35 @@
+/* The Research Radar dialogs, shared by Research Runs and Watchlists.
+   Rarely opened, so none of this rides the boot parse (ADR-097): build_css.py
+   splits it into screen_modal_research_radar.tcss, which the dialogs' own
+   CSS_PATH loads on first open. */
+#research-radar-modal,
+#research-radar-explore-modal,
+#research-radar-review-modal {
+    align: center middle;
+}
+#radar-dialog {
+    width: $ds-size-96;
+    max-width: $ds-percent-96;
+    height: $ds-size-28;
+    max-height: $ds-percent-96;
+    padding: $ds-space-0 $ds-space-inset;
+    background: $ds-surface-panel;
+    color: $ds-text-primary;
+    border: round $ds-grid-line;
+}
+#radar-scroll {
+    height: $ds-height-fill;
+}
+#research-radar-review-modal SelectionList {
+    height: $ds-size-6;
+}
+#radar-results {
+    width: $ds-width-full;
+    height: auto;
+}
+
+/* The wide tier (viewport >= 150 columns, components/_agentic_terminal.tcss). */
+App.-wide-viewport #radar-dialog {
+  width: $ds-percent-85;
+  max-width: $ds-size-150;
+}

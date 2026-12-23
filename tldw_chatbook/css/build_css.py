@@ -273,6 +273,7 @@ CSS_MODULES = [
     # screen_agentic_{library,settings}.tcss sheets.
     "features/_console.tcss",
     "features/_console_side_chat.tcss",
+    "features/_research_radar.tcss",
     "features/_console_panels.tcss",
     "features/_console_goals_tools.tcss",
     "features/_console_prompts.tcss",
@@ -435,6 +436,11 @@ MODAL_OWNED_SPLIT_SHEETS: dict[str, tuple[str, str]] = {
     "screen_modal_console_prompts.tcss": (
         "tldw_chatbook.Widgets.Console.console_prompts_modal",
         "ConsolePromptsModal",
+    ),
+    # RadarDialog loads the same sheet.
+    "screen_modal_research_radar.tcss": (
+        "tldw_chatbook.UI.Watchlists_Modules.radar_explore",
+        "DetailDialog",
     ),
 }
 
@@ -741,6 +747,14 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
         sheets={"console_side_chat": "screen_modal_console_side_chat.tcss"},
         prefixes={"console_side_chat": ("console-side-chat", "-wide-viewport")},
         pinned=frozenset(),
+    ),
+    # TASK-48216: only the dialogs in UI/Watchlists_Modules/radar_*.py compose
+    # these IDs. The pin is the Research Runs button (UI/Research_Window.py).
+    ScreenOwnedSplit(
+        modules=("features/_research_radar.tcss",),
+        sheets={"research_radar": "screen_modal_research_radar.tcss"},
+        prefixes={"research_radar": ("research-radar", "radar", "-wide-viewport")},
+        pinned=frozenset({"research-radar"}),
     ),
     # TASK-45500.6 / ADR-097: ConsolePromptsModal (and its child Browse/Improve/
     # Mixins/Recipe views) is only mounted when opened, so its `console-prompts*`
