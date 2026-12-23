@@ -13,10 +13,8 @@
 #
 # Imports
 import asyncio
-import re
-from collections import Counter, deque
-from collections.abc import Callable
-from typing import TYPE_CHECKING
+from collections import deque
+from typing import TYPE_CHECKING, Any
 
 #
 # 3rd-Party Imports
@@ -39,7 +37,6 @@ from ..Utils.logs_service import (
     LogRecord,
     LogsViewService,
     LogsViewSnapshot,
-    build_buffer_readers,
     display_message as _display_message,
     passes_filter as _passes_filter,
 )
@@ -73,6 +70,54 @@ def _styled_line(record: LogRecord) -> Text:
     return Text(_display_message(record))
 
 
+def _unbundled_buffer_readers(source: Any):
+    """Fallback readers for lightweight UI test doubles without ``app.services``."""
+
+    def _read_buffer_snapshot() -> tuple[int, tuple[tuple[str, str, str], ...]]:
+        try:
+            lock = source._log_records_lock
+        except AttributeError:
+            lock = None
+        if lock is not None:
+            with lock:
+                try:
+                    raw = tuple(source._log_records or ())
+                except AttributeError:
+                    raw = ()
+                try:
+                    seq = int(source._log_records_seq)
+                except (AttributeError, TypeError, ValueError):
+                    seq = 0
+                return seq, raw
+        try:
+            raw = tuple(source._log_records or ())
+        except AttributeError:
+            raw = ()
+        try:
+            seq = int(source._log_records_seq)
+        except (AttributeError, TypeError, ValueError):
+            seq = 0
+        return seq, raw
+
+    def _read_all_lines() -> tuple[str, ...]:
+        try:
+            lock = source._log_records_lock
+        except AttributeError:
+            lock = None
+        if lock is not None:
+            with lock:
+                try:
+                    return tuple(source._log_buffer or ())
+                except AttributeError:
+                    return ()
+        try:
+            return tuple(source._log_buffer or ())
+        except AttributeError:
+            return ()
+
+    return _read_buffer_snapshot, _read_all_lines
+
+
 def _resolve_logs_service(
     app_instance: "TldwCli | None",
     logs_service: LogsViewService | None,
@@ -87,7 +132,7 @@ def _resolve_logs_service(
             service = None
         if isinstance(service, LogsViewService):
             return service
-        read_snapshot, read_all = build_buffer_readers(app_instance)
+        read_snapshot, read_all = _unbundled_buffer_readers(app_instance)
         return LogsViewService(
             read_buffer_snapshot=read_snapshot,
             read_all_lines=read_all,
@@ -138,7 +183,6 @@ class LogsWindow(Container):
         app_instance: "TldwCli | None" = None,
         *,
         logs_service: LogsViewService | None = None,
-        on_report_bug: Callable[[], None] | None = None,
         **kwargs,
     ):
         """Create the Logs window.
@@ -146,7 +190,6 @@ class LogsWindow(Container):
         Args:
             app_instance: The running TldwCli app (or lightweight test double).
             logs_service: Optional app-free :class:`LogsViewService` to drive.
-            on_report_bug: Optional callback invoked by the Report a bug button.
             **kwargs: Forwarded to ``Container`` (id, classes, …).
         """
         super().__init__(**kwargs)
@@ -154,14 +197,13 @@ class LogsWindow(Container):
         self._service: LogsViewService = _resolve_logs_service(
             app_instance, logs_service
         )
-        self._on_report_bug = on_report_bug
         self._loaded_from_app = False
         self._filter_debounce_timer: Timer | None = None
         self._filter_save_timer: Timer | None = None
         self._filter_persist_worker = None
 
     # ------------------------------------------------------------------
-    # Compatibility delegates to LogsViewService state
+    # Load-bearing delegates to LogsViewService state
     # ------------------------------------------------------------------
     @property
     def service(self) -> LogsViewService:
@@ -171,14 +213,6 @@ class LogsWindow(Container):
     @property
     def _records(self) -> deque[LogRecord]:
         return self._service.records
-
-    @property
-    def _level_counts(self) -> Counter[str]:
-        return self._service.level_counts
-
-    @_level_counts.setter
-    def _level_counts(self, value: Counter[str]) -> None:
-        self._service.level_counts = value
 
     @property
     def _level_chip(self) -> str:
@@ -205,60 +239,12 @@ class LogsWindow(Container):
         self._service.pending_while_paused = value
 
     @property
-    def _rendered_count(self) -> int:
-        return self._service.rendered_count
-
-    @_rendered_count.setter
-    def _rendered_count(self, value: int) -> None:
-        self._service.rendered_count = value
-
-    @property
     def _seeded_through(self) -> int:
         return self._service.seeded_through
 
     @_seeded_through.setter
     def _seeded_through(self, value: int) -> None:
         self._service.seeded_through = value
-
-    @property
-    def _visible_total(self) -> int:
-        return self._service.visible_total
-
-    @_visible_total.setter
-    def _visible_total(self, value: int) -> None:
-        self._service.visible_total = value
-
-    @property
-    def _last_rendered(self) -> list[LogRecord]:
-        return self._service.last_rendered
-
-    @_last_rendered.setter
-    def _last_rendered(self, value: list[LogRecord]) -> None:
-        self._service.last_rendered = value
-
-    @property
-    def _filter_text(self) -> str:
-        return self._service.filter_text
-
-    @_filter_text.setter
-    def _filter_text(self, value: str) -> None:
-        self._service.filter_text = value
-
-    @property
-    def _filter_state_dirty(self) -> bool:
-        return self._service.filter_state_dirty
-
-    @_filter_state_dirty.setter
-    def _filter_state_dirty(self, value: bool) -> None:
-        self._service.filter_state_dirty = value
-
-    @property
-    def _persisted_filter_state(self) -> dict[str, str] | None:
-        return self._service.persisted_filter_state
-
-    @_persisted_filter_state.setter
-    def _persisted_filter_state(self, value: dict[str, str] | None) -> None:
-        self._service.persisted_filter_state = value
 
     # ------------------------------------------------------------------
     # Composition
@@ -323,18 +309,20 @@ class LogsWindow(Container):
             return self._service.filter_text
 
     def load_from_app(self) -> None:
-        """Seed the local record buffer from the host's persistent records."""
+        """Seed the record view from the host service without resetting durable filter state."""
         if self._loaded_from_app:
             return
         self._loaded_from_app = True
-        self._service.reset_view_state()
-        restored = self._service.restore_saved_filter()
-        if restored["last_filter"]:
+        if self._service.persisted_filter_state is None:
+            self._service.restore_saved_filter()
+        if self._service.filter_text:
             try:
-                self.query_one("#logs-filter-text", Input).value = restored["last_filter"]
+                self.query_one("#logs-filter-text", Input).value = (
+                    self._service.filter_text
+                )
             except Exception:  # noqa: BLE001
                 pass
-        backlog, snapshot = self._service.seed_from_source()
+        backlog, snapshot = self._service.seed_from_source(reset=True)
         self._apply_snapshot(snapshot)
         if backlog:
             self.run_worker(
@@ -447,15 +435,6 @@ class LogsWindow(Container):
     # ------------------------------------------------------------------
     # Filtering & rendering
     # ------------------------------------------------------------------
-    def _passes(self, record: LogRecord) -> bool:
-        return self._service.passes(record, filter_text=self._current_filter_text())
-
-    def _compile_pattern(self, text: str) -> "re.Pattern | None":
-        return self._service.compile_pattern(text)
-
-    def _visible_records(self) -> list[LogRecord]:
-        return self._service.visible_records(filter_text=self._current_filter_text())
-
     def _render_view(self) -> None:
         """Re-render the log view from the service's capped projection."""
         snapshot = self._service.compute_view_snapshot(
@@ -569,9 +548,7 @@ class LogsWindow(Container):
     @on(Button.Pressed, "#report-bug-button")
     def _report_bug(self, event: Button.Pressed) -> None:
         event.stop()
-        if self._on_report_bug is not None:
-            self._on_report_bug()
-        elif self.app_instance is not None:
+        if self.app_instance is not None:
             self.app_instance.action_report_bug()
 
     @on(Button.Pressed, "#copy-visible-logs-button")
@@ -585,8 +562,8 @@ class LogsWindow(Container):
         self.app.notify(
             payload.notice,
             title="Clipboard",
-            severity=payload.severity,
-            timeout=payload.timeout,
+            severity="information" if payload.ok else "warning",
+            timeout=6 if payload.ok else 4,
         )
 
     @on(Button.Pressed, "#copy-logs-button")
@@ -598,8 +575,8 @@ class LogsWindow(Container):
         self.app.notify(
             payload.notice,
             title="Clipboard",
-            severity=payload.severity,
-            timeout=payload.timeout,
+            severity="information" if payload.ok else "warning",
+            timeout=6 if payload.ok else 4,
         )
 
     # ------------------------------------------------------------------

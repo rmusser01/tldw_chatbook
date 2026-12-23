@@ -2282,15 +2282,9 @@ class TldwCli(
         from tldw_chatbook.Logging_Config import LogsBufferHandler
         from tldw_chatbook.Utils.logs_service import MAX_LOG_RECORDS
 
-        # The clipboard payload for "Copy all". Bounded (TASK-19555): an
-        # unbounded session buffer is a memory leak and a disclosure surface,
-        # and it let "Copy all" export far more history than the Logs screen
-        # itself retains or discloses in its status line.
+        # Bounded session buffers for Copy all and structured filtering (TASK-19555).
         if not hasattr(self, "_log_buffer"):
             self._log_buffer = deque(maxlen=MAX_LOG_RECORDS)
-
-        # Structured records (level, name, formatted message) for the Logs
-        # screen's filtering; bounded like the RichLog widget itself.
         if not hasattr(self, "_log_records"):
             self._log_records = deque(maxlen=MAX_LOG_RECORDS)
 
@@ -2299,19 +2293,19 @@ class TldwCli(
             self._persistent_log_handler = LogsBufferHandler(self)
             logging.getLogger().addHandler(self._persistent_log_handler)
             logger.info("Persistent logging handler set up for screen navigation")
+        try:
+            logs_service = self.services.platform.logs_service
+        except AttributeError:
+            logs_service = None
+        if logs_service is not None:
+            logs_service.bind_source(
+                read_buffer_snapshot=self._persistent_log_handler.snapshot_records,
+                read_all_lines=self._persistent_log_handler.snapshot_all_lines,
+            )
 
-        # The app logs via loguru and the persistent handler is stdlib-only,
-        # but NO bridge is installed here: `Logging_Config._setup_logging`
-        # already forwards every loguru record into stdlib logging
-        # (`_forward_loguru_to_standard`, diagnose=False per task-2119), and
-        # it runs before this method on every boot path —
-        # either early at process start or via `configure_application_
-        # logging` in `_setup_logging`. A second sink here made every loguru
-        # record reach the root logger twice, so the Logs screen showed each
-        # application log line — and counted each error — twice
-        # (TASK-15422).
-
-        # Initialize current log widget reference
+        # No loguru bridge here: Logging_Config._setup_logging already forwards
+        # loguru into stdlib logging (diagnose=False, task-2119); a second sink
+        # duplicated every line and error count (TASK-15422).
         self._current_log_widget = None
 
     def _setup_logging(self):

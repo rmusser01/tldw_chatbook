@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-import threading
+import logging
 from collections import deque
 from types import SimpleNamespace
 
 import pytest
 
+from tldw_chatbook.Logging_Config import LogsBufferHandler
 from tldw_chatbook.Utils.logs_service import (
     DEFAULT_LEVEL_CHIP,
     LogRecord,
     LogsViewService,
-    build_buffer_readers,
     display_message,
     error_row_indices,
     format_header_health,
@@ -74,18 +74,11 @@ def test_passes_filter_thresholds_regex_and_invalid_regex_fallback() -> None:
 
 
 def test_seed_backfill_and_live_append_preserve_order_and_eviction_counts() -> None:
-    source = SimpleNamespace(
-        _log_records=deque(
-            ("INFO", "app", f"line {i}") for i in range(15)
-        ),
-        _log_records_seq=15,
-        _log_records_lock=threading.Lock(),
-        _log_buffer=deque(f"line {i}" for i in range(15)),
-    )
-    read_snapshot, read_all = build_buffer_readers(source)
+    raw = tuple(("INFO", "app", f"line {i}") for i in range(15))
+    lines = tuple(f"line {i}" for i in range(15))
     service = LogsViewService(
-        read_buffer_snapshot=read_snapshot,
-        read_all_lines=read_all,
+        read_buffer_snapshot=lambda: (15, raw),
+        read_all_lines=lambda: lines,
         max_records=12,
         mount_seed_records=5,
         backfill_chunk_records=4,
@@ -93,6 +86,7 @@ def test_seed_backfill_and_live_append_preserve_order_and_eviction_counts() -> N
     service.set_level_chip("all")
     backlog, snapshot = service.seed_from_source()
     assert service.seeded_through == 15
+    assert service.source_record_count() == 15
     assert len(backlog) == 10
     assert len(service.records) == 5
     assert [r.message for r in snapshot.rendered] == [f"line {i}" for i in range(10, 15)]
@@ -177,14 +171,10 @@ def test_render_cap_status_disclosure_and_error_row_navigation() -> None:
 
 
 def test_copy_visible_and_copy_all_payloads() -> None:
-    source = SimpleNamespace(
-        _log_records=deque(_sample_records()),
-        _log_buffer=deque(["raw 1", "raw 2"]),
-    )
-    read_snapshot, read_all = build_buffer_readers(source)
+    sample = tuple(_sample_records())
     service = LogsViewService(
-        read_buffer_snapshot=read_snapshot,
-        read_all_lines=read_all,
+        read_buffer_snapshot=lambda: (len(sample), sample),
+        read_all_lines=lambda: ("raw 1", "raw 2"),
     )
     service.seed_from_source()
     service.set_level_chip("error")
@@ -195,12 +185,10 @@ def test_copy_visible_and_copy_all_payloads() -> None:
     assert "voice failed" in visible.text
     assert "db locked" in visible.text
     assert "boot ok" not in visible.text
-    assert visible.severity == "information"
 
     empty_visible = service.build_copy_visible(filter_text="no-such-match")
     assert empty_visible.ok is False
     assert empty_visible.text == ""
-    assert empty_visible.severity == "warning"
 
     copy_all = service.build_copy_all()
     assert copy_all.ok is True
@@ -209,7 +197,6 @@ def test_copy_visible_and_copy_all_payloads() -> None:
 
     empty_all = LogsViewService().build_copy_all()
     assert empty_all.ok is False
-    assert empty_all.severity == "warning"
 
 
 def test_saved_filter_restore_noop_and_inflight_dirty_semantics() -> None:
@@ -264,20 +251,43 @@ def test_saved_filter_restore_noop_and_inflight_dirty_semantics() -> None:
     assert store["last_level_chip"] == "warning"
 
 
-def test_logs_service_holds_no_app_reference_when_wired_in_bundle() -> None:
-    """ADR-250 / ADR-385 Step 1: LogsViewService holds no app attribute."""
-    fake_app = SimpleNamespace(
-        _log_records=deque(_sample_records()),
-        _log_records_seq=5,
-        _log_records_lock=threading.Lock(),
-        _log_buffer=deque(["line 1"]),
+def test_bind_source_uses_logs_buffer_handler_and_preserves_filter_on_reseed() -> None:
+    """ADR-250 / ADR-385 Step 1: bind_source wires handler methods; reseed keeps filter state."""
+    holder = SimpleNamespace(_log_buffer=deque(), _log_records=deque())
+    handler = LogsBufferHandler(holder)
+    service = LogsViewService()
+    assert service.source_record_count() is None
+
+    service.bind_source(
+        read_buffer_snapshot=handler.snapshot_records,
+        read_all_lines=handler.snapshot_all_lines,
     )
-    read_snapshot, read_all = build_buffer_readers(fake_app)
-    service = LogsViewService(
-        read_buffer_snapshot=read_snapshot,
-        read_all_lines=read_all,
+    record = logging.LogRecord(
+        name="tldw.demo",
+        level=logging.ERROR,
+        pathname=__file__,
+        lineno=1,
+        msg="boom",
+        args=(),
+        exc_info=None,
     )
+    handler.emit(record)
+    assert service.source_record_count() == 1
+
+    service.set_level_chip("error")
+    service.set_filter_text("boom")
+    service.persisted_filter_state = {"last_level_chip": "error", "last_filter": "boom"}
+
+    backlog, snap = service.seed_from_source(reset=True)
+    assert backlog == ()
+    assert service.seeded_through == 1
+    assert service.level_chip == "error"
+    assert service.filter_text == "boom"
+    assert service.persisted_filter_state == {"last_level_chip": "error", "last_filter": "boom"}
+    assert snap.rendered_count == 1
+    assert "boom" in service.build_copy_all().text
+
     assert "app" not in vars(service)
     assert "app_instance" not in vars(service)
     for value in vars(service).values():
-        assert value is not fake_app
+        assert value is not holder

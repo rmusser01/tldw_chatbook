@@ -11,7 +11,7 @@ from collections import deque
 from types import SimpleNamespace
 
 import pytest
-from textual.app import App, ComposeResult
+from textual.app import ComposeResult
 
 # Harness apps load the consolidated widget CSS the real app loads
 # (TASK-15450); without it the widgets under test mount unstyled.
@@ -276,3 +276,54 @@ async def test_next_error_jump_targets_only_rendered_rows_when_capped() -> None:
         # No ERROR/CRITICAL records were seeded -- the jump must find none
         # rather than raising or indexing past the rendered slice.
         assert app.logs_window._error_row_indices() == []
+
+
+@pytest.mark.asyncio
+async def test_remounting_two_windows_over_shared_bundle_service_preserves_filter_state() -> None:
+    """Production bundle wiring: LogsWindow uses app.services.platform.logs_service
+    and remounting a second window preserves durable host filter state."""
+    from tldw_chatbook.Utils.logs_service import LogsViewService
+
+    raw = tuple(_records())
+    shared_service = LogsViewService(
+        read_buffer_snapshot=lambda: (len(raw), raw),
+        read_all_lines=lambda: tuple(msg for _lvl, _name, msg in raw),
+        read_setting=lambda _s, _k, default=None: default,
+        save_settings=lambda _u: None,
+    )
+    bundle_app = SimpleNamespace(
+        services=SimpleNamespace(
+            platform=SimpleNamespace(logs_service=shared_service)
+        )
+    )
+
+    class _SharedHarness(ConsolidatedCSSApp):
+        def compose(self) -> ComposeResult:
+            yield LogsWindow(bundle_app, id="logs-win-1")
+
+    app = _SharedHarness()
+    async with app.run_test(size=(120, 36)) as pilot:
+        await pilot.pause()
+        first = app.query_one("#logs-win-1", LogsWindow)
+        assert first.service is shared_service
+        first.load_from_app()
+        await pilot.pause()
+
+        first.action_level("error")
+        first.query_one("#logs-filter-text", Input).value = "voice"
+        await pilot.pause(FILTER_DEBOUNCE_SECONDS + 0.1)
+        assert shared_service.level_chip == "error"
+        assert shared_service.filter_text == "voice"
+
+        await first.remove()
+        second = LogsWindow(bundle_app, id="logs-win-2")
+        await app.mount(second)
+        assert second.service is shared_service
+        second.load_from_app()
+        await pilot.pause()
+
+        assert second._level_chip == "error"
+        assert second.query_one("#logs-filter-text", Input).value == "voice"
+        lines = second.query_one("#app-log-display", RichLog).lines
+        assert len(lines) == 1
+        assert "voice failed" in lines[0].text

@@ -104,8 +104,6 @@ class LogsCopyPayload:
     text: str
     count: int
     notice: str
-    severity: str
-    timeout: int
 
 
 def compile_filter_pattern(text: str) -> re.Pattern[str] | None:
@@ -217,64 +215,6 @@ def _default_save_settings(updates: dict[str, Any]) -> Any:
     return config_module.save_settings_to_cli_config(updates)
 
 
-def build_buffer_readers(
-    source: Any,
-) -> tuple[
-    Callable[[], tuple[int, tuple[tuple[str, str, str], ...]]],
-    Callable[[], tuple[str, ...]],
-]:
-    """Build narrow snapshot/copy-all readers over an object owning ``_log_*`` buffers.
-
-    Reads ``_log_records_lock``, ``_log_records``, ``_log_records_seq``, and
-    ``_log_buffer`` via ``try/except AttributeError`` without exposing ``source``
-    to :class:`LogsViewService`.
-    """
-
-    def _read_buffer_snapshot() -> tuple[int, tuple[tuple[str, str, str], ...]]:
-        try:
-            lock = source._log_records_lock
-        except AttributeError:
-            lock = None
-        if lock is not None:
-            with lock:
-                try:
-                    raw = tuple(source._log_records or ())
-                except AttributeError:
-                    raw = ()
-                try:
-                    seq = int(source._log_records_seq)
-                except (AttributeError, TypeError, ValueError):
-                    seq = 0
-                return seq, raw
-        try:
-            raw = tuple(source._log_records or ())
-        except AttributeError:
-            raw = ()
-        try:
-            seq = int(source._log_records_seq)
-        except (AttributeError, TypeError, ValueError):
-            seq = 0
-        return seq, raw
-
-    def _read_all_lines() -> tuple[str, ...]:
-        try:
-            lock = source._log_records_lock
-        except AttributeError:
-            lock = None
-        if lock is not None:
-            with lock:
-                try:
-                    return tuple(source._log_buffer or ())
-                except AttributeError:
-                    return ()
-        try:
-            return tuple(source._log_buffer or ())
-        except AttributeError:
-            return ()
-
-    return _read_buffer_snapshot, _read_all_lines
-
-
 class LogsViewService:
     """App-free host service owning Logs filtering, buffer state, and persistence.
 
@@ -334,6 +274,26 @@ class LogsViewService:
         self.filter_state_dirty: bool = False
         self.persisted_filter_state: dict[str, str] | None = None
         self._compiled_pattern_cache: tuple[str, re.Pattern[str] | None] | None = None
+
+    def bind_source(
+        self,
+        *,
+        read_buffer_snapshot: Callable[[], tuple[int, tuple[tuple[str, str, str], ...]]],
+        read_all_lines: Callable[[], Sequence[str]],
+    ) -> None:
+        """Bind the live buffer readers once the persistent log handler is attached."""
+        self._read_buffer_snapshot = read_buffer_snapshot
+        self._read_all_lines = read_all_lines
+
+    def source_record_count(self) -> int | None:
+        """Return the number of records in the bound source buffer, or None if unbound."""
+        if self._read_buffer_snapshot is None:
+            return None
+        try:
+            _seq, raw_records = self._read_buffer_snapshot()
+        except Exception:  # noqa: BLE001 - diagnostic helper must never raise
+            return None
+        return len(raw_records)
 
     # ------------------------------------------------------------------
     # Config restore & batched persistence (UX-077, task-21124, TASK-21235)
@@ -631,8 +591,6 @@ class LogsViewService:
                 text="",
                 count=0,
                 notice="Nothing to copy — no log lines match the current filter.",
-                severity="warning",
-                timeout=4,
             )
         return LogsCopyPayload(
             ok=True,
@@ -642,8 +600,6 @@ class LogsViewService:
                 f"Copied {len(records)} visible log lines. "
                 "Recognized credentials and PII are masked."
             ),
-            severity="information",
-            timeout=6,
         )
 
     def build_copy_all(self) -> LogsCopyPayload:
@@ -655,8 +611,6 @@ class LogsViewService:
                 text="",
                 count=0,
                 notice="Log is empty, nothing to copy.",
-                severity="warning",
-                timeout=4,
             )
         return LogsCopyPayload(
             ok=True,
@@ -666,6 +620,4 @@ class LogsViewService:
                 f"Copied {len(lines)} log entries. "
                 "Recognized credentials and PII are masked."
             ),
-            severity="information",
-            timeout=6,
         )
