@@ -122,9 +122,9 @@ class ConsoleControllerHost:
 
 
 def is_console_controller_host(value: Any) -> bool:
-    """Whether ``value`` is a ``ConsoleControllerHost`` or a live test host."""
-    return isinstance(value, ConsoleControllerHost) or bool(
-        getattr(type(value), "_is_console_controller_host", False)
+    """Whether ``value`` is a ``ConsoleControllerHost`` or a host-shaped proxy."""
+    return isinstance(value, ConsoleControllerHost) or callable(
+        getattr(type(value), "read_console_runtime_static", None)
     )
 
 
@@ -147,7 +147,7 @@ def controller_members(services: Any) -> dict[str, Any]:
     if services is None:
         return {}
     return {
-        name: getattr(getattr(services, slice_name), field)
+        name: getattr(getattr(services, slice_name, None), field, None)
         for name, (slice_name, field) in MEMBER_SOURCES.items()
     }
 
@@ -245,7 +245,13 @@ def _call_from_thread(app: Any, *args: Any, **kwargs: Any) -> Any:
 
 
 def _post_message(app: Any, message: Any) -> Any:
-    return app.post_message(message)
+    try:
+        post_message = app.post_message
+    except AttributeError:
+        return None
+    if callable(post_message):
+        return post_message(message)
+    return None
 
 
 def _read_personal_context_service(app: Any) -> Any:
