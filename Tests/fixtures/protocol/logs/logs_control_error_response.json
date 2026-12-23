@@ -1,0 +1,9 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "code": "invalid_logs_action"
+  },
+  "request_id": "logs-cmd-bad",
+  "type": "control.error",
+  "version": 2
+}

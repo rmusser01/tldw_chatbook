@@ -11,6 +11,7 @@ every incoming command at the protocol boundary.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from typing import Any
 
 from tldw_chatbook.Canvas.control_protocol import (
     CONTROL_PROTOCOL_VERSION,
+    MAX_CONTROL_VALUE_BYTES,
     ControlMessage,
     ControlProtocolError,
     decode_control_frame,
@@ -37,8 +39,18 @@ from tldw_chatbook.Utils.logs_service import (
 #: Version of the Logs destination payload schemas carried inside ControlMessage.
 LOGS_PROTOCOL_SCHEMA_VERSION = 1
 
-#: Upper bound on user-supplied filter text accepted across the protocol boundary.
+#: Upper bound on user-supplied filter text accepted across the protocol boundary
+#: (measured in Unicode code points).
 MAX_LOGS_FILTER_TEXT_CHARS = 1024
+
+#: Byte budget for ``copy_visible`` / ``copy_all`` text carried in one protocol
+#: reply frame. Comfortably below ``MAX_CONTROL_VALUE_BYTES`` (~13.3 MiB) so
+#: worst-case 10,000-line buffers truncate honestly instead of faulting the frame.
+MAX_LOGS_COPY_BYTES = min(8 * 1024 * 1024, MAX_CONTROL_VALUE_BYTES - 1024 * 1024)
+
+#: Deterministic positive epoch-ms deadline emitted in request fixtures so golden
+#: request fixtures satisfy ``CanvasControlClient``'s positive-deadline requirement.
+FIXTURE_REQUEST_DEADLINE_MS = 1_900_000_000_000
 
 #: Valid header health status literals.
 VALID_HEADER_STATUSES: frozenset[str] = frozenset({"ready", "error"})
@@ -61,6 +73,47 @@ _EXPECTED_CHIP_KEYS: frozenset[str] = frozenset(
     chip_id for chip_id, _label, _levels in LEVEL_FILTERS
 )
 
+_SNAPSHOT_REQUIRED_FIELDS: frozenset[str] = frozenset(
+    {
+        "schema_version",
+        "revision",
+        "seeded_through",
+        "is_empty",
+        "rendered",
+        "rendered_count",
+        "visible_total",
+        "total_buffered",
+        "max_records",
+        "level_chip",
+        "filter_text",
+        "chip_counts",
+        "paused",
+        "pending_while_paused",
+        "status_line",
+        "error_count",
+        "header_status",
+        "header_label",
+        "error_row_indices",
+    }
+)
+
+_COMMAND_RESPONSE_REQUIRED_FIELDS: frozenset[str] = frozenset(
+    {"action", "accepted", "revision"}
+)
+_COMMAND_RESPONSE_OPTIONAL_FIELDS: frozenset[str] = frozenset(
+    {"snapshot", "copy", "persisted", "reason"}
+)
+
+_CHANGED_EVENT_REQUIRED_FIELDS: frozenset[str] = frozenset(
+    {
+        "revision",
+        "total_buffered",
+        "error_count",
+        "paused",
+        "pending_while_paused",
+    }
+)
+
 
 def _require_non_negative_int(value: Any, error_code: str) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or value < 0:
@@ -78,6 +131,21 @@ def _require_str(value: Any, error_code: str) -> str:
     if not isinstance(value, str):
         raise ControlProtocolError(error_code)
     return value
+
+
+def _validate_mapping_keys(
+    payload: Any,
+    required: frozenset[str],
+    optional: frozenset[str] = frozenset(),
+) -> Mapping[str, Any]:
+    if not isinstance(payload, Mapping):
+        raise ControlProtocolError("invalid_payload")
+    keys = frozenset(payload)
+    if required - keys:
+        raise ControlProtocolError("missing_payload_field")
+    if keys - required - optional:
+        raise ControlProtocolError("unknown_payload_field")
+    return payload
 
 
 def _validate_filter_text(value: Any) -> str:
@@ -145,12 +213,47 @@ class LogsCopyView:
     notice: str
 
     @classmethod
-    def from_copy_payload(cls, payload: LogsCopyPayload) -> LogsCopyView:
+    def from_copy_payload(
+        cls,
+        payload: LogsCopyPayload,
+        *,
+        max_bytes: int = MAX_LOGS_COPY_BYTES,
+    ) -> LogsCopyView:
+        """Convert a service copy payload, trimming oldest lines if over ``max_bytes``."""
+        if not payload.ok or len(payload.text.encode("utf-8")) <= max_bytes:
+            return cls(
+                ok=payload.ok,
+                text=payload.text,
+                count=payload.count,
+                notice=payload.notice,
+            )
+        lines = payload.text.splitlines()
+        kept_reversed: list[str] = []
+        used_bytes = 0
+        for line in reversed(lines):
+            line_bytes = len(line.encode("utf-8"))
+            sep_bytes = 1 if kept_reversed else 0
+            if used_bytes + sep_bytes + line_bytes > max_bytes:
+                if not kept_reversed and max_bytes > 0:
+                    # Single trailing line exceeds budget: keep its tail bytes safely.
+                    tail = line.encode("utf-8")[-max_bytes:].decode(
+                        "utf-8", errors="ignore"
+                    )
+                    kept_reversed.append(tail)
+                break
+            kept_reversed.append(line)
+            used_bytes += sep_bytes + line_bytes
+        kept_reversed.reverse()
+        kept_count = len(kept_reversed)
         return cls(
-            ok=payload.ok,
-            text=payload.text,
-            count=payload.count,
-            notice=payload.notice,
+            ok=True,
+            text="\n".join(kept_reversed),
+            count=kept_count,
+            notice=(
+                f"Copied most recent {kept_count} of {payload.count} log entries "
+                f"(trimmed to {max_bytes:,}-byte protocol limit). "
+                "Recognized credentials and PII are masked."
+            ),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -201,11 +304,8 @@ class LogsSnapshotRequest:
 
     @classmethod
     def from_payload(cls, payload: Mapping[str, Any]) -> LogsSnapshotRequest:
-        if not isinstance(payload, Mapping):
-            raise ControlProtocolError("invalid_payload")
-        if frozenset(payload) - {"reseed"}:
-            raise ControlProtocolError("unknown_payload_field")
-        reseed = _require_bool(payload.get("reseed", False), "invalid_payload_field")
+        checked = _validate_mapping_keys(payload, frozenset(), frozenset({"reseed"}))
+        reseed = _require_bool(checked.get("reseed", False), "invalid_payload_field")
         return cls(reseed=reseed)
 
     @classmethod
@@ -259,7 +359,8 @@ class LogsSnapshotResponse:
         _require_non_negative_int(self.pending_while_paused, "invalid_payload_field")
         _require_str(self.status_line, "invalid_payload_field")
         _require_non_negative_int(self.error_count, "invalid_payload_field")
-        if self.header_status not in VALID_HEADER_STATUSES:
+        header_status = _require_str(self.header_status, "invalid_payload_field")
+        if header_status not in VALID_HEADER_STATUSES:
             raise ControlProtocolError("invalid_payload_field")
         _require_str(self.header_label, "invalid_payload_field")
         if frozenset(self.chip_counts) != _EXPECTED_CHIP_KEYS:
@@ -267,6 +368,12 @@ class LogsSnapshotResponse:
         for count in self.chip_counts.values():
             _require_non_negative_int(count, "invalid_payload_field")
         if self.rendered_count != len(self.rendered):
+            raise ControlProtocolError("invalid_payload_field")
+        if self.visible_total < self.rendered_count:
+            raise ControlProtocolError("invalid_payload_field")
+        if self.is_empty != (self.total_buffered == 0):
+            raise ControlProtocolError("invalid_payload_field")
+        if self.error_count != self.chip_counts["error"]:
             raise ControlProtocolError("invalid_payload_field")
         for idx in self.error_row_indices:
             _require_non_negative_int(idx, "invalid_payload_field")
@@ -320,7 +427,9 @@ class LogsSnapshotResponse:
             "max_records": self.max_records,
             "level_chip": self.level_chip,
             "filter_text": self.filter_text,
-            "chip_counts": {key: int(self.chip_counts[key]) for key in sorted(self.chip_counts)},
+            "chip_counts": {
+                key: int(self.chip_counts[key]) for key in sorted(self.chip_counts)
+            },
             "paused": self.paused,
             "pending_while_paused": self.pending_while_paused,
             "status_line": self.status_line,
@@ -343,36 +452,35 @@ class LogsSnapshotResponse:
 
     @classmethod
     def from_payload(cls, payload: Mapping[str, Any]) -> LogsSnapshotResponse:
-        if not isinstance(payload, Mapping):
-            raise ControlProtocolError("invalid_payload")
-        rendered_raw = payload.get("rendered")
+        checked = _validate_mapping_keys(payload, _SNAPSHOT_REQUIRED_FIELDS)
+        rendered_raw = checked["rendered"]
         if not isinstance(rendered_raw, list):
             raise ControlProtocolError("invalid_payload_field")
-        chip_counts_raw = payload.get("chip_counts")
+        chip_counts_raw = checked["chip_counts"]
         if not isinstance(chip_counts_raw, Mapping):
             raise ControlProtocolError("invalid_payload_field")
-        indices_raw = payload.get("error_row_indices")
+        indices_raw = checked["error_row_indices"]
         if not isinstance(indices_raw, list):
             raise ControlProtocolError("invalid_payload_field")
         return cls(
-            schema_version=payload["schema_version"],
-            revision=payload["revision"],
-            seeded_through=payload["seeded_through"],
-            is_empty=payload["is_empty"],
+            schema_version=checked["schema_version"],
+            revision=checked["revision"],
+            seeded_through=checked["seeded_through"],
+            is_empty=checked["is_empty"],
             rendered=tuple(LogsRenderedLine.from_dict(item) for item in rendered_raw),
-            rendered_count=payload["rendered_count"],
-            visible_total=payload["visible_total"],
-            total_buffered=payload["total_buffered"],
-            max_records=payload["max_records"],
-            level_chip=payload["level_chip"],
-            filter_text=payload["filter_text"],
+            rendered_count=checked["rendered_count"],
+            visible_total=checked["visible_total"],
+            total_buffered=checked["total_buffered"],
+            max_records=checked["max_records"],
+            level_chip=checked["level_chip"],
+            filter_text=checked["filter_text"],
             chip_counts=dict(chip_counts_raw),
-            paused=payload["paused"],
-            pending_while_paused=payload["pending_while_paused"],
-            status_line=payload["status_line"],
-            error_count=payload["error_count"],
-            header_status=payload["header_status"],
-            header_label=payload["header_label"],
+            paused=checked["paused"],
+            pending_while_paused=checked["pending_while_paused"],
+            status_line=checked["status_line"],
+            error_count=checked["error_count"],
+            header_status=checked["header_status"],
+            header_label=checked["header_label"],
             error_row_indices=tuple(indices_raw),
         )
 
@@ -450,19 +558,17 @@ class LogsCommandRequest:
 
     @classmethod
     def from_payload(cls, payload: Mapping[str, Any]) -> LogsCommandRequest:
-        if not isinstance(payload, Mapping):
-            raise ControlProtocolError("invalid_payload")
-        if "action" not in payload:
-            raise ControlProtocolError("missing_payload_field")
-        allowed = frozenset({"action", "level_chip", "filter_text", "paused", "persist"})
-        if frozenset(payload) - allowed:
-            raise ControlProtocolError("unknown_payload_field")
+        checked = _validate_mapping_keys(
+            payload,
+            frozenset({"action"}),
+            frozenset({"level_chip", "filter_text", "paused", "persist"}),
+        )
         return cls(
-            action=payload["action"],
-            level_chip=payload.get("level_chip"),
-            filter_text=payload.get("filter_text"),
-            paused=payload.get("paused"),
-            persist=payload.get("persist"),
+            action=checked["action"],
+            level_chip=checked.get("level_chip"),
+            filter_text=checked.get("filter_text"),
+            paused=checked.get("paused"),
+            persist=checked.get("persist"),
         )
 
     @classmethod
@@ -523,22 +629,25 @@ class LogsCommandResponse:
 
     @classmethod
     def from_payload(cls, payload: Mapping[str, Any]) -> LogsCommandResponse:
-        if not isinstance(payload, Mapping):
-            raise ControlProtocolError("invalid_payload")
-        snap_raw = payload.get("snapshot")
-        copy_raw = payload.get("copy")
+        checked = _validate_mapping_keys(
+            payload,
+            _COMMAND_RESPONSE_REQUIRED_FIELDS,
+            _COMMAND_RESPONSE_OPTIONAL_FIELDS,
+        )
+        snap_raw = checked.get("snapshot")
+        copy_raw = checked.get("copy")
         return cls(
-            action=payload["action"],
-            accepted=payload["accepted"],
-            revision=payload["revision"],
+            action=checked["action"],
+            accepted=checked["accepted"],
+            revision=checked["revision"],
             snapshot=(
                 LogsSnapshotResponse.from_payload(snap_raw)
                 if snap_raw is not None
                 else None
             ),
             copy=LogsCopyView.from_dict(copy_raw) if copy_raw is not None else None,
-            persisted=payload.get("persisted"),
-            reason=payload.get("reason"),
+            persisted=checked.get("persisted"),
+            reason=checked.get("reason"),
         )
 
     @classmethod
@@ -587,14 +696,13 @@ class LogsChangedEvent:
 
     @classmethod
     def from_payload(cls, payload: Mapping[str, Any]) -> LogsChangedEvent:
-        if not isinstance(payload, Mapping):
-            raise ControlProtocolError("invalid_payload")
+        checked = _validate_mapping_keys(payload, _CHANGED_EVENT_REQUIRED_FIELDS)
         return cls(
-            revision=payload["revision"],
-            total_buffered=payload["total_buffered"],
-            error_count=payload["error_count"],
-            paused=payload["paused"],
-            pending_while_paused=payload["pending_while_paused"],
+            revision=checked["revision"],
+            total_buffered=checked["total_buffered"],
+            error_count=checked["error_count"],
+            paused=checked["paused"],
+            pending_while_paused=checked["pending_while_paused"],
         )
 
     @classmethod
@@ -605,13 +713,20 @@ class LogsChangedEvent:
 
 
 class LogsProtocolHandler:
-    """App-free host dispatcher binding ``LogsViewService`` to ``ControlMessage`` frames."""
+    """App-free host dispatcher binding ``LogsViewService`` to ``ControlMessage`` frames.
+
+    Async transport callers (such as ``CanvasControlClient``) should use
+    :meth:`handle_message_async`, which chunks reseed backlog reconstruction
+    with event-loop yields (TASK-34966) and dispatches config persistence off
+    the event loop via ``asyncio.to_thread`` (TASK-21124).
+    """
 
     def __init__(
         self,
         service: LogsViewService,
         *,
         on_report_bug: Callable[[], bool] | None = None,
+        max_copy_bytes: int = MAX_LOGS_COPY_BYTES,
     ) -> None:
         """Create a Logs protocol handler.
 
@@ -620,9 +735,12 @@ class LogsProtocolHandler:
             on_report_bug: Optional narrow callback to trigger bug reporting;
                 returns True when accepted. ``None`` causes ``report_bug``
                 commands to return ``accepted=False, reason="bug_report_unavailable"``.
+            max_copy_bytes: UTF-8 byte cap for clipboard payloads returned over
+                the control channel.
         """
         self._service = service
         self._on_report_bug = on_report_bug
+        self._max_copy_bytes = max_copy_bytes
         self._revision = 0
 
     @property
@@ -654,18 +772,36 @@ class LogsProtocolHandler:
             pending_while_paused=self._service.pending_while_paused,
         )
 
-    def ingest_record(self, level: str, name: str, message: str) -> LogsChangedEvent:
-        """Append one live log record to the host service and emit a changed event."""
+    def ingest_record(
+        self,
+        level: str,
+        name: str,
+        message: str,
+        *,
+        sequence: int | None = None,
+    ) -> LogsChangedEvent | None:
+        """Append one live log record to the host service and emit a changed event.
+
+        When ``sequence`` is supplied and ``sequence <= service.seeded_through``,
+        the record was already captured in the most recent seed snapshot and is
+        skipped (mirroring ``LogsBufferHandler._display`` dedupe without a UI widget).
+        """
+        if sequence is not None and sequence <= self._service.seeded_through:
+            return None
         self._service.append_record(level, name, message)
         self._bump_revision()
         return self.build_changed_event()
 
+    def _prepare_reseed_backlog(self) -> tuple[tuple[str, str, str], ...]:
+        if self._service.persisted_filter_state is None:
+            self._service.restore_saved_filter()
+        backlog, _snap = self._service.seed_from_source(reset=True)
+        return backlog
+
     def handle_snapshot(self, request: LogsSnapshotRequest) -> LogsSnapshotResponse:
-        """Serve ``logs.snapshot.request``, optionally reseeding from the source buffer."""
+        """Serve ``logs.snapshot.request`` synchronously (unit tests & fixture export)."""
         if request.reseed:
-            if self._service.persisted_filter_state is None:
-                self._service.restore_saved_filter()
-            backlog, _snap = self._service.seed_from_source(reset=True)
+            backlog = self._prepare_reseed_backlog()
             if backlog:
                 rebuilt = [
                     LogRecord(level, name, msg) for level, name, msg in backlog
@@ -674,8 +810,34 @@ class LogsProtocolHandler:
             self._bump_revision()
         return self._snapshot_response()
 
-    def handle_command(self, request: LogsCommandRequest) -> LogsCommandResponse:
-        """Validate and apply one ``logs.command.request`` against the host service."""
+    async def handle_snapshot_async(
+        self, request: LogsSnapshotRequest
+    ) -> LogsSnapshotResponse:
+        """Serve ``logs.snapshot.request`` with chunked backfill yields (TASK-34966)."""
+        if request.reseed:
+            backlog = self._prepare_reseed_backlog()
+            if backlog:
+                chunk = max(1, self._service.backfill_chunk_records)
+                rebuilt: list[LogRecord] = []
+                for idx in range(0, len(backlog), chunk):
+                    rebuilt.extend(
+                        LogRecord(level, name, msg)
+                        for level, name, msg in backlog[idx : idx + chunk]
+                    )
+                    await asyncio.sleep(0)
+                self._service.prepend_backfill(rebuilt)
+            self._bump_revision()
+        return self._snapshot_response()
+
+    def _apply_command_and_plan_persist(
+        self, request: LogsCommandRequest
+    ) -> tuple[LogsCommandResponse, dict[str, str] | None]:
+        """Mutate in-memory service state and return ``(draft_response, pending_write)``.
+
+        Note: ``set_level`` and ``set_filter`` with persistence enabled write
+        both filter keys as one batched snapshot (matching TASK-21124), so a
+        dirty ``filter_text`` is persisted together with a level-chip change.
+        """
         action = request.action
         if action == "set_level":
             assert request.level_chip is not None
@@ -683,18 +845,21 @@ class LogsProtocolHandler:
             if changed:
                 self._service.mark_filter_dirty()
                 self._bump_revision()
-            persisted = False
             should_persist = True if request.persist is None else request.persist
-            if should_persist:
-                pending = self._service.take_pending_persist_snapshot()
-                if pending is not None:
-                    persisted = self._service.write_filter_state(pending)
-            return LogsCommandResponse(
-                action=action,
-                accepted=True,
-                revision=self._revision,
-                snapshot=self._snapshot_response(),
-                persisted=persisted,
+            pending = (
+                self._service.take_pending_persist_snapshot()
+                if should_persist
+                else None
+            )
+            return (
+                LogsCommandResponse(
+                    action=action,
+                    accepted=True,
+                    revision=self._revision,
+                    snapshot=self._snapshot_response(),
+                    persisted=False,
+                ),
+                pending,
             )
 
         if action == "set_filter":
@@ -703,18 +868,21 @@ class LogsProtocolHandler:
                 self._service.set_filter_text(request.filter_text)
                 self._service.mark_filter_dirty()
                 self._bump_revision()
-            persisted = False
             should_persist = False if request.persist is None else request.persist
-            if should_persist:
-                pending = self._service.take_pending_persist_snapshot()
-                if pending is not None:
-                    persisted = self._service.write_filter_state(pending)
-            return LogsCommandResponse(
-                action=action,
-                accepted=True,
-                revision=self._revision,
-                snapshot=self._snapshot_response(),
-                persisted=persisted,
+            pending = (
+                self._service.take_pending_persist_snapshot()
+                if should_persist
+                else None
+            )
+            return (
+                LogsCommandResponse(
+                    action=action,
+                    accepted=True,
+                    revision=self._revision,
+                    snapshot=self._snapshot_response(),
+                    persisted=False,
+                ),
+                pending,
             )
 
         if action == "set_paused":
@@ -722,79 +890,131 @@ class LogsProtocolHandler:
             if request.paused != self._service.paused:
                 self._service.set_paused(request.paused)
                 self._bump_revision()
-            return LogsCommandResponse(
-                action=action,
-                accepted=True,
-                revision=self._revision,
-                snapshot=self._snapshot_response(),
+            return (
+                LogsCommandResponse(
+                    action=action,
+                    accepted=True,
+                    revision=self._revision,
+                    snapshot=self._snapshot_response(),
+                ),
+                None,
             )
 
         if action == "toggle_pause":
             self._service.set_paused(not self._service.paused)
             self._bump_revision()
-            return LogsCommandResponse(
-                action=action,
-                accepted=True,
-                revision=self._revision,
-                snapshot=self._snapshot_response(),
+            return (
+                LogsCommandResponse(
+                    action=action,
+                    accepted=True,
+                    revision=self._revision,
+                    snapshot=self._snapshot_response(),
+                ),
+                None,
             )
 
         if action == "flush_filter":
             pending = self._service.take_pending_persist_snapshot()
-            persisted = (
-                self._service.write_filter_state(pending)
-                if pending is not None
-                else False
-            )
-            return LogsCommandResponse(
-                action=action,
-                accepted=True,
-                revision=self._revision,
-                persisted=persisted,
+            return (
+                LogsCommandResponse(
+                    action=action,
+                    accepted=True,
+                    revision=self._revision,
+                    persisted=False,
+                ),
+                pending,
             )
 
         if action == "copy_visible":
             copy_view = LogsCopyView.from_copy_payload(
-                self._service.build_copy_visible()
+                self._service.build_copy_visible(),
+                max_bytes=self._max_copy_bytes,
             )
-            return LogsCommandResponse(
-                action=action,
-                accepted=True,
-                revision=self._revision,
-                copy=copy_view,
+            return (
+                LogsCommandResponse(
+                    action=action,
+                    accepted=True,
+                    revision=self._revision,
+                    copy=copy_view,
+                ),
+                None,
             )
 
         if action == "copy_all":
             copy_view = LogsCopyView.from_copy_payload(
-                self._service.build_copy_all()
+                self._service.build_copy_all(),
+                max_bytes=self._max_copy_bytes,
             )
-            return LogsCommandResponse(
-                action=action,
-                accepted=True,
-                revision=self._revision,
-                copy=copy_view,
+            return (
+                LogsCommandResponse(
+                    action=action,
+                    accepted=True,
+                    revision=self._revision,
+                    copy=copy_view,
+                ),
+                None,
             )
 
         if action == "report_bug":
             if self._on_report_bug is None:
-                return LogsCommandResponse(
-                    action=action,
-                    accepted=False,
-                    revision=self._revision,
-                    reason="bug_report_unavailable",
+                return (
+                    LogsCommandResponse(
+                        action=action,
+                        accepted=False,
+                        revision=self._revision,
+                        reason="bug_report_unavailable",
+                    ),
+                    None,
                 )
             ok = bool(self._on_report_bug())
-            return LogsCommandResponse(
-                action=action,
-                accepted=ok,
-                revision=self._revision,
-                reason=None if ok else "bug_report_refused",
+            return (
+                LogsCommandResponse(
+                    action=action,
+                    accepted=ok,
+                    revision=self._revision,
+                    reason=None if ok else "bug_report_refused",
+                ),
+                None,
             )
 
         raise ControlProtocolError("invalid_logs_action")
 
+    def handle_command(self, request: LogsCommandRequest) -> LogsCommandResponse:
+        """Validate and apply one ``logs.command.request`` synchronously."""
+        draft, pending = self._apply_command_and_plan_persist(request)
+        if pending is None:
+            return draft
+        persisted = self._service.write_filter_state(pending)
+        return LogsCommandResponse(
+            action=draft.action,
+            accepted=draft.accepted,
+            revision=draft.revision,
+            snapshot=draft.snapshot,
+            copy=draft.copy,
+            persisted=persisted,
+            reason=draft.reason,
+        )
+
+    async def handle_command_async(
+        self, request: LogsCommandRequest
+    ) -> LogsCommandResponse:
+        """Validate and apply one command, offloading config writes via ``to_thread``."""
+        draft, pending = self._apply_command_and_plan_persist(request)
+        if pending is None:
+            return draft
+        persisted = await asyncio.to_thread(self._service.write_filter_state, pending)
+        return LogsCommandResponse(
+            action=draft.action,
+            accepted=draft.accepted,
+            revision=draft.revision,
+            snapshot=draft.snapshot,
+            copy=draft.copy,
+            persisted=persisted,
+            reason=draft.reason,
+        )
+
     def handle_message(self, message: ControlMessage) -> ControlMessage:
-        """Dispatch a decoded ``ControlMessage`` and return its typed reply envelope."""
+        """Dispatch a decoded ``ControlMessage`` synchronously."""
         if message.message_type == "logs.snapshot.request":
             req = LogsSnapshotRequest.from_control_message(message)
             resp = self.handle_snapshot(req)
@@ -802,6 +1022,18 @@ class LogsProtocolHandler:
         if message.message_type == "logs.command.request":
             cmd = LogsCommandRequest.from_control_message(message)
             resp = self.handle_command(cmd)
+            return resp.to_control_message(message.request_id)
+        raise ControlProtocolError("unsupported_type")
+
+    async def handle_message_async(self, message: ControlMessage) -> ControlMessage:
+        """Dispatch a decoded ``ControlMessage`` asynchronously without blocking the loop."""
+        if message.message_type == "logs.snapshot.request":
+            req = LogsSnapshotRequest.from_control_message(message)
+            resp = await self.handle_snapshot_async(req)
+            return resp.to_control_message(message.request_id)
+        if message.message_type == "logs.command.request":
+            cmd = LogsCommandRequest.from_control_message(message)
+            resp = await self.handle_command_async(cmd)
             return resp.to_control_message(message.request_id)
         raise ControlProtocolError("unsupported_type")
 
@@ -851,6 +1083,7 @@ def export_logs_protocol_fixtures() -> dict[str, dict[str, Any]]:
         ),
     )
     sample_all_lines = tuple(message for _lvl, _name, message in sample_records)
+    deadline = FIXTURE_REQUEST_DEADLINE_MS
 
     fixtures: dict[str, dict[str, Any]] = {}
 
@@ -859,10 +1092,19 @@ def export_logs_protocol_fixtures() -> dict[str, dict[str, Any]]:
         read_setting=_read_setting, save_settings=_save_settings
     )
     empty_handler = LogsProtocolHandler(empty_service)
-    req_empty = LogsSnapshotRequest(reseed=False).to_control_message("logs-snap-1")
+    req_empty = LogsSnapshotRequest(reseed=False).to_control_message(
+        "logs-snap-1", deadline_ms=deadline
+    )
     fixtures["logs_snapshot_request.json"] = _envelope_dict(req_empty)
     fixtures["logs_snapshot_response_empty.json"] = _envelope_dict(
         empty_handler.handle_message(req_empty)
+    )
+    fixtures["logs_command_copy_visible_empty_response.json"] = _envelope_dict(
+        empty_handler.handle_message(
+            LogsCommandRequest(action="copy_visible").to_control_message(
+                "logs-cmd-empty-copy", deadline_ms=deadline
+            )
+        )
     )
 
     # 2. Populated snapshot via reseed=True.
@@ -873,25 +1115,27 @@ def export_logs_protocol_fixtures() -> dict[str, dict[str, Any]]:
         save_settings=_save_settings,
     )
     handler = LogsProtocolHandler(live_service)
-    req_reseed = LogsSnapshotRequest(reseed=True).to_control_message("logs-snap-2")
+    req_reseed = LogsSnapshotRequest(reseed=True).to_control_message(
+        "logs-snap-2", deadline_ms=deadline
+    )
     fixtures["logs_snapshot_reseed_request.json"] = _envelope_dict(req_reseed)
     fixtures["logs_snapshot_response_populated.json"] = _envelope_dict(
         handler.handle_message(req_reseed)
     )
 
-    # 3. Command: set_level -> error (persisted=True).
+    # 3. Command: set_level -> error (persisted=True by default).
     cmd_level = LogsCommandRequest(
         action="set_level", level_chip="error"
-    ).to_control_message("logs-cmd-1")
+    ).to_control_message("logs-cmd-1", deadline_ms=deadline)
     fixtures["logs_command_set_level_request.json"] = _envelope_dict(cmd_level)
     fixtures["logs_command_set_level_response.json"] = _envelope_dict(
         handler.handle_message(cmd_level)
     )
 
-    # 4. Command: set_filter -> "voice" (default persist=False).
+    # 4. Command: set_filter -> "voice" (default persist=False) + explicit persist=True variant.
     cmd_filter = LogsCommandRequest(
         action="set_filter", filter_text="voice"
-    ).to_control_message("logs-cmd-2")
+    ).to_control_message("logs-cmd-2", deadline_ms=deadline)
     fixtures["logs_command_set_filter_request.json"] = _envelope_dict(cmd_filter)
     fixtures["logs_command_set_filter_response.json"] = _envelope_dict(
         handler.handle_message(cmd_filter)
@@ -899,16 +1143,34 @@ def export_logs_protocol_fixtures() -> dict[str, dict[str, Any]]:
 
     # 5. Command: flush_filter (persists pending filter_text).
     cmd_flush = LogsCommandRequest(action="flush_filter").to_control_message(
-        "logs-cmd-3"
+        "logs-cmd-3", deadline_ms=deadline
     )
     fixtures["logs_command_flush_filter_request.json"] = _envelope_dict(cmd_flush)
     fixtures["logs_command_flush_filter_response.json"] = _envelope_dict(
         handler.handle_message(cmd_flush)
     )
 
-    # 6. Command: toggle_pause -> paused=True, then live record -> logs.changed.
+    cmd_filter_persist = LogsCommandRequest(
+        action="set_filter", filter_text="voice failed", persist=True
+    ).to_control_message("logs-cmd-3b", deadline_ms=deadline)
+    fixtures["logs_command_set_filter_persist_request.json"] = _envelope_dict(
+        cmd_filter_persist
+    )
+    fixtures["logs_command_set_filter_persist_response.json"] = _envelope_dict(
+        handler.handle_message(cmd_filter_persist)
+    )
+
+    # 6. Commands: set_paused (idempotent) + toggle_pause, then live record -> logs.changed.
+    cmd_set_paused = LogsCommandRequest(
+        action="set_paused", paused=True
+    ).to_control_message("logs-cmd-4a", deadline_ms=deadline)
+    fixtures["logs_command_set_paused_request.json"] = _envelope_dict(cmd_set_paused)
+    fixtures["logs_command_set_paused_response.json"] = _envelope_dict(
+        handler.handle_message(cmd_set_paused)
+    )
+
     cmd_pause = LogsCommandRequest(action="toggle_pause").to_control_message(
-        "logs-cmd-4"
+        "logs-cmd-4", deadline_ms=deadline
     )
     fixtures["logs_command_toggle_pause_request.json"] = _envelope_dict(cmd_pause)
     fixtures["logs_command_toggle_pause_response.json"] = _envelope_dict(
@@ -918,35 +1180,54 @@ def export_logs_protocol_fixtures() -> dict[str, dict[str, Any]]:
         "CRITICAL",
         "tldw.app.db",
         "2026-12-23 09:00:04 - tldw.app.db - CRITICAL - db locked",
+        sequence=5,
     )
+    assert changed is not None
     fixtures["logs_changed_event.json"] = _envelope_dict(
         changed.to_control_message("logs-evt-1")
     )
 
     # 7. Command: copy_visible & copy_all.
     cmd_copy_vis = LogsCommandRequest(action="copy_visible").to_control_message(
-        "logs-cmd-5"
+        "logs-cmd-5", deadline_ms=deadline
     )
     fixtures["logs_command_copy_visible_request.json"] = _envelope_dict(cmd_copy_vis)
     fixtures["logs_command_copy_visible_response.json"] = _envelope_dict(
         handler.handle_message(cmd_copy_vis)
     )
     cmd_copy_all = LogsCommandRequest(action="copy_all").to_control_message(
-        "logs-cmd-6"
+        "logs-cmd-6", deadline_ms=deadline
     )
     fixtures["logs_command_copy_all_request.json"] = _envelope_dict(cmd_copy_all)
     fixtures["logs_command_copy_all_response.json"] = _envelope_dict(
         handler.handle_message(cmd_copy_all)
     )
 
-    # 8. Command: report_bug when unavailable -> accepted=False.
-    cmd_bug = LogsCommandRequest(action="report_bug").to_control_message("logs-cmd-7")
+    # 8. Command: report_bug when unavailable vs accepted.
+    cmd_bug = LogsCommandRequest(action="report_bug").to_control_message(
+        "logs-cmd-7", deadline_ms=deadline
+    )
     fixtures["logs_command_report_bug_request.json"] = _envelope_dict(cmd_bug)
     fixtures["logs_command_report_bug_refused_response.json"] = _envelope_dict(
         handler.handle_message(cmd_bug)
     )
+    bug_enabled_handler = LogsProtocolHandler(live_service, on_report_bug=lambda: True)
+    fixtures["logs_command_report_bug_accepted_response.json"] = _envelope_dict(
+        bug_enabled_handler.handle_message(cmd_bug)
+    )
 
-    # 9. Capped + paused snapshot fixture (verifies render cap + truncation status).
+    # 9. Canonical control.error reply frame (returned by host on refused commands).
+    fixtures["logs_control_error_response.json"] = _envelope_dict(
+        ControlMessage(
+            version=CONTROL_PROTOCOL_VERSION,
+            message_type="control.error",
+            request_id="logs-cmd-bad",
+            deadline_ms=None,
+            payload={"code": "invalid_logs_action"},
+        )
+    )
+
+    # 10. Capped + paused snapshot fixture (verifies render cap + truncation status).
     capped_service = LogsViewService(
         max_records=100,
         max_rendered_lines=2,
@@ -970,13 +1251,16 @@ def export_logs_protocol_fixtures() -> dict[str, dict[str, Any]]:
     )
     fixtures["logs_snapshot_response_capped_paused.json"] = _envelope_dict(
         capped_handler.handle_message(
-            LogsSnapshotRequest(reseed=False).to_control_message("logs-snap-3")
+            LogsSnapshotRequest(reseed=False).to_control_message(
+                "logs-snap-3", deadline_ms=deadline
+            )
         )
     )
 
-    # 10. Negative-control invalid command cases (shared by Python & Rust tests).
+    # 11. Negative-control invalid command cases (shared by Python & Rust tests).
     fixtures["logs_invalid_commands.json"] = {
         "schema_version": LOGS_PROTOCOL_SCHEMA_VERSION,
+        "max_filter_text_chars": MAX_LOGS_FILTER_TEXT_CHARS,
         "cases": [
             {
                 "name": "unknown_action",
@@ -1003,10 +1287,18 @@ def export_logs_protocol_fixtures() -> dict[str, dict[str, Any]]:
                 "expected_error": "invalid_logs_filter_text",
             },
             {
-                "name": "set_filter_too_long",
+                "name": "set_filter_too_long_ascii",
                 "payload": {
                     "action": "set_filter",
                     "filter_text": "x" * (MAX_LOGS_FILTER_TEXT_CHARS + 1),
+                },
+                "expected_error": "invalid_logs_filter_text",
+            },
+            {
+                "name": "set_filter_too_long_non_ascii_codepoints",
+                "payload": {
+                    "action": "set_filter",
+                    "filter_text": "é" * (MAX_LOGS_FILTER_TEXT_CHARS + 1),
                 },
                 "expected_error": "invalid_logs_filter_text",
             },
@@ -1038,3 +1330,15 @@ def write_logs_protocol_fixtures(directory: Path) -> list[Path]:
         )
         written.append(path)
     return written
+
+
+if __name__ == "__main__":
+    default_dir = (
+        Path(__file__).resolve().parents[2]
+        / "Tests"
+        / "fixtures"
+        / "protocol"
+        / "logs"
+    )
+    paths = write_logs_protocol_fixtures(default_dir)
+    print(f"Wrote {len(paths)} Logs protocol fixtures to {default_dir}")

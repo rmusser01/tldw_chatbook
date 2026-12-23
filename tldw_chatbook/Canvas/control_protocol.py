@@ -601,34 +601,6 @@ async def _read_message(reader: asyncio.StreamReader) -> ControlMessage:
         raise ControlProtocolError("connection_closed") from None
 
 
-def _enqueue_coalescable_event(
-    queue: asyncio.Queue[ControlMessage], message: ControlMessage
-) -> None:
-    """Enqueue a coalescable event without faulting on overflow (ADR-385 Rule 4).
-
-    Drops any older queued event of the same ``message_type`` so the newer
-    event supersedes it. If the queue is still full of non-coalescable events,
-    the new coalescable event is dropped; a snapshot reconciles the view.
-    """
-    retained: list[ControlMessage] = []
-    for _ in range(queue.qsize()):
-        try:
-            existing = queue.get_nowait()
-        except asyncio.QueueEmpty:
-            break
-        if existing.message_type != message.message_type:
-            retained.append(existing)
-    for existing in retained:
-        try:
-            queue.put_nowait(existing)
-        except asyncio.QueueFull:
-            break
-    try:
-        queue.put_nowait(message)
-    except asyncio.QueueFull:
-        pass
-
-
 async def _write_message(
     writer: asyncio.StreamWriter,
     lock: asyncio.Lock,
@@ -673,6 +645,10 @@ class _ChildState:
         default_factory=OrderedDict, repr=False
     )
     event_cursor: int = 0
+    coalesced_events: OrderedDict[str, ControlMessage] = field(
+        default_factory=OrderedDict, repr=False
+    )
+    coalesced_ready: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
 
 
 class CanvasControlBroker:
@@ -755,6 +731,7 @@ class CanvasControlBroker:
         state.secret = ""
         state.connected.clear()
         state.host_events.close()
+        state.coalesced_ready.set()
         for pending in state.pending.values():
             if not pending.future.done():
                 pending.future.set_exception(ControlProtocolError(code))
@@ -878,9 +855,30 @@ class CanvasControlBroker:
                         None,
                         event["payload"],
                     )
+                if state.coalesced_events:
+                    _key, coalesced = state.coalesced_events.popitem(last=False)
+                    if not state.coalesced_events:
+                        state.coalesced_ready.clear()
+                    return coalesced
                 if state.host_events.closed:
                     raise ControlProtocolError("connection_closed")
-                await state.host_events.wait_changed(state.event_cursor)
+                state.coalesced_ready.clear()
+                host_wait = asyncio.create_task(
+                    state.host_events.wait_changed(state.event_cursor)
+                )
+                coalesced_wait = asyncio.create_task(state.coalesced_ready.wait())
+                try:
+                    _done, pending = await asyncio.wait(
+                        {host_wait, coalesced_wait},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                finally:
+                    for task in (host_wait, coalesced_wait):
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(
+                        host_wait, coalesced_wait, return_exceptions=True
+                    )
 
         return await asyncio.wait_for(observe(), timeout)
 
@@ -957,6 +955,10 @@ class CanvasControlBroker:
                 ):
                     raise ControlProtocolError("child_revoked")
                 if message.message_type in _CHILD_EVENT_TYPES:
+                    if message.message_type in _COALESCABLE_EVENT_TYPES:
+                        state.coalesced_events[message.message_type] = message
+                        state.coalesced_ready.set()
+                        continue
                     sequence = state.host_events.publish(
                         message.message_type, dict(message.payload)
                     )

@@ -4,7 +4,7 @@
     "accepted": false,
     "action": "report_bug",
     "reason": "bug_report_unavailable",
-    "revision": 5
+    "revision": 7
   },
   "request_id": "logs-cmd-7",
   "type": "logs.command.response",

@@ -1,0 +1,17 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "accepted": true,
+    "action": "copy_visible",
+    "copy": {
+      "count": 0,
+      "notice": "Nothing to copy — no log lines match the current filter.",
+      "ok": false,
+      "text": ""
+    },
+    "revision": 0
+  },
+  "request_id": "logs-cmd-empty-copy",
+  "type": "logs.command.response",
+  "version": 2
+}
