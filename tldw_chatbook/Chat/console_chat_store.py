@@ -20181,6 +20181,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     and message.thinking is not None
                 )
                 or force_stable_message_id
+                or self._is_delegated_message(message)
             )
             else None,
             parent_message_id=parent_persisted_id,

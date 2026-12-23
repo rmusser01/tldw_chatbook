@@ -413,6 +413,8 @@ class MessageMetadata:
             from or rewritten by an older build arrives without it.
         reasoning_prefill_retry_required: A failed generation requires its
             original in-memory reasoning prefill for exact replay.
+        delegated_run_id: The agent run started for a ``queued_delegation``
+            row. Copies of that row keep the origin without the link.
 
     Raises:
         ValueError: If ``transcript_status`` or ``origin`` is outside its
@@ -436,12 +438,18 @@ class MessageMetadata:
     mixin_attempt_id: str | None = None
     mixin_snapshot_schema_version: int | None = None
     reasoning_prefill_retry_required: bool = False
+    delegated_run_id: str | None = None
 
     def __post_init__(self) -> None:
         if (self.origin == MESSAGE_ORIGIN_AGENT_CHAT_START) != isinstance(
             self.agent_chat_start, AgentChatStartMetadata
         ):
             raise ValueError("machine origin requires exact chat-start provenance")
+        if self.delegated_run_id is not None and (
+            self.origin != MESSAGE_ORIGIN_QUEUED_DELEGATION
+            or not _valid_run_id(self.delegated_run_id)
+        ):
+            raise ValueError("delegated_run_id requires a delegated row's run")
         if self.transcript_status not in TRANSCRIPT_STATUSES:
             raise ValueError(
                 "transcript_status must be one of "
@@ -525,6 +533,8 @@ class MessageMetadata:
             del payload["reasoning_prefill_retry_required"]
         if self.agent_chat_start is None:
             del payload["agent_chat_start"]
+        if self.delegated_run_id is None:
+            del payload["delegated_run_id"]
         if self.mixin_attempt_id is None:
             del payload["mixin_attempt_id"]
             del payload["mixin_snapshot_schema_version"]
@@ -591,6 +601,7 @@ class MessageMetadata:
                 # Corrupt machine requests remain untrusted on every reader,
                 # including readers that use a missing metadata value as human.
                 return cls(origin=MESSAGE_ORIGIN_UNTRUSTED)
+        run_id = data.get("delegated_run_id")
         template_kind = _as_template_kind(data.get("template_kind"))
         template_source = _as_template_source(
             template_kind, data.get("template_source")
@@ -620,6 +631,12 @@ class MessageMetadata:
                 mixin_snapshot_schema_version=data.get("mixin_snapshot_schema_version"),
                 reasoning_prefill_retry_required=_as_bool(
                     data.get("reasoning_prefill_retry_required")
+                ),
+                delegated_run_id=(
+                    run_id
+                    if data.get("origin") == MESSAGE_ORIGIN_QUEUED_DELEGATION
+                    and _valid_run_id(run_id)
+                    else None
                 ),
             )
         except ValueError:
@@ -655,6 +672,10 @@ def format_provider_history_text(
             + text
         )
     return text
+
+
+def _valid_run_id(value: Any) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= 256
 
 
 def _as_text(value: Any) -> str:
