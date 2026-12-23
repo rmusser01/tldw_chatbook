@@ -117,15 +117,43 @@ class _RestoreRequest(BaseModel):
 class ArchiveRecoveryRuntime:
     """One application owner; every asynchronous method runs on its loop."""
 
-    def __init__(self, app: Any) -> None:
-        self.app = app
+    def __init__(
+        self,
+        app: Any = None,
+        *,
+        notify: Callable[..., Any] | None = None,
+        read_chat_service: Callable[[], Any] | None = None,
+        read_workspace_registry: Callable[[], Any] | None = None,
+        read_target: Callable[[str], Awaitable[Any]] | None = None,
+        run_restore: Callable[..., Awaitable[RecoveryOutcome]] | None = None,
+    ) -> None:
+        self._notify = (
+            notify
+            if notify is not None
+            else (lambda *args, **kwargs: app.notify(*args, **kwargs))
+        )
+        self._read_chat_service = (
+            read_chat_service
+            if read_chat_service is not None
+            else (lambda: app.local_chat_conversation_service)
+        )
+        self._read_workspace_registry = (
+            read_workspace_registry
+            if read_workspace_registry is not None
+            else (lambda: app.workspace_registry_service)
+        )
         try:
             self.loop = asyncio.get_running_loop()
         except RuntimeError:
             self.loop = None
         self.owner_thread = get_ident()
         self.results = ArchiveResultStore()
-        self.coordinator = ArchiveRecoveryCoordinator(app, self.results)
+        self.coordinator = ArchiveRecoveryCoordinator(
+            app if read_target is None or run_restore is None else None,
+            self.results,
+            read_target=read_target,
+            run_restore=run_restore,
+        )
         self.prepare_view: Callable[[], Awaitable[None]] | None = None
         self.present_results: Callable[[ArchiveRecoveryPresentation], object] | None = (
             None
@@ -179,7 +207,7 @@ class ArchiveRecoveryRuntime:
         if receipt.admitted and outcome:
             # These strings contain only app-generated outcome text, never stored
             # titles, transcript bodies or exception details. No navigation/send.
-            self.app.notify(
+            self._notify(
                 f"{outcome.message} Chat: {'restored' if outcome.chat_changed else 'unchanged'}. "
                 f"Workspace: {'restored' if outcome.workspace_changed else 'unchanged'}.",
                 markup=False,
@@ -388,8 +416,8 @@ class ArchiveRecoveryRuntime:
                 )
             request = original
         service = ArchiveSearchService(
-            self.app.local_chat_conversation_service,
-            self.app.workspace_registry_service,
+            self._read_chat_service(),
+            self._read_workspace_registry(),
         )
 
         async def read() -> Any:
