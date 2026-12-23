@@ -933,17 +933,17 @@ async def test_first_save_handoff_refuses_changed_authoritative_identity(
 
 @pytest.mark.asyncio
 async def test_machine_lineage_stays_out_of_human_hook_and_history(stop_case):
-    from tldw_chatbook.Chat.prompt_history import PromptHistory
+    from Tests.Chat.test_console_prompt_queue_coordinator import RecordingPromptHistory
 
     case = stop_case
-    history = PromptHistory(case.entered.parent / "prompt_history.jsonl")
+    history = RecordingPromptHistory()
     case.controller.prompt_history = history
     case.install([{"continuation": {"message": "x" * 4096}}], observe_prompt=True)
     _, pending = case.submit()
     await pending
     assert len(case.gateway.payloads) == 4
     assert (case.entered.parent / "prompts").read_text().splitlines() == ["prompt"]
-    assert history.entry_texts() == ("hello",)
+    assert history.items == ["hello"]
     events = [json.loads(row) for row in case.events.read_text().splitlines()]
     assert [event["initiator"] for event in events] == [
         "manual",

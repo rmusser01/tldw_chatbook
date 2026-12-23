@@ -21,7 +21,6 @@ from textual.widgets import Static
 from Tests.UI.test_console_native_chat_flow import (
     _configure_native_ready_console,
 )
-from Tests.UI.app_factory import attach_chachanotes_db
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
@@ -430,43 +429,35 @@ async def test_console_up_down_recall_gated_to_boundary_rows(tmp_path, monkeypat
 
 
 @pytest.mark.asyncio
-async def test_console_send_records_to_shared_prompt_history(tmp_path, monkeypatch):
+async def test_console_send_records_to_shared_prompt_history(monkeypatch):
     """An accepted send lands once in the JSONL store the composer reads."""
-    from Tests.UI.test_console_native_chat_flow import CapturingGateway
+    from Tests.UI.test_console_received_intent_feedback import (
+        _received_console_case,
+        _until,
+    )
+    from Tests.UI.test_console_temporary_capture_flow import _send_draft
 
-    history_path = tmp_path / "prompt_history.jsonl"
-    gateway = CapturingGateway()
-    app = _build_test_app()
-    # TASK-39166: the history now takes its default path lazily; the app seam
-    # gives the Console this file instead.
-    app.console_prompt_history_factory = lambda: PromptHistory(history_path)
-    attach_chachanotes_db(app)
-    _configure_native_ready_console(app)
-    app.console_provider_gateway_factory = lambda: gateway
-    host = ConsoleHarness(app)
+    async with _received_console_case(
+        monkeypatch, "shared-prompt-history", durable=True
+    ) as case:
+        case.probe.release.set()
+        history = case.runtime.ensure_prompt_history()
+        composer = case.console._console_composer_or_none()
+        assert composer._prompt_history is history
+        await history.append("older prompt")
+        assert composer.recall_history_previous()
+        assert await _until(lambda: composer._history_index == -1, 5)
 
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _send_draft(case, "record this send")
+        assert await _until(lambda: history.size == 2, 60)
 
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        composer.focus()
-        await pilot.pause(0.3)
-
-        composer.load_draft("record this send")
-        await pilot.pause(0.1)
-        await pilot.press("enter")
-        for _ in range(50):
-            await pilot.pause(0.1)
-            if history_path.exists() and history_path.read_text().strip():
-                break
-
-        lines = history_path.read_text(encoding="utf-8").splitlines()
-        assert len(lines) == 1
-        assert json.loads(lines[0])["input"] == "record this send"
-
+        lines = history.path.read_text(encoding="utf-8").splitlines()
+        assert [json.loads(line)["input"] for line in lines] == [
+            "older prompt",
+            "record this send",
+        ]
         # The accepted send also ended history navigation at the live draft.
-        assert composer._history_index == 0
+        assert await _until(lambda: composer._history_index == 0, 5)
 
 
 @pytest.mark.asyncio
@@ -490,4 +481,28 @@ async def test_recall_finishing_after_a_chat_switch_changes_nothing():
     release.set()
     await recall
     assert composer.draft_text() == ""
+    assert composer._history_index == 0
+
+
+@pytest.mark.asyncio
+async def test_a_completion_on_a_recalled_command_keeps_the_unsent_draft():
+    composer = ConsoleComposerBar()
+    composer.set_prompt_history(_seeded_history("/mod"))
+    composer.load_draft("my long unsent message")
+    await composer._move_history(-1)
+    composer.replace_draft_via_completion("/model ")
+    assert composer.draft_text() == "/model "
+    await composer._move_history(1)
+    assert composer.draft_text() == "my long unsent message"
+
+
+@pytest.mark.asyncio
+async def test_a_draft_emptied_in_the_background_ends_its_recall():
+    """Otherwise ghost text stays off and Up skips the newest prompt."""
+    composer = ConsoleComposerBar()
+    composer.set_prompt_history(_seeded_history("oldest", "newest"))
+    await composer._move_history(-1)
+    banked = composer.export_undo_history()
+    composer.load_draft("")
+    composer.restore_undo_history(banked)
     assert composer._history_index == 0

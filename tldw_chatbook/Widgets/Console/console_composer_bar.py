@@ -983,8 +983,8 @@ class ConsoleComposerBar(Horizontal):
         #: Recall index: 0 is the live draft (stashed in the history while
         #: navigating), negatives walk backwards through stored entries.
         self._history_index: int = 0
-        #: Set when recall or ghost text adds a Temporary Chat's history to the
-        #: draft; the session controller clears it when a chat switch begins.
+        #: Set when recall, ghost text or undo brings a Temporary Chat's text
+        #: into the draft; the session controller clears it as a switch begins.
         self.private_text_added: bool = False
         # Process-memory-only input provenance. Text alone can never set either
         # bit; only the physical printable-key branch advances stage one into
@@ -4546,13 +4546,14 @@ class ConsoleComposerBar(Horizontal):
             text: The completion's full-draft replacement text.
         """
         self._record_undo_snapshot(coalesce=False)
-        banked = self.export_undo_history()
+        banked, recall_index = self.export_undo_history(), self._history_index
         self.load_draft(text)
         # `load_draft` wiped the stacks; reinstate the banked ones (their
         # bundled "current" is the PRE-accept draft, which no longer matches
         # `draft_text()`, so `restore_undo_history` re-adopts only the
         # stacks and leaves the accepted text in place).
         self.restore_undo_history(banked)
+        self._history_index = recall_index  # Down still reaches the unsent draft.
 
     def load_draft(self, text: str, *, defer_action_state: bool = False) -> None:
         """Replace the native Console draft with literal text.
@@ -4931,6 +4932,7 @@ class ConsoleComposerBar(Horizontal):
         token edge (0 or the full text length) it was nearer to, rather
         than restored verbatim into what is now the middle of a token.
         """
+        self.private_text_added = getattr(self._prompt_history, "temporary", False)
         self._clear_raw_cli_provenance()
         self._clear_draft_selection()
         text_length = len(snapshot.text)
@@ -5067,7 +5069,10 @@ class ConsoleComposerBar(Horizontal):
         )
         index, unsent = getattr(undo_entries, "recall", (0, ""))
         # Only over the draft it was left on; keys typed while leaving moved on.
-        resumed = index and current.text.startswith(self.draft_text())
+        draft = self.draft_text()
+        resumed = index and (
+            draft == current.text or (draft and current.text.startswith(draft))
+        )
         self._history_index = index if resumed else 0
         if resumed and self._prompt_history is not None:
             self._prompt_history.stash_draft(unsent)

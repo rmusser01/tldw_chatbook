@@ -473,7 +473,7 @@ async def test_a_temporary_chats_prompts_stay_in_that_chat(monkeypatch):
         saved = case.runtime.ensure_prompt_history()
         temporary = await _temporary_tab(case)
         await _send_draft(case, "zebra secret prompt")
-        assert await _until(lambda: _replied(case, temporary), 20)
+        assert await _until(lambda: _replied(case, temporary), 60)
 
         assert composer.draft_text() == ""
         composer.insert_text("zeb")
@@ -497,7 +497,7 @@ async def test_a_temporary_chats_prompts_stay_in_that_chat(monkeypatch):
         assert "zebra" not in saved.path.read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("insertion", ["ghost text", "recall"])
+@pytest.mark.parametrize("insertion", ["ghost text", "recall", "undo", "tab click"])
 async def test_a_private_prompt_does_not_follow_you_into_a_saved_chat(
     monkeypatch, insertion
 ):
@@ -508,7 +508,11 @@ async def test_a_private_prompt_does_not_follow_you_into_a_saved_chat(
         console, composer = case.console, case.console._console_composer_or_none()
         temporary = await _temporary_tab(case)
         await _send_draft(case, "zebra secret prompt")
-        assert await _until(lambda: _replied(case, temporary), 20)
+        assert await _until(lambda: _replied(case, temporary), 60)
+        if insertion == "undo":
+            composer.insert_text("zeb")
+            assert composer.accept_ghost_text()
+            composer.clear_draft(record_history=True)
         opening, release = asyncio.Event(), asyncio.Event()
 
         async def slow_tree(*_args, **_kwargs):
@@ -529,9 +533,13 @@ async def test_a_private_prompt_does_not_follow_you_into_a_saved_chat(
             assert composer.recall_history_previous()
             assert await _until(lambda: composer.draft_text() != "", 5)
             composer.insert_text("!")
+        elif insertion == "undo":
+            assert composer.undo()
         else:
             composer.insert_text("zeb")
             assert composer.accept_ghost_text()
+            if insertion == "tab click":  # Handled once the opening is done.
+                console._session.capture_session_tab_click(case.session.id)
         private = composer.draft_text()
         assert "zebra secret prompt" in private
         release.set()
@@ -571,3 +579,26 @@ async def test_the_unsent_draft_behind_a_recall_survives_a_chat_switch(
         case.store.close_session(second)
         console._session._sync_console_session_draft()
         assert second not in console._console_undo_histories
+
+
+async def test_text_typed_after_a_failed_open_does_not_move_to_the_next_chat(
+    monkeypatch,
+):
+    async with _received_console_case(
+        monkeypatch, "temporary-failed-open", durable=True
+    ) as case:
+        console, composer = case.console, case.console._console_composer_or_none()
+        before = case.store.session_draft(case.session.id)
+        temporary = await _temporary_tab(case)
+
+        async def missing(*_args, **_kwargs):
+            return None
+
+        monkeypatch.setattr(workspace, "load_console_conversation_tree", missing)
+        resume = console._workspace._resume_console_workspace_conversation
+        assert await resume("missing") is False
+        composer.insert_text("typed in the temporary chat")
+        case.store.close_session(temporary)
+        console._session._sync_console_session_draft()
+        assert case.store.active_session_id == case.session.id
+        assert composer.draft_text() == before

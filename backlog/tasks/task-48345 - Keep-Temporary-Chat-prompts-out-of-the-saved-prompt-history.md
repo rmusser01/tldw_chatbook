@@ -50,7 +50,7 @@ A Temporary Chat promises that it is not saved locally and is lost when its tab 
 - A chat that is gone by the time its send is recorded gets no history at all: whether it was temporary is no longer known.
 - The unused duplicate of the history factory in `UI/Console_Modules/prompts.py` was replaced by the per-chat lookup.
 - The controller's lookup sits inside the best-effort guard, so a history problem still cannot break an accepted send.
-- Two controller tests recorded from a chat their helper marks temporary, so they pinned the leak. They now use a saved chat on a real database. The queue and hook tests now use the real history class in place of a stand-in.
+- Two controller tests recorded from a chat their helper marks temporary, so they pinned the leak. They now use a saved chat on a real database. The queue tests now use the real history class in place of a stand-in. The stand-in stays only for `test_hooks_v2_continuations.py`, which this change leaves as it is on dev: CI runs every test in a changed test file, and four tests there already fail on dev (TASK-42249, TASK-42575).
 - `Tests/UI/test_console_composer_history.py` lacked the `bootstrap_profile` marker its neighbours have; adding it made two tests that errored in setup pass.
 
 Independent review (2026-12-22, head f27d535863) found four problems, all fixed:
@@ -60,13 +60,22 @@ Independent review (2026-12-22, head f27d535863) found four problems, all fixed:
 - One maintainer document described the old owner.
 While fixing these: the final draft sync after a close banked the closed chat's undo text again; it now banks nothing for a closed chat.
 
-Two size-limit rows rose by the added lines (composer +12, session +3).
+Second review (2026-12-22, head 0b4cb27c24) found five more, all fixed, each with a test that failed first:
+- Clicking a tab while a saved chat was still opening cleared `private_text_added`, so the private text moved after all. The click now leaves it alone while a switch is pending.
+- Undo and redo in that window put private text back without marking it. They now mark it.
+- Accepting a slash completion on a recalled command lost the unsent draft behind the recall.
+- A draft emptied while its chat was hidden came back in the middle of a recall, so ghost text stayed off and Up skipped the newest prompt.
+- Older bug: after a saved chat failed to open, text typed in the Temporary Chat moved to the next chat when it closed. The switch snapshot is now dropped when the opening ends.
+
+`test_console_send_records_to_shared_prompt_history` had failed on dev because its set-up no longer sent anything. Rebuilt on a working Console, it exposed a real bug: an accepted send left the recall position where it was, so the next Up skipped prompts. An accepted send now ends the recall. The prompt-picker focus colour test now expects the colour TASK-36479 introduced.
+
+Three size-limit rows rose by the added lines (composer +17, session +6, run controls +1).
 
 Not covered: entries already in prompt_history.jsonl carry no chat id, so earlier Temporary Chat prompts cannot be identified and were not removed.
 
 Verified on 2026-12-22 against dev 6527c65bef.
 - Running app, sandboxed scratch profile, real keys: after sending in a Temporary Chat, no file in the profile contained the text; Up recalled it in that chat; a normal chat did not offer it; a message sent in the normal chat was recorded.
-- Review fixes, same sandboxed profile on top of dev 106ae994d5: unsent drafts behind a recall came back after switching between a saved and a Temporary Chat in both directions. Opening a saved chat with private text in the composer was tested in the mounted Console, not by hand.
-- Mounted Console tests in `Tests/UI/test_console_temporary_capture_flow.py`: `test_a_temporary_chats_prompts_stay_in_that_chat`, `test_a_private_prompt_does_not_follow_you_into_a_saved_chat`, `test_the_unsent_draft_behind_a_recall_survives_a_chat_switch`. Closing and saving a Temporary Chat are covered by unit tests in `Tests/Chat/test_prompt_history.py`, not in the running app.
-- Related Chat, UI and Backup_Recovery suites, both size ratchets, the ruff and mypy gates and preflight pass, apart from failures also seen on unmodified dev: `test_console_send_records_to_shared_prompt_history`, `test_compact_and_send_lets_the_wake_go_on_after_your_reply`, `test_provider_entry_failure_atomically_settles_durable_owner` and, in `test_hooks_v2_continuations.py`, the plugin-drain, other-root-capacity, lost-scheduler and uncertain-failure tests. The full suite was not run.
+- Review fixes, same sandboxed profile on top of dev 106ae994d5: unsent drafts behind a recall came back after switching between a saved and a Temporary Chat in both directions. Second-review fixes, same profile: Up after sending a recalled prompt starts from the newest one, and opening a saved chat without a tab from a Temporary Chat left the saved chat's draft empty and no file with the private text. The narrow races while a saved chat is still loading were tested in the mounted Console, not by hand.
+- Mounted Console tests in `Tests/UI/test_console_temporary_capture_flow.py`: `test_a_temporary_chats_prompts_stay_in_that_chat`, `test_a_private_prompt_does_not_follow_you_into_a_saved_chat`, `test_text_typed_after_a_failed_open_does_not_move_to_the_next_chat`, `test_the_unsent_draft_behind_a_recall_survives_a_chat_switch`. Closing and saving a Temporary Chat are covered by unit tests in `Tests/Chat/test_prompt_history.py`, not in the running app.
+- Related Chat, UI and Backup_Recovery suites, both size ratchets, the ruff and mypy gates and preflight pass, apart from failures also seen on unmodified dev: `test_console_undo_after_accepted_send_does_not_resurrect_sent_content`, `test_raw_refusal_during_switch_settle_preserves_both_session_drafts`, `test_agents_panel_forms_count_until_saved_or_reloaded`, `test_workspace_card_forms_and_picks_count_until_applied`, `test_compact_and_send_lets_the_wake_go_on_after_your_reply`, `test_provider_entry_failure_atomically_settles_durable_owner` and, in `test_hooks_v2_continuations.py`, the plugin-drain, other-root-capacity, lost-scheduler and uncertain-failure tests. The full suite was not run.
 <!-- SECTION:NOTES:END -->

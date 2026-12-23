@@ -35,7 +35,6 @@ import pytest
 # The harness mounts the real ChatScreen/config chain; per-test env redirect
 # trips the config-participant admission (sibling strip suites' opt-in).
 pytestmark = pytest.mark.bootstrap_profile
-from textual.app import App
 
 # Harness apps load the consolidated widget CSS the real app loads
 # (TASK-15450); without it the widgets under test mount unstyled.

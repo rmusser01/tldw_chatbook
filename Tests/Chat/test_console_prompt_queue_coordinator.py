@@ -103,6 +103,14 @@ class SequencedGateway:
             raise RuntimeError("planned stream failure")
 
 
+class RecordingPromptHistory:
+    def __init__(self) -> None:
+        self.items: list[str] = []
+
+    async def append(self, text: str) -> None:
+        self.items.append(text)
+
+
 class RecordingPersistence:
     def __init__(self) -> None:
         self.created_messages: list[dict] = []

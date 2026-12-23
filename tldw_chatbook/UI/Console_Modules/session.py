@@ -773,6 +773,8 @@ class _conversation_activation_window:
     def __exit__(self, *exc_info: object) -> None:
         depth = self._controller._conversation_activation_depth - 1
         self._controller._conversation_activation_depth = max(0, depth)
+        if depth <= 0:  # A failed open must not hand later typing to another chat.
+            self._controller._console_draft_switch_snapshot = None
 
 
 class ConsoleSessionController:
@@ -5746,7 +5748,8 @@ class ConsoleSessionController:
         store = self._ensure_console_chat_store()
         if composer is None or store.active_session_id == session_id:
             return None
-        composer.private_text_added = False
+        if self._console_draft_switch_snapshot is None:  # Else a switch needs it.
+            composer.private_text_added = False
         return (
             self._console_visible_draft_session_id,
             composer.draft_text(),
