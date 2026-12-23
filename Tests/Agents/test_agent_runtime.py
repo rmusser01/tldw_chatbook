@@ -1745,3 +1745,54 @@ def test_a_budget_wrap_up_of_fallback_copy_ends_on_the_kept_answer():
     )
 
     assert out.status == RUN_STUCK and out.final_text == "The answer is 42."
+
+
+def _stop_on_model_turns(deps, on):
+    """The emergency stop is on while the model call count passes ``on``."""
+    scripted, turns = deps.call_model, [0]
+
+    def call_model(messages, schemas):
+        turns[0] += 1
+        return scripted(messages, schemas)
+
+    deps.call_model = call_model
+    deps.emergency_stop_refusal = lambda: (
+        "Emergency stop is on." if on(turns[0]) else None
+    )
+    return deps
+
+
+@pytest.mark.parametrize(
+    ("on", "third", "status", "kept"),
+    [
+        (
+            lambda n: n >= 2,
+            _calc_turn(2, _NONE_OFFERED, "Still 43.\n"),
+            RUN_STUCK,
+            "Still 43.",
+        ),
+        (
+            lambda n: n == 2,
+            ModelTurn(
+                text=_FALLBACK, offered_tool_names=_NONE_OFFERED, synthetic_text=True
+            ),
+            RUN_DONE,
+            "Correction: the answer is 43.",
+        ),
+    ],
+    ids=["held", "held-then-released"],
+)
+def test_a_held_batch_keeps_its_newer_answer(on, third, status, kept):
+    """Review round 5: nothing runs in a batch the emergency stop holds, yet
+    its prose was never kept, so the stop (or a later fallback reply, written
+    over the message) ended on the withdrawn "42"."""
+    turns = [
+        _calc_turn(0, _NONE_OFFERED, "The answer is 42.\n"),
+        _calc_turn(1, _NONE_OFFERED, "Correction: the answer is 43.\n"),
+        third,
+        ModelTurn(text="unused", offered_tool_names=_NONE_OFFERED),
+    ]
+    deps = _stop_on_model_turns(make_deps(turns), on)
+    out = run_agent_loop(CFG, [{"role": "user", "content": "6*7?"}], [CALC], deps)
+
+    assert out.status == status and out.final_text == kept
