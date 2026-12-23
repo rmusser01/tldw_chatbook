@@ -31,6 +31,8 @@ Reason: Presentation fixes and tests preserve existing contracts including ADR-2
 
 ## Implementation Notes
 
-Updated Library landing and rail, Collections reader, prompt labels, Notes and Media reader cues. Added checks for unknown totals, unavailable actions, Starter steps and keyboard access. The access agent reported 116 distinct targeted cases passing across runs. No CSS change.
+Updated the Library landing and rail, the Collections reader, prompt labels, and the Notes and Media reader cues. Added checks for unknown totals, unavailable actions, Get started steps and keyboard access. No CSS change.
 
-See Docs/QA/library-ux-agent-validation-2026-12-11.md for limitations and outstanding validation.
+The rail row stays **Collections**: an earlier version of this change renamed it "Saved pages" when the row was too narrow for its gloss, which made the name depend on the width.
+
+The agent walkthrough and its limits are in Docs/QA/library-ux-agent-validation-2026-12-11.md.

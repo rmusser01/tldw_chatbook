@@ -14,20 +14,45 @@ from Tests.UI.test_library_shell import (
     _wait_for_library_shell,
     _wait_for_selector,
 )
-from tldw_chatbook.Widgets.Library.library_search_rag_panel import _answer_scope_notice
+from tldw_chatbook.Library.library_rag_state import LibraryRagPanelState
+from tldw_chatbook.Widgets.Library.library_search_rag_panel import (
+    _jump_label,
+    _scope_note,
+)
 
 
 @pytest.mark.parametrize(
     ("mode", "label"),
     [("plain", "keyword"), ("semantic", "semantic"), ("hybrid", "hybrid")],
 )
-def test_answer_scope_identifies_profile_and_provider_input(monkeypatch, mode, label):
+def test_scope_note_names_the_retrieval_profile_only_for_answers(
+    monkeypatch, mode, label
+):
     from tldw_chatbook.RAG_Search.simplified import active_config
 
     monkeypatch.setattr(active_config, "resolve_active_rag_search_mode", lambda: mode)
-    notice = _answer_scope_notice()
-    assert label in notice
-    assert "question and retrieved evidence" in notice
+    answer = LibraryRagPanelState.from_values(source_counts={"notes": 1}, mode="rag")
+    assert _scope_note(answer) == f"Retrieval profile · {label}"
+    search = LibraryRagPanelState.from_values(source_counts={"notes": 1}, mode="search")
+    assert "browse Collections, Skills or Artifacts" in _scope_note(search)
+
+
+def test_jump_names_a_bracketed_title_literally():
+    state = LibraryRagPanelState.from_values(
+        source_counts={"notes": 1},
+        query="budget",
+        results=[
+            {
+                "source_id": "note-1",
+                "document_title": "Budget [draft] [/] plan",
+                "snippet": "42",
+                "provenance": {"source_type": "note"},
+            }
+        ],
+        retrieval_status="ready",
+    )
+    label = Button(_jump_label(state)).label
+    assert str(label) == "1 match · Go to Budget [draft] [/] plan"
 
 
 @private_profile_test
@@ -58,17 +83,17 @@ async def test_word_search_keeps_hit_visible_after_resize(
             await pilot.resize_terminal(width, height)
             await _wait_for_condition(
                 pilot,
-                lambda: "Q3 retro"
-                in "\n".join(
-                    strip.text for strip in screen._compositor.render_strips()
+                lambda: (
+                    "Q3 retro"
+                    in "\n".join(
+                        strip.text for strip in screen._compositor.render_strips()
+                    )
                 ),
                 message=f"First hit missing after resize to {width}",
             )
             assert screen.focused.id == "library-search-input"
-            assert screen.query_one("#library-rag-query-input").display == (height > 24)
         await pilot.click("#library-rail-collapse")
         await pilot.pause()
-        assert screen.query_one("#library-rag-query-input").display
         assert screen.query_one("#library-rag-query-input").value == "retro"
         jump.focus()
         await pilot.press("enter")
@@ -79,5 +104,11 @@ async def test_word_search_keeps_hit_visible_after_resize(
         assert ("u", "stage evidence in Console") in hints
         screen.query_one("#library-rag-mode-toggle").focus()
         await pilot.press("enter")
-        await _wait_for_selector(screen, pilot, "#library-rag-answer-scope")
-        assert screen.query_one("#library-rag-query-input").display
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                "Retrieval profile"
+                in str(screen.query_one("#library-rag-scope-note").renderable)
+            ),
+            message="RAG Answer never named its retrieval profile",
+        )

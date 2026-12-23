@@ -85,8 +85,8 @@ _ROUTE_ENTRY_SELECTORS = {
     LIBRARY_ROW_ARTIFACTS_CHATBOOKS: "#library-artifacts-list",
     LIBRARY_ROW_ARTIFACTS_REPORTS: "#library-artifacts-list",
     LIBRARY_ROW_ARTIFACTS_DREAMS: "#library-artifacts-list",
-    # Bare arrivals start in Browse. Escape from Ingest has its own target.
-    "": "#library-row-browse-media",
+    # A bare arrival starts in the rail (TASK-41716); Get started has no Media row.
+    "": "#library-rail-open, #library-row-browse-media, #library-row-ingest-import-media",
 }
 
 if TYPE_CHECKING:
@@ -296,23 +296,9 @@ class LibraryNavigationController:
             found = screen.query(collections._library_collections_empty_entry_target())
             target = found.first() if found else None
         else:
-            if selector is None and not row:
-                # Only the visible rail owns a bare arrival. A compact rail
-                # replaces Browse with Import. A collapsed rail has one handle.
-                for candidate in (
-                    "#library-rail-open",
-                    _ROUTE_ENTRY_SELECTORS[""],
-                    "#library-row-ingest-import-media",
-                    "#library-hub-step-import",
-                    "#library-hub-action-import",
-                ):
-                    matches = screen.query(candidate)
-                    if matches and matches.first() in screen.focus_chain:
-                        selector = candidate
-                        break
             selector = selector or _ROUTE_ENTRY_SELECTORS.get(row)
             found = screen.query(selector) if selector else ()
-            target = found.first() if found else None
+            target = next((w for w in found if w in screen.focus_chain), None)
         if target is None or target not in screen.focus_chain:
             return False
         # Marked like the list-entry channel's own landings: never user intent.
@@ -331,15 +317,12 @@ class LibraryNavigationController:
     def _land_content_focus_if_unfocused(self, armed_row: str = "") -> None:
         """The last resort when nothing landed, for the resume and its re-check.
 
-        In order: Folder files' own restore, or the route's entry control;
-        then the route's OWN rail row, where a blind Enter re-selects the
-        same route: a fresh entry, which can close a transient sub-view, but
-        never leaves the route (r11n2, r11n3 N3-4) -- except over an open
-        prompt or note, which that press closes (a clean prompt: editor ->
-        list), so its name field lands instead; only when neither lands (the
-        hub has no row; at narrow widths a reader hides the rail), the first
-        control under ``#screen-content`` -- rail chrome when the rail shows,
-        and Textual's first focusable (the nav bar) when nothing there is.
+        Waits out a rail rebuild, which has no rows. Then, in order: Folder
+        files' own restore, or the route's entry control; the route's OWN
+        rail row, where a blind Enter re-enters the same route (r11n2, r11n3
+        N3-4), or an open prompt or note's name field, since that press would
+        close it; when neither lands (a narrow reader hides the rail), the
+        first control in ``#screen-content``, else Textual's first focusable.
         """
         screen = self.screen
         focused = screen.focused
@@ -356,6 +339,10 @@ class LibraryNavigationController:
             or (armed_row and armed_row != screen._library_selected_row_id)
         ):
             return
+        for rail in screen.query("#library-rail"):
+            if rail.recompose_in_flight:
+                rail.call_later(self._land_content_focus_if_unfocused, armed_row)
+                return
         if screen._file_notes_active():
             if self._land_files_authority():
                 return

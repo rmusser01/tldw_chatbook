@@ -86,7 +86,6 @@ async def test_collections_row_carries_its_count_before_the_row_is_visited() -> 
                 f"row was visited: {_collections_row_label(screen)!r}"
             ),
         )
-        assert "saved pages" in _collections_row_label(screen).lower()
 
         # Once viewing Collections, a failed page must not inherit the
         # successful zero from the earlier unfiltered snapshot.

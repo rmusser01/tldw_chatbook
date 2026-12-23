@@ -418,12 +418,17 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
             card.focus()
             break
 
-    def sync_evidence_jump(self, state: LibraryRagPanelState) -> None:
-        """Keep the count and first match reachable next to the query."""
+    def sync_results_heading(self, state: LibraryRagPanelState) -> None:
+        """Update the Evidence heading and the jump to it beside the query."""
+        self.query_one("#library-rag-results-heading", Static).update(
+            results_heading_text(state)
+        )
         jump = self.query_one("#library-rag-jump", Button)
         jump.display = bool(state.results)
         if state.results:
             jump.label = _jump_label(state)
+            # A new label repaints but keeps the old width (TASK-34000.34 L-17).
+            jump.refresh(layout=True)
 
     def on_show(self) -> None:
         """Fetch the legacy-chunk report once the canvas is actually visible.
@@ -771,8 +776,9 @@ def _jump_label(state: LibraryRagPanelState) -> str:
         return "Show evidence"
     count = len(state.results)
     noun = "match" if count == 1 else "matches"
+    # Row titles arrive markup-escaped, as the cards render them.
     title = " ".join(state.results[0].title.split())
-    return f"{count} {noun} · Go to {escape_markup(title)}"
+    return f"{count} {noun} · Go to {title}"
 
 
 def _scope_summary(state: LibraryRagPanelState) -> str:

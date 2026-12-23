@@ -16246,7 +16246,7 @@ async def test_library_shell_search_run_button_shows_searching_while_gated():
             run_buttons = list(screen.query("#library-rag-run-query"))
             if (
                 run_buttons
-                and str(run_buttons[0].label) == "Search words"
+                and str(run_buttons[0].label) == "Run"
                 and run_buttons[0].disabled is False
             ):
                 break
