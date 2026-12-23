@@ -26,6 +26,7 @@ from ..Research_Interop.radar import (
     preview_pages,
     provider_dates,
 )
+from ..runtime_policy.types import PolicyDeniedError
 from .db_offload import run_db_off_loop
 from .item_persist import persist_subscription_item
 from .radar_history import record_events, record_evidence
@@ -81,12 +82,15 @@ class Window(BaseModel):
     retry: AwareDatetime | None = None
     count: int = Field(default=0, ge=0)
     skipped: int = Field(default=0, ge=0)
+    skip_invalid: bool = False
     expected_total: int | None = Field(default=None, ge=0)
     seen: list[str] = Field(default_factory=list)
 
     def receipt(self) -> dict:
         """Continuation evidence is private to the current cursor."""
-        return self.model_dump(mode="json", exclude={"seen", "expected_total"})
+        return self.model_dump(
+            mode="json", exclude={"seen", "expected_total", "skip_invalid"}
+        )
 
     def restart_pages(self) -> None:
         self.page = 1
@@ -180,9 +184,12 @@ def authorize(policy: Any) -> None:
     """Recurring work requires an explicit local provider policy."""
     if not callable(getattr(policy, "require_allowed", None)):
         raise PermissionError("Local academic policy unavailable")
-    decision = policy.require_allowed(
-        action_id="research.search.providers.launch.local"
-    )
+    try:
+        decision = policy.require_allowed(
+            action_id="research.search.providers.launch.local"
+        )
+    except PolicyDeniedError as exc:
+        raise PermissionError("Local academic search denied") from exc
     if decision is False or getattr(decision, "allowed", True) is False:
         raise PermissionError("Local academic search denied")
 
@@ -246,7 +253,13 @@ def _window(profile: RadarProfile, old: Window | None, today: date) -> Window:
         else today - timedelta(days=profile.lookback_days - 1)
     )
     end = min(today, last + timedelta(days=profile.lookback_days)) if last else today
-    return Window(start=min(start, end), end=end, through=last)
+    # The overlap reads a skipped record again. It has already had its checks.
+    return Window(
+        start=min(start, end),
+        end=end,
+        through=last,
+        skip_invalid=bool(old and old.skipped),
+    )
 
 
 async def fetch_page(
@@ -254,8 +267,10 @@ async def fetch_page(
 ) -> ProviderPage:
     """Fetch at most one dated page without the interactive retry loop."""
     request = profile.model_copy(update={"providers": (provider,)})
-    skip = window.skipped or (
-        window.state == "invalid_record" and window.failures >= INVALID_CHECKS
+    skip = (
+        window.skip_invalid
+        or window.skipped
+        or (window.state == "invalid_record" and window.failures >= INVALID_CHECKS)
     )
     return (
         await preview_pages(
@@ -340,6 +355,17 @@ def _check_window(provider, window, page, limit):
     return page
 
 
+# CROSS JOIN fixes the order: one work's few aliases first. Without statistics the
+# planner would read every observation of the watch for every collected record.
+_EXISTING_ITEM = """SELECT o.item_id FROM radar_aliases a
+    CROSS JOIN radar_observations o USING(provider,record_id)
+    WHERE o.source_id=? AND a.work_id=? AND o.item_id IS NOT NULL
+      AND (o.version=? OR ?='' OR (o.version='' AND NOT EXISTS (
+        SELECT 1 FROM radar_observations known
+        WHERE known.item_id=o.item_id AND known.version<>'')))
+    ORDER BY (o.provider=? AND o.record_id=? AND o.version=?) DESC,o.item_id LIMIT 1"""
+
+
 def _persist(service, db, source, run, profile, page, window, now):
     store = RadarStore(db)
     count = 0
@@ -388,13 +414,7 @@ def _persist(service, db, source, run, profile, page, window, now):
             continue
         # A late DOI may have absorbed a placeholder. Always join the live alias.
         row = db.conn.execute(
-            """SELECT o.item_id FROM radar_observations o
-            JOIN radar_aliases a USING(provider,record_id)
-            WHERE o.source_id=? AND a.work_id=? AND o.item_id IS NOT NULL
-              AND (o.version=? OR ?='' OR (o.version='' AND NOT EXISTS (
-                SELECT 1 FROM radar_observations known
-                WHERE known.item_id=o.item_id AND known.version<>'')))
-            ORDER BY (o.provider=? AND o.record_id=? AND o.version=?) DESC,o.item_id LIMIT 1""",
+            _EXISTING_ITEM,
             (
                 source,
                 resolved.work_id,
@@ -724,6 +744,11 @@ def run_detail(stats: dict) -> str:
             )
         if w["state"] in PAGE_RECOVERY:
             lines.append(PAGE_RECOVERY[w["state"]])
+        elif w["state"] == "truncated":
+            lines.append(
+                "More pages remain · the next check continues. If this repeats, "
+                "raise Records per page in Edit radar."
+            )
         elif w["state"] == "page_limit":
             lines.append(
                 "Page limit reached · narrow the search or shorten the lookback in Edit radar."

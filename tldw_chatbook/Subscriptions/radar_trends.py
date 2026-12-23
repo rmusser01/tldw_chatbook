@@ -87,6 +87,8 @@ def _summary(counts, totals, overlap, issues):
             label = "convergence (rising joint share and overlap)"
     elif b == 0 and c >= MIN_HITS:
         label = "emerging"
+    elif b < MIN_HITS:
+        label = "too few works for a direction"
     elif z < y:
         label = "declining"
     elif z > y and z - y > max(0, y - x) + 1e-10:

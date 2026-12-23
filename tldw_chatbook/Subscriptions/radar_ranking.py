@@ -225,7 +225,7 @@ def rank(
         results.append(
             Ranked(
                 row["id"],
-                row["title"],
+                row["title"] or "Untitled",
                 row["url"],
                 score,
                 " · ".join(reasons),

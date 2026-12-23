@@ -24,6 +24,9 @@ from ...Widgets.modal_dismissal import SafeModalDismissMixin
 # Providers list papers days after the date they filter on. arXiv announces
 # Thursday and Friday submissions on Sunday or Monday, later around holidays.
 DEFAULT_OVERLAP = 7
+# Each check reads the overlap again, ten pages at most. Ten records per page
+# falls behind at about 12 papers a day.
+DEFAULT_LIMIT = 50
 
 
 @dataclass(frozen=True)
@@ -226,13 +229,13 @@ class RadarDialog(SafeModalDismissMixin, ModalScreen[int | None]):
                     ),
                     (
                         "overlap",
-                        "Overlap in days · 0–30 · default 1",
+                        f"Overlap in days · 0–30 · default {DEFAULT_OVERLAP}",
                         str(profile.overlap_days if profile else DEFAULT_OVERLAP),
                     ),
                     (
                         "limit",
-                        "Records per provider per check · 1–100",
-                        str(profile.limit if profile else 10),
+                        "Records per page · 1–100 · up to 10 pages per provider per check",
+                        str(profile.limit if profile else DEFAULT_LIMIT),
                     ),
                     (
                         "hours",

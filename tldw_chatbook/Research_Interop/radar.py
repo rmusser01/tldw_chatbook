@@ -330,7 +330,7 @@ async def preview_pages(
             )
             if not isinstance(raw["items"], (list, tuple)):
                 raise ValueError("Invalid provider page")
-            items = tuple(raw["items"])
+            items = tuple(map(_printable, raw["items"]))
             total = raw["total_results"]
             if (
                 type(total) is not int
@@ -389,6 +389,21 @@ async def preview_pages(
         )
 
     return tuple(await asyncio.gather(*(page(name) for name in request.providers)))
+
+
+# Escape sequences in a title or abstract would reach the terminal. Keep tab and newline.
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def _printable(item: Any) -> Any:
+    """Drop control characters from the free text of one provider record."""
+    if not isinstance(item, dict):
+        return item
+    return item | {
+        key: _CONTROL_CHARS.sub("", item[key])
+        for key in ("title", "authors", "abstract")
+        if isinstance(item.get(key), str)
+    }
 
 
 DATE_BASIS = {"arxiv": "submission", "openalex": "publication", "crossref": "update"}

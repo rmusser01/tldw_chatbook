@@ -100,7 +100,7 @@ old items. Select the feed and use **Check now** to fetch it manually.
    Research session, **Watch question** copies the current question into the
    same form. Server questions stay on the server.
 2. Edit the query, choose any combination of arXiv, OpenAlex and Crossref, and set an initial lookback
-   (1–3650 days), overlap (0–30 days, default 7), page size (1–100) and check interval. Required terms must
+   (1–3650 days), overlap (0–30 days, default 7), records per page (1–100, default 50) and check interval. Required terms must
    all appear in the title or abstract. Any excluded term removes the match.
    These comma-separated filters run locally and ignore case.
 3. Pick a source label that can appear in schedules. Choose a Watchlist or
@@ -113,7 +113,7 @@ old items. Select the feed and use **Check now** to fetch it manually.
    In **Sources**, select the watch and choose **Edit radar** to change the
    query, **Pause** or **Resume**. Pausing keeps history. Changes affect all
    lists that share the source. A changed search or overlap restarts the lookback.
-   Changing just the interval preserves progress.
+   Changing just the interval or the records per page preserves progress.
 5. To try a different search on a shared watch, choose **Create independent copy**.
    Select or name a destination list, preview the impact, then choose **Save copy**.
    The original stays in every linked list. The copy starts with no papers, progress,
@@ -154,6 +154,10 @@ overlap revisits more days before the last completed date and can catch
 late indexing. The default of 7 covers arXiv papers submitted before a weekend
 and announced after it. Older arXiv and OpenAlex revisions can still be missed.
 
+Each check reads up to 10 pages per provider and reads the overlap again. If
+**Runs** keeps reporting that more pages remain, raise the records per page or
+narrow the search.
+
 Preview and collection check dates against both ends of the requested window.
 Timestamps count on their UTC day. A year or month alone is eligible if it
 overlaps the window. When the date is missing, Radar relies on the provider's
@@ -164,11 +168,12 @@ Crossref deposit falls inside the window. Radar uses the deposit date and
 time when available, then the deposit timestamp or supplied date parts.
 
 Preview and collection check the same paper links and identifiers. A malformed
-DOI, journal DOI or unsafe link leaves the whole provider page pending with
+DOI or unsafe link leaves the whole provider page pending with
 no examples. Other providers can finish. If the record is still malformed
 after three checks, Radar skips it, collects the rest of the page and reports
-incomplete coverage with the number skipped. A page where every record is
-malformed stays pending. Resolver tracking parameters and
+incomplete coverage with the number skipped. Later checks skip it at once while
+the overlap still includes it. A page where every record is
+malformed stays pending. An unreadable journal DOI on an arXiv paper is ignored. Resolver tracking parameters and
 fragments do not change a DOI. A punctuation mark can belong to the DOI
 itself, so check a trailing period if two papers look alike.
 

@@ -4,6 +4,7 @@ import json
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
+from xml.etree import ElementTree
 
 import pytest
 
@@ -11,9 +12,15 @@ from Tests.Subscriptions import test_radar_collection as shared
 from Tests.Subscriptions.test_radar_insights import add
 from Tests.Subscriptions.test_radar_review import correction, paper
 from Tests.Subscriptions.test_radar_revisions import queue
+from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
 from tldw_chatbook.DB.research_radar import RadarStore
 from tldw_chatbook.Research_Interop import academic_providers
-from tldw_chatbook.Research_Interop.radar import ProviderPage, Publication, RadarProfile
+from tldw_chatbook.Research_Interop.radar import (
+    ProviderPage,
+    Publication,
+    RadarProfile,
+    preview_pages,
+)
 from tldw_chatbook.Subscriptions import (
     briefing_cast,
     briefing_keep,
@@ -21,11 +28,15 @@ from tldw_chatbook.Subscriptions import (
     radar_briefing,
     radar_collection as collection,
     radar_history,
+    radar_pairs,
     radar_ranking,
+    radar_trends,
 )
 from tldw_chatbook.Subscriptions.briefing_service import generate_briefing
 from tldw_chatbook.Subscriptions.item_persist import persist_subscription_item
 from tldw_chatbook.Subscriptions.radar_cards import unfenced
+from tldw_chatbook.runtime_policy.enforcement import ServicePolicyEnforcer
+from tldw_chatbook.runtime_policy.types import PolicyDeniedError, RuntimeSourceState
 from tldw_chatbook.Utils.sensitive_llm_logging import llm_retry_count
 
 setup = shared.setup
@@ -464,3 +475,194 @@ async def test_unchanged_paper_keeps_first_and_latest_receipt(setup, monkeypatch
     assert "revised" in str(radar_history.history(db, 1)).lower() or any(
         r["kind"] == "revision" for r in radar_history.history(db, 1)
     )
+
+
+# --- merge-gate review -------------------------------------------------------
+
+
+async def test_real_policy_denial_waits_without_pausing_the_watch(setup):
+    db, service, sid, _, clock = setup
+    state = RuntimeSourceState(active_source="server")
+    service.radar_policy = ServicePolicyEnforcer(state_provider=lambda: state)
+    with pytest.raises(PolicyDeniedError):
+        service.radar_policy.require_allowed(
+            action_id="research.search.providers.launch.local"
+        )
+    for _ in range(12):
+        assert (await shared.check(service, sid))["status"] == "failed"
+        clock[0] += timedelta(hours=1)
+    row = db.get_subscription(sid)
+    assert not row["is_paused"] and not row["consecutive_failures"]
+
+
+def crossref(monkeypatch, *records):
+    payload = {"message": {"total-results": len(records), "items": list(records)}}
+    monkeypatch.setattr(academic_providers, "_request_with_retries", Mock())
+    monkeypatch.setattr(academic_providers, "_json_or_error", lambda *_: payload)
+
+
+def deposit(doi, **fields):
+    when = {"date-time": "2026-12-09T00:00:00Z"}
+    return {"DOI": doi, "title": ["Study"], "deposited": when, **fields}
+
+
+@pytest.mark.parametrize("broken", [{"issued": "2026"}, {"abstract": 7}])
+async def test_skipped_record_does_not_block_the_next_window(
+    setup, monkeypatch, broken
+):
+    db, service, sid, _, clock = setup
+    configure(db, sid, providers=("crossref",), limit=5, overlap_days=7)
+    crossref(monkeypatch, deposit("10.1234/good"), deposit("10.1234/bad", **broken))
+    states = []
+    for _ in range(6):
+        result = await shared.check(service, sid)
+        states.append(result["stats"]["radar"]["crossref"]["state"])
+        clock[0] += timedelta(days=1)
+    assert states == ["invalid_record"] * 3 + ["stale"] + ["complete"] * 2
+    # The record left the results, so the next window is strict again.
+    crossref(monkeypatch, deposit("10.1234/good"))
+    for _ in range(2):
+        result = await shared.check(service, sid)
+        clock[0] += timedelta(days=1)
+    crossref(monkeypatch, deposit("10.1234/a b"), deposit("10.1234/good"))
+    result = await shared.check(service, sid)
+    assert result["stats"]["radar"]["crossref"]["state"] == "invalid_record"
+
+
+async def test_new_page_size_keeps_completed_dates(setup, monkeypatch):
+    db, service, sid, _, clock = setup
+    configure(db, sid, providers=("openalex",), limit=2)
+    calls = []
+    monkeypatch.setattr(collection, "fetch_page", paged(lambda: 5, calls))
+    monkeypatch.setattr(collection, "PAGES_PER_CHECK", 10)
+    await shared.check(service, sid)
+    done = clock[0].date()
+    monkeypatch.setattr(collection, "PAGES_PER_CHECK", 1)
+    clock[0] += timedelta(days=30)
+    lane = (await shared.check(service, sid))["stats"]["radar"]["openalex"]
+    assert lane["state"] == "truncated" and lane["page"] == 2
+    configure(db, sid, providers=("openalex",), limit=3)
+    monkeypatch.setattr(collection, "fetch_page", paged(lambda: 5, calls, limit=3))
+    lane = (await shared.check(service, sid))["stats"]["radar"]["openalex"]
+    assert calls[-1][0] == 1 and calls[-1][1] <= done
+    assert lane["state"] == "truncated" and lane["through"] == done.isoformat()
+    configure(db, sid, providers=("openalex",), limit=3, required=("study",))
+    assert not db.conn.execute("SELECT 1 FROM radar_progress").fetchone()
+
+
+async def test_existing_item_lookup_starts_from_the_work(setup):
+    db = setup[0]
+    plan = [
+        row[3]
+        for row in db.conn.execute(
+            "EXPLAIN QUERY PLAN " + collection._EXISTING_ITEM, (1,) * 7
+        )
+    ]
+    assert "idx_radar_aliases_work (work_id=?)" in plan[0], plan
+    assert "source_id=? AND provider=? AND record_id=?" in plan[1], plan
+
+
+async def test_provider_text_cannot_carry_terminal_escapes(monkeypatch):
+    crossref(monkeypatch, deposit("10.1234/x", title=["A\x1b]0;own\x07 study"]))
+    (page,) = await preview_pages(
+        RadarProfile(query="q", providers=("crossref",)),
+        date_window=(date(2026, 12, 9), date(2026, 12, 9)),
+    )
+    assert page.items[0]["title"] == "A]0;own study"
+
+
+async def test_unreadable_journal_doi_is_ignored():
+    def entry(text):
+        return ElementTree.fromstring(
+            f'<e xmlns:a="http://arxiv.org/schemas/atom"><a:doi>{text}</a:doi></e>'
+        )
+
+    read = academic_providers._journal_doi
+    assert read(entry("10.1016/a 10.1016/b")) is None
+    assert read(entry("doi:10.1016/a (to appear)")) is None
+    assert read(entry("doi:10.1016/A")) == "10.1016/a"
+
+
+async def test_reopened_report_keeps_a_comparison_two_watches_share(setup):
+    db, _, sid, wid, _ = setup
+    other = collection.save_watch(
+        db, "Memory", RadarProfile(query="memory"), watchlist_id=wid, frequency=3600
+    )
+    pairs = []
+    for source in (sid, other):
+        ids = [
+            paper(db, source, n, finding=finding)
+            for n, finding in enumerate(("Recall improved.", "Recall declined."), 1)
+        ]
+        pair = radar_pairs.inspect_pair(db, source, *ids)
+        radar_pairs.judge(db, pair, "confirmed")
+        pairs.append(ids)
+    row = db.get_briefing((await report(db, wid, "Summary"))["id"])
+    (reopened,) = radar_briefing.reports_with_warnings(db, [row])
+    for first, second in pairs:
+        line = f"contradiction · [item {first}] and [item {second}]"
+        assert line in row["body_markdown"] and line in reopened["body_markdown"]
+
+
+async def test_withheld_message_is_not_attributed_to_the_model(setup):
+    db, _, sid, wid, _ = setup
+    item = paper(db, sid, 1)
+
+    def revise(**_):
+        with SubscriptionsDB(db.db_path_str).transaction() as conn:
+            conn.execute(
+                "UPDATE subscription_items SET content='New' WHERE id=?", (item,)
+            )
+        return "Invented"
+
+    result = await generate_briefing(
+        db,
+        wid,
+        chat=Mock(side_effect=revise),
+        provider="local_llm",
+        model="m",
+        now=datetime(2026, 9, 2, tzinfo=UTC),
+    )
+    row = db.get_briefing(result["id"])
+    (reopened,) = radar_briefing.reports_with_warnings(db, [row])
+    for body in (row["body_markdown"], reopened["body_markdown"]):
+        assert "## Generated conclusions withheld" in body
+        assert "Model |" not in body and "Invented" not in body
+
+
+async def test_malformed_stop_uses_finish_order_not_retry_backoff(setup):
+    db, _, sid, _, clock = setup
+    papers = [add(db, sid, f"Paper {n}", n) for n in range(4)]
+    q = worker(db, clock, "x")
+    now = q.now()
+    with db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO radar_analysis_settings VALUES(?,'e','m',5000,1,1)", (sid,)
+        )
+        for n, (status, attempts, finished) in enumerate(
+            [("done", 3, now)] + [("unusable", 1, now + n) for n in (1, 2, 3)]
+        ):
+            conn.execute(
+                """INSERT INTO radar_jobs(job_key,source_id,item_id,endpoint,model,
+                created,status,attempts,available) VALUES(?,?,?,'e','m',0,?,?,?)""",
+                (
+                    str(n),
+                    sid,
+                    papers[n],
+                    status,
+                    attempts,
+                    finished + 60 * 2 ** (attempts - 1),
+                ),
+            )
+        route = dict(source_id=sid, endpoint="e", model="m")
+        assert q._malformed_run(conn, route)
+
+
+async def test_small_counts_carry_no_direction():
+    def label(*counts):
+        return radar_trends._summary(counts, (5, 5, 5), None, []).split(" · ")[0]
+
+    assert {label(0, 1, 3), label(2, 1, 0), label(1, 0, 1)} == {
+        "too few works for a direction"
+    }
+    assert label(0, 0, 3) == "emerging" and label(5, 4, 1) == "declining"
