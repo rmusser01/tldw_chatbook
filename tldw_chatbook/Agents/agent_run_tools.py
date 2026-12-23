@@ -469,10 +469,12 @@ class AgentRunTools:
             return False
         try:
             db = self.service.db
+            run = db.get_run_metadata(run_id)
+            if run is None:  # A Temporary Chat's private run, or the reverse.
+                return True
             sources = db.queued_wake_sources(self.conversation_id, (run_id,))[run_id]
             if sources == frozenset():
                 return False
-            run = db.get_run_metadata(run_id)
         except Exception as exc:  # noqa: BLE001 - unreadable history proves nothing
             logger.warning(
                 "continuation scope could not be read (exception_type={})",
@@ -482,8 +484,7 @@ class AgentRunTools:
         work = self.service._automatic_work
         source = getattr(work, "queued_source", None)
         return (
-            run is None
-            or work is None
+            work is None
             or source is None
             or work.chain_id != run["work_chain_id"]
             or not source.holds(sources)

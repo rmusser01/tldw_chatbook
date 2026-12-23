@@ -2711,6 +2711,7 @@ class AgentService:
         self._workflow_preparation_lock = threading.Lock()
         self._workflow_authorization = None
         self._automatic_work = current_automatic_work()
+        self.private_runs = False  # In a Temporary Chat's memory (TASK-41285).
         self.work_origin = WorkOrigin.AUTOMATIC if self._automatic_work else work_origin
         self._work_chain_id = (
             self._automatic_work.chain_id if self._automatic_work else work_chain_id
@@ -5357,7 +5358,7 @@ class AgentService:
         )
         if precreated_run_id is None:
             requested_run_id = requested_run_id or uuid.uuid4().hex
-            if tree is not None:
+            if tree is not None and not self.private_runs:
                 tree.row_started(current_execution_owner(), requested_run_id)
             run_id = self.db.create_run(
                 conversation_id=conversation_id,

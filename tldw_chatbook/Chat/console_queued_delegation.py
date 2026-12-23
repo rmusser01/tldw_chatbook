@@ -6,7 +6,7 @@ import asyncio
 import sqlite3
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from functools import partial
 from threading import Event, Lock
@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from tldw_chatbook.Chat.console_prompt_queue_coordinator import (
         QueueGenerationAuthorization,
     )
+    from tldw_chatbook.Chat.console_queued_private import PrivateNews
     from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
 TEMPORARY_SAVE_BLOCKED_COPY = (
@@ -65,6 +66,8 @@ class TemporarySaveFence:
     def __init__(self, store: ConsoleChatStore) -> None:
         self._store = store
         self._holds: set[TemporarySaveHold] = set()
+        #: Told of released holds and of Save; asked what still runs.
+        self.private_work: PrivateNews | None = None
 
     def hold(self, session_id: str) -> TemporarySaveHold | None:
         """Hold the live Temporary Chat, or return None for a saved chat.
@@ -87,12 +90,21 @@ class TemporarySaveFence:
     def require_unheld(self, session: ConsoleChatSession) -> None:
         """Refuse a save while any hold names this exact session object."""
         with self._store._ephemeral_promotion_lock:
-            if any(hold.session is session for hold in self._holds):
+            if any(hold.session is session for hold in self._holds) or (
+                self.private_work is not None and self.private_work.running(session)
+            ):
                 raise TemporarySaveBlocked
+
+    def saved(self, session: ConsoleChatSession) -> None:
+        """Retire the chat's private work, while its save still excludes holds."""
+        if self.private_work is not None:
+            self.private_work.saved(session)
 
     def _release(self, hold: TemporarySaveHold) -> None:
         with self._store._ephemeral_promotion_lock:
             self._holds.discard(hold)
+        if self.private_work is not None:
+            self.private_work.activity(hold.session.id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,6 +215,23 @@ class StartingLaunches:
                 )
                 self._private[conversation_id] = scope
             return scope.store
+
+    def private_scope(self, conversation_id: str) -> QueuedChildStorageScope | None:
+        """Return this chat's private run store, if its queue ever used one."""
+        return self._private.get(conversation_id)
+
+    def private_scopes(self) -> dict[str, QueuedChildStorageScope]:
+        """Return every live private run store by conversation."""
+        with self._private_lock:
+            return dict(self._private)
+
+    def private_store_of(self, run_id: str) -> AgentRunsDB | None:
+        """Return the live private store that holds this run, if one does."""
+        for scope in self.private_scopes().values():
+            with suppress(sqlite3.ProgrammingError):  # Closed since.
+                if scope.store.get_run_metadata(run_id) is not None:
+                    return scope.store
+        return None
 
     def forget(self, conversation_id: str) -> None:
         """Discard a closed chat's private runs, once nothing is using them."""

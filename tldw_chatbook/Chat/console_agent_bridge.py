@@ -17,6 +17,7 @@ import functools
 import json
 import os
 import re
+import sqlite3
 import threading
 import time
 from collections import deque
@@ -212,6 +213,7 @@ from tldw_chatbook.Chat.console_queued_delegation import (
     StartingLaunches,
     launch_queued_child_on_bridge,
 )
+from tldw_chatbook.Chat.console_queued_private import merged_runs, run_store
 from tldw_chatbook.Chat.console_trace_provenance import (
     ConsoleRequestRoute,
     ConsoleTraceCaptureMode,
@@ -8209,7 +8211,7 @@ class ConsoleAgentBridge:
             # before its first provider call. The primary's pending SPAWN
             # identifies the latest fallback row; skill calls/refusals cannot
             # reuse it after their parent step has advanced.
-            target = self._db.get_run_resolved_target(run_id)
+            target = run_store(self, run_id).get_run_resolved_target(run_id)
             if target is not None:
                 inline_subagents[-1] = dataclass_replace(
                     inline_subagents[-1],
@@ -8667,9 +8669,10 @@ class ConsoleAgentBridge:
         return snapshot
 
     def subagent_runs(self, conversation_id: str) -> list[dict]:
-        return self._db.list_runs(
+        return merged_runs(
+            self,
             conversation_id,
-            agent_kind=AGENT_KIND_SUBAGENT,
+            lambda db: db.list_runs(conversation_id, agent_kind=AGENT_KIND_SUBAGENT),
         )
 
     def subagent_history_page(
@@ -8680,18 +8683,26 @@ class ConsoleAgentBridge:
         limit: int = 51,
     ) -> list[dict]:
         """Return one metadata-only page for the conversation's history picker."""
-        return self._db.list_subagent_run_headers(
-            conversation_id, before=before, limit=limit
-        )
+        return merged_runs(
+            self,
+            conversation_id,
+            lambda db: db.list_subagent_run_headers(
+                conversation_id, before=before, limit=limit
+            ),
+        )[:limit]
 
     def subagent_run(self, run_id: str) -> dict | None:
-        record = self._db.get_run(run_id)
+        store = run_store(self, run_id)
+        try:
+            record = store.get_run(run_id)
+        except sqlite3.ProgrammingError:  # Its Temporary Chat was just closed.
+            return None
         if (
             record is not None
             and record["agent_kind"] == AGENT_KIND_SUBAGENT
             and record.get("resumed_from_run_id")
         ):
-            record["continuation_budget"] = self._db.continuation_budget(
+            record["continuation_budget"] = store.continuation_budget(
                 record["conversation_id"], run_id
             )
         return record

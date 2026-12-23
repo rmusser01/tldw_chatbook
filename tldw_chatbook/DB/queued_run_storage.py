@@ -9,7 +9,7 @@ from contextlib import closing, contextmanager
 from threading import RLock
 from typing import Any, NamedTuple
 
-from tldw_chatbook.Agents.agent_models import QueuedChildReceipt
+from tldw_chatbook.Agents.agent_models import TERMINAL_RUN_STATUSES, QueuedChildReceipt
 
 from .automatic_work import (
     QUEUED_WORK_SUBMISSION_PREFIX,
@@ -336,6 +336,18 @@ class QueuedRunReceipts:
                 named = frozenset(owner for owner in owners if owner is not None)
                 sources[run_id] = named if len(named) == len(owners) else None
         return sources
+
+    def has_unfinished_runs(self: Any) -> bool:
+        """Whether any run in this store has not ended."""
+        with self.connection() as conn:
+            return (
+                conn.execute(
+                    f"SELECT 1 FROM agent_runs WHERE status NOT IN "  # noqa: S608
+                    f"({', '.join('?' * len(TERMINAL_RUN_STATUSES))}) LIMIT 1",
+                    tuple(TERMINAL_RUN_STATUSES),
+                ).fetchone()
+                is not None
+            )
 
     def unconfirmed_queued_work(
         self: Any, current_owner_id: str

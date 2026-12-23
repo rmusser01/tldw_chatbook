@@ -1136,7 +1136,8 @@ def _launch_prepared_child_result(
             child_kwargs.get("requested_run_id") or native_host.uuid.uuid4().hex
         )
         tree = getattr(self, "_ordinary_tree", None)
-        if tree is not None:
+        # A private run (TASK-41285) owes no saved row, so none is looked for.
+        if tree is not None and not self.private_runs:
             tree.row_started(child_owner, child_run_id)
         try:
             if queued is None:
@@ -1270,13 +1271,14 @@ def _launch_prepared_child_result(
             native_host.threading.Event() if queued is None else queued.attempt.cancel
         )
         child_kwargs["continuation_agent_kind"] = "fleet"
+        # Save copies a chat's reports, so private agents get no way to send one.
         child_kwargs["progress_sender_factory"] = lambda: (
             fleet.bind_progress_sender(
                 handle.handle_id,
                 parent_run_id=run_id,
                 chain_id=message_chain_id,
             )
-            if run_id is not None
+            if run_id is not None and not self.private_runs
             else None
         )
         child_kwargs["peer_messenger_factory"] = lambda: (
@@ -1285,7 +1287,7 @@ def _launch_prepared_child_result(
                 parent_run_id=run_id,
                 chain_id=message_chain_id,
             )
-            if run_id is not None
+            if run_id is not None and not self.private_runs
             else None
         )
         # PR3b Task 1: THIS child's steering drain -- a closure over

@@ -220,8 +220,8 @@ Where the code differs from the interfaces below:
   lands before registration is counted and applied at registration.
 - `StartingLaunches.private_store` owns `QueuedChildStorageScope`. The chat's fleet fence
   release closes it. The launch carries the store on the attempt. Queued launches run
-  with no ordinary tree, so `NativeAgentSources` does not carry the scope yet; Task 5
-  needs that for wakes and descendants.
+  with no ordinary tree, and a wake takes its store from its own ledger
+  (`automatic_run_store`), so `NativeAgentSources` does not carry the scope.
 - The turn's shared composition moved from `console_agent_reply.py` to
   `console_provider_composition.py`, so a reply and a queued child use one copy.
 
@@ -236,7 +236,7 @@ Decisions and limits to keep in mind:
 - A child is not offered Canvas, personal context, code review or archive recovery. Each
   binds to a message of Main's.
 - A private run is not sent to the settlement fan-outs, whose consumers read the saved
-  store. Temporary results are therefore not shown yet (Task 5).
+  store. `PrivateNews` finds its result in the private store instead (TASK-41285).
 - A saved child's completion makes the wake coordinator log `wake delivery failed`,
   because `claim_wake` accepts model-spawned survivors only. It starts no Main call.
   Task 5 extends that claim.

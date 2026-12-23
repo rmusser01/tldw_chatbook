@@ -28266,3 +28266,7 @@ The same change reached a detached-recovery limit that a small upload could neve
 ### Read the created message ID from the home response
 
 During TASK-1602.16.12 the recurring Research test reported a missing message after downloading its attachments. Both native databases held the same new message and the same PNG. The test looked up the ID it had submitted. The ordinary server Chat create route allocates a server ID even when an ID is supplied, while versioned history requests have separate identity rules. The [timed exchange test](../../Tests/Sync_Interop/test_automatic_research_live.py) now reads the ID from the creation response before checking the Chatbook row and its original bytes.
+
+### Send again after the feature under test has finished
+
+TASK-41285 passed 17 focused tests and 1,000 neighbouring ones while leaving a Temporary Chat unusable. After a queued agent's wake, Save failed and every later message was refused until a restart. The focused rig had no canvas controller and no execution runtime, so neither release path ran. A live script that only checked the result would have passed too; what failed was the next ordinary action. End a live check with the next thing the user would do (send, save, switch), and give at least one test the real runtime. [Runtime test](../../Tests/Chat/test_console_ordinary_tree.py)

@@ -4613,6 +4613,7 @@ class ConsoleChatController:
         #: bridge fan-out next to the usage fold above.
         self._fleet_wake = ConsoleFleetWakeCoordinator(self)
         self.store.on_active_path_changed = self._fleet_wake.on_active_path_changed
+        self.store.temporary_save_fence.private_work = self._fleet_wake.private
         self._code_review_lock = threading.RLock()
         self._code_review = None
         self._review_ledger = None
@@ -25396,7 +25397,10 @@ class ConsoleChatController:
                     chat_start_authorization=chat_start_authorization,
                 )
             runs_db = getattr(self._agent_bridge, "runs_db", None)
-            ledger = getattr(runs_db, "automatic_work", None)
+            wake_context = getattr(wake_authorization, "context", None)
+            ledger = getattr(wake_context, "ledger", None) or getattr(  # maybe private
+                runs_db, "automatic_work", None
+            )
             try:
                 if ledger is not None:
                     if work_origin is WorkOrigin.MANUAL:
@@ -25829,6 +25833,7 @@ class ConsoleChatController:
                 ConsoleFleetWakeCoordinator.NAME, self._fleet_wake.on_progress_enqueued
             )
             self._fleet_wake.seed_progress_hints()
+        self._fleet_wake.private.listen(bridge)
         register = getattr(bridge, "on_fleet_child_settled", None)
         if callable(register):
             register(

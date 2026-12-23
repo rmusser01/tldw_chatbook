@@ -842,6 +842,13 @@
     },
     {
       "call_count": 1,
+      "diagnostic_digest": "9784fd94e421e52d1e6a",
+      "owner": "TASK-492",
+      "path": "tldw_chatbook/Chat/console_queued_private.py",
+      "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
+    },
+    {
+      "call_count": 1,
       "diagnostic_digest": "b1328139e2f452650977",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_realtime_loop.py",

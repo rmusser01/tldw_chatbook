@@ -569,8 +569,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-22, queued delegation (TASK-41278..41281; growth by the change's own
     # lines, owner rule 2026-10-04): 29248 -> 29261, exact.
     # 2026-12-23, TASK-41282 (growth by the change's own lines, owner rule
-    # 2026-10-04): 29261 -> 29278, exact; TASK-41283: 29278 -> 29300, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29300,
+    # 2026-10-04): 29261 -> 29278, exact; TASK-41283: 29278 -> 29300, exact;
+    # TASK-41285: 29300 -> 29305, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29305,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -682,8 +683,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-22, queued delegation (TASK-41278..41280; growth by the change's own
     # lines, owner rule 2026-10-04): 22411 -> 22432, exact.
     # 2026-12-23, TASK-41282 (growth by the change's own lines, owner rule
-    # 2026-10-04): 22432 -> 22459, exact; TASK-41283: 22459 -> 22452, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22452,
+    # 2026-10-04): 22432 -> 22459, exact; TASK-41283: 22459 -> 22452, exact;
+    # TASK-41285: 22452 -> 22475, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22475,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1699,7 +1701,9 @@ _BUDGETS: dict[str, int] = {
     # re-review item 1 +7 (a kill-switch turn prunes the kept coordinator's
     # finished children), 10,523 -> 10,530, exact measurement.
     # TASK-38931: the extracted skill runner leaves the bridge at 10,374 lines.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10374,
+    # 2026-12-23, TASK-41285 (growth by the change's own lines, owner rule
+    # 2026-10-04): 10374 -> 10385, exact.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10385,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current
@@ -1757,8 +1761,8 @@ _BUDGETS: dict[str, int] = {
     # +39 (the planner's light rung after compact discovery). Re-measured
     # 2026-12-13 after rebasing onto dev 82fb2072c4: 7,789 -> 7,828, exact.
     # 2026-12-23, TASK-41283 (growth by the change's own lines, owner rule
-    # 2026-10-04): 7828 -> 7833, exact.
-    "tldw_chatbook/Agents/agent_service.py": 7833,
+    # 2026-10-04): 7828 -> 7833, exact; TASK-41285: 7833 -> 7834, exact.
+    "tldw_chatbook/Agents/agent_service.py": 7834,
     # 2026-10-31, PR #3259: explicit user size-limit waiver. Pin the
     # actual current-base N-32 file-body F6 integration at 9,541 lines.
     # TASK-36513, 2026-11-03 (size waiver per the burn-down brief: re-pin at

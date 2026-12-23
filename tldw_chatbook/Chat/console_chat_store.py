@@ -2372,6 +2372,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 logger.warning("Console completion subscriber failed")
 
     def _record_message_completed(self, session_id: str, message_id: str) -> None:
+        self._commit_temporary_canvas_turn(self._message_or_raise(message_id))
         self._message_completion_epoch += 1
         self._message_completion_generations[message_id] = (
             self._message_completion_epoch
@@ -18036,6 +18037,50 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             )
         )
 
+    def _attach_canvas_cards(self, message: ConsoleChatMessage, settlement) -> None:
+        """Put a settled turn's canvas cards into its reply's metadata."""
+        existing = (
+            json.loads(message.metadata.to_json())
+            if message.metadata is not None and not message.metadata.is_empty
+            else {}
+        )
+        canvas_payload = json.loads(settlement.metadata_json)
+        if type(existing) is not dict or type(canvas_payload) is not dict:
+            raise RuntimeError("Canvas settlement metadata is invalid.")
+        existing.update(canvas_payload)
+        merged = MessageMetadata.from_json(
+            json.dumps(
+                existing,
+                ensure_ascii=False,
+                allow_nan=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        )
+        if merged is None:
+            raise RuntimeError("Canvas settlement metadata is invalid.")
+        if message.persisted_message_id is not None:
+            merged = merged.remap_canvas_origins(
+                {message.id: message.persisted_message_id}
+            )
+        message.metadata = merged
+
+    def _commit_temporary_canvas_turn(self, message: ConsoleChatMessage) -> None:
+        """Settle a Temporary Chat reply's canvases; memory is its only home.
+
+        A sent turn's dispatch record does this. An automatic wake has none, and
+        an open turn refuses Save.
+        """
+        canvas = self.canvas_turn_controller
+        session = self._sessions[self._message_session_index[message.id]]
+        if canvas is None or not session.ephemeral:
+            return
+        settlement = canvas.settlement_for_assistant(message.id)
+        if settlement is None or getattr(settlement.state, "value", None) != "ready":
+            return
+        self._attach_canvas_cards(message, settlement)
+        canvas.confirm_exact_settlement(settlement)
+
     def _persist_terminal_generation(
         self,
         message: ConsoleChatMessage,
@@ -18062,31 +18107,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 candidate is not None
                 and getattr(candidate.state, "value", None) == "ready"
             ):
-                existing = (
-                    json.loads(message.metadata.to_json())
-                    if message.metadata is not None and not message.metadata.is_empty
-                    else {}
-                )
-                canvas_payload = json.loads(candidate.metadata_json)
-                if type(existing) is not dict or type(canvas_payload) is not dict:
-                    raise RuntimeError("Canvas settlement metadata is invalid.")
-                existing.update(canvas_payload)
-                merged = MessageMetadata.from_json(
-                    json.dumps(
-                        existing,
-                        ensure_ascii=False,
-                        allow_nan=False,
-                        sort_keys=True,
-                        separators=(",", ":"),
-                    )
-                )
-                if merged is None:
-                    raise RuntimeError("Canvas settlement metadata is invalid.")
-                if message.persisted_message_id is not None:
-                    merged = merged.remap_canvas_origins(
-                        {message.id: message.persisted_message_id}
-                    )
-                message.metadata = merged
+                self._attach_canvas_cards(message, candidate)
                 canvas_settlement = candidate
                 if candidate.contribution is not None:
                     canvas_contributions = (candidate.contribution,)
@@ -18902,6 +18923,8 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     canvas_contribution,
                 )
             finally:
+                if reservation.committed:
+                    self.temporary_save_fence.saved(session)
                 self._release_ephemeral_promotion(reservation)
 
     def _promote_ephemeral_session_atomically(

@@ -177,7 +177,14 @@ def _prepare_native_reply(
     if planning is not None and planning is not _workflow_preparation:
         raise PermissionError("original planning producer required")
     owns_primary = _workflow_preparation is None and _queued_launch is None
-    run_store = self._db if _queued_launch is None else _queued_launch.store
+    from .console_queued_private import automatic_run_store
+
+    run_store = (
+        automatic_run_store(self, conversation_id)
+        if _queued_launch is None
+        else _queued_launch.store
+    )
+    private_run = run_store is not self._db
     replay = getattr(resolution, "reasoning_replay", None)
     if replay is not None and thinking_policy in {"include", "exclude"}:
         resolution = native_host.dataclass_replace(
@@ -488,7 +495,7 @@ def _prepare_native_reply(
         )
     diff_feedback_included_ids: list[int] = []
     diff_feedback_included_notes: list[dict] = []
-    if owns_primary:
+    if owns_primary and not private_run:  # Delivery is stamped in saved runs.
         try:
             pending_notes = self._db.pending_notes_for_conversation(conversation_id)
             diff_feedback_block, diff_feedback_included_ids = (
@@ -1715,7 +1722,14 @@ def _prepare_native_reply(
     # `turn_concurrent_subagent` and discloses the overlap rather than
     # implying sole authorship.
     concurrent_subagent = self._live_child_count(conversation_id) > 0
-    if _workflow_preparation is not None:
+    if private_run and change_roots:  # A review is saved, so there is none.
+        self._append_marker(
+            session_id,
+            native_host.format_change_review_skipped_marker(
+                "workspace", "a Temporary Chat's background work is not recorded"
+            ),
+        )
+    if _workflow_preparation is not None or private_run:
         change_roots = ()
     if self._native_change_review_expected and change_roots:
         try:
@@ -2579,9 +2593,12 @@ def _prepare_native_reply(
             first_request_schema_plan=first_request_plan.schemas,
             request_worktree_merge_confirm=request_worktree_merge_confirm,
             requested_run_id=canvas_run_id,
+            # A private run's reply never gets a persisted id to wait for.
+            **({"assistant_message_id": assistant_message_id} if private_run else {}),
         )
         return run_id, outcome
 
+    service.private_runs = private_run
     prepared = native_host._PreparedNativeReply(
         service=service,
         first_request_plan=first_request_plan,
