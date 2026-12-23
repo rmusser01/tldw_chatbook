@@ -341,4 +341,5 @@ def aggregate_draft_snapshot(
         ),
         attachments_dirty=attachments_dirty,
         inflight_save_domains=tuple(dict.fromkeys(inflight)),
+        entry_draft=detail.entry_draft if detail is not None else "",
     )

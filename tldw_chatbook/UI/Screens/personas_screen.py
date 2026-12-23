@@ -1304,7 +1304,7 @@ class PersonasScreen(BaseAppScreen):
             or self._dictionary_settings_save_completion is not None
             or (
                 (detail := self._selected_settings_detail()) is not None
-                and detail.has_unsaved_settings
+                and bool(detail.has_unsaved_settings or detail.entry_draft)
             )
             or self._persona_visual_has_unsaved_authoring()
             or self._visual_identity_has_unsaved_authoring()
@@ -6622,13 +6622,18 @@ class PersonasScreen(BaseAppScreen):
             self._io_dialog_active = False
 
     async def _run_dictionary_entry_op(
-        self, op: Callable[[Any], Awaitable[Any]], failure: str
+        self,
+        op: Callable[[Any], Awaitable[Any]],
+        failure: str,
+        *,
+        saves_form: bool = False,
     ) -> None:
         """One guarded service mutation + the mandatory entries reload."""
         service = self._dictionary_scope_service()
         detail = self.query_one(PersonasDictionaryDetailWidget)
         if service is None or self.state.selected_entity_kind != "dictionary":
             return
+        submitted = detail.entry_snapshot()
         try:
             await op(service)
         except ConflictError:
@@ -6640,6 +6645,9 @@ class PersonasScreen(BaseAppScreen):
             logger.opt(exception=True).warning(failure)
             detail.set_status(f"{failure}: {exc}")
             return
+        # Before the reload, which refills the form.
+        detail.acknowledge_entry_change(submitted if saves_form else None)
+        self._update_title()
         if await self._reload_selected_dictionary_entries():
             detail.set_status("")
         # else: the reload already set its own "Reload failed: ..." status -
@@ -6658,6 +6666,7 @@ class PersonasScreen(BaseAppScreen):
                 int(entity_id), message.payload, mode="local"
             ),
             "Could not add the entry",
+            saves_form=True,
         )
 
     @on(DictionaryEntryUpdateRequested)
@@ -6670,6 +6679,7 @@ class PersonasScreen(BaseAppScreen):
                 message.entry_id, message.payload, mode="local"
             ),
             "Could not update the entry",
+            saves_form=True,
         )
 
     @on(DictionaryEntryDeleteRequested)
@@ -6783,15 +6793,21 @@ class PersonasScreen(BaseAppScreen):
         return True
 
     async def _run_lore_entry_op(
-        self, op: Callable[[Any], Awaitable[Any]], failure: str
+        self,
+        op: Callable[[Any], Awaitable[Any]],
+        failure: str,
+        *,
+        saves_form: bool = False,
     ) -> None:
         """One guarded manager mutation (off-thread) + the mandatory entries reload."""
         manager = self._lore_manager()
         detail = self.query_one(PersonasLoreDetailWidget)
         if manager is None or self.state.selected_entity_kind != "lore":
             return
+        submitted = detail.entry_snapshot()
         try:
-            await op(manager)
+            if await op(manager) is False and saves_form:
+                raise LookupError("the entry no longer exists")
         except ConflictError:
             detail.set_status(
                 "Change failed: the lore book changed since it was loaded. Reselect and try again."
@@ -6801,6 +6817,9 @@ class PersonasScreen(BaseAppScreen):
             logger.opt(exception=True).warning(failure)
             detail.set_status(f"{failure}: {exc}")
             return
+        # Before the reload, which refills the form.
+        detail.acknowledge_entry_change(submitted if saves_form else None)
+        self._update_title()
         if await self._reload_selected_lore_entries():
             detail.set_status("")
         # else: the reload already set its own "Reload failed: ..." status -
@@ -6829,6 +6848,7 @@ class PersonasScreen(BaseAppScreen):
                 regex=payload.get("regex", False),
             ),
             "Could not add the entry",
+            saves_form=True,
         )
 
     @on(LoreEntryUpdateRequested)
@@ -6842,6 +6862,7 @@ class PersonasScreen(BaseAppScreen):
                 manager.update_world_book_entry, int(message.entry_id), **payload
             ),
             "Could not update the entry",
+            saves_form=True,
         )
 
     @on(LoreEntryDeleteRequested)
@@ -14476,13 +14497,12 @@ class PersonasScreen(BaseAppScreen):
             return None
         return self._ready_center_view(f"{kind}-detail")
 
-    @on(Input.Changed, "#personas-lore-name")
-    @on(Input.Changed, "#personas-lore-scan-depth")
-    @on(Input.Changed, "#personas-lore-token-budget")
-    @on(TextArea.Changed, "#personas-lore-description")
-    @on(Switch.Changed, "#personas-lore-recursive")
-    def _on_lore_settings_edited(self) -> None:
-        if self.state.selected_entity_kind == "lore":
+    @on(Input.Changed, "#personas-lore-tabs Input, #personas-dict-tab-entries Input")
+    @on(TextArea.Changed, "#personas-lore-tabs TextArea, #personas-dict-tab-entries TextArea")
+    @on(Select.Changed, "#personas-lore-tabs Select, #personas-dict-tab-entries Select")
+    @on(Switch.Changed, "#personas-lore-tabs Switch, #personas-dict-tab-entries Switch")
+    def _on_resource_form_edited(self) -> None:
+        if self.state.selected_entity_kind in ("lore", "dictionary"):
             self._update_title()
 
     def _active_character_import_worker(self) -> Worker[None] | None:

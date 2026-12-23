@@ -25,6 +25,7 @@ from textual.widgets import (
 from textual.widgets.option_list import Option
 
 from .personas_dictionary_validation import validate_entries
+from .personas_state import EntryFormDraft
 
 STRATEGIES = ("sorted_evenly", "character_lore_first", "global_lore_first")
 
@@ -134,8 +135,21 @@ class DictionaryDetachRequested(Message):
         self.conversation_id = conversation_id
 
 
-class PersonasDictionaryDetailWidget(Vertical):
+class PersonasDictionaryDetailWidget(EntryFormDraft, Vertical):
     """Entries + Settings tabs for one dictionary. Emits intents; owns no I/O."""
+
+    ENTRY_NOUN = "dictionary entry"
+    ENTRY_CONTROLS = (
+        ("#personas-dict-entry-pattern", ""),
+        ("#personas-dict-entry-replacement", ""),
+        ("#personas-dict-entry-regex", False),
+        ("#personas-dict-entry-probability", "100"),
+        ("#personas-dict-entry-group", ""),
+        ("#personas-dict-entry-max-repl", "1"),
+        ("#personas-dict-entry-enabled", True),
+        ("#personas-dict-entry-case", False),
+        ("#personas-dict-entry-priority", "0"),
+    )
 
     BUNDLED_CSS = """
     PersonasDictionaryDetailWidget {
@@ -390,6 +404,7 @@ class PersonasDictionaryDetailWidget(Vertical):
         self.query_one("#personas-dict-enabled", Switch).value = bool(
             record.get("enabled", record.get("is_active", True))
         )
+        self.reset_entry_form()
         self.update_entries(list(record.get("entries") or []))
         self.query_one("#personas-dict-status", Static).update("")
         self._loaded_settings = self._settings_snapshot()
@@ -403,6 +418,8 @@ class PersonasDictionaryDetailWidget(Vertical):
                 service) to display, in application order.
         """
         self._entries = list(entries)
+        if not self._entries:  # no row will refill the form
+            self.reset_entry_form()
         table = self.query_one("#personas-dict-entries-table", DataTable)
         table.clear()
         for entry in self._entries:
@@ -588,6 +605,7 @@ class PersonasDictionaryDetailWidget(Vertical):
         self._last_dirty_sent = False
         self._validation_findings = []
         self._attachment_rows = []
+        self.reset_entry_form()
         self.query_one("#personas-dict-entries-table", DataTable).clear()
         attachments_table = self.query_one(
             "#personas-dict-attachments-table", DataTable
@@ -749,6 +767,17 @@ class PersonasDictionaryDetailWidget(Vertical):
     def set_status(self, message: str) -> None:
         self.query_one("#personas-dict-status", Static).update(message)
 
+    def entry_draft_request(
+        self,
+    ) -> DictionaryEntryAddRequested | DictionaryEntryUpdateRequested | None:
+        """The message that stores the draft; None (with a reason) if invalid."""
+        payload = self.form_payload()
+        if payload is None:
+            return None
+        if self.draft_updates_entry:
+            return DictionaryEntryUpdateRequested(self._form_entry_id, payload)
+        return DictionaryEntryAddRequested(payload)
+
     # ----- events -----
 
     def _fill_form_from_entry(self, entry_id: str) -> None:
@@ -783,6 +812,7 @@ class PersonasDictionaryDetailWidget(Vertical):
         self.query_one("#personas-dict-entry-priority", Input).value = str(
             int(entry.get("priority") or 0)
         )
+        self._mark_entry_filled(entry_id)
 
     @on(DataTable.RowSelected, "#personas-dict-entries-table")
     def _row_selected(self, event: DataTable.RowSelected) -> None:

@@ -3893,8 +3893,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 2,
-      "diagnostic_digest": "6fcfbf18a677ea9cbf55",
+      "call_count": 3,
+      "diagnostic_digest": "4dd1b651c5f0ba3fa2bc",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Persona_Modules/roleplay_draft_guard.py",
       "reason": "remaining Chatbook production diagnostic owner"

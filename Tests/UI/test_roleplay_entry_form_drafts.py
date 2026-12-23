@@ -1,0 +1,417 @@
+"""Unadded lore and dictionary entry text is a Roleplay draft (TASK-33910.67).
+
+Text typed into an entry form but not added used to vanish without a question
+when the user opened another item, switched kind, left Roleplay or quit. These
+drive the real ``TldwCli`` with real keys and clicks over a real database: only
+the irreversible shutdown is replaced by a recorder.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+
+import pytest
+from textual.widgets import Button, Input, Static, TabbedContent, TextArea
+
+import tldw_chatbook.app  # noqa: F401
+from Tests.UI.roleplay_frame_harness import (
+    roleplay_full_app,
+    select_roleplay_item,
+    settle,
+    visible_item_ids,
+    wait_until,
+)
+from tldw_chatbook.Character_Chat.chat_dictionary_scope_service import (
+    ChatDictionaryScopeService,
+)
+from tldw_chatbook.Character_Chat.local_chat_dictionary_service import (
+    LocalChatDictionaryService,
+)
+from tldw_chatbook.Character_Chat.world_book_manager import WorldBookManager
+from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.UI.Navigation.character_conversation_navigation import (
+    RoleplayDraftNavigationDialog,
+    RoleplayDraftRecoveryDialog,
+)
+from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
+
+pytestmark = [
+    pytest.mark.bootstrap_profile,
+    pytest.mark.asyncio,
+    pytest.mark.timeout(120),
+]
+
+KINDS = ("lore", "dictionary")
+PATHS = ("item", "kind", "leave", "quit")
+
+
+def _lore_seed(db):
+    books = WorldBookManager(db)
+    ids = [books.create_world_book(name) for name in ("First", "Second")]
+    for number, book_id in enumerate(ids, 1):
+        books.create_world_book_entry(
+            book_id, keys=[f"key{number}"], content=f"body{number}"
+        )
+
+    async def entries(index=0):
+        rows = await asyncio.to_thread(books.get_world_book_entries, ids[index])
+        return {", ".join(row["keys"]): row["content"] for row in rows}
+
+    return ids, entries
+
+
+async def _dictionary_seed(service):
+    ids = []
+    for number, name in enumerate(("First", "Second"), 1):
+        record = await service.create_dictionary({"name": name}, mode="local")
+        ids.append(record["id"])
+        await service.add_entry(
+            record["id"],
+            {"pattern": f"key{number}", "replacement": f"body{number}"},
+            mode="local",
+        )
+
+    async def entries(index=0):
+        record = await service.get_dictionary(ids[index], mode="local")
+        return {row["pattern"]: row["replacement"] for row in record["entries"]}
+
+    return ids, entries
+
+
+@asynccontextmanager
+async def _open_first(kind, tmp_path, monkeypatch):
+    """Roleplay with the first of two seeded items open on its Entries tab."""
+    db = CharactersRAGDB(tmp_path / "entries.db", "roleplay-entry-drafts")
+    try:
+        db.add_character_card({"name": "Ada", "description": "Cartographer"})
+        service = ChatDictionaryScopeService(
+            local_service=LocalChatDictionaryService(
+                db, history_store_path=tmp_path / "history.json"
+            ),
+            server_service=None,
+        )
+        ids, entries = (
+            _lore_seed(db) if kind == "lore" else await _dictionary_seed(service)
+        )
+        monkeypatch.setattr(
+            PersonasScreen, "_lore_manager", lambda _self: WorldBookManager(db)
+        )
+        monkeypatch.setattr(
+            PersonasScreen, "_dictionary_scope_service", lambda _self: service
+        )
+        async with roleplay_full_app(size=(160, 60), character_db=db) as pilot:
+            app, screen = pilot.app, pilot.app.screen
+            events = []
+
+            async def record_quit():
+                events.append("quit")
+
+            monkeypatch.setattr(app, "_run_approved_quit_cleanup", record_quit)
+            mode = "lore" if kind == "lore" else "dictionaries"
+            prefix = "lore" if kind == "lore" else "dict"
+            body = "content" if kind == "lore" else "replacement"
+            key = "keys" if kind == "lore" else "pattern"
+            assert await pilot.click(f"#personas-mode-{mode}")
+            await wait_until(
+                pilot,
+                lambda: f"{kind}:{ids[1]}" in visible_item_ids(screen),
+                what="both seeded items",
+            )
+            await select_roleplay_item(pilot, screen, f"{kind}:{ids[0]}")
+            await wait_until(
+                pilot,
+                lambda: (
+                    bool(screen.query(f"#personas-{prefix}-entry-{key}"))
+                    and screen.query_one(f"#personas-{prefix}-entry-{key}").value
+                    == "key1"
+                ),
+                what="the first entry in the form",
+            )
+            await settle(pilot)
+            yield SimpleNamespace(
+                pilot=pilot,
+                app=app,
+                screen=screen,
+                kind=kind,
+                prefix=prefix,
+                ids=ids,
+                entries=entries,
+                events=events,
+                key=screen.query_one(f"#personas-{prefix}-entry-{key}", Input),
+                body=screen.query_one(f"#personas-{prefix}-entry-{body}", TextArea),
+            )
+            await settle(pilot)
+    finally:
+        with db.quiesce_connections(timeout_seconds=5):
+            pass
+
+
+async def _type(ui, *, key=None, body=None):
+    """Replace a field by keyboard, the way a user types over it."""
+    for widget, text in ((ui.key, key), (ui.body, body)):
+        if text is None:
+            continue
+        widget.focus()
+        if isinstance(widget, Input):
+            widget.action_select_all()
+        else:
+            widget.select_all()
+        await ui.pilot.press(*(text or ["delete"]))
+    await settle(ui.pilot)
+
+
+async def _go(ui, path):
+    """Try to move on by one of the four routes that used to drop the text."""
+    if path == "item":
+        await select_roleplay_item(ui.pilot, ui.screen, f"{ui.kind}:{ui.ids[1]}")
+    elif path == "kind":
+        assert await ui.pilot.click("#personas-mode-characters")
+    elif path == "leave":
+        await ui.pilot.press("ctrl+1")
+    else:
+        await ui.pilot.press("ctrl+q")
+
+
+def _arrived(ui, path):
+    if path == "item":
+        # Not just selected: the item is still loading its linked chats then.
+        return (
+            ui.screen.state.selected_entity_id == str(ui.ids[1])
+            and not ui.screen._guard_active
+        )
+    if path == "kind":
+        return ui.screen.state.active_mode == "characters"
+    if path == "leave":
+        return type(ui.app.screen).__name__ == "HomeScreen"
+    return ui.events == ["quit"]
+
+
+async def _asked(ui, path, dialog=RoleplayDraftNavigationDialog):
+    await wait_until(
+        ui.pilot,
+        lambda: isinstance(ui.app.screen, dialog) or _arrived(ui, path),
+        what="the unsaved question",
+    )
+    assert isinstance(ui.app.screen, dialog), f"{path} dropped the entry text unasked"
+    await ui.pilot.pause()
+    kind = "navigation" if dialog is RoleplayDraftNavigationDialog else "recovery"
+    return str(
+        ui.app.screen.query_one(f"#roleplay-draft-{kind}-domains", Static).renderable
+    )
+
+
+async def _back(ui):
+    await wait_until(
+        ui.pilot,
+        lambda: (
+            ui.app.screen is ui.screen
+            and not ui.screen._guard_active
+            and not ui.app._quit_in_progress
+        ),
+        what="Roleplay after Stay",
+    )
+
+
+def _chip(ui):
+    return ui.screen.query_one("#personas-header-unsaved").display
+
+
+@pytest.mark.parametrize("path", PATHS)
+@pytest.mark.parametrize("kind", KINDS)
+async def test_new_entry_text_is_asked_about_kept_and_saved(
+    kind, path, tmp_path, monkeypatch
+):
+    async with _open_first(kind, tmp_path, monkeypatch) as ui:
+        assert not _chip(ui)
+        await _type(ui, key="fresh", body="typed")
+        assert _chip(ui)
+
+        await _go(ui, path)
+        assert f"new {kind} entry" in await _asked(ui, path)
+        await ui.pilot.press("escape")
+        await _back(ui)
+        assert (ui.key.value, ui.body.text) == ("fresh", "typed")
+        assert await ui.entries() == {"key1": "body1"}
+
+        await _go(ui, path)
+        await _asked(ui, path)
+        assert await ui.pilot.click("#roleplay-draft-save-continue")
+        await wait_until(ui.pilot, lambda: _arrived(ui, path), what=f"the {path}")
+        # Typed over the first entry's text, yet that entry is untouched.
+        assert await ui.entries() == {"key1": "body1", "fresh": "typed"}
+        assert await ui.entries(1) == {"key2": "body2"}
+
+
+@pytest.mark.parametrize("path", ("item", "quit"))
+@pytest.mark.parametrize("kind", KINDS)
+async def test_discard_drops_only_the_entry_text(kind, path, tmp_path, monkeypatch):
+    async with _open_first(kind, tmp_path, monkeypatch) as ui:
+        await _type(ui, key="fresh", body="typed")
+        await _go(ui, path)
+        await _asked(ui, path)
+        assert await ui.pilot.click("#roleplay-draft-discard-continue")
+        await wait_until(ui.pilot, lambda: _arrived(ui, path), what=f"the {path}")
+        assert await ui.entries() == {"key1": "body1"}
+        if path == "item":
+            await settle(ui.pilot)
+            assert (ui.key.value, ui.body.text) == ("key2", "body2")
+            assert not _chip(ui)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_same_key_changes_the_entry_it_was_filled_from(
+    kind, tmp_path, monkeypatch
+):
+    async with _open_first(kind, tmp_path, monkeypatch) as ui:
+        # Spacing around the key is not another key.
+        await _type(ui, key="key1 ", body="edited")
+        await _go(ui, "item")
+        assert f"changed {kind} entry" in await _asked(ui, "item")
+        assert await ui.pilot.click("#roleplay-draft-save-continue")
+        await wait_until(ui.pilot, lambda: _arrived(ui, "item"), what="the item")
+        assert await ui.entries() == {"key1": "edited"}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_entry_that_cannot_be_saved_offers_retry_and_stays(
+    kind, tmp_path, monkeypatch
+):
+    async with _open_first(kind, tmp_path, monkeypatch) as ui:
+        await _type(ui, key="", body="orphan")
+        await _go(ui, "quit")
+        await _asked(ui, "quit")
+        assert await ui.pilot.click("#roleplay-draft-save-continue")
+        failed = await _asked(ui, "quit", RoleplayDraftRecoveryDialog)
+        assert f"new {kind} entry" in failed
+        await ui.pilot.press("escape")
+        await _back(ui)
+        assert (ui.key.value, ui.body.text) == ("", "orphan")
+        assert ui.events == []
+        reason = "entry-error" if kind == "dictionary" else "status"
+        shown = ui.screen.query_one(f"#personas-{ui.prefix}-{reason}", Static)
+        assert "required" in str(shown.renderable)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_added_text_and_row_moves_are_not_drafts(kind, tmp_path, monkeypatch):
+    async with _open_first(kind, tmp_path, monkeypatch) as ui:
+        await _type(ui, key="fresh", body="typed")
+        ui.screen.query_one(f"#personas-{ui.prefix}-entry-add", Button).press()
+        await wait_until(ui.pilot, lambda: not _chip(ui), what="the chip to clear")
+        await settle(ui.pilot)
+        assert await ui.entries() == {"key1": "body1", "fresh": "typed"}
+        table = ui.screen.query_one(f"#personas-{ui.prefix}-entries-table")
+        table.focus()
+        await ui.pilot.press("down")
+        await settle(ui.pilot)
+        assert ui.key.value == "fresh"
+        assert not _chip(ui)
+        await _go(ui, "item")
+        await wait_until(ui.pilot, lambda: _arrived(ui, "item"), what="the item")
+
+
+async def test_settings_and_entry_are_saved_together(tmp_path, monkeypatch):
+    async with _open_first("dictionary", tmp_path, monkeypatch) as ui:
+        await _type(ui, key="fresh", body="typed")
+        ui.screen.query_one(
+            "#personas-dict-tabs", TabbedContent
+        ).active = "personas-dict-tab-settings"
+        await settle(ui.pilot)
+        name = ui.screen.query_one("#personas-dict-name", Input)
+        name.focus()
+        name.action_select_all()
+        await ui.pilot.press(*"Renamed")
+        await _go(ui, "item")
+        asked = await _asked(ui, "item")
+        assert "dictionary settings" in asked and "new dictionary entry" in asked
+        assert await ui.pilot.click("#roleplay-draft-save-continue")
+        await wait_until(ui.pilot, lambda: _arrived(ui, "item"), what="the item")
+        assert await ui.entries() == {"key1": "body1", "fresh": "typed"}
+        service = ui.screen._dictionary_scope_service()
+        assert (await service.get_dictionary(ui.ids[0], mode="local"))[
+            "name"
+        ] == "Renamed"
+
+
+async def test_change_to_a_vanished_lore_entry_is_kept(tmp_path, monkeypatch):
+    """The store reports a missing row as False, which is not a save."""
+    async with _open_first("lore", tmp_path, monkeypatch) as ui:
+        await _type(ui, body="edited")
+        books = ui.screen._lore_manager()
+        (row,) = await asyncio.to_thread(books.get_world_book_entries, ui.ids[0])
+        await asyncio.to_thread(books.delete_world_book_entry, row["id"])
+        await _go(ui, "item")
+        await _asked(ui, "item")
+        assert await ui.pilot.click("#roleplay-draft-save-continue")
+        failed = await _asked(ui, "item", RoleplayDraftRecoveryDialog)
+        assert "changed lore entry" in failed
+        await ui.pilot.press("escape")
+        await _back(ui)
+        assert ui.body.text == "edited"
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_deleting_the_only_entry_leaves_no_unsavable_draft(
+    kind, tmp_path, monkeypatch
+):
+    async with _open_first(kind, tmp_path, monkeypatch) as ui:
+        await _type(ui, body="edited")
+        ui.screen.query_one(f"#personas-{ui.prefix}-entry-delete", Button).press()
+        await wait_until(ui.pilot, lambda: not _chip(ui), what="the chip to clear")
+        assert await ui.entries() == {}
+        assert (ui.key.value, ui.body.text) == ("", "")
+
+
+async def test_failed_reload_never_ties_the_form_to_another_entry(
+    tmp_path, monkeypatch
+):
+    """Dictionary ids are positions: after a delete, the old one is another entry."""
+    async with _open_first("dictionary", tmp_path, monkeypatch) as ui:
+        service = ui.screen._dictionary_scope_service()
+        await service.add_entry(
+            ui.ids[0], {"pattern": "other", "replacement": "keep"}, mode="local"
+        )
+        await _type(ui, body="edited")
+        read = service.get_dictionary
+
+        async def unreadable(*_args, **_kwargs):
+            raise OSError("deliberate reload failure")
+
+        monkeypatch.setattr(service, "get_dictionary", unreadable)
+        ui.screen.query_one("#personas-dict-entry-delete", Button).press()
+        await wait_until(
+            ui.pilot,
+            lambda: (
+                "Reload failed"
+                in str(ui.screen.query_one("#personas-dict-status", Static).renderable)
+            ),
+            what="the failed reload",
+        )
+        monkeypatch.setattr(service, "get_dictionary", read)
+        await _go(ui, "item")
+        assert "new dictionary entry" in await _asked(ui, "item")
+        assert await ui.pilot.click("#roleplay-draft-save-continue")
+        await wait_until(ui.pilot, lambda: _arrived(ui, "item"), what="the item")
+        assert await ui.entries() == {"other": "keep", "key1": "edited"}
+
+
+async def test_refused_settings_hold_the_entry_and_keep_their_reason(
+    tmp_path, monkeypatch
+):
+    async with _open_first("dictionary", tmp_path, monkeypatch) as ui:
+        await _type(ui, key="fresh", body="typed")
+        ui.screen.query_one("#personas-dict-name", Input).value = ""
+        await settle(ui.pilot)
+        await _go(ui, "item")
+        await _asked(ui, "item")
+        assert await ui.pilot.click("#roleplay-draft-save-continue")
+        failed = await _asked(ui, "item", RoleplayDraftRecoveryDialog)
+        assert "dictionary settings" in failed and "new dictionary entry" in failed
+        await ui.pilot.press("escape")
+        await _back(ui)
+        status = ui.screen.query_one("#personas-dict-status", Static)
+        assert "name is required" in str(status.renderable)
+        assert ui.key.value == "fresh"
+        assert await ui.entries() == {"key1": "body1"}

@@ -93,7 +93,9 @@ Editing is immediate: **Add**, **Update**, **Delete** and the move buttons write
 straight to the dictionary. The line above the form shows problems first — "A
 pattern is required (an empty pattern can never fire).", "Probability must be a
 whole number 0-100.", "Max replacements must be a positive whole number.",
-"Priority must be a whole number.", "Select an entry row first."
+"Priority must be a whole number.", "Select an entry row first." Moving on with
+entry text you have not added asks first; see
+[Leaving with unsaved edits](../roleplay-chat-dictionaries.md#leaving-with-unsaved-edits).
 
 ### The advisory list under the entries
 

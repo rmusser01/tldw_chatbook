@@ -35,10 +35,16 @@ from ...Widgets.Persona_Widgets.personas_character_editor_widget import (
     PersonasCharacterEditorWidget,
 )
 from ...Widgets.Persona_Widgets.personas_dictionary_detail import (
+    DictionaryEntryAddRequested,
+    DictionaryEntryUpdateRequested,
     DictionarySettingsSaveRequested,
+    PersonasDictionaryDetailWidget,
 )
 from ...Widgets.Persona_Widgets.personas_lore_detail import (
     LoreBookSettingsSaveRequested,
+    LoreEntryAddRequested,
+    LoreEntryUpdateRequested,
+    PersonasLoreDetailWidget,
 )
 from ..Navigation.character_conversation_navigation import (
     RoleplayDraftNavigationDialog,
@@ -165,6 +171,7 @@ async def confirm_roleplay_drafts(
         detail = screen._selected_settings_detail()
         if detail is not None:
             detail.discard_settings()
+            detail.discard_entry()
         screen.state.has_unsaved_changes = False
         left = screen._aggregate_roleplay_draft_snapshot()
         if not roleplay_has_unsaved_work(left):
@@ -255,11 +262,35 @@ async def _save_aggregate_roleplay_drafts(
             failures.append(form_domain)
         if screen.state.has_unsaved_changes and form_domain not in failures:
             failures.append(form_domain)
+    if snapshot.entry_draft and detail is not None and not detail.has_unsaved_settings:
+        # Not after refused settings: an entry's reload would clear their reason
+        # and take the newer version a Retry must still conflict with. A refused
+        # or invalid entry keeps its draft, which the residual names.
+        try:
+            await _save_entry_draft(screen, detail)
+        except Exception:  # noqa: BLE001 - keep the draft on failure
+            logger.opt(exception=True).warning("Could not save the entry draft")
     residual = _aggregate_roleplay_dirty_domains(
         screen, screen._aggregate_roleplay_draft_snapshot()
     )
     failures.extend(domain for domain in residual if domain not in failures)
     return tuple(failures)
+
+
+async def _save_entry_draft(
+    screen: PersonasScreen,
+    detail: PersonasLoreDetailWidget | PersonasDictionaryDetailWidget,
+) -> None:
+    """Store unadded entry text through the entry form's own Add or Update."""
+    request = detail.entry_draft_request()
+    if isinstance(request, LoreEntryAddRequested):
+        await screen._handle_lore_entry_add(request)
+    elif isinstance(request, LoreEntryUpdateRequested):
+        await screen._handle_lore_entry_update(request)
+    elif isinstance(request, DictionaryEntryAddRequested):
+        await screen._handle_dictionary_entry_add(request)
+    elif isinstance(request, DictionaryEntryUpdateRequested):
+        await screen._handle_dictionary_entry_update(request)
 
 
 async def _await_roleplay_save_owners(screen: PersonasScreen) -> None:

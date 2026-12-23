@@ -195,6 +195,8 @@ class RoleplayDraftSnapshot:
     persona_visual_dirty: bool
     attachments_dirty: bool
     inflight_save_domains: tuple[str, ...]
+    #: What the question calls unadded lore or dictionary entry text, or "".
+    entry_draft: str = ""
 
     def __post_init__(self) -> None:
         if not all(
@@ -209,6 +211,8 @@ class RoleplayDraftSnapshot:
             raise TypeError("draft flags must be booleans")
         for domain in self.inflight_save_domains:
             _canonical_text(domain, "inflight save domain", max_bytes=128)
+        if self.entry_draft:
+            _canonical_text(self.entry_draft, "entry draft", max_bytes=128)
 
     @property
     def dirty_domains(self) -> tuple[str, ...]:
@@ -218,6 +222,7 @@ class RoleplayDraftSnapshot:
             name
             for dirty, name in (
                 (self.form_dirty, "character form"),
+                (bool(self.entry_draft), self.entry_draft),
                 (self.character_visual_dirty, "character visuals"),
                 (self.persona_visual_dirty, "Persona visuals"),
                 (self.attachments_dirty, "attachments"),

@@ -202,7 +202,8 @@ A card copy by itself does not establish a chat link. See
 
 **Ctrl+S does not save here.** It only reaches the character and persona
 editors; in Lore mode it does nothing, so use **Save settings** on the
-Settings tab and **Add** / **Update** on the Entries tab. Global navigation
+Settings tab and **Add** / **Update** on the Entries tab. Moving on with entry
+text you have not added asks first; see [Leaving with unsaved edits](../roleplay-chat-dictionaries.md#leaving-with-unsaved-edits). Global navigation
 keys live in the [guide index](../index.md); the mode letters are covered on
 [Roleplay & Chat Dictionaries](../roleplay-chat-dictionaries.md).
 

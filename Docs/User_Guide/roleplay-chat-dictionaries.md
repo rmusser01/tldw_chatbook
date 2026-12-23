@@ -42,7 +42,8 @@ Top to bottom:
   open. A long name ends in "…" ("..." with ASCII glyphs on); the kind is
   never cut. On the right, in words: **Unsaved changes** (**Unsaved** below
   100 columns) while any Roleplay draft is unsaved or still saving — an
-  edited form, a staged avatar, open visual authoring; **No chat provider ·
+  edited form, entry text not added yet, a staged avatar, open visual
+  authoring; **No chat provider ·
   Settings ›** while no chat provider is ready, whatever is selected (click
   it to open Settings › Providers & Models); and where your data lives:
   **Local**, or **Server: \<name\> · read-only**. The header never says
@@ -385,15 +386,27 @@ budget if a sample differs from a conversation.
 Before changing the open item, mode or editor, choose **Save and continue**,
 **Discard and continue** or **Stay**. Escape keeps your work open.
 If reaction images or a new Actor Pack are still being created, **Discard**
-cancels them and **Save** waits for them. Lore book and dictionary entries are
-not part of this question: use the entry's own **Add** or **Update** button
-before you move on.
+cancels them and **Save** waits for them.
+
+Text typed into a lore book or dictionary **entry** form but not added yet is
+part of this question too. It is named by what **Save and continue** will do:
+"new lore entry" or "new dictionary entry" adds one, and "changed lore entry"
+or "changed dictionary entry" updates the entry you had open. Save updates it
+only while its keys or pattern are as they were; if you changed them, Save adds
+a new entry and leaves the old one alone (spacing does not count as a change).
+To rename an entry's keys or pattern,
+use its own **Update** button. An entry without what it needs (keys and content,
+or a pattern) cannot be saved: choose **Stay** to finish it. The question covers
+leaving the open item, not moves inside it: picking another entry row, or using
+**Delete**, **Move up**, **Move down** or a version **Revert…**, still replaces
+what is in the form.
+
 Deletion has a separate confirmation. Check whether you are deleting the
 open item or the marked set before confirming.
 
 Leaving Roleplay for another screen with unsaved work (a character or
-persona form, dictionary or lore settings, a staged avatar, or unsaved visuals) asks **Finish Roleplay
-drafts before leaving**, naming what is unsaved: **Save and continue**,
+persona form, dictionary or lore settings, entry text not added yet, a staged
+avatar, or unsaved visuals) asks **Finish Roleplay drafts before leaving**, naming what is unsaved: **Save and continue**,
 **Discard and continue**, or **Stay** (Escape is Stay). **Ctrl+Q** asks
 the same question before quitting. If a Roleplay save or reaction
 generation is still running, Ctrl+Q first says "Waiting for Roleplay work

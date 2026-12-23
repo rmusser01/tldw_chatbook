@@ -23,6 +23,8 @@ from textual.widgets import (
 
 from tldw_chatbook.Character_Chat.world_info_regex import validate_regex_pattern
 
+from .personas_state import EntryFormDraft
+
 POSITIONS = (
     ("before_char", "Before character"),
     ("after_char", "After character"),
@@ -87,8 +89,21 @@ class LoreDetachRequested(Message):
         self.conversation_id = conversation_id
 
 
-class PersonasLoreDetailWidget(Vertical):
+class PersonasLoreDetailWidget(EntryFormDraft, Vertical):
     """Entries + Settings tabs for one lore/world book. Emits intents; owns no I/O."""
+
+    ENTRY_NOUN = "lore entry"
+    ENTRY_CONTROLS = (
+        ("#personas-lore-entry-keys", ""),
+        ("#personas-lore-entry-content", ""),
+        ("#personas-lore-entry-position", "before_char"),
+        ("#personas-lore-entry-priority", "0"),
+        ("#personas-lore-entry-enabled", True),
+        ("#personas-lore-entry-case-sensitive", False),
+        ("#personas-lore-entry-selective", False),
+        ("#personas-lore-entry-regex", False),
+        ("#personas-lore-entry-secondary-keys", ""),
+    )
 
     BUNDLED_CSS = """
     PersonasLoreDetailWidget {
@@ -314,6 +329,7 @@ class PersonasLoreDetailWidget(Vertical):
             record.get("recursive_scanning", False)
         )
         self._set_enabled_switch(bool(record.get("enabled", True)))
+        self.reset_entry_form()
         self.update_entries(list(record.get("entries") or []))
         self.query_one("#personas-lore-status", Static).update("")
         self._loaded_settings = self.settings_snapshot()
@@ -326,6 +342,8 @@ class PersonasLoreDetailWidget(Vertical):
                 service) to display, in application order.
         """
         self._entries = list(entries)
+        if not self._entries:  # no row will refill the form
+            self.reset_entry_form()
         table = self.query_one("#personas-lore-entries-table", DataTable)
         table.clear()
         for entry in self._entries:
@@ -389,6 +407,7 @@ class PersonasLoreDetailWidget(Vertical):
         """
         self._entries = []
         self._loaded_settings = None
+        self.reset_entry_form()
         self.query_one("#personas-lore-entries-table", DataTable).clear()
         self.query_one("#personas-lore-name", Input).value = ""
         self.query_one("#personas-lore-description", TextArea).text = ""
@@ -446,6 +465,10 @@ class PersonasLoreDetailWidget(Vertical):
             + 1
         )
 
+    @staticmethod
+    def _entry_key(raw: str) -> list[str]:
+        return [key.strip() for key in raw.split(",") if key.strip()]
+
     def entry_form_payload(self) -> dict | None:
         """API-named entry payload from the form; None if keys or content is empty.
 
@@ -455,8 +478,7 @@ class PersonasLoreDetailWidget(Vertical):
             ``insertion_order``, ``priority``, ``case_sensitive``, ``selective``,
             ``secondary_keys``, ``regex``), or ``None`` if keys or content are empty.
         """
-        raw_keys = self.query_one("#personas-lore-entry-keys", Input).value
-        keys = [k.strip() for k in raw_keys.split(",") if k.strip()]
+        keys = self._entry_key(self.query_one("#personas-lore-entry-keys", Input).value)
         content = self.query_one("#personas-lore-entry-content", TextArea).text
         if not keys or not content.strip():
             return None
@@ -590,6 +612,35 @@ class PersonasLoreDetailWidget(Vertical):
                 return str(exc)
         return None
 
+    def _valid_entry_payload(self) -> dict | None:
+        """The form's payload, or None with the reason in the status line."""
+        payload = self.entry_form_payload()
+        if payload is None:
+            self.set_status("Keys and content are required.")
+            return None
+        error = self._regex_payload_error(payload)
+        if error:
+            self.set_status(error)
+            return None
+        return payload
+
+    def _add_request(self, payload: dict) -> LoreEntryAddRequested:
+        # A NEW entry always appends after the current maximum insertion_order,
+        # regardless of which row is selected in the form.
+        payload["insertion_order"] = self._next_insertion_order()
+        return LoreEntryAddRequested(payload)
+
+    def entry_draft_request(
+        self,
+    ) -> LoreEntryAddRequested | LoreEntryUpdateRequested | None:
+        """The message that stores the draft; None (with a reason) if invalid."""
+        payload = self._valid_entry_payload()
+        if payload is None:
+            return None
+        if self.draft_updates_entry:
+            return LoreEntryUpdateRequested(self._form_entry_id, payload)
+        return self._add_request(payload)
+
     # ----- events -----
 
     def _fill_form_from_entry(self, entry_id: str) -> None:
@@ -625,6 +676,7 @@ class PersonasLoreDetailWidget(Vertical):
             str(k) for k in (entry.get("secondary_keys") or [])
         )
         self._sync_secondary_keys_disabled()
+        self._mark_entry_filled(entry_id)
 
     @on(DataTable.RowSelected, "#personas-lore-entries-table")
     def _row_selected(self, event: DataTable.RowSelected) -> None:
@@ -645,16 +697,9 @@ class PersonasLoreDetailWidget(Vertical):
     @on(Button.Pressed, "#personas-lore-entry-add")
     def _add_pressed(self, event: Button.Pressed) -> None:
         event.stop()
-        payload = self.entry_form_payload()
+        payload = self._valid_entry_payload()
         if payload is not None:
-            err = self._regex_payload_error(payload)
-            if err:
-                self.set_status(err)
-                return
-            # A NEW entry always appends after the current maximum
-            # insertion_order, regardless of which row is selected in the form.
-            payload["insertion_order"] = self._next_insertion_order()
-            self.post_message(LoreEntryAddRequested(payload))
+            self.post_message(self._add_request(payload))
 
     @on(Button.Pressed, "#personas-lore-entry-update")
     def _update_pressed(self, event: Button.Pressed) -> None:
@@ -663,12 +708,8 @@ class PersonasLoreDetailWidget(Vertical):
         if entry_id is None:
             self.set_status("Select an entry row first.")
             return
-        payload = self.entry_form_payload()
+        payload = self._valid_entry_payload()
         if payload is not None:
-            err = self._regex_payload_error(payload)
-            if err:
-                self.set_status(err)
-                return
             self.post_message(LoreEntryUpdateRequested(entry_id, payload))
 
     @on(Button.Pressed, "#personas-lore-entry-delete")
@@ -742,8 +783,8 @@ class PersonasLoreDetailWidget(Vertical):
         self.post_message(LoreBookEnableToggled(bool(event.value)))
 
     @on(Switch.Changed, "#personas-lore-entry-selective")
-    def _selective_changed(self, event: Switch.Changed) -> None:
-        event.stop()
+    def _selective_changed(self) -> None:
+        # Not stopped: the screen's unsaved chip follows every entry control.
         self._sync_secondary_keys_disabled()
 
 
