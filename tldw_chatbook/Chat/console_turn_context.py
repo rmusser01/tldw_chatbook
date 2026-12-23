@@ -154,18 +154,17 @@ def resolve_session_workspace_roots(
         KeyError: ``session_id`` is not one of the controller's sessions.
     """
     roots, _aliases, _skipped = read_session_change_review_admission(
-        controller.app, controller.store, session_id
+        controller._host, controller.store, session_id
     )
     return roots
 def capture_change_review_metadata(app: Any, workspace_id: str | None):
     """Capture stock readiness without starting a future turn's initializer."""
-    from inspect import getattr_static
-
     from tldw_chatbook.Workspaces.change_review_consent import (
         _ordinary_metadata_sources,
     )
+    from .console_controller_host import read_static_consent_service
 
-    service = getattr_static(app, "change_review_consent_service", None)
+    service = read_static_consent_service(app)
     _sources, native = _ordinary_metadata_sources(service)
     if not native:
         return (), (), ()

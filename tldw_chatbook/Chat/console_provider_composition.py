@@ -100,7 +100,7 @@ async def _compose_mcp_provider(
                 tool_count, not_connected, session_id, composed_switch=composed_switch
             )
 
-    service = getattr(self.app, "unified_mcp_service", None)
+    service = self._host.unified_mcp_service
     if service is None:
         if _freeze_definition_maximum_on_compose:
             raise PermissionError("mcp_catalog_source_changed")
@@ -336,14 +336,24 @@ async def _compose_agent_request_providers(
         raise PermissionError("mcp_catalog_source_changed")
     from .console_run_start_tools import capture_run_tool_read
 
-    local_kill_switch = capture_run_tool_read(
-        self,
-        session_id,
-        turn_context,
-        project_authority_guard,
-        plugins="plugin_maximum" in mcp_profile_kwargs,
-        app=self.app,
-    )
+    capture_read = self._host.capture_run_tool_read
+    if capture_read is not None:
+        local_kill_switch = capture_read(
+            self,
+            session_id,
+            turn_context,
+            project_authority_guard,
+            plugins="plugin_maximum" in mcp_profile_kwargs,
+        )
+    else:
+        local_kill_switch = capture_run_tool_read(
+            self,
+            session_id,
+            turn_context,
+            project_authority_guard,
+            plugins="plugin_maximum" in mcp_profile_kwargs,
+            app=None,
+        )
     mcp_provider = await self._compose_mcp_provider(
         session_id,
         publish_counts=publish_mcp_counts,
@@ -360,7 +370,7 @@ async def _compose_agent_request_providers(
         **({"_freeze_definition_maximum_on_compose": True} if deferred else {}),
     )
     builtin_gate = native_host.build_builtin_gate(
-        getattr(self.app, "unified_mcp_service", None), profile_id=profile_id
+        self._host.unified_mcp_service, profile_id=profile_id
     )
     if admitted_roots is None:
         session = next(
@@ -368,7 +378,7 @@ async def _compose_agent_request_providers(
         )
         admitted_roots = native_host.capture_run_admitted_workspace_roots(
             session=session,
-            registry=getattr(self.app, "workspace_registry_service", None),
+            registry=self._host.workspace_registry_service,
             project_selection=project_selection,
             project_authority_guard=project_authority_guard,
         )
@@ -496,7 +506,7 @@ def _compose_local_provider(
         local_tools_enabled, native_host.LOCAL_TOOLS_DEFAULT_ENABLED
     ):
         return None, None
-    service = getattr(self.app, "unified_mcp_service", None)
+    service = self._host.unified_mcp_service
     if service is None:
         return None, None
     from .console_run_start_tools import local_tools_kill_switch
@@ -574,10 +584,8 @@ def _compose_local_provider(
     planning = current_planning_preparation(self)
     watchlists_service = watchlists_command_service = None
     if planning is None:
-        subscriptions_db = getattr(self.app, "subscriptions_db", None)
-        watchlists_command_service = getattr(
-            self.app, "watchlists_command_service", None
-        )
+        subscriptions_db = self._host.subscriptions_db
+        watchlists_command_service = self._host.read_watchlists_command_service()
         watchlists_service = native_host.WatchlistsToolService(
             db_resolver=lambda: subscriptions_db,
             schedule_metadata=getattr(
@@ -587,13 +595,9 @@ def _compose_local_provider(
             # violated the runtime-policy ownership boundary.
             runtime_source_loader=native_host.load_default_runtime_source_state,
         )
-        local_watchlists_service = getattr(self.app, "local_watchlists_service", None)
-        watchlist_bundle_service = getattr(self.app, "watchlist_bundle_service", None)
-        watchlists_coordinator = getattr(
-            self.app,
-            "watchlists_operation_coordinator",
-            None,
-        )
+        local_watchlists_service = self._host.local_watchlists_service
+        watchlist_bundle_service = self._host.watchlist_bundle_service
+        watchlists_coordinator = self._host.read_watchlists_operation_coordinator()
 
         def _create_collection(**kwargs: native_host.Any) -> native_host.Any:
             if watchlist_bundle_service is None:
@@ -751,7 +755,7 @@ def _compose_virtual_cli_provider(
         return None, None
     if admitted_roots is not None and not admitted_roots:
         return None, None
-    service = getattr(self.app, "unified_mcp_service", None)
+    service = self._host.unified_mcp_service
     if service is None:
         return None, None
     try:
@@ -897,8 +901,8 @@ def _compose_raw_shell_provider(
     )
     if not local_enabled or not session_id:
         return None, None
-    service = getattr(self.app, "unified_mcp_service", None)
-    runtime = getattr(self.app, "raw_cli_runtime", None)
+    service = self._host.unified_mcp_service
+    runtime = self._host.raw_cli_runtime
     if service is None or runtime is None:
         return None, None
     try:
@@ -970,7 +974,7 @@ def _compose_raw_shell_provider(
             return ()
         if not workspace_id:
             raise ValueError("raw shell workspace unavailable")
-        registry = self.app.workspace_registry_service
+        registry = self._host.workspace_registry_service
         if registry is None:
             raise ValueError("workspace registry unavailable")
         with operation_owned_connection(registry.db):
@@ -1031,7 +1035,7 @@ def _compose_calendar_provider(
         return None, None
     if ordinary is not None and ordinary.light_surface:
         return None, None
-    service = getattr(self.app, "unified_mcp_service", None)
+    service = self._host.unified_mcp_service
     if service is None:
         return None, None
 
@@ -1120,9 +1124,7 @@ def _compose_calendar_provider(
         self.request_mcp_approvals, session_id=session_id
     )
     provider = CalendarToolProvider(
-        scope_service_provider=lambda: getattr(
-            self.app, "calendar_scope_service", None
-        ),
+        scope_service_provider=self._host.read_calendar_scope_service,
         resolve_state=_resolve_state,
         main_loop=main_loop,
         approval_callback=bound_request_approvals,

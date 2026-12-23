@@ -516,7 +516,11 @@ def select_a_mixin(h, monkeypatch):
     scope = Scope()
     scope.release.set()
     scope.records[A.record_uuid]["prompt_definition"]["body"] = "body A"
-    monkeypatch.setattr(bound_app(h.controller), "prompt_scope_service", scope, raising=False)
+    from Tests.Chat.console_controller_factory import bind_app
+
+    app = bound_app(h.controller)
+    monkeypatch.setattr(app, "prompt_scope_service", scope, raising=False)
+    bind_app(h.controller, app)
     service = h.controller.prompt_mixin_service()
     service.replace_preferences(
         h.session.id,
@@ -1557,7 +1561,10 @@ def _prompt_shelf(h, tmp_path, monkeypatch):
     shelf = PromptScopeService(
         local_service=LocalPromptService(database), server_service=None
     )
+    from Tests.Chat.console_controller_factory import bind_app
+
     monkeypatch.setattr(h.console.app_instance, "prompt_scope_service", shelf)
+    bind_app(h.controller, h.console.app_instance)
 
     def rows():
         return [
@@ -1687,7 +1694,10 @@ async def test_kept_feedback_never_splits_a_draft_or_saves_a_temporary_chat(
         composer.load_draft(mine)
         assert await keep() == added
         assert h.store.session_draft(h.session.id) == added
+        from Tests.Chat.console_controller_factory import bind_app
+
         monkeypatch.setattr(h.console.app_instance, "prompt_scope_service", shelf)
+        bind_app(h.controller, h.console.app_instance)
         monkeypatch.setattr(prompt_scope_service, "PROMPT_DRAFT_SHELF_CAPACITY", 100)
 
         # A host command being typed takes nothing.

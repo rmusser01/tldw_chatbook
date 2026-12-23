@@ -763,6 +763,10 @@ class MobileChatService:
             # read outside a send (the prompt-cache payload fingerprint and
             # provider-history admission without a turn context). A getter
             # would need a controller change; nothing on the phone needs one.
+            from tldw_chatbook.Chat.console_controller_host import (
+                console_controller_host,
+            )
+
             defaults = self._new_session_settings()
             controller = ConsoleChatController(
                 store=store,
@@ -780,6 +784,12 @@ class MobileChatService:
                 # hooks-free profile admits sends. No ``ensure_run_hooks`` is
                 # wired: mobile v1 does not fire run hooks (spike shape).
                 hook_permissions_accessor=lambda: self._ensure_hook_permissions(),
+                host=console_controller_host(
+                    app_context,
+                    unified_mcp_service=app_context.unified_mcp_service,
+                    workspace_registry_service=registry,
+                    chachanotes_db=chat_db,
+                ),
             )
             controller.app = app_context
             controller.set_pending_approval = self._on_pending_approval

@@ -5057,13 +5057,13 @@ class ConsoleRuntime:
         # (controller-only) construction, tests included, unchanged.
         kwargs.setdefault("ensure_run_hooks", self.ensure_run_hooks)
         kwargs.setdefault("hook_permissions_accessor", self.ensure_hook_permissions)
+        from .console_controller_host import controller_host_for_app
+
+        raw_cli_runtime = getattr(self._app, "raw_cli_runtime", None)
         runtime_owned = {
-            "chat_dictionary_applier": functools.partial(
-                _apply_chat_dictionaries_for_app, self._app
-            ),
-            "world_info_applier": functools.partial(
-                _apply_world_info_for_app, self._app
-            ),
+            "host": controller_host_for_app(self._app, raw_cli_runtime=raw_cli_runtime),
+            "chat_dictionary_applier": functools.partial(_apply_chat_dictionaries_for_app, self._app),
+            "world_info_applier": functools.partial(_apply_world_info_for_app, self._app),
             # The LIVE seam (two arguments). Every turn this runtime admits
             # carries its frozen capture and release explicitly
             # (``staged_evidence_capture`` / ``staged_evidence_release``);
@@ -5072,22 +5072,13 @@ class ConsoleRuntime:
             # TASK-33620.8 (AC#2): Automatic evidence, captured the same way.
             "automatic_evidence_capture": self._capture_console_prepared_rag,
             "staged_evidence_provider": self._has_staged_evidence,
-            "default_session_settings": functools.partial(
-                _default_session_settings_for_app,
-                self._app,
-            ),
+            "default_session_settings": functools.partial(_default_session_settings_for_app, self._app),
             "library_provider_factory": self._library_provider_factory,
-            "global_user_display_name": functools.partial(
-                _global_user_display_name_for_app, self._app
-            ),
+            "global_user_display_name": functools.partial(_global_user_display_name_for_app, self._app),
             "turn_context_provider": None,
             "provider_config": functools.partial(_provider_config_for_app, self._app),
-            "confirm_project_instruction_dispatch": (
-                self._confirm_project_instruction_dispatch
-            ),
-            "select_project_instruction_binding": (
-                self._select_project_instruction_binding
-            ),
+            "confirm_project_instruction_dispatch": self._confirm_project_instruction_dispatch,
+            "select_project_instruction_binding": self._select_project_instruction_binding,
         }
         # TASK-34667: everything in ``runtime_owned`` overwrites whatever a
         # caller passed. Surface that at debug level instead of swallowing
@@ -5108,7 +5099,6 @@ class ConsoleRuntime:
         if "canvas_enabled_reader" not in kwargs:
             kwargs["canvas_enabled_reader"] = self._canvas_enabled
             kwargs.setdefault("canvas_disabled_reader", self.canvas_disabled)
-        raw_cli_runtime = getattr(self._app, "raw_cli_runtime", None)
         kwargs.setdefault(
             "cancel_raw_cli_session",
             getattr(raw_cli_runtime, "cancel_session", None),

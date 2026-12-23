@@ -1,27 +1,80 @@
-"""The one place tests reach a Console controller's app (TASK-36947.4.1).
+"""The one place tests reach a Console controller's app/host (TASK-36947.4.1/.3).
 
-``ConsoleChatController`` still holds the app as ``controller.app``.
-TASK-36947.4 replaces it with a host of services and callables built at
-construction. Tests set and read the app only through these helpers, so that
-change edits this module instead of every test file;
-``test_no_test_sets_or_reads_the_console_controllers_app`` keeps it that way.
+``ConsoleChatController`` receives a frozen ``ConsoleControllerHost`` of
+service members and narrow callables (TASK-36947.4.3). Until TASK-36947.4.6
+removes ``controller.app``, both ``controller._host`` and ``controller.app``
+are kept in sync here so interrupt rounds, UI readers (TASK-36947.4.4), and
+migrated controller paths all see the same app.
 
-Until then each helper does exactly what the statement it replaced did.
+Test apps rarely publish ``app.services``, so ``host_for_app`` reads members
+from the fake's alias attributes, and ``_LiveHost`` rebuilds from the fake on
+every attribute access so tests that patch a fake app after binding keep
+working. ``test_no_test_sets_or_reads_the_console_controllers_app`` enforces
+that every test goes through this module.
 """
 
 from __future__ import annotations
 
+import weakref
 from typing import Any
+
+from tldw_chatbook.Chat.console_controller_host import (
+    MEMBER_SOURCES,
+    NO_HOST,
+    ConsoleControllerHost,
+    console_controller_host,
+)
+
+#: Members a test fake supplies through its alias attributes.
+MEMBER_NAMES = (*MEMBER_SOURCES, "raw_cli_runtime")
+
+_BOUND: "weakref.WeakKeyDictionary[Any, Any]" = weakref.WeakKeyDictionary()
+
+
+def host_for_app(app: Any) -> ConsoleControllerHost | None:
+    """Build the host production would build over ``app``; ``None`` for no app.
+
+    Args:
+        app: A fake app-like object (or ``None``).
+
+    Returns:
+        The host, with members read from ``app``'s alias attributes.
+    """
+    if app is None:
+        return None
+    return console_controller_host(
+        app, **{name: getattr(app, name, None) for name in MEMBER_NAMES}
+    )
+
+
+class _LiveHost:
+    """A host read through ``host_for_app(app)`` on every attribute access."""
+
+    _is_console_controller_host = True
+    __slots__ = ("_fake_app",)
+
+    def __init__(self, app: Any) -> None:
+        self._fake_app = app
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(host_for_app(self._fake_app), name)
 
 
 def bind_app(controller: Any, app: Any) -> None:
-    """Give ``controller`` the app, as ``controller.app = app`` did.
+    """Give ``controller`` the app and its live host.
 
     Args:
         controller: A ``ConsoleChatController`` or a test double of one.
         app: The app, a fake app, or ``None`` for a controller with no app.
     """
     controller.app = app
+    controller._host = _LiveHost(app) if app is not None else NO_HOST
+    if not isinstance(getattr(type(controller), "host", None), property):
+        controller.host = controller._host
+    try:
+        _BOUND[controller] = app
+    except TypeError:
+        pass
 
 
 def bound_app(controller: Any) -> Any:
@@ -33,15 +86,20 @@ def bound_app(controller: Any) -> Any:
     Returns:
         The app, or ``None`` when the controller holds none.
     """
+    try:
+        bound = _BOUND.get(controller)
+    except TypeError:
+        bound = None
+    if bound is not None:
+        return bound
     return getattr(controller, "app", None)
 
 
 def update_app(controller: Any, **attributes: Any) -> None:
     """Set attributes on the controller's app, as ``controller.app.<name> = value`` did.
 
-    Use it also for a patch on the app the controller already holds, made
-    after the controller exists: once the controller holds its services
-    instead, this is what still reaches it.
+    Re-binds a runtime-built frozen host to a ``_LiveHost`` over the same app
+    so subsequent patches on ``app`` reach migrated host readers.
 
     Args:
         controller: A ``ConsoleChatController`` or a test double of one.
@@ -50,19 +108,24 @@ def update_app(controller: Any, **attributes: Any) -> None:
     Raises:
         AttributeError: The controller holds no app.
     """
-    app = controller.app
+    app = bound_app(controller)
+    if app is None:
+        app = getattr(getattr(controller, "_hooks_v2_runtime", None), "_app", None)
+    if app is None:
+        raise AttributeError("controller holds no app")
+    if not isinstance(getattr(controller, "_host", None), _LiveHost):
+        bind_app(controller, app)
     for name, value in attributes.items():
         setattr(app, name, value)
 
 
 def bind_runtime_app(controller: Any, runtime: Any) -> None:
-    """Bind the runtime's app, as ``runtime.set_chat_controller(controller)`` does.
+    """Bind the runtime's app and host, as construction by ``runtime`` does.
 
-    Called just before that hand-off, which sets ``controller.app`` to the
-    runtime's app when it has one; once the runtime builds the controller's
-    services at construction, a controller the test built itself gets them
-    here. A runtime double, a runtime without an app, or no controller
-    leaves it as it was.
+    Called just before ``runtime.set_chat_controller(controller)`` for tests
+    that build a controller themselves and hand it to a real ``ConsoleRuntime``.
+    A runtime double, a runtime without an app, or no controller leaves it as
+    it was.
 
     Args:
         controller: The controller about to be handed to ``runtime``, or ``None``.
@@ -73,7 +136,7 @@ def bind_runtime_app(controller: Any, runtime: Any) -> None:
     if controller is None or not isinstance(runtime, ConsoleRuntime):
         return
     if runtime._app is not None:
-        controller.app = runtime._app
+        bind_app(controller, runtime._app)
 
 
 def bind_fleet_marks(controller: Any, app: Any) -> None:

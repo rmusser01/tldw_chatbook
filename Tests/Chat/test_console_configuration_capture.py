@@ -39,6 +39,9 @@ async def runtime_case(snapshot_case):
         provider_gateway=SimpleNamespace(),
         agent_runtime_enabled=False,
     )
+    from Tests.Chat.console_controller_factory import bind_app
+
+    bind_app(controller, case.app)
     assert controller._turn_context_provider is None
     case.controller = controller
     case.runtime = runtime
