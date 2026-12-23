@@ -2460,7 +2460,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-22, TASK-47849 review round 4 (same rule): 4314 -> 4315 (+1),
     # exact. The kept answer is taken before the batch runs, so a stop mid-batch
     # ends on that batch's prose, and a call that ran clears it at once.
-    "tldw_chatbook/Agents/agent_runtime.py": 4315,
+    # 2026-12-22, TASK-48402 (same rule): 4315 -> 4317 (+2), exact. The budget
+    # wrap-up's closing text drops any tool fence, and every fence is cut.
+    "tldw_chatbook/Agents/agent_runtime.py": 4317,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.

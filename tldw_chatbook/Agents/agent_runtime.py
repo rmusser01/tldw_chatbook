@@ -320,12 +320,13 @@ def split_visible_text_and_tool_call(text: str) -> tuple[str, ToolCall | None]:
 
 
 def text_beside_tool_fence(text: str) -> str:
-    """The text with its parsed tool fence cut out, what precedes and follows it kept."""
+    """The text with its parsed tool fences cut out, what surrounds them kept."""
     start = 0
     while (idx := text.find(FENCE_OPEN, start)) != -1:
         if parse_fenced_tool_call(text[idx:]) is not None:
             end = text.index(_FENCE_CLOSE, text.index("\n", idx)) + len(_FENCE_CLOSE)
-            return f"{text[:idx].rstrip()}\n\n{text[end:].lstrip()}".strip()
+            rest = text_beside_tool_fence(text[end:])  # TASK-48402: every fence
+            return f"{text[:idx].rstrip()}\n\n{rest}".strip()
         start = idx + len(FENCE_OPEN)
     return text.strip()
 
@@ -2433,7 +2434,8 @@ def _exhausted(state: LoopState, kind: str) -> RunOutcome:
             else state.active_call_model(wrap_messages, ())
         )
         state.total_tokens += getattr(wrap_turn, "tokens", 0) or 0
-        summary_text = str(getattr(wrap_turn, "text", "") or "").strip()
+        # TASK-48402: a fence in the wrap-up reply is a call it cannot make.
+        summary_text = text_beside_tool_fence(str(getattr(wrap_turn, "text", "") or ""))
         if summary_text and getattr(wrap_turn, "synthetic_text", False) is not True:
             return _loop_outcome(
                 state, RUN_STUCK, termination_reason=reason, final_text=summary_text

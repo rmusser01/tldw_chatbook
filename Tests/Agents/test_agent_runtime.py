@@ -1797,3 +1797,33 @@ def test_a_held_batch_keeps_its_newer_answer(on, third, status, kept):
 
     assert out.status == status and out.final_text == kept
     assert out.console_replace_stream is (status == RUN_DONE)
+
+
+_WRAP_FENCE = fence("calculator", {"expression": "9"})
+
+
+@pytest.mark.parametrize(
+    ("first", "wrap", "closing"),
+    [
+        (
+            _NONE_OFFERED,
+            f"So far: 43.\n{_WRAP_FENCE}\nThat is all.",
+            "So far: 43.\n\nThat is all.",
+        ),
+        (_NONE_OFFERED, f"A.\n{_WRAP_FENCE}\nB.\n{_WRAP_FENCE}", "A.\n\nB."),
+        (_NONE_OFFERED, _WRAP_FENCE, "The answer is 42."),
+        (frozenset({"calculator"}), _WRAP_FENCE, ""),
+    ],
+    ids=["prose-around", "two-fences", "only-fence-kept", "only-fence-none"],
+)
+def test_a_budget_wrap_up_never_closes_on_a_tool_fence(first, wrap, closing):
+    """TASK-48402: the wrap-up request offers no tools, yet a fenced model
+    answers it with a fence, and the run showed the raw block as its closing
+    text. A reply that is only a fence ends on the kept answer, or on none."""
+    turns = [
+        _calc_turn(0, first, "The answer is 42.\n"),
+        ModelTurn(text=wrap, offered_tool_names=frozenset()),
+    ]
+    out = run(turns, config=replace(CFG, budget=RunBudget(max_model_turns=1)))
+
+    assert out.status == RUN_STUCK and out.final_text == closing
