@@ -1741,7 +1741,7 @@ class TestDictionaryTryIt:
         from textual.widgets import TextArea
 
         app = PersonasTestApp(mock_app_instance)
-        async with app.run_test() as pilot:
+        async with app.run_test(size=(200, 50)) as pilot:
             screen = await _enter_dictionaries(pilot)
             await self._select_first(pilot, screen)
             screen.query_one(
@@ -1992,7 +1992,7 @@ class TestDictionaryValidationPanel:
         from textual.widgets import Button
 
         app = StyledPersonasTestApp(mock_app_instance)
-        async with app.run_test(size=(200, 34)) as pilot:
+        async with app.run_test(size=(200, 24)) as pilot:
             screen = await _enter_dictionaries(pilot)
             await self._select_first(pilot, screen)
             scroll = screen.query_one("#personas-dict-entries-scroll", VerticalScroll)
@@ -2814,7 +2814,7 @@ class TestDictionaryAttachmentsTab:
             screen = await _enter_dictionaries(pilot)
             await _select_first(pilot, screen)
             empty = screen.query_one("#personas-dict-attachments-empty", Static)
-            assert "Not attached" in str(empty.renderable)
+            assert "No linked chats" in str(empty.renderable)
 
     async def test_load_attachments_renders_rows(
         self, mock_app_instance, stub_characters, fake_dict_service

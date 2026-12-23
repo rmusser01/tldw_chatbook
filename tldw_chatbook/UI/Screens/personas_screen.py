@@ -16616,6 +16616,7 @@ class PersonasScreen(BaseAppScreen):
             # All center views are ds-native widgets without `.hidden`-class
             # styling; plain display toggling is the whole mechanism.
             widget.display = selector == visible_id
+        roleplay_work_area.show_work_effect(self)
         try:
             self.query_one(PersonasInspectorPane).set_card_actions_visible(
                 visible_id != _CONVERSATION_VIEW_ID

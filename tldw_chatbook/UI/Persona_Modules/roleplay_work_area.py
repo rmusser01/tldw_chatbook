@@ -151,8 +151,20 @@ def sync_work_effect(
             "Ctrl+Enter adds card text and any system prompt to the draft. "
             "Same AI. Nothing sent."
         )
-    effect.display = bool(details)
     effect.update(" ".join(details))
+    show_work_effect(screen)
+
+
+def show_work_effect(screen: PersonasScreen) -> None:
+    """Hide the action help when empty, or when a missing chat needs its rows.
+
+    On a short terminal the help would push the recovery's Retry off screen.
+    """
+    recovering = any(
+        view.display for view in screen.query("#personas-character-link-recovery")
+    )
+    for effect in screen.query("#personas-work-effect").results(Static):
+        effect.display = bool(effect.content) and not recovering
 
 
 def sync_sample_view(screen: PersonasScreen) -> None:
