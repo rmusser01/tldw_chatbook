@@ -696,7 +696,8 @@ def test_a_short_line_after_a_hidden_run_is_hidden(private_keys):
 
     lines = private_keys["pkcs8"].splitlines()
     lines[2:3] = [lines[2][:8], lines[2][8:]]
-    lines[-2] = lines[-2][:12] + "=="
+    # Always 12 characters and "==": a short last line already ending in "=" made "===" (round 27).
+    lines[-2] = lines[-2].rstrip("=")[:12].ljust(12, "A") + "=="
     shown = redact_text_spans("\n".join(lines) + "\n").text
     assert lines[2] not in shown and lines[-2] not in shown
     escaped = "\\n".join(lines)  # one JSON-escaped string
