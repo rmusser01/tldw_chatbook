@@ -1662,6 +1662,8 @@ async def test_bracket_toggle_preserves_in_progress_rule_edit():
         }
         screen._controller.list_alert_rules = AsyncMock(return_value=[rule])
 
+        screen.query_one("#wl-tab-activity", Button).press()
+        await pilot.pause()
         screen.query_one("#wl-tab-rules", Button).press()
         await pilot.pause()
         await _wait_for_table_rows(pilot, "#rules-table", screen, 1)
@@ -1733,6 +1735,8 @@ async def test_saving_a_rule_edit_does_not_leave_a_phantom_form_open():
 
         screen._controller.get_overview_data = _fake_overview_data
 
+        screen.query_one("#wl-tab-activity", Button).press()
+        await pilot.pause()
         screen.query_one("#wl-tab-rules", Button).press()
         await pilot.pause()
         await _wait_for_table_rows(pilot, "#rules-table", screen, 1)
@@ -1820,7 +1824,7 @@ async def test_clicking_a_tab_switches_the_active_section():
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
-        await pilot.click("#wl-tab-runs")
+        await pilot.click("#wl-tab-activity")
         await pilot.pause()
         assert screen.active_section == "runs"
 
@@ -2835,7 +2839,7 @@ async def test_tree_expansion_survives_a_section_switch():
         screen.post_message(TreeScopeChanged(scope))
         await until(pilot, lambda: screen.tree_scope == scope, "the move to commit")
 
-        screen.query_one("#wl-tab-runs", Button).press()
+        screen.query_one("#wl-tab-activity", Button).press()
         await pilot.pause(0.2)
 
         assert screen.active_section == "runs"
@@ -2878,7 +2882,7 @@ async def test_tree_tag_filter_survives_a_section_switch():
         assert screen.query("#wl-tree-node-watchlist-1")
         assert not screen.query("#wl-tree-node-watchlist-2")
 
-        screen.query_one("#wl-tab-runs", Button).press()
+        screen.query_one("#wl-tab-activity", Button).press()
         await pilot.pause(0.2)
 
         tree = screen.query_one("#wl-tree", WatchlistTree)
@@ -3337,7 +3341,7 @@ async def test_a_background_snapshot_lands_in_place_without_rebuilding_the_pane(
             (),
             0,
             True,
-            "Watchlists services unavailable; retry Watchlists later.",
+            "Source summary unavailable.",
             None,
         )
         for _ in range(200):
@@ -3357,7 +3361,7 @@ async def test_a_background_snapshot_lands_in_place_without_rebuilding_the_pane(
             "Stage must be disarmed once the snapshot reports the service is "
             "unavailable"
         )
-        assert "Watchlists services are unavailable" in str(attach.tooltip)
+        assert "Retry the source summary" in str(attach.tooltip)
         assert screen.query_one("#watchlists-sources-pane", SourcesPane) is pane, (
             "a background snapshot must not replace the mounted detail pane"
         )

@@ -160,6 +160,10 @@ class GenerateBriefingRequested(Message):
     """
 
 
+class ReviewBriefingInputs(Message):
+    """Compare the selected briefing's saved inputs with what it cited."""
+
+
 class CheckBriefingInputsRequested(Message):
     """Request a network check of exactly the displayed sources."""
 
@@ -1742,6 +1746,12 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             yield CitationTable(row["id"], self.citations)
         with Collapsible(title="Briefing details", id="artifacts-details"):
             yield Static(briefing_details(row, self.citations), classes="h-auto")
+            yield Button(
+                "Inputs used",
+                id="artifacts-inputs",
+                compact=True,
+                tooltip="Compare the articles this briefing selected and cited.",
+            )
 
         if (
             _status_text(row) == STATUS_COMPLETE
@@ -2528,6 +2538,8 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             self.post_message(BriefingSettingsRequested())
         elif button_id == "artifacts-generate-button":
             self.post_message(GenerateBriefingRequested())
+        elif button_id == "artifacts-inputs":
+            self.post_message(ReviewBriefingInputs())
         elif button_id == "artifacts-refresh-button":
             self.post_message(RefreshBriefingsRequested())
         elif button_id == "artifacts-export-button":

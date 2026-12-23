@@ -2350,55 +2350,15 @@ class ConsoleMessageController:
         service = getattr(self.app_instance, "notes_scope_service", None)
         if service is None or not callable(getattr(service, "save_note", None)):
             return None
-        user_id = self._console_notes_owner_id()
-        local = service.local_notes_service
-        template = getattr(local, "unified_db_template", None)
-        expected_path = getattr(template, "db_path_str", None)
-        expected_database = getattr(local, "_db_instances", {}).get(user_id)
+        from ...Notes.local_note_writer import save_local_note
 
-        def save_local():
-            from ...DB.base_db import operation_owned_connection
-
-            # A first-use route opens its initial handle before the operation
-            # context can observe it. Only that newly created route's worker
-            # handle needs explicit retirement; borrowed handles stay borrowed.
-            previous = getattr(local, "_db_instances", {}).get(user_id)
-            database = local.notes_db(user_id)
-            try:
-                with (
-                    operation_owned_connection(database),
-                    local.bound_notes_db(user_id, database),
-                ):
-                    if (
-                        service.local_notes_service is not local
-                        or getattr(local, "unified_db_template", None) is not template
-                        or (
-                            expected_path is not None
-                            and getattr(database, "db_path_str", None) != expected_path
-                        )
-                        or (
-                            expected_database is not None
-                            and database is not expected_database
-                        )
-                    ):
-                        return None
-                    result = service.save_note(
-                        scope=ScopeType.LOCAL_NOTE.value,
-                        title=title,
-                        content=content,
-                        user_id=user_id,
-                        keywords=["console"],
-                    )
-                    return (
-                        asyncio.run(result) if inspect.isawaitable(result) else result
-                    )
-            finally:
-                if previous is not database and not database.is_memory_db:
-                    database.close()
-
-        result = await asyncio.to_thread(save_local)
-        note_id = result.get("id") if isinstance(result, Mapping) else result
-        return note_id if isinstance(note_id, str) and note_id else None
+        return await save_local_note(
+            service,
+            self._console_notes_owner_id(),
+            title=title,
+            content=content,
+            keywords=["console"],
+        )
 
     def open_console_selection_note(
         self, note_id: str, *, destination_current: Callable[[], bool] | None = None

@@ -18,6 +18,7 @@ from tldw_chatbook.UI.Watchlists_Modules.inspector_pane import (
 from tldw_chatbook.UI.Watchlists_Modules.bulk_sources_modal import (
     OpenBulkSourcesRequested,
 )
+from tldw_chatbook.UI.Watchlists_Modules.source_edit import SourceSettingsDialog
 from tldw_chatbook.UI.Watchlists_Modules.sources_pane import (
     CreateWatchlistFromSelectedRequested,
     CreateSourceRequested,
@@ -30,6 +31,23 @@ from tldw_chatbook.UI.Watchlists_Modules.sources_pane import (
 from tldw_chatbook.UI.Watchlists_Modules.table_selection import IdSelectionModel
 
 pytestmark = pytest.mark.bootstrap_profile
+
+
+@pytest.mark.asyncio
+async def test_edit_row_submits_only_the_changed_interval():
+    app = App()
+    updates = []
+    async with app.run_test(size=(100, 30)) as pilot:
+        dialog = SourceSettingsDialog(
+            dict(title="Desk", active=True, settings={"check_frequency": 3600})
+        )
+        await app.push_screen(dialog, updates.append)
+        await pilot.pause()
+        assert app.focused.id == "source-settings-name"
+        dialog.query_one("#source-settings-frequency", Select).value = 900
+        await pilot.click("#source-settings-save")
+        await pilot.pause()
+    assert updates == [{"check_frequency": 900}]
 
 
 def test_id_selection_model_keeps_filtered_and_sorted_selection_by_id():

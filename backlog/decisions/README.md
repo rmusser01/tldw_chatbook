@@ -184,6 +184,7 @@ ADRs explain why significant architectural decisions were made. Backlog tasks, S
 | [ADR-407](407-watchlist-briefing-clocks-and-activation.md) | Proposed | Keep one Watchlist briefing schedule with an explicit daily local time or rolling interval, consent and durable occurrence claims. |
 
 | [ADR-366](366-tiered-development-and-release-ci.md) | Proposed; activation awaits live qualification | Bound development smoke with conservative broad fallback, immutable nightly regression and exact-candidate release gates on hosted runners. |
+| [ADR-402](402-watchlists-goal-navigation-and-safety.md) | Accepted | Group Watchlists by reader goals, preserve scoped writes and preview transfers. |
 
 ## Historical Decision Material
 

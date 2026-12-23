@@ -80,14 +80,6 @@ class ResumeSourceRequested(Message):
         super().__init__()
 
 
-class StageInConsoleRequested(Message):
-    """Posted when the user requests staging the selected entity in Console."""
-
-    def __init__(self, entity: dict[str, Any] | None) -> None:
-        self.entity = entity
-        super().__init__()
-
-
 class AssignSourceToWatchlistRequested(Message):
     """Posted when the user files the selected SOURCE into a watchlist.
 
@@ -611,6 +603,15 @@ class InspectorPane(RecomposeCaptureGuard, Vertical):
 
         with Vertical(id="inspector-actions"):
             if deepest.kind == "source":
+                if deepest.entity and "last_successful_check" in deepest.entity:
+                    from .humane_time import humane_timestamp
+
+                    last = deepest.entity.get("last_successful_check")
+                    when = humane_timestamp(last) if last else "none recorded"
+                    yield Static(
+                        Text(f"Last successful check · {when}"),
+                        id="inspector-last-success",
+                    )
                 yield Button(
                     "Preview", id="inspector-preview-button", variant="primary"
                 )
@@ -692,10 +693,8 @@ class InspectorPane(RecomposeCaptureGuard, Vertical):
                             "itself is not changed or copied."
                         ),
                     )
-                yield Button("Stage in Console", id="inspector-stage-console-button")
                 yield Button("Delete", id="inspector-delete-button", variant="error")
             elif deepest.kind == "run":
-                yield Button("Stage in Console", id="inspector-stage-console-button")
                 yield Button("Delete", id="inspector-delete-button", variant="error")
             elif deepest.kind == "item":
                 # No "Mark reviewed" button here (Task 5 fix round 1,
@@ -707,7 +706,14 @@ class InspectorPane(RecomposeCaptureGuard, Vertical):
                 # ever reachable on an item already at that status, i.e.
                 # dead in practice. Ingest/Ignore are unrelated deliberate
                 # actions and are unaffected.
-                yield Button("Ingest", id="inspector-ingest-button", variant="primary")
+                yield Button(
+                    "Mark as ingested",
+                    id="inspector-ingest-button",
+                    tooltip="Update Watchlists status only. No Library copy is created.",
+                )
+                yield Static(
+                    "Status only · No Library copy", classes="watchlists-hint-line"
+                )
                 yield Button("Ignore", id="inspector-ignore-button", variant="error")
                 yield self._queue_briefing_button(entity)
                 if str(entity.get("content_kind") or "") == CONTENT_KIND_CHANGE:
@@ -945,8 +951,6 @@ class InspectorPane(RecomposeCaptureGuard, Vertical):
             # branch is reached precisely when the deepest level is a
             # scope-only watchlist, which has no entity at all.
             self._post_add_existing_source()
-        elif button_id == "inspector-stage-console-button":
-            self.post_message(StageInConsoleRequested(entity))
         elif button_id == "inspector-delete-button":
             self.post_message(DeleteRequested(entity))
         elif button_id == "inspector-ingest-button":

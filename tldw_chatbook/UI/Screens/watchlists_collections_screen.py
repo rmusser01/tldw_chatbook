@@ -15,7 +15,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Coroutine, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from xml.etree.ElementTree import ParseError
@@ -24,7 +24,6 @@ from tldw_chatbook.Utils.input_validation import escape_markup
 from rich.text import Text
 from textual import events, on, work
 from textual.app import ComposeResult, ScreenError
-from textual.command import Hit, Hits, Provider
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
 from textual.reactive import reactive
@@ -124,7 +123,6 @@ from ..Watchlists_Modules.inspector_pane import (
     ResumeSourceRequested,
     SaveNoiseSelectorsRequested,
     PreviewRequested,
-    StageInConsoleRequested,
     ToggleBriefingQueueRequested,
     ViewSnapshotRequested,
 )
@@ -147,6 +145,7 @@ from ..Watchlists_Modules.artifacts_pane import (
     ManagePresetsRequested,
     PlayAudioRequested,
     RefreshBriefingsRequested,
+    ReviewBriefingInputs,
     ScriptSelected,
     ServeFeedRequested,
     StopAudioRequested,
@@ -166,6 +165,7 @@ from ..Watchlists_Modules.article_list import (
     ArticleListPane,
     NextItemsPageRequested,
     PreviousItemsPageRequested,
+    RestoreIgnoredRequested,
 )
 from ..Watchlists_Modules.items_pane import (
     ItemSelected,
@@ -178,6 +178,7 @@ from ..Watchlists_Modules.notifications_pane import (
     MarkNotificationReadRequested,
     NotificationSelected,
     NotificationsPane,
+    OpenNotificationEvidence,
     RefreshNotificationsRequested,
 )
 from ..Watchlists_Modules.opml_dialogs import (
@@ -242,6 +243,7 @@ from ..Watchlists_Modules.screen_diagnostics import (
     logger,
 )
 from ..Watchlists_Modules.source_creation import (
+    check_created,
     file_source,
     name_destination,
     validate_destination,
@@ -255,6 +257,7 @@ from ..Watchlists_Modules.sources_pane import (
     CreateFormVisibilityChanged,
     CreateSourceRequested,
     DEFAULT_SOURCE_FREQUENCY_SECONDS,
+    EditSourceRequested,
     ExportOpmlRequested,
     ImportOpmlRequested,
     InspectSourceRequested,
@@ -263,6 +266,8 @@ from ..Watchlists_Modules.sources_pane import (
     SourcesPane,
 )
 from ..Watchlists_Modules.watchlists_help import (
+    WatchlistsNavigationProvider,
+    WatchlistsSourceSelectionCommandProvider,
     SOURCE_SHORTCUTS,
     quick_help,
     source_table_focused,
@@ -503,64 +508,20 @@ WC_SERVER_WRITE_RECOVERY = DestinationRecoveryState(
 )
 
 
-class WatchlistsSourceSelectionCommandProvider(Provider):
-    """Expose source-selection commands only while their table owns focus."""
+def reader_actions() -> Any:
+    """The Reader verbs, imported on use to stay off the screen pre-import."""
+    from ..Watchlists_Modules import reader_actions as module
 
-    def commands(self) -> tuple[tuple[str, Callable[[], None], str], ...]:
-        screen = self.screen
-        if type(screen).__name__ != "WatchlistsCollectionsScreen":
-            return ()
-        if not source_table_focused(screen.active_section, screen.focused):
-            return ()
-        return (
-            (
-                "Sources: Toggle highlighted source",
-                screen.action_toggle_focused_source_selection,
-                "Toggle the highlighted source (Space)",
-            ),
-            (
-                "Sources: Extend selection up",
-                screen.action_extend_source_selection_up,
-                "Extend or contract the anchored range (Shift+Up)",
-            ),
-            (
-                "Sources: Extend selection down",
-                screen.action_extend_source_selection_down,
-                "Extend or contract the anchored range (Shift+Down)",
-            ),
-            (
-                "Sources: Toggle visible sources",
-                screen.action_toggle_visible_source_selection,
-                "Select or clear filtered rows while preserving hidden selections (v)",
-            ),
-            (
-                "Sources: Clear selected sources",
-                screen.action_clear_source_selection,
-                "Clear visible and hidden selected sources (x)",
-            ),
-        )
-
-    async def discover(self) -> Hits:
-        for label, callback, help_text in self.commands():
-            yield Hit(1.0, label, callback, help=help_text)
-
-    async def search(self, query: str) -> Hits:
-        matcher = self.matcher(query)
-        for label, callback, help_text in self.commands():
-            score = matcher.match(label)
-            if score > 0:
-                yield Hit(
-                    score,
-                    matcher.highlight(label),
-                    callback,
-                    help=help_text,
-                )
+    return module
 
 
 class WatchlistsCollectionsScreen(BaseAppScreen):
     """Monitored sources, runs, alerts, and recovery."""
 
-    COMMANDS = BaseAppScreen.COMMANDS | {WatchlistsSourceSelectionCommandProvider}
+    COMMANDS = BaseAppScreen.COMMANDS | {
+        WatchlistsSourceSelectionCommandProvider,
+        WatchlistsNavigationProvider,
+    }
 
     BINDINGS = [
         ("1", "switch_section('items')", "Read"),
@@ -570,7 +531,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         ("5", "switch_section('notifications')", "Notifications"),
         ("6", "switch_section('artifacts')", "Briefings"),
         ("7", "switch_section('overview')", "Overview"),
-        ("question", "show_help", "Help"),
+        ("question,question_mark", "show_help", "Help"),
         ("n", "new_source", "New source"),
         # Round 2, O3: the label names BOTH verbs because the key performs
         # both. On a source/run/rule it deletes, after a confirmation dialog;
@@ -584,6 +545,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         ("p", "preview_selected", "Preview"),
         ("j", "next_item", "Next item"),
         ("k", "previous_item", "Previous item"),
+        ("escape", "reader_back", "Back to articles"),
         # task-2513 Task 10, the reading-loop verbs. `space` (next unread) is
         # deliberately NOT here — it is bound on ItemsPane so it cannot fire
         # from the rail (see `NextUnreadRequested`).
@@ -602,7 +564,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         # TASK-3791 plan task 5: refresh every active source, one aggregated
         # toast + the new-items pill at the end -- never N toasts.
         ("r", "refresh_all", "Refresh all"),
-        ("a", "mark_all_read", "Mark all read"),
+        ("a", "mark_all_read", "Mark matching read"),
         ("u", "undo_mark_all_read", "Undo mark-all-read"),
         ("z", "toggle_region", "Toggle focused side pane"),
         ("Z", "article_focus", "Article Focus (Read only)"),
@@ -788,6 +750,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         # `mark_all_read` returns database ids, which the loaded item dicts
         # carry as `item_id` (their `id` is the normalized table row key).
         self._last_mark_all_read_batch: list[int] = []
+        self._reader_batch_state: Literal["mark", "undo"] | None = None
+        self._reader_undo_requested = False
+        self._reader_batch_receipt = ""
         # The single debounce timer behind `_request_tree_counts_refresh`
         # (review wave, Minor 6). Declared here so the attribute always
         # exists, rather than springing into being on the first item opened.
@@ -1050,6 +1015,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         # ("Mark unread", Ingest, Ignore) triggers whenever the overview
         # counts actually change value.
         self._items_status_filter = "all"
+        self._arrival_floor: str | None = None
         self._items_search_query = ""
         # Layout-persistence bookkeeping (PR #926 review, Bug 2): avoids
         # writing to config on every `_apply_layout` call — `on_mount`'s
@@ -1099,6 +1065,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self.set_reactive(WatchlistsCollectionsScreen.region_layout, loaded_layout)
         self._effective_region_layout = loaded_layout
         self._responsive_region_layout: RegionLayout | None = None
+        self._compact_target = Region.ITEMS
+        self._reader_initial_focus = True
+        self._article_save_pending = False
         self._article_focus_active = False
         self._responsive_priority_lease: ResponsivePriorityLease | None = None
         self._layout_request_generation = 0
@@ -1754,6 +1723,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         # navigates away and back. `_apply_tree_data_to_live_surfaces` below
         # pushes the resolved labels into the mounted Inspector.
         self._breadcrumb_labels = self._resolve_breadcrumb_labels(self.selected_scope)
+        self._push_items_pager_state()
         self._apply_tree_data_to_live_surfaces()
         await self._refresh_items_pending_arrivals()
 
@@ -2771,6 +2741,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             # status until a manual refresh) -- and none of the four is
             # `recompose=True`, so none of them costs the extra rebuild this
             # task removes.
+            runs_pane.set_reactive(RunsPane.check_rules, self._loaded_rules)
             runs_pane.set_reactive(RunsPane.runs, self._loaded_runs)
             runs_pane.selected_run = self.selected_run
             # After `selected_run`, never before: setting the selection clears
@@ -2803,8 +2774,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             # silently reset the user's filtered view to "all items, nothing
             # selected". See `_items_status_filter` in `__init__`. The value
             # goes through `_normalize_items_status_filter` (TASK-3072): the
-            # mirror can still hold a pre-reader per-status value, which the
-            # two-option Select would reject.
+            # mirror can still hold a value the Select would reject.
             items_pane.status_filter = self._effective_items_status_filter()
             items_pane.status_filter_disabled_reason = (
                 self._items_filter_disabled_reason()
@@ -2936,6 +2906,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
 
     def _seed_items_pager(self, pane: ArticleListPane) -> None:
         """The Read pane's snapshot presentation: its factory and pushes."""
+        reader_actions().seed_list_status(self, pane)
         pane.page_number = self._items_page_index + 1
         pane.has_previous = self._items_page_index > 0
         pane.has_next = self._items_has_next
@@ -3009,6 +2980,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._items_retry_inflight = False
         self._reset_items_paging_for_context(loading=False)
         self._items_status_filter = "all"
+        self._arrival_floor = None
         self._items_search_query = ""
         self._items_snapshot = None
         self._items_snapshot_count = 0
@@ -3454,6 +3426,20 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     yield Static(
                         backend_label_text,
                         id="watchlists-backend-label",
+                        classes="w-auto",
+                    )
+                for label, name, action, tooltip in (
+                    ("Scope", "scope", "toggle_left_rail", "Show or hide feeds."),
+                    ("Details", "details", "toggle_right_rail", "Show the Inspector."),
+                    ("Back", "back", "reader_back", "Return to the article list."),
+                    ("? Help", "help", "show_workbench_help", "Show shortcuts (F1)."),
+                ):
+                    yield Button(
+                        label,
+                        id=f"wl-{name}",
+                        compact=True,
+                        tooltip=tooltip,
+                        action=f"screen.{action}",
                     )
             yield WatchlistsWorkbench(
                 self._effective_region_layout,
@@ -3577,7 +3563,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             or (section == "artifacts" and width < 132)
         )
         self.set_class(compact, "watchlists-compact")
-        effective = responsive
+        effective = reader_actions().compact_layout(
+            self, responsive, width=width, read_mode=read_mode
+        )
         if self._article_focus_active or (compact and priority_target is None):
             effective = RegionLayout(collapsed=responsive.collapsed.union(mounted))
 
@@ -3653,9 +3641,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         if self._items_view_anchor_id is not None:
             for index, row in enumerate(table.children):
                 if getattr(row, "item_id_key", None) == self._items_view_anchor_id:
-                    pane._suppressed_highlight_item_id = self._items_view_anchor_id
-                    table.index = index
+                    if table.index != index:
+                        pane._suppressed_highlight_item_id = self._items_view_anchor_id
+                        table.index = index
                     break
+            else:
+                reader_actions().forget_missing_article(self, pane)
         table.scroll_to(y=self._items_view_scroll_y, animate=False)
         focus_id = self._items_view_focus_id
         restored_focus = False
@@ -3900,10 +3891,18 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             return
         self._toggle_preferred_region(region)
 
+    def action_reader_back(self) -> None:
+        """Return to the retained compact article list."""
+        if self.has_class("wl-single") and self._compact_target != Region.ITEMS:
+            reader_actions().compact_show(self, Region.ITEMS)
+
     def action_article_focus(self) -> None:
         """Toggle transient Article Focus on Read."""
         if self.active_section != "items":
             self.notify("Article Focus is available on Read.", markup=False)
+            return
+        if self.has_class("wl-single"):
+            reader_actions().toggle_compact_article(self)
             return
         self._article_focus_active = not self._article_focus_active
         self._recompute_effective_layout(cause="article_focus")
@@ -3916,6 +3915,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
 
     def _toggle_preferred_region(self, region: Region) -> None:
         """Apply one manual gesture, inferred from effective state."""
+        if self.has_class("wl-single"):
+            reader_actions().compact_show(
+                self, Region.ITEMS if region == self._compact_target else region
+            )
+            return
         requested_open = self._effective_region_layout.is_collapsed(region)
         self._manual_layout_rollback = None
         before = (
@@ -4004,6 +4008,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             self._manual_layout_rollback = None
         reopened = {r for r in COLLAPSIBLE_REGIONS if event.previous.is_collapsed(r)}
         reopened -= {r for r in COLLAPSIBLE_REGIONS if event.layout.is_collapsed(r)}
+        if self.has_class("wl-single") and self._compact_target in reopened:
+            self.call_after_refresh(reader_actions().focus_compact_target, self)
         if Region.ITEMS in reopened:
             self._reseed_active_section_pane()
             self._restore_items_view_state()
@@ -4199,6 +4205,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         `WatchlistTree` that would otherwise lose the selection.
         """
         event.stop()
+        self.action_reader_back()
         self._request_tree_scope(event.scope)
 
     @on(BreadcrumbScopeSelected)
@@ -4212,6 +4219,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         the tree to that node.
         """
         event.stop()
+        self.action_reader_back()
         self._request_tree_scope(event.scope)
 
     # --- task-895: the tree's write verbs -------------------------------
@@ -4439,23 +4447,23 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._start_tree_write(lambda: self._delete_watchlist_flow(watchlist_id))
 
     async def _delete_watchlist_flow(self, watchlist_id: int) -> None:
-        """Delete a watchlist after saying, up front, what happens to its
-        sources -- and then show the user where they went.
+        """Delete a watchlist after stating what goes and where its sources go.
 
-        Deleting a watchlist cascades only the membership rows; the sources
-        themselves survive and become unassigned. That is invisible unless
-        someone says so, which is exactly the "orphaned into invisibility"
-        failure the tree's permanent Unassigned root exists to prevent, so
-        the confirmation states the count and the destination before the
-        user commits, and the scope moves to Unassigned afterwards rather
-        than sitting on an id that no longer resolves.
+        Its schedule, briefings, scripts and audio are deleted with it. The
+        sources survive as unassigned, so the scope moves to Unassigned
+        afterwards rather than sitting on an id that no longer resolves.
         """
         service = self._watchlist_bundle_service()
         if service is None:
             self._notify_watchlists(WC_SERVICE_UNAVAILABLE_COPY, severity="error")
             return
         name = self._watchlist_display_name(watchlist_id)
+        from ..Watchlists_Modules.source_edit import deletion_impact
+
         source_count = len(service.list_source_rows(watchlist_id))
+        impact = await deletion_impact(self, "watchlist", watchlist_id)
+        if self.runtime_backend != "local":
+            return
         # Still needed by the post-delete notification below, which reads
         # correctly either way ("Its 1 source moved", "Its 2 sources moved").
         noun = "source" if source_count == 1 else "sources"
@@ -4465,12 +4473,16 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 message=(
                     f'Delete the watchlist "{name}"?\n\n'
                     + watchlist_delete_consequence(source_count)
+                    + "\n\nPermanently deletes the schedule and all working results. "
+                    + impact
+                    + "\nKept copies and exports survive. Cancel and use Keep first to preserve a briefing."
                 ),
                 confirm_label="Delete watchlist",
-                cancel_label="Keep it",
+                cancel_label="Cancel",
+                classes="destructive-confirm",
             )
         )
-        if not confirmed:
+        if not confirmed or self.runtime_backend != "local":
             return
         service.delete(watchlist_id)
         self._request_tree_scope(TreeScope(kind="unassigned"))
@@ -4920,10 +4932,17 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                         "the Watchlists rail",
                     )
                 if self._SURFACE_HEADER in surfaces:
+                    # A late source summary can replace the same header that
+                    # just received focus after cancelling source creation.
+                    previous = getattr(self.focused, "id", None)
                     await self._rebuild_surface(
                         self._refresh_centre_status(workbench),
                         "the centre header",
                     )
+                    if previous == "wc-empty-create-source" and (
+                        buttons := self.query("#wc-empty-create-source")
+                    ):
+                        buttons.first(Button).focus()
                 if self._SURFACE_READER in surfaces:
                     await self._rebuild_surface(
                         workbench.refresh_region_content(Region.CONTENT),
@@ -5239,7 +5258,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         if label is None:
             try:
                 self.query_one("#watchlists-header-bar").mount(
-                    Static(label_text, id="watchlists-backend-label")
+                    Static(label_text, id="watchlists-backend-label", classes="w-auto")
                 )
             except NoMatches:
                 pass
@@ -5403,6 +5422,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             self.run_worker(self._load_rules(), exclusive=True, group="wc_rules")
         elif self.active_section == "runs":
             self.run_worker(self._load_runs(), exclusive=True, group="wc_runs")
+            if self.runtime_backend == "local":
+                self.run_worker(self._load_rules(), exclusive=True, group="wc_rules")
         elif self.active_section == "sources":
             self.run_worker(self._load_sources(), exclusive=True, group="wc_sources")
         elif self.active_section == "notifications":
@@ -5431,6 +5452,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
 
     def watch_runtime_backend(self) -> None:
         self._briefing_setup = None
+        self._loaded_rules = []
         self._source_form_generation += 1
         self._item_detail_generation += 1
         # Backend identity is part of every Runs/detail publication. Advance
@@ -5449,6 +5471,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             self._pending_navigation_run_backend = None
         if not self.is_mounted:
             return
+        self._recompute_effective_layout(cause="explicit")
         if self.runtime_backend == "local":
             self._resolve_daily_report_banner()
         else:
@@ -5514,6 +5537,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         # every pane from exactly these attributes). `selected_entity` is
         # the one that already had its own watcher.
         self._reseed_live_detail_pane()
+        if self.active_section == "rules" or (
+            self.active_section == "runs" and self.runtime_backend == "local"
+        ):
+            self.run_worker(self._load_rules(), exclusive=True, group="wc_rules")
         if not (read_is_active and self._read_recovery_active):
             self._refresh_local_wc_snapshot()
             self._refresh_overview_data()
@@ -5550,8 +5577,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     "run_items": self._run_detail_items,
                     "run_logs": self._run_detail_logs,
                     "run_items_note": self._run_detail_items_note,
+                    "check_rules": self._loaded_rules,
                 },
             ),
+            ("#watchlists-rules-pane", RulesPane, {"rules": self._loaded_rules}),
             (
                 "#watchlists-notifications-pane",
                 NotificationsPane,
@@ -5769,6 +5798,15 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         nodes = self.query("#watchlists-daily-report-banner")
         if nodes:
             nodes.first().remove()
+
+    @on(EditSourceRequested)
+    def handle_edit_source_requested(self, event: EditSourceRequested) -> None:
+        from ..Watchlists_Modules.source_edit import edit_source
+
+        event.stop()
+        self.run_worker(
+            edit_source(self, event.source), exclusive=True, group="wc_edit_source"
+        )
 
     @on(SourceSelected)
     def handle_source_selected(self, event: SourceSelected) -> None:
@@ -6670,6 +6708,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             self._create_source(
                 event.payload,
                 runtime_backend=event.runtime_backend,
+                check=event.check,
             ),
             exclusive=True,
             group="wc_create_source",
@@ -6805,7 +6844,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         target.focus()
 
     async def _create_source(
-        self, payload: dict[str, Any], *, runtime_backend: str
+        self, payload: dict[str, Any], *, runtime_backend: str, check: bool = False
     ) -> None:
         # TASK-2302: the destination is not part of the source record -- it
         # is a membership row -- so it is lifted out before the payload
@@ -6856,6 +6895,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             notify = getattr(self.app_instance, "notify", None)
             if callable(notify):
                 notify("Failed to create source.", severity="error")
+        else:
+            if check:
+                check_created(self, created)
         # Reload every view derived from the source list, not just the two
         # that happened to be here (TASK-1040). `_refresh_local_wc_snapshot`
         # feeds the staging line and `_refresh_overview_data` the cards, but
@@ -7736,11 +7778,6 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             if callable(notify):
                 notify("Failed to export OPML.", severity="error")
 
-    @on(StageInConsoleRequested)
-    def handle_stage_in_console_requested(self, event: StageInConsoleRequested) -> None:
-        event.stop()
-        self._console_handoff.handle_stage_in_console_requested()
-
     def scoped_loaded_sources(self) -> list[dict[str, Any]]:
         """`_loaded_sources`, narrowed to the sources the tree scope covers.
 
@@ -8069,6 +8106,20 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             {**event.notification, "entity_kind": "client_notification"}
             if event.notification
             else None
+        )
+
+    @on(OpenNotificationEvidence)
+    def handle_open_notification_evidence(
+        self, event: OpenNotificationEvidence
+    ) -> None:
+        """Keep the inbox cursor intact while inspecting a receipt."""
+        from ..Watchlists_Modules.activity_evidence import show_notification_evidence
+
+        event.stop()
+        self.run_worker(
+            show_notification_evidence(self, event.row),
+            exclusive=True,
+            group="wl-notification-evidence",
         )
 
     @on(RefreshNotificationsRequested)
@@ -9062,6 +9113,15 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         items_pane.select_and_reveal(item)
         if same:
             items_pane.post_message(ItemSelected(item))
+
+    @on(ReviewBriefingInputs)
+    def handle_review_briefing_inputs(self, event: ReviewBriefingInputs) -> None:
+        from ..Watchlists_Modules.activity_evidence import show_saved_inputs
+
+        event.stop()
+        self.run_worker(
+            show_saved_inputs(self), exclusive=True, group="wl-review-inputs"
+        )
 
     @on(RefreshBriefingsRequested)
     def handle_refresh_briefings_requested(
@@ -11473,25 +11533,14 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     def _items_status_kwargs(self, status_filter: str | None = None) -> dict[str, Any]:
         """The status predicate the item PAGE should be fetched with.
 
-        Review wave, I2. TASK-2301 made the Reader query ask for every status,
-        which fixed "triaged items are unreachable" and quietly broke a
-        different guarantee: the query pages at 50 rows and the pane's filter
-        is applied in memory afterwards (`ItemsPane._filtered_items` never
-        re-queries), so the page went from "the newest 50 UNREAD items" to
-        "the newest 50 items of any status". On a source with 300 items whose
-        newest 50 have all been triaged, picking "New" showed ZERO rows while
-        the rail -- which this same branch made accurate -- honestly reported
-        200 unread. Two numbers on one screen disagreeing about the same fact,
-        which is the defect class this batch exists to remove.
-
-        Pushing the active filter into the query makes a page 50 rows OF THE
-        FILTERED STATUS, so "Unread" can reach unread items however deep they
-        sit. TASK-3072 renames the filter vocabulary to the reader's
-        Unread/All pair (`_normalize_items_status_filter`): "unread" queries
-        `status="new"`; "all" queries `_READER_ALL_STATUSES` -- every status
-        a reader can still act on, excluding `ignored` (triaged away on
-        purpose) and `error` (a Runs-tab concern), which the pre-reader
-        pane's literal "all statuses" mixed in.
+        Review wave, I2: the query pages at 50 rows and the pane's filter is
+        applied in memory afterwards, so an unfiltered page of a source whose
+        newest 50 items are all triaged showed ZERO unread rows while the rail
+        honestly reported 200. Pushing the active filter into the query makes
+        a page 50 rows OF THE FILTERED STATUS, however deep they sit. "all"
+        queries `_READER_ALL_STATUSES` -- every status a reader can still act
+        on, excluding `ignored` (its own filter) and `error` (a Runs-tab
+        concern).
 
         The pane keeps its own in-memory filter as well. That is not redundant
         -- it is what pins the currently-open item into a view its status no
@@ -11501,7 +11550,16 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         effective_filter = (
             self._items_status_filter if status_filter is None else status_filter
         )
-        if _normalize_items_status_filter(effective_filter) == "unread":
+        normalized = _normalize_items_status_filter(effective_filter)
+        if normalized == "dismissed":
+            return {"status": "ignored"}
+        if normalized == "arrivals":
+            floor = datetime.now(timezone.utc) - timedelta(days=30)
+            return {
+                "statuses": list(_READER_ALL_STATUSES),
+                "arrived_since": self._arrival_floor or floor.isoformat(),
+            }
+        if normalized == "unread":
             return {"status": "new"}
         return {"statuses": list(_READER_ALL_STATUSES)}
 
@@ -11546,7 +11604,13 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             scope.source_id,
             _normalize_items_status_filter(status),
             _normalize_items_search(search),
+            self._arrival_floor if status == "arrivals" else None,
         )
+
+    @on(Input.Submitted, "#items-arrived-since")
+    def handle_arrival_floor_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        reader_actions().set_arrival_floor(self, event)
 
     def _items_scope_query(self, scope: TreeScope | None = None) -> dict[str, Any]:
         """The tree scope as `list_items` kwargs.
@@ -11865,7 +11929,14 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             backend_rows = list(page.items)
             first_page_rows = backend_rows
             displaced_rows: list[dict[str, Any]] = []
-            if reason in {"filter", "search"}:
+            # Do not pin an unrelated open article into the recovery or
+            # arrival views, or carry a dismissed row back to normal Read.
+            if reason == "filter" and (
+                self._effective_items_status_filter() in {"dismissed", "arrivals"}
+                or (self._selected_content_item or {}).get("status") == "ignored"
+            ):
+                clear_reader_on_commit = True
+            if reason in {"filter", "search"} and not clear_reader_on_commit:
                 first_page_rows = self._with_open_item(
                     first_page_rows, max_items=_ITEMS_PAGE_SIZE
                 )
@@ -11880,6 +11951,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     has_more=page.has_more,
                     snapshot_max_item_id=page.snapshot_max_item_id,
                     snapshot_count=page.snapshot_count,
+                    snapshot_unread=page.snapshot_unread,
                     next_cursor=page.next_cursor,
                 )
             candidate = ReaderItemSnapshot.start(query, page)
@@ -11892,6 +11964,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 self._items_retry_message = None
                 self._items_snapshot = candidate
                 self._loaded_items = rows
+                if self._reader_initial_focus and rows:
+                    self._reader_initial_focus = False
+                    self.call_after_refresh(reader_actions().focus_reader_entry, self)
                 self._items_page_index = 0
                 self._items_has_next = candidate.has_next(0)
                 self._items_snapshot_count = candidate.snapshot_count
@@ -12164,13 +12239,18 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 and self._items_page_index == page_index
             )
 
-        self.run_worker(
-            self._load_item_content(
+        async def load_detail() -> None:
+            # Highlight and Enter can arrive in one frame. Create the
+            # coroutine only after its exclusive worker actually starts.
+            await self._load_item_content(
                 event.item,
                 runtime_backend=backend,
                 selection_page_key=selection_page_key,
                 is_current=current,
-            ),
+            )
+
+        self.run_worker(
+            load_detail,
             name="watchlists-item-detail",
             exclusive=True,
             group="wc_item_detail",
@@ -12227,6 +12307,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 content.position = self._reader_position_text()
             except NoMatches:
                 pass
+            if (
+                item
+                and self.has_class("wl-single")
+                and self._compact_target == Region.ITEMS
+            ):
+                reader_actions().compact_show(self, Region.CONTENT)
             self._mark_item_read_on_open(item)
 
     def _reader_position_text(self) -> str:
@@ -12832,14 +12918,17 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     async def _load_rules(self) -> None:
         notify = getattr(self.app_instance, "notify", None)
         try:
-            rules = await self._controller.list_alert_rules(
-                runtime_backend=self.runtime_backend,
-            )
+            backend = self.runtime_backend
+            rules = await self._controller.list_alert_rules(runtime_backend=backend)
+            if self.runtime_backend != backend:
+                return
             # Mirror to screen state (Finding 2, fix round 2) — see the note
             # on `_loaded_sources` in `_load_sources` above; same rebuild,
             # same gap, same fix.
             self._loaded_rules = [dict(rule) for rule in rules]
             if self._dom_is_live:
+                for runs in self.query("#watchlists-runs-pane").results(RunsPane):
+                    runs.check_rules = self._loaded_rules
                 try:
                     rules_pane = self.query_one("#watchlists-rules-pane", RulesPane)
                     rules_pane.rules = self._loaded_rules
@@ -13329,7 +13418,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 # and the convention here is to escape at the terminal step
                 # rather than to audit which messages happen to be safe.
                 self._notify_watchlists(
-                    f"Item marked {label}.", severity="information", markup=False
+                    "Ignored. Choose Ignored in Read to restore."
+                    if status == "ignored"
+                    else f"Item marked {label}.",
+                    severity="information",
+                    markup=False,
                 )
         except BACKEND_ERRORS:
             logger.opt(exception=True).warning(f"Failed to mark item {status}.")
@@ -13479,6 +13572,20 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 return
             self._dispatch_item_status(item_id, _ItemStatusIntent(status="ignored"))
             return
+        if entity_type == "source":
+            if entity.get("backend", self.runtime_backend) != self.runtime_backend:
+                self._notify_watchlists(
+                    "Backend changed. Select the source again.", severity="warning"
+                )
+                return
+            from ..Watchlists_Modules.source_edit import confirm_source_delete
+
+            self.run_worker(
+                confirm_source_delete(self, dict(entity), self.runtime_backend),
+                exclusive=True,
+                group="wc_confirm_delete_source",
+            )
+            return
         self._pending_delete_entity = dict(entity)
         title = (
             entity.get("name")
@@ -13497,13 +13604,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         if not confirmed or entity is None:
             return
         entity_type = InspectorPane._entity_type(entity)
-        if entity_type == "source":
-            self.run_worker(
-                self._delete_source(entity.get("id")),
-                exclusive=True,
-                group="wc_delete_source",
-            )
-        elif entity_type == "run":
+        if entity_type == "run":
             self.run_worker(
                 self._delete_run(entity.get("id")),
                 exclusive=True,
@@ -13606,6 +13707,20 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 severity="warning",
             )
 
+    @on(Button.Pressed, "#content-save-note")
+    @on(Button.Pressed, "#content-stage-article")
+    def handle_article_transfer(self, event: Button.Pressed) -> None:
+        """Offer the open article as a Library note or as Console context."""
+        from ..Watchlists_Modules.article_transfer import start_article_transfer
+
+        event.stop()
+        if self.active_section != "items" or self.runtime_backend != "local":
+            return
+        pane = self.query_one("#watchlists-content-pane", ContentPane)
+        if pane.item and event.button in pane.query(Button):
+            save = event.button.id == "content-save-note"
+            start_article_transfer(self, dict(pane.item), save)
+
     def action_show_workbench_help(self) -> None:
         """Show the focused Watchlists shortcuts through the global F1 action."""
         self.app.push_screen(watchlists_help(self.active_section, self.focused))
@@ -13660,7 +13775,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         `handle_delete_requested`, which is the single place that knows what
         each kind's destructive verb actually is:
 
-        * source / run / rule -- deleted, behind `ConfirmDeleteDialog`.
+        * source / run / rule -- deleted, behind a confirmation.
         * item -- ignored, unconfirmed, through the same dispatch the
           Inspector's `Ignore` button uses. Unconfirmed on purpose: it is the
           same write as that button, which has never had a dialog, and adding
@@ -13944,6 +14059,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         if self._reader_verb_blocked():
             return
         try:
+            if self.has_class("wl-single"):
+                self._compact_target = Region.ITEMS
+                self._recompute_effective_layout(cause="explicit")
             self.query_one("#items-search-input", Input).focus()
         except NoMatches:
             return
@@ -14073,149 +14191,22 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         No Input/rail focus guards are needed here, unlike `_navigate_item`:
         `Input` consumes printable keys before the pane binding can fire, and
         rail widgets are not ItemsPane descendants, so this message can only
-        originate from the items region. Walks the same displayed sequence
-        `j`/`k` use, and hands the choice to `select_and_reveal` for the
-        same reason (selection, cursor, scroll and reader stay in step).
-
-        Args:
-            event: The pane-posted request; stopped here so it cannot
-                bubble further.
+        originate from the items region.
         """
         event.stop()
-        if self.active_section != "items":
-            return
-        try:
-            pane = self.query_one("#watchlists-items-pane", ArticleListPane)
-        except NoMatches:
-            return
-        items = pane.displayed_items()
-        if not items:
-            return
-        # Navigation follows the latest intent while its body is still loading.
-        current = pane.selected_item or self._selected_content_item
-        current_id = current.get("id") if current else None
-        start = -1
-        if current_id is not None:
-            for position, candidate in enumerate(items):
-                if candidate.get("id") == current_id:
-                    start = position
-                    break
-        for candidate in items[start + 1 :]:
-            if str(candidate.get("status") or "").strip().lower() == "new":
-                pane.select_and_reveal(candidate)
-                return
-        notify = getattr(self.app_instance, "notify", None)
-        if callable(notify):
-            notify("All caught up.", severity="information")
+        reader_actions().next_unread(self)
+
+    @on(RestoreIgnoredRequested)
+    def handle_restore_ignored(self, event: RestoreIgnoredRequested) -> None:
+        event.stop()
+        reader_actions().restore_ignored(self)
 
     def action_mark_all_read(self) -> None:
-        """`a`: catch the current scope up. Undoable with `u` (task-2513 Task 10)."""
-        if self._reader_verb_blocked():
-            return
-        self.run_worker(
-            self._mark_all_read_worker(), exclusive=True, group="wl-mark-all-read"
-        )
-
-    async def _mark_all_read_worker(self) -> None:
-        """The write half of `a`: one scoped bulk UPDATE, then a repaint.
-
-        Runs in a worker (DB write plus a badge refresh), mirroring every
-        other write handler on this screen. The in-place patch follows the
-        same contract as `_mark_item_read_on_open`'s `patch_item`: mutate
-        the cached dicts, repaint the visible cells, never recompose the
-        live table.
-        """
-        notify = getattr(self.app_instance, "notify", None)
-        ids = await self._controller.mark_all_read(
-            runtime_backend=self.runtime_backend, **self._items_scope_query()
-        )
-        if not ids:
-            if callable(notify):
-                notify("Nothing unread in this scope.")
-            return
-        self._last_mark_all_read_batch = [int(i) for i in ids]
-        for item_id in self._last_mark_all_read_batch:
-            self._patch_committed_items_after_mutation(item_id, status="reviewed")
-        self._repaint_visible_status_cells()
-        committed = self._items_snapshot
-        refreshed = await self._replace_items_snapshot(reason="refresh")
-        if (
-            not refreshed
-            and committed is not None
-            and self._items_snapshot is committed
-        ):
-            closed = committed.close_to_cached_pages()
-            self._items_snapshot = closed
-            self._items_snapshot_count = closed.snapshot_count
-            self._items_has_next = closed.has_next(self._items_page_index)
-            self._push_items_pager_state()
-        self._request_tree_counts_refresh()
-        if callable(notify):
-            notify(f"Marked {len(ids)} read — press u to undo.")
+        """`a`: mark the unread matches of the current view read; `u` undoes it."""
+        if not self._reader_verb_blocked():
+            reader_actions().mark_matching_read(self)
 
     def action_undo_mark_all_read(self) -> None:
-        """`u`: restore the most recent mark-all-read batch (task-2513 Task 10)."""
-        if self._reader_verb_blocked():
-            return
-        if not self._last_mark_all_read_batch:
-            notify = getattr(self.app_instance, "notify", None)
-            if callable(notify):
-                notify("Nothing to undo.")
-            return
-        self.run_worker(
-            self._undo_mark_all_read_worker(), exclusive=True, group="wl-mark-all-read"
-        )
-
-    async def _undo_mark_all_read_worker(self) -> None:
-        """The write half of `u`: put the batch back to new — except rows
-        the user has since moved on (ingested/ignored), which
-        `restore_items_new`'s `status = 'reviewed'` guard leaves alone."""
-        notify = getattr(self.app_instance, "notify", None)
-        batch = list(self._last_mark_all_read_batch)
-        try:
-            restored = await self._controller.restore_items_new(
-                runtime_backend=self.runtime_backend, item_ids=batch
-            )
-        except LOCAL_ERRORS:
-            # The batch is the user's ONLY undo handle: a transient DB
-            # failure must not consume it. Keep it so `u` can be retried
-            # (Qodo review, PR #1383).
-            logger.opt(exception=True).warning(
-                "Undo mark-all-read failed; batch kept for retry."
-            )
-            if callable(notify):
-                notify("Undo failed — press u to retry.", severity="error")
-            return
-        self._last_mark_all_read_batch = []
-        for item_id in batch:
-            snapshot = self._items_snapshot
-            if snapshot is None or not any(
-                self._item_identity_matches(item, item_id)
-                and item.get("status") == "reviewed"
-                for page in snapshot.pages
-                for item in page
-            ):
-                continue
-            self._patch_committed_items_after_mutation(item_id, status="new")
-        self._repaint_visible_status_cells()
-        self._request_tree_counts_refresh()
-        if callable(notify):
-            notify(f"Restored {restored} to unread.")
-
-    def _repaint_visible_status_cells(self) -> None:
-        """Repaint the Status column from the cached item dicts, in place.
-
-        Bulk verbs (`a`/`u`) patch `_loaded_items` without a recompose for
-        the same reason mark-read-on-open does (a recompose destroys the
-        live table); the visible cells then need the same single-cell
-        repaint path `_dispatch_item_status` uses per item. Rows not
-        currently rendered are skipped inside `update_item_status_cell`.
-        """
-        try:
-            pane = self.query_one("#watchlists-items-pane", ArticleListPane)
-        except NoMatches:
-            return
-        for item in pane.displayed_items():
-            if item.get("id") is None or item.get("status") is None:
-                continue
-            pane.update_item_status_cell(item["id"], str(item["status"]))
+        """`u`: restore the most recent batch (task-2513 Task 10)."""
+        if not self._reader_verb_blocked():
+            reader_actions().undo_mark_read(self)

@@ -18,7 +18,7 @@ the construction-site swap is one line.
 task-15460 finished the job the single-row repaints started: this pane no
 longer recomposes AT ALL. Rows are built once per data arrival
 (`watch_items` -> `_rebuild_rows`, which touches only the ListView's own
-children), and filtering -- the search box and the Unread/All Select -- is a
+children), and filtering -- the search box and the status Select -- is a
 display toggle over those already-mounted rows (`_apply_row_visibility`).
 The toolbar, and with it the search `Input`, is therefore never destroyed,
 so the TASK-3071 focus-restore override could go: focus and caret survive
@@ -58,6 +58,10 @@ from .table_selection import row_with_id
 _EPOCH = datetime.min.replace(tzinfo=timezone.utc)
 
 
+class RestoreIgnoredRequested(Message):
+    """Restore the open ignored article, independently from batch undo."""
+
+
 class PreviousItemsPageRequested(Message):
     """Ask the owning screen for the preceding backend page."""
 
@@ -88,7 +92,11 @@ def _render_row(item: dict[str, Any], *, now: datetime | None = None) -> Text:
 
     out = Text()
     if unread:
-        out.append(f"{ArticleListPane._UNREAD_DOT} ", style="bold blue")
+        out.append(f"{ArticleListPane._UNREAD_DOT} Unread · ", style="bold")
+    elif status == "ignored":
+        out.append("Ignored · ")
+    elif status == "reviewed":
+        out.append("Read · ")
     source = strip_control_characters(str(item.get("source_name") or "unknown source"))
     out.append(source, style="dim")
     stamp = relative_time(effective_date(item), now=now)
@@ -104,7 +112,10 @@ def _render_row(item: dict[str, Any], *, now: datetime | None = None) -> Text:
         out.append(" · ingested", style="dim italic")
     out.append("\n")
 
-    title = strip_control_characters(str(item.get("title") or "Untitled"))
+    # One line per headline, whatever the feed sent. `_ArticleRow.render`
+    # clips it to the row; the article pane renders the original title.
+    full_title = strip_control_characters(str(item.get("title") or "Untitled"))
+    title = " ".join(full_title.split())
     if unread:
         out.append(title, style="bold")
     elif ingested:
@@ -120,7 +131,9 @@ def _render_row(item: dict[str, Any], *, now: datetime | None = None) -> Text:
     # this session (`_load_item_content` merges the full body into the same
     # shared dict, and `content_preview` -- itself already >= any 160-char
     # snippet's worth of text -- is left as whichever the query supplied).
-    snippet = body_snippet(item.get("content_preview") or item.get("content"))
+    snippet = body_snippet(
+        item.get("content_preview") or item.get("content"), max_chars=160
+    )
     if snippet:
         out.append("\n")
         out.append(snippet, style="dim")
@@ -192,7 +205,14 @@ class _ArticleRow(ListItem):
         self.set_row_visible(visible)
 
     def render(self) -> Text:
-        return self._content
+        # Keep the full preview projection and clip only its painted cells.
+        # Rich truncation handles wide characters without wrapping a row.
+        lines = self._content.split("\n")
+        if self.highlighted and self.parent is not None and self.parent.has_focus:
+            lines[0] = Text("> ") + lines[0]
+        for line in lines:
+            line.truncate(self.size.width or 40, overflow="ellipsis")
+        return Text("\n").join(lines)
 
     def update_content(self, content: Text) -> None:
         """Swap the rendered `Text` in place (`_repaint_row`'s sink).
@@ -287,6 +307,8 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
     _FILTER_OPTIONS = [
         ("Unread", "unread"),
         ("All", "all"),
+        ("Ignored", "dismissed"),
+        ("Arrivals", "arrivals"),
     ]
     _READER_STATUSES = frozenset({"new", "reviewed", "ingested"})
 
@@ -305,6 +327,7 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
     items = reactive[list[dict[str, Any]]](list)
     selected_item = reactive[dict[str, Any] | None](None)
     status_filter = reactive("all")
+    batch_receipt = reactive("")
     status_filter_disabled_reason: reactive[str | None] = reactive(None)
     search_query = reactive("")
     runtime_backend = reactive("local")
@@ -314,15 +337,31 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
     #: rebuild the ListView under the user's cursor.
     new_items_note = reactive("")
     snapshot_count = reactive(0)
+    snapshot_unread: reactive[int | None] = reactive(None)
+    arrival_boundary = reactive("last 30 days")
     page_number = reactive(1)
     has_previous = reactive(False)
     has_next = reactive(False)
     page_loading = reactive(False)
+    sources_unchecked = reactive(False)
+
+    def watch_sources_unchecked(self) -> None:
+        self._update_empty_state()
+
     search_results_authoritative = reactive(False)
     suppress_empty_state = reactive(False)
 
     def watch_suppress_empty_state(self, _value: bool) -> None:
         self._update_empty_state()
+
+    def watch_batch_receipt(self, receipt: str) -> None:
+        """Keep the last accepted read operation visible until superseded."""
+        try:
+            label = self.query_one("#items-batch-receipt", Static)
+        except NoMatches:
+            return
+        label.update(Text(receipt))
+        label.display = bool(receipt)
 
     def watch_new_items_note(self, note: str) -> None:
         """Show/hide the pill in place (see the reactive's note above)."""
@@ -333,14 +372,44 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
         pill.update(note)
         pill.display = bool(note)
 
+    def watch_arrival_boundary(self, boundary: str) -> None:
+        for label in self.query("#items-arrival-label").results(Static):
+            label.update(Text(f"Arrived since {boundary} · publication order"))
+
+    def watch_snapshot_unread(self) -> None:
+        self.watch_snapshot_count(self.snapshot_count)
+
+    def _count_text(self, count: int) -> str:
+        noun = "item" if count == 1 else "items"
+        text = f"{count} {noun} in snapshot"
+        if self.snapshot_unread is not None:
+            text = f"{count} {noun} · {self.snapshot_unread} unread at load"
+        return text
+
+    def on_descendant_focus(self) -> None:
+        self.watch_snapshot_count(self.snapshot_count)
+
+    def on_descendant_blur(self) -> None:
+        self.watch_snapshot_count(self.snapshot_count)
+
     def watch_snapshot_count(self, count: int) -> None:
         """Update the frozen snapshot total without rebuilding the pane."""
         try:
             label = self.query_one("#items-snapshot-count", Static)
         except NoMatches:
             return
-        noun = "item" if count == 1 else "items"
-        label.update(f"{count} {noun} in snapshot")
+        text = self._count_text(count)
+        for table in self.query("#items-table").results(ListView):
+            cursor = table.highlighted_child
+            if cursor is not None:
+                cursor.refresh()
+            if table.has_focus and count:
+                # A wrapping focus hint would move the row under a pointer
+                # between mouse-down and activation in the split layout.
+                hint = "List · Enter open · / search · "
+                if label.size.width >= len(hint) + len(text):
+                    text = hint + text
+        label.update(text)
 
     def show_new_items_pill(self, count: int) -> None:
         """Format the screen-owned arrival count as pill copy.
@@ -431,6 +500,7 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
                     compact=True,
                     tooltip="Reload the items list.",
                 )
+                yield Static("Filter", classes="watchlists-inline-select-label")
                 yield PruneSafeSelect(
                     self._FILTER_OPTIONS,
                     value=self.status_filter,
@@ -453,13 +523,45 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
         )
         pill.display = bool(self.new_items_note)
         yield pill
-        count_noun = "item" if self.snapshot_count == 1 else "items"
         yield Static(
-            f"{self.snapshot_count} {count_noun} in snapshot",
+            self._count_text(self.snapshot_count),
             id="items-snapshot-count",
             classes="watchlists-hint-line",
         )
 
+        receipt = Static(
+            Text(self.batch_receipt),
+            id="items-batch-receipt",
+            classes="watchlists-hint-line",
+        )
+        receipt.display = bool(self.batch_receipt)
+        yield receipt
+        restore = Button(
+            "Restore open item to unread",
+            id="items-restore-ignored",
+            compact=True,
+            tooltip="Restore the open ignored article without changing the batch undo.",
+        )
+        restore.display = self.status_filter == "dismissed"
+        yield restore
+        arrivals = Vertical(
+            Static(
+                Text(f"Arrived since {self.arrival_boundary} · publication order"),
+                id="items-arrival-label",
+                classes="watchlists-hint-line",
+            ),
+            Input(
+                placeholder="YYYY-MM-DD UTC · Enter · blank resets to 30 days",
+                id="items-arrived-since",
+                compact=True,
+                max_length=10,
+                tooltip="Filter by receipt date from midnight UTC. Press Enter to apply.",
+            ),
+            id="items-arrivals-explanation",
+            classes="h-auto",
+        )
+        arrivals.display = self.status_filter == "arrivals"
+        yield arrivals
         rows = self._build_rows()
         # Both the empty state and the list are always mounted, their
         # `display` decided by whether anything survived the filter: the
@@ -469,6 +571,18 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
         empty_state = Static(self._empty_text(), id="items-empty-state")
         empty_state.display = not self._rendered_items and not self.suppress_empty_state
         yield empty_state
+        clear = Button(
+            "Clear search",
+            id="items-clear-search",
+            compact=True,
+            tooltip="Remove this search and show articles in the same filter.",
+        )
+        clear.display = (
+            empty_state.display
+            and bool(self.search_query.strip())
+            and not self.page_loading
+        )
+        yield clear
         # `initial_index=None`: no opening row-0 highlight announcement for
         # a rebuilt list to fire -- the rebuilt-table highlight is exactly
         # what `ItemsPane`'s focus gate existed to filter.
@@ -586,6 +700,7 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
             # Not mounted yet: the screen seeds `items` on a pane it has
             # only just constructed, and `compose()` will build these rows.
             return
+        cursor = list_view.highlighted_child
         rows = self._build_rows()
         filter_state = self._filter_state()
         await list_view.clear()
@@ -595,8 +710,22 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
             await list_view.extend(rows)
         if self._filter_state() != filter_state:
             self._apply_row_visibility()
-            return
-        self._update_empty_state()
+        else:
+            self._update_empty_state()
+        # Clearing the ListView for a batch refresh also clears its cursor.
+        # Restore by identity without opening or marking another article read.
+        if isinstance(cursor, _ArticleRow):
+            for index, row in enumerate(list_view.children):
+                if (
+                    isinstance(row, _ArticleRow)
+                    and row.item_id_key == cursor.item_id_key
+                    and row.display
+                    and not row.disabled
+                ):
+                    if list_view.index != index:
+                        self._suppressed_highlight_item_id = row.item_id_key
+                        list_view.index = index
+                    break
 
     def _apply_row_visibility(self) -> None:
         """Re-run the filter over the mounted rows, showing/hiding in place.
@@ -645,17 +774,33 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
             return
         empty_state.update(self._empty_text())
         empty_state.display = not self._rendered_items and not self.suppress_empty_state
+        for clear in self.query("#items-clear-search"):
+            clear.display = (
+                empty_state.display
+                and bool(self.search_query.strip())
+                and not self.page_loading
+            )
 
     def _empty_text(self) -> str:
         """What the list says when there is nothing to show."""
+        if self.page_loading:
+            return "Loading articles…"
         if self.search_query.strip():
-            return "No matching items"
+            return "No matching items. Clear search to see more."
+        if self.sources_unchecked and not self.items:
+            return (
+                "Sources have not been checked yet. Open Sources and choose Check now."
+            )
         if self.status_filter == "unread":
-            return "✓ All caught up"
+            return "No unread articles on this page. Try All."
+        if self.status_filter == "dismissed":
+            return "No ignored articles here. Try All."
+        if self.status_filter != "all":
+            return "No articles in this filter. Try All."
         return "No stories here yet. Check feeds in Sources."
 
     def _filtered_items(self) -> list[dict[str, Any]]:
-        """Apply the Unread/All filter and search query, pinning the open
+        """Apply the status filter and search query, pinning the open
         item, sorted by effective date descending.
 
         The pin is verbatim `ItemsPane._filtered_items`: opening an item
@@ -682,6 +827,9 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
             status = str(item.get("status") or "").lower()
             if status_filter == "unread":
                 if status != "new":
+                    continue
+            elif status_filter == "dismissed":
+                if status != "ignored":
                     continue
             elif status not in self._READER_STATUSES:
                 continue
@@ -743,6 +891,12 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
     def watch_status_filter(self, status_filter: str) -> None:
         try:
             select = self.query_one("#items-status-select", Select)
+            self.query_one("#items-restore-ignored").display = (
+                status_filter == "dismissed"
+            )
+            self.query_one("#items-arrivals-explanation").display = (
+                status_filter == "arrivals"
+            )
             if select.value != status_filter:
                 select.value = status_filter
         except NoMatches:
@@ -793,6 +947,7 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
 
     def watch_page_loading(self, page_loading: bool) -> None:
         self._sync_pager()
+        self._update_empty_state()
 
     # task-15460 deleted the `recompose()`/`_restore_search_focus` pair that
     # used to live here (TASK-3071's shape, ported from `ItemsPane`): it
@@ -899,7 +1054,13 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
                 reach the screen's own `Button.Pressed` handlers.
         """
         button_id = str(event.button.id)
-        if button_id == "items-refresh-button":
+        if button_id == "items-clear-search":
+            search = self.query_one("#items-search-input", Input)
+            search.value = ""
+            search.focus()
+        elif button_id == "items-restore-ignored":
+            self.post_message(RestoreIgnoredRequested())
+        elif button_id == "items-refresh-button":
             self.post_message(RefreshItemsRequested())
         elif button_id == "items-page-previous":
             self.post_message(PreviousItemsPageRequested())
@@ -907,10 +1068,24 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
             self.post_message(NextItemsPageRequested())
         event.stop()
 
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id == "items-search-input":
+            event.stop()
+            self.focus_first_row_without_selecting()
+
     def on_list_view_selected(self, event: ListView.Selected) -> None:
         event.stop()
         if isinstance(event.item, _ArticleRow):
-            self.select_item_by_id(event.item.item_id_key)
+            if (
+                self.selected_item
+                and str(self.selected_item.get("id")) == event.item.item_id_key
+            ):
+                # Moving the cursor already opened it, except in the one-pane
+                # layout, where Enter has to bring the reader back.
+                if self.screen.has_class("wl-single"):
+                    self.post_message(ItemSelected(self.selected_item))
+            else:
+                self.select_item_by_id(event.item.item_id_key)
 
     def on_list_view_highlighted(self, event: ListView.Highlighted) -> None:
         """Select on cursor movement, which is what a mouse click produces.
@@ -926,6 +1101,7 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
         event.stop()
         if not isinstance(event.item, _ArticleRow):
             return
+        self.watch_snapshot_count(self.snapshot_count)
         if event.item.item_id_key == self._suppressed_highlight_item_id:
             self._suppressed_highlight_item_id = None
             return
@@ -933,7 +1109,7 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
             list_view = self.query_one("#items-table", ListView)
         except NoMatches:
             return
-        if not list_view.has_focus:
+        if not list_view.has_focus or self.screen.has_class("wl-single"):
             return
         self.select_item_by_id(event.item.item_id_key)
 

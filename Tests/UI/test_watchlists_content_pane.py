@@ -143,7 +143,7 @@ async def test_content_pane_shows_placeholder_with_no_item():
     async with app.run_test() as pilot:
         await pilot.pause()
         placeholder = app.query_one("#content-empty", Static)
-        assert str(placeholder.renderable) == "Select a feed to display it here."
+        assert str(placeholder.renderable) == "Choose an article to read. Opening it marks it read."
         assert not app.query("#content-body-scroll"), (
             "the empty-state path stays a direct placeholder rather than an empty scroller"
         )
@@ -454,7 +454,7 @@ async def test_selecting_an_item_renders_it_in_the_content_region():
         assert content_pane.item is None
         empty_placeholder = content_pane.query_one("#content-empty", Static)
         assert str(empty_placeholder.renderable) == (
-            "Select a feed to display it here."
+            "Choose an article to read. Opening it marks it read."
         )
 
 
@@ -862,8 +862,12 @@ async def test_j_skips_items_hidden_by_a_filter_and_does_not_mark_them_read():
         screen, pane = await _mount_items_screen(pilot, host)
         content_pane = screen.query_one("#watchlists-content-pane", ContentPane)
 
-        pane.search_query = "Keep"
-        await pilot.pause(0.3)
+        # The debounce alone is 300 ms. Wait for publication, not just dispatch.
+        await pilot.press("/", "K", "e", "e", "p", "tab")
+        for _ in range(100):
+            if not screen._items_page_loading and len(pane.displayed_items()) == 2:
+                break
+            await pilot.pause(0.05)
 
         displayed = pane.displayed_items()
         assert {item["title"] for item in displayed} == {"Keep alpha", "Keep beta"}, (
@@ -1385,15 +1389,13 @@ async def test_mark_unread_refuses_to_overwrite_an_item_ingested_by_the_real_ges
 
     So this drives `IngestRequested(screen.selected_entity)` exactly as the
     Inspector button does, then presses the real `#content-mark-unread-button`,
-    and asserts the DB is untouched. It also asserts the staleness itself, so
-    a future change that happens to keep the dict fresh cannot make this test
-    silently stop testing the thing it exists for.
+    and asserts the DB is untouched. The reader now patches its cached
+    item too, so explicitly replay an older detached view for the final action.
     """
     from textual.widgets import Button
 
     from Tests.UI.test_destination_shells import DestinationHarness
     from Tests.UI.app_factory import _build_test_app
-    from Tests.UI.full_app_destination_context import wait_for_selector
     from tldw_chatbook.UI.Watchlists_Modules.content_pane import ContentPane
     from tldw_chatbook.UI.Watchlists_Modules.inspector_pane import IngestRequested
 
@@ -1426,21 +1428,20 @@ async def test_mark_unread_refuses_to_overwrite_an_item_ingested_by_the_real_ges
             row["id"] for row in db.get_new_items(status="ingested", limit=10)
         }, "the precondition: the real Ingest gesture really did write `ingested`"
 
-        # Ingest's `refresh=True` tail sets `overview_data`
-        # (`reactive({}, recompose=True)`), which unmounts and remounts the
-        # whole screen; querying immediately after the DB write races that
-        # recompose. Wait for the pane to resettle before querying it -- the
-        # sibling test at :1631 does the same for the identical reason.
-        await wait_for_selector(screen, pilot, "#watchlists-content-pane", timeout=4.0)
-
-        # The staleness this fix exists for -- assert it, do not assume it.
         content_pane = screen.query_one("#watchlists-content-pane", ContentPane)
-        assert str(content_pane.item.get("status")).lower() != "ingested", (
-            "the reader's cached dict is stale after Ingest -- if this ever "
-            "stops being true, this test is no longer covering the real bug"
-        )
+        for _ in range(80):
+            if content_pane.item.get("status") == "ingested":
+                break
+            await pilot.pause(0.05)
+        assert content_pane.item["status"] == "ingested"
+        # Reproduce a stale message without altering the committed Reader cache.
+        content_pane.item = dict(content_pane.item, status="reviewed")
+        await pilot.pause()
+        assert content_pane.item["status"] == "reviewed"
 
         # 3. Press the real button.
+        from Tests.UI.full_app_destination_context import wait_for_selector
+
         await wait_for_selector(
             screen, pilot, "#content-mark-unread-button", timeout=4.0
         )
@@ -2278,6 +2279,10 @@ async def test_snapshot_modal_renders_remote_markup_as_literal_text():
                 break
         assert modal is not None
 
+        for _ in range(100):
+            if modal.query("#svm-body"):
+                break
+            await pilot.pause(0.05)
         renderable = modal.query_one("#svm-body", Static).renderable
         plain, ansi = _render_to_console(renderable, width=160)
 
@@ -2568,7 +2573,7 @@ async def test_reader_offers_open_while_inspector_offers_ingest_and_queue():
     async with app.run_test() as pilot:
         await pilot.pause()
         assert str(app.query_one("#content-open-button", Button).label) == "Open"
-        assert str(app.query_one("#inspector-ingest-button", Button).label) == "Ingest"
+        assert str(app.query_one("#inspector-ingest-button", Button).label) == "Mark as ingested"
         assert (
             str(app.query_one("#inspector-queue-briefing-button", Button).label)
             == "Queue for briefing"

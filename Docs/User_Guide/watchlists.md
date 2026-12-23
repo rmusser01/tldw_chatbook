@@ -31,10 +31,45 @@ saved feeds and Watchlists. Writing once leaves an unscheduled list **Off**.
 See [Scheduled briefings](#scheduled-briefings) for the effects of manual
 runs on an existing schedule.
 
-## What this screen is for
+## Read, triage and keep articles
 
-Watchlists tracks monitored sources, their runs, alerts, and recovery. The
-header shows "Watchlists | Monitored sources, runs, alerts, recovery". This screen was previously called "Subscriptions."
+Open **1 Read** and press **Enter** on a story. Opening it marks it read. The
+**>** marker shows which article has keyboard focus. If a refresh removes the
+open article, the reader clears. It never opens a neighboring article for you.
+
+On a narrow terminal, Read shows one thing at a time. **Esc** or **Back**
+returns to the same row in the list. **Scope** shows feeds and Watchlists.
+**Details** shows the Inspector. On a wide terminal both buttons show or hide
+their pane.
+
+- **a** marks the unread articles that match the current search, filter and
+  scope, on every page. Articles that arrived after the list loaded are left
+  alone. **u** undoes the latest batch in this session. Articles you have since
+  ignored or marked as ingested are skipped, and the receipt counts them.
+- **Space** opens the next unread article and continues onto the next page.
+- **/** searches. If nothing matches, **Clear search** keeps the filter.
+- **d** ignores an article. To get it back, choose the **Ignored** filter, open
+  the article and choose **Restore open item to unread**.
+- The **Arrivals** filter lists articles by when they reached you, starting
+  with the last 30 days, so an old story that arrived late still appears. Enter
+  a **YYYY-MM-DD** date to start at midnight UTC on that day, or submit a blank
+  date to return to 30 days. Stories stay in publication order.
+
+A star bookmarks an article inside its source. **Mark as ingested** changes its
+status only. Neither makes a copy. **Save note** previews an excerpt and saves
+it as a new local Library note. **Console** previews an excerpt and stages it
+for your next message without sending anything. If either fails, the article is
+unchanged.
+
+**Activity** groups **3 Runs**, **4 Rules**, **5 Notifications** and
+**7 Overview**. The number keys still open each one directly. A run lists its
+saved counts against your current local rules. That comparison is not a record
+of past alerts, which are in **Notifications**. The error rate counts articles
+your filters removed as well as failures. **Open evidence** shows the run or
+briefing behind a local notification.
+
+Press **?** outside a text field for a quick reminder of the keys. **? Help** in
+the header, or **F1**, opens the full list.
 
 ## Getting there
 
@@ -45,10 +80,22 @@ header shows "Watchlists | Monitored sources, runs, alerts, recovery". This scre
 
 Press **n** from Read or choose **New source**. You can use **New Watchlist…**
 and **Save Watchlist** without losing your draft. Check the destination
-before choosing **Create**. If the list disappeared, select a different
-one or explicitly choose **Unassigned**. A feed can belong to several
-Watchlists. **Feed checks** sets how often Chatbook checks that feed.
+before saving. If the list disappeared, select a different one or explicitly
+choose **Unassigned**. A feed can belong to several Watchlists.
+**Feed checks** sets how often Chatbook checks that feed.
 **Every 24h** here leaves the briefing schedule unchanged.
+**Create** saves without contacting the feed. **Add and check** saves a local
+source and starts its first check. Follow it in **3 Runs**.
+
+**Edit row** changes a local source's name or check interval and keeps its
+history. For a different address, add a new source. To stop checks, use
+**Pause feed checks** in the Inspector.
+
+Deleting a source removes it from every Watchlist, along with its articles,
+runs and alert rules. The confirmation counts them first. To keep the history,
+use **Remove** in the rail instead. Deleting a Watchlist keeps its sources but
+deletes its schedule, briefings, scripts and audio. **Keep** or export anything
+you need first.
 
 In **Sources**, use **Add several…** for a
 repeatable bulk pass. Bulk entry accepts one HTTP(S) URL per line, up to 50
@@ -209,7 +256,8 @@ Select a completed row. Press **Tab** to reach the scrollable text, then
 to open the item in **Read**. Choose **Briefings** or press **6** to
 return to that citation. Press **t** to focus the schedule button and
 **Enter** to open the editor, or click the button directly.
-**Briefing details** shows exact UTC times and item IDs.
+**Briefing details** shows exact UTC times and item IDs. **Inputs used** there
+lists the articles that briefing selected and which of them it cited.
 
 The schedule writes text. For optional audio, select a completed briefing,
 choose a speaker **Preset** or create one in **Presets…**, then expand

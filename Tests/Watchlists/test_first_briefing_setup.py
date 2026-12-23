@@ -371,7 +371,7 @@ async def test_no_clipped_first_actions_or_fictitious_reader_at_compact_size():
             )
 
         assert "Set up a daily briefing" in paint()
-        assert "Select a feed to display it here" not in paint()
+        assert "Choose an article to read" not in paint()
         assert "No matching items" not in paint()
         assert await pilot.click("#wc-setup-briefing")
         await _wait(pilot, lambda: host.screen.query("#watchlist-name-input"), "name")

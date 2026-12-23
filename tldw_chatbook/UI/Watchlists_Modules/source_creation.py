@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import sqlite3
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
 from ...DB.Subscriptions_DB import SubscriptionError
 from ...Subscriptions.db_offload import run_db_off_loop
-from .sources_pane import SourcesPane
+from .sources_pane import CheckNowRequested, SourcesPane
 
 if TYPE_CHECKING:
     from ..Screens.watchlists_collections_screen import WatchlistsCollectionsScreen
@@ -153,3 +153,19 @@ async def file_source(
         )
         return "Unassigned"
     return f'"{screen._watchlist_display_name(int(watchlist_id))}"'
+
+
+def check_created(screen: WatchlistsCollectionsScreen, created: dict[str, Any]) -> None:
+    """Start the first check that `Add and check` promised, or say it did not run."""
+    if (
+        screen.runtime_backend == "local"
+        and created.get("active")
+        and screen._local_source_row_id(created)
+    ):
+        screen.handle_check_now_requested(CheckNowRequested(created))
+        screen._notify_watchlists("Open 3 Runs for progress, then 1 Read for articles.")
+        return
+    screen._notify_watchlists(
+        "Saved without checking. Select an active local source to check now.",
+        severity="warning",
+    )
