@@ -122,7 +122,14 @@ def test_staged_credential_read_rechecks_opened_file_privacy(
     assert source.read_text() == "original"
 
 
-def test_staged_credential_copy_rechecks_source_privacy(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("change", "refusal"),
+    [
+        ("public", "credential_staging_required"),
+        ("swapped", "capture_target_changed"),
+    ],
+)
+def test_staged_credential_copy_rechecks_source(tmp_path, monkeypatch, change, refusal):
     from tldw_chatbook.Backup_Recovery import staging as staging_module
 
     source = tmp_path / "source.toml"
@@ -133,18 +140,25 @@ def test_staged_credential_copy_rechecks_source_privacy(tmp_path, monkeypatch):
     candidate = staging / "calendar.db"
     candidate.write_text("staged-secret")
     candidate.chmod(0o600)
+    other = staging / "other.db"
+    other.write_text("other-secret!")
+    other.chmod(0o600)
+    assert other.stat().st_size == candidate.stat().st_size
     authority = application_authority(tmp_path, source, monkeypatch)
     copy = staging_module._copy
 
     def changed(*args):
         result = copy(*args)
-        candidate.chmod(0o644)
+        if change == "public":
+            candidate.chmod(0o644)
+        else:
+            other.replace(candidate)
         return result
 
     monkeypatch.setattr(staging_module, "_copy", changed)
     with (
         authority.maintenance(("core", "bootstrap.unbound"), 1) as session,
         session.capture_scope((source,), staging),
-        pytest.raises(RecoveryRequired, match="credential_staging_required"),
+        pytest.raises(RecoveryRequired, match=refusal),
     ):
         storage._copy_staged_credential_file(candidate, staging / "copy")

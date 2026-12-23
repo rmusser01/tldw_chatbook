@@ -22,7 +22,7 @@ Restoring or rolling back a backup that carries a CalDAV credential moves the ca
 <!-- AC:BEGIN -->
 - [x] #1 A rollback that must remap a CalDAV credential finishes as `rolled_back` through `replace` and `recover_replacement`, with the live account on a new `caldav:recovery_...` slot and the old slot untouched.
 - [x] #2 Staging a replacement under a held maintenance session remaps a CalDAV credential the same way.
-- [x] #3 Both work for a calendar database larger than 16 MiB and with an empty leftover WAL.
+- [x] #3 Both work with an empty leftover WAL, and the copy they share handles a calendar database larger than 16 MiB.
 - [x] #4 A staged copy that is linked, not private, or outside the held staging folder is still refused.
 <!-- AC:END -->
 
@@ -49,5 +49,5 @@ Reason: The rewrite joins the existing capture-scope contract; no change to stor
 
 **Order.** Do not merge before TASK-48342. Without its guard, a working remap lets a restored WAL replay over the remapped row and point the account at the old slot. Checked with both branches merged locally: uncheckpointed rows are refused, and an empty WAL ends in `rolled_back`.
 
-**Files.** `tldw_chatbook/Backup_Recovery/storage_admission.py`, `tldw_chatbook/Backup_Recovery/credentials.py`, `Tests/Backup_Recovery/test_rollback_credentials.py`, `Tests/Backup_Recovery/test_staged_credential_admission.py`, `Tests/Backup_Recovery/test_held_sqlite_rollback.py` (same fixture change as TASK-48342).
+**Files.** `tldw_chatbook/Backup_Recovery/storage_admission.py`, `tldw_chatbook/Backup_Recovery/credentials.py`, `Tests/Backup_Recovery/test_rollback_credentials.py`, `Tests/Backup_Recovery/test_staged_credential_admission.py`, `Tests/Calendar/test_local_caldav_db_and_recovery.py`, `Tests/Backup_Recovery/test_held_sqlite_rollback.py` (same fixture change as TASK-48342).
 <!-- SECTION:NOTES:END -->

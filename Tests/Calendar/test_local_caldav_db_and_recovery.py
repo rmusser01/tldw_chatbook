@@ -2194,3 +2194,72 @@ def test_rewrite_caldav_db_refs_wal_checkpoint_and_orphan_cleanup(
     finally:
         monkeypatch.setattr(credentials.os, "replace", real_replace)
     assert (CALENDAR_CALDAV_KEYRING_SERVICE, orphan_ref) not in backend.values
+
+
+def test_backup_credential_replace_remaps_inside_real_maintenance(
+    tmp_path, monkeypatch
+):
+    """TASK-48343: an archive restore sanitizes, then remaps, under a held session."""
+    import json
+    import shutil
+    from contextlib import closing
+
+    from Tests.Backup_Recovery.test_core_owners import application_authority
+    from tldw_chatbook.Backup_Recovery.credentials import (
+        plan_credential_scopes,
+        process_credentials,
+        remap_credential_copies,
+        replacement_credential_records,
+    )
+    from tldw_chatbook.Backup_Recovery.limits import ArchiveLimits
+
+    ctx = _stage_caldav_db(tmp_path, monkeypatch)
+    staging = ctx["staging"]
+    assert (
+        process_credentials(
+            staging,
+            _calendar_inventory(ctx["db_path"]),
+            mode="include",
+            encrypted=True,
+        )
+        == ()
+    )
+    plan = plan_credential_scopes(staging, isolated=False, fresh=True)
+    ((record_id, planned),) = plan.items()
+    record = replacement_credential_records(staging, plan)[record_id]
+    publication = staging / "credential-publication"
+    publication.mkdir(mode=0o700)
+    copy = publication / "calendar.db"
+    shutil.copyfile(ctx["db_path"], copy)
+    copy.chmod(0o600)
+    original = ctx["db_path"].read_bytes()
+
+    source = tmp_path / "source.toml"
+    source.write_text("original")
+    source.chmod(0o600)
+    authority = application_authority(tmp_path, source, monkeypatch)
+    limits = ArchiveLimits()
+    with (
+        authority.maintenance(("core", "bootstrap.unbound"), 1) as session,
+        session._capture_bound_sources((), staging, limits, limits.expanded_bytes),
+    ):
+        assert (
+            process_credentials(
+                publication,
+                _calendar_inventory(copy),
+                mode="exclude",
+                encrypted=False,
+            )
+            == ()
+        )
+        remap_credential_copies(staging, plan, {record["file"]: copy})
+
+    assert ctx["db_path"].read_bytes() == original
+    with closing(sqlite3.connect(copy)) as db:
+        (ref,) = db.execute(
+            "SELECT secret_ref FROM external_calendar_accounts WHERE id=?",
+            (ctx["active_id"],),
+        ).fetchone()
+    assert ref == json.loads(planned)["target_ref"]
+    assert ref.startswith("caldav:recovery_")
+    assert not list(staging.glob(".credential-*"))

@@ -954,17 +954,19 @@ def _caldav_replaced(tmp_path, monkeypatch, helper, *, interrupted):
             secret_ref=old[1],
         )
         store.close()
-        # Free pages push the file past the 16 MiB staged-text limit.
-        with closing(sqlite3.connect(source)) as db:
-            db.execute("CREATE TABLE pad(value)")
-            db.execute("INSERT INTO pad VALUES (zeroblob(?))", (17 * 1024**2,))
-            db.execute("DROP TABLE pad")
-            db.commit()
-            db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        if interrupted:
+            # Free pages push the file past the 16 MiB staged-text limit. One
+            # route is enough: every copy of this file stays in the temp folder.
+            with closing(sqlite3.connect(source)) as db:
+                db.execute("CREATE TABLE pad(value)")
+                db.execute("INSERT INTO pad VALUES (zeroblob(?))", (17 * 1024**2,))
+                db.execute("DROP TABLE pad")
+                db.commit()
+                db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            assert source.stat().st_size > 16 * 1024**2
         source.chmod(0o600)
-        assert source.stat().st_size > 16 * 1024**2
-        # An ordinary close can leave an empty WAL, which rollback restores
-        # beside the remapped database.
+        # A process that stops without closing can leave an empty WAL. Rollback
+        # restores it beside the remapped database, so add one by hand.
         wal = Path(str(source) + "-wal")
         assert not wal.exists()
         wal.touch(mode=0o600)

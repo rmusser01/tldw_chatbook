@@ -3942,10 +3942,10 @@ def _read_staged_credential_file(candidate: Path, *, max_bytes: int) -> bytes | 
 
 
 def _copy_staged_credential_file(candidate: Path, destination: Path) -> bool:
-    """Stream a native-held staged database to a new private sibling.
+    """Stream a native-held staged database to a new private staged file.
 
     Unlike the text helpers this has no 16 MiB limit. False selects ordinary
-    staging I/O.
+    staging I/O. After an error the caller must remove ``destination``.
     """
     scope = getattr(_local, "capture_scope", None)
     if scope is None:
