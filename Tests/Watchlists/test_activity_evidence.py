@@ -106,7 +106,9 @@ def test_replay_shows_loaded_scope_threshold_and_skipped_conditions():
     assert "Muted · disabled" in text and "Zero · retained = 0 · No match" in text
     assert "Remote" not in text and "Other source" not in text
     thirds = RunsPane._stats_text(dict(run, found_count=3, processed_count=2), rules)
-    assert "rate 0.3333 > 0.25 · Match" in thirds
+    assert "rate 0.333333 > 0.25 · Match" in thirds
+    assert "could not be loaded" in RunsPane._stats_text(run, None)
+    assert "could not be loaded" not in RunsPane._stats_text(run)
     for status in ("running", "queued"):
         assert "Loaded rules" not in RunsPane._stats_text(
             dict(run, status=status), rules

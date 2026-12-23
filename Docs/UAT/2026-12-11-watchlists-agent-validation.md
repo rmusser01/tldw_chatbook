@@ -2,7 +2,7 @@
 
 11 December 2026 · TASK-46172 · [Review](../UX/2026-12-11-watchlists-ux-review.md) · [ADR-402](../../backlog/decisions/402-watchlists-goal-navigation-and-safety.md)
 
-> These results predate the 2026-12-22 rebase onto dev, which replaced some of the parts tested here (next-briefing preview, Turn off and Settings buttons, summary retry, pause in the source dialog). See the Implementation Notes in TASK-46172.
+> These results predate the 2026-12-22 rebase onto dev, which replaced some of the parts tested here (next-briefing preview, Turn off and Settings buttons, summary retry, pause in the source dialog, the `?` help panel, the 40-cell headline limit). See the Implementation Notes in TASK-46172.
 
 ## Method
 
@@ -35,7 +35,7 @@ With the updated compact layout, Enter focused the article scroll container, Pag
 
 A separate SQLite run seeded 20,000 unread articles across 10 local sources. Searching ice yielded 13,333 matches. Pilot sent a and u consecutively. The captured batch held 13,333 IDs while undo was in progress. The final receipt reported 13,333 restored and zero skipped. A direct SQL count confirmed 20,000 unread. The first probe used fewer sources than the original workload.
 
-Two further offline probes used **1,000 sources and 20,000 unread articles** each. At 120×40, the first exposed wrapping and displaced header buttons. After limiting list headlines to 40 terminal cells and sizing the backend label to its text, the second capture shows five different titles and all three header actions. The article body uses the full headline. Both runs returned 13,333 matches, acknowledged queued undo and reported 13,333 restored with zero skipped. SQLite returned 20,000 unread. The [final text trace](watchlists-2026-12-11/scale.txt) includes focus, counts and the result of the independent query. These probes test the reader at high volume. They do not establish 1,000-source editing performance.
+Two further offline probes used **1,000 sources and 20,000 unread articles** each. At 120×40, the first exposed wrapping and displaced header buttons. After limiting list headlines to 40 terminal cells and sizing the backend label to its text, the second run showed five different titles and all three header actions. The article body uses the full headline. Both runs returned 13,333 matches, acknowledged queued undo and reported 13,333 restored with zero skipped. SQLite returned 20,000 unread. The [final text trace](watchlists-2026-12-11/scale.txt) includes focus, counts and the result of the independent query. These probes test the reader at high volume. They do not establish 1,000-source editing performance.
 
 ## Regression checks
 

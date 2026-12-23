@@ -74,7 +74,7 @@ async def test_compact_keyboard_pointer_return_and_threshold_preference():
         await _focus(pilot, host, "items-table")
         screen = host.screen
         assert Path(sys.modules[type(screen).__module__].__file__).is_relative_to(
-            Path.cwd()
+            Path(__file__).resolve().parents[2]
         )
         table = host.focused
         preference = screen.region_layout
@@ -142,6 +142,7 @@ async def test_arrival_date_late_publication_missing_anchor_and_backend_reset():
             timeout=30,
         )
         assert screen._arrival_floor == boundary.isoformat()
+        assert date.value == boundary.date().isoformat()
         assert screen._loaded_items[0]["title"] == "March analysis"
         assert db.get_item_status(ids[0]) == "new"
         await pilot.pause()
@@ -198,6 +199,56 @@ async def test_arrival_date_late_publication_missing_anchor_and_backend_reset():
         assert [item["title"] for item in screen._loaded_items] == ["Current report"]
         assert db.get_item_status(ids[1]) == "new"
         assert missing_anchor_selection is None
+
+
+async def test_arrival_date_keeps_a_listed_article_and_survives_leaving_read():
+    host, _, _, boundary = _seed_reader()
+    async with host.run_test(size=(160, 50)) as pilot:
+        await _focus(pilot, host, "items-table")
+        screen = host.screen
+
+        async def settled(what, ready):
+            await _until(
+                pilot,
+                lambda: (
+                    not screen._items_page_loading
+                    and screen._items_pending_query_key is None
+                    and ready()
+                ),
+                what,
+                timeout=30,
+            )
+
+        screen.query_one("#items-status-select").value = "arrivals"
+        await settled(
+            "Arrival preset",
+            lambda: (
+                screen._items_snapshot is not None
+                and "arrived_since" in screen._items_snapshot.query.as_kwargs()
+            ),
+        )
+        march = next(r for r in screen._loaded_items if r["title"] == "March analysis")
+        pane = screen.query_one("#watchlists-items-pane")
+        pane.select_item_by_id(str(march["id"]))
+        await settled("open", lambda: bool(screen._selected_content_item))
+        screen.query_one("#items-arrived-since").focus()
+        await pilot.press(*boundary.date().isoformat(), "enter")
+        await settled("applied", lambda: len(screen._loaded_items) == 1)
+        assert screen._selected_content_item["id"] == march["id"]
+
+        screen.active_section = "sources"
+        await settled("sources", lambda: screen._rendered_section == "sources")
+        screen.active_section = "items"
+        await settled(
+            "back on Read",
+            lambda: (
+                screen._rendered_section == "items"
+                and bool(screen.query("#items-arrived-since"))
+                and screen.query_one("#items-arrived-since").value
+                == boundary.date().isoformat()
+            ),
+        )
+        assert screen._arrival_floor == boundary.isoformat()
 
 
 async def test_read_focus_help_and_search_without_colour():

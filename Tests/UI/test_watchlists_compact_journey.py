@@ -317,11 +317,14 @@ async def test_ignored_restore_after_section_return_preserves_batch_and_protecte
         await pilot.press("d")
         await _until(pilot, lambda: db.get_item_status(row) == "ignored", "ignore")
         await pilot.press("3")
-        await _until(pilot, lambda: bool(screen.query("#wl-tab-runs")), "activity")
+        await _until(pilot, lambda: screen._rendered_section == "runs", "activity")
         await pilot.press("1")
         await _until(
             pilot,
-            lambda: bool(screen.query("#items-status-select")),
+            lambda: (
+                screen._rendered_section == "items"
+                and bool(screen.query("#items-status-select"))
+            ),
             "return to reader",
         )
         screen.query_one("#items-status-select").value = "dismissed"
