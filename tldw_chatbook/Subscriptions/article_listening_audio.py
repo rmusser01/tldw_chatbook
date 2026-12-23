@@ -24,6 +24,7 @@ from tldw_chatbook.Subscriptions.article_audio_assets import (
 )
 from tldw_chatbook.Subscriptions.article_listening_lease import ListeningBusy
 from tldw_chatbook.Subscriptions.article_listening_models import (
+    MAX_ARTICLE_AUDIO_BYTES,
     ArticleAudio,
     FrozenVoice,
     GeneratedArticleAudio,
@@ -36,7 +37,6 @@ from tldw_chatbook.Subscriptions.article_speech import (
 )
 from tldw_chatbook.TTS import audio_stitch
 from tldw_chatbook.TTS._async_lifecycle import join_retained_task
-from tldw_chatbook.TTS.audio_limits import MAX_BUFFERED_AUDIO_BYTES
 from tldw_chatbook.TTS.controlled_wav_profile import (
     PADDING_FRAMES,
     RATE,
@@ -65,8 +65,9 @@ if TYPE_CHECKING:
 
 
 _WAV_OVERHEAD = 44 + 4 * PADDING_FRAMES
-#: About 5.8 minutes: what one saved 48 kHz stereo file may hold.
-MAX_ARTICLE_SECONDS = (MAX_BUFFERED_AUDIO_BYTES - _WAV_OVERHEAD) / (4 * RATE)
+#: Longest article accepted, by estimate, before any paid request. The saved
+#: file holds 34.9 minutes, so a voice slower than the estimate still fits.
+MAX_ARTICLE_SECONDS = 30 * 60
 #: Typical synthetic English pace at speed 1. Slower scripts are caught by
 #: ArticleWavAssembly.check_projection after the first chunk.
 SPEECH_CHARACTERS_PER_SECOND = 15
@@ -370,8 +371,8 @@ def _check_length(characters: int, speed: float) -> None:
 class ArticleWavAssembly:
     """Accumulate complete normalized PCM chunks that must fit one saved WAV."""
 
-    def __init__(self, *, limit: int = MAX_BUFFERED_AUDIO_BYTES) -> None:
-        if type(limit) is not int or not 0 < limit <= MAX_BUFFERED_AUDIO_BYTES:
+    def __init__(self, *, limit: int = MAX_ARTICLE_AUDIO_BYTES) -> None:
+        if type(limit) is not int or not 0 < limit <= MAX_ARTICLE_AUDIO_BYTES:
             raise ValueError("article_audio_limit")
         self.limit = limit
         self.parts: list[bytearray] = []

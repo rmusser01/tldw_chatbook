@@ -683,6 +683,24 @@ text is refused before the first request; after each chunk the measured pace is
 checked too, so a slower voice or script stops early. Raising the limit needs a
 separate decision on memory, disk and cache size.
 
+**Amendment, 2026-12-23: 30 minutes.** The owner asked for longer articles.
+Listening now has its own 384 MiB file bound (34.9 minutes) in place of the
+shared 64 MiB one, and refuses text estimated over 30 minutes, about 27,000
+characters at speed 1, before the first request. The gap between the two keeps a
+voice up to 14% slower than the estimate from being refused after it was paid.
+
+- Disk and backups: 11.5 MB for each minute, so about 346 MB for 30 minutes. A
+  saved queue protects every article in it. Audio nothing refers to stays within
+  512 MiB and seven days, which can be a single long article.
+- Memory: the final join holds two copies for a moment, about 0.7 GB at 30
+  minutes. Restore checks one file at a time in memory.
+- Paid speech, list prices on 2026-12-23: 27,000 characters cost about $0.41 with
+  OpenAI tts-1, $0.81 with tts-1-hd and $2.16 with ElevenLabs Multilingual v2.
+  Pause, Stop or a failure during preparation pays again from the first piece.
+
+Going further needs audio written to disk while it is made, and kept across a
+stop, rather than a larger number.
+
 A frozen OpenAI-compatible voice also records its server as a `destination`
 dependency, because different servers reuse the same model and voice names.
 Changing the server pauses instead of speaking with, or reusing, another voice.

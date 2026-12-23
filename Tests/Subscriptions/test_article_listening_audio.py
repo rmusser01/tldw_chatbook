@@ -640,20 +640,20 @@ async def test_kokoro_native_generation_error_excludes_request_locals(onnx):
 
 @native_effects
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["platform", "conversion", "chunks"])
+@pytest.mark.parametrize("failure", ["platform", "conversion", "chunks", "length"])
 async def test_preflight_refusal_precedes_every_submission(
     listening,
     monkeypatch,
     failure,
 ):
     store, session, root = listening
-    if failure == "chunks":
+    if failure in ("chunks", "length"):
         from Tests.Subscriptions.test_article_listening_store import prepare
 
         with store.db.transaction() as connection:
             connection.execute(
                 "UPDATE subscription_items SET content=? WHERE id=1",
-                ("z" * (128 * 1800 + 1),),
+                ("z" * (27001 if failure == "length" else 128 * 1800 + 1),),
             )
         candidate = prepare(store, session.authority, session.voice)
         session = store.replace_session(candidate, expected_revision=session.revision)
@@ -677,6 +677,7 @@ async def test_preflight_refusal_precedes_every_submission(
                 "platform": "unsupported_platform",
                 "conversion": "conversion_unavailable",
                 "chunks": "chunk_limit",
+                "length": "article_audio_limit",
             }[failure],
         ):
             await owner.prepare(entry.entry_id, expected_revision=session.revision)
@@ -1411,17 +1412,19 @@ async def test_real_speech_lengths_fit_until_the_saved_file_limit():
     assembly = mod.ArticleWavAssembly()
     for _ in range(2):
         await assembly.append(fragmented_wav(two_minutes), audio_format="wav")
-    assembly.check_projection(3600, 5000)
+    # 15 characters a second is 30 minutes; 13 still fits the file, 12.5 does not.
+    assembly.check_projection(3600, 27000)
+    assembly.check_projection(240 * 13, 27000)
     with pytest.raises(ValueError, match="article_audio_limit"):
-        assembly.check_projection(3600, 7200)
+        assembly.check_projection(3000, 27000)
     assert assembly.finish().content_frames == pytest.approx(240 * 48000, abs=4)
 
 
 def test_overlong_text_is_refused_before_any_request():
     mod = api()
-    mod._check_length(5000, 1.0)
-    mod._check_length(9000, 2.0)
-    for characters, speed in [(5400, 1.0), (3000, 0.5)]:
+    mod._check_length(27000, 1.0)
+    mod._check_length(54000, 2.0)
+    for characters, speed in [(27001, 1.0), (13501, 0.5)]:
         with pytest.raises(ValueError, match="article_audio_limit"):
             mod._check_length(characters, speed)
 
