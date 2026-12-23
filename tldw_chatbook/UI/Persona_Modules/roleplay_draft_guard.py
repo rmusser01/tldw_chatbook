@@ -154,6 +154,8 @@ async def confirm_roleplay_drafts(
         await screen._drain_persona_shared_visual_identity_authoring()
         await screen._drain_persona_visual_authoring()
         await screen._drain_actor_pack_creation()
+        if screen._pruning or screen._closing:  # TASK-47109: left during a drain.
+            return False
         for editor in (
             *screen.query(PersonasCharacterEditorWidget),
             *screen.query(PersonaProfileEditorWidget),
