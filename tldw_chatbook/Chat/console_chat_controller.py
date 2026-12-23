@@ -10250,11 +10250,7 @@ class ConsoleChatController:
                 )
         elif target_id and self.prompt_queue_coordinator.controls_generation(target_id):
             visible_copy = "Queued messages control the next turn. Resume or manage the queue first."
-            # No row while an agent's own request row waits to be saved: it would
-            # take that row's place and leave it unsaveable.
-            if not self.prompt_queue_coordinator.delegations.in_review(
-                target_id
-            ) and any(session.id == target_id for session in self.store.sessions()):
+            if any(session.id == target_id for session in self.store.sessions()):
                 self.store.append_message(
                     target_id,
                     role=ConsoleMessageRole.SYSTEM,
@@ -29080,6 +29076,7 @@ class ConsoleChatController:
         if self.prompt_queue_coordinator.authorizes(
             queue_authorization, target_id
         ) and self.run_state_for(target_id).status in {
+            ConsoleRunStatus.IDLE,  # The user left the chat after its last turn.
             ConsoleRunStatus.BLOCKED,
             ConsoleRunStatus.COMPLETED,
             ConsoleRunStatus.FAILED,

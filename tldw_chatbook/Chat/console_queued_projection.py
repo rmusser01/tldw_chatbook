@@ -76,7 +76,11 @@ def project_queued_delegation(
     if adopt_only and db is None:
         return None
     leaf_id = store.active_leaf(session_id)
-    moved_on = leaf_id != expected_native_leaf_id
+    # A refusal or notice shown meanwhile is a local row, not the chat moving on.
+    moved_on = (
+        store.local_command_anchor_leaf(session_id, stop_at=expected_native_leaf_id)
+        != expected_native_leaf_id
+    )
     if moved_on and not adopt_only:
         raise QueuedProjectionConflict("chat_moved_on")
 

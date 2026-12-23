@@ -1731,8 +1731,8 @@ class ConsolePromptQueueCoordinator:
 
             return ConsoleSubmitResult(False, False, UNFINISHED_AGENT_REFUSAL)
 
-        if session_id in self._chains:
-            return await initial_turn()
+        if session_id in self._chains or self.delegations.waiting(session_id):
+            return await initial_turn()  # Older queued work refuses it or runs it.
         self._sealed_continuations.discard(session_id)
         self._chains[session_id] = _PromptChain()
         self._changed(session_id)
@@ -2295,9 +2295,10 @@ class ConsolePromptQueueCoordinator:
             issued[1].inherited_budgets.pop(issued[6], None)
 
     def _finish_visible_terminal(
-        self, session_id: str, status: ConsoleRunStatus
+        self, session_id: str, status: ConsoleRunStatus, *, quiet: bool = False
     ) -> None:
         chain = self._chains.get(session_id)
+        quiet = quiet or (chain is not None and chain.quiet)
         logical_outcome_id = (
             chain.logical_outcome_id
             if chain is not None
@@ -2309,12 +2310,11 @@ class ConsolePromptQueueCoordinator:
         self._chains.pop(session_id, None)
         self._recovered_logical_outcomes.pop(session_id, None)
         self._changed(session_id)
+        if quiet:
+            self.delegations.retry_wakes()  # The callback below does it otherwise.
+            return
         callback = self.on_chain_terminal
-        if (
-            callback is not None
-            and status in self._TERMINAL
-            and not (chain is not None and chain.quiet)
-        ):
+        if callback is not None and status in self._TERMINAL:
             callback(session_id, status, logical_outcome_id)
 
     def resume(

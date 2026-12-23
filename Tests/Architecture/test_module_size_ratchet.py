@@ -567,8 +567,8 @@ _BUDGETS: dict[str, int] = {
     # +13 on top, 29,256, exact.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # 2026-12-22, queued delegation (TASK-41278..41281; growth by the change's own
-    # lines, owner rule 2026-10-04): 29248 -> 29264, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29264,
+    # lines, owner rule 2026-10-04): 29248 -> 29261, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29261,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -676,8 +676,8 @@ _BUDGETS: dict[str, int] = {
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # TASK-48053 shares receipt validation with the promotion owner.
     # 2026-12-22, queued delegation (TASK-41278..41280; growth by the change's own
-    # lines, owner rule 2026-10-04): 22411 -> 22432, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22432,
+    # lines, owner rule 2026-10-04): 22411 -> 22436, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22436,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).

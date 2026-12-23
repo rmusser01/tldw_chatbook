@@ -29,6 +29,7 @@ from tldw_chatbook.Chat.console_queued_delegation import (
     QueuedChildLaunchResult,
     QueuedLaunchAttempt,
     QueuedLaunchIdentity,
+    _source_parent,
 )
 from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
 
@@ -137,6 +138,7 @@ def agent(rig, monkeypatch):
         assert coordinator.authorizes(authorization, session_id)
         script.calls.append(claim.prompt.text)
         leaf = rig.store.active_leaf(session_id)
+        source = _source_parent(rig.store, rig.session)
         script.entered.set()
         if script.gate is not None:
             await script.gate.wait()
@@ -145,7 +147,7 @@ def agent(rig, monkeypatch):
             outcome = outcome()
         if outcome in ("fleet", "runtime_child"):
             return QueuedChildLaunchResult("capacity_wait", wait_reason=outcome)
-        attempt = _attempt(rig, claim.prompt.entry_id, leaf)
+        attempt = _attempt(rig, claim.prompt.entry_id, leaf, source)
         status, _, reason = outcome.partition(":")
         receipt = _receipt(attempt) if status == "accepted" else None
         return QueuedChildLaunchResult(
@@ -156,11 +158,8 @@ def agent(rig, monkeypatch):
     return script
 
 
-def _attempt(rig, entry_id, leaf):
+def _attempt(rig, entry_id, leaf, source):
     number = f"{entry_id}-run"
-    source = leaf
-    if not rig.session.ephemeral and leaf is not None:
-        source = rig.store.get_message(leaf).persisted_message_id
     return QueuedLaunchAttempt(
         identity=QueuedLaunchIdentity(
             entry_id=entry_id, run_id=number,

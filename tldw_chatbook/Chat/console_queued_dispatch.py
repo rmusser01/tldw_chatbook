@@ -283,10 +283,28 @@ class QueuedDispatch:
             reason=reason,
             expected_revision=queue.registry.snapshot(session_id).revision,
         )
-        queue._finish_visible_terminal(session_id, queue._run_status(session_id))
+        self._finish(session_id)
         return result
 
+    def _finish(self, session_id: str) -> None:
+        """End this drain. Without one, a Resume press ran no turn to announce."""
+        queue = self._queue
+        queue._finish_visible_terminal(
+            session_id,
+            queue._run_status(session_id),
+            quiet=session_id not in queue._chains,
+        )
+
+    def retry_wakes(self) -> None:
+        """Let agent results held back by a queue try again."""
+        if self._host is not None:
+            self._host._fleet_wake.retry_soon()
+
     # --- waiting for a slot -------------------------------------------------
+
+    def waiting(self, session_id: str) -> bool:
+        """Whether this chat's next entry waits for a slot."""
+        return session_id in self._waits
 
     def _wait(self, session_id: str, blocker: Blocker) -> bool:
         """Leave the head waiting; return whether to try once more now.
@@ -301,6 +319,8 @@ class QueuedDispatch:
             expected_revision=queue.registry.snapshot(session_id).revision,
         )
         if not held.applied:
+            if held.snapshot.closing:
+                return False  # The chat closed while the queue looked for a slot.
             raise RuntimeError("queue could not wait for capacity")
         head = held.snapshot.entries[0]
         source = self._source(session_id, blocker)
@@ -355,18 +375,23 @@ class QueuedDispatch:
             wait.unsubscribe = wait.source.subscribe_availability(released)
 
     def _signal(self, session_id: str, wait: _Wait) -> None:
+        if wait.blocker == "primary" and (
+            self._queue._run_status(session_id) in _LIVE
+            or not self._queue._can_reacquire_slot(session_id)
+        ):
+            return
         wait.signals += 1
         if self._waits.get(session_id) is wait:
             self._kick(session_id)
 
     def notify_primary(self) -> None:
-        """Start the heads that wait for a Main slot and can now have one."""
-        for session_id, wait in tuple(self._waits.items()):
-            if (
-                wait.blocker == "primary"
-                and self._queue._run_status(session_id) not in _LIVE
-                and self._queue._can_reacquire_slot(session_id)
-            ):
+        """Start the heads that wait for a Main slot and can now have one.
+
+        Looking for a slot can itself change a chat's activity and call this
+        again, so it happens in ``_signal``, on a later turn of the loop.
+        """
+        for wait in tuple(self._waits.values()):
+            if wait.blocker == "primary":
                 wait.notify()
 
     def refresh_capacity(self) -> None:
@@ -440,7 +465,7 @@ class QueuedDispatch:
             session_id,
             expected_revision=queue.registry.snapshot(session_id).revision,
         )
-        queue._finish_visible_terminal(session_id, queue._run_status(session_id))
+        self._finish(session_id)
 
     def _write_row(
         self, session_id: str, review: _Review, *, adopt_only: bool = False
@@ -482,6 +507,7 @@ class QueuedDispatch:
             expected_revision=queue.registry.snapshot(session_id).revision,
         )
         queue._changed(session_id)
+        self.retry_wakes()
         return ended
 
     async def reconcile(self, session_id: str) -> PromptQueueMutationResult | None:
@@ -561,12 +587,13 @@ class QueuedDispatch:
     def close(self, session_id: str) -> None:
         """Let go of a chat's queue as it closes, without starting anything."""
         self._drop_wait(session_id)
+        self._launches.pop(session_id, None)  # It settles its own answer.
         review = self._reviews.pop(session_id, None)
         if review is not None:
             self._abandon(session_id, review, review.result)
 
     def close_all(self) -> None:
-        for session_id in {*self._waits, *self._reviews}:
+        for session_id in {*self._waits, *self._launches, *self._reviews}:
             self.close(session_id)
 
     def _abandon(

@@ -5,6 +5,7 @@ import asyncio
 # ruff: noqa: F811 - fixtures are imported by name
 import sqlite3
 from threading import Event
+from types import SimpleNamespace
 
 import pytest
 
@@ -23,9 +24,13 @@ from tldw_chatbook.Agents.fleet_coordinator import FleetCoordinator
 from tldw_chatbook.Chat import console_queued_dispatch as dispatch
 from tldw_chatbook.Chat.console_chat_controller import ConsoleSubmitResult
 from tldw_chatbook.Chat.console_chat_models import (
+    ConsoleMessageRole,
     ConsoleRunState,
     ConsoleRunStatus,
     ConsoleSubmissionOrigin,
+)
+from tldw_chatbook.Chat.console_dispatch_checkpoint import (
+    ConsoleDispatchCheckpointState,
 )
 from tldw_chatbook.Chat.console_prompt_queue import (
     PromptQueueMode,
@@ -201,11 +206,11 @@ async def test_send_during_a_review_leaves_the_row_repairable(
     _queue(rig, "@only task")
     await _resume(rig)
     repair()
-    before = _contents(rig)
     for send in (rig.controller.run_prompt_chain, rig.controller.submit_draft):
         refused = await send("hello", session_id=rig.session.id)
         assert not refused.accepted and refused.visible_copy
-    assert _contents(rig) == before
+    before = _contents(rig)
+    assert "hello" not in before
     await _resume(rig)
     assert _contents(rig) == [*before, "only task"]
     assert not rig.controller.prompt_queue_coordinator.controls_generation(
@@ -277,3 +282,186 @@ async def test_fleet_wait_follows_a_replaced_fleet(rig, agent):
     assert old._availability_observers == set()
     assert len(new._availability_observers) == 0  # Accepted on the recheck.
     assert _contents(rig)[1:] == ["first task"]
+
+
+# --- notices, chat switches and closes around a queue ------------------------
+
+
+def _set_status(rig, status, session_id=None):
+    rig.controller._set_run_state(
+        ConsoleRunState(status=status, visible_copy=""),
+        session_id=session_id or rig.session.id,
+    )
+
+
+def _only_slot_taken(rig, monkeypatch):
+    """Another chat holds Main's one slot; the call returned gives it back."""
+    monkeypatch.setattr(type(rig.controller), "max_parallel_runs", 1)
+    other = rig.store.create_session(title="Other", ephemeral=True)
+    rig.controller.switch_session(rig.session.id)
+    _set_status(rig, ConsoleRunStatus.STREAMING, other.id)
+    return other, lambda: _set_status(rig, ConsoleRunStatus.COMPLETED, other.id)
+
+
+async def test_a_notice_during_a_review_does_not_lose_the_row(
+    rig, agent, monkeypatch
+):
+    repair = _unwritten_row(rig, monkeypatch)
+    _queue(rig, "@only task")
+    await _resume(rig)
+    repair()
+    rig.store.append_message(
+        rig.session.id, role=ConsoleMessageRole.SYSTEM, content="Set up a provider."
+    )
+    await _resume(rig)
+    assert _contents(rig)[-2:] == ["Set up a provider.", "only task"]
+    assert not rig.controller.prompt_queue_coordinator.controls_generation(
+        rig.session.id
+    )
+
+
+async def test_a_refused_send_while_an_agent_starts_does_not_lose_the_row(rig, agent):
+    agent.gate = asyncio.Event()
+    _queue(rig, "@only task")
+    pressed = asyncio.ensure_future(_resume(rig))
+    await asyncio.to_thread(agent.entered.wait, 10)
+    refused = await rig.controller.submit_draft("hello", session_id=rig.session.id)
+    assert not refused.accepted
+    agent.gate.set()
+    await pressed
+    assert _contents(rig)[-1] == "only task"
+    assert _queue_state(rig) == (PromptQueueMode.DRAINING, None, 0)
+
+
+async def test_a_paused_main_prompt_is_sent_after_switching_chats(rig):
+    other = rig.store.create_session(title="Other", ephemeral=True)
+    rig.controller.switch_session(rig.session.id)
+    _set_status(rig, ConsoleRunStatus.COMPLETED)
+    _queue(rig, "ask Main")
+    rig.controller.switch_session(other.id)
+    await _resume(rig)
+    assert len(rig.gateway.main_requests) == 1
+
+
+async def test_a_waiting_main_prompt_is_sent_after_switching_chats(
+    rig, agent, monkeypatch
+):
+    other, release = _only_slot_taken(rig, monkeypatch)
+    _set_status(rig, ConsoleRunStatus.COMPLETED)
+    _queue(rig, "@first task", "ask Main")
+    await _resume(rig)
+    assert _snapshot(rig).entries[0].wait_reason == "primary"
+    rig.controller.switch_session(other.id)
+    release()
+    await _idle(rig)
+    assert len(rig.gateway.main_requests) == 1
+
+
+async def test_restoring_a_chat_while_main_waits_does_not_recurse(
+    rig, agent, main, monkeypatch
+):
+    _only_slot_taken(rig, monkeypatch)
+    _queue(rig, "@first task", "ask Main")
+    await _resume(rig)
+    assert _snapshot(rig).entries[0].wait_reason == "primary"
+    restored = rig.store.create_session(title="Restored", ephemeral=True)
+    rig.store._dispatch_recovery_queue_hydration_pending.add(restored.id)
+    recovery = SimpleNamespace(
+        checkpoint=SimpleNamespace(
+            origin="queued", queue_entry_id="entry", preparation_id="preparation",
+            state=next(iter(ConsoleDispatchCheckpointState)),
+        )
+    )
+    real = rig.store.dispatch_recovery_for_session
+    monkeypatch.setattr(
+        rig.store, "dispatch_recovery_for_session",
+        lambda session_id: recovery if session_id == restored.id else real(session_id),
+    )
+    assert rig.controller.activity_for(restored.id) is not None
+    await _idle(rig)
+    assert main.prompts == []
+
+
+@pytest.mark.parametrize("ending", ["accepted", "review"])
+async def test_a_queue_of_agents_still_retries_a_held_back_wake(
+    rig, agent, monkeypatch, ending
+):
+    queue, retries = rig.controller.prompt_queue_coordinator, []
+    monkeypatch.setattr(
+        rig.controller._fleet_wake, "retry_soon",
+        lambda: retries.append(queue.controls_generation(rig.session.id)),
+    )
+    repair = _unwritten_row(rig, monkeypatch) if ending == "review" else None
+    _queue(rig, "@only task")
+    await _resume(rig)
+    if repair:
+        repair()
+        await _resume(rig)
+    assert retries and retries[-1] is False
+
+
+async def test_a_failed_resume_of_a_review_announces_nothing(rig, agent, monkeypatch):
+    ended = []
+    rig.controller.prompt_queue_coordinator.on_chain_terminal = (
+        lambda *args: ended.append(args)
+    )
+    _set_status(rig, ConsoleRunStatus.COMPLETED)
+    _unwritten_row(rig, monkeypatch)
+    _queue(rig, "@only task")
+    for _press in range(3):
+        await _resume(rig)
+    assert ended == []
+
+
+async def test_closing_a_chat_during_the_stop_check_ends_its_queue(
+    rig, main, monkeypatch
+):
+    queue = rig.controller.prompt_queue_coordinator
+    other, release = _only_slot_taken(rig, monkeypatch)
+    release()
+    _queue(rig, "ask Main")
+
+    async def closed_meanwhile():
+        queue.mark_closing(rig.session.id)
+        _set_status(rig, ConsoleRunStatus.STREAMING, other.id)
+        return False
+
+    monkeypatch.setattr(queue, "_emergency_stop_holds", closed_meanwhile)
+    await _resume(rig)
+    assert main.prompts == []
+
+
+async def test_a_refused_send_does_not_strand_a_waiting_queue(rig, agent):
+    agent.outcomes = ["fleet"] * 2
+    _queue(rig, "@only task")
+    await _resume(rig)
+    refused = await rig.controller.run_prompt_chain("hello", session_id=rig.session.id)
+    assert not refused.accepted
+    agent.fleet.set_max_live(5)
+    await _idle(rig)
+    assert agent.calls == ["only task"] * 3
+    assert _contents(rig)[-1] == "only task"
+
+
+async def test_leaving_during_a_launch_does_not_trap_the_next_visit(rig, agent):
+    queue, session_id = rig.controller.prompt_queue_coordinator, rig.session.id
+    agent.gate = asyncio.Event()
+    _queue(rig, "@only task")
+    pressed = asyncio.ensure_future(_resume(rig))
+    await asyncio.to_thread(agent.entered.wait, 10)
+    queue.shutdown()
+    queue.reopen()
+
+    async def turn():
+        queue.turn_accepted(
+            session_id, origin=ConsoleSubmissionOrigin.MANUAL,
+            context_epoch=rig.store.conversation_context_epoch(session_id),
+        )
+        raise ValueError("boom")
+
+    with pytest.raises(ValueError, match="boom"):
+        await queue.run_prompt_chain(session_id, turn)
+    controlled = queue.controls_generation(session_id)
+    agent.gate.set()
+    await pressed
+    assert not controlled

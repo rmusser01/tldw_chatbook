@@ -80,4 +80,14 @@ Checks (2026-12-23, on `feat/queued-delegation`, merge base ea7c6ad61f):
 - `test_console_fleet_wake.py` and `test_console_fleet_wake_safety.py` failed 13 tests on a loaded machine. The 13 were rerun beside unmodified code: the same 8 failed on both. With a longer wait 4 of those 8 pass here; the other 4 have fixed short waits.
 - In the running app, on a sandboxed scratch profile with a stand-in model, a plain prompt, one for a named agent and another plain prompt queued behind a streaming reply went out in that order. The agent ran once, and its request was in the transcript between the two. They were queued by a script.
 - Main's next request still seems to include the delegated text (one message more than expected). Keeping it out of Main's history belongs to the recovery work in the plan's Task 5.
+
+Second review (2026-12-23): no double launch, eight findings, all reproduced with tests and fixed.
+- A refusal or notice shown while a request's row was unsaved made that row impossible to save. Saving now looks past unsaved System rows, as raw commands already do.
+- Switching chats made a paused or waiting prompt for Main be refused on Resume. The cause is older than this branch. Checked in the running app with a stand-in model.
+- Looking for a free Main slot could call itself without end while a chat was being restored. The look now happens on a later turn of the loop.
+- A queue of named entries only did not retry an agent result it had held back.
+- A failed Resume of an unsaved row announced "run finished" each time.
+- Closing a chat during the emergency-stop check could raise.
+- A refused send during a wait left the queue stuck.
+- Leaving the Console during a launch could trap the chat's next turn.
 <!-- SECTION:NOTES:END -->
