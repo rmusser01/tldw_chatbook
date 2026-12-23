@@ -12,9 +12,10 @@ from pathlib import Path
 
 import pytest
 
-from Tests.Backup_Recovery.secretservice_standin import NAME as STANDIN
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
 
+# By name only: importing the class would register it with keyring in this process.
+STANDIN = "Tests.Backup_Recovery.secretservice_standin.Keyring"
 _NULL = "keyring.backends.null.Keyring"
 
 _COMMON = r'''
@@ -212,7 +213,8 @@ assert (isolated_restore._recovery_launch_environment()['PYTHON_KEYRING_BACKEND'
         assert read(purpose) == 'password-in-the-backup'
         assert read('api_key') == 'password-since-the-backup'
         # The safety copy kept the current password, with nothing to acknowledge for it.
-        assert not {i for i in seen if 'unavailable' in i or 'missing' in i}, seen
+        assert not {i for i in seen if i.startswith(
+            ('credential_unreadable', 'credential_missing', 'credential_store'))}, seen
         copy = service.start_copy_inspection(
             result['result']['journal_operation_id'], password=ROLLBACK)
         assert service.wait(copy)['state'] == 'succeeded'
@@ -314,7 +316,7 @@ def test_the_restart_keeps_the_name_the_app_stores_server_passwords_under(
     }
 
 
-def test_a_missing_keyring_is_named_in_the_review():
+def test_a_missing_keyring_is_named_when_a_restore_or_rollback_needs_it():
     from tldw_chatbook.Backup_Recovery.recovery_service import (
         issue_code,
         issue_message,
@@ -324,3 +326,9 @@ def test_a_missing_keyring_is_named_in_the_review():
     assert code == "credential_store_unavailable"
     assert "keyring" in issue_message(code)
     assert issue_message(code) != issue_message("backup_operation_failed")
+
+    # A rollback stages in the same way, but offers no other mode and no groups.
+    code = issue_code(ValueError("credential_store_unavailable"), kind="later_rollback")
+    assert code == "rollback_credential_store_unavailable"
+    assert "keyring" in issue_message(code)
+    assert "separate profile" not in issue_message(code)

@@ -208,6 +208,12 @@ _ISSUE_MESSAGES = {
         "restore into a separate profile, or leave out the data group that holds "
         "the passwords."
     ),
+    "rollback_credential_store_unavailable": (
+        "This recovery copy holds saved passwords, and Chatbook could not use a "
+        "system keyring to put them back. Unlock the keyring, or start your normal "
+        "Chatbook if this is a profile that was restored separately, then try the "
+        "rollback again."
+    ),
     "admission_timeout": "The application could not pause background work in time. Review the recovery status, let active work finish, then retry.",
     # TASK-43700: the app refused to pause; the line above names what it is.
     "needs_user_save_discard": "Chatbook cannot pause while work may be unsaved. Save or discard it, or close any open dialog, then try again.",
@@ -482,6 +488,9 @@ def issue_code(error: Exception, *, kind: str = "") -> str:
         return "permission_denied"
     if isinstance(error, ValueError) and error.args and type(error.args[0]) is str:
         code = error.args[0]
+        if code == "credential_store_unavailable" and kind == "later_rollback":
+            # It stages like a Replace, but has none of the choices named there.
+            return "rollback_credential_store_unavailable"
         if code in _ISSUE_MESSAGES:
             return code
         if code.startswith("owner_relocation_unverified:"):

@@ -1117,7 +1117,7 @@ def validate_citation_coverage(staging, payloads, records, *, _mobile_partition=
     Payload paths come from installed inventory or verified archive declarations.
     Neither an archive record nor a caller flag can declare a key unused.
     The captured rows alone decide: this computer's keyring says nothing about
-    the archive, and recovery mode runs without one. Capture already read it.
+    the archive, and recovery mode may have none. Capture already read it.
     """
     from .sqlite_validation import _check, _open_installed_candidate
 

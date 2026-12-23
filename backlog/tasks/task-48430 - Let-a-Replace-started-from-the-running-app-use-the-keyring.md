@@ -27,13 +27,13 @@ Replace existing stored data, started from the running app, can never restore an
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 An encrypted backup with a server password can be restored with Replace through the app's own restart into recovery mode: the password is in a new keyring entry and the old entry is unchanged
-- [ ] #2 The same Replace leaves Personal Context readable when the keyring works
-- [ ] #3 The safety copy of that Replace keeps the current server password, with no omission to acknowledge for it
-- [ ] #4 An isolated profile has no keyring, also when it is opened from recovery mode, and recovery mode started from an isolated profile has none either
-- [ ] #5 The restart still passes on no provider API key
-- [ ] #6 On a machine without a usable keyring, the refusal says so and says what to do
-- [ ] #7 The backup guide and ADR-126 describe the new behaviour
+- [x] #1 An encrypted backup with a server password can be restored with Replace through the app's own restart into recovery mode: the password is in a new keyring entry and the old entry is unchanged
+- [x] #2 The same Replace leaves Personal Context readable when the keyring works
+- [x] #3 The safety copy of that Replace keeps the current server password, with no omission to acknowledge for it
+- [x] #4 An isolated profile has no keyring, also when it is opened from recovery mode, and recovery mode started from an isolated profile has none either
+- [x] #5 The restart still passes on no provider API key
+- [x] #6 On a machine without a usable keyring, the refusal says so and says what to do
+- [x] #7 The backup guide and ADR-126 describe the new behaviour
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -46,3 +46,18 @@ Replace existing stored data, started from the running app, can never restore an
 5. Update the tests that pin the old environment, and the backup guide
 6. Run the recovery, credential and keyring-isolation tests, preflight and the Ruff gate
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+**Approach.** The recovery restart no longer uses the environment of an isolated profile. `isolated_restore._recovery_launch_environment()` starts from the same allowlist, names no keyring of its own, and passes on what selects the user's: the backend, `KEYRING_PROPERTY_*`, the macOS keychain path, the folder of keyring's settings file, and the D-Bus session and desktop. `recovery_restart.restart()` is its only caller. Isolated profiles and the portable relocation host keep `_launch_environment()`, which still names the null keyring.
+
+**Decisions.**
+- The selectors are passed on, instead of only dropping the null pin. An isolated or portable profile's own process names the null keyring, so recovery mode started from it stays without one; dropping the pin would have opened the user's keyring there.
+- `TLDW_CONFIG_PATH` is passed on only when it names the default configuration. The app stores a server password under the configuration path once that variable is set, so without it a restored password would get a name the app does not read. For any other path the reviewed target already says so.
+- `credential_store_unavailable` has its own message. A later rollback raises the same error but offers neither a separate profile nor a choice of groups, so it gets its own text, which `rollback_credential_store_unavailable` now has too.
+
+**Tests.** `test_recovery_restart_keyring.py` goes through the real `restart()` with a stand-in keyring that both processes find by its name (`secretservice_standin.py`); no store is patched. On dev's code `server` fails in staging, `personal_context` with `personal_context_key_install_unavailable`, and `isolated` because the new function does not exist: it guards behaviour that was already right. The two tests that pinned the null keyring for the restart now check that it is passed on. The stand-in is the only keyring used; the real macOS keychain, Windows Credential Manager and a real D-Bus keyring were not tested.
+
+**Not included.** A Replace that carries a calendar (CalDAV) password still stops on dev for another reason, which PR 4338 fixes. PR 4078 shows a message that says recovery mode has no keychain; that text needs a change there.
+<!-- SECTION:NOTES:END -->

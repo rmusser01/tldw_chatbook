@@ -179,9 +179,11 @@ does not carry across the restart.
 Recovery mode uses the same system keyring as normal Chatbook, so your system may
 ask you to unlock it. Saved passwords from an encrypted backup go into new keyring
 entries, and the safety copy keeps the passwords you have now. Replace never
-changes or deletes a keyring entry that was there before. If the backup holds saved
-passwords and no usable keyring can be reached, the review says so and nothing is
-changed. Then unlock or set up the keyring, or restore into a separate profile. A
+changes or deletes a password or key that was there before. If the backup holds
+saved passwords and no usable keyring can be reached, the restore stops and says
+so, and nothing is changed. Then unlock or set up the keyring, or restore into a
+separate profile. Rolling back from a recovery copy that holds passwords needs the
+keyring too. A
 profile that was restored separately never uses the keyring, and neither does
 recovery mode when you open it from one.
 

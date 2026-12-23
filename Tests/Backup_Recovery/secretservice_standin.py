@@ -10,8 +10,6 @@ from pathlib import Path
 
 from keyring.backend import KeyringBackend
 
-NAME = f"{__name__}.Keyring"
-
 
 def entries() -> dict[str, dict[str, str]]:
     """Every stored value, by service and user name."""
