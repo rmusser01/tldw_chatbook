@@ -1,0 +1,9 @@
+{
+  "deadline_ms": 1900000000000,
+  "payload": {
+    "action": "report_bug"
+  },
+  "request_id": "logs-cmd-7",
+  "type": "logs.command.request",
+  "version": 2
+}

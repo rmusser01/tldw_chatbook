@@ -1,0 +1,69 @@
+{
+  "cases": [
+    {
+      "expected_error": "invalid_logs_action",
+      "name": "unknown_action",
+      "payload": {
+        "action": "delete_everything"
+      }
+    },
+    {
+      "expected_error": "invalid_logs_level_chip",
+      "name": "invalid_level_chip",
+      "payload": {
+        "action": "set_level",
+        "level_chip": "trace"
+      }
+    },
+    {
+      "expected_error": "unexpected_command_field",
+      "name": "set_level_unexpected_filter_text",
+      "payload": {
+        "action": "set_level",
+        "filter_text": "nope",
+        "level_chip": "error"
+      }
+    },
+    {
+      "expected_error": "invalid_logs_filter_text",
+      "name": "set_filter_nul_byte",
+      "payload": {
+        "action": "set_filter",
+        "filter_text": "bad\u0000text"
+      }
+    },
+    {
+      "expected_error": "invalid_logs_filter_text",
+      "name": "set_filter_too_long_ascii",
+      "payload": {
+        "action": "set_filter",
+        "filter_text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    },
+    {
+      "expected_error": "invalid_logs_filter_text",
+      "name": "set_filter_too_long_non_ascii_codepoints",
+      "payload": {
+        "action": "set_filter",
+        "filter_text": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      }
+    },
+    {
+      "expected_error": "unexpected_command_field",
+      "name": "toggle_pause_unexpected_field",
+      "payload": {
+        "action": "toggle_pause",
+        "paused": true
+      }
+    },
+    {
+      "expected_error": "invalid_payload_field",
+      "name": "set_paused_missing_bool",
+      "payload": {
+        "action": "set_paused"
+      }
+    }
+  ],
+  "max_filter_text_chars": 1024,
+  "schema_version": 1
+}

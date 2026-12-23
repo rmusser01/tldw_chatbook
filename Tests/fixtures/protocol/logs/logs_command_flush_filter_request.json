@@ -1,0 +1,9 @@
+{
+  "deadline_ms": 1900000000000,
+  "payload": {
+    "action": "flush_filter"
+  },
+  "request_id": "logs-cmd-3",
+  "type": "logs.command.request",
+  "version": 2
+}

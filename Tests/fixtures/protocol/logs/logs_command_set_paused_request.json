@@ -1,0 +1,10 @@
+{
+  "deadline_ms": 1900000000000,
+  "payload": {
+    "action": "set_paused",
+    "paused": true
+  },
+  "request_id": "logs-cmd-4a",
+  "type": "logs.command.request",
+  "version": 2
+}

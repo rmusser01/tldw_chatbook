@@ -1,0 +1,12 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "accepted": false,
+    "action": "report_bug",
+    "reason": "bug_report_unavailable",
+    "revision": 7
+  },
+  "request_id": "logs-cmd-7",
+  "type": "logs.command.response",
+  "version": 2
+}

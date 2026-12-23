@@ -1,0 +1,9 @@
+{
+  "deadline_ms": 1900000000000,
+  "payload": {
+    "action": "copy_all"
+  },
+  "request_id": "logs-cmd-6",
+  "type": "logs.command.request",
+  "version": 2
+}
