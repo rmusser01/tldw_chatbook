@@ -630,9 +630,7 @@ class WatchlistScopeService:
         )
         return [int(item_id) for item_id in list(result or [])]
 
-    async def restore_ignored_item(
-        self, *, runtime_backend: Any, item_id: Any
-    ) -> bool:
+    async def restore_ignored_item(self, *, runtime_backend: Any, item_id: Any) -> bool:
         """Authorize and restore an ignored article on the local backend."""
         backend = self._normalize_backend(runtime_backend)
         self._enforce_policy(backend, "items.update")

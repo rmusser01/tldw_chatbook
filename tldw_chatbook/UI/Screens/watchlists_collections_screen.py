@@ -2180,7 +2180,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             tooltip = (
                 recovery_state.disabled_tooltip
                 if recovery_state is not None
-                else "Watchlists services are unavailable; retry Watchlists before staging Console context."
+                else "Retry the source summary before staging Console context."
             )
             return True, tooltip
         if not self._scope_rows_known():

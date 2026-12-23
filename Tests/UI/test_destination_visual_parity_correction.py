@@ -72,7 +72,10 @@ from tldw_chatbook.UI.Watchlists_Modules.region_layout import Region, RegionLayo
 from tldw_chatbook.UI.Watchlists_Modules.runs_pane import RunsPane
 from tldw_chatbook.UI.Watchlists_Modules.sources_pane import SourcesPane
 from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import TreeScope
-from tldw_chatbook.UI.Watchlists_Modules.watchlists_tab_strip import SECTIONS
+from tldw_chatbook.UI.Watchlists_Modules.watchlists_tab_strip import (
+    ACTIVITY_SECTIONS,
+    SECTIONS,
+)
 from tldw_chatbook.UI.Workflows_Modules.console_context import WorkflowConsoleContext
 from tldw_chatbook.Widgets.destination_workbench import (
     DestinationWorkbench,
@@ -1468,8 +1471,10 @@ async def test_watchlists_active_section_tab_label_is_visible():
     which false-negatives on exactly this class of assertion (see
     `_composited_rows`).
     """
+    from Tests.Watchlists.waits import until
+
     app = _build_test_app()
-    app.watchlist_scope_service = StaticWatchlistsScopeService([])
+    app.watchlist_scope_service = _WatchlistsTabScope([])
     host = _visual_destination_harness(app, "watchlists_collections")
 
     async with host.run_test(size=(160, 42)) as pilot:
@@ -1489,21 +1494,22 @@ async def test_watchlists_active_section_tab_label_is_visible():
             f"a border inside the one-row strip eats the row the labels need: "
             f"{rows[0]!r}"
         )
-        for label in (
-            "Read",
-            "Sources",
-            "Runs",
-            "Rules",
-            "Notifications",
-            "Briefings",
-            "Overview",
-        ):
+        for label in ("Read", "Sources", "Activity", "Briefings"):
             _assert_label_intact_on_screen(
                 strip, label, context="watchlists section tab strip"
             )
 
+        screen.active_section = "runs"
+        activity = screen.query_one("#wl-activity-tabs")
+        await until(pilot, lambda: activity.region.area, "the Activity tabs")
+        for label in ("Runs", "Rules", "Notifications", "Overview"):
+            _assert_label_intact_on_screen(
+                activity, label, context="watchlists Activity tab strip"
+            )
 
-@pytest.mark.parametrize("size", [(160, 42), (100, 40)])
+
+# 104 is just above the width where Read shows one pane at a time.
+@pytest.mark.parametrize("size", [(160, 42), (104, 40)])
 @pytest.mark.asyncio
 async def test_watchlists_article_focus_gives_the_reader_the_flexible_body(size):
     """Article Focus leaves only fixed grips beside the permanent Reader."""
@@ -1591,7 +1597,6 @@ async def test_watchlists_right_rail_does_not_clip_action_labels(size):
             "Preview",
             "Check now",
             "Add to watchlist",
-            "Stage in Console",
             "Delete",
         ):
             _assert_label_intact_on_screen(
@@ -3822,7 +3827,18 @@ async def test_watchlists_tab_strip_hit_regions_match_its_painted_labels(size):
         screen = _active_destination_screen(host)
         await pilot.pause(0.2)
 
-        for section_id, label in SECTIONS:
+        labels = dict(SECTIONS)
+        targets = [
+            ("#wl-tabs", "items", "Read", "items"),
+            ("#wl-tabs", "sources", "Sources", "sources"),
+            ("#wl-tabs", "activity", "Activity", "runs"),
+            *(
+                ("#wl-activity-tabs", section, labels[section], section)
+                for section in ACTIVITY_SECTIONS
+            ),
+            ("#wl-tabs", "artifacts", "Briefings", "artifacts"),
+        ]
+        for strip_id, tab_id, label, section_id in targets:
             # Recomputed every iteration, not captured once up front: the
             # tab strip's own row can legitimately move between tabs -- it
             # lives in the borderless `#wl-centre-status` header on every
@@ -3836,7 +3852,7 @@ async def test_watchlists_tab_strip_hit_regions_match_its_painted_labels(size):
             # Wait for its layout region before using it to select a painted row.
             deadline = time.monotonic() + 2.0
             while True:
-                strip = next(iter(screen.query("#wl-tabs")), None)
+                strip = next(iter(screen.query(strip_id)), None)
                 region = strip.region if strip is not None else None
                 if region:
                     break
@@ -3856,7 +3872,7 @@ async def test_watchlists_tab_strip_hit_regions_match_its_painted_labels(size):
             )
             for column in range(start, start + len(label)):
                 hit = screen.get_widget_at(column, row)[0]
-                assert getattr(hit, "id", None) == f"wl-tab-{section_id}", (
+                assert getattr(hit, "id", None) == f"wl-tab-{tab_id}", (
                     f"column {column} of row {row} paints {label!r} but belongs "
                     f"to {getattr(hit, 'id', None)!r} -- clicking the label "
                     f"would activate the wrong section"
