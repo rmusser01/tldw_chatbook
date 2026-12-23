@@ -298,11 +298,53 @@ def test_undoing_a_file_never_deletes_the_file_that_replaced_its_folder(tmp_path
     assert outcome.ok and not (root / "foo").exists()
 
 
+_BODY = "the same content, so git reports a rename\n" * 9
+
+
+def _file_into_folder(root):
+    (root / "foo").rename(root / "moved")
+    (root / "foo").mkdir()
+    (root / "moved").rename(root / "foo" / "main.sh")
+
+
+def _file_out_of_folder(root):
+    (root / "foo" / "a.txt").rename(root / "moved")
+    for left in (root / "foo").iterdir():
+        left.unlink()
+    (root / "foo").rmdir()
+    (root / "moved").rename(root / "foo")
+
+
+def _other_file_into_folder(root):
+    (root / "foo").unlink()
+    (root / "foo").mkdir()
+    (root / "x.py").rename(root / "foo" / "bar.py")
+
+
+def test_undoing_a_rename_into_its_own_folder_keeps_the_users_file(tmp_path):
+    root, revert, paths = _swap_turn(tmp_path, {"foo": _BODY}, _file_into_folder)
+    assert paths == ["foo/main.sh"], "the premise: git reports one rename"
+    mine = root / "foo" / "mine.txt"
+    mine.write_text("user file\n")
+
+    [outcome] = revert(*paths)
+    assert not outcome.ok
+    assert mine.exists() and (root / "foo" / "main.sh").read_text() == _BODY
+
+    mine.unlink()
+    [outcome] = revert(*paths)
+    assert outcome.ok and (root / "foo").read_text() == _BODY
+
+
 @pytest.mark.parametrize(
     "before, change",
     [
         ({"foo": "before\n"}, _file_to_folder),
         ({"foo/a.txt": "a\n", "foo/b.txt": "b\n"}, _folder_to_file),
+        ({"foo": _BODY}, _file_into_folder),
+        ({"foo/a.txt": _BODY}, _file_out_of_folder),
+        ({"foo/a.txt": _BODY, "foo/b.txt": "b\n"}, _file_out_of_folder),
+        ({"foo": "before\n", "x.py": _BODY}, _other_file_into_folder),
     ],
 )
 def test_undoing_the_whole_turn_still_reverses_a_file_folder_swap(

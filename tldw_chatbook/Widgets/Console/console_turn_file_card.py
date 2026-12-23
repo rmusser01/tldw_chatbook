@@ -571,7 +571,7 @@ class ConsoleTurnFileCard(Vertical):
             button.active_effect_duration = 0
         actions = Horizontal(copy_btn, undo_btn, classes="console-turn-file-actions")
         actions.more_button = more_button
-        await self.query_one(".console-turn-file-rows").mount(actions, after=line)
+        await line.parent.mount(actions, after=line)
         copy_btn.focus()
 
     async def _press_file_action(self, button: Button) -> bool:

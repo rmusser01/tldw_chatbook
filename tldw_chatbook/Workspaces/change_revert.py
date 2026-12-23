@@ -206,15 +206,16 @@ def revert_paths(
     end = str(row["end_sha"])
     changed = {c.path: c for c in repo.changed_files(baseline, end)}
 
-    def _created(path: str) -> bool:
-        return path in changed and changed[path].status == "A"
+    def _order(path: str) -> int:
+        status = changed[path].status if path in changed else ""
+        return {"A": 0, "R": 1}.get(status, 2)
 
     outcomes: list[RevertOutcome] = []
     reverted: list[str] = []
     attempted = False
-    # Created files go first: where a file and a folder swapped places, the
-    # new one has to leave before the old one can come back.
-    for path in sorted(paths, key=lambda path: not _created(path)):
+    # Created files go first, then renamed ones: where a file and a folder
+    # swapped places, the new one has to leave before the old can come back.
+    for path in sorted(paths, key=_order):
         unsafe = _unsafe_reason(path)
         if unsafe is not None:
             outcomes.append(RevertOutcome(path=path, ok=False, error=unsafe))
@@ -236,8 +237,16 @@ def revert_paths(
             if change.status == "A":
                 _guarded_uncreate(repo, root, baseline, path)
             elif change.status == "R" and change.old_path:
-                _guarded_restore(repo, root, baseline, change.old_path)
-                _guarded_uncreate(repo, root, baseline, path)
+                old, new = Path(change.old_path), Path(path)
+                if new in old.parents or old in new.parents:
+                    # Its own new file is in the way. Check for any other
+                    # blocker before removing it, or neither might be left.
+                    _require_clear(root, change.old_path, leaving=path)
+                    _guarded_uncreate(repo, root, baseline, path)
+                    _guarded_restore(repo, root, baseline, change.old_path)
+                else:
+                    _guarded_restore(repo, root, baseline, change.old_path)
+                    _guarded_uncreate(repo, root, baseline, path)
             else:
                 # M, D, and the verbatim rare letters all restore from B.
                 _guarded_restore(repo, root, baseline, path)
@@ -278,30 +287,45 @@ def revert_paths(
     return outcomes
 
 
-def _guarded_restore(repo, root: Path, baseline: str, path: str) -> None:
-    """Restore one baseline file without deleting anything else (TASK-48411).
+def _require_clear(root: Path, path: str, leaving: str | None = None) -> None:
+    """Refuse a restore that would delete another file (TASK-48411).
 
     ``git checkout`` clears whatever blocks the path: a folder now standing
     where the file was, with every file in it, or a file now standing where
     one of its folders was. Neither is in the confirmation, so refuse instead.
 
     Args:
-        repo: The root's shadow repo.
         root: The root directory.
-        baseline: The B snapshot sha.
-        path: Root-relative path, present at ``baseline``.
+        path: Root-relative path about to be restored.
+        leaving: A root-relative file the same undo removes first, so it does
+            not count as being in the way.
 
     Raises:
         OSError: Another file or a folder with files in it is in the way.
     """
     target = root / path
+    ignored = None if leaving is None else root / leaving
     if target.is_dir() and not target.is_symlink():
-        if any(p.is_symlink() or not p.is_dir() for p in target.rglob("*")):
+        if any(
+            p != ignored and (p.is_symlink() or not p.is_dir())
+            for p in target.rglob("*")
+        ):
             raise OSError(f"a folder with files in it is now at {path}")
     for parent in list(Path(path).parents)[:-1]:
         blocker = root / parent
+        if blocker == ignored:
+            continue
         if blocker.is_symlink() or (blocker.exists() and not blocker.is_dir()):
             raise OSError(f"{parent.as_posix()} is no longer a folder")
+
+
+def _guarded_restore(repo, root: Path, baseline: str, path: str) -> None:
+    """Restore one file present at ``baseline`` without deleting another.
+
+    Raises:
+        OSError: Something else is in the way (see :func:`_require_clear`).
+    """
+    _require_clear(root, path)
     repo.restore_paths(baseline, [path])
 
 
