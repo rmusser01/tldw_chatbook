@@ -26,13 +26,11 @@ People come here to notice changes, decide what deserves attention, preserve evi
 
 ### What the running destination showed
 
-![Empty Watchlists at 120 columns](watchlists-2026-12-11/empty.svg)
+The captures described in this review showed an earlier design, so the images are not kept here.
 
 **O** · Three competing instructions appear together. “No Watchlists sources yet” offers useful actions, “No matching items” suggests a failed search and “Select a feed” points to an object that does not exist.
 
-![Populated reader at 80 columns](watchlists-2026-12-11/narrow.svg)
-
-**O** · The compact view above contains a populated subscription. The arrows are real controls. Their destination must be inferred. Compare [100×30](watchlists-2026-12-11/medium.svg), [120×40](watchlists-2026-12-11/read.svg), [160×50](watchlists-2026-12-11/wide.svg) and [200×60](watchlists-2026-12-11/largest.svg). Captures are separate frames during resize, with synthetic content. See §C-I for scale and evidence limits.
+**O** · The compact view at 80 columns contains a populated subscription. The arrows are real controls. Their destination must be inferred. Compare 100×30, 120×40, 160×50 and 200×60. Captures are separate frames during resize, with synthetic content. See §C-I for scale and evidence limits.
 
 ### Working model and proposed hierarchy
 
@@ -147,7 +145,7 @@ Example from [local service](../../tldw_chatbook/Subscriptions/local_watchlists_
 
 | Step / intention | Expected action | Cue and response | Friction or recovery | Recommendation |
 |---|---|---|---|---|
-| F1 Define subject | Create named group, check sources, select group, 6 Artifacts | O [All sources guidance](watchlists-2026-12-11/brief.svg) requests a Watchlist in rail | “Artifacts” has weak information scent, rail can be hidden | Rename Briefings, offer eligible groups in place |
+| F1 Define subject | Create named group, check sources, select group, 6 Artifacts | O All sources guidance requests a Watchlist in rail | “Artifacts” has weak information scent, rail can be hidden | Rename Briefings, offer eligible groups in place |
 | F2 Understand input | Choose mode and preset | C Auto uses coverage window, Curated queued/uncovered only, Auto + featured combines them | Unread, starred, selected and cited sets differ | Preview eligible and excluded counts, explain cap. WL14 |
 | F3 Generate | Generate briefing, await result, select history | C claim, generating, complete/failed, empty possible. Retry and Inspect Runs are separate | A failed refresh after acceptance can invite duplicate paid work | Show receipt and refresh existing result first |
 | F4 Verify | Inspect body and activate citation | C citation IDs checked against inputs. First automatic window uses seven-day floor, newer items prioritized under cap, featured protected | Uncited does not imply excluded | Distinguish selected, cited and unavailable originals |
@@ -205,9 +203,7 @@ All rows are code-based scenarios or validation targets as marked. Last column s
 | 100 / 2,000 | Same mixed trace as 1 / 36. 1,333 matches, 1,999 undo IDs, then 1,999 unread after undo. Two checked sources. A worker logged a missing Sources pane during the run, yet table and modal worked. V cause and user impact |
 | 1,000 / 20,000 | 13,333 matches. Batch still empty at first sample, 19,999 IDs after u, unread stayed zero into Sources. Range selection and modal return still worked |
 
-![Filtered scope after a](watchlists-2026-12-11/search.svg)
-
-**O** · [List after PageDown](watchlists-2026-12-11/scroll.svg), [large profile after range selection](watchlists-2026-12-11/range.svg), [bulk dialog](watchlists-2026-12-11/bulk.svg). Each mixed trace clicked the list at offset (4,3), paged down, pressed / i c e Tab a u 2 with a one-second Pilot pause after each key, then clicked the table at (3,1), pressed Space and Shift+Down and opened the modal. Batch measurements read the screen’s _last_mark_all_read_batch length, cross-checked against tree counts. They are not database audits of each row. In the largest run u did not restore the count during observation. No permanent inability to undo is established. A missing published date still produced a date heading. Label fallback dates as received when relevant.
+**O** · List after PageDown, large profile after range selection, bulk dialog. Each mixed trace clicked the list at offset (4,3), paged down, pressed / i c e Tab a u 2 with a one-second Pilot pause after each key, then clicked the table at (3,1), pressed Space and Shift+Down and opened the modal. Batch measurements read the screen’s _last_mark_all_read_batch length, cross-checked against tree counts. They are not database audits of each row. In the largest run u did not restore the count during observation. No permanent inability to undo is established. A missing published date still produced a date heading. Label fallback dates as received when relevant.
 
 **V** · No exhaustive factorial test. Pointer clicks and keyboard sequences were mixed, with independent keyboard runs and pointer-only section changes. Mouse-only end-to-end completion, network latency/loss, real offline recovery, a month-long absence, restart restoration, native glyph widths, theme contrast and speech output remain unverified. The outbound guard isolated fixtures, it did not simulate a failed feed. Do not infer throughput from these runs.
 
@@ -246,7 +242,7 @@ Severity **4** blocks an essential task or risks serious loss, **3** significant
 
 **WL04 · A local boundary sounds global.** On a 51-item fixture, open the last row on page one with unread on page two, focus list and press Space. Also leave unread above the cursor. S 14119–14154 consults only the suffix of displayed_items before notifying “All caught up.” Users make a stopping decision on this message. Accurate system status costs a bounded query or a weaker statement. **Pass** when further results offer continuation, earlier unread is discoverable, an unknown count reads “End of this page”, and completion requires zero unread across that scope.
 
-**WL05 · Intent must survive construction.** From Read press n. [Result after waiting](watchlists-2026-12-11/after-n.svg) versus [direct click](watchlists-2026-12-11/form.svg). S 13686, 5389 and 5435 defer the open by 50 ms and swallow lookup failure. Timing is a plausible cause, not proven. The visible section changed but typing was unsafe. Replace timer dependence with a one-shot request consumed by the mounted pane, clear it on departure. That adds lifecycle handling but removes repeated navigation. **Pass** from cold and warm Read with deliberately delayed mount, open one form, focus first actionable field and restore invoking control on Cancel. Test the empty CTA separately.
+**WL05 · Intent must survive construction.** From Read press n. Result after waiting versus direct click. S 13686, 5389 and 5435 defer the open by 50 ms and swallow lookup failure. Timing is a plausible cause, not proven. The visible section changed but typing was unsafe. Replace timer dependence with a one-shot request consumed by the mounted pane, clear it on departure. That adds lifecycle handling but removes repeated navigation. **Pass** from cold and warm Read with deliberately delayed mount, open one form, focus first actionable field and restore invoking control on Cancel. Test the empty CTA separately.
 
 **WL06 · One letter can hide a finding.** On a disposable article press d, then search All and try u. S 13509, 13875 and 14201, W article_list.py 287–291 define ignored outside All, guard status and reserve undo for bulk read. A reader expects a recoverable dismissal. Offer “Ignored [title] · Restore” and a retrievable Ignored view. Costs a secondary filter but avoids confirmation on every triage gesture. **Pass** when an ignored item can be restored after navigating away, without rewriting a later protected status or consuming a read batch.
 

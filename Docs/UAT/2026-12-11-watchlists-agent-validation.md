@@ -35,7 +35,7 @@ With the updated compact layout, Enter focused the article scroll container, Pag
 
 A separate SQLite run seeded 20,000 unread articles across 10 local sources. Searching ice yielded 13,333 matches. Pilot sent a and u consecutively. The captured batch held 13,333 IDs while undo was in progress. The final receipt reported 13,333 restored and zero skipped. A direct SQL count confirmed 20,000 unread. The first probe used fewer sources than the original workload.
 
-Two further offline probes used **1,000 sources and 20,000 unread articles** each. At 120×40, the first exposed wrapping and displaced header buttons. After limiting list headlines to 40 terminal cells and sizing the backend label to its text, [the second capture](watchlists-2026-12-11/scale.svg) shows five different titles and all three header actions. The article body uses the full headline. Both runs returned 13,333 matches, acknowledged queued undo and reported 13,333 restored with zero skipped. SQLite returned 20,000 unread. The [final text trace](watchlists-2026-12-11/scale.txt) includes focus, counts and the result of the independent query. These probes test the reader at high volume. They do not establish 1,000-source editing performance.
+Two further offline probes used **1,000 sources and 20,000 unread articles** each. At 120×40, the first exposed wrapping and displaced header buttons. After limiting list headlines to 40 terminal cells and sizing the backend label to its text, the second capture shows five different titles and all three header actions. The article body uses the full headline. Both runs returned 13,333 matches, acknowledged queued undo and reported 13,333 restored with zero skipped. SQLite returned 20,000 unread. The [final text trace](watchlists-2026-12-11/scale.txt) includes focus, counts and the result of the independent query. These probes test the reader at high volume. They do not establish 1,000-source editing performance.
 
 ## Regression checks
 
@@ -47,7 +47,7 @@ Separate post-change runs passed 11 cases for row states, compact navigation, tr
 
 ## Pilot captures
 
-These are intermediate snapshots of the agent walkthrough fixture. The [compact list](watchlists-2026-12-11/start.svg), [open story](watchlists-2026-12-11/enter.svg), [keyboard help](watchlists-2026-12-11/question.svg), [transfer confirmation](watchlists-2026-12-11/preview.svg) and [Activity](watchlists-2026-12-11/activity.svg) illustrate the interaction sequence. The later Retry summary button, arrival date field and revised unread counts postdate these frames. The original baseline is in the [review](../UX/2026-12-11-watchlists-ux-review.md).
+The walkthrough captured intermediate snapshots of its fixture: the compact list, open story, keyboard help, transfer confirmation and Activity. They showed an earlier design, so the images are not kept here. The original baseline is in the [review](../UX/2026-12-11-watchlists-ux-review.md).
 
 ## Changes after the agent walkthrough
 
