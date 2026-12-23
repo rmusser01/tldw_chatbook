@@ -592,8 +592,8 @@ _BUDGETS: dict[str, int] = {
     # copy moved to console_context_budget_copy, 4,215 -> 4,214 lines; the row
     # is set to that measurement.
     # 2026-12-23, TASK-41282 (growth by the change's own lines, owner rule
-    # 2026-10-04): 4214 -> 4222, exact.
-    "tldw_chatbook/Chat/console_context_compaction.py": 4222,
+    # 2026-10-04): 4214 -> 4226, exact.
+    "tldw_chatbook/Chat/console_context_compaction.py": 4226,
     # 2026-10-29 (TASK-33621.53 review follow-up, owner decision: a fix over
     # a size ratchet raises the row): 22338 -> 22346 (+8) -- the store owns
     # pause_unreserved_failed_commit, a thin method over its body in
@@ -682,8 +682,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-22, queued delegation (TASK-41278..41280; growth by the change's own
     # lines, owner rule 2026-10-04): 22411 -> 22432, exact.
     # 2026-12-23, TASK-41282 (growth by the change's own lines, owner rule
-    # 2026-10-04): 22432 -> 22442, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22442,
+    # 2026-10-04): 22432 -> 22459, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22459,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).

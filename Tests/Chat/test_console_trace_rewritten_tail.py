@@ -490,6 +490,10 @@ def test_final_binding_rechecks_the_proof(branch, anchor, change):
             recheck()
 
 
+#: A request sent to a named agent: the user's text, in no Main request.
+DELEGATED_ROW = {"role": "user", "metadata_json": '{"origin": "queued_delegation"}'}
+
+
 def _hook_row(branch, parent, **columns):
     """A saved run-hook row below ``parent``, as a prompt hook's notice is."""
     row = {"role": "system", "metadata_json": '{"origin": "hook"}'} | columns
@@ -510,6 +514,9 @@ def _hook_row(branch, parent, **columns):
         ({"metadata_json": "not json"}, False),
         ({"role": "user"}, False),
         ({"role": "assistant"}, False),
+        (DELEGATED_ROW, True),
+        (DELEGATED_ROW | {"role": "system"}, False),
+        (DELEGATED_ROW | {"deleted": 1}, False),
         ({"deleted": 1}, False),
         ({"conversation_id": "another"}, False),
     ],
@@ -520,6 +527,9 @@ def _hook_row(branch, parent, **columns):
         "malformed",
         "user",
         "assistant",
+        "delegated",
+        "delegated_system",
+        "delegated_deleted",
         "deleted",
         "another_chat",
     ],
@@ -532,7 +542,8 @@ def test_only_a_run_hooks_row_between_history_rows_is_passed_over(
     or "Send blocked by hook: ...") hangs between the rows a request carries and is in no request:
     the proof passes over one or several, at the anchor and in the chain, when
     the witness is built and when it is bound (ADR-337 amendment 2026-11-29).
-    Any other row there refuses it, as before."""
+    So does a request sent to a named agent (TASK-41282). Any other row there
+    refuses it, as before."""
     parent, child = (
         (branch.a1, branch.q2_edit) if place == "anchor" else (branch.a2_edit, branch.q3)
     )

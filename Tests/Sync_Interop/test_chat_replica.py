@@ -757,3 +757,53 @@ def test_invalid_fallback_time_leaves_no_conversation_or_receipt(db):
     assert db.get_conversation_by_id("c")["created_at"] == datetime(
         2026, 12, 12, 16, 15, 20, tzinfo=UTC
     )
+
+
+def _agent_request(db, key, parent, conversation="c"):
+    from tldw_chatbook.Chat.message_metadata import MessageMetadata
+
+    db.add_message(
+        {
+            "id": key, "conversation_id": conversation, "parent_message_id": parent,
+            "sender": "user", "content": "SECRET task",
+            "metadata_json": MessageMetadata(
+                origin="queued_delegation", delegated_run_id="run-1"
+            ).to_json(),
+        }
+    )
+
+
+@pytest.mark.parametrize("first_link", [False, True], ids=["live", "first_link"])
+@pytest.mark.parametrize("top", [False, True], ids=["inside", "at_the_start"])
+def test_a_request_sent_to_an_agent_stays_local_without_holding_the_chat(
+    db, first_link, top
+):
+    """ADR-137: later rows sync past it, joined to the last row that did."""
+    replica = None if first_link else owner(db)
+    db.add_conversation({"id": "c", "title": "Chat"})
+    parent = None
+    if not top:
+        db.add_message(
+            {"id": "u1", "conversation_id": "c", "sender": "user", "content": "Q"}
+        )
+        parent = "u1"
+    _agent_request(db, "d1", parent)
+    _agent_request(db, "d2", "d1")
+    db.add_message(
+        {
+            "id": "u2", "conversation_id": "c", "parent_message_id": "d2",
+            "sender": "user", "content": "later",
+        }
+    )
+    replica = replica or owner(db)
+    while not replica.scan_page():
+        pass
+    sent, sequence = {}, iter(range(1, 100))
+    while (request := replica.next_request(lambda _c: next(sequence))) is not None:
+        envelope = request.envelopes[0]
+        sent[envelope.object_id] = envelope.payload.get("parent_message_id")
+        assert "SECRET" not in request.model_dump_json()
+        replica.acknowledge(request, accepted(request, next(sequence) + 100))
+    assert sent == {"c": None, **({} if top else {"u1": None}), "u2": parent}
+    db.soft_delete_message("d2", 1)
+    assert replica.next_request(lambda _c: next(sequence)) is None

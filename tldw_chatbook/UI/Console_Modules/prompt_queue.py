@@ -42,6 +42,7 @@ from tldw_chatbook.Chat.console_display_state import (
     ConsoleBlockedReason,
     console_blocked_reason,
 )
+from tldw_chatbook.Chat.message_metadata import is_user_turn
 from tldw_chatbook.Chat.console_prompt_queue import (
     MAX_CONSOLE_QUEUE_ENTRIES,
     PromptQueueEntryPhase,
@@ -943,7 +944,7 @@ class ConsolePromptQueueUIController:
                     if str(item.status) not in statuses:
                         return None
                     target = item
-                elif item.role is ConsoleMessageRole.USER:
+                elif is_user_turn(item):
                     return ConsoleQueueRecoveryTurn(
                         target.id,
                         make_prompt_preview(

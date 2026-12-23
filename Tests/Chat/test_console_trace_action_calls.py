@@ -6568,3 +6568,40 @@ def test_only_the_saved_images_on_the_branch_stand_between_two_messages(tmp_path
         "SEARCH g USING COVERING INDEX idx_message_generation_metadata_message "
         "(message_id=?)",
     ]
+
+
+@pytest.mark.parametrize("shape", ["agents_md", "mixins"])
+@pytest.mark.parametrize("before", ["failed", "edit", "continue", "regenerate"])
+async def test_the_next_message_is_traced_past_a_request_sent_to_an_agent(
+    tmp_path, monkeypatch, before, shape
+):
+    """The request is in no Main payload, so the saved branch proof steps over it."""
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.message_metadata import MessageMetadata
+
+    replies = []
+    async with _console(
+        tmp_path, monkeypatch, project=shape == "agents_md", hosted=True,
+        mixins=shape == "mixins", replies=replies,
+    ) as app:
+        await _send(app, "Hello")
+        if before == "failed":
+            replies.append(_unauthorized())
+            await app.controller.submit_draft("And now?", session_id=app.session.id)
+            assert _last(app, "assistant").status == "failed"
+        else:
+            await _send(app, "And now?")
+            assert (await _act(app, before)).accepted
+        app.reservation_errors.clear()
+        app.store.append_message(
+            app.session.id, role=ConsoleMessageRole.USER, content="agent task",
+            persist=True,
+            metadata=MessageMetadata(
+                origin="queued_delegation", delegated_run_id="run-1"
+            ),
+        )
+        for text in ("And then?", "Finally?"):
+            result = await app.controller.submit_draft(text, session_id=app.session.id)
+            assert result.accepted, (result, app.reservation_errors)
+            assert "agent task" not in str(app.wire())
+            _assert_traced_as_sent(app, every_request=False)

@@ -50,11 +50,22 @@ A request to a named agent is still a user row, so the transcript, Copy and expo
 - **Actions.** Edit, Resend, Continue and Regenerate are not offered. A direct call is refused before any model call. The refusal adds the usual notice row to the chat and leaves existing rows alone. If the request follows a broken turn, Resend offers nothing instead of reaching past it.
 - **Copies.** Fork and Save keep the text and the mark and drop the link to the agent's run. The mark is stored where Chat Sync already looks for it, so a forked request is held back from sync as well.
 
+- **Fixes after the independent review (2026-12-23).** All six findings were reproduced and fixed, each with a test seen failing first.
+  - The next message was refused by trace capture when such a row sat below a failed reply, Edit & resend, Continue, Regenerate or Compact now, in chats with AGENTS.md or mix-ins. The saved-branch proof now steps over it as it does a run hook's row (ADR-337 amendment 2026-12-23).
+  - `/generate-image` without a prompt no longer reads the request as part of the chat.
+  - "Sync Chat now" and Research chat sync leave the row on this device and join later messages to the row above it. Before, every later message waited for good.
+  - The agent tool `fork_chat` drops the run link, as Fork does.
+  - A failed compaction's pause holds when the request is the last row.
+  - A later reply is filed under the user's own prompt in activity, trajectory, mood and queue recovery labels.
+
+A message deleted on another device while a delegated request hangs directly below it is still held for review here, as for any reply that has not synced, so the request is never hidden by a remote delete.
+
 Trade-off: if a delegated request is the chat's last message, summarizing by hand is refused until something follows it.
 
 Checks (2026-12-23, on `feat/queued-delegation`, merge base ea7c6ad61f):
-- 27 new tests in `Tests/Chat/test_console_delegated_request.py`. The first 25 were seen failing before the change; the retry-fence and rewind tests were added after it.
+- 27 tests in the first commit in `Tests/Chat/test_console_delegated_request.py`. The first 25 were seen failing before the change; the retry-fence and rewind tests were added after it.
 - The suites for message actions, resend, fork, store, controller, compaction, spend, rewind, voice wiring, response rules and the sync outbox pass, except three response-rule tests that fail the same way on unmodified code (`test_actual_agent_send_binds_definitive_callback_to_response_owner` and two cases of `test_real_agent_remaining_budget_limits_native_repairs`).
 - Ruff and mypy gates, size limits and the inventory and backlog scripts pass.
+- After the review fixes: the trace, compaction, Chat Sync, Research sync, activity and image suites pass, except seven emote tests in `test_console_character_emotes.py` that fail the same way on unmodified code. In the running app, messages and Continue after a delegated request were accepted and its text never reached Main.
 - In the running app, on a sandboxed scratch profile with a stand-in model that logs what it receives: an agent request queued between two prompts reached the agent only, and Main's next request held just the user's two prompts. Edit and Continue on the row were refused.
 <!-- SECTION:NOTES:END -->

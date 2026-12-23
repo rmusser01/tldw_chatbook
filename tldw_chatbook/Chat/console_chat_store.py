@@ -5018,12 +5018,28 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         """Return the latest active-path USER opener's native identifier."""
 
         self._session_or_raise(session_id)
+        opener = self._turn_opener(session_id, self.active_path_message_ids(session_id))
+        if opener is None:
+            raise RuntimeError("Library activity requires an active USER turn opener.")
+        return opener.id
+
+    def _turn_opener(
+        self, session_id: str, path: Sequence[str]
+    ) -> ConsoleChatMessage | None:
+        """The user row that opened the last turn on ``path``.
+
+        A request sent to a named agent opens one only where nothing the user
+        said to the main model comes before it (TASK-41282).
+        """
         nodes = self._nodes_by_session.get(session_id, {})
-        for message_id in reversed(self.active_path_message_ids(session_id)):
+        opener = None
+        for message_id in reversed(path):
             message = nodes.get(message_id)
             if message is not None and message.role is ConsoleMessageRole.USER:
-                return message.id
-        raise RuntimeError("Library activity requires an active USER turn opener.")
+                opener = message
+                if not is_delegated_message(message):
+                    break
+        return opener
 
     def library_activity_snapshot(
         self, session_id: str, selected_message_id: str | None,
@@ -5089,11 +5105,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         selected_turn_id: str | None = None
         if selected_message_id in active_path:
             selected_index = active_path.index(selected_message_id)
-            for native_id in reversed(active_path[: selected_index + 1]):
-                message = nodes.get(native_id)
-                if message is not None and message.role is ConsoleMessageRole.USER:
-                    selected_turn_id = message.persisted_message_id or message.id
-                    break
+            opener = self._turn_opener(session_id, active_path[: selected_index + 1])
+            if opener is not None:
+                selected_turn_id = opener.persisted_message_id or opener.id
         view = project_library_activity(rows, active_turn_ids, selected_turn_id)
         # One pass over the rows, not a projection per turn (TASK-33628.5.2).
         count_by_turn = count_library_activity_by_turn(rows, active_turn_ids)
@@ -5104,7 +5118,8 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             if message is None:
                 continue
             if message.role is ConsoleMessageRole.USER:
-                current_turn_id = message.persisted_message_id or message.id
+                if current_turn_id is None or not is_delegated_message(message):
+                    current_turn_id = message.persisted_message_id or message.id
             elif message.role is ConsoleMessageRole.ASSISTANT and current_turn_id:
                 count = count_by_turn.get(current_turn_id, 0)
                 if count:
@@ -14909,13 +14924,17 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
 
         A USER message opens a turn and registers its id as the session's
         current turn; an ASSISTANT message inherits the open turn, falling
-        back to its own id for assistant-first sessions.
+        back to its own id for assistant-first sessions. A request sent to a
+        named agent leaves the open turn open.
         """
         if message.turn_id:
             return message.turn_id
         if message.role is ConsoleMessageRole.USER:
             turn_id = message.persisted_message_id or message.id
-            self._session_turn_ids[session_id] = turn_id
+            if is_delegated_message(message):
+                self._session_turn_ids.setdefault(session_id, turn_id)
+            else:
+                self._session_turn_ids[session_id] = turn_id
         else:
             turn_id = self._session_turn_ids.get(session_id) or message.id
         message.turn_id = turn_id
@@ -15516,12 +15535,10 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             index = message_ids.index(message_id)
         except ValueError:
             return None
-        nodes = self._nodes_by_session[session_id]
-        for candidate_id in reversed(message_ids[:index]):
-            candidate = nodes[candidate_id]
-            if candidate.role is ConsoleMessageRole.USER:
-                return candidate.content
-        return None
+        opener = self._turn_opener(session_id, message_ids[:index])
+        if opener is None or is_delegated_message(opener):
+            return None
+        return opener.content
 
     def set_message_metadata(
         self, message_id: str, metadata: MessageMetadata

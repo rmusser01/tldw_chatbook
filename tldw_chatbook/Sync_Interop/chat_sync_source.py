@@ -38,6 +38,7 @@ from tldw_chatbook.Provider_Contract.provider_continuation import (
     dump_provider_continuation_json,
     parse_provider_continuation_json,
 )
+from tldw_chatbook.Sync_Interop.chat_capture import portable_parent_id
 from tldw_chatbook.Sync_Interop.chat_outbox_producer import (
     ChatSyncDeleteIntentRecord,
     ChatSyncIntentRecord,
@@ -185,22 +186,6 @@ class CharactersRAGDBChatSyncSource:
     def continuation_round_trip_version(self) -> int:
         return self.db.continuation_round_trip_version()
 
-    @staticmethod
-    def _sync_parent_id(conn: sqlite3.Connection, row: sqlite3.Row) -> str | None:
-        parent_id = row["parent_message_id"]
-        seen = {row["id"]}
-        while parent_id is not None and parent_id not in seen:
-            seen.add(parent_id)
-            parent = conn.execute(
-                "SELECT parent_message_id, metadata_json FROM messages "
-                "WHERE id=? AND conversation_id=?",
-                (parent_id, row["conversation_id"]),
-            ).fetchone()
-            if parent is None or not is_delegated_message_json(parent["metadata_json"]):
-                return parent_id
-            parent_id = parent["parent_message_id"]
-        return None
-
     def read_committed_chat_sync_intent(
         self,
         *,
@@ -258,7 +243,7 @@ class CharactersRAGDBChatSyncSource:
                 row = rows[0]
                 if is_delegated_message_json(row["metadata_json"]):
                     return None
-                sync_parent_id = self._sync_parent_id(conn, row)
+                sync_parent_id = portable_parent_id(conn, row)
                 base_payload_hash = self._previous_committed_chat_payload_hash(
                     conn,
                     message_id=message_id,

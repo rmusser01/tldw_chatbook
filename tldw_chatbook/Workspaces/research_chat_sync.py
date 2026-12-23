@@ -10,8 +10,13 @@ import json
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from tldw_chatbook.Chat.message_metadata import is_delegated_message_json
 from tldw_chatbook.Sync_Interop.chat_attachments import MAX_TOTAL_BYTES
-from tldw_chatbook.Sync_Interop.chat_capture import _root_fork, sender_role
+from tldw_chatbook.Sync_Interop.chat_capture import (
+    _root_fork,
+    portable_parent_id,
+    sender_role,
+)
 from tldw_chatbook.Sync_Interop.reading_contract import (
     ReadingBookmarkHold,
     portable_id as checked_uuid,
@@ -180,6 +185,8 @@ def _messages(conn, chat, conversation, workspace, details, files):
     with_cursor = chat.connection.cursor()
     try:
         for row in rows:
+            if is_delegated_message_json(row["metadata_json"]):
+                continue
             if row["unsupported"] or row["role"] != sender_role(row["sender"]):
                 raise _Dependency("unsupported_local_record")
             if (row["has_details"] or row["has_files"]) and not details:
@@ -192,7 +199,7 @@ def _messages(conn, chat, conversation, workspace, details, files):
             result.append(
                 dict(
                     id=row["id"],
-                    parent_message_id=row["parent_message_id"],
+                    parent_message_id=portable_parent_id(with_cursor, row),
                     sender=row["sender"],
                     content=content,
                     timestamp=timestamp(row["sent"]),

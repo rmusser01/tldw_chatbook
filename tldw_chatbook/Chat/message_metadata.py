@@ -146,6 +146,16 @@ def is_delegated_message_json(raw: str | None) -> bool:
         return False
     return isinstance(data, dict) and data.get("origin") == MESSAGE_ORIGIN_QUEUED_DELEGATION
 
+
+def copied_metadata_json(raw: str | None) -> str | None:
+    """A row's metadata for a copy in another chat, which does not own its run."""
+    if not is_delegated_message_json(raw):
+        return raw
+    data = json.loads(raw)
+    data.pop("delegated_run_id", None)
+    return json.dumps(data, ensure_ascii=False)
+
+
 #: ``MessageMetadata.origin`` value for a row written by the run-hooks
 #: layer (spec 2026-09-11, Task 7): the SYSTEM-class transcript row a
 #: ``UserPromptSubmit`` hook's block reason or injected stdout context is

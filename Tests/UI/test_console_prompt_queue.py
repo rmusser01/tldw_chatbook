@@ -1950,6 +1950,26 @@ def test_failed_pause_names_the_failed_turn_and_retry_targets_it() -> None:
     assert presentation.next_preview == "CHARLIE"
 
 
+def test_a_failed_turn_is_not_named_after_a_request_sent_to_an_agent() -> None:
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.message_metadata import MessageMetadata
+
+    store, _ids = _store_with_turns(("Answer with the word ALPHA.", "complete"))
+    store.append_message(
+        "session-a", role=ConsoleMessageRole.USER, content="agent task",
+        metadata=MessageMetadata(origin="queued_delegation"),
+    )
+    reply = store.append_message(
+        "session-a", role=ConsoleMessageRole.ASSISTANT, content=""
+    )
+    store.mark_message_failed(reply.id)
+    controller = _ui_controller(
+        _paused_fake(store, PromptQueuePauseReason.FAILED), _calls()
+    )
+    turn = controller.recovery_turn("session-a", action="retry-failed")
+    assert (turn.message_id, turn.preview) == (reply.id, "Answer with the word ALPHA.")
+
+
 @pytest.mark.asyncio
 async def test_retry_reruns_exactly_the_named_failed_turn() -> None:
     store, assistant_ids = _store_with_turns(

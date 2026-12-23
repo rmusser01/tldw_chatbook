@@ -492,7 +492,11 @@ class _FailedCompaction:
             history_digest=_persisted_prefix_digest(history),
             reason=reason,
         )
-        user_positions = [i for i, row in enumerate(history) if row.role == "user"]
+        user_positions = [
+            i
+            for i, row in enumerate(history)
+            if row.role == "user" and not row.delegated
+        ]
         if not user_positions:
             return failed
         base = user_positions[-1]

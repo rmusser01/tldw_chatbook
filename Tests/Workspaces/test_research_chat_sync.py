@@ -433,3 +433,33 @@ def test_first_link_tombstone_with_later_restore(tmp_path):
         )
         assert sync.require_message(native, "second") == "second"
         assert sync.chat_db.get_message_by_id("second")["content"] == "Reply"
+
+
+def test_a_request_sent_to_an_agent_is_left_out_of_the_thread(tmp_path):
+    from tldw_chatbook.Chat.message_metadata import MessageMetadata
+    from tldw_chatbook.Sync_Interop.research_chat_contract import portable_id
+
+    workspace, uid = str(uuid4()), portable_id("thread")
+    with device(tmp_path, workspace) as (sync, native):
+        db = sync.chat_db
+        db.add_conversation(
+            dict(
+                id="thread", title="Scoped", scope_type="workspace", workspace_id=native
+            )
+        )
+        row = dict(conversation_id="thread", sender="user")
+        db.add_message(dict(row, id="first", content="Hello"))
+        db.add_message(
+            dict(
+                row, id="asked", content="SECRET", parent_message_id="first",
+                metadata_json=MessageMetadata(
+                    origin="queued_delegation", delegated_run_id="run-1"
+                ).to_json(),
+            )
+        )
+        db.add_message(dict(row, id="later", content="More", parent_message_id="asked"))
+        assert sync.local_page("") == [uid]
+        messages = sync.outgoing(uid)["record"]["messages"]
+        assert {m["id"]: m["parent_message_id"] for m in messages} == {
+            "first": None, "later": "first"
+        }

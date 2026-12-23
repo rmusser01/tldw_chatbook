@@ -243,6 +243,70 @@ def test_a_failed_compaction_still_knows_the_last_prompt():
     assert _lineage_fence((q1, a1, q2, asked)).request == (q2, asked)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asked", [False, True])
+async def test_the_pause_after_a_failed_compaction_survives_a_request(asked):
+    from Tests.Chat import test_console_compaction_failure as failure
+
+    gateway = failure._Gateway(text="")
+    service = failure.ConsoleCompactionService(failure._Repository(), gateway)
+    inputs = failure._transaction_inputs()
+    prefix = inputs[2]
+    request = DurableMessageSnapshot(
+        "d", 1, "user", "agent task", provider_visible=False, delegated=True
+    )
+    await failure._compact(
+        service,
+        inputs,
+        failure._lineage_fence(prefix + (request,) * asked, active_request=False),
+        honor=False,
+    )
+    assert gateway.calls == 1
+    resumed = prefix + (failure._reply("a-continue", "pending"),)
+    result = await failure._compact(service, inputs, failure._lineage_fence(resumed))
+    assert result.suppressed and gateway.calls == 1
+
+
+def test_an_image_prompt_made_from_the_chat_leaves_the_request_out(rig):  # noqa: F811
+    from tldw_chatbook.UI.Console_Modules.image import ConsoleImageController
+
+    _add(rig, ASSISTANT, "an earlier answer")
+    _delegated(rig)
+    pairs = ConsoleImageController._console_generate_image_conversation_pairs(
+        None, rig.store, rig.session.id
+    )
+    assert pairs == [
+        ("user", "an earlier question"), ("assistant", "an earlier answer")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_reply_after_the_request_is_filed_under_the_users_prompt(rig):  # noqa: F811
+    first = rig.store.messages_for_session(rig.session.id)[0]
+    answer = _add(rig, ASSISTANT, "an earlier answer")
+    asked = _delegated(rig)
+    rig.gateway.release_main.set()
+    assert (await rig.controller.continue_from_message(answer.id)).accepted
+    await _finish()
+    reply = rig.store.messages_for_session(rig.session.id)[-1]
+    assert reply.role is ASSISTANT and reply.id != answer.id
+    assert asked.turn_id == asked.persisted_message_id
+    assert reply.turn_id == first.persisted_message_id
+    assert rig.store.current_library_activity_turn_id(rig.session.id) == first.id
+    assert rig.store._preceding_user_text(reply.id) == first.content
+
+
+def test_a_chat_holding_only_a_request_still_has_a_turn_opener(rig):  # noqa: F811
+    session = rig.store.create_session(title="agents only")
+    asked = rig.store.append_message(
+        session.id, role=USER, content=TASK,
+        metadata=MessageMetadata(origin="queued_delegation"),
+    )
+    reply = rig.store.append_message(session.id, role=ASSISTANT, content="reported")
+    assert rig.store.current_library_activity_turn_id(session.id) == asked.id
+    assert rig.store._preceding_user_text(reply.id) is None
+
+
 def test_rewind_lists_only_the_users_own_prompts(rig):  # noqa: F811
     from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
@@ -443,3 +507,18 @@ def test_saving_a_temporary_chat_drops_the_private_run_link(rig):  # noqa: F811
         assert rows[1].content == TASK
         assert rows[1].metadata.origin == "queued_delegation"
         assert rows[1].metadata.delegated_run_id is None
+
+
+def test_an_agents_own_fork_drops_the_run_link(rig):  # noqa: F811
+    from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
+
+    _delegated(rig)
+    db = rig.store.persistence.db
+    source = rig.session.persisted_conversation_id
+    copy = db.add_conversation({"title": "copy"})
+    ChatConversationService(db).copy_conversation_active_path(source, copy)
+    [row] = [
+        row for row in db.get_messages_for_conversation(copy) if row["content"] == TASK
+    ]
+    assert is_delegated_message_json(row["metadata_json"])
+    assert MessageMetadata.from_json(row["metadata_json"]).delegated_run_id is None
