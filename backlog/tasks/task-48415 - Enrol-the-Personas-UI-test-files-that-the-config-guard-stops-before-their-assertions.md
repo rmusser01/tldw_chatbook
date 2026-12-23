@@ -62,12 +62,12 @@ The `dictionaries`, `character_editor_avatar` and `persona_visual_identity_pack`
 
 In `character_editor_avatar` four sandboxed tests run after the marked ones in the same process. They read no config, so they are safe today; one that does would need the marker too. Two sibling tests in `persona_visual_identity_pack` still stub `_drain_to_thread` before the editor opens. They pass and match PR 4033, so they were left.
 
-**Hidden failures, not corrected**, all in `deferred_center_views`:
-- `test_inactive_editor_compose_cannot_stall_personas_navigation` asserts that no event-loop gap reaches 0.25 s while Personas opens. It failed in every run (load 90-220). TASK-48431 tracks it. Whether it is a product stall or machine load is not settled.
+**Other failures seen in `deferred_center_views`.** The first was corrected in the test, the rest were not:
+- `test_inactive_editor_compose_cannot_stall_personas_navigation` (an unopened, slow character editor cannot stall opening Personas) failed in every local run and once in CI: 0.315 s against its 0.25 s limit. That is shorter than the fake editor's own 0.35 s delay and the editor was not mounted, so the test's subject was not at fault. With the owner's agreement the delay is now 0.6 s and the limit 0.45 s, the values `test_roleplay_item_list_app.py` already uses. TASK-48431 tracks the cost of opening the screen.
 - `test_first_paint_excludes_the_four_heavy_center_views` (heavy views are absent at first paint), `test_transient_mount_failure_remains_retryable` (a failed mount can be retried) and `test_concurrent_first_use_builds_and_mounts_one_view` (two first uses mount one view) each failed in some runs and passed in others, always as `WaitForScreenTimeout` before the assertion. Load is the likely cause but was not proven.
 - `test_transient_restore_mount_failure_keeps_pending_intent` (a failed view mount during restore keeps the pending restore) failed once with `NoMatches: No nodes match 'TraceCallRecoveryCallout'`, raised in Console's `provider_continuation_recovery.py` `sync_recovery` and re-raised when the test app exited. It passed in four other whole-file runs. Not analysed.
 
-No run of this file has been fully green yet, on any machine.
+The last four passed in the PR's first CI run (Linux), so they are likely load on this Mac.
 
 **Failing on dev, not guard-related, not touched:** two save tests in `test_personas_character_changed.py` (their fake `_save_character_worker` lacks the `submitted_snapshot` argument) and the avatar fallback test in `test_personas_inspector_pane.py` (PR 4149 edits it). Failed in runs made only under heavy load, and not analysed: 7 in `test_persona_buddy_widget.py`, 3 in `test_personas_expression_generate.py`, and private-child timeouts in the two `lore_save`/`lore_search` files and `test_console_roleplay_resume_navigation.py`.
 
