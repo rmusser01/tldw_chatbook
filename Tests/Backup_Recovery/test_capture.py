@@ -497,6 +497,43 @@ def test_native_encrypted_capture_material_remains_available(
     ).read_bytes()
 
 
+@pytest.mark.parametrize("acknowledged", [(), ("credential_missing:not-listed-now",)])
+def test_unused_password_slots_leave_an_encrypted_backup_complete(
+    tmp_path, native_config_capture, monkeypatch, acknowledged
+):
+    """The shipped config names a server and image services before any is set up.
+
+    A script that still acknowledges the slots listed earlier is not refused.
+    """
+    from Tests.RuntimePolicy.test_server_credentials import FakeKeyring
+    from tldw_chatbook.Backup_Recovery import credentials
+    from tldw_chatbook.config import CONFIG_TOML_CONTENT
+    from tldw_chatbook.runtime_policy.server_credentials import (
+        KeyringServerCredentialStore,
+    )
+
+    store = KeyringServerCredentialStore(keyring_backend=FakeKeyring())
+    monkeypatch.setattr(credentials, "_credential_store", lambda: store)
+    module, authority, state, config = native_config_capture
+    config.write_text(CONFIG_TOML_CONTENT, encoding="utf-8")
+    with authority.maintenance(("core", "bootstrap.unbound"), 1) as session:
+        result = module._capture_under_maintenance(
+            session,
+            (config,),
+            state[0].scope_digest,
+            tmp_path / "new.tldw-backup",
+            options={
+                "staging_parent": tmp_path,
+                "credential_mode": "include",
+                "encrypted": True,
+                "acknowledged_credential_issues": acknowledged,
+            },
+            cancel=Event(),
+        )
+    assert result.inventory.complete
+    assert json.loads(result.manifest_bytes)["consistency"] == "coherent"
+
+
 @pytest.mark.parametrize(
     "readable, omitted, consistency",
     [(True, False, "coherent"), (False, False, "partial"), (True, True, "partial")],
@@ -511,9 +548,13 @@ def test_manual_credential_readiness_is_separate_from_snapshot_consistency(
     from tldw_chatbook.Backup_Recovery.capture import CaptureReviewRequired
     from tldw_chatbook.Backup_Recovery.inventory import classify_entries
 
+    def locked(*_args):
+        raise RuntimeError("synthetic-locked-keyring")
+
     backend = FakeKeyring()
-    if readable:
-        backend.set_password("tldw_chatbook_videogen", "minimax", "synthetic-manual")
+    backend.set_password("tldw_chatbook_videogen", "minimax", "synthetic-manual")
+    if not readable:
+        monkeypatch.setattr(backend, "get_password", locked)
     monkeypatch.setattr(
         credentials, "_credential_store", lambda: SimpleNamespace(_keyring=backend)
     )
@@ -544,6 +585,18 @@ def test_manual_credential_readiness_is_separate_from_snapshot_consistency(
                 options=options,
                 cancel=Event(),
             )
+        # Acknowledging all but one is not enough.
+        options["acknowledged_credential_issues"] = review.value.issues[1:]
+        with pytest.raises(CaptureReviewRequired) as partly_reviewed:
+            module._capture_under_maintenance(
+                session,
+                (config,),
+                state[0].scope_digest,
+                tmp_path / "new.tldw-backup",
+                options=options,
+                cancel=Event(),
+            )
+        assert partly_reviewed.value.issues == review.value.issues
         options["acknowledged_credential_issues"] = review.value.issues
         result = module._capture_under_maintenance(
             session,

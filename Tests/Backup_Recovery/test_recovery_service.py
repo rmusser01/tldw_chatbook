@@ -441,14 +441,8 @@ def test_service_replaces_real_stored_data_and_retains_verified_originals(
         old_config = selector.read_bytes()
         acknowledged = ("credential_format_unreadable",)
         if established:
-            import hashlib
-            import tomllib
-
             from Tests.Backup_Recovery.test_replacement import _credential_candidate
-            from tldw_chatbook.Backup_Recovery import bootstrap, credentials
-            from tldw_chatbook.Backup_Recovery.credential_policies import (
-                GENERATION_KEYRINGS,
-            )
+            from tldw_chatbook.Backup_Recovery import bootstrap
 
             candidate, prepared_plan, _, _, _ = _credential_candidate(
                 case, tmp_path, monkeypatch
@@ -465,24 +459,9 @@ def test_service_replaces_real_stored_data_and_retains_verified_originals(
                 cancel=Event(),
             )
             assert bootstrap.startup_permission(selector, tmp_path / "bootstrap")[0]
-            configured = tomllib.loads(selector.read_text())
-            reviewed = []
-            for section, keyring_service, names in GENERATION_KEYRINGS:
-                for name in names:
-                    if name in configured.get(section, {}):
-                        credentials._capture_record(
-                            {
-                                "kind": "generation",
-                                "file": "payload/"
-                                + hashlib.sha256(b"profile:profile:config").hexdigest(),
-                                "service": keyring_service,
-                                "username": name,
-                                "remappable": False,
-                            },
-                            [],
-                            reviewed,
-                        )
-            acknowledged = tuple(reviewed)
+            # The installed config names services whose keyring slots are empty.
+            # They need no acknowledgement, and one given earlier does no harm.
+            acknowledged = ("credential_missing:not-listed-now",)
         service = RecoveryService(tmp_path / "control")
         try:
             inspection = service.start_inspection(

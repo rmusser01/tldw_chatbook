@@ -203,11 +203,43 @@ def test_unused_classification_refuses_uncertain_native_evidence(
             root, inventory, mode="rollback", encrypted=True
         )
         assert issues and all("synthetic secret" not in issue for issue in issues)
-        with pytest.raises((ValueError, __import__("sqlite3").Error)):
+        if fault != "unreadable":  # the database proof itself is uncertain
+            with pytest.raises((ValueError, __import__("sqlite3").Error)):
+                credentials.validate_citation_coverage(
+                    root, (("db.chachanotes.primary", path),), []
+                )
+        assert backend.values == {} and backend.deleted == []
+
+
+@pytest.mark.parametrize("history", [None, "owner"])
+def test_restore_judges_an_omitted_key_without_this_computers_keyring(
+    tmp_path, monkeypatch, history
+):
+    """Recovery mode runs without a keyring; the captured rows alone decide."""
+    from contextlib import nullcontext
+
+    from tldw_chatbook.Backup_Recovery import credentials
+
+    with native_citation_payload(tmp_path, monkeypatch, history) as (
+        root,
+        path,
+        _,
+        _,
+        _,
+    ):
+
+        def no_keyring():
+            raise RuntimeError("no secure keyring backend")
+
+        monkeypatch.setattr(credentials, "_credential_store", no_keyring)
+        with (
+            nullcontext()
+            if history is None
+            else pytest.raises(ValueError, match="credential_material_missing")
+        ):
             credentials.validate_citation_coverage(
                 root, (("db.chachanotes.primary", path),), []
             )
-        assert backend.values == {} and backend.deleted == []
 
 
 @pytest.mark.parametrize(

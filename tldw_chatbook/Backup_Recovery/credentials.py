@@ -162,6 +162,11 @@ def _config_server_id(data):
 
 
 def _capture_owned(owner, path, data, staging, material, issues, profile_id=None):
+    """Record the passwords one staged file names or may have.
+
+    A server or service without a named entry only says where a password would be,
+    so those slots are optional: an empty one is not an omission.
+    """
     relative = path.relative_to(staging).as_posix()
     scope = {"profile_id": profile_id} if profile_id is not None else {}
     if owner == "mcp.targets":
@@ -203,6 +208,7 @@ def _capture_owned(owner, path, data, staging, material, issues, profile_id=None
                     },
                     material,
                     issues,
+                    optional=purpose is None,
                 )
     if owner in CONFIG_OWNERS:
         server_id = _config_server_id(data)
@@ -220,6 +226,7 @@ def _capture_owned(owner, path, data, staging, material, issues, profile_id=None
                     },
                     material,
                     issues,
+                    optional=True,
                 )
         for section, service, names in GENERATION_KEYRINGS:
             values = data.get(section, {})
@@ -236,7 +243,7 @@ def _capture_owned(owner, path, data, staging, material, issues, profile_id=None
                     },
                     material,
                     issues,
-                    optional=name not in values,
+                    optional=True,
                 )
         _capture_encrypted(data, relative, material, issues)
 
@@ -1107,6 +1114,8 @@ def validate_citation_coverage(staging, payloads, records, *, _mobile_partition=
 
     Payload paths come from installed inventory or verified archive declarations.
     Neither an archive record nor a caller flag can declare a key unused.
+    The captured rows alone decide: this computer's keyring says nothing about
+    the archive, and recovery mode runs without one. Capture already read it.
     """
     from .sqlite_validation import _check, _open_installed_candidate
 
@@ -1146,17 +1155,6 @@ def validate_citation_coverage(staging, payloads, records, *, _mobile_partition=
                 ):
                     continue
                 if not _unused_citation_reference(source, key_id):
-                    raise ValueError("credential_material_missing")
-                record = {
-                    "kind": "citation",
-                    "service": CITATION_SERVICE,
-                    "username": key_id,
-                }
-                try:
-                    missing = _read_scope(record, _credential_store()) is None
-                except Exception:  # noqa: BLE001 - backend errors may contain secret values
-                    raise ValueError("credential_store_unavailable") from None
-                if not missing:
                     raise ValueError("credential_material_missing")
 
 

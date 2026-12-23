@@ -57,6 +57,7 @@ from tldw_chatbook.Chat.citation_trace_models import (
     TraceOrigin,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.DB.citation_fingerprint_policy import fingerprint_bearing_rows_exist
 
 if TYPE_CHECKING:
     from tldw_chatbook.Chat.citation_artifact_ownership import (
@@ -619,10 +620,6 @@ class CitationTraceRepository:
 
     def fingerprint_bearing_rows_exist(self) -> bool:
         """Return whether silently provisioning a replacement key is forbidden."""
-
-        from tldw_chatbook.DB.citation_fingerprint_policy import (
-            fingerprint_bearing_rows_exist,
-        )
 
         return fingerprint_bearing_rows_exist(self.db.get_connection())
 

@@ -2439,7 +2439,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-06, TASK-33620.8.3 (owner rule "expand limits, don't contort
     # code"): 4717 -> 4724 (+7), set_canonical_writes_enabled applies the
     # one-time citation-records answer to the live policy.
-    "tldw_chatbook/Chat/citation_trace_repository.py": 4724,
+    # TASK-48348 (shrink): 4724 -> 4705, the "is the key in use" query moved to
+    # DB/citation_fingerprint_policy.py, where the backup can ask it too.
+    "tldw_chatbook/Chat/citation_trace_repository.py": 4705,
     # 2026-10-29, TASK-34000.28/.40 polish-1a (PR #3259), rebased onto dev
     # 38c9d2edcf: 4,646 -> 4,736 (+90: the filter fast path, kept draft and
     # one-hop link-back on the Notes canvas). Owner rule "expand limits,

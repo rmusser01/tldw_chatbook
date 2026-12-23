@@ -771,14 +771,25 @@ def test_corrupt_durable_evidence_cannot_reopen_or_clear_pending(
             service.close()
 
 
-def test_ordinary_execution_owner_prevents_native_maintenance(tmp_path, monkeypatch):
-    from tldw_chatbook.Backup_Recovery.admission import AdmissionTimeout
+def test_ordinary_execution_owner_prevents_native_consolidation(tmp_path, monkeypatch):
+    """An idle Console admits maintenance, but its run store cannot be consolidated."""
+    from tldw_chatbook.DB.console_execution_owner import ConsoleExecutionBusy
 
-    with (
-        pytest.raises(AdmissionTimeout),
-        prepared(tmp_path, monkeypatch, ordinary_execution=True),
+    with prepared(tmp_path, monkeypatch, ordinary_execution=True) as (
+        session,
+        journal,
+        config,
+        _,
+        preview,
+        inventory,
+        _,
     ):
-        pytest.fail("ordinary execution ownership must prevent maintenance admission")
+        prepare(session, journal, config, preview, inventory)
+        with (
+            pytest.raises(ConsoleExecutionBusy),
+            session.mobile_consolidation_owner(journal, "db.agent_runs"),
+        ):
+            pytest.fail("a running Console must keep its run store")
 
 
 @pytest.mark.parametrize(
