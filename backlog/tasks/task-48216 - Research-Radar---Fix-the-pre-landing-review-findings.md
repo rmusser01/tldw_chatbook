@@ -1,7 +1,7 @@
 ---
 id: TASK-48216
 title: Research Radar - Fix the pre-landing review findings
-status: In Progress
+status: Done
 created_date: 2026-12-22 08:00
 labels:
 - research-radar
@@ -23,19 +23,19 @@ A review of the whole Research Radar change before landing found cases where a b
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A multi-page window finishes in one check, and a window whose provider total changes on every check still advances.
-- [ ] #2 A new watch revisits seven days by default, so papers announced after a weekend are collected.
-- [ ] #3 One permanently malformed record cannot block a provider: after three checks it is skipped, counted and reported as incomplete coverage.
-- [ ] #4 A due check that makes no request waits for the next interval, and an early Check now does not restart the clock.
-- [ ] #5 Deleting a source or item uses an index for every Radar child lookup, in fresh, upgraded and recovered databases.
-- [ ] #6 Unchanged evidence keeps only its first and latest receipt, and any change is still kept.
-- [ ] #7 One analysis charge sends one request, reasoning models receive and reserve enough output, and three malformed replies in a row stop that watch with a visible reason.
-- [ ] #8 Corrections and retractions reach the same paper in every watch, and later warnings appear in kept, cast and tool copies of a report.
-- [ ] #9 Ordinary feed reports keep their formatting beside a Radar watch.
-- [ ] #10 A confirmed save cannot be cancelled, repeated or left with a stuck dialog, and watchlist names display literally.
-- [ ] #11 The Read view keeps its 44-column reader, except where Feed Items is opened on purpose on a narrow screen.
-- [ ] #12 An older Watchlists backup with 5,000 articles still restores through every Radar migration.
-- [ ] #13 A kept briefing can be cast when no Subscriptions database is open.
+- [x] #1 A multi-page window finishes in one check, and a window whose provider total changes on every check still advances.
+- [x] #2 A new watch revisits seven days by default, so papers announced after a weekend are collected.
+- [x] #3 One permanently malformed record cannot block a provider: after three checks it is skipped, counted and reported as incomplete coverage.
+- [x] #4 A due check that makes no request waits for the next interval, and an early Check now does not restart the clock.
+- [x] #5 Deleting a source or item uses an index for every Radar child lookup, in fresh, upgraded and recovered databases.
+- [x] #6 Unchanged evidence keeps only its first and latest receipt, and any change is still kept.
+- [x] #7 One analysis charge sends one request, reasoning models receive and reserve enough output, and three malformed replies in a row stop that watch with a visible reason.
+- [x] #8 Corrections and retractions reach the same paper in every watch, and later warnings appear in kept, cast and tool copies of a report.
+- [x] #9 Ordinary feed reports keep their formatting beside a Radar watch.
+- [x] #10 A confirmed save cannot be cancelled, repeated or left with a stuck dialog, and watchlist names display literally.
+- [x] #11 The Read view keeps its 44-column reader, except where Feed Items is opened on purpose on a narrow screen.
+- [x] #12 An older Watchlists backup with 5,000 articles still restores through every Radar migration.
+- [x] #13 A kept briefing can be cast when no Subscriptions database is open.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -59,11 +59,14 @@ Every finding was fixed in the function its callers share, with a regression in 
 - **Dialogs:** a confirmed write settles before the dialog can close or accept another press.
 - **Read layout:** the 20-column reader minimum applied at every width. `needs_compact_reader` now limits it to the narrow Feed Items case. A reader opened on a wide screen keeps its width when the window shrinks.
 - **Restore:** every migration step rescanned all rows against one shared step budget, so a v4 backup with 5,000 articles was refused with `sqlite_resource_limit`. Recovery now scans only the source and the result, each with its own budget. The steps match dev's: 556,000 for 5,000 articles.
-- **Repository rules:** the Radar record types moved to `Research_Interop/radar_models.py`, because the database layer may import only model modules. The dialogs joined the wide-screen tier. The app services are read as attributes.
+- **Repository rules:** the Radar record types moved to `Research_Interop/radar_models.py`, because the database layer may import only model modules. The dialogs joined the wide-screen tier, and their styles load on first open (`screen_modal_research_radar.tcss`), because the boot stylesheet was 13 bytes over its limit. The app services are read as attributes.
 
 The wider test run found the read layout, restore, cast and repository-rule problems, not the review.
 
-Checked on 2026-12-22, rebased on dev `@@DEV@@`:
+Checked on 2026-12-22, rebased on dev `3be33fae3c`:
 
-@@CHECKS@@
+- **Final run:** 192 test files plus the slow rollback and settings files, run before the last rebase. 5,948 tests passed. Every failure was then rerun or compared with dev `106ae994d5`; none is a defect in this change.
+- **Time limits:** the machine ran at load 60 to 150, so many tests hit wall-clock limits. The nine rollback, 48 stamp, 46 native76, 28 combined-restore and seven predecessor tests pass with the limits lengthened and their assertions unchanged. The native76 tests also pass on dev that way, at the same CPU cost apart from about two seconds where the seven new migrations run.
+- **Same failures on dev:** 28 content-pane tests and the Chat app-lookup count. The 31 settings failures fail on dev too or pass when rerun. The calendar service row and the Parakeet owner row failed in the run and are fixed on dev by #4346, which this branch now includes.
+- **After the rebase:** the boot stylesheet, module size, layer and Ruff limits pass, and 165 of 168 Radar and workbench tests passed. The other three, in the Radar dialog file, ran out of a 10-second setup wait and pass with a longer one.
 <!-- SECTION:NOTES:END -->
