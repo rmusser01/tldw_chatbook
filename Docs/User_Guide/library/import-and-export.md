@@ -406,7 +406,9 @@ languages the model does not support (Parakeet v2 is English only). When
 activity detection filter is ticked, Auto uses Faster Whisper too, and the
 summary says why. For Faster
 Whisper, Auto uses `[transcription] default_model`: fresh installs use `base`;
-existing configured choices, including `distil-large-v3`, are preserved. Choosing **Faster Whisper**
+existing configured choices, including `distil-large-v3`, are preserved. If that
+setting names another engine's model, such as a Parakeet one, Auto uses `base`.
+Choosing **Faster Whisper**
 explicitly uses the **Transcription model** selection instead. Custom model paths
 are shown as “custom model” in the summary; server imports use server settings.
 Each local Auto submission keeps the engine and model shown beside Start,

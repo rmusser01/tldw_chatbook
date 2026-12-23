@@ -1678,7 +1678,7 @@ class TestIngestJobOptions:
         options = app._ingest_job_options(job)
 
         assert options["transcription_provider"] == "faster-whisper"
-        assert options["transcription_model"] is None
+        assert options["transcription_model"] == "base"  # The configured default.
         assert options["transcription_model_dir"] is None
         assert options["language"] == "fr"
         assert options["transcription_precision"] == "int8"
@@ -3325,7 +3325,7 @@ class TestSubmitLibraryIngestJob:
         # ingest_options should still be preserved on the failed job.
         assert job.ingest_options == {"generic": {"analyze": True}}
 
-    def test_explicit_faster_whisper_retry_overrides_only_provider_and_links_job(
+    def test_explicit_faster_whisper_retry_switches_engine_and_model_and_links_job(
         self,
     ) -> None:
         app = _minimal_app(media_db="present")
@@ -3357,6 +3357,8 @@ class TestSubmitLibraryIngestJob:
             "generic": {"chunk": True},
             "audio_video": {
                 "transcription_provider": "faster-whisper",
+                "transcription_model": "base",
+                "model": "base",
                 "language": "en",
                 "timestamps": True,
             },

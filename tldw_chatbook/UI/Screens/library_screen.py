@@ -353,7 +353,7 @@ from ...Local_Ingestion.parakeet_v2_artifact import (
     run_parakeet_v2_provision,
 )
 from ...Library.transcription_readiness import configured_auto_transcription, freeze_audio_options, note_auto_readiness
-from ...Local_Ingestion.stt_batch_routing import resolve_batch_stt_route
+from ...Local_Ingestion.stt_batch_routing import resolve_batch_stt_route, whisper_model_or_base
 from ...Notes.note_folder_models import (
     FOLDER_CONFLICT_COPY,
     FolderCapabilityError,
@@ -622,8 +622,8 @@ def _read_library_ingest_options_from_config() -> dict[str, Any]:
         "transcribe_cpp_configured": bool(
             get_cli_setting("transcription.transcribe_cpp", "model_path", None)
         ),
-        "transcription_default_model": (
-            get_cli_setting("transcription.default_model", "base") or "base"
+        "transcription_default_model": whisper_model_or_base(
+            get_cli_setting("transcription.default_model", "base")
         ),
         "transcription_auto": configured_auto_transcription(),
         "generic_form_fields": generic_form_fields,
@@ -28367,7 +28367,7 @@ class LibraryScreen(BaseAppScreen):
             return
         self._set_library_external_status(error or "", busy=False)
         if error:
-            self.app_instance.notify(error, severity="error")
+            self.app_instance.notify(error, severity="error", markup=False)
             return
         self._do_submit_ingest(
             source,

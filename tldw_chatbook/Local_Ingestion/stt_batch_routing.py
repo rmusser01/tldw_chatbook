@@ -20,6 +20,7 @@ _PARAKEET_PROVIDER = "parakeet-onnx"
 _PARAKEET_MLX_PROVIDER = "parakeet-mlx"
 _TRANSCRIBE_CPP_PROVIDER = "transcribe-cpp"
 _AUTO_LANGUAGE = "auto"
+_OTHER_ENGINE_MODELS = ("parakeet", "nemo-parakeet", "canary", "qwen2-audio")
 # Qodo review (task-1301 PR #1184): this set used to be a hand-duplicated
 # copy of tldw_chatbook.STT.routing's validated-v3 allowlist. Now sourced
 # from the one canonical declaration -- but batch routing's own gate is not
@@ -48,6 +49,25 @@ class BatchSTTRoute:
     precision: str
     local_files_only: bool
     reason: str
+
+
+def whisper_model_or_base(configured: object) -> str:
+    """Return the configured default model if Faster Whisper can load it.
+
+    ``transcription.default_model`` is shared by every engine, and the first-run
+    wizard writes the chosen engine's own model there.
+
+    Args:
+        configured: The raw ``transcription.default_model`` setting.
+
+    Returns:
+        The setting, or ``base`` when it is unusable or names another engine's model.
+    """
+    if not isinstance(configured, str) or not configured.strip():
+        return "base"
+    if Path(configured).name.lower().startswith(_OTHER_ENGINE_MODELS):
+        return "base"
+    return configured.strip()
 
 
 def resolve_batch_stt_model(
@@ -214,7 +234,7 @@ def resolve_batch_stt_route(
 def freeze_batch_stt_options(
     options: Mapping[str, Any],
     *,
-    default_model: str | None,
+    default_model: str,
     default_provider: object | None = None,
     parakeet_mlx_model: str | None = None,
     parakeet_mlx_ready: bool = True,
@@ -226,9 +246,7 @@ def freeze_batch_stt_options(
 
     Args:
         options: Audio/video import options; never modified.
-        default_model: Configured Whisper model for Auto. ``None`` leaves an
-            Auto request that resolves to Faster Whisper untouched, so the
-            worker reads the model itself.
+        default_model: Configured Whisper model for Auto.
         default_provider: The configured ``transcription.default_provider``.
         parakeet_mlx_model: The configured Parakeet MLX model name.
         parakeet_mlx_ready: Whether Parakeet MLX and its model are installed.
@@ -257,8 +275,6 @@ def freeze_batch_stt_options(
             vad_filter=bool(options.get("vad_filter")),
         ).provider
         if provider == _FASTER_WHISPER_PROVIDER:
-            if default_model is None:
-                return frozen
             frozen["transcription_model"] = frozen["model"] = default_model
         if provider == _PARAKEET_PROVIDER:
             # Greyed out under Auto: values left from an earlier explicit
@@ -364,6 +380,8 @@ def _is_parakeet_v3(model: str) -> bool:
 
 def _parakeet_mlx_languages(model: str | None) -> frozenset[str] | set[str]:
     """Return the languages a Parakeet MLX model serves; only v3 is multilingual."""
+    if model is not None and not isinstance(model, str):
+        raise BatchSTTRoutingError("The Parakeet MLX model must be a string.")
     if _is_parakeet_v3(model or PARAKEET_MLX_DEFAULT_MODEL):
         return _PARAKEET_V3_LANGUAGES
     return {"en"}

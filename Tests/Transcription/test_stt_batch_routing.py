@@ -443,3 +443,11 @@ def test_without_a_readable_config_only_the_model_name_counts(
         parakeet_mlx_model=model,
     )
     assert (route.provider == "parakeet-mlx") is speaks_german
+
+
+@pytest.mark.parametrize("model", [3, ["x"]])
+def test_a_damaged_parakeet_mlx_model_name_is_a_routing_error(model) -> None:
+    with pytest.raises(BatchSTTRoutingError, match="model"):
+        resolve_batch_stt_route(
+            provider="parakeet-mlx", language="en", parakeet_mlx_model=model
+        )

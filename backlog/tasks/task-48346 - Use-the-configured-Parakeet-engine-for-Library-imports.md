@@ -47,6 +47,7 @@ Library batch routing never read `transcription.default_provider`: Auto was hard
 - A model's languages come from its own `config.json` when it is a local folder, else from its name.
 - A model loaded from a local folder is recorded as "custom model"; provenance refuses paths.
 - A failed Parakeet MLX import offers Retry and Retry with faster-whisper.
+- `transcription.default_model` is shared by all engines, and the first-run wizard writes the chosen engine's own model there. When it names another engine's model, Auto's Faster Whisper fallback and the retry use `base` instead of asking Faster Whisper for a Parakeet model. The retry uses the configured model, not the greyed-out field.
 
 Verified on 2026-12-22 on `fix/import-respects-parakeet` (from dev 106ae994d5) in the real app with real models and a scratch profile. A 377-second recording of a 1,106-word script came back word for word through Parakeet MLX. A short clip, a video and a clip just over the 120-second chunk length also matched their script. A corrupt file was refused. German, translation and a missing model behaved as the criteria say.
 
@@ -55,3 +56,5 @@ After the review fixes, checked again in the real app: Auto without the model (s
 The `parakeet-onnx` Auto route is covered by tests only; its package was not installed.
 
 Main files: `Local_Ingestion/stt_batch_routing.py`, `Library/transcription_readiness.py`, `Library/library_ingest_state.py`, `Library/ingest_capabilities.py`, `Local_Ingestion/audio_processing.py`, `app_ingest_queue.py`, `UI/Screens/library_screen.py`. ADR-025 amended.
+
+After a second local review, checked again on 2026-12-23 with a wizard-written profile (`default_model` naming Parakeet, model not downloaded): the form showed "Faster Whisper · base (Auto; Parakeet MLX is not set up)", Start was accepted and transcription began; the run was stopped before it finished. The first readiness check for a job the form did not freeze still runs on the UI thread.

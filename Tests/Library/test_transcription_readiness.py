@@ -615,6 +615,118 @@ def test_auto_falls_back_to_faster_whisper_and_says_so(monkeypatch, reason):
     assert frozen["transcription_provider"] == "parakeet-mlx"
 
 
+def _transcription_config(monkeypatch, **settings):
+    config = {f"transcription.{key}": value for key, value in settings.items()}
+
+    def read(section, *rest):
+        # get_cli_setting takes ("section.key", default) or (section, key, default).
+        key, default = rest if len(rest) == 2 else (None, *rest)
+        return config.get(f"{section}.{key}" if key else section, default)
+
+    monkeypatch.setattr("tldw_chatbook.config.get_cli_setting", read)
+    return read
+
+
+@pytest.mark.parametrize(
+    ("saved", "expected"),
+    [
+        (MLX_V2, "base"),
+        ("nemo-parakeet-tdt-0.6b-v2", "base"),
+        ("nvidia/canary-1b-flash", "base"),
+        ("Qwen2-Audio-7B-Instruct", "base"),
+        (" large-v3 ", "large-v3"),
+        ("org/whisper-canary-calls", "org/whisper-canary-calls"),
+        ("", "base"),
+        (None, "base"),
+        (3, "base"),
+    ],
+)
+def test_the_faster_whisper_fallback_never_gets_another_engines_model(
+    monkeypatch, saved, expected
+):
+    """The first-run wizard saves the chosen engine's own model as the default."""
+    from tldw_chatbook.Library import transcription_readiness as readiness
+    from tldw_chatbook.UI.Screens import library_screen
+
+    read = _transcription_config(
+        monkeypatch, default_provider="parakeet-mlx", default_model=saved
+    )
+    monkeypatch.setattr(library_screen, "get_cli_setting", read)
+    monkeypatch.setattr(
+        readiness, "check_parakeet_mlx", lambda model: (_ for _ in ()).throw(OSError())
+    )
+
+    captured = library_screen._read_library_ingest_options_from_config()
+    owner = SimpleNamespace(
+        _transcription_auto=readiness.check_auto_transcription(
+            captured["transcription_auto"]
+        ),
+        _transcription_default_model=captured["transcription_default_model"],
+    )
+    for frozen in (
+        readiness.freeze_audio_options(owner, {}),
+        readiness.freeze_queued_options({}),
+        readiness.freeze_queued_options({"language": "de"}),
+    ):
+        assert (frozen["transcription_provider"], frozen["model"]) == (
+            "faster-whisper",
+            expected,
+        )
+
+
+@pytest.mark.parametrize(
+    ("job", "expected"),
+    [
+        ({"transcription_provider": "parakeet-mlx", "model": "base"}, "large-v3"),
+        ({"transcription_provider": "faster-whisper", "model": "small.en"}, "small.en"),
+        ({}, "large-v3"),
+    ],
+)
+def test_retry_with_faster_whisper_uses_the_configured_model(
+    monkeypatch, tmp_path, job, expected
+):
+    """The model field is greyed out for other engines: its value is no choice."""
+    from tldw_chatbook.app_ingest_queue import LibraryIngestQueueMixin
+    from tldw_chatbook.Library.library_ingest_jobs import LibraryIngestJobRegistry
+
+    _transcription_config(monkeypatch, default_model="large-v3")
+    registry = LibraryIngestJobRegistry()
+    failed = registry.submit(
+        source_path=str(tmp_path / "clip.wav"), ingest_options={"audio_video": job}
+    )
+    registry.mark_failed(failed.job_id, error="model failed")
+    app = SimpleNamespace(library_ingest_jobs=registry, media_db=None)
+
+    retried = LibraryIngestQueueMixin.retry_library_ingest_job(
+        app, failed.job_id, transcription_provider="faster-whisper"
+    )
+
+    options = retried.ingest_options["audio_video"]
+    assert options["transcription_provider"] == "faster-whisper"
+    assert options["model"] == expected
+
+
+@pytest.mark.parametrize("saved", ["Parakeet-MLX", " parakeet-mlx "])
+def test_the_configured_engine_name_ignores_case_and_spaces(monkeypatch, saved):
+    from tldw_chatbook.Library import transcription_readiness as readiness
+
+    _transcription_config(monkeypatch, default_provider=saved)
+    auto = readiness.configured_auto_transcription()
+    assert auto["default_provider"] == "parakeet-mlx"
+
+
+def test_a_paused_model_store_means_parakeet_mlx_is_not_ready(monkeypatch):
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+    from tldw_chatbook.Library import transcription_readiness as readiness
+
+    def paused(model):
+        raise RecoveryRequired("storage_locally_paused")
+
+    monkeypatch.setattr(readiness, "check_parakeet_mlx", paused)
+    auto = {"default_provider": "parakeet-mlx", "parakeet_mlx_model": MLX_V2}
+    assert readiness.check_auto_transcription(auto)["parakeet_mlx_ready"] is False
+
+
 def test_auto_engines_other_than_parakeet_mlx_are_not_probed(monkeypatch):
     from tldw_chatbook.Library import transcription_readiness as readiness
 

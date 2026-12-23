@@ -64,8 +64,11 @@ def configured_auto_transcription() -> dict[str, Any]:
     model = get_cli_setting("transcription.parakeet_model", None)
     if not isinstance(model, str) or not model.strip():
         model = PARAKEET_MLX_DEFAULT_MODEL
+    provider = get_cli_setting("transcription.default_provider", None)
+    if isinstance(provider, str):
+        provider = provider.strip().lower()
     return {
-        "default_provider": get_cli_setting("transcription.default_provider", None),
+        "default_provider": provider,
         "parakeet_mlx_model": model,
     }
 
@@ -87,7 +90,7 @@ def check_auto_transcription(auto: Mapping[str, Any]) -> dict[str, Any]:
         return dict(auto)
     try:
         check_parakeet_mlx(auto["parakeet_mlx_model"])
-    except (TranscriptionReadinessError, OSError):
+    except (RuntimeError, OSError):  # Also a model store paused for a backup.
         return {**auto, "parakeet_mlx_ready": False}
     return {**auto, "parakeet_mlx_ready": True}
 
@@ -162,9 +165,37 @@ def freeze_queued_options(options: Mapping[str, Any]) -> dict[str, Any]:
     ):
         auto = configured_auto_transcription()
         if provider == "default":
+            # ponytail: the queue calls this on the UI thread, so the first check
+            # in a session can pause it briefly; resolve in the worker if noticed.
             auto = check_auto_transcription(auto)
-        return freeze_batch_stt_options(options, default_model=None, **auto)
+        return freeze_batch_stt_options(
+            options, default_model=configured_whisper_model(), **auto
+        )
     return options
+
+
+def configured_whisper_model() -> str:
+    """Return the Whisper model Auto and a Faster Whisper retry use."""
+    from tldw_chatbook.config import get_cli_setting
+    from tldw_chatbook.Local_Ingestion.stt_batch_routing import whisper_model_or_base
+
+    return whisper_model_or_base(get_cli_setting("transcription.default_model", "base"))
+
+
+def faster_whisper_retry_options(options: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a failed job's audio options, switched to Faster Whisper.
+
+    Args:
+        options: The failed job's audio/video options; never modified.
+
+    Returns:
+        A copy naming Faster Whisper. A job that ran on another engine gets the
+        configured model: its own model field was greyed out in the form.
+    """
+    retry = {**options, "transcription_provider": "faster-whisper"}
+    if options.get("transcription_provider") != "faster-whisper":
+        retry["model"] = retry["transcription_model"] = configured_whisper_model()
+    return retry
 
 
 def check_parakeet_mlx(model: str) -> None:

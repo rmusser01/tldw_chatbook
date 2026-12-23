@@ -149,7 +149,8 @@ model.
   the Hugging Face cache, or set `parakeet_model` to its local folder.
 - When semantic `default` selects faster-whisper, the model picker stays
   disabled, so cache the model configured as `[transcription].default_model`
-  (normally `base`) before choosing **Start ingest**.
+  (normally `base`, also when that setting names another engine's model) before
+  choosing **Start ingest**.
 - For exact `faster-whisper`, cache the exact model selected in the Library
   model picker before choosing **Start ingest**.
 
