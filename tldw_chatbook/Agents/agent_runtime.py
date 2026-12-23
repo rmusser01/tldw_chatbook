@@ -166,6 +166,7 @@ def safe_utc_timestamp(wall_clock: Callable[[], datetime]) -> str:
 FENCE_OPEN = "```tool_call"
 _FENCE_CLOSE = "```"
 _TAG_LINE_END = re.compile(r"[^\S\n]*\n")  # the parser's rule: whitespace, then LF
+_TAG_PADDING = re.compile(r"[^\S\r\n]*")  # StreamGate's, and the cut-off fence's
 
 STREAM_TOOL_CALL = "tool_call"
 STREAM_TEXT = "text"
@@ -358,7 +359,7 @@ def strip_trailing_open_fence(text: str) -> str:
     if idx == -1:
         return text
     after = text[idx + len(FENCE_OPEN) :]
-    after = after[re.match(r"[^\S\r\n]*", after).end() :]  # padding, as StreamGate
+    after = after[_TAG_PADDING.match(after).end() :]
     if after[:1] not in ("", "\n", "\r"):
         return text
     if _FENCE_CLOSE in after.lstrip("\r\n"):

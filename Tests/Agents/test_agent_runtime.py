@@ -1816,6 +1816,9 @@ _PADDED_CUT_OFF = 'So far: 43.\n```tool_call  \n{"name": "calculator", "argu'
 _UNCLOSED_THEN_PROSE = (
     'So far: 43.\n```tool_call\n{"name": "t", "arguments": {}}\nThe answer is 43.'
 )
+#: Round 9: a fence's close is also the next tag's backticks; the scan resumes
+#: after the close, so that "tag" is plain text.
+_SHARED_TAIL = 'tool_call\n{"name": "u", "arguments": {}}\n```'
 
 
 @pytest.mark.parametrize(
@@ -1834,6 +1837,7 @@ _UNCLOSED_THEN_PROSE = (
         (_NONE_OFFERED, _LOOK_ALIKE, _LOOK_ALIKE),
         (_NONE_OFFERED, _PADDED_CUT_OFF, "So far: 43."),
         (_NONE_OFFERED, _UNCLOSED_THEN_PROSE, "So far: 43."),
+        (_NONE_OFFERED, _WRAP_FENCE + _SHARED_TAIL, _SHARED_TAIL),
     ],
     ids=[
         "prose-around",
@@ -1845,6 +1849,7 @@ _UNCLOSED_THEN_PROSE = (
         "look-alike",
         "padded-cut-off",
         "unclosed-then-prose",
+        "shared-backticks",
     ],
 )
 def test_a_budget_wrap_up_never_closes_on_a_tool_fence(first, wrap, closing):
@@ -1858,6 +1863,32 @@ def test_a_budget_wrap_up_never_closes_on_a_tool_fence(first, wrap, closing):
     out = run(turns, config=replace(CFG, budget=RunBudget(max_model_turns=1)))
 
     assert out.status == RUN_STUCK and out.final_text == closing
+
+
+@pytest.mark.parametrize(
+    "wrap", [_CUT_OFF, _UNCLOSED_THEN_PROSE], ids=["cut-off", "unclosed-then-prose"]
+)
+def test_a_streamed_wrap_up_shows_its_summary_without_the_fence(wrap):
+    """TASK-48402 review round 9: on a streaming provider the gate released the
+    cut-off fence into the bubble, and the stuck row then dropped the clean
+    summary because the bubble already contained its words."""
+    from tldw_chatbook.Agents.agent_stream import StreamGate
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+
+    turns = [
+        _calc_turn(0, _NONE_OFFERED, "The answer is 42.\n"),
+        ModelTurn(text=wrap, offered_tool_names=frozenset()),
+    ]
+    out = run(turns, config=replace(CFG, budget=RunBudget(max_model_turns=1)))
+    gate = StreamGate()
+    bubble = "".join(gate.feed(wrap[i : i + 5]) for i in range(0, len(wrap), 5))
+    bubble += gate.flush_tail()
+    row = ConsoleChatController._without_duplicated_summary(
+        ConsoleChatController._agent_failure_visible_copy(out), out.final_text, bubble
+    )
+
+    assert bubble == out.final_text == "So far: 43."
+    assert row == "Agent run stuck: model-turn budget exhausted."
 
 
 def test_a_turn_of_a_thousand_fences_keeps_its_answer():
