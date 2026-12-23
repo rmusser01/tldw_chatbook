@@ -1,0 +1,11 @@
+{
+  "deadline_ms": 1900000000000,
+  "payload": {
+    "action": "set_filter",
+    "filter_text": "voice failed",
+    "persist": true
+  },
+  "request_id": "logs-cmd-3b",
+  "type": "logs.command.request",
+  "version": 2
+}

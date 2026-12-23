@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import struct
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -14,23 +15,24 @@ from tldw_chatbook.Canvas.control_protocol import (
     CONTROL_PROTOCOL_VERSION,
     CanvasControlBroker,
     CanvasControlClient,
-    ControlMessage,
     ControlProtocolError,
     decode_control_frame,
     encode_control_frame,
 )
 from tldw_chatbook.Logs.protocol import (
+    FIXTURE_REQUEST_DEADLINE_MS,
     LOGS_PROTOCOL_SCHEMA_VERSION,
     MAX_LOGS_FILTER_TEXT_CHARS,
     LogsChangedEvent,
     LogsCommandRequest,
     LogsCommandResponse,
+    LogsCopyView,
     LogsProtocolHandler,
     LogsSnapshotRequest,
     LogsSnapshotResponse,
     export_logs_protocol_fixtures,
 )
-from tldw_chatbook.Utils.logs_service import LogsViewService
+from tldw_chatbook.Utils.logs_service import LogsCopyPayload, LogsViewService
 
 FIXTURES_DIR = (
     Path(__file__).resolve().parents[1] / "fixtures" / "protocol" / "logs"
@@ -51,8 +53,10 @@ def test_logs_protocol_fixtures_reproduce_byte_for_byte_and_decode_cleanly() -> 
     """Every committed fixture under Tests/fixtures/protocol/logs/ matches the exporter."""
     expected = export_logs_protocol_fixtures()
     assert FIXTURES_DIR.is_dir(), f"Missing fixture directory {FIXTURES_DIR}"
+    assert (FIXTURES_DIR / "README.md").is_file(), "Missing Logs protocol fixture README.md"
 
     committed_names = sorted(path.name for path in FIXTURES_DIR.glob("*.json"))
+    assert len(committed_names) == 28
     assert committed_names == sorted(expected.keys()), (
         "Committed Logs protocol fixtures drifted from export_logs_protocol_fixtures()"
     )
@@ -72,12 +76,12 @@ def test_logs_protocol_fixtures_reproduce_byte_for_byte_and_decode_cleanly() -> 
             + "\n"
         )
         assert raw_text == canonical, (
-            f"Fixture {filename} is out of date; regenerate via write_logs_protocol_fixtures"
+            f"Fixture {filename} is out of date; regenerate via python -m tldw_chatbook.Logs.protocol"
         )
         loaded = json.loads(raw_text)
         if filename == "logs_invalid_commands.json":
             assert loaded["schema_version"] == LOGS_PROTOCOL_SCHEMA_VERSION
-            assert len(loaded["cases"]) >= 5
+            assert len(loaded["cases"]) >= 6
             for case in loaded["cases"]:
                 with pytest.raises(
                     ControlProtocolError, match=f"^{case['expected_error']}$"
@@ -94,6 +98,16 @@ def test_logs_protocol_fixtures_reproduce_byte_for_byte_and_decode_cleanly() -> 
         reencoded = encode_control_frame(decoded)
         assert struct.unpack(">I", reencoded[:4])[0] == len(reencoded) - 4
         assert reencoded[4:] == compact_bytes
+
+        if decoded.message_type.endswith(".request"):
+            assert decoded.deadline_ms == FIXTURE_REQUEST_DEADLINE_MS
+        else:
+            assert decoded.deadline_ms is None
+
+        if decoded.message_type == "control.error":
+            assert filename == "logs_control_error_response.json"
+            assert decoded.payload == {"code": "invalid_logs_action"}
+            continue
 
         # And through its strongly-typed Python model.
         model_cls = model_by_type[decoded.message_type]
@@ -195,6 +209,7 @@ def test_logs_protocol_handler_drives_service_without_textual_or_app() -> None:
     evt = handler.ingest_record(
         "CRITICAL", "tldw.app.db", "2026-12-23 09:00:04 - tldw.app.db - CRITICAL - secret-free"
     )
+    assert evt is not None
     evt_payload = evt.to_payload()
     assert set(evt_payload) == {
         "revision",
@@ -275,6 +290,112 @@ def test_logs_command_validation_rejects_malformed_inputs(
 
 
 @pytest.mark.unit
+def test_logs_protocol_handler_ingest_record_dedups_seeded_sequences() -> None:
+    """Live ingest skips records already covered by ``seeded_through``."""
+    records = _sample_records()
+    service = LogsViewService(
+        read_buffer_snapshot=lambda: (len(records), records),
+        read_all_lines=lambda: tuple(msg for _l, _n, msg in records),
+        read_setting=lambda _s, _k, default=None: default,
+        save_settings=lambda _u: None,
+    )
+    handler = LogsProtocolHandler(service)
+    snap = handler.handle_snapshot(LogsSnapshotRequest(reseed=True))
+    assert snap.seeded_through == 4
+    rev_after_seed = handler.revision
+
+    # Sequence <= seeded_through is already in the buffer and must be ignored.
+    assert (
+        handler.ingest_record(
+            "ERROR", "tldw.app.tts", records[-1][2], sequence=4
+        )
+        is None
+    )
+    assert (
+        handler.ingest_record(
+            "INFO", "tldw.app.boot", records[1][2], sequence=2
+        )
+        is None
+    )
+    assert handler.revision == rev_after_seed
+    assert len(service.records) == 4
+
+    # Sequence > seeded_through appends and advances revision.
+    evt = handler.ingest_record(
+        "ERROR",
+        "tldw.app.live",
+        "2026-12-23 09:00:05 - tldw.app.live - ERROR - new live row",
+        sequence=5,
+    )
+    assert evt is not None
+    assert evt.total_buffered == 5
+    assert evt.revision == rev_after_seed + 1
+
+
+@pytest.mark.unit
+def test_logs_copy_view_truncates_oldest_lines_within_byte_budget() -> None:
+    """Oversized copy replies trim oldest lines honestly instead of faulting the frame."""
+    lines = [
+        f"2026-12-23 09:00:0{i} - tldw.test - INFO - café line {i} " + ("x" * 20)
+        for i in range(6)
+    ]
+    raw_text = "\n".join(lines)
+    payload = LogsCopyPayload(
+        ok=True,
+        text=raw_text,
+        count=len(lines),
+        notice="Copied 6 log lines",
+    )
+    budget = len(lines[-1].encode("utf-8")) + len(lines[-2].encode("utf-8")) + 4
+    view = LogsCopyView.from_copy_payload(payload, max_bytes=budget)
+    assert view.ok is True
+    assert len(view.text.encode("utf-8")) <= budget
+    assert lines[-1] in view.text
+    assert lines[-2] in view.text
+    assert lines[0] not in view.text
+    assert view.count == 2
+    assert "trimmed to" in view.notice
+
+    # Even a single line larger than budget stays within max_bytes.
+    tiny = LogsCopyView.from_copy_payload(payload, max_bytes=12)
+    assert len(tiny.text.encode("utf-8")) <= 12
+    assert "trimmed to" in tiny.notice
+
+
+@pytest.mark.unit
+def test_logs_filter_text_bound_counts_unicode_code_points() -> None:
+    """MAX_LOGS_FILTER_TEXT_CHARS counts Unicode code points, matching Rust .chars().count()."""
+    ok_text = "é" * MAX_LOGS_FILTER_TEXT_CHARS
+    assert len(ok_text.encode("utf-8")) == MAX_LOGS_FILTER_TEXT_CHARS * 2
+    req = LogsCommandRequest(action="set_filter", filter_text=ok_text)
+    assert req.filter_text == ok_text
+
+    with pytest.raises(ControlProtocolError, match="^invalid_logs_filter_text$"):
+        LogsCommandRequest(action="set_filter", filter_text="é" * (MAX_LOGS_FILTER_TEXT_CHARS + 1))
+
+
+@pytest.mark.unit
+def test_logs_protocol_models_reject_missing_fields_with_protocol_error() -> None:
+    """Missing required payload keys raise ControlProtocolError, never raw KeyError."""
+    fixtures = export_logs_protocol_fixtures()
+
+    snap_payload = dict(fixtures["logs_snapshot_response_empty.json"]["payload"])
+    snap_payload.pop("header_label")
+    with pytest.raises(ControlProtocolError, match="^missing_payload_field$"):
+        LogsSnapshotResponse.from_payload(snap_payload)
+
+    cmd_payload = dict(fixtures["logs_command_set_level_response.json"]["payload"])
+    cmd_payload.pop("accepted")
+    with pytest.raises(ControlProtocolError, match="^missing_payload_field$"):
+        LogsCommandResponse.from_payload(cmd_payload)
+
+    evt_payload = dict(fixtures["logs_changed_event.json"]["payload"])
+    evt_payload.pop("pending_while_paused")
+    with pytest.raises(ControlProtocolError, match="^missing_payload_field$"):
+        LogsChangedEvent.from_payload(evt_payload)
+
+
+@pytest.mark.unit
 def test_logs_snapshot_response_rejects_bad_schema_or_inconsistent_counts() -> None:
     base = export_logs_protocol_fixtures()["logs_snapshot_response_empty.json"]["payload"]
 
@@ -289,6 +410,92 @@ def test_logs_snapshot_response_rejects_bad_schema_or_inconsistent_counts() -> N
     bad_error_idx = dict(base, error_row_indices=[0])
     with pytest.raises(ControlProtocolError, match="^invalid_payload_field$"):
         LogsSnapshotResponse.from_payload(bad_error_idx)
+
+    # Non-string unhashable header_status must raise ControlProtocolError, not TypeError.
+    bad_header_status = dict(base, header_status=["ready"])
+    with pytest.raises(ControlProtocolError, match="^invalid_payload_field$"):
+        LogsSnapshotResponse.from_payload(bad_header_status)
+
+    # Snapshot cross-field invariants.
+    populated = export_logs_protocol_fixtures()["logs_snapshot_response_populated.json"]["payload"]
+    bad_visible = dict(populated, visible_total=0)
+    with pytest.raises(ControlProtocolError, match="^invalid_payload_field$"):
+        LogsSnapshotResponse.from_payload(bad_visible)
+
+    bad_is_empty = dict(populated, is_empty=True)
+    with pytest.raises(ControlProtocolError, match="^invalid_payload_field$"):
+        LogsSnapshotResponse.from_payload(bad_is_empty)
+
+    bad_error_count = dict(populated, error_count=99)
+    with pytest.raises(ControlProtocolError, match="^invalid_payload_field$"):
+        LogsSnapshotResponse.from_payload(bad_error_count)
+
+
+@pytest.mark.unit
+def test_logs_protocol_handler_async_yields_backfill_and_offloads_persistence() -> None:
+    """Async handler yields between backfill chunks and offloads config writes off-loop."""
+
+    async def scenario() -> None:
+        records = tuple(
+            (
+                "ERROR" if idx % 2 else "INFO",
+                f"tldw.chunk.{idx}",
+                f"2026-12-23 09:00:0{idx} - tldw.chunk.{idx} - INFO - row {idx}",
+            )
+            for idx in range(6)
+        )
+        main_tid = threading.get_ident()
+        write_tids: list[int] = []
+
+        service = LogsViewService(
+            mount_seed_records=2,
+            backfill_chunk_records=2,
+            read_buffer_snapshot=lambda: (len(records), records),
+            read_all_lines=lambda: tuple(msg for _l, _n, msg in records),
+            read_setting=lambda _s, _k, default=None: default,
+            save_settings=lambda _u: write_tids.append(threading.get_ident()),
+        )
+        handler = LogsProtocolHandler(service)
+
+        # Verify a sibling coroutine gets scheduled during chunked backfill yields.
+        sibling_ticks = 0
+        stop_sibling = False
+
+        async def sibling() -> None:
+            nonlocal sibling_ticks
+            while not stop_sibling:
+                sibling_ticks += 1
+                await asyncio.sleep(0)
+
+        ticker = asyncio.create_task(sibling())
+        try:
+            snap_msg = await handler.handle_message_async(
+                LogsSnapshotRequest(reseed=True).to_control_message("req-async-1")
+            )
+            stop_sibling = True
+            await ticker
+        finally:
+            if not ticker.done():
+                ticker.cancel()
+
+        snap = LogsSnapshotResponse.from_control_message(snap_msg)
+        assert snap.total_buffered == 6
+        assert snap.seeded_through == 6
+        assert sibling_ticks >= 2
+
+        # Persistence runs via asyncio.to_thread, never blocking the event loop thread.
+        cmd_msg = await handler.handle_message_async(
+            LogsCommandRequest(action="set_level", level_chip="error").to_control_message(
+                "req-async-2"
+            )
+        )
+        cmd = LogsCommandResponse.from_control_message(cmd_msg)
+        assert cmd.accepted is True
+        assert cmd.persisted is True
+        assert len(write_tids) == 1
+        assert write_tids[0] != main_tid
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.loopback_network
@@ -313,13 +520,10 @@ def test_logs_protocol_round_trips_over_control_broker_and_coalesces_overflow() 
         await broker.start()
         launch = broker.issue_child("logs-host-1")
 
-        async def dispatch(message: ControlMessage) -> ControlMessage:
-            return handler.handle_message(message)
-
         client = CanvasControlClient(
             launch.environment,
             runtime_snapshot_id="a" * 64,
-            handler=dispatch,
+            handler=handler.handle_message_async,
         )
         try:
             await client.start()
@@ -357,13 +561,14 @@ def test_logs_protocol_round_trips_over_control_broker_and_coalesces_overflow() 
                 )
 
             # 3. Burst 8 logs.changed events past max_queued_events=2: channel stays alive
-            #    and coalesces to the latest revision.
+            #    and coalesces strictly to 1 queued event holding the latest revision.
             for idx in range(8):
                 evt = handler.ingest_record(
                     "ERROR",
                     "tldw.burst",
                     f"2026-12-23 09:05:0{idx} - tldw.burst - ERROR - burst {idx}",
                 )
+                assert evt is not None
                 await client.send_logs_changed_event(evt.to_payload())
 
             # Reconcile via snapshot request (also acts as a barrier proving the
@@ -382,6 +587,56 @@ def test_logs_protocol_round_trips_over_control_broker_and_coalesces_overflow() 
             decoded_evt = LogsChangedEvent.from_control_message(queued_evt)
             assert decoded_evt.revision == handler.revision
             assert decoded_evt.total_buffered == 12
+            with pytest.raises(TimeoutError):
+                await broker.next_event("logs-host-1", timeout=0.05)
+
+            # 4. Fill the bounded canvas.events queue completely (2/2), then push logs.changed:
+            #    logs.changed sits in the coalesced side slot and is never dropped by canvas traffic.
+            await client.send_event(
+                {
+                    "event_id": "c1",
+                    "kind": "canvas.updated",
+                    "canvas_id": "canvas-1",
+                    "revision_id": "rev-1",
+                    "metadata": {},
+                }
+            )
+            await client.send_event(
+                {
+                    "event_id": "c2",
+                    "kind": "canvas.updated",
+                    "canvas_id": "canvas-1",
+                    "revision_id": "rev-2",
+                    "metadata": {},
+                }
+            )
+            after_full_evt = handler.ingest_record(
+                "ERROR",
+                "tldw.burst",
+                "2026-12-23 09:06:00 - tldw.burst - ERROR - after canvas full",
+            )
+            assert after_full_evt is not None
+            await client.send_logs_changed_event(after_full_evt.to_payload())
+
+            # Barrier ensures the broker has processed all 3 frames before draining.
+            await broker.request(
+                "logs-host-1",
+                "logs.snapshot.request",
+                {},
+                timeout=5.0,
+            )
+            drained = [
+                await broker.next_event("logs-host-1", timeout=2.0),
+                await broker.next_event("logs-host-1", timeout=2.0),
+                await broker.next_event("logs-host-1", timeout=2.0),
+            ]
+            assert drained[0].message_type == "logs.changed"
+            assert LogsChangedEvent.from_control_message(drained[0]).total_buffered == 13
+            assert [m.message_type for m in drained[1:]] == [
+                "canvas.events",
+                "canvas.events",
+            ]
+            assert [m.payload["event_id"] for m in drained[1:]] == ["c1", "c2"]
         finally:
             await client.aclose()
             await broker.aclose()

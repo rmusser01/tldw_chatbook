@@ -9,7 +9,7 @@
       "ok": true,
       "text": "2026-12-23 09:00:03 - tldw.app.tts - ERROR - voice failed"
     },
-    "revision": 5
+    "revision": 7
   },
   "request_id": "logs-cmd-5",
   "type": "logs.command.response",
