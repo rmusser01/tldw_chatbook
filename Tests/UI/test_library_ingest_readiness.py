@@ -661,9 +661,17 @@ def test_import_queues_the_configured_parakeet_mlx_engine_and_model(
     assert snapshot["audio_video"]["transcription_provider"] == provider
 
 
-def test_a_job_queued_as_auto_still_uses_the_configured_engine(monkeypatch):
+@pytest.mark.parametrize("ready", [True, False])
+def test_a_job_queued_as_auto_uses_the_configured_engine_if_ready(monkeypatch, ready):
+    from tldw_chatbook.Library import transcription_readiness as readiness
     from tldw_chatbook.Library.library_ingest_jobs import LibraryIngestJobRegistry
     from tldw_chatbook import app_ingest_queue
+
+    def check(model):
+        if not ready:
+            raise readiness.TranscriptionReadinessError("model_missing", "not there")
+
+    monkeypatch.setattr(readiness, "check_parakeet_mlx", check)
 
     config = {"transcription.default_provider": "parakeet-mlx"}
     for target in ("tldw_chatbook.config", "tldw_chatbook.app_ingest_queue"):
@@ -681,6 +689,9 @@ def test_a_job_queued_as_auto_still_uses_the_configured_engine(monkeypatch):
     actual = app_ingest_queue.LibraryIngestQueueMixin._ingest_job_options(
         SimpleNamespace(media_db=None), job
     )
+    if not ready:
+        assert actual["transcription_provider"] == "faster-whisper"
+        return
     assert actual["transcription_provider"] == "parakeet-mlx"
     assert actual["transcription_model"] == "mlx-community/parakeet-tdt-0.6b-v2"
 
@@ -690,3 +701,25 @@ def test_unroutable_audio_options_do_not_break_a_text_import():
 
     options = {"language": 7}
     assert freeze_audio_options(SimpleNamespace(), options) == options
+
+
+@pytest.mark.parametrize("group", ["audio_video", "pdf"])
+def test_an_audio_pre_check_learns_whether_the_configured_engine_is_ready(
+    monkeypatch, group
+):
+    from tldw_chatbook.Library import transcription_readiness as readiness
+
+    def missing(model):
+        raise readiness.TranscriptionReadinessError("model_missing", "not there")
+
+    monkeypatch.setattr(readiness, "check_parakeet_mlx", missing)
+    report = SimpleNamespace(type_groups={group: ["a"]})
+    screen = SimpleNamespace(
+        _transcription_auto={
+            "default_provider": "parakeet-mlx",
+            "parakeet_mlx_model": "m",
+        }
+    )
+    assert readiness.note_auto_readiness(screen, report) is report
+    ready = screen._transcription_auto.get("parakeet_mlx_ready")
+    assert ready is (False if group == "audio_video" else None)

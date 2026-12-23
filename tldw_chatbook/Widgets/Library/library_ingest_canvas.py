@@ -1116,7 +1116,8 @@ class LibraryIngestQueuePanel(PostRecomposeCallback, _KeyedQueueChildren, Vertic
         # per-file (a GGUF picker addresses one job), so they stay
         # behind "Show the N files" rather than being lifted here.
         if group.can_retry and not any(
-            _stt_recovery_actions(member) for member in group.members
+            actions and "retry" not in actions
+            for actions in map(_stt_recovery_actions, group.members)
         ):
             yield Button(
                 "Retry all",
@@ -1201,7 +1202,7 @@ class LibraryIngestQueuePanel(PostRecomposeCallback, _KeyedQueueChildren, Vertic
                 ),
                 compact=True,
             )
-        if row.can_retry and not stt_actions:
+        if row.can_retry and (not stt_actions or "retry" in stt_actions):
             yield Button(
                 ("Retry Research source" if row.research_owned else "Retry"),
                 id=f"library-ingest-retry-{row.job_id}",
@@ -1357,7 +1358,10 @@ class LibraryIngestQueuePanel(PostRecomposeCallback, _KeyedQueueChildren, Vertic
             )
 
 
-_STT_RECOVERY_ACTIONS = frozenset({"choose_another_gguf", "retry_faster_whisper"})
+#: ``retry`` keeps the plain Retry beside the others, for a cause that can pass.
+_STT_RECOVERY_ACTIONS = frozenset(
+    {"choose_another_gguf", "retry", "retry_faster_whisper"}
+)
 
 
 def _stt_recovery_actions(row: IngestQueueRow) -> frozenset[str]:

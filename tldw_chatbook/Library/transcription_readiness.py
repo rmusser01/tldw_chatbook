@@ -61,13 +61,53 @@ def configured_auto_transcription() -> dict[str, Any]:
         PARAKEET_MLX_DEFAULT_MODEL,
     )
 
+    model = get_cli_setting("transcription.parakeet_model", None)
+    if not isinstance(model, str) or not model.strip():
+        model = PARAKEET_MLX_DEFAULT_MODEL
     return {
         "default_provider": get_cli_setting("transcription.default_provider", None),
-        "parakeet_mlx_model": get_cli_setting(
-            "transcription.parakeet_model", PARAKEET_MLX_DEFAULT_MODEL
-        )
-        or PARAKEET_MLX_DEFAULT_MODEL,
+        "parakeet_mlx_model": model,
     }
+
+
+def check_auto_transcription(auto: Mapping[str, Any]) -> dict[str, Any]:
+    """Record whether the Parakeet MLX engine Auto would use can run now.
+
+    New configurations name Parakeet MLX whenever its package is installed, so
+    an Auto import without the model must use Faster Whisper, not stop.
+
+    Args:
+        auto: The result of :func:`configured_auto_transcription`.
+
+    Returns:
+        A copy with ``parakeet_mlx_ready`` when Parakeet MLX is configured.
+        Reads the disk and imports packages: call it off the UI thread.
+    """
+    if auto.get("default_provider") != "parakeet-mlx":
+        return dict(auto)
+    try:
+        check_parakeet_mlx(auto["parakeet_mlx_model"])
+    except (TranscriptionReadinessError, OSError):
+        return {**auto, "parakeet_mlx_ready": False}
+    return {**auto, "parakeet_mlx_ready": True}
+
+
+def note_auto_readiness(owner: Any, report: Any) -> Any:
+    """Let an audio or video pre-check decide which engine Auto can use.
+
+    Args:
+        owner: The screen holding the captured transcription settings.
+        report: The pre-check result for the selected source.
+
+    Returns:
+        ``report``, unchanged. Runs on the pre-check's worker thread, before
+        the line that names the engine beside Start is drawn.
+    """
+    if "audio_video" in report.type_groups:
+        owner._transcription_auto = check_auto_transcription(
+            getattr(owner, "_transcription_auto", {})
+        )
+    return report
 
 
 def freeze_audio_options(owner: Any, options: Mapping[str, Any]) -> dict[str, Any]:
@@ -120,9 +160,10 @@ def freeze_queued_options(options: Mapping[str, Any]) -> dict[str, Any]:
     if provider == "default" or (
         provider == "parakeet-mlx" and not options.get("parakeet_mlx_model")
     ):
-        return freeze_batch_stt_options(
-            options, default_model=None, **configured_auto_transcription()
-        )
+        auto = configured_auto_transcription()
+        if provider == "default":
+            auto = check_auto_transcription(auto)
+        return freeze_batch_stt_options(options, default_model=None, **auto)
     return options
 
 
@@ -146,22 +187,19 @@ def check_parakeet_mlx(model: str) -> None:
             "Chatbook: python -m pip install -e '.[mlx_whisper]'. Restart "
             "Chatbook, then retry, or choose Faster Whisper.",
         )
-    files = ("config.json", "model.safetensors")
-    if all((Path(model) / name).is_file() for name in files):
+    if speech_model_artifacts.local_parakeet_mlx_dir(model) is not None:
         return
-    if speech_model_artifacts.active_managed_speech_dir("parakeet-mlx", model):
-        return
-    from huggingface_hub import try_to_load_from_cache
-
-    try:
-        if all(isinstance(try_to_load_from_cache(model, name), str) for name in files):
-            return
-    except ValueError:
-        pass  # Not a repository name: a local folder without the files.
     raise TranscriptionReadinessError(
         "model_missing",
-        "The configured Parakeet MLX model is not downloaded. Install it in "
-        "Lab > Models, then retry, or choose Faster Whisper.",
+        "The configured Parakeet MLX model is not downloaded. "
+        + (
+            "Install it in Lab > Models, then retry, "
+            if speech_model_artifacts.speech_model_pin("parakeet-mlx", model)
+            else "Lab does not offer this model: download it to the Hugging Face "
+            "cache, or set parakeet_model to a folder that holds its config.json "
+            "and model.safetensors, then retry, "
+        )
+        + "or choose Faster Whisper.",
     )
 
 

@@ -1674,3 +1674,38 @@ def test_off_manifest_stream_releases_replaced_idle_managed_lease(
     released.acquire()
     released.release()
     off_manifest.close()
+
+
+@pytest.mark.parametrize("place", ["cache", "folder"])
+def test_a_local_only_load_reads_the_local_copy_without_the_hub(
+    boundary, store, hub, backend, tmp_path, monkeypatch, place
+) -> None:
+    """A cached model must not be refreshed from the hub during an import."""
+    directory = tmp_path / "copy"
+    directory.mkdir()
+    for name, payload in boundary.payloads.items():
+        (directory / name).write_bytes(payload)
+    model = str(directory) if place == "folder" else "someone/uncurated-parakeet"
+    monkeypatch.setattr(
+        "huggingface_hub.try_to_load_from_cache",
+        lambda repo, name: str(directory / name) if repo == model else None,
+    )
+
+    result = backend._transcribe_with_parakeet_mlx(
+        str(_wav(tmp_path / "a.wav")), model, "en", local_files_only=True
+    )
+
+    assert result["model"] == model
+    boundary.assert_loaded_from(backend._parakeet_mlx_model, directory)
+
+
+def test_a_local_only_load_refuses_a_model_that_is_not_there(
+    boundary, store, hub, backend, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        "huggingface_hub.try_to_load_from_cache", lambda repo, name: None
+    )
+    with pytest.raises(ts.TranscriptionError, match="not downloaded"):
+        backend._transcribe_with_parakeet_mlx(
+            str(_wav(tmp_path / "a.wav")), SMALL_MODEL, "en", local_files_only=True
+        )

@@ -537,3 +537,196 @@ def test_a_queued_parakeet_mlx_job_never_downloads_a_missing_model(monkeypatch):
             local_files_only=True,
         )
     assert checked == ["mlx-community/parakeet-tdt-0.6b-v2"]
+
+
+MLX_V2 = "mlx-community/parakeet-tdt-0.6b-v2"
+
+
+@pytest.mark.parametrize("model", [3, ["x"], "", "   ", None])
+def test_an_unusable_parakeet_model_setting_falls_back_to_the_default(
+    monkeypatch, model
+):
+    from tldw_chatbook.Library import transcription_readiness as readiness
+    from tldw_chatbook.Library.library_ingest_state import _transcription_summary_line
+
+    config = {
+        "transcription.default_provider": "parakeet-mlx",
+        "transcription.parakeet_model": model,
+    }
+    monkeypatch.setattr(
+        "tldw_chatbook.config.get_cli_setting",
+        lambda key, default=None: config.get(key, default),
+    )
+    auto = readiness.configured_auto_transcription()
+    assert auto["parakeet_mlx_model"] == MLX_V2
+    line = _transcription_summary_line({}, "base", gguf_configured=False, auto=auto)
+    assert "Parakeet MLX" in line
+
+
+@pytest.mark.parametrize("reason", ["package_missing", "model_missing"])
+def test_auto_falls_back_to_faster_whisper_and_says_so(monkeypatch, reason):
+    from tldw_chatbook.Library import transcription_readiness as readiness
+    from tldw_chatbook.Library.library_ingest_state import _transcription_summary_line
+
+    def missing(model):
+        raise TranscriptionReadinessError(reason, "not ready")
+
+    auto = {"default_provider": "parakeet-mlx", "parakeet_mlx_model": MLX_V2}
+    monkeypatch.setattr(readiness, "check_parakeet_mlx", missing)
+    checked = readiness.check_auto_transcription(auto)
+    owner = SimpleNamespace(
+        _transcription_auto=checked, _transcription_default_model="base"
+    )
+
+    frozen = readiness.freeze_audio_options(owner, {})
+    assert (frozen["transcription_provider"], frozen["model"]) == (
+        "faster-whisper",
+        "base",
+    )
+    line = _transcription_summary_line({}, "base", gguf_configured=False, auto=checked)
+    assert "Faster Whisper · base" in line
+    assert "Parakeet MLX is not set up" in line
+
+    # Installed meanwhile: the next pre-check returns to the configured engine.
+    monkeypatch.setattr(readiness, "check_parakeet_mlx", lambda model: None)
+    owner._transcription_auto = readiness.check_auto_transcription(checked)
+    frozen = readiness.freeze_audio_options(owner, {})
+    assert frozen["transcription_provider"] == "parakeet-mlx"
+
+
+def test_auto_engines_other_than_parakeet_mlx_are_not_probed(monkeypatch):
+    from tldw_chatbook.Library import transcription_readiness as readiness
+
+    def never(model):
+        raise AssertionError("must not be checked")
+
+    monkeypatch.setattr(readiness, "check_parakeet_mlx", never)
+    auto = {"default_provider": "parakeet-onnx", "parakeet_mlx_model": MLX_V2}
+    assert readiness.check_auto_transcription(auto) == auto
+    assert readiness.check_auto_transcription({}) == {}
+
+
+@pytest.mark.parametrize(
+    ("model", "lab_has_it"),
+    [
+        (MLX_V2, True),
+        ("mlx-community/parakeet-tdt-0.6b-v3", False),
+        ("/missing/folder", False),
+    ],
+)
+def test_the_install_advice_names_lab_only_for_models_lab_offers(
+    monkeypatch, model, lab_has_it
+):
+    with pytest.raises(TranscriptionReadinessError) as caught:
+        _mlx_check(monkeypatch, model)
+    message = str(caught.value)
+    assert ("Lab > Models" in message) is lab_has_it
+    assert ("Hugging Face cache" in message) is not lab_has_it
+    assert "/missing/folder" not in message
+
+
+def _processor_with_fake_service(monkeypatch, error=None):
+    from tldw_chatbook.Library import transcription_readiness as readiness
+    from tldw_chatbook.Local_Ingestion import transcription_service
+    from tldw_chatbook.Local_Ingestion.audio_processing import LocalAudioProcessor
+
+    class Service:
+        config = {}
+
+        def transcribe(self, audio_path, **kwargs):
+            if error is not None:
+                raise error
+            return {
+                "text": "hello",
+                "segments": [{"start": 0.0, "end": 1.0, "text": "hello"}],
+                "model": kwargs["model"],
+                "precision": "bf16",
+                "language": "en",
+                "duration": 1.0,
+            }
+
+        def cleanup(self):
+            pass
+
+    monkeypatch.setattr(readiness, "check_parakeet_mlx", lambda model: None)
+    monkeypatch.setattr(transcription_service, "TranscriptionService", Service)
+    return LocalAudioProcessor(None)
+
+
+def test_a_local_model_folder_is_saved_without_its_path(monkeypatch, tmp_path):
+    """The whole recording used to be transcribed and then refused."""
+    processor = _processor_with_fake_service(monkeypatch)
+    result = processor._transcribe_audio(
+        "clip.wav",
+        provider="parakeet-mlx",
+        model=str(tmp_path),
+        language="en",
+        local_files_only=True,
+        attempt_id="attempt-1",
+    )
+    assert result["transcription_model"] == "custom model"
+    assert result["transcription_provenance"]["model_id"] == "custom model"
+
+
+@pytest.mark.parametrize("provider", ["parakeet-mlx", "faster-whisper"])
+def test_a_failed_parakeet_mlx_import_offers_faster_whisper(
+    monkeypatch, tmp_path, provider
+):
+    from tldw_chatbook.Library import library_ingest_state as state_module
+    from tldw_chatbook.Library.library_ingest_jobs import LibraryIngestJobRegistry
+    from tldw_chatbook.Local_Ingestion import local_file_ingestion
+    from tldw_chatbook.Local_Ingestion.ingest_parse_worker import run_parse_job
+    from tldw_chatbook.Widgets.Library import library_ingest_canvas as canvas
+
+    processor = _processor_with_fake_service(
+        monkeypatch, error=RuntimeError("weights are broken")
+    )
+    monkeypatch.setattr(
+        local_file_ingestion,
+        "_ensure_local_audio_processor",
+        lambda: lambda *args, **kwargs: processor,
+    )
+    audio = tmp_path / "clip.wav"
+    audio.write_bytes(b"RIFF")
+    failure = run_parse_job(
+        str(audio),
+        {
+            "transcription_provider": provider,
+            "transcription_model": MLX_V2,
+            "transcription_local_files_only": True,
+        },
+    )
+    assert not failure["ok"]
+    assert "weights are broken" in failure["error"]
+
+    registry = LibraryIngestJobRegistry()
+    job = registry.submit(source_path=str(audio), detected_type="audio")
+    registry.mark_parsing(job.job_id)
+    registry.mark_failed(
+        job.job_id,
+        error=failure["error"],
+        permanent=failure["permanent"],
+        error_detail=failure["error_detail"],
+    )
+    state = state_module.build_library_ingest_state(
+        registry.jobs(), form=state_module.LibraryIngestFormState()
+    )
+    row = next(row for row in state.queue_rows if row.job_id == job.job_id)
+    actions = canvas._stt_recovery_actions(row)
+    buttons = canvas.LibraryIngestQueuePanel._row_action_buttons(
+        SimpleNamespace(), row, actions
+    )
+    labels = [str(button.label) for button in buttons]
+    assert ("Retry with faster-whisper" in labels) is (provider == "parakeet-mlx")
+    assert "Retry" in labels
+
+
+def test_the_summary_says_when_the_vad_filter_changed_the_engine():
+    from tldw_chatbook.Library.library_ingest_state import _transcription_summary_line
+
+    auto = {"default_provider": "parakeet-mlx", "parakeet_mlx_model": MLX_V2}
+    line = _transcription_summary_line(
+        {"vad_filter": True}, "base", gguf_configured=False, auto=auto
+    )
+    assert "Faster Whisper · base" in line
+    assert "Parakeet MLX has no VAD filter" in line

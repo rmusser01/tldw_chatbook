@@ -23,7 +23,7 @@ Library imports ignore the transcription engine chosen in the configuration. On 
 - [x] #2 Parakeet MLX can be chosen directly in the import form
 - [x] #3 The line beside Start names the engine and model the import will use, and a queued job keeps them when the configuration changes
 - [x] #4 Auto uses Faster Whisper for translation and for languages the configured Parakeet model does not support; choosing Parakeet directly for these is refused with a reason before anything is queued
-- [x] #5 A missing Parakeet MLX package or model is reported before anything is queued, and nothing is downloaded
+- [x] #5 When the Parakeet MLX package or model is missing, choosing it directly is refused before anything is queued, Auto uses Faster Whisper and says so, and nothing is downloaded
 - [x] #6 The configured Parakeet MLX model is used, never a Whisper model name
 - [x] #7 The saved item records Parakeet MLX and its model as the source of the transcript
 - [x] #8 Imports with any other configured engine behave as before
@@ -41,11 +41,16 @@ Library imports ignore the transcription engine chosen in the configuration. On 
 Library batch routing never read `transcription.default_provider`: Auto was hard-wired to Faster Whisper, and the form's engine list had no Parakeet MLX entry. `resolve_batch_stt_route` now takes the configured engine, offers `parakeet-mlx`, and keeps Faster Whisper for translation and unsupported languages. `freeze_batch_stt_options` replaces Auto with the resolved engine and model, so the form line, the readiness check and the queued job share one rule.
 
 - The Parakeet MLX model travels under its own key. The greyed-out Whisper model field keeps its value and would otherwise be sent to Parakeet.
-- The Parakeet MLX loader has no local-only mode. The parse worker repeats the model check, so a job queued outside the form, or after its model was deleted, fails with a reason instead of downloading.
+- Imports load Parakeet MLX from the files the readiness check found (local folder, managed install or Hugging Face cache), so a cached model is never refreshed online. The parse worker repeats the check, so a job whose model was deleted fails with a reason.
 - The queue also resolves Auto for submitters that do not freeze it.
-- Behaviour change: an Auto import on a Mac configured for Parakeet MLX without the model now stops with an instruction, where it used to run Faster Whisper.
+- New configurations name `parakeet-mlx` whenever its package is present, so Auto falls back to Faster Whisper when the package or model is missing. The pre-check worker decides this, off the UI thread, each time a source is checked. Auto also uses Faster Whisper when the VAD filter is ticked, because Parakeet MLX has none.
+- A model's languages come from its own `config.json` when it is a local folder, else from its name.
+- A model loaded from a local folder is recorded as "custom model"; provenance refuses paths.
+- A failed Parakeet MLX import offers Retry and Retry with faster-whisper.
 
 Verified on 2026-12-22 on `fix/import-respects-parakeet` (from dev 106ae994d5) in the real app with real models and a scratch profile. A 377-second recording of a 1,106-word script came back word for word through Parakeet MLX. A short clip, a video and a clip just over the 120-second chunk length also matched their script. A corrupt file was refused. German, translation and a missing model behaved as the criteria say.
+
+After the review fixes, checked again in the real app: Auto without the model (saved by Faster Whisper `base`), a model in a local folder (saved as "custom model"), the VAD filter changing the engine line, and a broken model followed by the Faster Whisper retry.
 
 The `parakeet-onnx` Auto route is covered by tests only; its package was not installed.
 

@@ -401,21 +401,29 @@ transcription backend and effective model. **Auto** follows
 and uses Faster Whisper for anything else. A Mac set up with Parakeet MLX
 installed has `parakeet-mlx` there already. Auto also uses Faster Whisper for
 work Parakeet cannot do: translating to English, the language `auto`, and
-languages the model does not support (Parakeet v2 is English only). For Faster
+languages the model does not support (Parakeet v2 is English only). When
+`parakeet-mlx` is configured but its package or model is missing, or the voice
+activity detection filter is ticked, Auto uses Faster Whisper too, and the
+summary says why. For Faster
 Whisper, Auto uses `[transcription] default_model`: fresh installs use `base`;
 existing configured choices, including `distil-large-v3`, are preserved. Choosing **Faster Whisper**
 explicitly uses the **Transcription model** selection instead. Custom model paths
 are shown as “custom model” in the summary; server imports use server settings.
-Each local Auto submission keeps the engine and model shown when Library was
-opened, including while queued. Restart Chatbook after editing these settings
+Each local Auto submission keeps the engine and model shown beside Start,
+including while queued. Restart Chatbook after editing these settings
 externally to load the new choice; saved settings and the Auto selection stay
 unchanged.
 
 **Parakeet MLX** (Apple Silicon Macs) uses the model named in
 `[transcription] parakeet_model`, normally `mlx-community/parakeet-tdt-0.6b-v2`.
-Importing never fetches a missing model: install it in **Lab > Models**, or use a copy
-already in the Hugging Face cache or a local folder. If the package or the model
-is missing, Start explains what to install and queues nothing.
+Importing never fetches or updates a model: install the English models in
+**Lab > Models**, or use a copy already in the Hugging Face cache or a local
+folder. The multilingual `mlx-community/parakeet-tdt-0.6b-v3` is not offered in
+Lab, so it needs one of the last two. If you choose Parakeet MLX yourself and the
+package or the model is missing, Start explains what to do and queues nothing.
+It has no voice activity detection filter, so that option is grayed out. If a
+Parakeet MLX import fails, its row offers both **Retry** and
+**Retry with faster-whisper**.
 
 **Parakeet setup:** Installing the Python package adds the transcription runtime;
 it does not download the model files. In the Audio & video options, select

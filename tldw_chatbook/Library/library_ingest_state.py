@@ -64,6 +64,11 @@ def _generic_default(name: str, fallback: Any) -> Any:
     return generic_option_default(name, fallback)
 
 
+# The packages whose absence stops an audio or video import on the engine in use.
+_BATCH_STT_FEATURES = frozenset(
+    {"faster_whisper", "parakeet_mlx", "parakeet_onnx", "transcribe_cpp"}
+)
+
 # Exact copy values (binding -- see the L3b plan's Global Constraints).
 INGEST_HEADER_COPY = "Import media"
 # Retired: the old scope-warning line ("ingest runs on Local") existed to say
@@ -987,7 +992,7 @@ def build_ingest_forecast(
             )
             if required_missing or (
                 group == "audio_video"
-                and set(optional_missing) & {"faster_whisper", "parakeet_onnx", "transcribe_cpp"}
+                and set(optional_missing) & _BATCH_STT_FEATURES
             ):
                 fail_tooling += count
                 tooling_groups.append(group)
@@ -2940,7 +2945,11 @@ def _transcription_summary_line(
             provider=provider,
             language=options.get("language"),
             target_language="en" if translating else None,
-            precision=options.get("transcription_precision"),
+            # Greyed out under Auto, which ignores it.
+            precision=None
+            if provider == "default"
+            else options.get("transcription_precision"),
+            vad_filter=bool(options.get("vad_filter")),
             **auto,
         )
     except BatchSTTRoutingError:
@@ -2951,6 +2960,10 @@ def _transcription_summary_line(
         default_model=default_model or "base",
     )
     suffix = " (Auto)" if route.requested_provider == "default" else ""
+    if route.reason == "parakeet_mlx_not_ready":
+        suffix = " (Auto; Parakeet MLX is not set up)"
+    elif route.reason == "vad_requires_faster_whisper":
+        suffix = " (Auto; Parakeet MLX has no VAD filter)"
     if route.provider == "faster-whisper":
         catalog = next(
             field.options
@@ -3205,8 +3218,9 @@ def build_library_ingest_state(
         transcribe_cpp_configured: Whether the dedicated direct-local model
             setting exists. Only the boolean reaches render state.
         transcription_default_model: Captured configured Whisper model used by Auto.
-        transcription_auto: Captured ``default_provider`` and
-            ``parakeet_mlx_model``, which decide the engine Auto resolves to.
+        transcription_auto: Captured ``default_provider``,
+            ``parakeet_mlx_model`` and, once a pre-check ran,
+            ``parakeet_mlx_ready``: they decide the engine Auto resolves to.
         start_confirm_armed: Whether the screen has an immutable pending
             consent snapshot for the current request.
         start_confirm_line: Optional active-duplicate/combined consent copy.
@@ -3505,7 +3519,7 @@ def build_library_ingest_state(
         (
             warning for warning in (active_preflight.warnings if active_preflight else ())
             if not targets_server and "audio_video" in type_groups
-            and warning.get("feature") in {"faster_whisper", "parakeet_onnx", "transcribe_cpp"}
+            and warning.get("feature") in _BATCH_STT_FEATURES
         ),
         None,
     )

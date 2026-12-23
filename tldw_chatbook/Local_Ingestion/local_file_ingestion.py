@@ -240,7 +240,7 @@ class DirectLocalSTTIngestError(FileIngestionError):
         message: str,
         *,
         error_detail: dict[str, Any],
-        failed_attempt: dict[str, Any],
+        failed_attempt: dict[str, Any] | None,
         diagnostic: "STTFailureDiagnostic | None" = None,
     ) -> None:
         self.error_detail = error_detail
@@ -1505,7 +1505,7 @@ def parse_local_file_for_ingest(
                         raise DirectLocalSTTIngestError(
                             result_data.get("error", "Speech-to-text failed."),
                             error_detail=result_data["error_detail"],
-                            failed_attempt=result_data["stt_failure_provenance"],
+                            failed_attempt=result_data.get("stt_failure_provenance"),
                             diagnostic=result_data.get("stt_diagnostic"),
                         )
                     raise FileIngestionError(
@@ -1640,7 +1640,7 @@ def parse_local_file_for_ingest(
                         raise DirectLocalSTTIngestError(
                             result_data.get("error", "Speech-to-text failed."),
                             error_detail=result_data["error_detail"],
-                            failed_attempt=result_data["stt_failure_provenance"],
+                            failed_attempt=result_data.get("stt_failure_provenance"),
                             diagnostic=result_data.get("stt_diagnostic"),
                         )
                     raise FileIngestionError(

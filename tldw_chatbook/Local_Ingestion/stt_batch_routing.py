@@ -1,7 +1,10 @@
 """Dependency-free routing policy for batch speech-to-text requests."""
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from tldw_chatbook.STT.routing import VALIDATED_V3_LANGUAGES
@@ -81,6 +84,8 @@ def resolve_batch_stt_route(
     parakeet_defaults_enabled: bool = False,
     default_provider: object | None = None,
     parakeet_mlx_model: str | None = None,
+    parakeet_mlx_ready: bool = True,
+    vad_filter: bool = False,
 ) -> BatchSTTRoute:
     """Resolve a batch STT request to its permitted local implementation.
 
@@ -94,6 +99,10 @@ def resolve_batch_stt_route(
             Parakeet engine named here serves the semantic default whenever it
             can do the work; any other value leaves the default unchanged.
         parakeet_mlx_model: The configured Parakeet MLX model name.
+        parakeet_mlx_ready: Whether Parakeet MLX and its model are installed.
+            When false, the semantic default uses faster-whisper instead.
+        vad_filter: Whether the request needs the voice activity filter, which
+            Parakeet MLX lacks. Only the semantic default changes engine for it.
 
     Returns:
         The immutable routing decision.
@@ -180,6 +189,13 @@ def resolve_batch_stt_route(
             normalized_target,
             "language_requires_faster_whisper",
         )
+    if uses_mlx and (vad_filter or not parakeet_mlx_ready):
+        return _faster_whisper_route(
+            requested_provider,
+            requested_language,
+            normalized_target,
+            "vad_requires_faster_whisper" if vad_filter else "parakeet_mlx_not_ready",
+        )
     if uses_mlx:
         return _parakeet_mlx_route(
             requested_provider,
@@ -201,6 +217,7 @@ def freeze_batch_stt_options(
     default_model: str | None,
     default_provider: object | None = None,
     parakeet_mlx_model: str | None = None,
+    parakeet_mlx_ready: bool = True,
 ) -> dict[str, Any]:
     """Replace Auto with the engine it resolves to, and capture its model.
 
@@ -214,6 +231,7 @@ def freeze_batch_stt_options(
             worker reads the model itself.
         default_provider: The configured ``transcription.default_provider``.
         parakeet_mlx_model: The configured Parakeet MLX model name.
+        parakeet_mlx_ready: Whether Parakeet MLX and its model are installed.
 
     Returns:
         A copy naming an exact provider and, where it applies, its model.
@@ -235,11 +253,18 @@ def freeze_batch_stt_options(
             target_language=target,
             default_provider=default_provider,
             parakeet_mlx_model=parakeet_mlx_model,
+            parakeet_mlx_ready=parakeet_mlx_ready,
+            vad_filter=bool(options.get("vad_filter")),
         ).provider
         if provider == _FASTER_WHISPER_PROVIDER:
             if default_model is None:
                 return frozen
             frozen["transcription_model"] = frozen["model"] = default_model
+        if provider == _PARAKEET_PROVIDER:
+            # Greyed out under Auto: values left from an earlier explicit
+            # choice must not decide this import.
+            frozen.pop("transcription_model_dir", None)
+            frozen.pop("transcription_precision", None)
         frozen["transcription_provider"] = provider
     if provider == _PARAKEET_MLX_PROVIDER:
         # Its own key: the inert Whisper model field keeps its value, and
@@ -322,9 +347,24 @@ def _parakeet_route(
     )
 
 
+# ponytail: read once per path; a folder whose model is swapped needs a restart.
+@lru_cache(maxsize=8)
+def _is_parakeet_v3(model: str) -> bool:
+    """Return whether a Parakeet model is the multilingual v3.
+
+    A local folder is judged by its own config, not its name: the v3 vocabulary
+    has 8,192 entries, the English-only models have 1,024.
+    """
+    try:
+        config = json.loads((Path(model) / "config.json").read_text(encoding="utf-8"))
+        return len(config["joint"]["vocabulary"]) > 4096
+    except (OSError, ValueError, KeyError, TypeError):
+        return "-v3" in Path(model).name.lower()
+
+
 def _parakeet_mlx_languages(model: str | None) -> frozenset[str] | set[str]:
     """Return the languages a Parakeet MLX model serves; only v3 is multilingual."""
-    if "-v3" in (model or PARAKEET_MLX_DEFAULT_MODEL):
+    if _is_parakeet_v3(model or PARAKEET_MLX_DEFAULT_MODEL):
         return _PARAKEET_V3_LANGUAGES
     return {"en"}
 

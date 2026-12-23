@@ -352,7 +352,7 @@ from ...Local_Ingestion.parakeet_v2_artifact import (
     run_parakeet_v2_preflight,
     run_parakeet_v2_provision,
 )
-from ...Library.transcription_readiness import configured_auto_transcription, freeze_audio_options
+from ...Library.transcription_readiness import configured_auto_transcription, freeze_audio_options, note_auto_readiness
 from ...Local_Ingestion.stt_batch_routing import resolve_batch_stt_route
 from ...Notes.note_folder_models import (
     FOLDER_CONFLICT_COPY,
@@ -28047,7 +28047,7 @@ class LibraryScreen(BaseAppScreen):
                 scan_limit=scan_limit,
                 probe_url=None if allow_probe else False,
             )
-            result = self._annotate_preflight_duplicates(result)
+            result = self._annotate_preflight_duplicates(note_auto_readiness(self, result))
         except Exception as exc:
             logger.opt(exception=True).debug(
                 f"Library ingest pre-flight failed for path: {path}"

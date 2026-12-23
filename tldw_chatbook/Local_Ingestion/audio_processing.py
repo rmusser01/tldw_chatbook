@@ -738,6 +738,15 @@ class LocalAudioProcessor:
                     logger.opt(exception=True).error(
                         f"[AUDIO] Transcription failed: {type(e).__name__}: {str(e)}"
                     )
+                    if provider == "parakeet-mlx" and not self.is_cancelled():
+                        # A plain retry runs the same engine again, so offer the
+                        # other one as well.
+                        e.error_detail = {
+                            "category": "stt_failure",
+                            "code": "inference_failed",
+                            "message": str(e),
+                            "actions": ["retry", "retry_faster_whisper"],
+                        }
                 raise
 
             transcription_time = time.time() - transcription_start
@@ -1016,6 +1025,10 @@ class LocalAudioProcessor:
                 )
 
                 uses_mlx = kwargs["provider"] == "parakeet-mlx"
+                model_name = str(result.get("model") or kwargs.get("model") or "base")
+                if Path(model_name).is_dir():
+                    # The saved record refuses local paths, and must not hold one.
+                    model_name = "custom model"
                 requested_language = str(kwargs.get("language") or "en").lower()
                 observed_language = str(result.get("language") or "").lower() or None
                 detected_language = (
@@ -1062,9 +1075,7 @@ class LocalAudioProcessor:
                         retry_of_attempt_id=kwargs.get("retry_of_attempt_id"),
                         retry_of_job_id=kwargs.get("retry_of_job_id"),
                         provider_id=kwargs["provider"],
-                        model_id=str(
-                            result.get("model") or kwargs.get("model") or "base"
-                        ),
+                        model_id=model_name,
                         artifact_root=None,
                         artifact_dependencies=(),
                         precision=str(

@@ -18,8 +18,14 @@ default promotion, so it does not wait for the promotion gate:
   `transcription.default_provider` names it and it supports the request.
 - `auto`, unsupported languages and translation still use faster-whisper. So
   does any other configured engine, because imports do not offer it.
-- `parakeet-mlx` is an explicit import engine. It runs local-only: a missing
-  package or model is reported before anything is queued.
+- The semantic default also uses faster-whisper when `parakeet-mlx` is
+  configured but not installed, or when the request needs the VAD filter, which
+  it lacks. New configurations name `parakeet-mlx` whenever its package is
+  present, so the setting alone does not prove a user choice; the form names the
+  engine and the reason.
+- `parakeet-mlx` is an explicit import engine. It runs local-only, from files
+  already on disk: a missing package or model is reported before anything is
+  queued.
 - The engine and model are fixed at submission, as the model already was.
 
 The gate still decides whether installs that never chose Parakeet move to it.

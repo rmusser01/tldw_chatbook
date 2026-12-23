@@ -2011,7 +2011,7 @@
     },
     {
       "call_count": 285,
-      "diagnostic_digest": "fb6af095854d6e6e42ba",
+      "diagnostic_digest": "afece3f76c97322033fe",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Local_Ingestion/transcription_service.py",
       "reason": "remaining Chatbook production diagnostic owner"

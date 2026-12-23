@@ -638,6 +638,7 @@ _TYPE_GROUPS: dict[str, TypeGroupCapabilities] = {
         required_features=("audio_processing",),
         optional_features=(
             "faster_whisper",
+            "parakeet_mlx",
             "parakeet_onnx",
             "transcribe_cpp",
             "yt_dlp",
@@ -821,6 +822,15 @@ _TYPE_GROUPS: dict[str, TypeGroupCapabilities] = {
                 type="checkbox",
                 default=False,
                 depends_on="audio_processing",
+                # With Auto, ticking it routes the import to faster-whisper.
+                enabled_when="transcription_provider",
+                enabled_when_values=(
+                    "default",
+                    "parakeet-onnx",
+                    "faster-whisper",
+                    "transcribe-cpp",
+                ),
+                disabled_reason="Parakeet MLX has no VAD filter",
             ),
             OptionField(
                 # (task-3306) ``process_audio_files(start_time=...)`` /

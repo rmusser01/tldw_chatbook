@@ -2582,6 +2582,7 @@ class _LegacyTranscriptionBackend:
         *,
         managed_model_dir: Optional[Union[str, os.PathLike]] = None,
         resolve_managed: bool = True,
+        local_files_only: bool = False,
     ) -> Any:
         """Load one parakeet-mlx model, managed store first, and keep it resident.
 
@@ -2598,6 +2599,7 @@ class _LegacyTranscriptionBackend:
             managed_model_dir: Directory the caller already resolved and leased.
             resolve_managed: False when the caller already resolved (the
                 voice child, whose environment cannot see the profile store).
+            local_files_only: Load only a copy already on disk; never the hub.
 
         Returns:
             The loaded model, also stored as the resident model.
@@ -2617,6 +2619,10 @@ class _LegacyTranscriptionBackend:
                     "parakeet-mlx", model
                 )
                 directory = lease.path if lease is not None else None
+                if directory is None and local_files_only:
+                    directory = speech_artifacts.local_parakeet_mlx_dir(model)
+                    if directory is None:
+                        raise TranscriptionError("The model is not downloaded")
             try:
                 if directory is None:
                     loaded = _ensure_parakeet_mlx_import()(model, dtype=dtype)
@@ -2628,10 +2634,9 @@ class _LegacyTranscriptionBackend:
                     mx.eval(loaded.parameters())
                 else:
                     logger.info(
-                        "[PARAKEET] Loading {} from the managed model store "
-                        "({}; no hub access)",
+                        "[PARAKEET] Loading {} from a local copy ({}; no hub access)",
                         model,
-                        "leased here" if lease is not None else "leased by parent",
+                        "leased here" if lease is not None else "no lease here",
                     )
                     loaded = _load_parakeet_mlx_from_dir(Path(directory), dtype)
             except BaseException:
@@ -2983,7 +2988,11 @@ class _LegacyTranscriptionBackend:
 
                     # Note: We cannot use signal-based timeout in worker threads
                     # The model loading will either succeed or fail on its own
-                    loaded = self._load_parakeet_mlx(model, dtype)
+                    loaded = self._load_parakeet_mlx(
+                        model,
+                        dtype,
+                        local_files_only=bool(kwargs.get("local_files_only")),
+                    )
                     logger.info("[PARAKEET] Parakeet MLX model load completed")
 
                     # Store model name for cache comparison
