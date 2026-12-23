@@ -1014,24 +1014,35 @@ def _bounded_walk_app_holders(
     stop_at: tuple[object, ...] = (),
     max_depth: int = 10,
 ) -> list[str]:
-    """Return ``ClassName: path`` entries for objects holding ``target`` within ``max_depth``.
+    """Return ``module.QualName: path`` entries for objects holding ``target`` within ``max_depth``.
 
-    Inspects instance ``__dict__``, ``__slots__`` across the MRO, and container
-    elements (``dict`` values, ``list``, ``tuple``, ``set``, ``frozenset``).
-    Narrow callables (functions, bound methods, ``functools.partial``) are not
-    traversed into closure cells or bound arguments (TASK-43107 narrow-callable
-    definition), and ``root.app`` on the controller itself is skipped until
-    TASK-36947.4.6 removes that attribute.
+    Inspects instance ``__dict__``, ``__slots__`` across the MRO, containers
+    (``dict``, ``list``, ``tuple``, ``set``, ``frozenset``, ``collections.deque``),
+    and ``functools.partial`` bound ``args``/``keywords`` (except capability
+    partials stored directly on ``ConsoleControllerHost``, which ADR-250 §7
+    records as transitional UI/app bridges). Plain function/lambda closure
+    cells are not traversed (TASK-43107 narrow-callable definition), and
+    ``root.app`` on the controller itself is skipped until TASK-36947.4.6
+    removes that attribute.
     """
+    import functools
     import types
     from collections import deque
+
+    from tldw_chatbook.Chat.console_controller_host import ConsoleControllerHost
+
+    def _owner_label(value: object) -> str:
+        cls = type(value)
+        return f"{cls.__module__}.{cls.__qualname__}"
 
     hits: list[str] = []
     seen = {id(obj) for obj in stop_at}
     seen.add(id(target))
-    queue: deque[tuple[object, str, int]] = deque([(root, "controller", 0)])
+    queue: deque[tuple[object, str, int, str]] = deque(
+        [(root, "controller", 0, _owner_label(root))]
+    )
     while queue:
-        obj, path, depth = queue.popleft()
+        obj, path, depth, owner_name = queue.popleft()
         if depth > max_depth or id(obj) in seen:
             continue
         if isinstance(
@@ -1039,13 +1050,20 @@ def _bounded_walk_app_holders(
         ):
             continue
         seen.add(id(obj))
-        children: list[tuple[str, object]] = []
+        children: list[tuple[str, object, str]] = []
+        is_container = isinstance(
+            obj, (dict, list, tuple, set, frozenset, deque, functools.partial)
+        )
+        child_owner = owner_name if is_container else _owner_label(obj)
+        is_host = isinstance(obj, ConsoleControllerHost)
         if hasattr(obj, "__dict__"):
             try:
                 for key, value in vars(obj).items():
                     if obj is root and key == "app":
                         continue
-                    children.append((f"{path}.{key}", value))
+                    if is_host and isinstance(value, functools.partial):
+                        continue
+                    children.append((f"{path}.{key}", value, child_owner))
             except TypeError:
                 pass
         for cls in type(obj).__mro__:
@@ -1059,19 +1077,42 @@ def _bounded_walk_app_holders(
                     value = object.__getattribute__(obj, slot)
                 except AttributeError:
                     continue
-                children.append((f"{path}.{slot}", value))
+                if is_host and isinstance(value, functools.partial):
+                    continue
+                children.append((f"{path}.{slot}", value, child_owner))
         if isinstance(obj, dict):
             for key, value in list(obj.items()):
-                children.append((f"{path}[{key!r}]", value))
-        elif isinstance(obj, (list, tuple, set, frozenset)):
+                children.append((f"{path}[{key!r}]", value, child_owner))
+        elif isinstance(obj, (list, tuple, set, frozenset, deque)):
             for idx, value in enumerate(obj):
-                children.append((f"{path}[{idx}]", value))
-        for child_path, child in children:
+                children.append((f"{path}[{idx}]", value, child_owner))
+        elif isinstance(obj, functools.partial):
+            for idx, value in enumerate(obj.args):
+                children.append((f"{path}.args[{idx}]", value, child_owner))
+            for key, value in (obj.keywords or {}).items():
+                children.append((f"{path}.keywords[{key!r}]", value, child_owner))
+        for child_path, child, holder_name in children:
             if child is target:
-                hits.append(f"{type(obj).__qualname__}: {child_path}")
+                hits.append(f"{holder_name}: {child_path}")
             elif id(child) not in seen:
-                queue.append((child, child_path, depth + 1))
+                queue.append((child, child_path, depth + 1, holder_name))
     return sorted(hits)
+
+
+#: Pre-existing ``ConsoleRuntime`` ``functools.partial(_*_for_app, self._app)``
+#: callbacks whose ``.func`` identity is inspected by production spend projection
+#: (``console_spend_projection.py:1026``) and prompt-transform contracts. Exact
+#: set pinned here so any new app-carrying ``partial`` fails loudly.
+_PINNED_RUNTIME_APP_PARTIALS: frozenset[str] = frozenset(
+    {
+        "tldw_chatbook.Chat.console_agent_bridge.ConsoleAgentBridge: controller._agent_bridge._native_tools_enabled.args[0]",
+        "tldw_chatbook.Chat.console_chat_controller.ConsoleChatController: controller._chat_dictionary_applier.args[0]",
+        "tldw_chatbook.Chat.console_chat_controller.ConsoleChatController: controller._default_session_settings.args[0]",
+        "tldw_chatbook.Chat.console_chat_controller.ConsoleChatController: controller._global_user_display_name.args[0]",
+        "tldw_chatbook.Chat.console_chat_controller.ConsoleChatController: controller._provider_config.args[0]",
+        "tldw_chatbook.Chat.console_chat_controller.ConsoleChatController: controller._world_info_applier.args[0]",
+    }
+)
 
 
 @pytest.mark.bootstrap_profile
@@ -1079,6 +1120,8 @@ def test_idle_runtime_built_controller_reaches_no_object_holding_the_app(
     tmp_path: Path,
 ) -> None:
     """Bounded object walk from an idle runtime-built controller finds no app holder (TASK-36947.4.5 AC #1)."""
+    import functools
+
     from Tests.UI.app_factory import _build_test_app, swap_app_aliases
     from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
     from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
@@ -1101,13 +1144,32 @@ def test_idle_runtime_built_controller_reaches_no_object_holding_the_app(
             agent_bridge=bridge,
         )
         runtime.ensure_archive_recovery()
-        holders = _bounded_walk_app_holders(
-            controller, app, stop_at=(runtime,), max_depth=10
+        holders = set(
+            _bounded_walk_app_holders(
+                controller, app, stop_at=(runtime,), max_depth=10
+            )
         )
-        assert not holders, (
+        unexpected = sorted(holders - _PINNED_RUNTIME_APP_PARTIALS)
+        assert not unexpected, (
             "Idle objects reachable from a runtime-built ConsoleChatController "
             "must not hold the app outside ConsoleRuntime (TASK-36947.4.5):\n  "
-            + "\n  ".join(holders)
+            + "\n  ".join(unexpected)
         )
+        assert holders == _PINNED_RUNTIME_APP_PARTIALS, (
+            "Pinned runtime partials shrunk — lower _PINNED_RUNTIME_APP_PARTIALS: "
+            f"{sorted(_PINNED_RUNTIME_APP_PARTIALS - holders)}"
+        )
+
+        # Negative control: a new functools.partial or deque holding app is caught.
+        from collections import deque
+
+        class _UnexpectedPartialHolder:
+            def __init__(self, target: object) -> None:
+                self.items = deque([functools.partial(lambda a: a, target)])
+
+        probe_hits = _bounded_walk_app_holders(
+            _UnexpectedPartialHolder(app), app, max_depth=5
+        )
+        assert any("_UnexpectedPartialHolder" in hit for hit in probe_hits)
     finally:
         chacha.close()

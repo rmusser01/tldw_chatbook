@@ -1028,3 +1028,34 @@ async def test_a_kept_switch_read_never_waits_for_a_contended_storage_lock(
     assert probe.thread is not threading.current_thread()
     assert max(gaps) < 0.5, f"the UI loop stalled {max(gaps) * 1000:.0f} ms"
     assert {row["function"]["name"] for row in case.prepared.pop()[1]} == LIGHT
+
+
+def test_app_tool_kill_switch_refuses_foreign_handcrafted_and_slotted_apps() -> None:
+    """TASK-36947.4.5 AC #2: stock check refuses foreign apps, hand-crafted switches, and slotted apps."""
+    from tldw_chatbook.Agents.plain_chat_tool_surface import (
+        AppToolKillSwitch,
+        _is_stock_app_kill_switch,
+    )
+
+    app_a = SimpleNamespace(unified_mcp_service=SimpleNamespace())
+    app_b = SimpleNamespace(unified_mcp_service=SimpleNamespace())
+    switch = AppToolKillSwitch.for_app(app_a)
+
+    assert switch.is_registered_stock() is True
+    assert _is_stock_app_kill_switch(switch, app_a) is True
+    assert _is_stock_app_kill_switch(switch, app_b) is False
+
+    hand_crafted = AppToolKillSwitch(
+        read_service=switch.read_service, owner_token=switch.owner_token
+    )
+    assert hand_crafted.is_registered_stock() is False
+    assert _is_stock_app_kill_switch(hand_crafted, app_a) is False
+
+    class _SlottedApp:
+        __slots__ = ()
+
+    slotted = _SlottedApp()
+    unregistered = AppToolKillSwitch.for_app(slotted)
+    assert unregistered.owner_token is None
+    assert unregistered.is_registered_stock() is False
+    assert _is_stock_app_kill_switch(unregistered, slotted) is False
