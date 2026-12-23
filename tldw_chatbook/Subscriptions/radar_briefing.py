@@ -230,7 +230,7 @@ def reports_with_warnings(db, rows):
         if (
             row["id"] in links
             or row["id"] in quotes
-            or body.startswith("## Unverified model interpretation")
+            or body.startswith(("## Unverified model interpretation", _WITHHELD))
         ):
             row = dict(row, _radar_preview_owner=id(db))
             if not body.startswith((_NARRATIVE + "\n\n", _WITHHELD + "\n\n")):

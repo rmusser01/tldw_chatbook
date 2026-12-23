@@ -25,7 +25,12 @@ def record_day(conn, source, profile, previous, progress, now, *, conflicts=0) -
     # Preserve the historical one-day default for unchanged adapters.
     # Crossref switched from publication to deposit dates, a new scope.
     legacy = profile.overlap_days == 1 and "crossref" not in profile.providers
-    settings = profile.model_dump_json(exclude={"overlap_days"} if legacy else None)
+    # The page size decides how a check reads its results, not which ones match.
+    # Its default keeps the scope that existing watches already saved.
+    default = type(profile).model_fields["limit"].default
+    settings = profile.model_copy(update={"limit": default}).model_dump_json(
+        exclude={"overlap_days"} if legacy else None
+    )
     scope = hashlib.sha256(settings.encode()).hexdigest()
     complete = not conflicts and all(
         p in progress

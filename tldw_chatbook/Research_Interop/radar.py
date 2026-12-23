@@ -395,12 +395,17 @@ async def preview_pages(
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
+def _plain(text: str) -> str:
+    """Drop control characters. Those that separate words become a space."""
+    return _CONTROL_CHARS.sub(lambda m: " " if m[0].isspace() else "", text)
+
+
 def _printable(item: Any) -> Any:
     """Drop control characters from the free text of one provider record."""
     if not isinstance(item, dict):
         return item
     return item | {
-        key: _CONTROL_CHARS.sub("", item[key])
+        key: _plain(item[key])
         for key in ("title", "authors", "abstract")
         if isinstance(item.get(key), str)
     }
@@ -465,5 +470,7 @@ async def lookup_entities(kind: str, name: str) -> dict[str, str]:
             for i in (row.get("last_known_institutions") or [])[:2]
         )
         parts = [key, row.get("display_name"), *evidence]
-        choices[key] = " · ".join(" ".join(str(p).split())[:80] for p in parts if p)
+        choices[key] = " · ".join(
+            " ".join(_plain(str(p)).split())[:80] for p in parts if p
+        )
     return choices

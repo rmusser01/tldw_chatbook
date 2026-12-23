@@ -254,6 +254,8 @@ def _window(profile: RadarProfile, old: Window | None, today: date) -> Window:
     )
     end = min(today, last + timedelta(days=profile.lookback_days)) if last else today
     # The overlap reads a skipped record again. It has already had its checks.
+    # ponytail: this window skips every invalid record, not only that one. Keep
+    # the skipped record's identity if a new one needs its own three checks.
     return Window(
         start=min(start, end),
         end=end,
@@ -740,14 +742,14 @@ def run_detail(stats: dict) -> str:
         )
         if w["skipped"]:
             lines.append(
-                f"Invalid records skipped after {INVALID_CHECKS} checks: {w['skipped']} · coverage incomplete"
+                f"Invalid records skipped: {w['skipped']} · coverage incomplete"
             )
         if w["state"] in PAGE_RECOVERY:
             lines.append(PAGE_RECOVERY[w["state"]])
         elif w["state"] == "truncated":
             lines.append(
                 "More pages remain · the next check continues. If this repeats, "
-                "raise Records per page in Edit radar."
+                "raise Records per page or narrow the search in Edit radar."
             )
         elif w["state"] == "page_limit":
             lines.append(

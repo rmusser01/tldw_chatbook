@@ -145,6 +145,7 @@ class RadarStore:
             if previous.profile != profile:
                 # A new page size only moves page boundaries. Keep the completed
                 # dates, or the days since the last lookback are never requested.
+                # A finished window is a receipt, so only an unfinished one restarts.
                 resized = previous.profile.model_copy(update={"limit": profile.limit})
                 conn.execute(
                     """DELETE FROM radar_progress WHERE source_id=? AND (? OR
@@ -154,8 +155,13 @@ class RadarStore:
                 )
                 conn.execute(
                     """UPDATE radar_progress SET cursor=json_set(cursor,'$.page',1,
-                       '$.seen',json('[]'),'$.expected_total',NULL,'$.skipped',0)
-                       WHERE source_id=?""",
+                       '$.seen',json('[]'),'$.expected_total',NULL,
+                       '$.skip_invalid',json(iif(
+                       coalesce(json_extract(cursor,'$.skip_invalid'),0)
+                       OR json_extract(cursor,'$.skipped')>0,'true','false')),
+                       '$.skipped',0)
+                       WHERE source_id=? AND json_extract(cursor,'$.state')
+                       NOT IN ('complete','stale')""",
                     (source,),
                 )
             conn.execute(
