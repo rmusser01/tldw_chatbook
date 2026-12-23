@@ -1,7 +1,7 @@
 """Pure state machine for concurrent sub-agent handles.
 
 No DB, Textual, app, or I/O imports — stdlib only (threading, dataclasses, uuid,
-typing) plus agent_models constants. The impure thread-launching lives in
+typing) plus loguru and agent_models constants. The impure thread-launching lives in
 agent_service. Thread-safe: every public method holds a Lock.
 """
 
@@ -13,6 +13,8 @@ import json
 import threading
 import uuid
 from typing import TYPE_CHECKING, Callable
+
+from loguru import logger
 
 from tldw_chatbook.Agents.agent_models import (
     RUN_DONE,
@@ -256,6 +258,7 @@ class FleetCoordinator:
         self._retained_transcript_max_chars = retained_transcript_max_chars
         self._retained: dict[str, RetainedTranscript] = {}
         self._on_reserve = on_reserve
+        self._availability_observers: set[Callable[[], None]] = set()
         self._pruned_identities: dict[str, PrunedFleetIdentity] = {}
 
     def reserve(
@@ -690,6 +693,37 @@ class FleetCoordinator:
             # transition above -- see the `transcript` arg docstring.
             if transcript is not None:
                 self._retain_locked(handle_id, transcript)
+        self._notify_available()
+
+    def subscribe_availability(
+        self, callback: Callable[[], None]
+    ) -> Callable[[], None]:
+        """Observe a finished handle or a raised cap, outside the lock.
+
+        The callback runs on whichever thread finished the handle. It only
+        prompts another ``reserve``: the child's own resources may still be
+        draining.
+
+        Returns:
+            A function that stops the notifications.
+        """
+        with self._lock:
+            self._availability_observers.add(callback)
+
+        def unsubscribe() -> None:
+            with self._lock:
+                self._availability_observers.discard(callback)
+
+        return unsubscribe
+
+    def _notify_available(self) -> None:
+        with self._lock:
+            observers = tuple(self._availability_observers)
+        for callback in observers:
+            try:
+                callback()
+            except Exception:  # noqa: BLE001 - observers cannot undo a finish
+                logger.warning("Fleet availability observer failed")
 
     def get(self, handle_id: str) -> FleetHandle | None:
         """Retrieve a handle by ID.
@@ -789,7 +823,10 @@ class FleetCoordinator:
             max_live: The new cap.
         """
         with self._lock:
+            raised = max_live > self._max_live
             self._max_live = max_live
+        if raised:
+            self._notify_available()
 
     @property
     def retained_transcripts(self) -> int:
