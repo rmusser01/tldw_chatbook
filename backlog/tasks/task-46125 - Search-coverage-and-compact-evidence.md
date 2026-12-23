@@ -17,7 +17,7 @@ Address the December 11 Library review so users can verify what happened and con
 - [x] #1 Word search names its supported families and exclusions. Generation and staging have distinct consequences.
 - [x] #2 Compact searches show the outcome and reachable evidence while preserving query and source selection. Footer reflects action gates.
 - [x] #3 Verify with agent walkthroughs and focused regressions.
-- [ ] #4 F6 moves from the rail into the Search page: to the first evidence card, or to the query box when there is no evidence.
+- [x] #4 F6 moves from the rail into the Search page: to the first evidence card, or to the query box when there is no evidence.
 <!-- AC:END -->
 
 ## Implementation Plan

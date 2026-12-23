@@ -41,7 +41,7 @@ def test_scope_note_names_the_retrieval_profile_only_for_answers(
 
 @pytest.mark.parametrize(
     "title",
-    ["Budget [draft] [/] plan", "Plan [Draft]", "Report [PDF]", "files in [/etc"],
+    ["Budget [draft] [/] plan", "Plan [Draft]", "Report [PDF]", "files in [/etc", "Two&#10;lines"],
 )
 def test_jump_and_card_name_a_bracketed_title_literally(title):
     state = LibraryRagPanelState.from_values(
@@ -57,6 +57,7 @@ def test_jump_and_card_name_a_bracketed_title_literally(title):
         ],
         retrieval_status="ready",
     )
+    title = title.replace("&#10;", " ")  # one line, whatever the source held
     assert str(Button(_jump_label(state)).label) == f"1 match · Go to {title}"
     assert Content.from_markup(state.results[0].display_title).plain == title
 
@@ -147,8 +148,8 @@ async def test_f6_crosses_from_the_rail_into_search_and_back(request):
     app, _ = _two_hit_app()
     host = LibraryGlobalKeyProductionCSSHarness(app)
 
-    async def f6_lands_on(pilot, screen, widget_id):
-        await pilot.press("f6")
+    async def f6_lands_on(pilot, screen, widget_id, key="f6"):
+        await pilot.press(key)
         await _wait_for_condition(
             pilot,
             lambda: getattr(screen.focused, "id", "") == widget_id,
@@ -170,3 +171,5 @@ async def test_f6_crosses_from_the_rail_into_search_and_back(request):
         await pilot.pause()
         await f6_lands_on(pilot, screen, "library-rag-result-card-0")
         await f6_lands_on(pilot, screen, "library-search-input")
+        await f6_lands_on(pilot, screen, "library-rag-result-card-0", "shift+f6")
+        await f6_lands_on(pilot, screen, "library-search-input", "shift+f6")

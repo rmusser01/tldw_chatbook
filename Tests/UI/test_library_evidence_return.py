@@ -1,5 +1,8 @@
 """Task 46128: compare sources using the same, unsent Library search."""
 
+import asyncio
+import time
+
 import pytest
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input
@@ -22,7 +25,19 @@ from Tests.UI.test_product_maturity_gate16_library_search_rag import (
     _wait_for_query_ready,
 )
 from tldw_chatbook.UI.Library_Modules.canvas_sync import _sync_library_canvas
+from tldw_chatbook.UI.Library_Modules.screen_support_types import (
+    LibraryEntryReconcileResult,
+)
+from tldw_chatbook.UI.Screens import library_screen as library_screen_module
 from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
+
+
+@pytest.fixture(autouse=True)
+def _patient_note_load(monkeypatch):
+    """A slow machine must not turn a note open into its Retry page."""
+    monkeypatch.setattr(
+        library_screen_module, "LIBRARY_NOTE_LOAD_DEADLINE_SECONDS", 120.0
+    )
 
 
 def _two_hit_app():
@@ -68,8 +83,8 @@ async def _open(screen, pilot, index: int) -> Button:
     await pilot.press("o")
     await _wait_for_condition(
         pilot,
-        lambda: screen.query_one("#library-return-results").display,
-        message="no return was offered for the opened source",
+        lambda: getattr(screen.focused, "id", "") == "library-return-results",
+        message="opening never landed on the way back",
     )
     return screen.query_one("#library-return-results", Button)
 
@@ -101,11 +116,6 @@ async def test_compare_two_hits_without_repeating_search(request):
             assert button.display
             assert button.active_effect_duration == 0
             if i:
-                await _wait_for_condition(
-                    pilot,
-                    lambda button=button: screen.focused is button,
-                    message="opening never landed on the way back",
-                )
                 await pilot.press("enter")
             else:
                 await pilot.pause()
@@ -175,11 +185,21 @@ async def test_return_refuses_a_changed_authority(request):
 
 
 _KINDS = ("note", "conversation", "media", "prompt")
+_ITEM_PANES = {
+    "note": "library-note-work-pane",
+    "conversation": "library-conversation-reader",
+    "media": "library-media-viewer",
+    "prompt": "library-prompt-work-pane",
+}
 
 
 def _one_hit_per_type_app(tmp_path):
     """One openable source of every type Search covers, in ``_KINDS`` order."""
     app, _ = _two_hit_app()
+    # A note without keywords fails to load, and a failed note takes no focus.
+    app.notes_scope_service.notes = (
+        {"id": "note-1", "title": "Note", "content": "Body text", "keywords": []},
+    )
     db, app.prompt_scope_service = _real_prompt_scope_service(tmp_path)
     prompt_id, _, _ = db.add_prompt(
         name="Summarize", author="", details="", user_prompt="Source text"
@@ -214,6 +234,17 @@ async def test_o_then_enter_round_trips_with_keys_alone(request, tmp_path, kind,
     request.addfinalizer(db.close_connection)
     host = LibraryGlobalKeyProductionCSSHarness(app)
     index = _KINDS.index(kind)
+    # The slow machine: the note's text arrives once the button has focus.
+    released = kind != "note"
+    load_note = app.notes_scope_service.get_note_detail
+
+    async def held_note(**kwargs):
+        deadline = time.monotonic() + 60  # a failed check must not hang the exit
+        while not released and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        return await load_note(**kwargs)
+
+    app.notes_scope_service.get_note_detail = held_note
     async with host.run_test(size=(160, 50)) as pilot:
         screen = await _search(host, pilot)
         await pilot.resize_terminal(*size)
@@ -230,6 +261,14 @@ async def test_o_then_enter_round_trips_with_keys_alone(request, tmp_path, kind,
             lambda: getattr(screen.focused, "id", "") == "library-return-results",
             message=f"opening a {kind} never landed on the way back",
         )
+        if kind == "note":
+            assert screen._notes_state.load_state == "loading"
+            released = True
+            await _wait_for_condition(
+                pilot,
+                lambda: screen._notes_state.load_state == "loaded",
+                message="the held note never loaded",
+            )
         # The source's own loads land after the open; none may move focus on.
         for _ in range(25):
             await pilot.pause(0.02)
@@ -263,6 +302,47 @@ async def test_o_then_enter_round_trips_with_keys_alone(request, tmp_path, kind,
 
 @private_profile_test
 @pytest.mark.asyncio
+async def test_tab_from_the_return_goes_into_the_opened_item(request, tmp_path):
+    """Reading on is one key, not a walk through the header and the rail."""
+    app, _, db = _one_hit_per_type_app(tmp_path)
+    request.addfinalizer(db.close_connection)
+    host = LibraryGlobalKeyProductionCSSHarness(app)
+    async with host.run_test(size=(160, 50)) as pilot:
+        screen = await _search(host, pilot)
+        for index, kind in enumerate(_KINDS):
+            button = await _open(screen, pilot, index)
+            pane = f"#{_ITEM_PANES[kind]}"
+            await _wait_for_condition(
+                pilot,
+                lambda pane=pane: any(
+                    widget.focusable for widget in screen.query(f"{pane} *")
+                ),
+                message=f"the {kind} never loaded",
+            )
+            for _ in range(10):
+                await pilot.pause(0.02)
+            await pilot.press("tab")
+            await _wait_for_condition(
+                pilot,
+                lambda pane=pane: (
+                    screen.focused is not None
+                    and screen.query_one(pane) in screen.focused.ancestors_with_self
+                ),
+                message=lambda kind=kind: f"{kind}: Tab went to {screen.focused}",
+            )
+            button.press()
+            await _wait_for_condition(
+                pilot,
+                lambda index=index: (
+                    getattr(screen.focused, "id", "")
+                    == f"library-rag-result-card-{index}"
+                ),
+                message=f"the {kind} card never got focus back",
+            )
+
+
+@private_profile_test
+@pytest.mark.asyncio
 async def test_a_superseded_open_offers_no_return(request, tmp_path, monkeypatch):
     """The user's own rail press during a slow open is not an opened source."""
     app, _, db = _one_hit_per_type_app(tmp_path)
@@ -282,6 +362,31 @@ async def test_a_superseded_open_offers_no_return(request, tmp_path, monkeypatch
         assert screen._library_selected_row_id == "browse-notes"
         assert screen._evidence.origin is None
         assert not screen.query_one("#library-return-results").display
+
+
+@private_profile_test
+@pytest.mark.asyncio
+async def test_an_open_that_reports_superseded_offers_no_return(
+    request, tmp_path, monkeypatch
+):
+    """Landing on the source's own row does not make it the opened source."""
+    app, _, db = _one_hit_per_type_app(tmp_path)
+    request.addfinalizer(db.close_connection)
+    host = LibraryGlobalKeyProductionCSSHarness(app)
+    async with host.run_test(size=(160, 50)) as pilot:
+        screen = await _search(host, pilot)
+
+        async def superseded_open(*args, **kwargs):
+            await screen._select_library_rail_row("browse-conversations")
+            return LibraryEntryReconcileResult.SUPERSEDED
+
+        monkeypatch.setattr(screen, "_open_library_item_by_id", superseded_open)
+        await screen._evidence.open_source(
+            "conversations", "chat-1", display_name="", evidence=(1, "chat-1")
+        )
+        await pilot.pause()
+        assert screen._library_selected_row_id == "browse-conversations"
+        assert screen._evidence.origin is None
 
 
 @private_profile_test

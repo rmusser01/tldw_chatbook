@@ -1915,7 +1915,9 @@ class LibraryRagResultRow:
         parses more than that covers: "Plan [Draft]" lost its last word, and
         "files in [/etc" raised ``MarkupError``.
         """
-        return escape_every_bracket(self._title_plain) or self.title
+        # One line: a decoded "&#10;" is a line break again by now.
+        plain = " ".join(self._title_plain.split())
+        return escape_every_bracket(plain) or self.title
 
     @property
     def citation_labels(self) -> tuple[str, ...]:
