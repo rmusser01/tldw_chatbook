@@ -1908,12 +1908,39 @@ def test_a_reply_ending_in_a_cut_off_call_ends_without_it(reply, native):
     assert out.final_messages[-1] == {"role": "assistant", "content": "So far: 43."}
 
 
-def test_a_reply_that_is_only_a_cut_off_call_ends_with_no_text():
-    """Round 10: nothing is left to show, and the turn is not re-asked as an
-    empty reply (one scripted turn: a retry would run out of script)."""
-    out = run([ModelTurn(text=_CUT_OFF.removeprefix("So far: 43.\n"))])
+_ONLY_CUT_OFF = _CUT_OFF.removeprefix("So far: 43.\n")
 
-    assert out.status == RUN_DONE and out.final_text == ""
+
+@pytest.mark.parametrize(
+    "then", [_ONLY_CUT_OFF, "So far: 43."], ids=["again", "answer"]
+)
+def test_a_reply_that_is_only_a_cut_off_call_is_an_empty_turn(then):
+    """Round 11 (reviewer): with the call cut away nothing is left, so the
+    reply is an empty turn, re-asked once and then stuck as an empty reply is.
+    Round 10 ended it done with no text, after a blank model step and a blank
+    history row."""
+    out = run([ModelTurn(text=_ONLY_CUT_OFF), ModelTurn(text=then)])
+    empty = run([ModelTurn(text=""), ModelTurn(text=then.replace(_ONLY_CUT_OFF, ""))])
+
+    assert out.status == (RUN_STUCK if then == _ONLY_CUT_OFF else RUN_DONE)
+    assert (out.status, out.final_text) == (empty.status, empty.final_text)
+    assert out.final_messages == empty.final_messages
+    assert [(s.kind, s.summary) for s in out.steps] == [
+        (s.kind, s.summary) for s in empty.steps
+    ]
+    assert all(s.summary for s in out.steps if s.kind == "model")
+
+
+@pytest.mark.parametrize("reply", [_ONLY_CUT_OFF, ""], ids=["cut-off", "empty"])
+def test_a_kept_answer_survives_replies_that_are_only_a_cut_off_call(reply):
+    """Round 11 (reviewer): an empty reply after a kept answer ends stuck on it
+    (TASK-47849); a reply that was only a cut-off call ended done with none."""
+    text = "The answer is 42.\n" + fence("calculator", {"expression": "0+1"})
+    turns = [ModelTurn(text=text, offered_tool_names=_NONE_OFFERED)]
+    turns += [ModelTurn(text=reply, offered_tool_names=_NONE_OFFERED)] * 2
+    out = run(turns)
+
+    assert out.status == RUN_STUCK and out.final_text == "The answer is 42."
 
 
 @pytest.mark.parametrize("reply", _DANGLING, ids=_DANGLING_IDS)

@@ -1971,6 +1971,36 @@ def test_subagent_result_is_capped(db, inline_spawns):
     assert len(capped["result"]) < 300
 
 
+def test_a_child_whose_replies_are_only_a_cut_off_call_fails_its_spawn(
+    db, inline_spawns
+):
+    """TASK-48402 review round 11: such a reply was cut to no text and ended the
+    child done, so the parent got an empty successful result. It is an empty
+    reply now: the child ends stuck, and its spawn fails as any stuck child's."""
+    cut_off = '```tool_call\n{"name": "calculator", "argu'
+    service, _ = make_service(
+        db, [fence(SPAWN_TOOL_NAME, {"task": "t"}), cut_off, cut_off, "done"]
+    )
+    config = AgentConfig(model="m", system_prompt="s", allowed_tools=(SPAWN_TOOL_NAME,))
+    _, outcome = service.run_turn(
+        conversation_id="c",
+        messages=[{"role": "user", "content": "q"}],
+        config=config,
+        api_endpoint="llama_cpp",
+    )
+
+    assert outcome.status == RUN_DONE and outcome.final_text == "done"
+    runs = db.list_runs("c", include_superseded=False)
+    child = next(r for r in runs if r["agent_kind"] == "subagent")
+    parent = next(r for r in runs if r["agent_kind"] == "primary")
+    (result,) = [s for s in parent["steps"] if s["kind"] == "tool_result"]
+    assert child["status"] == RUN_STUCK
+    assert (result["tool_outcome"], result["result"]) == (
+        "failed",
+        "ERROR: sub-agent stuck: ",
+    )
+
+
 def test_subagent_result_is_capped_under_the_fleet(db):
     """The same cap, on the threaded carrier: `wait_agents`.
 

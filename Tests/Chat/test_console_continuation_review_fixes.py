@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -337,7 +338,7 @@ class _ReasoningOnlyGateway:
         )
 
 
-def _reasoning_controller(tmp_path: Path):
+def _reasoning_controller(tmp_path: Path, gateway=None):
     from tldw_chatbook.Chat.prompt_history import PromptHistory
     from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 
@@ -348,7 +349,7 @@ def _reasoning_controller(tmp_path: Path):
         title="reasoning",
         project_instruction_state=ProjectInstructionControlState.legacy_disabled(),
     )
-    gateway = _ReasoningOnlyGateway()
+    gateway = gateway or _ReasoningOnlyGateway()
     bridge = ConsoleAgentBridge(
         agent_runs_db=owned_agent_runs_db(
             tmp_path / "agent-runs.sqlite",
@@ -440,3 +441,91 @@ async def test_queued_reasoning_only_final_event_settles_once(
     assert controller.run_state_for("session-1").status is ConsoleRunStatus.COMPLETED
     assert gateway.calls == 1
     _assert_reasoning_turn_completed_once(db, store, expected_calls=1)
+
+
+_CUT_OFF = '```tool_call\n{"name": "calculator", "argu'
+
+
+class _ScriptedReplyGateway(_ReasoningOnlyGateway):
+    """Replies from a script, each settling a kimi final continuation or none."""
+
+    def __init__(self, replies, *, continuation: bool) -> None:
+        super().__init__()
+        self.replies, self.continuation = list(replies), continuation
+
+    async def stream_chat(self, _resolution, _messages, **_kwargs):
+        self.calls += 1
+        text = self.replies.pop(0)
+        if text:
+            yield text
+        final = replace(
+            _complete_reasoning_continuation(),
+            rounds=(ContinuationRound(text, ("private reasoning",), ()),),
+        )
+        yield ProviderToolCalls(
+            (),
+            metadata=ProviderTurnMetadata(
+                finish_reason="stop",
+                provider_continuation=final if self.continuation else None,
+            ),
+        )
+
+
+async def _settle(tmp_path: Path, replies, continuation: bool):
+    from tldw_chatbook.Widgets.Console.console_transcript import _message_body
+
+    tmp_path.mkdir(exist_ok=True)
+    gateway = _ScriptedReplyGateway(replies, continuation=continuation)
+    db, store, controller, _ = _reasoning_controller(tmp_path, gateway)
+    result = await controller.submit_draft("go", session_id="session-1")
+    (owner,) = [
+        m
+        for m in store.messages_for_session("session-1")
+        if m.role is ConsoleMessageRole.ASSISTANT
+    ]
+    session = store.sessions()[0]
+    rows = db.get_messages_for_conversation(
+        session.persisted_conversation_id, limit=100
+    )
+    return (
+        result.visible_copy,
+        controller.run_state_for("session-1").status,
+        gateway.calls,
+        (owner.content, owner.status, _message_body(owner)),
+        [row["content"] for row in rows if row["role"] == "assistant"],
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("continuation", [True, False], ids=["kimi-final", "plain"])
+async def test_a_reply_that_is_only_a_cut_off_call_is_asked_again(
+    tmp_path: Path, continuation: bool
+) -> None:
+    """TASK-48402 review round 11: on a kimi final continuation such a reply
+    settled with no text, a blank bubble and a blank row. It is now an empty
+    reply: asked again, and the answer that follows is what the run ends on."""
+    visible, status, calls, owner, rows = await _settle(
+        tmp_path, [_CUT_OFF, "second answer"], continuation
+    )
+
+    assert (visible, status, calls) == (
+        "second answer",
+        ConsoleRunStatus.COMPLETED,
+        2,
+    )
+    assert owner == ("second answer", "complete", "second answer")
+    assert rows == ["second answer"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("continuation", [True, False], ids=["kimi-final", "plain"])
+async def test_replies_that_are_only_a_cut_off_call_end_as_empty_replies_do(
+    tmp_path: Path, continuation: bool
+) -> None:
+    """TASK-48402 review round 11: two such replies end the run as two empty
+    replies do, never on a blank completed bubble."""
+    cut = await _settle(tmp_path / "cut", [_CUT_OFF, _CUT_OFF], continuation)
+    empty = await _settle(tmp_path / "empty", ["", ""], continuation)
+
+    assert cut == empty
+    assert cut[1] is ConsoleRunStatus.FAILED and cut[3][2].strip()

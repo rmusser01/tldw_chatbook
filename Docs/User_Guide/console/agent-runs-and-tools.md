@@ -161,7 +161,9 @@ stop (repeated calls, the budget, the emergency stop) ends on it. If the model
 sends nothing, the run ends on that text rather than on "Provider returned no
 assistant content.". On llama.cpp an empty reply
 has no such copy and is asked again; two in a row end the run with "Agent run
-stuck: 2 consecutive empty responses …", followed by the kept text. A message
+stuck: 2 consecutive empty responses …", followed by the kept text. A reply
+that is only a tool call cut off partway is handled the same way, on any
+provider. A message
 you send while the run is going, or a redirect, starts fresh: the kept text
 is dropped. If the model calls one again without answering in text, even after
 an empty reply, the run stops with "Agent stopped: the model called <tools> on

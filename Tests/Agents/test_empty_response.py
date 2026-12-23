@@ -27,12 +27,16 @@ from tldw_chatbook.Agents.agent_models import (
 from tldw_chatbook.Agents.agent_runtime import (
     RUN_DONE,
     RUN_STUCK,
+    STEP_MODEL_ERROR,
     LoopDeps,
     run_agent_loop,
 )
 
+#: TASK-48402 review round 11: a reply that is only a call it never finished.
+_CUT_OFF_ONLY = '```tool_call\n{"name": "calculator", "argu'
 
-def _run(script, *, provider="openai", model="gpt-x"):
+
+def _run(script, *, provider="openai", model="gpt-x", traces=None):
     remaining = list(script)
 
     def call_model(messages, active_schemas):
@@ -50,6 +54,7 @@ def _run(script, *, provider="openai", model="gpt-x"):
         should_cancel=lambda: False,
         clock=lambda: 0.0,
         sleep=lambda s: None,
+        on_trace_step=(traces if traces is not None else []).append,
     )
     cfg = AgentConfig(
         model=model,
@@ -94,6 +99,25 @@ def test_whitespace_only_counts_as_empty(blank):
     outcome, _ = _run([ModelTurn(text=blank)] * 4)
 
     assert outcome.status == RUN_STUCK
+
+
+@pytest.mark.parametrize(
+    ("reply", "said"),
+    [(_CUT_OFF_ONLY, "ended inside an unfinished tool call"), ("", "Empty response")],
+    ids=["cut-off", "empty"],
+)
+def test_the_retry_diagnostic_says_why_the_reply_was_empty(reply, said):
+    """TASK-48402 review round 11: a reply that was only a cut-off call is
+    retried as empty, and its diagnostic says it ended inside a call."""
+    traces = []
+    outcome, remaining = _run(
+        [ModelTurn(text=reply), ModelTurn(text="Tokyo.")], traces=traces
+    )
+
+    assert outcome.status == RUN_DONE and outcome.final_text == "Tokyo."
+    assert not remaining
+    (retry,) = [t.summary for t in traces if t.kind == STEP_MODEL_ERROR]
+    assert said in retry and "'openai' model 'gpt-x'" in retry
 
 
 def test_a_tool_call_with_no_text_is_not_empty():
@@ -178,7 +202,8 @@ def test_a_fenced_tool_call_resets_the_empty_counter():
     assert not remaining
 
 
-def test_an_empty_turn_never_persists_a_final_continuation():
+@pytest.mark.parametrize("text", ["", _CUT_OFF_ONLY], ids=["empty", "cut-off"])
+def test_an_empty_turn_never_persists_a_final_continuation(text):
     """Review I2. The continuation-persistence block ran BEFORE the empty
     check, so an empty turn carrying a state="complete" checkpoint durably
     persisted a FinalContinuation with empty content -- and the retry then
@@ -202,7 +227,7 @@ def test_an_empty_turn_never_persists_a_final_continuation():
         state="complete",
         rounds=(
             ContinuationRound(
-                assistant_content="",
+                assistant_content=text,
                 reasoning_blocks=("private",),
                 calls=(),
             ),
@@ -211,7 +236,7 @@ def test_an_empty_turn_never_persists_a_final_continuation():
 
     persisted = []
     remaining = [
-        ModelTurn(text="", provider_continuation=final),
+        ModelTurn(text=text, provider_continuation=final),
         ModelTurn(text="Recovered."),
     ]
 

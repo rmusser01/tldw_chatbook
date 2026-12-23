@@ -1575,6 +1575,33 @@ def test_a_final_continuation_cut_off_inside_a_call_ends_without_it() -> None:
     assert outcome.final_messages[-1]["content"] == "Answer: 42."
 
 
+def test_a_cut_off_reply_never_rewrites_a_final_round_that_reads_otherwise() -> None:
+    """TASK-48402 review round 11 (Nit 1): only a last round holding the reply
+    as it came is cut with it. One that already differs is refused as before,
+    not rewritten to match and accepted."""
+    reply = 'Answer: 42.\n```tool_call\n{"name": "calculator", "argu'
+    final_round = ContinuationRound(
+        assistant_content=reply + " ", reasoning_blocks=("private",), calls=()
+    )
+    checkpoint = _kimi_checkpoint(revision=1, state="complete", rounds=(final_round,))
+    events = []
+    outcome = run_agent_loop(
+        CONFIG,
+        [{"role": "user", "content": "go"}],
+        [CALCULATOR],
+        _deps(
+            [ModelTurn(text=reply, provider_continuation=checkpoint)],
+            order=[],
+            persist=events.append,
+            invoke=lambda call: pytest.fail("no tool expected"),
+        ),
+    )
+
+    assert outcome.status == RUN_ERROR and events == []
+    (error,) = [s.summary for s in outcome.steps if s.kind == "error"]
+    assert error.startswith("Provider continuation could not be persisted")
+
+
 @pytest.mark.parametrize(
     "checkpoint",
     [
