@@ -30,7 +30,8 @@ _MAX_SEARCH_RESULTS = 50
 # 2026-12-22 they no longer included ``gated``. ``id`` is always returned.
 _SEARCH_FIELDS = ("private", "gated", "downloads", "likes", "lastModified")
 _MAX_QUERY_CHARACTERS = 256
-_MAX_REPOSITORY_CHARACTERS = 96
+# Hugging Face allows 96 characters for the name alone, so a full ID can be longer.
+_MAX_REPOSITORY_PART_CHARACTERS = 96
 _MAX_FILE_ENTRIES = 2_048
 _MAX_GGUF_CANDIDATES = 100
 _MAX_PATH_BYTES = 1_024
@@ -258,11 +259,12 @@ def is_exact_repository(value: str) -> bool:
     Returns:
         True when the value is an exact supported repository identifier.
     """
-    if not isinstance(value, str) or len(value) > _MAX_REPOSITORY_CHARACTERS:
+    if not isinstance(value, str):
         return False
     parts = value.split("/")
     return len(parts) == 2 and all(
-        _REPOSITORY_COMPONENT_RE.fullmatch(part)
+        len(part) <= _MAX_REPOSITORY_PART_CHARACTERS
+        and _REPOSITORY_COMPONENT_RE.fullmatch(part)
         and "--" not in part
         and ".." not in part
         for part in parts

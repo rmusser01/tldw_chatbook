@@ -3561,7 +3561,9 @@ async def test_surviving_model_rails_trigger_no_unprompted_http_or_search(monkey
 
         expected = (
             "GET",
-            "https://huggingface.co/api/models?search=quantized+model&limit=50",
+            "https://huggingface.co/api/models?search=quantized+model&limit=50"
+            "&expand%5B%5D=private&expand%5B%5D=gated&expand%5B%5D=downloads"
+            "&expand%5B%5D=likes&expand%5B%5D=lastModified",
         )
         assert search_calls == ["quantized model"]
         assert http_calls == [expected]

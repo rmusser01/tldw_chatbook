@@ -60,7 +60,7 @@ Local code review findings, all fixed: an id on the "Show Recommended Models" bu
 
 Verified 2026-12-22 on a branch from `origin/dev` 3386f816d3, in the real app on scratch profiles. With a network: all four cards, the Qwen shard set selected among 8 choices, the review dialog (31373.8 MiB, cancelled, nothing downloaded), and the drill-down at 80x30. With the network blocked: the cards, and a failed choice that keeps them. Repositories, files, sizes and licences were read from Hugging Face the same day.
 
-Not verified live: bringing the cards back after a successful search, because free-text search fails for every query on `origin/dev` too. Hugging Face no longer returns `gated` in search results and the parser refuses them. That is separate work; the round trip is covered by a test.
+Bringing the cards back after a search, and installing from a search result, were checked live after TASK-48401 repaired search.
 
-Files: `Model_Artifacts/recommended_models.py` (new), `UI/Screens/model_remote_view.py`, `Docs/User_Guide/lab.md`, `Tests/Model_Artifacts/test_recommended_models.py` (new), `Tests/UI/test_model_remote_recommended.py` (new), `Tests/UI/test_model_remote_view.py`.
+Files: `Model_Artifacts/recommended_models.py` (new), `UI/Screens/model_remote_view.py`, `Docs/User_Guide/lab.md`, `Tests/Model_Artifacts/test_recommended_models.py` (new), `Tests/UI/test_model_remote_recommended.py` (new), `Tests/UI/test_model_remote_view.py`, `Tests/UI/test_llm_screen_lab_adoption.py`.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
