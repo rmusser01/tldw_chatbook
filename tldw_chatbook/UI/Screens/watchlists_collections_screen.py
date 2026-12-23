@@ -12941,7 +12941,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     pass
         except BACKEND_ERRORS:
             logger.opt(exception=True).debug("Failed to load alert rules.")
-            if callable(notify):
+            if callable(notify) and self.active_section == "rules":
                 notify("Failed to load alert rules.", severity="error")
 
     @on(RuleSelected)

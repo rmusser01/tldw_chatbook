@@ -525,7 +525,7 @@ class WatchlistsBackendController:
 
     async def restore_items_new(
         self, *, runtime_backend: str | None = None, item_ids: list[Any]
-    ) -> int:
+    ) -> list[int]:
         """Move the given ids back to new — the undo half of `mark_all_read`."""
         backend = self._normalize_backend(runtime_backend)
         result = await self._maybe_await(
@@ -533,7 +533,7 @@ class WatchlistsBackendController:
                 runtime_backend=backend, item_ids=item_ids
             )
         )
-        return int(result)
+        return list(result)
 
     async def set_item_flagged(
         self, *, runtime_backend: str | None = None, item_id: Any, flagged: bool

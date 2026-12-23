@@ -1,6 +1,7 @@
 """ADR-402 keyboard journey with a real subscription and full feature styling."""
 
 import asyncio
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -424,3 +425,67 @@ async def test_shared_source_delete_cancel_and_interval_edit_preserve_identity()
         assert all(
             groups.list_source_rows(group)[0]["id"] == source_id for group in group_ids
         )
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_a_confirmed_source_delete_survives_a_second_delete_request():
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.library_quit_guard_support import _until
+    from Tests.UI.test_destination_shells import DestinationHarness
+    from tldw_chatbook.UI.Watchlists_Modules.inspector_pane import DeleteRequested
+
+    app = _build_test_app()
+    db, _row = _seed_article(app)
+    source_id = db.get_all_subscriptions()[0]["id"]
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(160, 45)) as pilot:
+        await _until(
+            pilot,
+            lambda: getattr(host.focused, "id", None) == "items-table",
+            "reader",
+            timeout=30,
+        )
+        screen = host.screen
+        await pilot.press("2")
+        await _until(
+            pilot,
+            lambda: (
+                bool(screen.query("#sources-table")) and bool(screen._loaded_sources)
+            ),
+            "sources",
+            timeout=30,
+        )
+        app.notify = Mock()
+        written, release = asyncio.Event(), asyncio.Event()
+        delete = screen._controller.delete_source
+
+        async def delete_then_wait(**kwargs):
+            await delete(**kwargs)
+            written.set()
+            await release.wait()
+
+        screen._controller.delete_source = delete_then_wait
+        source = dict(screen._loaded_sources[0])
+        screen.post_message(DeleteRequested(source))
+        await _until(
+            pilot, lambda: bool(host.screen.query("#confirm-button")), "first review"
+        )
+        host.screen.query_one("#confirm-button").press()
+        await _until(pilot, written.is_set, "deleted row")
+        assert db.get_subscription(source_id) is None
+        screen.post_message(DeleteRequested(source))
+        await _until(
+            pilot, lambda: bool(host.screen.query("#cancel-button")), "second review"
+        )
+        release.set()
+        await _until(
+            pilot,
+            lambda: (
+                call("Source deleted.", severity="information")
+                in app.notify.call_args_list
+            ),
+            "delete receipt",
+        )
+        await pilot.press("escape")
+        await _until(pilot, lambda: not screen._loaded_sources, "reloaded sources")

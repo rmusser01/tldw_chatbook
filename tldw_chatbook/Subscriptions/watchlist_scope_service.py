@@ -646,7 +646,7 @@ class WatchlistScopeService:
         *,
         runtime_backend: WatchlistBackend | str | None = None,
         item_ids: list[Any],
-    ) -> int:
+    ) -> list[int]:
         """Move the given ids back to ``new`` — the undo half of `mark_all_read`.
 
         Only rows still ``reviewed`` are restored, so an item the user has
@@ -659,7 +659,7 @@ class WatchlistScopeService:
                 `mark_all_read` returned.
 
         Returns:
-            How many rows were actually restored.
+            The local ids of the rows actually restored.
 
         Raises:
             ValueError: If the server backend is requested; item writes are
@@ -675,7 +675,9 @@ class WatchlistScopeService:
             )
         service = self._service_for_backend(backend)
         row_ids = [self._source_id_from_item_id(item_id) for item_id in item_ids or []]
-        return int(await self._maybe_await(service.restore_items_new(item_ids=row_ids)))
+        return list(
+            await self._maybe_await(service.restore_items_new(item_ids=row_ids))
+        )
 
     async def set_item_flagged(
         self,
