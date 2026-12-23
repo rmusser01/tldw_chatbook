@@ -660,49 +660,13 @@ and tabs, and shows every other control, bidi and zero-width character as a
 visible escape (`\x1b`, `\u202e`), so file content cannot move the cursor or
 set the clipboard. Each credential in the content is hidden as `***` in the
 preview and in **Details**. That covers API keys and tokens to their last
-character, a URL's password or secret query value, `curl -u`'s password, an
-`Authorization:` header's credential after `Bearer`, `Basic` or `token`, and
-the value of a secret-named key. `curl -u`'s password hides only when it
-holds no `:`, so `curl -u admin:pa:ss` shows it, and so does any
-`s:...:...:e` sed script, whatever command it belongs to. `curl -u` counts
-only where `curl` is the command: also after a `$ ` prompt, `NAME=x` or a
-backtick, after `sudo`, `env`, `nohup`, `xargs`, `exec` or `command` and
-their options, and as `\curl`, `"curl"` or `'curl'`. So `sed -u s:a:b:`,
-`nohup sed -u s:a:b:` and `docker run -u 1000:1000` show. The command
-continues over a `\` line end inside its own words (`curl \` then
-`-u admin:…` on the next line hides the password). It ends at `$(` or a
-backtick, even inside double quotes, so in `curl "$(sed -u s:a:b: f)"` the
-`sed` part shows. It also ends at a `#` comment, whose `\` and quotes are
-part of the comment, so in `curl -u a:b https://h # it's` the next line is
-read as its own command. A line that a `\` line end joins to the line
-before starts no command, so `env -u \` then `curl …` on the next line
-shows: the shell reads it as `env -u curl …`, which runs no curl. Wrapper
-options are read as the wrapper reads them, in a file's text and in a
-tool's argument list alike:
-
-- An option that takes a value takes the next word
-  (`sudo -u curl sed -u s:a:b:` runs `sed`, so it shows), and a short
-  cluster's first value letter takes the rest (`env -uC` names `C`).
-- GNU xargs' `-i`, `-e` and `-l` take only a value glued on (`xargs -in sed`
-  runs `sed`).
-- A long option that takes no value takes no word, abbreviated too
-  (`sudo --login curl` and `sudo --back curl` hide the password).
-- After `--` the next word is the program, even one that starts with `-` or
-  looks like `NAME=x` (`sudo -- FOO=bar curl` runs `FOO=bar`).
-- Only `env` and `sudo` take `NAME=x` words before the program (after
-  `nohup FOO=1` the program is `FOO=1`), and no option after one.
-- A long option that takes no value, given one, stops the parse:
-  `sudo --login= curl` shows, because sudo refuses it. Options that take an
-  optional value still take one (`sudo --preserve-env=PATH curl` hides).
-- In a file's text, a wrapper word with an expansion the shell can drop or
-  split (`$E`, `${E}`, `{,}`, `*`, `?`, `[ab]`), a `~` or a `#` means no curl
-  is read: `env -u $E curl` runs `env -u curl` when `E` is empty. In a tool's
-  argument list nothing expands, so `$E` is just a word there.
-- An option the wrapper does not have, an abbreviation that fits more than
-  one option, or `env -S` (whose value is the command itself) means the
-  program is not known, so nothing after it is read as curl's.
-  `sudo --frobnicate curl -u` and `sudo -Z curl -u` show the password, and so
-  does `curl` after any other wrapper (`nice curl`).
+character, a URL's password or secret query value, an `Authorization:`
+header's credential after `Bearer`, `Basic` or `token`, and the value of a
+secret-named key. In a file's text `curl -u`'s password shows as written
+(`curl -u admin:S1 https://h`): telling where `curl` is the command takes
+the shell's whole grammar, and each simpler reading let a command hide that
+the shell ran as something else (`sed -u s:...:...:e` runs its script). In
+a tool's argument list it is hidden, as described below.
 
 A header's credential is one base64-style word that ends there, so
 `Authorization: token PATH=ab:/abs/bin` shows. Two rules decide the last case:
@@ -817,8 +781,10 @@ A header's credential is one base64-style word that ends there, so
   still shows as `***`; a `-----BEGIN … PRIVATE KEY-----` header with no real
   key after it shows as written. The argument after a secret-named flag
   (`--api-key …`), the value of a secret-named `key=value` argument, the
-  password of curl's `-u` or `--user` argument (`admin:***`; for other
-  programs `-u` is something else, so `date -u +%H:%M` shows), and, for
+  password of curl's `-u` or `--user` argument (`alice:***`: the part after
+  the first `:`, so the user name always shows, and a password that holds a
+  `:`, as in `alice:pa:ss`, shows whole; for other programs `-u` is
+  something else, so `date -u +%H:%M` shows), and, for
   `mysql`, `mysqldump`, `mariadb` or `mysqladmin`, a glued `-pPASSWORD` (for
   any other program `-p2222` is a port, so it shows) are hidden whole, but
   only when they are one inert word, as above: arguments run, so in
@@ -826,10 +792,29 @@ A header's credential is one base64-style word that ends there, so
   with a space or a line break, shows. The program is the first argument, or
   the tool's `program` or `command` argument when the list (`argv`, `args` or
   `arguments`) leaves it out, read past `sudo`, `env`, `nohup`, `xargs`,
-  `exec` and `command` and their options as a file's text is read
-  (`["sudo", "-u", "root", "curl", "-u", "admin:…"]` hides the password, and
-  `["sudo", "-Z", "curl", "-u", "admin:…"]` shows it); `-u` and `-p` count
-  only after it. The
+  `exec` and `command` and their options as each wrapper reads them
+  (`["sudo", "-u", "root", "curl", "-u", "alice:…"]` hides the password);
+  `-u` and `-p` count only after it:
+
+  - An option that takes a value takes the next argument
+    (`["sudo", "-u", "curl", "sed", …]` runs `sed`), and a short cluster's
+    first value letter takes the rest (`env -uC` names `C`).
+  - GNU xargs' `-i`, `-e` and `-l` take only a value glued on
+    (`["xargs", "-in", "sed", …]` runs `sed`).
+  - A long option that takes no value takes no argument, abbreviated too
+    (`["sudo", "--login", "curl", …]` runs `curl`).
+  - After `--` the next argument is the program, even one that starts with
+    `-` or looks like `NAME=x`.
+  - Only `env` and `sudo` take `NAME=x` arguments before the program (after
+    `nohup`, `FOO=1` is the program), and no option after one.
+  - A long option that takes no value, given one (`sudo --login=`), an
+    option the wrapper does not have (`sudo -Z`), an abbreviation that fits
+    more than one option, or `env -S` (whose value is the command itself)
+    means the program is not known, so curl's `-u` shows after it, and so
+    does a program after any other wrapper (`nice curl`). Options that take
+    an optional value still take one (`sudo --preserve-env=PATH curl`).
+
+  The
   MCP hub's server details name a local server's `command` as its program
   too. A `program` argument is believed over the list's first argument, so a
   list that runs something else is read as that program's. A flag with its

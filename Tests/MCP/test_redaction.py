@@ -243,26 +243,6 @@ _ADVERSARIAL = {
     'password = "': 'password = "\nx\n' * 4096,
     '"password":': '"password":\n' * 5461,
     "name: value": "- name: DB_PASSWORD\n  value:" * 2340,
-    # Round 19: curl statements, for ``-u`` (quotes, prefixes, long words).
-    'curl "': ';curl "' * 9362,
-    "sudo": "sudo " * 13107 + "curl -u a:b",
-    "x=a": "x=a " * 16384 + "curl -u a:b",
-    "curl a/": ";" + "a/" * 32768 + "curl",
-    "$(curl": "$(curl " * 9362,
-    # Round 20: wrappers, their options, ``$'...'`` and ``$(`` in quotes.
-    "sudo -u": "sudo -u x " * 7281 + "curl -u a:b",
-    "env -Eu": "env -" + "E" * 65536 + "u x curl",
-    "xargs --x": "xargs --x " * 6553 + "curl",
-    "sudo --login": "sudo --login " * 5041 + "curl -u a:b",
-    "sudo --no-updatex": "sudo --no-updatex x " * 3276 + "curl",
-    "sudo --": "sudo -- " * 9362 + "curl -u a:b",
-    "curl  #": "curl" + " \t" * 32768 + "#",  # round 23: a comment after blanks
-    "curl, line end, #": ";curl \\\n#" * 8192,  # a comment after a line end
-    "continued curl": "x \\\ncurl -u a:b\n" * 4096,  # a continued line
-    "sudo -u $E": "sudo " + "-u $E " * 10922 + "curl -u a:b",  # wrapper words that are not plain
-    "env -uuC": "env -" + "u" * 65536 + "C x curl",
-    "$'": ";curl $'\\'" * 7281,
-    'curl "$': ';curl "$' * 9362,
 }
 
 
@@ -280,8 +260,7 @@ def test_every_redaction_pattern_is_linear_on_adversarial_input(label):
         *getattr(redaction, "_SPAN_PATTERNS", ()),
         *getattr(redaction, "_TOKEN_PATTERNS", ()),
         redaction._URL_SPAN_RE,
-        *(getattr(redaction, name) for name in ("_KEY_BEGIN_RE", "_KEY_RUN_RE", "_CURL_STATEMENT_RE")
-          if hasattr(redaction, name)),
+        *(getattr(redaction, name) for name in ("_KEY_BEGIN_RE", "_KEY_RUN_RE") if hasattr(redaction, name)),
     )
     checks = [(pattern.pattern[:40], pattern.findall) for pattern in free_text]
     checks += [("redact_text_spans", redaction.redact_text_spans)]

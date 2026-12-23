@@ -113,8 +113,8 @@ _R23_REPROS = (
     f"curl -u a:b https://h #\\\n{_SED}", f"curl -u a:b https://h # it's\n{_SED}\n# '",
     f'curl -u a:b https://h # say "hi\n{_SED}\n# "', f"sudo -p #x curl -u a:b \\\n{_SED}",
 )
-# The same shapes with a password the no-colon rule still hides, so each
-# shows only by its own fix.
+# The same shapes with a colon-free password, which round 23 still hid;
+# round 24 shows each, since text hides no curl ``-u``.
 _R23_SHAPES = (
     "env -u $E curl -u admin:S1 h", "exec -a $E curl -u admin:S1 h", "xargs -I $E curl -u admin:S1 h",
     "env -u {,} curl -u admin:S1 h", "sudo -p ${E} curl -u admin:S1 h", "sudo -p$E curl -u admin:S1 h",
@@ -178,7 +178,6 @@ MUST_HIDE = [
     ("TOKEN=ghostvalue;curl x", "TOKEN=***;curl x"),
     ("export GITHUB_TOKEN=abc123 && make", "export GITHUB_TOKEN=*** && make", "run.sh"),
     ("--password hunter2", "--password ***"),
-    ("curl -u admin:hunter2 https://h", "curl -u *** https://h"),
     ("pass = 'hunter2'", "pass = '***'"),
     ("pwd=hunter-2", "pwd=***"),
     ('db_pass: "hunter2"', 'db_pass: "***"'),
@@ -331,7 +330,6 @@ MUST_HIDE = [
     ("setx API_KEY letmein", "setx API_KEY ***"),
     ("TOKEN=abc123 https://example.com/x", "TOKEN=*** https://example.com/x", "run.sh"),
     ("password=letmein&next=https://evil.example", "password=***&next=https://evil.example", "run.sh"),
-    ("curl -u admin:letmein https://h", "curl -u *** https://h"),
     ("API_KEY=abc123 curl https://h", "API_KEY=*** curl https://h", "run.sh"),
     # Plurals and codes (round 9).
     ("passwords: hunter2", "passwords: ***"),
@@ -367,53 +365,11 @@ MUST_HIDE = [
     ("- value: hunter2\n  name: DB_PASSWORD", "- value: ***\n  name: DB_PASSWORD"),
     # Over 64K: the span pass reads it in windows (round 9).
     ("x = 1\n" * 12_000 + "DB_PASSWORD=hunter2\n", "x = 1\n" * 12_000 + "DB_PASSWORD=***\n"),
-    # Round 19 (M2): curl's ``-u`` hides where curl is the statement's
-    # command word: over ``\`` line ends, past a quoted ``;``, after
-    # ``sudo``, a ``$`` prompt, a backtick or ``NAME=x``.
-    ("curl -X POST \\\n  -u admin:S1 \\\n  https://h", "curl -X POST \\\n  -u *** \\\n  https://h"),
-    ("sudo /usr/bin/curl -H 'a;b' -u admin:S1 https://h", "sudo /usr/bin/curl -H 'a;b' -u *** https://h"),
-    ("$ curl --user=admin:S1 https://h", "$ curl --user=*** https://h"),
-    ("echo ok; HOME=/x curl -u admin:S1 https://h", "echo ok; HOME=/x curl -u *** https://h"),
-    ("Run `curl -u admin:S1 https://h` first.", "Run `curl -u *** https://h` first."),
-    ("curl.exe -u admin:S1 https://h", "curl.exe -u *** https://h"),
-    ("date -u 1:2; curl -u admin:S1 https://h", "date -u 1:2; curl -u *** https://h"),
-    ("date -u 1:2 && curl -u admin:S1 https://h", "date -u 1:2 && curl -u *** https://h"),  # before the first
-    ('curl -d "a;b" -u admin:S1 https://h', 'curl -d "a;b" -u *** https://h'),  # a quoted ";" ends no statement
     # Round 19 (M3): a ``:`` inside one inert word still hides with it.
     ("password: abc:def", "password: ***"),
     # Round 19 (m3): the URL stage skips only what it cannot hide; userinfo
     # without a ``:`` is its alone.
     ("git clone https://ghp_tok3n@github.com/o/r x://u:p@h", "git clone https://***@github.com/o/r x://***@h"),
-    # Round 20 (m2): curl's ``-u`` hides behind a wrapper, its options and
-    # their values, and a quoted or escaped command word.
-    *[(f"{lead} -u admin:S1 https://h", f"{lead} -u *** https://h") for lead in (
-        "command curl", "exec curl", "nohup curl", "xargs curl", "\\curl", '"curl"', "'curl'", "nohup /usr/bin/curl",
-        "env curl", "env NAME=x curl", "env -i curl", "env -u HOME curl", "sudo -u root curl", "sudo -E curl",
-        "sudo -Eu root curl", "xargs -n1 curl", "xargs -I {} curl", "exec -a name curl", "sudo -- curl",
-        "sudo --user=root curl")],
-    # Round 21 (nit): a long wrapper option known to take no value takes no
-    # word after it.
-    *[(f"{lead} -u admin:S1 https://h", f"{lead} -u *** https://h") for lead in (
-        "sudo --login curl", "sudo --preserve-env curl", "env --ignore-environment curl", "xargs --null curl",
-        "xargs --replace curl", "sudo --back curl", "env --ignore-env curl")],  # getopt takes a unique prefix
-    # Round 22: the common path still hides: env's and sudo's ``NAME=x``,
-    # ``--``, a glued optional value (GNU xargs), sudo's host, ``--name=x``.
-    *[(f"{lead} -u admin:S1 https://h", f"{lead} -u *** https://h") for lead in (
-        "sudo FOO=bar curl", "env -i FOO=1 curl", "env -- curl", "xargs -0 -- curl", "xargs -i curl", "xargs -i{} curl",
-        "xargs -l5 curl", "xargs -e curl", "sudo -h host1 curl", "sudo -hhost1 curl", "sudo --pro=x curl",
-        "sudo -h -u root curl")],  # sudo's bare -h takes no word that starts with - or holds =
-    # Round 23: the common path still hides on every shell surface, a
-    # comment ends a statement, and a ``\`` line end inside curl's own
-    # words continues it; an optional ``=x`` is still taken.
-    *[row for text in (
-        "curl -u admin:S1 https://h # comment", "sudo -u root curl -u admin:S1 h", "env -i FOO=1 curl -u a:S1 h",
-        "curl \\\n  -u admin:S1 https://h", "# fetch it\ncurl -u admin:S1 https://h",
-        f"curl -u admin:S1 https://h # ok\n{_SED}", "xargs -I {} curl -u admin:S1 h")
-        for row in _shells(text, text.replace("admin:S1", "***").replace("a:S1", "***"), hide=True)],
-    *[(f"{lead} -u admin:S1 https://h", f"{lead} -u *** https://h") for lead in (
-        "sudo --preserve-env=PATH curl", "env --block-signal=INT curl", "xargs --replace=R curl", "xargs --max-lines=1 curl",
-        "xargs -I{} curl")],
-    ("echo a \\\n; curl -u admin:S1 h", "echo a \\\n; curl -u *** h", PLAIN, "run.sh"),  # a ; after a line end
     # Round 21 (M1): an inert word may hold ``/`` and ``.``, only never ``/..``.
     *[(f"token={value}", "token=***") for value in (
         "ab/cd+ef/gh==", "eyJ" + "hbGciOi" + ".eyJzdWIiOi" + ".c2lnbmF0dXJl", "ghp_abc/def", "x/.y", "a.b/c", "x:..",
@@ -658,6 +614,8 @@ MUST_SHOW = [
     # Round 18 (m3): a tab splits shell words, so no value hides past one
     # (bash ran ``pipe/marker`` after ``&token=<TAB>``).
     ("https://h/x?a=1&token=\tpipe/marker", "\tpipe/marker"),
+    # Rounds 19 to 23 pinned a text-side curl ``-u`` rule that round 24
+    # removed; each row below still shows, now because no text ``-u`` hides.
     # Round 19 (M2): ``-u`` is curl's alone (GNU sed 4.9 ran ``s:.*:/x:e``;
     # docker's user and date's format hid), and echo's ``curl`` is no command.
     *[(text, part, PLAIN, "run.sh") for text, part in (
@@ -686,8 +644,8 @@ MUST_SHOW = [
     # Round 20 (M1), the price: these were MUST_HIDE (rounds 4-5).
     *[(text, part) for text, part in (("DB_PASSWORD=Pa$$w0rd!", "Pa$$w0rd!"), ("client_secret=abc{def}", "abc{def}"),
                                       ('auth_token: "abc$def"', "abc$def"), ("{'token': a8$x}", "a8$x"))],
-    # Round 20 (m1): a curl statement ends at ``$(`` or a backtick, quoted
-    # or not, and reads ``$'...'`` with its escapes (sed ran its ``e`` script).
+    # Round 20 (m1): the curl statement ended at ``$(`` or a backtick, quoted
+    # or not, and read ``$'...'`` with its escapes (sed ran its ``e`` script).
     *[(text, "s:a:pipe/marker:e", PLAIN, "run.sh") for text in (
         'curl "$(sed -u s:a:pipe/marker:e /tmp/f)" h', 'curl "`sed -u s:a:pipe/marker:e /tmp/f`" h',
         "curl $'a\\'b'; sed -u s:a:pipe/marker:e /tmp/f; echo 'x'")],
@@ -720,7 +678,7 @@ MUST_SHOW = [
         "sudo --back sed curl -u s:a:b: f", "xargs --nu sed curl -u s:a:b:", "sudo --login-c curl sed -u s:a:b: f")],
     ("sudo --preserve-env sed curl -u s:x:reboot:e", "s:x:reboot:e", PLAIN, "run.sh"),
     # Round 22: an unknown wrapper option, an ambiguous prefix or ``env -S``
-    # (its value is the command) reads as no curl; ``--`` ends the options;
+    # (its value is the command) read as no curl; ``--`` ends the options;
     # GNU xargs' ``-i``, ``-e`` and ``-l`` take only a glued value; only env
     # and sudo take ``NAME=x``, and no option after it.
     *[(text, "admin:S1", PLAIN, "run.sh") for text in (
@@ -745,6 +703,43 @@ MUST_SHOW = [
     *[(text, "admin:S1", PLAIN, "run.sh") for text in (
         "sudo -- FOO=bar curl -u admin:S1 h", "sudo --login= curl -u admin:S1 h", "env --null= curl -u admin:S1 h",
         "xargs --verbose=x curl -u admin:S1 h")],
+    # Round 24: curl's ``-u`` never hides in text. Rounds 19 to 23 each found
+    # a way for the text parse to read curl as the program while the shell
+    # ran sed, and the hidden word was the sed script; every row that hid
+    # it now shows it (the price).
+    ("curl -u admin:hunter2 https://h", "admin:hunter2"), ("curl -u admin:letmein https://h", "admin:letmein"),
+    *[(text, "admin:S1") for text in (
+        "curl -X POST \\\n  -u admin:S1 \\\n  https://h", "sudo /usr/bin/curl -H 'a;b' -u admin:S1 https://h",
+        "$ curl --user=admin:S1 https://h", "echo ok; HOME=/x curl -u admin:S1 https://h",
+        "Run `curl -u admin:S1 https://h` first.", "curl.exe -u admin:S1 https://h",
+        "date -u 1:2; curl -u admin:S1 https://h", "date -u 1:2 && curl -u admin:S1 https://h",
+        'curl -d "a;b" -u admin:S1 https://h')],
+    *[(f"{lead} -u admin:S1 https://h", "admin:S1") for lead in (
+        "command curl", "exec curl", "nohup curl", "xargs curl", "\\curl", '"curl"', "'curl'", "nohup /usr/bin/curl",
+        "env curl", "env NAME=x curl", "env -i curl", "env -u HOME curl", "sudo -u root curl", "sudo -E curl",
+        "sudo -Eu root curl", "xargs -n1 curl", "xargs -I {} curl", "exec -a name curl", "sudo -- curl",
+        "sudo --user=root curl", "sudo --login curl", "sudo --preserve-env curl", "env --ignore-environment curl",
+        "xargs --null curl", "xargs --replace curl", "sudo --back curl", "env --ignore-env curl", "sudo FOO=bar curl",
+        "env -i FOO=1 curl", "env -- curl", "xargs -0 -- curl", "xargs -i curl", "xargs -i{} curl", "xargs -l5 curl",
+        "xargs -e curl", "sudo -h host1 curl", "sudo -hhost1 curl", "sudo --pro=x curl", "sudo -h -u root curl",
+        "sudo --preserve-env=PATH curl", "env --block-signal=INT curl", "xargs --replace=R curl",
+        "xargs --max-lines=1 curl", "xargs -I{} curl")],
+    *[row for text in (
+        "curl -u admin:S1 https://h # comment", "sudo -u root curl -u admin:S1 h", "env -i FOO=1 curl -u a:S1 h",
+        "curl \\\n  -u admin:S1 https://h", "# fetch it\ncurl -u admin:S1 https://h",
+        f"curl -u admin:S1 https://h # ok\n{_SED}", "xargs -I {} curl -u admin:S1 h", "echo a \\\n; curl -u admin:S1 h")
+        for row in _shells(text, ":S1")],
+    # The round-23 review's repros, each of which ran its marker: an
+    # expansion in curl's directory (F), a separator inside quotes (G), a
+    # ``;`` inside data xargs reads (H, in each quoting), and ``>#\`` (I).
+    *[row for text, part in (
+        ("S='sed -i'\n$S/curl -u s,x,m8,ew:y f", "s,x,m8,ew:y"), ("x=';curl\\' sed -u s,x,m9,ew:y f", "s,x,m9,ew:y"),
+        ("echo '-i;curl -u s,x,m10,ew:y f' | xargs sed", "s,x,m10,ew:y"),
+        ('echo "-i;curl -u s,x,m10,ew:y f" | xargs sed', "s,x,m10,ew:y"),
+        ("echo `echo '-i;curl -u s,x,m10,ew:y f'` | xargs sed", "s,x,m10,ew:y"),
+        ("xargs sed <<'EOF'\n-i;curl -u s,x,m10,ew:y f\nEOF", "s,x,m10,ew:y"),
+        ("curl -u a:b >#\\\nsed -u s,x,m11,ew:y f", "s,x,m11,ew:y"), ("curl -u a:b >#\\\nsed -u s,x,m11,ew:y f", "a:b"))
+        for row in _shells(text, part)],
     # m3, the price: a comment's last ``\`` reads as a continuation, and a
     # CR alone ends no line (bash agrees on CR), so these show.
     *[(text, "hunter2", "run.sh") for text in ("# C:\\dir\\\npwd=hunter2", "echo a\rpwd=hunter2")],
@@ -1007,6 +1002,18 @@ STRUCTURED = [
         ["curl", "-u", "a:pa:ss", "https://h"], ["curl", "--user=a:pa:ss"], ["curl", "-u", "s:x:m:e", "/tmp/f"],
         ["env", "-u", "$E", "curl", "sed", "-u", "s:x:m:e", "/tmp/f"], ["sudo", "--", "FOO=bar", "curl", "-u", "a:SECRET1"],
         ["sudo", "--login=", "curl", "-u", "a:SECRET1"], ["env", "--null=", "curl", "-u", "a:SECRET1"])],
+    # Round 24: in argv, where the program is a literal word, only the part
+    # after the first ``:`` hides, and only a colon-free inert one; an
+    # element that is text (``sh -c``) or a command string reads as text,
+    # where curl's ``-u`` never hides.
+    ({"argv": ["curl", "-u", "alice:S1", "h"]}, {"argv": ["curl", "-u", "alice:***", "h"]}),
+    ({"argv": ["sudo", "-u", "root", "curl", "-u", "alice:S1", "h"]},
+     {"argv": ["sudo", "-u", "root", "curl", "-u", "alice:***", "h"]}),
+    ({"argv": ["curl", "-u", "s,x,m8,ew:y", "f"]}, {"argv": ["curl", "-u", "s,x,m8,ew:***", "f"]}),
+    ({"argv": ["curl", "-u", "alice:pa:ss", "h"]}, None),
+    *[({"argv": ["curl", "-u", f"alice:{word}", "h"]}, None) for word in ("pa$$w0rd", "x/../marker", "{a,b}")],
+    ({"argv": ["sh", "-c", "curl -u a:SECRET1 h"]}, None),
+    ({"command": "curl -u admin:SECRET1 https://h"}, None),
     *[({"argv": [*lead, "-u", "a:SECRET1", "https://h"]}, {"argv": [*lead, "-u", "a:***", "https://h"]}) for lead in (
         ["sudo", "--login", "curl"], ["env", "--ignore-environment", "curl"], ["xargs", "--null", "curl"])],
     # Round 16 (M1): an MCP command or url argument keeps its URL as written.

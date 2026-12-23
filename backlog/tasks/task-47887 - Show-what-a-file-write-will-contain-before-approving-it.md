@@ -531,6 +531,52 @@ Round 23 (2026-12-22, the round-22 review of 9039b4cdb4: 3 Majors, 2 Nits and 2 
   - `env -- FOO=1 curl`;
   - `sudo FOO=1 -u root curl` (sudo reads options after `NAME=x`; the parse does not);
   - `foo\` then `#x` on the next line, read as a comment though the shell joins it into `foo#x`.
+Round 24 (2026-12-22, the round-23 review of eb310e7495: 2 Majors, 1 Minor and 1 Nit, all in the text-side curl scoping; one commit). The text-side curl `-u` rule is removed, not patched again: approval integrity outranks hiding a secret (the coordinator's decision).
+- Why: each round from 19 to 23 found a shell reading in which the text parse took `curl` for the command while the shell ran GNU sed, whose `-u s:...:e` script then hid on the approval card.
+  - Round 19: `sed -u s:.*:/x:e` itself, before any scoping.
+  - Round 20: `$(` and backticks inside the statement, `$'...'`, and a wrapper option's value (`sudo -u curl sed`).
+  - Round 21: env's `-a`, `-L` and `-U` values, value clusters (`env -uC sed curl`), and long options that take no value.
+  - Round 22: unknown wrapper options, ambiguous prefixes, `env -S`, and xargs' glued-only `-i`, `-e` and `-l`.
+  - Round 23: expansions in wrapper words (`env -u $E curl`), `\` line ends and `#` comments.
+  - Round 23's review: an expansion in curl's directory (`S='sed -i'`, then `$S/curl -u s,x,m8,ew:y f`), a separator inside quotes (`x=';curl\' sed -u ...`), and a `;` inside the data xargs reads (`echo '-i;curl -u ...' | xargs sed`, in each quoting and a here-doc). The no-colon rule did not stop them: text hid the whole `user:pass` word, so `s,x,m8,ew:y` hid.
+- Removed from redaction.py:
+  - `_CURL_USER_RE` and its `_SPAN_PATTERNS` entry (the crossing scan's `_SPAN_PATTERNS[2:]` is now `[1:]`, the same patterns);
+  - `_CURL_STATEMENT_RE` with its `sep` group, `_CURL_NAME`, `_WORD` and `_PLAIN_WORD_RE`;
+  - `_runs_curl`, `_within`, and the curl scan in `_redact_spans`.
+  - Kept: `_continued` and `_starts_statement` (the `_COMMAND_SECRETS` position rule), and `_program_at` with the `_Wrapper` tables (argv).
+  - 1428 -> 1371 lines.
+- Text, and argv elements read as text (`["sh", "-c", "curl -u a:b h"]`, a `command` string): curl's `-u` or `--user` never hides.
+- Argv where the program is a literal word: unchanged. Only the part after the first `:` hides, and only when it holds no `:` and passes `_INERT_RE`, so the user name always shows (`["curl", "-u", "alice:S1", "h"]` gives `alice:***`, behind `sudo -u root` too).
+  - `["curl", "-u", "s,x,m8,ew:y", "f"]` shows `s,x,m8,ew:***`, which I think is acceptable. In argv no shell re-reads the words, so curl is the program and `y` is its password. Only a wrong wrapper table could misread the program, and an unknown option stops the parse. That is ceiling (i), now named in the docstring, and the `s,x,m8,ew` part still shows.
+- mysql `-p`: argv-only, unchanged.
+- The Nit (`curl -u a:b >#\`, then a sed line) went with the rule; it stays as MUST_SHOW rows.
+- The new price: curl's `-u` password in any file's text shows (`curl -u admin:S1 https://h`). It is on the docstring's price list and in the User Guide.
+- Docs:
+  - the docstring's Rule B (the text sentence now gives the removal and its reason; the wrapper parse moved to the argv sentence), ceiling (i) and the price list;
+  - `_WRAPPERS`'s comment (argv only);
+  - the User Guide's curl paragraph (it shows in text, and why), and the wrapper list, moved under the argument-list item with argv examples.
+- Corpus: MUST_HIDE 279 -> 202, MUST_SHOW 502 -> 605, STRUCTURED 186 -> 195.
+  - All 77 text-side curl MUST_HIDE rows became MUST_SHOW rows for their `user:pass`, with round 23's rows on all four shell surfaces.
+  - F, G, H (single quotes, double quotes, a backtick, a here-doc) and the Nit are MUST_SHOW rows on the four surfaces.
+  - STRUCTURED: `alice:***` alone and behind `sudo -u root`; `s,x,m8,ew:***`. These show: `alice:pa:ss`, `alice:pa$$w0rd`, `alice:x/../marker`, `alice:{a,b}`, `sh -c "curl -u a:SECRET1 h"`, and a `command` string.
+  - test_redaction.py: the 18 adversarial inputs that only fed `_CURL_STATEMENT_RE`, and its name in the linearity tuple, are deleted.
+- Verified on fix/console-ux-E-chrome, 2026-12-22.
+  - Tests first: on eb310e7495's redaction.py, 105 of 1316 are red (103 MUST_SHOW, plus the `sh -c` and `command` STRUCTURED rows). The argv pins pass there, as pins should.
+  - Mutations: 5 of 5 red (`r24_mut.py` in the session scratchpad).
+    - Text curl hiding put back: the whole `user:pass` (180 red), or only the password (180).
+    - Argv hides the user name (34).
+    - Argv's no-colon check dropped (5).
+    - Argv's `_INERT_RE` check dropped (first 1 row, the `$(reboot)` one; with three more pins, 4).
+  - Redaction suites at the final code: 1316 passed.
+  - Affected files (round 18's 85 paths, the atomic-writes file and `Tests/UI/test_mcp_servers_mode.py`): 8210 passed, 59 failed (1 h 1 min).
+    - 48 of the failures are known base reds.
+    - 11 are load failures. Their 9 test functions (46 cases) ran alone 3 times, and 7 passed every time.
+    - The two repeaters fail on eb310e7495's redaction.py too: the local-hub lifecycle deadline (a known flake), and the buddy pending-decision layout test (2 of 3 runs on the base, a Button display assertion; its cards hold no redacted text).
+  - `Tests/MCP` alone: 3130 passed, 15 failed.
+    - 11 are known base reds, the bridge outer-timeout hang among them.
+    - The other 4: the lifecycle deadline above, and the two custody tests and the typed-result cancellation, which passed alone 3 of 3.
+  - Ratchets 265 passed (serially). ruff F, ruff_gate, the markup check and preflight (scratch HOME) pass on the final code. `/verify` was not run; the coordinator runs it after a clean review.
+- Left open: none in text, since curl's `-u` no longer hides there. In argv, a wrong wrapper table could still hide a colon-free inert tail (ceiling (i)).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

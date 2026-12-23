@@ -27,37 +27,34 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
   is read with tabs and line breaks dropped as urlsplit reads it, over lines
   too, and a nested URL that hides anything is masked whole; no value hides
   past a tab or line break after its ``=``, where a shell splits words (round
-  18: bash ran the word after ``&token=<TAB>``). Curl's ``-u`` hides only in
-  a statement whose command word is curl (``_CURL_STATEMENT_RE``, round 19:
-  GNU sed ran ``sed -u s:.*:/x:e``), past a wrapper (``sudo``, ``env``,
-  ``nohup``, ``xargs``, ``exec``, ``command``), its options and their values
-  as getopt reads them (``_program_at``, rounds 21 to 22: a cluster's first
-  value letter takes the rest, an option takes a word only when it is
-  listed as taking one, a unique long prefix reads as its name, ``--`` ends
-  the options, only env and sudo take ``NAME=x``, and an unknown option, an
-  ambiguous prefix or ``env -S`` reads as no curl), quoted or
-  ``\\``-escaped too; the statement ends at ``$(`` or a backtick,
-  in double quotes too, and reads ``$'...'`` with its escapes (round 20).
-  Round 23: a ``#`` comment ends it, a line that a ``\\`` line end joins
-  to the one before starts none, a wrapper word with an expansion, ``~`` or
-  ``#`` runs no curl, and a password with a ``:`` never hides, so a sed
-  ``s:...:...:e`` script shows whatever the parse reads. An
+  18: bash ran the word after ``&token=<TAB>``). Curl's ``-u`` never hides
+  in text (round 24): rounds 19 to 23 each found a shell reading (an
+  expansion, a quote, a comment, a ``\\`` line end, data that xargs reads)
+  in which the text parse took curl for the command while the shell ran GNU
+  sed, and the hidden word was its ``s:...:e`` script. An
   argv element reads as text does, masked in place, and is never hidden whole
   (rounds 17 to 18: git ran the ``--upload-pack`` marker beside a
   credential); only a key block that decodes hides there, and Rule A adds,
   each only as one inert word (round 19: argv runs, and
   ``sh -c "GH_TOKEN=abc; /abs/x"`` hid the command), a secret flag's value, a
   secret-named ``key=value``, the part after the first ``:`` of curl's ``-u``
-  or ``--user`` value, and the glued ``-pPASSWORD`` of the mysql family
-  (elsewhere ``-p2222`` is a port). The program is the first element, or a
-  ``program`` or ``command`` key beside ``argv``, ``args`` or ``arguments``,
-  past the same wrappers (``_program_at``), and ``-u`` or ``-p`` counts only
-  after it. A flag takes no value when it is a glued ``-xVALUE``
-  (``env -uGH_TOKEN /abs/x`` hid the path), when a word of it is ``no``,
-  ``skip``, ``ask``, ``prompt`` or ``stdin``, or when it is mysql's bare
-  ``--password``, which prompts. Position rule: a key that is also a command
-  (the closed ``_COMMAND_SECRETS`` list: ``pwd``, ``passwd``, ``pass``,
-  ``jwt``...) is hidden only at the start of its statement
+  or ``--user`` value when it holds no ``:`` (the user name always shows),
+  and the glued ``-pPASSWORD`` of the mysql family (elsewhere ``-p2222`` is
+  a port). The program is the first element, or a ``program`` or
+  ``command`` key beside ``argv``, ``args`` or ``arguments``, past a wrapper
+  (``sudo``, ``env``, ``nohup``, ``xargs``, ``exec``, ``command``), its
+  options and their values as getopt reads them (``_program_at``, rounds 20
+  to 23: a cluster's first value letter takes the rest, an option takes a
+  word only when it is listed as taking one, a unique long prefix reads as
+  its name, after ``--`` the next word is the program, only env and sudo
+  take ``NAME=x``, and an unknown option, an ambiguous prefix, ``env -S`` or
+  ``=x`` on a long option that takes none reads as no program), and ``-u``
+  or ``-p`` counts only after it. A flag takes no value when it is a glued
+  ``-xVALUE`` (``env -uGH_TOKEN /abs/x`` hid the path), when a word of it is
+  ``no``, ``skip``, ``ask``, ``prompt`` or ``stdin``, or when it is mysql's
+  bare ``--password``, which prompts. Position rule: a key that is also a
+  command (the closed ``_COMMAND_SECRETS`` list: ``pwd``, ``passwd``,
+  ``pass``, ``jwt``...) is hidden only at the start of its statement
   (``_starts_statement``), where it names a variable: after a line start,
   ``;``, ``&``, ``|`` or ``(`` (not a redirect's ``>|``, ``>&``, ``<&``),
   reserved words such as ``then``, ``!``, ``time`` or ``coproc``, a
@@ -76,7 +73,10 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
   PATH but not in the closed list (``alias jwt=reboot`` hid until round 17
   added jwt-cli's ``jwt``), and a relative ``dir/file`` that never climbs
   (no ``/..``, round 21), which runs only an executable an attacker already
-  placed (base64 values hold ``/``, so ``/`` alone cannot be refused); (ii)
+  placed (base64 values hold ``/``, so ``/`` alone cannot be refused), and
+  in argv, if a wrapper table were wrong, the colon-free inert part after
+  the first ``:`` of a "curl" ``-u`` value (``s,x,m8,ew:y`` hides ``y``; the
+  user part, where a sed script names its command, shows); (ii)
   a hidden token glued onto a visible word runs with it
   (``/abs/dir/"password="x"`` runs ``/abs/dir/password=x``), though the
   visible ``/abs/dir/`` shows that something runs; (iii) a BEGIN marker glued
@@ -86,18 +86,15 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
   text view only: a passphrase with a space, ``&``, ``()``, a quote or a
   backslash, a bearer token or unverified key line starting with a path, in
   argv a value with a space, a path or a line break (``--password 'a b'``),
-  ``sshpass -pSECRET`` and curl's glued ``-uuser:pass``, a curl password
-  with a ``:`` (``-u admin:pa:ss``), curl's ``-u`` outside a curl
-  statement, after another wrapper (``nice curl``, or ``time`` after one),
-  on a line a ``\\`` line end joins to the one before (``sudo -u root \\``
-  then ``curl``), after a wrapper word with an expansion, a glob or ``~``
-  (``sudo -u $U curl``), after ``--`` and ``NAME=x`` (``env -- FOO=1 curl``,
+  ``sshpass -pSECRET``, curl's glued ``-uuser:pass``, a curl password with
+  a ``:`` (``-u admin:pa:ss``), curl's ``-u`` after another wrapper
+  (``nice curl``), after ``--`` and ``NAME=x`` (``env -- FOO=1 curl``,
   though GNU env reads ``FOO=1``), after a wrapper option the tables do not
   hold or an ambiguous prefix (``sudo --frobnicate curl``, ``sudo -Z curl``,
-  ``env --i curl``; in argv ``sudo -Z mysql -pX`` too), after ``env -S``
-  (its value is the command), or after a curl word that is a wrapper
-  option's value (``sudo -u curl curl``), a value with ``$``, ``{``,
-  ``*``, ``?`` or ``[`` (``Pa$$w0rd``) or with ``/..`` (``x/...``), a URL
+  ``env --i curl``; ``sudo -Z mysql -pX`` too) or after ``env -S`` (its
+  value is the command), curl's ``-u`` password anywhere in text (round
+  24), a value with ``$``, ``{``, ``*``, ``?`` or ``[`` (``Pa$$w0rd``) or
+  with ``/..`` (``x/...``), a URL
   value past the depth cap that holds a ``?``, a URL's values past a ``;``,
   ``|`` or ``$(`` or with a tab or line break after the ``=``
   (``api_key=S<TAB>K`` shows ``K``), and a command-named key anywhere but a
@@ -442,16 +439,8 @@ _SECTION_RE = re.compile(r"(?m)^[ \t]*+\[\[?[A-Za-z0-9_.\"'][^\]\r\n]{0,127}\]\]
 _CONFIG_SUFFIXES = (".env", ".ini", ".cfg", ".conf", ".toml", ".yaml", ".yml", ".json", ".properties")
 _JSON_SUFFIXES = (".json", ".jsonc", ".json5")  # Rule C (a)
 _LINE_BREAK_RE = re.compile(r"[\r\n\x85\u2028\u2029]")  # YAML 1.1 reads NEL, LS and PS as breaks too
-#: curl's ``-u user:password`` (round 7); never an expansion. Round 19: only
-#: in a curl statement (``_CURL_STATEMENT_RE``): GNU sed ran ``sed -u
-#: s:.*:/x:e``, and ``docker run -u 1000:1000`` and ``date -u +%H:%M`` hid.
-#: Round 23: a password with a ``:`` shows, so a GNU sed ``s:...:...:e``
-#: script never hides, whatever program the parse misreads. It starts with
-#: its ``-`` so the scan skips ahead to one.
-_CURL_USER_RE = re.compile(
-    r"-(?<=\s-)(?:u|-user)[ =]"
-    r"(?P<info>[^\s\"'`$|;&<>():]{1,256}+:[^\s\"'`$|;&<>():]{1,256}+)(?=[\s\"']|\Z)"
-)
+
+
 class _Wrapper(NamedTuple):
     """A wrapper's options, as getopt reads them (rounds 20 to 22)."""
 
@@ -466,8 +455,9 @@ class _Wrapper(NamedTuple):
     host: str = ""  # sudo's ``-h``: the next word only without a leading ``-`` or ``=``
 
 
-#: Rounds 20 to 22: the wrappers that run the word after their options:
-#: sudo 1.9, GNU coreutils 9 and BSD env, GNU findutils 4.10 and BSD xargs,
+#: Rounds 20 to 22: the wrappers that run the word after their options, read
+#: in argv (round 24: text reads none): sudo 1.9, GNU coreutils 9 and BSD
+#: env, GNU findutils 4.10 and BSD xargs,
 #: bash's ``exec`` and ``command``, nohup. An option in no list, or a long
 #: prefix of none or of several names, reads as no program (round 22), so
 #: an unknown option errs toward showing.
@@ -494,36 +484,11 @@ _WRAPPERS = {
     "command": _Wrapper("", "pvV"),
     "nohup": _Wrapper("", ""),
 }
-_WORD = r"[^\s;&|()<>`'\"\\]"
 _ASSIGN_ARG_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.S)  # a ``NAME=x`` that env and sudo read
-#: Round 23: a wrapper word the shell keeps as one word: no expansion that
-#: can drop out or split (``$E``, ``{,}``, ``*``), no ``~`` and no ``#``
-#: (a comment); ``{}`` alone is literal (``xargs -I {}``).
-_PLAIN_WORD_RE = re.compile(r"(?:[A-Za-z0-9_@%+=:,./-]|\{\})++")
-_CURL_NAME = rf"(?:{_WORD}*/)?curl(?:\.exe)?"
-#: A statement whose command word is curl, read to its end: from where
-#: ``_starts_statement`` starts one (or a backtick), past ``then``-style
-#: words, a ``$`` prompt and ``NAME=x``, a quoted or ``\``-escaped command
-#: word too, over quotes and ``\`` line ends. Round 20: it ends at ``$(`` or
-#: a backtick, in double quotes too, and reads ``$'...'`` with its escapes.
-#: Round 22: a wrapper's words run up to the first curl word, and
-#: ``_runs_curl`` reads them as ``_program_at`` reads argv. Round 23: ``#``
-#: after a blank or a ``\`` line end starts a comment, which ends the
-#: statement (its ``\`` and quotes are its own). Each alternative starts
-#: on its own character, so it is linear.
-_CURL_STATEMENT_RE = re.compile(
-    r"(?m)(?:^|(?<![\\<>])(?P<sep>[;&|(`]))[ \t]*+"
-    rf"(?:(?:then|do|else|elif|if|while|until|!|time|\$)[ \t]++|{_ASSIGN_WORD})*+"
-    rf"(?P<wrap>(?:{'|'.join(_WRAPPERS)})(?:[ \t]++(?!{_CURL_NAME}(?=[ \t\\])){_WORD}++)*+[ \t]++)?"
-    rf"(?P<q>[\"']?)\\?{_CURL_NAME}(?P=q)(?=[ \t\\])"
-    r"(?:[^;&|()`\r\n \t\\\"'$]++|[ \t]++(?!#)|\\(?!\r?\n#)[\s\S]|\"(?:[^\"\\$`]++|\\[\s\S]|\$(?!\())*+\""
-    r"|\$'(?:[^'\\]++|\\[\s\S])*+'|\$(?!')|'[^']*+')*+"
-)
 _SPAN_PATTERNS = (  # token patterns are run separately: they extend
     # Userinfo up to the LAST @ before the host: a password may hold an @.
     # Round 18: only ``info`` hides; the scheme picks a ``git-remote-*``.
     re.compile(r"(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://(?P<info>[^\s/@:]*+:[^\s/]*)@"),
-    _CURL_USER_RE,
     # An Authorization header's credential after its scheme, GitHub's
     # ``token`` too (round 18: ``-H "Authorization: token X"`` showed X).
     # Round 19: an RFC 7235 token68 that ends its word, as a b64token does
@@ -934,7 +899,7 @@ def _crossing_end(text: str, cut: int) -> int | None:
     """Where a span that may cross ``cut`` ends, or None. Spans that can
     cross a line are short, so a bounded stretch around the cut holds them."""
     lo, hi = max(0, cut - _CUT_MARGIN), min(len(text), cut + _CUT_MARGIN)
-    for pattern in _SPAN_PATTERNS[2:]:  # the assignment and name/value patterns
+    for pattern in _SPAN_PATTERNS[1:]:  # the header, assignment and name/value patterns
         for match in pattern.finditer(text, lo, hi):
             # What it read ahead counts (a name after its value: round 10).
             end = max(group_end for _, group_end in match.regs)
@@ -953,12 +918,8 @@ def _redact_spans(
     stop = len(text) if limit is None else limit
     section = None if config else _SECTION_RE.search(text)
     config_from = 0 if config else section.start() if section else len(text) + 1
-    curl = [m.span() for m in _CURL_STATEMENT_RE.finditer(text) if _runs_curl(m)] if "curl" in text else []
     found = (
-        _literal_span(m, m.start() >= config_from, in_json)
-        for pattern in _SPAN_PATTERNS
-        for m in pattern.finditer(text)
-        if pattern is not _CURL_USER_RE or _within(curl, m.start())  # curl's ``-u`` (round 19)
+        _literal_span(m, m.start() >= config_from, in_json) for pattern in _SPAN_PATTERNS for m in pattern.finditer(text)
     )
     spans = [
         span
@@ -1011,12 +972,6 @@ def _redact_spans(
     if entire:
         shown, secrets = _url_over_lines(shown, secrets)
     return SpanRedaction(shown, secrets, lines)
-
-
-def _within(spans: list[tuple[int, int]], at: int) -> bool:
-    """Whether ``at`` lies inside one of the ordered, disjoint ``spans``."""
-    index = bisect_left(spans, (at,)) - 1
-    return index >= 0 and at < spans[index][1]
 
 
 def _url_over_lines(shown: str, secrets: int) -> tuple[str, int]:
@@ -1249,18 +1204,6 @@ def _program_at(words: list[str]) -> int | None:
     return at
 
 
-def _runs_curl(match: re.Match[str]) -> bool:
-    """Whether a ``_CURL_STATEMENT_RE`` match runs its curl word: no ``\\``
-    line end joins it to the line before, and its wrapper words are plain
-    and run that word (rounds 22 to 23)."""
-    if match.group("sep") is None and _continued(match.string, match.start()):
-        return False
-    words = (match.group("wrap") or "").split()
-    return not words or (
-        all(map(_PLAIN_WORD_RE.fullmatch, words)) and _program_at([*words, "curl"]) == len(words)
-    )
-
-
 def _takes_secret(flag: str, secret_name: Callable[[str], bool], mysql: bool) -> bool:
     """Whether ``flag`` takes the next argument as its secret (round 19).
 
@@ -1336,8 +1279,8 @@ def redact_args(
         if inline and secret_name(key) and _INERT_RE.fullmatch(value):
             redacted.append(f"{key}={REDACTED}")
             continue
-        if password and ":" not in password and _INERT_RE.fullmatch(password):  # round 23: no ``:``
-            redacted.append(text[: -len(password)] + REDACTED)  # curl's ``-u user:password`` (round 18)
+        if password and ":" not in password and _INERT_RE.fullmatch(password):  # rounds 18 to 24
+            redacted.append(text[: -len(password)] + REDACTED)  # curl's ``-u user:password``: the user shows
         elif mysql and text.startswith("-p") and _INERT_RE.fullmatch(text, 2):
             redacted.append(f"-p{REDACTED}")  # ``-pPASSWORD``: a port elsewhere (``ssh -p2222``)
             continue  # its value is glued on: the next element is not one
