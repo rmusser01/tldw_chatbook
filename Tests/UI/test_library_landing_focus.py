@@ -17,6 +17,8 @@ from Tests.UI.test_library_shell import (
     _wait_for_library_shell,
 )
 from Tests.UI.test_nav_veto_keeps_highlight import _activate_destination
+from tldw_chatbook.Constants import LIBRARY_NAV_CONTEXT_INGEST
+from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
@@ -144,6 +146,16 @@ async def test_rail_rebuild_neither_moves_nor_misplaces_the_landing():
         await _lands_on(app, pilot, MEDIA_ROW)
 
 
+async def test_a_switch_from_the_landing_still_enters_collections():
+    """The landing's own Media row must not pass for a click on Collections'."""
+    app = _app("library")
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await _library(app, pilot)
+        await _lands_on(app, pilot, MEDIA_ROW)
+        await screen._select_library_rail_row("browse-collections")
+        assert screen._library_pending_list_entry_focus
+
+
 async def test_help_closing_over_a_chosen_nav_button_leaves_it_focused():
     """AC#3: only an arrival lands; a nav button the user tabbed to is theirs."""
     app = _app("library")
@@ -160,3 +172,27 @@ async def test_help_closing_over_a_chosen_nav_button_leaves_it_focused():
             pilot, lambda: app.screen is screen, message="help never closed"
         )
         await _lands_on(app, pilot, "nav-home")
+
+
+async def test_deep_link_and_rail_row_keep_their_own_focus():
+    """Only a bare landing takes the rail: a link into Import keeps its field."""
+    app = _app("home")
+    async with app.run_test(size=SIZE) as pilot:
+        await _wait_for_condition(
+            pilot,
+            lambda: bool(app.screen.query("#nav-library")),
+            message="Home never mounted",
+        )
+        link = {LIBRARY_NAV_CONTEXT_INGEST: True}
+        for _arrival in ("first", "reused"):
+            app.post_message(NavigateToScreen("library", link))
+            screen = await _library(app, pilot)
+            await _lands_on(app, pilot, "library-ingest-path")
+            await _activate_destination(app, pilot, "home")
+            assert app.screen is not screen
+
+        await _activate_destination(app, pilot, "library")
+        screen = await _library(app, pilot)
+        await _lands_on(app, pilot, MEDIA_ROW)
+        await pilot.click("#library-row-ingest-import-media")
+        await _lands_on(app, pilot, "library-ingest-path")
