@@ -460,6 +460,16 @@ class LogsBufferHandler(logging.Handler):
             records = tuple(reversed(tuple(islice(reversed(self.app._log_records), limit))))
             return self.app._log_records_seq, len(self.app._log_records), records
 
+    def snapshot_records(self) -> tuple[int, tuple[tuple[str, str, str], ...]]:
+        """Return ``(sequence, records)`` atomically under the handler lock."""
+        with self.app._log_records_lock:
+            return self.app._log_records_seq, tuple(self.app._log_records)
+
+    def snapshot_all_lines(self) -> tuple[str, ...]:
+        """Return all buffered redacted log lines atomically under the handler lock."""
+        with self.app._log_records_lock:
+            return tuple(self.app._log_buffer)
+
     def emit(self, record: logging.LogRecord) -> None:
         """Append the redacted line to the buffers, then show it in the Logs view.
 
