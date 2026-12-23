@@ -36,6 +36,8 @@ from tldw_chatbook.Library.library_content_evidence import (
 from tldw_chatbook.Library.library_rail_state import LibraryLifecycle
 from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 
+pytestmark = [pytest.mark.bootstrap_profile]
+
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_destination_shells import (
     StaticLibraryConversationScopeService,
@@ -71,7 +73,6 @@ def _pre_written_config_app(gates: _LibraryEvidenceGates, *, lifecycle=None):
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_saved_graduation_skips_evidence_and_refreshes_attention_on_return(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -135,7 +136,6 @@ async def test_saved_graduation_skips_evidence_and_refreshes_attention_on_return
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_unsaved_graduation_keeps_evidence_and_retries_the_save(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
