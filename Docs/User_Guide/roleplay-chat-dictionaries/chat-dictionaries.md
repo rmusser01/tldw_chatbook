@@ -93,8 +93,9 @@ Editing is immediate: **Add**, **Update**, **Delete** and the move buttons write
 straight to the dictionary. The line above the form shows problems first — "A
 pattern is required (an empty pattern can never fire).", "Probability must be a
 whole number 0-100.", "Max replacements must be a positive whole number.",
-"Priority must be a whole number.", "Select an entry row first." Moving on with
-entry text you have not added asks first; see
+"Priority must be a whole number.", "Select an entry row first." Entry text you have not
+added is asked about before you leave the dictionary, pick another rule, or
+delete or move one; see
 [Leaving with unsaved edits](../roleplay-chat-dictionaries.md#leaving-with-unsaved-edits).
 If the list could not be reloaded after a change, the rows shown may no longer
 match the stored ones. **Update**, **Delete** and the move buttons then change
@@ -139,7 +140,8 @@ min..max" line when any rule uses one, and "Dictionary enabled: yes/no".
 **Versions** is the history, newest first, under **rev**, **action**, **name**
 and **created** — a revision per settings save and per entry change. **View**
 prints that revision's summary below the table; **Revert…** asks "Revert to
-revision {n}? Current settings and entries are replaced." first, and is itself
+revision {n}? Current settings and entries are replaced." first (and says so if
+entry text you have not added will be lost), and is itself
 recorded as a revision. **Attachments** lists the conversations this dictionary
 is live in ("No linked chats yet." until it is), with
 **Link to chat…** and **Unlink**.

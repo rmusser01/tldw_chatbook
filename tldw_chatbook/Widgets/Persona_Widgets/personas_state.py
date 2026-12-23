@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 if TYPE_CHECKING:
     import threading
     import weakref
+    from collections.abc import Callable
     from pathlib import Path
 
     from tldw_chatbook.Character_Chat.persona_visual_identity import (
@@ -46,7 +47,11 @@ if TYPE_CHECKING:
 
 from dataclasses import dataclass
 
-from .personas_messages import PersonaEntityKind, PersonaWorkbenchMode
+from .personas_messages import (
+    EntryDraftAtRisk,
+    PersonaEntityKind,
+    PersonaWorkbenchMode,
+)
 
 VALID_PERSONA_MODES: tuple[PersonaWorkbenchMode, ...] = (
     "characters",
@@ -380,9 +385,13 @@ class EntryFormDraft(_EntryFormHost):
     ENTRY_CONTROLS: ClassVar[tuple[tuple[str, Any], ...]] = ()
     #: What the unsaved question calls one entry.
     ENTRY_NOUN: ClassVar[str] = "entry"
+    #: The entries table; its cursor stays on the entry the form shows.
+    ENTRIES_TABLE: ClassVar[str] = ""
 
     #: The entry the form was filled from, or None for a blank form.
     _form_entry_id: str | None = None
+    #: The row the form was filled from, whatever a save would do with it.
+    _form_row_id: str | None = None
     #: None until an item is loaded, so a fresh mount never counts as edited.
     _form_baseline: tuple | None = None
     #: The stored entries changed and the table does not show it yet.
@@ -410,12 +419,14 @@ class EntryFormDraft(_EntryFormHost):
     def _mark_entry_filled(self, entry_id: str) -> None:
         """Take the form as just filled from ``entry_id``."""
         self._form_entry_id = None if self._entries_stale else entry_id
+        self._form_row_id = entry_id
         self._form_baseline = self.entry_snapshot()
 
     def reset_entry_form(self) -> None:
         """Blank the form: text typed for one item never follows into another."""
         self._set_entry_controls(tuple(blank for _, blank in self.ENTRY_CONTROLS))
         self._form_entry_id = None
+        self._form_row_id = None
         self._form_baseline = self.entry_snapshot()
 
     def acknowledge_entry_change(self, saved: tuple | None) -> None:
@@ -466,3 +477,53 @@ class EntryFormDraft(_EntryFormHost):
         if self._form_baseline is None or self.entry_snapshot() == self._form_baseline:
             return ""
         return f"{'new' if self.draft_entry_id is None else 'changed'} {self.ENTRY_NOUN}"
+
+    # ----- actions inside the open item (TASK-33910.68) -----
+
+    @property
+    def shown_entries(self) -> list[dict]:
+        """The entries the table shows; a new list after every reload."""
+        return self._entries
+
+    @property
+    def entries_stale(self) -> bool:
+        """Whether the last change was stored but could not be shown."""
+        return self._entries_stale
+
+    def leave_entry(
+        self, proceed: Callable[[], object], *, deletes_entry: bool = False
+    ) -> None:
+        """Run an action that replaces the form, asking first if it holds a draft.
+
+        Args:
+            proceed: The action.
+            deletes_entry: Whether it deletes the entry the form shows.
+        """
+        if self.entry_draft:
+            self.post_message(
+                EntryDraftAtRisk(self, proceed, deletes_entry=deletes_entry)
+            )
+        else:
+            proceed()
+
+    def pick_entry(self, entry_id: str) -> None:
+        """Show another entry; the one the draft was typed over is no move."""
+        if not self.entry_draft or entry_id != self._form_row_id:
+            self.leave_entry(lambda: self._show_entry(entry_id))
+
+    def _row_reached(self, entry_id: str) -> None:
+        """Answer the table's own cursor, which has already moved."""
+        if entry_id != self.selected_entry_id:
+            return  # it has moved on since, and that move sent its own event
+        if self.entry_draft:
+            self._move_cursor_to(self._form_row_id)
+        self.pick_entry(entry_id)
+
+    def _show_entry(self, entry_id: str) -> None:
+        self._move_cursor_to(entry_id)
+        self._fill_form_from_entry(entry_id)
+
+    def _move_cursor_to(self, entry_id: str | None) -> None:
+        ids = self.entry_ids_in_order()
+        if entry_id in ids:
+            self.query_one(self.ENTRIES_TABLE).move_cursor(row=ids.index(entry_id))

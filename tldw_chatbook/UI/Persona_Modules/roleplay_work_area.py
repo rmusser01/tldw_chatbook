@@ -25,6 +25,11 @@ from ...Widgets.workbench_focus import WorkbenchPaneTarget
 from ..Navigation.shortcut_context import ShortcutAction, ShortcutContext
 
 if TYPE_CHECKING:
+    from ...Widgets.confirmation_dialog import ConfirmationDialog
+    from ...Widgets.Persona_Widgets.personas_dictionary_detail import (
+        PersonasDictionaryDetailWidget,
+    )
+    from ...Widgets.Persona_Widgets.personas_messages import EntryDraftAtRisk
     from ..Navigation.character_conversation_navigation import RoleplayDraftSnapshot
     from ..Screens.personas_screen import PersonasScreen
 
@@ -344,4 +349,40 @@ def aggregate_draft_snapshot(
         attachments_dirty=attachments_dirty,
         inflight_save_domains=tuple(dict.fromkeys(inflight)),
         entry_draft=detail.entry_draft if detail is not None else "",
+    )
+
+
+def ask_about_entry_draft(screen: PersonasScreen, message: EntryDraftAtRisk) -> None:
+    """Ask before an action inside the open item drops unadded entry text."""
+    from .roleplay_draft_guard import resolve_entry_draft
+
+    message.stop()
+    if screen._guard_active:
+        return
+    screen._guard_active = True
+    screen.run_worker(
+        resolve_entry_draft(screen, message, screen.app.push_screen_wait),
+        group="personas-guard",
+    )
+
+
+def revert_dialog(
+    detail: PersonasDictionaryDetailWidget, revision: int
+) -> ConfirmationDialog:
+    """Build the version Revert confirmation, naming any unadded entry text."""
+    from ...Widgets.confirmation_dialog import ConfirmationDialog
+
+    message = (
+        f"Revert to revision {revision}? Current settings and entries are replaced."
+    )
+    if detail.entry_draft:
+        message += (
+            " Text typed into the entry form and not added yet"
+            f" ({detail.entry_draft}) will be lost."
+        )
+    return ConfirmationDialog(
+        title="Revert",
+        message=message,
+        confirm_label="Revert",
+        cancel_label="Cancel",
     )

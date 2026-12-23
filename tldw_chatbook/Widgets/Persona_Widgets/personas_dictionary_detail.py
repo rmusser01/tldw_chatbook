@@ -141,6 +141,7 @@ class PersonasDictionaryDetailWidget(EntryFormDraft, Vertical):
     """Entries + Settings tabs for one dictionary. Emits intents; owns no I/O."""
 
     ENTRY_NOUN = "dictionary entry"
+    ENTRIES_TABLE = "#personas-dict-entries-table"
     ENTRY_CONTROLS = (
         ("#personas-dict-entry-pattern", ""),
         ("#personas-dict-entry-replacement", ""),
@@ -421,7 +422,7 @@ class PersonasDictionaryDetailWidget(EntryFormDraft, Vertical):
         """
         self._entries = list(entries)
         self._entries_stale = False
-        if not self._entries:  # no row will refill the form
+        if not self._entries and not self.entry_draft:  # no row will refill the form
             self.reset_entry_form()
         table = self.query_one("#personas-dict-entries-table", DataTable)
         table.clear()
@@ -826,7 +827,7 @@ class PersonasDictionaryDetailWidget(EntryFormDraft, Vertical):
     @on(DataTable.RowSelected, "#personas-dict-entries-table")
     def _row_selected(self, event: DataTable.RowSelected) -> None:
         event.stop()
-        self._fill_form_from_entry(str(event.row_key.value))
+        self._row_reached(str(event.row_key.value))
 
     @on(DataTable.RowHighlighted, "#personas-dict-entries-table")
     def _row_highlighted(self, event: DataTable.RowHighlighted) -> None:
@@ -838,7 +839,7 @@ class PersonasDictionaryDetailWidget(EntryFormDraft, Vertical):
         # triggers on reload, which is fine: it refreshes from the fresh list.
         event.stop()
         if event.row_key is not None and event.row_key.value is not None:
-            self._fill_form_from_entry(str(event.row_key.value))
+            self._row_reached(str(event.row_key.value))
 
     @on(OptionList.OptionSelected, "#personas-dict-validation")
     def _validation_selected(self, event: OptionList.OptionSelected) -> None:
@@ -846,11 +847,8 @@ class PersonasDictionaryDetailWidget(EntryFormDraft, Vertical):
         if not 0 <= event.option_index < len(self._validation_findings):
             return  # stale click during a recompute (findings/options briefly out of sync)
         entry_id = str(self._validation_findings[event.option_index].entry_id)
-        ids = self.entry_ids_in_order()
-        if entry_id in ids:
-            table = self.query_one("#personas-dict-entries-table", DataTable)
-            table.move_cursor(row=ids.index(entry_id))
-            self._fill_form_from_entry(entry_id)
+        if entry_id in self.entry_ids_in_order():
+            self.pick_entry(entry_id)
 
     @on(Button.Pressed, "#personas-dict-entry-add")
     def _add_pressed(self, event: Button.Pressed) -> None:
@@ -894,16 +892,22 @@ class PersonasDictionaryDetailWidget(EntryFormDraft, Vertical):
         entry_id = self._target_entry_id()
         if entry_id is None:
             return
-        self.post_message(DictionaryEntryDeleteRequested(entry_id))
+        self.leave_entry(
+            lambda: self.post_message(DictionaryEntryDeleteRequested(entry_id)),
+            deletes_entry=True,
+        )
 
-    def _post_reorder(self, offset: int) -> None:
-        entry_id = self._target_entry_id()
+    def _post_reorder(self, offset: int, entry_id: str | None = None) -> None:
+        entry_id = entry_id or self._target_entry_id()
         ids = self.entry_ids_in_order()
         if entry_id is None or entry_id not in ids:
             return
         index = ids.index(entry_id)
         target = index + offset
         if not 0 <= target < len(ids):
+            return
+        if self.entry_draft:  # a Save may add an entry, so work out the order again
+            self.leave_entry(lambda: self._post_reorder(offset, entry_id))
             return
         ids[index], ids[target] = ids[target], ids[index]
         self.post_message(DictionaryEntriesReorderRequested(ids))

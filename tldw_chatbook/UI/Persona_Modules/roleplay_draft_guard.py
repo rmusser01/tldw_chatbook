@@ -55,6 +55,7 @@ from .roleplay_frame_state import roleplay_has_unsaved_work
 from .roleplay_work_area import aggregate_draft_snapshot
 
 if TYPE_CHECKING:
+    from ...Widgets.Persona_Widgets.personas_messages import EntryDraftAtRisk
     from ..Screens.personas_screen import PersonasScreen
 
 logger = logger.bind(module="PersonasScreen")
@@ -303,6 +304,57 @@ async def _entry_write_done(
 ) -> None:
     async with detail.entry_write:
         pass
+
+
+async def resolve_entry_draft(
+    screen: PersonasScreen, message: EntryDraftAtRisk, ask: AskPrompt
+) -> None:
+    """Ask about unadded entry text, then carry out the action that would drop it.
+
+    Only the entry form is involved: the item's settings draft stays as it is.
+    A refused save leaves the text, its reason in the status line, and the
+    action undone.
+
+    Args:
+        screen: The Roleplay screen, whose ``_guard_active`` the caller set.
+        message: The action, and the form it would replace.
+        ask: Awaits one prompt and returns its answer (``None`` is Stay).
+    """
+    detail = message.detail
+
+    def reloaded() -> bool:  # the action may name another entry now
+        return (
+            detail.shown_entries is not message.entries
+            or detail.entries_stale != message.stale
+        )
+
+    try:
+        await _entry_write_done(detail)
+        if reloaded():
+            return
+        if detail.entry_draft:
+            dialog = RoleplayDraftNavigationDialog((detail.entry_draft,))
+            dialog.heading = "Unadded entry text"
+            dialog.item_name = screen.state.selected_entity_name
+            dialog.can_save = not (message.deletes_entry and detail.draft_entry_id)
+            choice = await ask(dialog)
+            await _entry_write_done(detail)
+            if reloaded():
+                return
+            if choice == "save":
+                await _save_entry_draft(screen, detail)
+                if detail.entry_draft or detail.entries_stale:
+                    return  # refused, or stored but not shown: both say so
+            elif choice == "discard":
+                detail.discard_entry()
+            else:
+                return
+        if detail.is_attached:
+            message.proceed()
+    except Exception:  # noqa: BLE001 - keep the draft on failure
+        logger.opt(exception=True).warning("Could not settle the entry draft")
+    finally:
+        screen._guard_active = False
 
 
 async def _await_roleplay_save_owners(screen: PersonasScreen) -> None:

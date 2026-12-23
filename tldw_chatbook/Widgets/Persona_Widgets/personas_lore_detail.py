@@ -95,6 +95,7 @@ class PersonasLoreDetailWidget(EntryFormDraft, Vertical):
     """Entries + Settings tabs for one lore/world book. Emits intents; owns no I/O."""
 
     ENTRY_NOUN = "lore entry"
+    ENTRIES_TABLE = "#personas-lore-entries-table"
     ENTRY_CONTROLS = (
         ("#personas-lore-entry-keys", ""),
         ("#personas-lore-entry-content", ""),
@@ -345,7 +346,7 @@ class PersonasLoreDetailWidget(EntryFormDraft, Vertical):
         """
         self._entries = list(entries)
         self._entries_stale = False
-        if not self._entries:  # no row will refill the form
+        if not self._entries and not self.entry_draft:  # no row will refill the form
             self.reset_entry_form()
         table = self.query_one("#personas-lore-entries-table", DataTable)
         table.clear()
@@ -686,7 +687,7 @@ class PersonasLoreDetailWidget(EntryFormDraft, Vertical):
     @on(DataTable.RowSelected, "#personas-lore-entries-table")
     def _row_selected(self, event: DataTable.RowSelected) -> None:
         event.stop()
-        self._fill_form_from_entry(str(event.row_key.value))
+        self._row_reached(str(event.row_key.value))
 
     @on(DataTable.RowHighlighted, "#personas-lore-entries-table")
     def _row_highlighted(self, event: DataTable.RowHighlighted) -> None:
@@ -697,7 +698,7 @@ class PersonasLoreDetailWidget(EntryFormDraft, Vertical):
         # is fine: it refreshes from the fresh list.
         event.stop()
         if event.row_key is not None and event.row_key.value is not None:
-            self._fill_form_from_entry(str(event.row_key.value))
+            self._row_reached(str(event.row_key.value))
 
     @on(Button.Pressed, "#personas-lore-entry-add")
     def _add_pressed(self, event: Button.Pressed) -> None:
@@ -726,10 +727,13 @@ class PersonasLoreDetailWidget(EntryFormDraft, Vertical):
         if entry_id is None:
             self.set_status("Select an entry row first.")
             return
-        self.post_message(LoreEntryDeleteRequested(entry_id))
+        self.leave_entry(
+            lambda: self.post_message(LoreEntryDeleteRequested(entry_id)),
+            deletes_entry=True,
+        )
 
-    def _post_reorder(self, offset: int) -> None:
-        entry_id = self.selected_entry_id
+    def _post_reorder(self, offset: int, entry_id: str | None = None) -> None:
+        entry_id = entry_id or self.selected_entry_id
         ids = self.entry_ids_in_order()
         if entry_id is None or entry_id not in ids:
             self.set_status("Select an entry row first.")
@@ -737,6 +741,9 @@ class PersonasLoreDetailWidget(EntryFormDraft, Vertical):
         index = ids.index(entry_id)
         target = index + offset
         if not 0 <= target < len(ids):
+            return
+        if self.entry_draft:  # a Save may add an entry, so work out the order again
+            self.leave_entry(lambda: self._post_reorder(offset, entry_id))
             return
         ids[index], ids[target] = ids[target], ids[index]
         self.post_message(LoreEntriesReorderRequested(ids))

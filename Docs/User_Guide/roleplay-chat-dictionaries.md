@@ -396,10 +396,18 @@ only while its keys or pattern are as they were; if you changed them, Save adds
 a new entry and leaves the old one alone (spacing does not count as a change).
 To rename an entry's keys or pattern,
 use its own **Update** button. An entry without what it needs (keys and content,
-or a pattern) cannot be saved: choose **Stay** to finish it. The question covers
-leaving the open item, not moves inside it: picking another entry row, or using
-**Delete**, **Move up**, **Move down** or a version **Revert…**, still replaces
-what is in the form.
+or a pattern) cannot be saved: choose **Stay** to finish it.
+
+Actions inside the open item ask too, because they replace what is in the form:
+picking another entry (a click, the arrow keys or a dictionary's validation
+finding), **Delete**, **Move up** and **Move down**. This question, **Unadded
+entry text**, is only about the entry form; edits on the Settings tab stay as
+they are. **Save and continue** or **Discard and continue** then does what you
+asked for, and **Stay** leaves the form, the selected row and the entries alone.
+If the text cannot be saved, it stays in the form, the line below says why, and
+the action does not happen. Deleting the entry whose text you were changing
+offers only **Discard and continue** and **Stay**. A version **Revert…** replaces
+every entry, so instead its confirmation says the unadded text will be lost.
 
 Deletion has a separate confirmation. Check whether you are deleting the
 open item or the marked set before confirming.

@@ -292,6 +292,7 @@ from ...Widgets.Persona_Widgets.personas_library_pane import (
 from ...Widgets.Persona_Widgets.personas_messages import (
     ActorPackExportRequested,
     AlsoInRequested,
+    EntryDraftAtRisk,
     PersonaActionRequested,
     PersonaBuddyActionRequested,
     PersonaEntitySelected,
@@ -6556,12 +6557,7 @@ class PersonasScreen(BaseAppScreen):
 
     async def _confirm_dictionary_revert(self, revision: int) -> bool:
         """True when the user confirmed the revert (worker context required)."""
-        dialog = ConfirmationDialog(
-            title="Revert",
-            message=f"Revert to revision {revision}? Current settings and entries are replaced.",
-            confirm_label="Revert",
-            cancel_label="Cancel",
-        )
+        dialog = roleplay_work_area.revert_dialog(self.query_one(PersonasDictionaryDetailWidget), revision)
         try:
             return bool(await self.app.push_screen_wait(dialog))
         except Exception:
@@ -6624,6 +6620,10 @@ class PersonasScreen(BaseAppScreen):
             self._notify(f"Revert failed: {exc}", "error")
         finally:
             self._io_dialog_active = False
+
+    @on(EntryDraftAtRisk)
+    def _ask_about_entry_draft(self, message: EntryDraftAtRisk) -> None:
+        roleplay_work_area.ask_about_entry_draft(self, message)
 
     async def _run_dictionary_entry_op(
         self,
