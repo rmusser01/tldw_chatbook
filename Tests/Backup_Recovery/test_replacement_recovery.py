@@ -531,7 +531,7 @@ def test_finish_needs_an_old_credential_only_until_its_new_scope_is_written(
         for slot in written or (calendar_slot, server_slot):
             if old_slot == "changed":
                 backend.values[slot] = "changed-later"
-            else:
+            elif old_slot == "removed":
                 del backend.values[slot]
         if old_slot == "unreadable":
 

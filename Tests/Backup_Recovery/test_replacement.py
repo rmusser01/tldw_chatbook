@@ -436,7 +436,13 @@ def test_outer_credentials_are_remapped_before_hashes_and_journaled_before_value
         def checked_write(*args):
             assert "rollback_verified" in flushed and "credential_intended" in flushed
             calls.append(args[0])
-            return write_scope(*args)
+            written = write_scope(*args)
+            # TASK-48347: from here on only the new entry counts, in a Replace that runs
+            # through and in one cut off before this write is journaled.
+            profile_provider(store).store_scoped_credential(
+                "peer", "api_key", "changed-meanwhile"
+            )
+            return written
 
         monkeypatch.setattr(store, "set_recovery_secret_if_absent", checked_write)
         if route == "interrupted":
@@ -519,7 +525,7 @@ def test_outer_credentials_are_remapped_before_hashes_and_journaled_before_value
         )
         assert (
             profile_provider(store)._get_credential_secret("peer", "api_key")
-            == "current-shared-secret"
+            == "changed-meanwhile"
         )
         assert (candidate / "payload" / "targets").read_bytes() == original
         assert "captured-new-secret" not in repr([row.evidence for row in rows])
