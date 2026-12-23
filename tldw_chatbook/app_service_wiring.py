@@ -252,6 +252,7 @@ from tldw_chatbook.runtime_policy.server_credentials import (
     UnavailableServerCredentialStore,
     build_default_server_credential_store,
 )
+from tldw_chatbook.app_article_listening import install_article_listening
 from tldw_chatbook.app_manual_sync import ManualSyncWiringMixin
 from tldw_chatbook.Scheduling.constants import (
     HANDLER_TIMEOUT_SECONDS,
@@ -2635,9 +2636,8 @@ class ServiceWiringMixin(
         # read rebuilt the database object, paying a ~52-statement schema
         # `executescript` plus migration probes each time (3.4 ms against
         # 0.04 ms on a held instance; 35 ms for the first build; five-plus per
-        # screen refresh). The same instance is handed to the projections, the
-        # scheduled-check handler and the bundle service below, which already
-        # shared one eager instance among themselves.
+        # screen refresh). The projections, the scheduled-check handler and the
+        # bundle service below share the same instance.
         #
         # Safe to share across threads: `SubscriptionsDB` connections are
         # thread-local (`DB/Subscriptions_DB.py`'s `conn` property), so each
@@ -2648,10 +2648,9 @@ class ServiceWiringMixin(
         subscriptions_db = SubscriptionsDB(
             get_subscriptions_db_path(), CLI_APP_CLIENT_ID
         )
-        # Held on the app so the FTS-backfill worker can reuse it instead of
-        # constructing a second one -- see `_backfill_subscription_items_fts`,
-        # where a concurrent second `_initialize_schema` was measured
-        # poisoning a live connection's schema view.
+        # Held on the app so `_backfill_subscription_items_fts` can reuse it: a
+        # concurrent second `_initialize_schema` was measured poisoning a live
+        # connection's schema view.
         self.subscriptions_db = subscriptions_db
         # task-19561, Qodo review of PR #1972: the startup reconcile sweep runs
         # as a deferred startup task, i.e. AFTER `on_mount` has already started
@@ -2674,8 +2673,9 @@ class ServiceWiringMixin(
         self._subscriptions_prior_process_boundary = capture_prior_process_boundary(
             subscriptions_db
         )
+        listening = install_article_listening(self, subscriptions_db)
         self.local_watchlists_service = LocalWatchlistsService(
-            db_factory=lambda: subscriptions_db
+            db_factory=lambda: subscriptions_db, delete_source=listening.delete_source
         )
         try:
             self.server_watchlists_service = ServerWatchlistsService.from_config(

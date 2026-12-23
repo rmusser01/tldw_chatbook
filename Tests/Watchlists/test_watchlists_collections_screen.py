@@ -4423,6 +4423,8 @@ def test_every_watchlist_bundle_service_method_has_a_production_caller():
                     self.aliases.add(argument.arg)
             self.generic_visit(node)
 
+        visit_AsyncFunctionDef = visit_FunctionDef
+
         def visit_Call(self, node: ast.Call) -> None:
             # A call, or a bound method handed to a call as an argument
             # (`run_db_off_loop(db, service.export_opml)`, a wiring kwarg).

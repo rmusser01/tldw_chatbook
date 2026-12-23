@@ -22,7 +22,10 @@ from Tests.TTS.test_tts_request_admission import (
     _native_service,
     _snapshot,
 )
-from tldw_chatbook.Subscriptions.article_listening_models import FrozenVoice
+from tldw_chatbook.Subscriptions.article_listening_models import (
+    FrozenVoice,
+    ListeningConflict,
+)
 from tldw_chatbook.TTS.base_backends import http_status_failure
 from tldw_chatbook.TTS.profile_service import LoadedTTSProfile
 from Tests.TTS.test_default_profile_request_resolver import (
@@ -663,6 +666,41 @@ async def test_preflight_refusal_precedes_every_submission(
             await owner.prepare(entry.entry_id, expected_revision=session.revision)
         assert not transport.requests
         assert store.load_session().revision == session.revision
+    finally:
+        await svc.wait_closed()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("available", [True, False])
+async def test_app_speech_is_opened_only_when_new_speech_is_needed(
+    listening, monkeypatch, available
+):
+    """The app has no speech service at start-up; the first article opens it."""
+    store, session, root = listening
+    monkeypatch.setattr(api().audio_stitch, "PYDUB_AVAILABLE", True)
+    svc, transport = service()
+    opened = []
+
+    async def speech(voice):
+        opened.append(voice)
+        return (svc if available else None), None
+
+    def reserve(*_args, **_kwargs):
+        raise ListeningConflict("reached_reservation")
+
+    monkeypatch.setattr(store, "reserve_audio", reserve)
+    owner = api().ArticleListeningAudio(
+        store, root, tts_service=None, readiness=ready, speech_services=speech
+    )
+    try:
+        with pytest.raises(
+            ValueError,
+            match="reached_reservation" if available else "article_audio_unavailable",
+        ):
+            await owner.prepare(
+                session.queue[0].entry_id, expected_revision=session.revision
+            )
+        assert opened == [session.queue[0].voice] and not transport.requests
     finally:
         await svc.wait_closed()
 

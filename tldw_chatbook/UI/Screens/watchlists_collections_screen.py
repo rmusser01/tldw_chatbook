@@ -42,6 +42,7 @@ from ...Constants import (
     WATCHLISTS_NAV_CONTEXT_SCHEDULE_REVISION,
     WATCHLISTS_SECTION_RUNS,
 )
+from ...app_services import delete_watchlist
 from ...config import coerce_bool_setting, get_cli_setting, save_setting_to_cli_config
 from ...runtime_policy.types import PolicyDeniedError
 from ...tldw_api.exceptions import APIResponseError
@@ -4448,8 +4449,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             return
         name = self._watchlist_display_name(watchlist_id)
         source_count = len(service.list_source_rows(watchlist_id))
-        # Still needed by the post-delete notification below, which reads
-        # correctly either way ("Its 1 source moved", "Its 2 sources moved").
+        # For the notification below: "Its 1 source moved", "Its 2 sources moved".
         noun = "source" if source_count == 1 else "sources"
         confirmed = await self.app.push_screen_wait(
             ConfirmationDialog(
@@ -4464,7 +4464,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         )
         if not confirmed:
             return
-        service.delete(watchlist_id)
+        await delete_watchlist(self.app, watchlist_id, service)
         self._request_tree_scope(TreeScope(kind="unassigned"))
         self._notify_watchlists(
             f'Watchlist "{escape_markup(name)}" deleted. Its {source_count} '
