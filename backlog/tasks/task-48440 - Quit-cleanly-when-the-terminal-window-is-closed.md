@@ -32,6 +32,8 @@ Closing the terminal window, losing the SSH connection or killing the tmux sessi
 - [x] #5 Child processes that rely on the terminal's hangup still end, and a forked child ends by it at once
 - [x] #6 The app does not restart itself for a restore after its terminal is gone
 - [x] #7 In the real app in tmux, killing the session leaves no process, no local model server and no rows in the write-ahead logs
+- [x] #8 The SIGCONT that Linux sends along with the hangup does not keep the process alive or cut its quit short
+- [x] #9 With another profile open inside Chatbook, closing the terminal ends both by their normal quit, whether or not a shell sits in between
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -50,8 +52,10 @@ Closing the terminal window, losing the SSH connection or killing the tmux sessi
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 A hangup now takes the same bounded quit as SIGTERM.
 
-- `Utils/app_shutdown.py`: SIGHUP goes through the existing handler. A closing window sends it twice when a shell sits in between (from the shell and from the kernel), so a hangup never counts as the repeated request that ends the process at once. While a deadline is running, the app is already quitting and a hangup does nothing. It stays ignored if it was ignored at the start (`nohup`). The fork hooks of TASK-42653 cover it too.
+- `Utils/app_shutdown.py`: SIGHUP goes through the existing handler. A closing window can send two (its shell's and the kernel's), so a hangup never counts as the repeated request that ends the process at once. While a deadline is running, the app is already quitting and a hangup does nothing. It stays ignored if it was ignored at the start (`nohup`). The fork hooks of TASK-42653 cover it too.
+- Same file: the kernel gives the hangup only to the program that owns the terminal, and its process group gets it when that program exits. A shell passes it on at once; an app that was started directly (`ssh -t host tldw-cli`) has to do that itself. It didn't, so with another profile open (`open_recovery_profile`) its quit waited for an app that had not been told, up to the deadline.
 - `Utils/text_selection_crash_guard.py`: Textual 8.2.8's output thread ends at its first failed write, and the app then blocks for good as soon as its queue of 30 is full. After a dropped connection it is full already, so the quit never reached `on_unmount`. The POSIX driver now writes through `_TerminalOutput`, which moves the descriptor to `os.devnull` at the first EIO. A driver chosen with `TEXTUAL_DRIVER` (web mode) is left alone.
+- Same file: the Linux kernel sends a SIGCONT along with its SIGHUP, and Textual answers it by starting its output and input threads again. In a quit, the new input thread kept the process alive until the deadline, or the failed start cut the wait for the last threads short. The driver no longer starts again once a quit was requested, unless SIGTSTP had stopped the app: its quit needs a new output thread.
 - `cli.py`: a quit that was to restart the app for a restore no longer restarts it after a termination signal. This holds for SIGTERM and SIGINT too.
 - `Docs/User_Guide/console.md`: what closing the terminal does.
 
@@ -61,17 +65,23 @@ Checked in the real app on macOS (tmux 3.6a, scratch profile, fake model server,
 |---|---|---|---|
 | tmux `kill-session`, before this change | 0.3 s, no quit steps | kept running | 4 before, 4 after (2.8 MB) |
 | tmux `kill-session` | 25 s | ended | 5 before, 0 after |
-| closing it after nobody had read it for 5 s | 16 s | ended | 5 before, 0 after |
-| closing it 0.3 s after Ctrl+Q | 25 s | ended | 6 before, 0 after |
+| closing it after nobody had read it for 5 s | 23 s | ended | 5 before, 0 after |
+| closing it 0.3 s after Ctrl+Q | 16 s | ended | 5 before, 0 after |
+| tmux `kill-session`, then SIGCONT ten times a second until the end (the Linux kernel sends one with its SIGHUP) | 16 s | ended | 4 before, 0 after |
+| the same without the SIGCONT rule | cut off at the deadline | kept running | 6 before, 4 after |
+| closing it while another profile is open in the app, below a shell | 12 s | ended | 5 before, 0 after |
+| the same with an app that owns the terminal itself | 37 s | ended | 4 before, 0 after |
+| the same without passing the hangup on | cut off at the deadline | kept running | 4 before, 4 after |
 | closing it while the app was still starting | 91 s and 95 s; the start itself took 94 s | not started | 5 before, 0 after |
 | tmux `kill-session` of `--serve` with one open session | 13 s | not started | 4 before, 0 after |
 
-tmux sets no deadline of its own: a program was still running 40 s after its session was killed, so the 120 s grace period fits. The times are those of an overloaded machine, where 0.2 s of processor work took 5 s.
+tmux sets no deadline of its own: a program was still running 40 s after its session was killed, so the 120 s grace period fits. The times are those of an overloaded machine, where 0.2 s of processor work took 5 s. Plain `kill-session`, the unread terminal, the start and `--serve` were measured before the last two fixes (SIGCONT, passing the hangup on), the other rows after them.
 
-Seven deliberately wrong versions each fail a test: a hangup counted as a repeated request, a quit under way cut short, `nohup` overruled, the forked child keeping the handler, the driver writing straight to the terminal, a failed write only swallowed, and the restart not skipped.
+Twelve deliberately wrong versions each fail a test: a hangup counted as a repeated request, a quit under way cut short, `nohup` overruled, the forked child keeping the handler, the driver writing straight to the terminal, a failed write only swallowed, the restart for a restore not skipped, three wrong rules for SIGCONT, and a hangup passed on by nobody or by every app.
 
 Limits:
-- A hangup can't ask about unsaved edits as Ctrl+Q does, so they are lost, as with SIGTERM.
+- A hangup skips what Ctrl+Q does before it quits, as SIGTERM does: the questions about unsaved edits (they are lost) and the encryption of a secret typed into an encrypted config by hand (the next Ctrl+Q does that).
+- An app whose main thread is stuck in native code no longer ends when its window is closed, because Python can't run a signal handler there. SIGTERM has had the same limit since TASK-19561.
 - The recovery-only screen (`Backup_Recovery/launcher.py`) installs no termination handler and still ends at once.
-- Not checked: Linux, Terminal.app and iTerm2.
+- The app was not run on Linux, in Terminal.app or in iTerm2. What the Linux kernel does was checked with a shell script in a container (7.0.14): SIGHUP and SIGCONT arrive together, to a program that owns the terminal and to one below a shell, and writes then fail with EIO. The test sends that SIGCONT on macOS.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->

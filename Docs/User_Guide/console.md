@@ -1866,8 +1866,9 @@ Physical phone/VPN reconnection has not yet been verified.
   Chatbook prints "Shutdown did not finish within the grace period" and exits
   with status 1. The reply is saved either way.
 - **Closing the terminal quits Chatbook.** On macOS and Linux, closing its
-  window, losing the SSH connection or killing its tmux session runs the same
-  clean-up as **Ctrl+Q**, but can't ask its questions first: edits you haven't
+  window, losing the SSH connection or killing its tmux session ends Chatbook
+  as **Ctrl+Q** does: it stops its work and the model servers it started, and
+  closes its databases. But it can't ask its questions first: edits you haven't
   saved are lost. The clean-up goes on without a window, for up to the same 120
   seconds. If you start Chatbook again in that time, it can say "Profile
   already open". To keep Chatbook running, detach from tmux instead.

@@ -15,6 +15,7 @@ Two things are pinned here that the code they replaced could not do:
 from __future__ import annotations
 
 import asyncio
+import errno
 import os
 import signal
 import subprocess
@@ -22,6 +23,8 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
+from typing import IO
 
 import pytest
 
@@ -43,6 +46,8 @@ def _isolated_shutdown_state(monkeypatch):
     monkeypatch.setattr(app_shutdown, "_STATE", app_shutdown._ShutdownState())
     exits: list[int] = []
     monkeypatch.setattr(app_shutdown, "_hard_exit", exits.append)
+    # A terminal's owner tells its whole process group: here pytest's own.
+    monkeypatch.setattr(os, "killpg", lambda _group, _signal: None, raising=False)
     # Stand in for the entry point: without this the watchdog refuses to arm.
     app_shutdown.claim_process_exit()
     yield exits
@@ -882,6 +887,26 @@ def test_a_hangup_without_an_app_unwinds_unless_a_quit_is_under_way(
 
 @_needs_hangup
 @pytest.mark.parametrize(
+    ("name", "owner", "copies"),
+    [("HUP", True, 1), ("HUP", False, 0), ("TERM", True, 0)],
+)
+def test_only_a_terminals_owner_passes_a_hangup_on_and_only_once(
+    monkeypatch, name, owner, copies
+):
+    """TASK-48440: the kernel tells the owner alone, a shell tells everyone."""
+    signum, passed_on = getattr(signal, f"SIG{name}"), []
+    monkeypatch.setattr(os, "killpg", lambda *call: passed_on.append(call))
+    monkeypatch.setattr(os, "getsid", lambda _pid: os.getpid() if owner else 1)
+
+    with pytest.raises(SystemExit):
+        app_shutdown._handle_termination_signal(signum, None)
+    app_shutdown._handle_termination_signal(signum, None)  # the copy it gets itself
+
+    assert passed_on == [(0, signum)] * copies
+
+
+@_needs_hangup
+@pytest.mark.parametrize(
     "at_start", [signal.SIG_DFL, signal.SIG_IGN], ids=["default", "ignored"]
 )
 def test_a_hangup_ignored_at_the_start_stays_ignored(
@@ -923,8 +948,7 @@ def test_a_fork_child_of_the_app_ends_by_a_hangup(_isolated_shutdown_state):
 
 
 #: The app's own signal handlers, driver and guards around a small screen that
-#: never stops painting. ``argv``: the terminal's descriptor, the event log and
-#: a pipe that a child in the app's process group holds open.
+#: never stops painting. ``argv``: the terminal's descriptor and the event log.
 _APP_ON_A_TERMINAL = r"""
 import os, signal, subprocess, sys, threading, time
 
@@ -938,6 +962,11 @@ from tldw_chatbook.Utils.text_selection_crash_guard import TextualAppGuards
 def note(text):
     with open(sys.argv[2], "a") as log:
         log.write(text + "\n")
+
+
+def wait_for(text):
+    while text not in open(sys.argv[2]).read():
+        time.sleep(0.01)
 
 
 class Host(TextualAppGuards, App):
@@ -961,15 +990,21 @@ class Host(TextualAppGuards, App):
 
     async def on_unmount(self):
         note("quitting")
-        time.sleep(1)  # the test sends the second hangup here
+        wait_for("second hangup")
+        child.wait()  # as the app waits for another profile's app
+        threading.Thread(target=self.write_last_rows).start()
         app_shutdown.unregister_running_app(self)
+
+    def write_last_rows(self):
+        wait_for("third hangup")
+        time.sleep(1)  # were the wait for this thread cut short, it would end here
+        note("last rows written")
 
 
 app_shutdown.graceful_shutdown_grace_seconds = lambda: 30.0
 signal.signal(signal.SIGHUP, signal.SIG_DFL)  # pytest may run under nohup
 app_shutdown.install_termination_handlers()
-subprocess.Popen(["sleep", "300"], pass_fds=[int(sys.argv[3])])
-os.close(int(sys.argv[3]))
+child = subprocess.Popen(["sleep", "300"])
 try:
     Host().run()
     note("run() returned")
@@ -980,18 +1015,74 @@ except BaseException as error:
 
 
 @_needs_hangup
+def test_only_a_dead_terminal_moves_the_output_and_only_its_descriptor(tmp_path):
+    """TASK-48440: any other failed write stays an error."""
+    from tldw_chatbook.Utils.text_selection_crash_guard import _TerminalOutput
+
+    def failing(number: int) -> SimpleNamespace:
+        def write(_text: str) -> None:
+            raise OSError(number, os.strerror(number))
+
+        return SimpleNamespace(write=write, fileno=file.fileno)
+
+    def is_moved(handle: IO[str]) -> bool:
+        return os.path.samestat(os.fstat(handle.fileno()), os.stat(os.devnull))
+
+    with (tmp_path / "one").open("w") as file, (tmp_path / "two").open("w") as other:
+        with pytest.raises(BrokenPipeError):
+            _TerminalOutput(failing(errno.EPIPE)).write("text")
+        assert not is_moved(file)
+        _TerminalOutput(failing(errno.EIO)).write("text")
+        assert is_moved(file)
+        assert not is_moved(other)
+
+
+@_needs_hangup
+@pytest.mark.parametrize(
+    "quitting, stopped", [(False, False), (True, False), (True, True)]
+)
+def test_a_quit_starts_the_driver_again_only_after_a_stop(quitting, stopped):
+    """TASK-48440: the Linux kernel sends a SIGCONT along with its SIGHUP.
+
+    Textual answers it by starting its output and input threads. In a quit
+    nothing would stop them again. An app that SIGTSTP stopped needs them: its
+    output thread is gone, so the quit would block on the full queue.
+    """
+    from textual.app import App
+
+    from tldw_chatbook.Utils.text_selection_crash_guard import TextualAppGuards
+
+    class Host(TextualAppGuards, App):
+        pass
+
+    driver_class = Host().get_driver_class()
+    driver = driver_class.__new__(driver_class)  # __init__ installs handlers
+    driver._auto_restart, driver._must_signal_resume = True, stopped
+    starts = []
+    driver.resume_application_mode = lambda: starts.append("started")
+    if quitting:
+        app_shutdown._STATE.record_signal(signal.SIGHUP)
+
+    driver._sigcont_application(signal.SIGCONT, None)
+
+    assert starts == ([] if quitting and not stopped else ["started"])
+
+
+@_needs_hangup
 def test_a_quit_finishes_when_its_terminal_is_gone(tmp_path):
     """TASK-48440: a real quit on a real terminal that is closed.
 
     The worst order, a dropped SSH connection: nobody reads the terminal any
     more, the app blocks on its full output queue, and only then the terminal
-    goes away. The quit steps must run, survive the second hangup and end the
-    process by themselves. A child in the app's own process group must still
-    die of the hangup (the TTS servers count on that): with a shell in between
-    it gets it at once, and here, where the app owns the terminal, at its end.
+    goes away. The quit steps must run and end the process by themselves. More
+    hangups, during those steps and while the process waits for its last thread,
+    must change nothing. Each brings a SIGCONT, as on Linux, which Textual
+    answers by starting its threads again; none of them may outlive the quit.
+    The kernel gives the hangup only to the terminal's owner, here the app. Its
+    children must learn it at once, as they do from a shell: the quit waits for
+    one of them, another profile's app.
     """
     import pty
-    import select
 
     events = tmp_path / "events"
     events.touch()
@@ -1003,8 +1094,13 @@ def test_a_quit_finishes_when_its_terminal_is_gone(tmp_path):
             time.sleep(0.02)
         return events.read_text().splitlines()
 
+    def hang_up_again(name: str) -> None:
+        process.send_signal(signal.SIGHUP)
+        process.send_signal(signal.SIGCONT)
+        with events.open("a") as log:
+            log.write(name + "\n")
+
     master, slave = pty.openpty()
-    child_ended, held_by_child = os.pipe()
     environment = {
         **os.environ,
         **{
@@ -1017,30 +1113,29 @@ def test_a_quit_finishes_when_its_terminal_is_gone(tmp_path):
     }
     environment.pop("TEXTUAL_DRIVER", None)
     process = subprocess.Popen(
-        [
-            *(sys.executable, "-c", _APP_ON_A_TERMINAL),
-            *(str(slave), str(events), str(held_by_child)),
-        ],
+        [sys.executable, "-c", _APP_ON_A_TERMINAL, str(slave), str(events)],
         env=environment,
-        pass_fds=(slave, held_by_child),
+        pass_fds=(slave,),
     )
     try:
         os.close(slave)
-        os.close(held_by_child)
         assert wait_for("output is stuck") == ["output is stuck"]
         os.close(master)  # the kernel sends the first hangup
         assert "quitting" in wait_for("quitting")
-        process.send_signal(signal.SIGHUP)
+        hang_up_again("second hangup")
+        assert "run() returned" in wait_for("run() returned")
+        hang_up_again("third hangup")
         code = process.wait(60)
         assert events.read_text().splitlines() == [
             "output is stuck",
             "quitting",
+            "second hangup",
             "run() returned",
+            "third hangup",
+            "last rows written",
         ]
         assert code == 0
-        assert select.select([child_ended], [], [], 20)[0], "the child lives on"
     finally:
-        os.close(child_ended)
         if process.poll() is None:
             process.kill()
             process.wait(10)

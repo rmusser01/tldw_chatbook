@@ -73,7 +73,9 @@ def test_no_restart_after_a_signal_ended_the_app(monkeypatch, tmp_path, told_to_
     monkeypatch.setattr(sys, "argv", ["tldw-cli"])
     monkeypatch.setattr(launcher, "startup_unlock", lambda: None)
     monkeypatch.setitem(
-        sys.modules, "tldw_chatbook.app", SimpleNamespace(main_cli_runner=run_until_quit)
+        sys.modules,
+        "tldw_chatbook.app",
+        SimpleNamespace(main_cli_runner=run_until_quit),
     )
     monkeypatch.setattr(app_shutdown, "_STATE", state)
     monkeypatch.setattr(recovery_restart, "restart", restarts.append)

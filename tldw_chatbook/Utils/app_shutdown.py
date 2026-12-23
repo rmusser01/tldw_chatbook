@@ -35,7 +35,7 @@ The shape that replaces both
    default is sized the way it is.
 3. **Escalate on repeat.** A second ``SIGTERM``/``SIGINT`` is an explicit
    operator "I meant it" and exits immediately. A ``SIGHUP`` never is: closing
-   one terminal sends it twice, by its shell and by the kernel (TASK-48440).
+   one terminal can send two, its shell's and the kernel's (TASK-48440).
 
 Why ``signal.signal`` rather than ``loop.add_signal_handler``
 ------------------------------------------------------------
@@ -493,18 +493,18 @@ def _handle_termination_signal(signum: int, _frame: Any) -> None:
     # state to be in while finding out. So: an unconditional backstop first,
     # then the configured value.
     #
-    # The backstop is the clamp maximum precisely because no configured value
-    # can exceed it, which makes the refinement below always tighter (or
-    # within a few microseconds of equal) and therefore always accepted by the
-    # monotonic arming rule. Arming the *default* first would have been wrong:
-    # a user who configured 300 s would then be refused their own value and
-    # silently bounded at 120 s -- exactly the abandoned-write direction this
-    # grace period exists to avoid.
+    # The backstop is the clamp maximum, so the monotonic arming rule always
+    # accepts the configured value below. Arming the *default* first would
+    # bound a user's 300 s at 120 s: the abandoned writes this is to avoid.
     arm_exit_watchdog(
         _MAX_GRACE_SECONDS, reason=f"signal {signum} (backstop)", exit_code=exit_code
     )
     grace = graceful_shutdown_grace_seconds()
     arm_exit_watchdog(grace, reason=f"signal {signum}", exit_code=exit_code)
+    if signum in _HANGUP and os.getsid(0) == os.getpid():
+        # A terminal's owner gets the hangup alone. Tell its group too, as a
+        # shell does: the quit waits for another profile's app there.
+        os.killpg(0, signum)
 
     app, loop = _STATE.app_and_loop()
     if app is None or loop is None or loop.is_closed():

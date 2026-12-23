@@ -89,6 +89,7 @@ from textual.driver import Driver
 from textual.message import Message
 from textual.screen import Screen
 
+from tldw_chatbook.Utils.app_shutdown import termination_requested
 from tldw_chatbook.Utils.ui_responsiveness import note_user_input
 
 __all__ = [
@@ -727,6 +728,14 @@ class TextualAppGuards(
                 def __init__(self, *args: Any, **kwargs: Any) -> None:
                     super().__init__(*args, **kwargs)
                     self._file: Any = _TerminalOutput(self._file)
+
+                def _sigcont_application(self, *args: Any) -> None:
+                    # Linux sends SIGCONT with a terminal's SIGHUP, and upstream
+                    # starts its output and input threads again. In a quit that
+                    # leaves a thread nobody stops, or fails for want of a loop.
+                    # Only an app that SIGTSTP stopped needs them, to quit.
+                    if self._must_signal_resume or not termination_requested():
+                        super()._sigcont_application(*args)
 
             return OutliveTerminalDriver
 
