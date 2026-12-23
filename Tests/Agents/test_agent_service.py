@@ -2996,6 +2996,15 @@ def test_a_call_that_ran_lets_older_prose_go_at_a_mid_batch_stop(db, batch):
     assert "check_agents" in [s.get("tool_name") for s in run["steps"]]
 
 
+def test_a_thousand_fences_end_on_the_answer_not_a_provider_error(db):
+    """TASK-48402 review round 7: through the service, the RecursionError from
+    1200 fences ended the run RUN_ERROR, "unexpected provider error"."""
+    replies = ["The answer is 42.\n" + "\n".join([fence("t0", {})] * 1200), "", ""]
+    _run, outcome, _chat = _run_no_tools(db, [*replies, "unused"], "fenced")
+
+    assert outcome.status == RUN_STUCK and outcome.final_text == "The answer is 42."
+
+
 def test_a_fence_beside_a_structured_call_is_answered_too(db):
     """TASK-47849 review round 2: a fenced tool-less turn carrying a fence and
     structured call data answered only the structured call; the fence's call

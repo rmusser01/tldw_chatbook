@@ -1800,6 +1800,10 @@ def test_a_held_batch_keeps_its_newer_answer(on, third, status, kept):
 
 
 _WRAP_FENCE = fence("calculator", {"expression": "9"})
+#: Round 7: a reply cut off inside a fence; malformed blocks stay text.
+_CUT_OFF = 'So far: 43.\n```tool_call\n{"name": "calculator", "argu'
+_BAD_JSON = "So far: 43.\n```tool_call\n{name: calculator}\n```"
+_LOOK_ALIKE = 'So far: 43.\n```tool_calls\n{"name": "calculator", "arguments": {}}\n```'
 
 
 @pytest.mark.parametrize(
@@ -1813,8 +1817,19 @@ _WRAP_FENCE = fence("calculator", {"expression": "9"})
         (_NONE_OFFERED, f"A.\n{_WRAP_FENCE}\nB.\n{_WRAP_FENCE}", "A.\n\nB."),
         (_NONE_OFFERED, _WRAP_FENCE, "The answer is 42."),
         (frozenset({"calculator"}), _WRAP_FENCE, ""),
+        (_NONE_OFFERED, _CUT_OFF, "So far: 43."),
+        (_NONE_OFFERED, _BAD_JSON, _BAD_JSON),
+        (_NONE_OFFERED, _LOOK_ALIKE, _LOOK_ALIKE),
     ],
-    ids=["prose-around", "two-fences", "only-fence-kept", "only-fence-none"],
+    ids=[
+        "prose-around",
+        "two-fences",
+        "only-fence-kept",
+        "only-fence-none",
+        "cut-off",
+        "bad-json",
+        "look-alike",
+    ],
 )
 def test_a_budget_wrap_up_never_closes_on_a_tool_fence(first, wrap, closing):
     """TASK-48402: the wrap-up request offers no tools, yet a fenced model
@@ -1827,3 +1842,16 @@ def test_a_budget_wrap_up_never_closes_on_a_tool_fence(first, wrap, closing):
     out = run(turns, config=replace(CFG, budget=RunBudget(max_model_turns=1)))
 
     assert out.status == RUN_STUCK and out.final_text == closing
+
+
+def test_a_turn_of_a_thousand_fences_keeps_its_answer():
+    """TASK-48402 review round 7: cutting fences recursed once per fence, so a
+    tool-less turn repeating one call 1200 times (about 55 KB from a looping
+    local model) raised RecursionError out of the loop."""
+    text = "The answer is 42.\n" + "\n".join([_WRAP_FENCE] * 1200)
+    fallback = ModelTurn(
+        text=_FALLBACK, offered_tool_names=_NONE_OFFERED, synthetic_text=True
+    )
+    out = run([ModelTurn(text=text, offered_tool_names=_NONE_OFFERED), fallback])
+
+    assert out.status == RUN_DONE and out.final_text == "The answer is 42."

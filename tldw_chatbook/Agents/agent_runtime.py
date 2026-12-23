@@ -321,14 +321,18 @@ def split_visible_text_and_tool_call(text: str) -> tuple[str, ToolCall | None]:
 
 def text_beside_tool_fence(text: str) -> str:
     """The text with its parsed tool fences cut out, what surrounds them kept."""
-    start = 0
+    # TASK-48402: every fence, in one linear pass (no recursion, no tail copies).
+    parts, cut, start = [], 0, 0
     while (idx := text.find(FENCE_OPEN, start)) != -1:
-        if parse_fenced_tool_call(text[idx:]) is not None:
-            end = text.index(_FENCE_CLOSE, text.index("\n", idx)) + len(_FENCE_CLOSE)
-            rest = text_beside_tool_fence(text[end:])  # TASK-48402: every fence
-            return f"{text[:idx].rstrip()}\n\n{rest}".strip()
         start = idx + len(FENCE_OPEN)
-    return text.strip()
+        line_end = text.find("\n", start)
+        close = -1 if line_end == -1 else text.find(_FENCE_CLOSE, line_end)
+        end = close + len(_FENCE_CLOSE)
+        if close != -1 and parse_fenced_tool_call(text[idx:end]) is not None:
+            parts.append(text[cut:idx].strip())
+            cut = start = end
+    parts.append(text[cut:].strip())
+    return "\n\n".join(part for part in parts if part)
 
 
 def strip_trailing_open_fence(text: str) -> str:
@@ -2435,7 +2439,9 @@ def _exhausted(state: LoopState, kind: str) -> RunOutcome:
         )
         state.total_tokens += getattr(wrap_turn, "tokens", 0) or 0
         # TASK-48402: a fence in the wrap-up reply is a call it cannot make.
-        summary_text = text_beside_tool_fence(str(getattr(wrap_turn, "text", "") or ""))
+        summary_text = strip_trailing_open_fence(
+            text_beside_tool_fence(str(getattr(wrap_turn, "text", "") or ""))
+        )
         if summary_text and getattr(wrap_turn, "synthetic_text", False) is not True:
             return _loop_outcome(
                 state, RUN_STUCK, termination_reason=reason, final_text=summary_text

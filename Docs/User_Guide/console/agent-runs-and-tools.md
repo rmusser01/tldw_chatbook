@@ -3217,11 +3217,15 @@ If a limit conflicts, the message names the scope and your edits stay in
 place. You can fix the workspace override or clear it to inherit General,
 then save both changes together.
 
-When a limit runs out, the agent is asked once more, with no tools, to sum up,
-and the run ends on that summary. A tool call written into the summary is
-dropped and only the text around it is shown; a summary that is nothing but a
-tool call ends the run without one (or, on a request that offered no tools, on
-the text kept beside an earlier call).
+When the token budget, the wall-clock limit, the model-turn limit or the step
+limit runs out, the agent is asked once more, with no tools, to sum up, and
+the run ends on that summary. The per-tool-call limit does not ask for one,
+and none is asked for in a run working toward an automatic goal, while a
+provider continuation is in flight, or once you have stopped the run. A tool
+call written into the summary, or one cut off partway, is dropped and only the
+text around it is shown; a summary that is nothing but a tool call ends the
+run without one (or, on a request that offered no tools, on the text kept
+beside an earlier call).
 
 Steps accepts **1–199,999**, enough for up to **66,667 turns**. Older
 profiles with a step count above the maximum fall back to 25,000 steps.
