@@ -5129,7 +5129,6 @@ class ConsoleRuntime:
         # and repeated ensure/read calls return above without auditing owners.
         wake = self._chat_controller.fleet_wake
         wake.wire(
-            app=self._app,
             startup_ready=lambda: bool(getattr(self._app, "_ui_ready", True)),
         )
         wake._recovery_projection = self._project_workflow_recovery

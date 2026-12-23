@@ -149,3 +149,109 @@ async def test_mobile_service_build_engine_wires_host_members(tmp_path: Path) ->
         )
     finally:
         await service.shutdown()
+
+
+def test_interrupt_rounds_refuse_without_host_and_when_app_cannot_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-36947.4.4 AC #1/#3: interrupt rounds refuse without a host or on an exited app."""
+    from tldw_chatbook.Chat.console_interrupt_rounds import InterruptRoundHost
+
+    monkeypatch.setattr(InterruptRoundHost, "POLL_SECONDS", 0.01)
+    store = ConsoleChatStore()
+    session = store.create_session()
+
+    no_host_controller = ConsoleChatController(store=store, provider_gateway=None)
+    assert not hasattr(no_host_controller._interrupt_host, "read_controller_app")
+    assert not hasattr(no_host_controller.fleet_wake, "_app")
+    assert no_host_controller.worktree_confirmation_enabled is False
+    assert (
+        no_host_controller.request_skill_install_confirm(
+            "https://example.invalid/skill.zip", session_id=session.id
+        )
+        is False
+    )
+    assert no_host_controller.request_skill_script_confirm(
+        {"skill_name": "demo", "script_path": "run.py"}, session_id=session.id
+    ) == {"allow": False, "remember": False}
+    assert no_host_controller.request_user_questions(
+        [{"question": "Continue?"}], session_id=session.id
+    ) == {"answered": False, "reason": "cancelled"}
+    assert no_host_controller.request_worktree_merge_confirm(
+        {"branch": "work"}, session_id=session.id
+    ) == {"allow": False}
+    assert no_host_controller.request_chat_create_confirm(
+        {"title": "Child"}, session_id=session.id
+    ) == {"allow": False, "remember": False}
+
+    # An app with is_running=False cannot answer (ADR-314 / TASK-41637 / TASK-41947).
+    cards: list[object] = []
+    exited_app = SimpleNamespace(
+        is_running=False,
+        call_from_thread=lambda fn, *args, **kwargs: fn(*args, **kwargs),
+    )
+    exited_controller = ConsoleChatController(
+        store=store,
+        provider_gateway=None,
+        host=console_controller_host(exited_app),
+    )
+    exited_controller.set_pending_chat_create = cards.append
+    exited_controller.set_pending_skill_install = cards.append
+    exited_controller.set_pending_skill_script = cards.append
+    exited_controller.set_pending_question = cards.append
+    exited_controller.set_pending_worktree_merge = cards.append
+
+    assert exited_controller.host.app_cannot_answer() is True
+    assert exited_controller.request_chat_create_confirm(
+        {"title": "Child"}, session_id=session.id
+    ) == {"allow": False, "remember": False}
+    assert (
+        exited_controller.request_skill_install_confirm(
+            "https://example.invalid/skill.zip", session_id=session.id
+        )
+        is False
+    )
+    assert exited_controller.request_skill_script_confirm(
+        {"skill_name": "demo", "script_path": "run.py"}, session_id=session.id
+    ) == {"allow": False, "remember": False}
+    assert exited_controller.request_user_questions(
+        [{"question": "Continue?"}], session_id=session.id
+    ) == {"answered": False, "reason": "cancelled"}
+    assert exited_controller.request_worktree_merge_confirm(
+        {"branch": "work"}, session_id=session.id
+    ) == {"allow": False}
+    assert all(item is None for item in cards)
+
+
+def test_interrupt_round_shows_and_resolves_through_answering_host() -> None:
+    """TASK-36947.4.4 AC #3: an answering host mounts the card and delivers the decision."""
+    store = ConsoleChatStore()
+    session = store.create_session()
+    shown: list[object] = []
+
+    live_app = SimpleNamespace(
+        is_running=True,
+        call_from_thread=lambda fn, *args, **kwargs: fn(*args, **kwargs),
+    )
+    controller = ConsoleChatController(
+        store=store,
+        provider_gateway=None,
+        host=console_controller_host(live_app),
+    )
+
+    def _on_skill_install(payload: object) -> None:
+        shown.append(payload)
+        if isinstance(payload, dict):
+            controller.resolve_pending_skill_install(
+                True, request_id=payload.get("request_id")
+            )
+
+    controller.set_pending_skill_install = _on_skill_install
+    assert controller.host.app_cannot_answer() is False
+    assert (
+        controller.request_skill_install_confirm(
+            "https://example.invalid/skill.zip", session_id=session.id
+        )
+        is True
+    )
+    assert any(isinstance(item, dict) for item in shown)

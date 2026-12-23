@@ -41,7 +41,6 @@ UI/Library_Modules/library_file_export.py	_LAST_EXPORT_DIRECTORY_ATTR	_library_l
 UI/Library_Modules/library_file_export.py	_LAST_EXPORT_DIRECTORY_ATTR	_library_last_export_directory
 UI/Navigation/buddy_conversation.py	name	-
 UI/Navigation/main_navigation.py	CONSOLE_ATTENTION_ATTR	_console_pending_interrupts
-UI/Navigation/main_navigation.py	CONSOLE_ATTENTION_ATTR	_console_pending_interrupts
 UI/Navigation/nav_overflow_menu.py	CONSOLE_ATTENTION_ATTR	_console_pending_interrupts
 UI/Screens/home_screen.py	method_name	-
 UI/Screens/library_screen.py	_INGEST_OPTIONS_CACHE_ATTR	_tldw_library_ingest_options_cache

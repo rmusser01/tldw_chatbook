@@ -430,7 +430,9 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     # measures 24654/744; this branch adds 36 lines and 1 method):
     # 24714 -> 24690, exact measurement.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24670, 745),
+    # 2026-12-22, TASK-36947.4.4: wake.wire() no longer takes app_instance;
+    # lowered 24,670 -> 24,660, exact measurement.
+    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24660, 745),
     #: Added 2026-09 by the Library decomposition plan (PR 0b): this row was
     #: missing for the entire month in which library_screen.py tripled from
     #: 15,819 to 46,109 lines while chat_screen.py shrank under its budget.

@@ -386,8 +386,8 @@ def schedule_hook_review_audio_attention(host: Any, state: Mapping[str, Any]) ->
     session_id = state.get("session_id")
 
     def _apply() -> None:
-        app = host.read_controller_app()
-        if app is None:
+        controller_host = host.read_controller_host()
+        if not getattr(controller_host, "has_host", False):
             return
         with host.lock:
             live = host.registries[CONSOLE_PENDING_HOOK_REVIEW_KIND].get(review_id)
@@ -397,7 +397,7 @@ def schedule_hook_review_audio_attention(host: Any, state: Mapping[str, Any]) ->
         current = host.pending_total()
         apply_interrupt_round_audio_attention(
             host,
-            app,
+            controller_host,
             total=current,
             kind=CONSOLE_PENDING_HOOK_REVIEW_KIND,
             raised=True,

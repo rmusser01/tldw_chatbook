@@ -997,9 +997,15 @@ class ConsolePromptQueueUIController:
         controller = self._chat_controller_accessor()
         runtime = getattr(controller, "_archive_recovery_runtime", None)
         if runtime is None:
-            owner = getattr(getattr(controller, "app", None), "console_runtime", None)
-            if owner is not None:
-                runtime = owner.ensure_archive_recovery()
+            read_runtime = getattr(
+                getattr(controller, "host", None), "read_console_runtime", None
+            )
+            owner = read_runtime() if callable(read_runtime) else None
+            if owner is None:
+                owner = getattr(controller, "_hooks_v2_runtime", None)
+            ensure = getattr(owner, "ensure_archive_recovery", None)
+            if callable(ensure):
+                runtime = ensure()
         if runtime is None or configuration is None:
             return configuration
         from tldw_chatbook.Chat.console_configuration_preparation import (
