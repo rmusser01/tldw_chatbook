@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias, cast
 from uuid import UUID
@@ -17,6 +17,7 @@ from tldw_chatbook.TTS.adapter_types import (
     TTSConfigurationRevisionError,
     TTSNativeCapabilitySnapshot,
     TTSModelInfo,
+    TTSOutboundEndpointAdapter,
     TTSProviderCatalog,
     TTSProviderUnavailableError,
     TTSRequest,
@@ -35,6 +36,7 @@ from tldw_chatbook.TTS.effective_settings import (
     TTSStudioDraftSelection,
 )
 from tldw_chatbook.TTS.legacy_bridge import (
+    LegacyTTSAdapter,
     openai_internal_model_id,
     resolve_legacy_route,
 )
@@ -62,7 +64,67 @@ if TYPE_CHECKING:
 
 _AudioFormat = Literal["mp3", "opus", "aac", "flac", "wav", "pcm"]
 _VALID_AUDIO_FORMATS = frozenset({"mp3", "opus", "aac", "flac", "wav", "pcm"})
-TTSAdmissionAuthorizer = Callable[[str, str], bool]
+
+
+@dataclass(frozen=True, slots=True)
+class TTSProviderStartAuthorization:
+    """Repeat a live authorization at admission and deferred provider start."""
+
+    check: Callable[[str, str], Awaitable[bool]]
+    hold: Callable[[str, str], AbstractAsyncContextManager[None]]
+
+
+TTSAdmissionAuthorizer = Callable[[str, str], bool] | TTSProviderStartAuthorization
+
+
+async def authorize_outbound(
+    lease: TTSAdapterLease, authorizer: TTSAdmissionAuthorizer | None
+) -> None:
+    """Check the live destination, refusing on any doubt."""
+    if authorizer is None:
+        return
+    adapter = lease.adapter
+    authorized = False
+    try:
+        if isinstance(adapter, TTSOutboundEndpointAdapter):
+            endpoint = adapter.admitted_outbound_endpoint()
+            if isinstance(authorizer, TTSProviderStartAuthorization):
+                authorized = await authorizer.check(lease.provider_id, endpoint)
+            else:
+                authorized = authorizer(lease.provider_id, endpoint)
+    except Exception:
+        authorized = False
+    if authorized is not True:
+        raise TTSConfigurationRevisionError(
+            "TTS provider destination authorization changed"
+        )
+
+
+async def start_admitted_synthesis(
+    lease: TTSAdapterLease,
+    request: TTSRequest,
+    progress_sink: ProgressSink,
+    authorizer: TTSAdmissionAuthorizer | None,
+) -> TTSAudioResponse:
+    """Submit one request, holding a start authorization until provider work begins."""
+    await authorize_outbound(lease, authorizer)
+    adapter = lease.adapter
+    if not isinstance(authorizer, TTSProviderStartAuthorization):
+        return await adapter.synthesize(request, progress_sink)
+
+    def start_scope() -> AbstractAsyncContextManager[None]:
+        return authorizer.hold(lease.provider_id, adapter.admitted_outbound_endpoint())
+
+    if isinstance(adapter, LegacyTTSAdapter):
+        # The legacy host may queue, so it repeats both checks at its real start.
+        return await adapter.synthesize(
+            request,
+            progress_sink,
+            authorize_start=lambda: authorize_outbound(lease, authorizer),
+            start_scope=start_scope,
+        )
+    async with start_scope():
+        return await adapter.synthesize(request, progress_sink)
 
 
 class TTSHandsFreeAudioUnavailableError(RuntimeError):
@@ -221,6 +283,49 @@ class TTSRequestAdmissionCoordinator:
         """Return the latest saved settings generation published in memory."""
         return self._preferences_generation
 
+    async def resolve_effective_voice(
+        self,
+        *,
+        default_profile: TTSDefaultProfileSelection | None = None,
+    ) -> TTSEffectiveSelectionSnapshot:
+        """Resolve a deliberate saved selection without submitting text or reserving inference."""
+        self._service._require_operation_admission_open()
+        if default_profile is not None and default_profile.reference is not None:
+            requirement = default_profile.reference.recipe_requirement
+            if requirement is not None:
+                await self._service._require_audio_cpp_clone_dependency(requirement)
+                await self._service._preflight_audio_cpp_clone_dependency(requirement)
+            else:
+                await self._service._preflight_audio_cpp_clone_source()
+        while True:
+            provider = self._effective_settings.project_provider(
+                global_preferences=self._preferences,
+                default_profile=default_profile,
+            )
+            async with self._service._prepared_provider_read(provider, deliberate=True):
+                if self._preferences is None and default_profile is None:
+                    raise TTSProviderUnavailableError(
+                        "TTS default provider is not configured"
+                    )
+                if provider != self._effective_settings.project_provider(
+                    global_preferences=self._preferences,
+                    default_profile=default_profile,
+                ):
+                    continue
+                return await self._resolve_non_studio(
+                    self._preferences, default_profile=default_profile
+                )
+
+    async def _resolve_non_studio(self, preferences, **layers):
+        return await self._effective_settings.resolve_non_studio(
+            global_preferences=preferences,
+            global_preferences_revision=self._preferences_generation,
+            provider_revision_reader=self._service.configuration_revision,
+            catalog_reader=self._service._get_catalog_already_prepared,
+            native_capability_reader=self._read_native_capability,
+            **layers,
+        )
+
     async def _read_native_capability(
         self,
         provider_id: str,
@@ -371,7 +476,10 @@ class TTSRequestAdmissionCoordinator:
             profile_reference_resolver
         ):
             raise TypeError("Profile reference resolver is invalid")
-        if admission_authorizer is not None and not callable(admission_authorizer):
+        if admission_authorizer is not None and not (
+            callable(admission_authorizer)
+            or isinstance(admission_authorizer, TTSProviderStartAuthorization)
+        ):
             raise TypeError("TTS admission authorizer is invalid")
         if response_format_override not in (None, "prefer_pcm"):
             raise ValueError("TTS response format override is invalid")
@@ -568,25 +676,11 @@ class TTSRequestAdmissionCoordinator:
                                 native_capability_reader=(self._read_native_capability),
                             )
                         else:
-                            selection = (
-                                await self._effective_settings.resolve_non_studio(
-                                    explicit=effective_explicit,
-                                    character_profile=character_profile,
-                                    default_profile=default_profile,
-                                    global_preferences=preferences,
-                                    global_preferences_revision=(
-                                        self._preferences_generation
-                                    ),
-                                    provider_revision_reader=(
-                                        self._service.configuration_revision
-                                    ),
-                                    catalog_reader=(
-                                        self._service._get_catalog_already_prepared
-                                    ),
-                                    native_capability_reader=(
-                                        self._read_native_capability
-                                    ),
-                                )
+                            selection = await self._resolve_non_studio(
+                                preferences,
+                                explicit=effective_explicit,
+                                character_profile=character_profile,
+                                default_profile=default_profile,
                             )
                         if (
                             response_format_override == "prefer_pcm"
