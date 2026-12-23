@@ -38,7 +38,7 @@ A snapshot copied to a character is independent of those links.
 
 The Roleplay screen uses its aggregate draft guard for local changes
 of selection and destination changes, including unsaved dictionary and
-lore settings. See [ADR-404](../../backlog/decisions/404-roleplay-task-actions-and-scope.md).
+lore settings and unadded entry text. See [ADR-404](../../backlog/decisions/404-roleplay-task-actions-and-scope.md).
 
 
 ## Boundaries and tests

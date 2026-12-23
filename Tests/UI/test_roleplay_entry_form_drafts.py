@@ -289,8 +289,7 @@ async def test_entry_that_cannot_be_saved_offers_retry_and_stays(
         await _back(ui)
         assert (ui.key.value, ui.body.text) == ("", "orphan")
         assert ui.events == []
-        reason = "entry-error" if kind == "dictionary" else "status"
-        shown = ui.screen.query_one(f"#personas-{ui.prefix}-{reason}", Static)
+        shown = ui.screen.query_one(f"#personas-{ui.prefix}-status", Static)
         assert "required" in str(shown.renderable)
 
 
@@ -308,31 +307,45 @@ async def test_added_text_and_row_moves_are_not_drafts(kind, tmp_path, monkeypat
         await settle(ui.pilot)
         assert ui.key.value == "fresh"
         assert not _chip(ui)
+        await _type(ui, body="again")
+        assert _chip(ui)
+        ui.screen.query_one(f"#personas-{ui.prefix}-entry-update", Button).press()
+        await wait_until(ui.pilot, lambda: not _chip(ui), what="the chip to clear")
+        await settle(ui.pilot)
+        assert await ui.entries() == {"key1": "body1", "fresh": "again"}
         await _go(ui, "item")
         await wait_until(ui.pilot, lambda: _arrived(ui, "item"), what="the item")
 
 
-async def test_settings_and_entry_are_saved_together(tmp_path, monkeypatch):
-    async with _open_first("dictionary", tmp_path, monkeypatch) as ui:
+@pytest.mark.parametrize("kind", KINDS)
+async def test_settings_and_entry_are_saved_together(kind, tmp_path, monkeypatch):
+    async with _open_first(kind, tmp_path, monkeypatch) as ui:
+        if kind == "lore":
+            # A lore settings save only settles against the app's current database.
+            # Set after arrival: the harness explains why not before the visit.
+            db = ui.screen._lore_manager().db
+            monkeypatch.setattr(ui.app, "chachanotes_db", db)
         await _type(ui, key="fresh", body="typed")
         ui.screen.query_one(
-            "#personas-dict-tabs", TabbedContent
-        ).active = "personas-dict-tab-settings"
+            f"#personas-{ui.prefix}-tabs", TabbedContent
+        ).active = f"personas-{ui.prefix}-tab-settings"
         await settle(ui.pilot)
-        name = ui.screen.query_one("#personas-dict-name", Input)
+        name = ui.screen.query_one(f"#personas-{ui.prefix}-name", Input)
         name.focus()
         name.action_select_all()
         await ui.pilot.press(*"Renamed")
         await _go(ui, "item")
         asked = await _asked(ui, "item")
-        assert "dictionary settings" in asked and "new dictionary entry" in asked
+        assert f"{kind} settings" in asked and f"new {kind} entry" in asked
         assert await ui.pilot.click("#roleplay-draft-save-continue")
         await wait_until(ui.pilot, lambda: _arrived(ui, "item"), what="the item")
         assert await ui.entries() == {"key1": "body1", "fresh": "typed"}
-        service = ui.screen._dictionary_scope_service()
-        assert (await service.get_dictionary(ui.ids[0], mode="local"))[
-            "name"
-        ] == "Renamed"
+        if kind == "lore":
+            stored = ui.screen._lore_manager().get_world_book(ui.ids[0])
+        else:
+            service = ui.screen._dictionary_scope_service()
+            stored = await service.get_dictionary(ui.ids[0], mode="local")
+        assert stored["name"] == "Renamed"
 
 
 async def test_change_to_a_vanished_lore_entry_is_kept(tmp_path, monkeypatch):
@@ -395,6 +408,44 @@ async def test_failed_reload_never_ties_the_form_to_another_entry(
         assert await ui.pilot.click("#roleplay-draft-save-continue")
         await wait_until(ui.pilot, lambda: _arrived(ui, "item"), what="the item")
         assert await ui.entries() == {"other": "keep", "key1": "edited"}
+
+
+async def test_picking_a_row_left_by_a_failed_reload_never_overwrites(
+    tmp_path, monkeypatch
+):
+    async with _open_first("dictionary", tmp_path, monkeypatch) as ui:
+        service = ui.screen._dictionary_scope_service()
+        for pattern in ("other", "third"):
+            await service.add_entry(
+                ui.ids[0], {"pattern": pattern, "replacement": "keep"}, mode="local"
+            )
+        assert await ui.screen._reload_selected_dictionary_entries()
+        await settle(ui.pilot)
+        read = service.get_dictionary
+
+        async def unreadable(*_args, **_kwargs):
+            raise OSError("deliberate reload failure")
+
+        monkeypatch.setattr(service, "get_dictionary", unreadable)
+        ui.screen.query_one("#personas-dict-entry-delete", Button).press()
+        status = ui.screen.query_one("#personas-dict-status", Static)
+        await wait_until(
+            ui.pilot,
+            lambda: "Reload failed" in str(status.renderable),
+            what="the failed reload",
+        )
+        monkeypatch.setattr(service, "get_dictionary", read)
+        # The table still shows "other" second; the store now has "third" there.
+        ui.screen.query_one("#personas-dict-entries-table").focus()
+        await ui.pilot.press("down")
+        await settle(ui.pilot)
+        assert ui.key.value == "other"
+        await _type(ui, body="edited")
+        await _go(ui, "item")
+        assert "new dictionary entry" in await _asked(ui, "item")
+        assert await ui.pilot.click("#roleplay-draft-save-continue")
+        await wait_until(ui.pilot, lambda: _arrived(ui, "item"), what="the item")
+        assert (await ui.entries())["third"] == "keep"
 
 
 async def test_refused_settings_hold_the_entry_and_keep_their_reason(

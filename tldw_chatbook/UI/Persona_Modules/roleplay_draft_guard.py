@@ -262,7 +262,12 @@ async def _save_aggregate_roleplay_drafts(
             failures.append(form_domain)
         if screen.state.has_unsaved_changes and form_domain not in failures:
             failures.append(form_domain)
-    if snapshot.entry_draft and detail is not None and not detail.has_unsaved_settings:
+    if (
+        snapshot.entry_draft
+        and detail is not None
+        and detail.entry_draft  # an Add may have landed while the question was open
+        and not detail.has_unsaved_settings
+    ):
         # Not after refused settings: an entry's reload would clear their reason
         # and take the newer version a Retry must still conflict with. A refused
         # or invalid entry keeps its draft, which the residual names.

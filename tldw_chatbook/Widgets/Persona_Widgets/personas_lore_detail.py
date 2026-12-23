@@ -342,6 +342,7 @@ class PersonasLoreDetailWidget(EntryFormDraft, Vertical):
                 service) to display, in application order.
         """
         self._entries = list(entries)
+        self._entries_stale = False
         if not self._entries:  # no row will refill the form
             self.reset_entry_form()
         table = self.query_one("#personas-lore-entries-table", DataTable)

@@ -378,6 +378,8 @@ class EntryFormDraft:
     _form_entry_id: str | None = None
     #: None until an item is loaded, so a fresh mount never counts as edited.
     _form_baseline: tuple | None = None
+    #: The stored entries changed and the table does not show it yet.
+    _entries_stale: bool = False
 
     def entry_snapshot(self) -> tuple:
         """The raw entry controls, unfinished input included."""
@@ -394,7 +396,7 @@ class EntryFormDraft:
 
     def _mark_entry_filled(self, entry_id: str) -> None:
         """Take the form as just filled from ``entry_id``."""
-        self._form_entry_id = entry_id
+        self._form_entry_id = None if self._entries_stale else entry_id
         self._form_baseline = self.entry_snapshot()
 
     def reset_entry_form(self) -> None:
@@ -407,8 +409,9 @@ class EntryFormDraft:
         """Note that the item's stored entries changed, before they reload.
 
         The reload refills the form. Should it fail, the form is tied to no
-        entry (dictionary ids are positions, so the old one may now name
-        another entry): a later Save adds one instead of overwriting.
+        entry, whichever old row is picked next (dictionary ids are positions,
+        so an old one may now name another entry): a later Save adds one
+        instead of overwriting.
 
         Args:
             saved: ``entry_snapshot()`` as sent when the form itself was
@@ -416,6 +419,7 @@ class EntryFormDraft:
                 delete or a move.
         """
         self._form_entry_id = None
+        self._entries_stale = True
         if saved is not None:
             self._form_baseline = saved
 

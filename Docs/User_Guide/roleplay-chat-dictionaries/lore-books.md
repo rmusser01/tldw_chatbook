@@ -72,8 +72,9 @@ loads it into the form below.
 | "Delete" | Removes the highlighted entry. |
 | "Move up" / "Move down" | Reorder entries; the order breaks ties between entries of equal priority. |
 
-Two things to watch. **"Add" and "Update" do nothing at all when either the
-keys box or the content box is empty** — no error, no toast; fill both in.
+Two things to watch. **"Add" and "Update" need both the keys box and the
+content box**: with either one empty, nothing is saved and the status line says
+"Keys and content are required."
 And with **"Regex"** on, patterns are checked before they are saved: capped at
 500 characters ("Regex pattern is too long (max 500 characters)."), rejected
 when malformed ("Invalid regex: …"), and rejected when they nest one repeat

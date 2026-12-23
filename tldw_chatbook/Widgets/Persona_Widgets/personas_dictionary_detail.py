@@ -418,6 +418,7 @@ class PersonasDictionaryDetailWidget(EntryFormDraft, Vertical):
                 service) to display, in application order.
         """
         self._entries = list(entries)
+        self._entries_stale = False
         if not self._entries:  # no row will refill the form
             self.reset_entry_form()
         table = self.query_one("#personas-dict-entries-table", DataTable)
@@ -773,6 +774,9 @@ class PersonasDictionaryDetailWidget(EntryFormDraft, Vertical):
         """The message that stores the draft; None (with a reason) if invalid."""
         payload = self.form_payload()
         if payload is None:
+            # The form's own error line is hidden while another tab is open.
+            error = self.query_one("#personas-dict-entry-error", Static)
+            self.set_status(str(error.renderable))
             return None
         if self.draft_updates_entry:
             return DictionaryEntryUpdateRequested(self._form_entry_id, payload)
