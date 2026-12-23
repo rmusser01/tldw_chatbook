@@ -1002,3 +1002,112 @@ def test_ui_controller_app_scan_negative_controls(source: str) -> None:
     """Negative control (TASK-36947.4.4 AC #2): each controller.app read shape is flagged."""
 
     assert len(_controller_app_read_lines(source)) == 1
+
+
+# --- TASK-36947.4.5: Idle collaborators reachable from controller hold no app ---
+
+
+def _bounded_walk_app_holders(
+    root: object,
+    target: object,
+    *,
+    stop_at: tuple[object, ...] = (),
+    max_depth: int = 10,
+) -> list[str]:
+    """Return ``ClassName: path`` entries for objects holding ``target`` within ``max_depth``.
+
+    Inspects instance ``__dict__``, ``__slots__`` across the MRO, and container
+    elements (``dict`` values, ``list``, ``tuple``, ``set``, ``frozenset``).
+    Narrow callables (functions, bound methods, ``functools.partial``) are not
+    traversed into closure cells or bound arguments (TASK-43107 narrow-callable
+    definition), and ``root.app`` on the controller itself is skipped until
+    TASK-36947.4.6 removes that attribute.
+    """
+    import types
+    from collections import deque
+
+    hits: list[str] = []
+    seen = {id(obj) for obj in stop_at}
+    seen.add(id(target))
+    queue: deque[tuple[object, str, int]] = deque([(root, "controller", 0)])
+    while queue:
+        obj, path, depth = queue.popleft()
+        if depth > max_depth or id(obj) in seen:
+            continue
+        if isinstance(
+            obj, (str, bytes, int, float, bool, type(None), type, types.ModuleType)
+        ):
+            continue
+        seen.add(id(obj))
+        children: list[tuple[str, object]] = []
+        if hasattr(obj, "__dict__"):
+            try:
+                for key, value in vars(obj).items():
+                    if obj is root and key == "app":
+                        continue
+                    children.append((f"{path}.{key}", value))
+            except TypeError:
+                pass
+        for cls in type(obj).__mro__:
+            slots = cls.__dict__.get("__slots__", ())
+            if isinstance(slots, str):
+                slots = (slots,)
+            for slot in slots:
+                if slot in ("__dict__", "__weakref__"):
+                    continue
+                try:
+                    value = object.__getattribute__(obj, slot)
+                except AttributeError:
+                    continue
+                children.append((f"{path}.{slot}", value))
+        if isinstance(obj, dict):
+            for key, value in list(obj.items()):
+                children.append((f"{path}[{key!r}]", value))
+        elif isinstance(obj, (list, tuple, set, frozenset)):
+            for idx, value in enumerate(obj):
+                children.append((f"{path}[{idx}]", value))
+        for child_path, child in children:
+            if child is target:
+                hits.append(f"{type(obj).__qualname__}: {child_path}")
+            elif id(child) not in seen:
+                queue.append((child, child_path, depth + 1))
+    return sorted(hits)
+
+
+@pytest.mark.bootstrap_profile
+def test_idle_runtime_built_controller_reaches_no_object_holding_the_app(
+    tmp_path: Path,
+) -> None:
+    """Bounded object walk from an idle runtime-built controller finds no app holder (TASK-36947.4.5 AC #1)."""
+    from Tests.UI.app_factory import _build_test_app, swap_app_aliases
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+    app = _build_test_app()
+    chacha = CharactersRAGDB(str(tmp_path / "chacha.sqlite"), client_id="walk-guard")
+    try:
+        swap_app_aliases(app, chachanotes_db=chacha)
+        runtime = app.console_runtime
+        store = ConsoleChatStore()
+        runtime.set_chat_store(store)
+        bridge = runtime.ensure_agent_bridge(
+            store_factory=lambda: store,
+            provider_gateway_factory=lambda: None,
+        )
+        assert bridge is not None
+        controller = runtime.ensure_chat_controller(
+            store=store,
+            provider_gateway=None,
+            agent_bridge=bridge,
+        )
+        runtime.ensure_archive_recovery()
+        holders = _bounded_walk_app_holders(
+            controller, app, stop_at=(runtime,), max_depth=10
+        )
+        assert not holders, (
+            "Idle objects reachable from a runtime-built ConsoleChatController "
+            "must not hold the app outside ConsoleRuntime (TASK-36947.4.5):\n  "
+            + "\n  ".join(holders)
+        )
+    finally:
+        chacha.close()

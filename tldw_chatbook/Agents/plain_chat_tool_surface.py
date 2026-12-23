@@ -31,9 +31,10 @@ raw shell the user armed.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 import re
 from typing import Any
+from weakref import WeakKeyDictionary
 
 _CANONICAL_TOOL_ID_MAX_LEN = 256
 _CANONICAL_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._/@:-]+$")
@@ -414,14 +415,84 @@ def tool_kill_switch_engaged(app: Any) -> bool:
         return True
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
-class AppToolKillSwitch:
-    """The live switch reader bound to an app by the Console runtime."""
+_REGISTERED_KILL_SWITCHES: WeakKeyDictionary[
+    AppToolKillSwitch, tuple[Callable[[], Any], object]
+] = WeakKeyDictionary()
 
-    app: Any
+
+def kill_switch_owner_token(app: Any, *, create: bool = False) -> object | None:
+    """Return the opaque identity token stored on ``app`` for kill-switch proofs."""
+    try:
+        sources = vars(app)
+    except TypeError:
+        return None
+    token = sources.get("_tool_kill_switch_owner_token")
+    if token is None and create:
+        token = object()
+        sources["_tool_kill_switch_owner_token"] = token
+    return token
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _KillSwitchServiceView:
+    """Minimal view carrying only the MCP service for ``tool_kill_switch_engaged``."""
+
+    unified_mcp_service: Any
+
+
+def _is_stock_app_kill_switch(switch: Any, app: Any) -> bool:
+    """Whether ``switch`` is a stock ``AppToolKillSwitch`` still bound to ``app``."""
+    if type(switch) is not AppToolKillSwitch:
+        return False
+    registered = _REGISTERED_KILL_SWITCHES.get(switch)
+    if registered is None:
+        return False
+    expected_reader, expected_token = registered
+    token = kill_switch_owner_token(app)
+    return (
+        token is not None
+        and switch.owner_token is expected_token
+        and expected_token is token
+        and switch.read_service is expected_reader
+    )
+
+
+@dataclasses.dataclass(frozen=True, slots=True, eq=False, weakref_slot=True)
+class AppToolKillSwitch:
+    """The live switch reader bound by a narrow callable, without holding the app."""
+
+    read_service: Callable[[], Any]
+    owner_token: object = None
+
+    @classmethod
+    def for_app(cls, app: Any) -> AppToolKillSwitch:
+        """Bind a live kill-switch reader to ``app`` without storing ``app``."""
+        token = kill_switch_owner_token(app, create=True)
+
+        def _read_service() -> Any:
+            try:
+                return app.unified_mcp_service if app is not None else None
+            except AttributeError:
+                return None
+
+        switch = cls(read_service=_read_service, owner_token=token)
+        if token is not None:
+            _REGISTERED_KILL_SWITCHES[switch] = (_read_service, token)
+        return switch
+
+    def is_registered_stock(self) -> bool:
+        """Whether this switch still carries its registered reader and owner token."""
+        registered = _REGISTERED_KILL_SWITCHES.get(self)
+        return (
+            registered is not None
+            and self.read_service is registered[0]
+            and self.owner_token is registered[1]
+        )
 
     def __call__(self) -> bool:
-        return tool_kill_switch_engaged(self.app)
+        return tool_kill_switch_engaged(
+            _KillSwitchServiceView(self.read_service())
+        )
 
 
 def _bridge_local_tools_available(bridge: Any | None) -> bool:

@@ -313,20 +313,24 @@ class _NativeInitializationIssuer(_NativeReviewResources):
 
     def __init__(self, runtime, service, registry):
         super().__init__(runtime)
-        self.app, self.service, self.registry = runtime._app, service, registry
+        original_app = runtime._app
+        self.service, self.registry = service, registry
         self.database = registry.db
         self.database_path = Path(registry.db.db_path)
         self.initializer = service._initialize_root
         self.capability_reader = service._capability_reader
+        self._app_identity_current = lambda: (
+            self.runtime._app is original_app
+            and original_app.console_runtime is self.runtime
+            and original_app.change_review_consent_service is self.service
+            and original_app.workspace_registry_service is self.registry
+        )
 
     def identity_current(self) -> bool:
         """Compare only original object references, safe under the consent lock."""
         return (
-            self.runtime._app is self.app
-            and self.app.console_runtime is self.runtime
+            self._app_identity_current()
             and self.runtime._change_review_consent_service is self.service
-            and self.app.change_review_consent_service is self.service
-            and self.app.workspace_registry_service is self.registry
             and self.registry.db is self.database
             and self.registry._change_review_binding_owner is self.service
             and self.service._registry is self.registry

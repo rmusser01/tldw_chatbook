@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from collections.abc import Callable
 from contextlib import ExitStack, nullcontext
 from typing import Any
 
@@ -241,6 +242,12 @@ def fleet_completion_toast_copy(title: str, statuses: list[str]) -> tuple[str, s
     )
 
 
+def _notify_app(app: Any, message: str, *, severity: str) -> None:
+    notify = getattr(app, "notify", None)
+    if callable(notify):
+        notify(message, severity=severity)
+
+
 class ConsoleFleetAttentionConsumer:
     """The ``FleetDrained`` consumer behind the mark, the toast, and the
     deep link (PR 3a-2 Task 4).
@@ -268,22 +275,58 @@ class ConsoleFleetAttentionConsumer:
 
     def __init__(
         self,
-        app: Any,
+        app: Any = None,
         *,
         loop: asyncio.AbstractEventLoop | None = None,
         receipt_service: Any | None = None,
+        read_marks_service: Callable[[], Any] | None = None,
+        bump_revision: Callable[[], None] | None = None,
+        notify: Callable[..., Any] | None = None,
+        read_chachanotes_db: Callable[[], Any] | None = None,
+        read_screen: Callable[[], Any] | None = None,
+        read_pending_handoffs: Callable[[], Any] | None = None,
     ):
-        """Capture the app object and the loop to hop the UI half onto.
+        """Capture narrow app callables and the loop to hop the UI half onto.
 
         Args:
             app: The application object (marks service, ``notify``,
-                ``pending_handoffs``). App-lifetime; never a screen.
+                ``pending_handoffs``). Converted into narrow callables rather
+                than stored on the consumer.
             loop: Explicit loop override for tests. When ``None``, the
                 running loop at construction time is captured -- in
                 production that is the app loop, because registration
                 happens during bridge construction on the UI thread.
         """
-        self._app = app
+        self._read_marks_service = (
+            read_marks_service
+            if read_marks_service is not None
+            else (lambda: getattr(app, "conversation_local_marks_service", None))
+        )
+        self._bump_revision = (
+            bump_revision
+            if bump_revision is not None
+            else (lambda: bump_fleet_unseen_revision(app))
+        )
+        self._notify = (
+            notify
+            if notify is not None
+            else (lambda message, *, severity: _notify_app(app, message, severity=severity))
+        )
+        self._read_chachanotes_db = (
+            read_chachanotes_db
+            if read_chachanotes_db is not None
+            else (lambda: getattr(app, "chachanotes_db", None))
+        )
+        self._read_screen = (
+            read_screen
+            if read_screen is not None
+            else (lambda: getattr(app, "screen", None))
+        )
+        self._read_pending_handoffs = (
+            read_pending_handoffs
+            if read_pending_handoffs is not None
+            else (lambda: getattr(app, "pending_handoffs", None))
+        )
         self._receipt_service = receipt_service
         if loop is None:
             try:
@@ -383,7 +426,7 @@ class ConsoleFleetAttentionConsumer:
 
     def _write_mark(self, conversation_id: str) -> None:
         """Write the durable unseen mark; never raise into the fan-out."""
-        service = getattr(self._app, "conversation_local_marks_service", None)
+        service = self._read_marks_service()
         if service is None:
             return
         try:
@@ -416,13 +459,11 @@ class ConsoleFleetAttentionConsumer:
         would propagate into the fan-out's per-consumer catch.
         """
         try:
-            bump_fleet_unseen_revision(self._app)
+            self._bump_revision()
             message, severity = fleet_completion_toast_copy(
                 self._conversation_title(conversation_id), statuses
             )
-            notify = getattr(self._app, "notify", None)
-            if callable(notify):
-                notify(message, severity=severity)
+            self._notify(message, severity=severity)
             if not self._console_screen_active():
                 self._stage_deep_link(conversation_id, session_id)
         except Exception as exc:  # noqa: BLE001
@@ -433,7 +474,7 @@ class ConsoleFleetAttentionConsumer:
 
     def _conversation_title(self, conversation_id: str) -> str:
         """Best-effort display title: DB row, else an open session, else generic."""
-        db = getattr(self._app, "chachanotes_db", None)
+        db = self._read_chachanotes_db()
         get_conversation = getattr(db, "get_conversation_by_id", None)
         if callable(get_conversation):
             try:
@@ -453,7 +494,7 @@ class ConsoleFleetAttentionConsumer:
                 )
         # An unpersisted session has no DB row; if a Console screen is up,
         # its store still knows the tab title.
-        store = getattr(getattr(self._app, "screen", None), "_console_chat_store", None)
+        store = getattr(self._read_screen(), "_console_chat_store", None)
         sessions = getattr(store, "sessions", None)
         if callable(sessions):
             try:
@@ -478,7 +519,7 @@ class ConsoleFleetAttentionConsumer:
         Duck-typed on a Console-only seam rather than an import of
         ``ChatScreen`` (UI layer) from this Chat-layer module.
         """
-        screen = getattr(self._app, "screen", None)
+        screen = self._read_screen()
         return hasattr(screen, "_ensure_console_chat_controller")
 
     def _stage_deep_link(self, conversation_id: str, session_id: str) -> None:
@@ -489,7 +530,7 @@ class ConsoleFleetAttentionConsumer:
         and would also drag UI into every Chat-layer test that touches
         this module.
         """
-        store = getattr(self._app, "pending_handoffs", None)
+        store = self._read_pending_handoffs()
         if store is None:
             return
         from tldw_chatbook.Chat.console_chat_models import (

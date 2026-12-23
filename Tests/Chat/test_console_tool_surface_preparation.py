@@ -122,7 +122,7 @@ async def preview_case(runtime_case, monkeypatch):
         native_tools_enabled=partial(_native_tools_enabled_for_app, case.app),
         light_tool_surface=light_surface_configured,
         # Exact stock construction in ConsoleRuntime.ensure_agent_bridge.
-        tool_kill_switch=AppToolKillSwitch(case.app),
+        tool_kill_switch=AppToolKillSwitch.for_app(case.app),
     )
     case.bridge = bridge
     case.resolution = _openai(ContextWindowResolution(1_047_576, "model catalog", True))
@@ -381,20 +381,22 @@ async def test_changed_runtime_switch_sources_keep_original_loop_affinity(
     from tldw_chatbook.Agents import plain_chat_tool_surface
 
     case = preview_case
-    case.app.preview_callback_threads = []
+    case.app.unified_mcp_service.preview_callback_threads = []
 
     def changed_call(self):
-        self.app.preview_callback_threads.append(
+        self.read_service().preview_callback_threads.append(
             __import__("threading").current_thread()
         )
         return True
 
-    def changed_reader(app):
-        app.preview_callback_threads.append(__import__("threading").current_thread())
+    def changed_reader(target):
+        target.unified_mcp_service.preview_callback_threads.append(
+            __import__("threading").current_thread()
+        )
         return True
 
     for changed in ("call-body", "reader-binding"):
-        case.app.preview_callback_threads.clear()
+        case.app.unified_mcp_service.preview_callback_threads.clear()
         with monkeypatch.context() as patch:
             if changed == "call-body":
                 patch.setattr(
@@ -406,7 +408,9 @@ async def test_changed_runtime_switch_sources_keep_original_loop_affinity(
                 )
             with pytest.raises(_Captured):
                 await _preflight(case)
-        assert case.app.preview_callback_threads == [threading.current_thread()]
+        assert case.app.unified_mcp_service.preview_callback_threads == [
+            threading.current_thread()
+        ]
         assert {row["function"]["name"] for row in case.prepared.pop()[1]} == LIGHT - {
             "ask_user"
         }
@@ -584,7 +588,15 @@ async def test_preflight_never_passes_its_surface_to_another_assessor(binding):
 
 @pytest.mark.parametrize(
     "changed",
-    ["assessor", "gateway", "prepare", "switch-owner", "switch-body", "switch-reader"],
+    [
+        "assessor",
+        "gateway",
+        "prepare",
+        "switch-owner",
+        "switch-service-reader",
+        "switch-body",
+        "switch-reader",
+    ],
 )
 async def test_preflight_refuses_callback_replacement_during_native_read(
     preview_case, changed, monkeypatch
@@ -598,6 +610,8 @@ async def test_preflight_refuses_callback_replacement_during_native_read(
     old_prepare = old_gateway.prepare_chat_request
     old_assessor = case.controller._assess_request_capacity_only
     switch = case.bridge._tool_kill_switch
+    old_owner_token = switch.owner_token
+    old_read_service = switch.read_service
 
     def unexpected(*args, **kwargs):
         raise AssertionError("changed callback was used")
@@ -616,7 +630,11 @@ async def test_preflight_refuses_callback_replacement_during_native_read(
             elif changed == "prepare":
                 old_gateway.prepare_chat_request = unexpected
             elif changed == "switch-owner":
-                object.__setattr__(switch, "app", SimpleNamespace())
+                object.__setattr__(switch, "owner_token", object())
+            elif changed == "switch-service-reader":
+                object.__setattr__(
+                    switch, "read_service", lambda: case.app.unified_mcp_service
+                )
             elif changed == "switch-body":
 
                 def changed_call(self):
@@ -641,7 +659,8 @@ async def test_preflight_refuses_callback_replacement_during_native_read(
             case.controller.provider_gateway = old_gateway
             old_gateway.prepare_chat_request = old_prepare
             case.controller._assess_request_capacity_only = old_assessor
-            object.__setattr__(switch, "app", case.app)
+            object.__setattr__(switch, "owner_token", old_owner_token)
+            object.__setattr__(switch, "read_service", old_read_service)
             if task is not None:
                 with contextlib.suppress(RecoveryRequired, _Captured):
                     await task
@@ -651,16 +670,20 @@ async def test_changed_switch_callback_body_stays_on_original_loop(
     preview_case, monkeypatch
 ):
     case = preview_case
-    case.app.preview_callback_threads = []
+    case.app.unified_mcp_service.preview_callback_threads = []
 
-    def changed(app):
-        app.preview_callback_threads.append(__import__("threading").current_thread())
+    def changed(target):
+        target.unified_mcp_service.preview_callback_threads.append(
+            __import__("threading").current_thread()
+        )
         return True
 
     monkeypatch.setattr(tool_kill_switch_engaged, "__code__", changed.__code__)
     with pytest.raises(_Captured):
         await _preflight(case)
-    assert case.app.preview_callback_threads == [threading.current_thread()]
+    assert case.app.unified_mcp_service.preview_callback_threads == [
+        threading.current_thread()
+    ]
     assert {row["function"]["name"] for row in case.prepared.pop()[1]} == LIGHT - {
         "ask_user"
     }
