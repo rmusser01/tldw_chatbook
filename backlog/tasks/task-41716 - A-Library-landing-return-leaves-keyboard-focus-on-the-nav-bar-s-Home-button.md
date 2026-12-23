@@ -1,7 +1,7 @@
 ---
 id: TASK-41716
 title: "A Library landing return leaves keyboard focus on the nav bar's Home button"
-status: In Progress
+status: Done
 assignee: [codex]
 created_date: 2026-11-18 06:57
 updated_date: 2026-11-19 19:58

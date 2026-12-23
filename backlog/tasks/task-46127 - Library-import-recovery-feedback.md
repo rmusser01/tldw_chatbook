@@ -1,7 +1,7 @@
 ---
 id: TASK-46127
 title: Explain import availability and validate recovery
-status: In Progress
+status: Done
 assignee: [codex]
 created_date: 2026-12-11 22:00
 labels: [library, ux]

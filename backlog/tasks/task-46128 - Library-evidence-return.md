@@ -1,7 +1,7 @@
 ---
 id: TASK-46128
 title: Return from evidence without repeating a query
-status: In Progress
+status: Done
 assignee: [codex]
 created_date: 2026-12-11 22:00
 labels: [library, ux]

@@ -1,7 +1,7 @@
 ---
 id: TASK-46129
 title: Provide an optional task-oriented Library entry and explicit handoffs
-status: In Progress
+status: Done
 assignee: [codex]
 created_date: 2026-12-11 22:00
 labels: [library, ux]

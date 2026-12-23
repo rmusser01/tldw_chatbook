@@ -1,7 +1,7 @@
 ---
 id: TASK-46126
 title: Clarify Starter, capture scope, counts and loaded item state
-status: In Progress
+status: Done
 assignee: [codex]
 created_date: 2026-12-11 22:00
 labels: [library, ux]
