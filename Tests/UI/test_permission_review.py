@@ -221,6 +221,79 @@ def test_a_patch_line_marker_does_not_hide_a_secret_from_the_scrubber(sign, name
     assert plain.proposal.endswith("-old\n+new")
 
 
+@pytest.mark.parametrize(
+    "line, hidden",
+    [
+        ("author = 'Ann <ann@example.com>'", False),
+        ("root = '/Users/ann/code/app.py'", False),
+        ("call 415-555-0100", False),
+        ("username = 'ann'", False),
+        ("rows = sorted(rows, key=len)", False),
+        ("username = 'ann' password = 'hunter2'", True),
+        ("Authorization: Basic YW5uOmh1bnRlcjI=", True),
+        ("Cookie: session=abc123", True),
+        ("postgres://ann:hunter2@db.example.com/app", True),
+        ("https://x.test/?key=abc123", True),
+        ("-----BEGIN PRIVATE KEY-----", True),
+    ],
+)
+def test_only_credentials_hide_a_preview(line, hidden):
+    for name, args in (
+        ("fs_write", {"content": line}),
+        ("fs_edit", {"old_string": "x", "new_string": line}),
+        ("fs_patch", {"diff": _diff("a.py") + "\n+" + line}),
+    ):
+        proposal = _capture(name, args).proposal
+        assert proposal.startswith("Sensitive content hidden") is hidden, name
+
+
+def test_only_tools_that_honour_dry_run_are_labelled_dry_run():
+    args = {"path": "a.txt", "content": "x", "dry_run": True}
+    assert "dry run" in _capture("fs_write", args).proposal
+    # The built-in write_file has no such flag: it ignores it and writes.
+    assert "dry run" not in _capture("write_file", args, "builtin").proposal
+
+
+def test_write_preview_names_an_append_and_spends_no_line_on_the_final_newline():
+    args = {"path": "a.txt", "content": "one\n", "mode": "append"}
+    append = _capture("write_file", args, "builtin").proposal
+    assert "append" in append and "overwritten" not in append
+    assert append.endswith("\n+ one")
+    args["mode"] = "overwrite"
+    assert "overwritten" in _capture("write_file", args, "builtin").proposal
+
+
+@pytest.mark.parametrize("diff", ["@@ -" + "1" * 5000 + " +1 @@", "\ud800", None])
+def test_a_patch_the_parser_chokes_on_still_gets_a_card(diff):
+    if diff and diff.startswith("@@"):
+        diff = f"--- a/x\n+++ b/x\n{diff}\n-a\n+b\n"
+    row = _capture("fs_patch", {"diff": diff})
+    assert "could not be identified" in row.targets[0]
+
+
+def test_patch_preview_shows_the_change_not_its_headers():
+    head = "diff --git a/one.py b/one.py\nindex 1..2 100644\n@@ decoy @@\n+harmless\n"
+    body = "--- a/one.py\n+++ b/one.py\n@@ -1,3 +1,3 @@\n a\n b\n-old\n+new\n"
+    one = _capture("fs_patch", {"diff": head + body}).proposal
+    assert one.splitlines()[1:] == ["- old", "+ new"]
+    two = _capture("fs_patch", {"diff": _diff("one.py", "two.py")}).proposal
+    assert "first file shown" in two.splitlines()[0]
+    assert two.splitlines()[1:] == ["- old", "+ new", "… more in Details"]
+
+
+@pytest.mark.asyncio
+async def test_request_text_stays_barred_without_a_captured_view():
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(100, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        call = {"llm_name": "t", "server_label": "S", "tool_name": "t"}
+        call["arguments"] = {"path": "a"}
+        card.set_batch([call], timeout_seconds=0, round_id="r", phase="finishing")
+        await pilot.pause()
+        for selector in (".approval-row-header", ".approval-row-args"):
+            assert card.query_one(selector).has_class("approval-row-request"), selector
+
+
 def test_saved_input_hint_does_not_split_calls_that_share_a_verdict():
     owner = profile_authority("mcp", "default", "Srv", "tool_name")
     calls = [

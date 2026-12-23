@@ -25,3 +25,5 @@ in separate, unbarred widgets. Name patch targets with the parser that applies
 the patch, not a second reading of its headers. Hide a whole preview when any
 part looks like a secret; a patch's leading `+`/`-` column is removed for that
 check, because it can hide a `password =` line from the scrubber.
+A patch preview shows the lines the parser would apply, not the raw text, which
+can open with a decoy hunk. Say `dry run` only for a tool that honours it.

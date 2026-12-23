@@ -276,7 +276,6 @@ def _show_row_identity(
     entry: Mapping[str, Any],
 ) -> None:
     """Fill the barred request line and the card's own profile line under it."""
-    header.set_class(row is not None, "approval-row-request")
     header.update(
         _format_row_header(entry) if row is None else _captured_row_header(row)
     )
@@ -289,12 +288,11 @@ def _show_row_preview(
 ) -> None:
     """Fill the slot below the consent line with untrusted request text.
 
-    A captured row shows its proposed change behind the bar that
-    ``.approval-row-request`` draws on every painted line, so model-authored
-    text cannot pass for the card's own heading, profile or scope lines.
+    The slot sits behind the bar that ``.approval-row-request`` draws on every
+    painted line, so model-authored text cannot pass for the card's own
+    heading, profile or scope lines.
     """
     text = _summarize_row_arguments(entry) if row is None else row.proposal
-    preview.set_class(row is not None, "approval-row-request")
     preview.update(text)
     preview.display = row is None or bool(text)
 
@@ -1577,7 +1575,9 @@ class ChatApprovalCard(Container):
             reason_inputs.append(reason_input)
             legal_values.append(row_values)
             is_raw_shell.append(_is_raw_shell_row(entry))
-            header_static = Static("", markup=False, classes="approval-row-header")
+            header_static = Static(
+                "", markup=False, classes="approval-row-header approval-row-request"
+            )
             profile_static = Static("", markup=False, classes="approval-row-profile")
             _show_row_identity(
                 header_static, profile_static, captured.get(names[-1]), entry
@@ -1658,7 +1658,9 @@ class ChatApprovalCard(Container):
             else:
                 # Originals are serialized only by the Details worker; a captured
                 # row puts its bounded proposal here, or leaves the slot empty.
-                args_preview = Static("", markup=False, classes="approval-row-args")
+                args_preview = Static(
+                    "", markup=False, classes="approval-row-args approval-row-request"
+                )
                 _show_row_preview(args_preview, captured.get(names[-1]), entry)
                 detail_children = [args_preview]
             effect_copy = format_approval_effects(entry)

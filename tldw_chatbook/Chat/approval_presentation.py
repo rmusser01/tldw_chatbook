@@ -16,6 +16,7 @@ from tldw_chatbook.MCP.redaction import redact_args, redact_mapping
 
 if TYPE_CHECKING:
     from tldw_chatbook.Agents.mcp_tool_provider import MCPPendingCall
+    from tldw_chatbook.Tools.patch_tool_impls import PatchFile
 
 
 @dataclass(frozen=True)
@@ -192,28 +193,31 @@ _PREVIEW_COLUMNS = 96
 _PREVIEW_LIMIT = 8192
 
 
-def _patch_targets(diff: object) -> tuple[str, ...]:
-    """Name every file a patch would write, using the parser that applies it."""
-    from tldw_chatbook.Tools.patch_tool_impls import (
-        FilesystemPatchError,
-        parse_patch_targets,
-    )
+def _patch_plans(diff: object) -> tuple[PatchFile, ...]:
+    """Parse a patch with the parser that applies it; empty when it cannot."""
+    from tldw_chatbook.Tools.patch_tool_impls import parse_patch_targets
 
     try:
-        plans = parse_patch_targets(diff)  # type: ignore[arg-type]
-    except FilesystemPatchError:
+        return parse_patch_targets(diff)  # type: ignore[arg-type]
+    except ValueError:
+        # Broader than FilesystemPatchError: a huge hunk number or a lone
+        # surrogate raises a plain ValueError, and the card must still appear.
+        return ()
+
+
+def _patch_targets(diff: object) -> tuple[str, ...]:
+    """Name every file a patch would write."""
+    plans = _patch_plans(diff)
+    if not plans:
         return ("Patch files could not be identified; inspect the patch in Details",)
     paths = dict.fromkeys(plan.new_path or "" for plan in plans)
     return tuple(str(redact_mapping({"path": path})["path"]) for path in paths)
 
 
 def _looks_sensitive(key: str, text: str) -> bool:
-    from tldw_chatbook.Utils.log_sanitizer import redact_log_line
+    from tldw_chatbook.Utils.log_sanitizer import has_credential
 
-    return (
-        redact_mapping({key: text})[key] != text
-        or redact_log_line(text, max_length=_PREVIEW_LIMIT) != text
-    )
+    return redact_mapping({key: text})[key] != text or has_credential(text)
 
 
 def _proposal(tool: str, args: Mapping[str, object]) -> str:
@@ -232,8 +236,14 @@ def _proposal(tool: str, args: Mapping[str, object]) -> str:
     }.get(tool, "Proposed contents · existing file may be overwritten")
     if tool == "fs_edit" and args.get("replace_all") is True:
         title += " · every match"
-    if args.get("dry_run") is True:
+    if tool == "write_file" and args.get("mode") == "append":
+        title = "Proposed text to append"
+    # The built-in write_file has no dry_run: it ignores the key and writes.
+    if tool != "write_file" and args.get("dry_run") is True:
         title += " · dry run"
+    plans = _patch_plans(args.get("diff")) if tool == "fs_patch" else ()
+    if len(plans) > 1:
+        title += " · first file shown"
     lines = [title + " (unverified)"]
     for key, prefix in fields:
         value = args.get(key)
@@ -244,14 +254,25 @@ def _proposal(tool: str, args: Mapping[str, object]) -> str:
         bare = "\n".join(part[1:] for part in parts) if tool == "fs_patch" else ""
         if _looks_sensitive(key, value) or _looks_sensitive(key, bare):
             return "Sensitive content hidden · Details may show it"
-        for part in parts[:_PREVIEW_LINES]:
+        if key == "content" and len(parts) > 1 and not parts[-1]:
+            parts.pop()  # The final newline is not a line of its own.
+        shown = [(prefix, part) for part in parts]
+        if plans:
+            # What the parser would apply, not headers or text it would skip.
+            shown = [
+                ("- " if line.kind == "remove" else "+ ", line.text)
+                for hunk in plans[0].hunks
+                for line in hunk.lines
+                if line.kind != "context"
+            ]
+        for sign, part in shown[:_PREVIEW_LINES]:
             literal = display_literal(part)
             lines.append(
-                prefix
+                sign
                 + literal[:_PREVIEW_COLUMNS]
                 + ("…" if len(literal) > _PREVIEW_COLUMNS else "")
             )
-        if len(parts) > _PREVIEW_LINES:
+        if len(shown) > _PREVIEW_LINES or len(plans) > 1:
             lines.append("… more in Details")
     return "\n".join(lines)
 

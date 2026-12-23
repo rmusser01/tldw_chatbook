@@ -338,8 +338,13 @@ def _protocol_value_end(text: str, start: int, end: int) -> int:
     return end
 
 
-def _redact_assignments(text: str, *, diagnostic: bool = False) -> str:
+def _redact_assignments(
+    text: str, *, diagnostic: bool = False, personal: bool = True
+) -> str:
     """Classify label prefixes first, collect replacement spans, and always advance."""
+    is_diagnostic_key = (
+        _is_sensitive_diagnostic_key if personal else _is_credential_label
+    )
     spans: list[tuple[int, int]] = []
     cursor = 0
     cached_line_end = -1
@@ -350,7 +355,7 @@ def _redact_assignments(text: str, *, diagnostic: bool = False) -> str:
             authority = next(authorities, None)
         key = match.group("quoted_key") or match.group("plain_key")
         sensitive = (
-            _is_sensitive_diagnostic_key(key)
+            is_diagnostic_key(key)
             if diagnostic
             else _is_sensitive_log_key(key)
         )
@@ -1372,8 +1377,10 @@ def mask_url_query_keys(text: str, marker: str = REDACTION_MARKER) -> str:
     return "".join(parts)
 
 
-def _sanitize_diagnostic_text(text: str) -> str:
+def _sanitize_diagnostic_text(text: str, *, personal: bool = True) -> str:
     """Mask private spans while retaining surrounding application diagnostics.
+
+    ``personal=False`` keeps the credential rules and skips the PII ones.
 
     The ``sanitize_trace_credentials_v1`` projection stays unchanged: stored trace
     artifacts use its versioned credential policy during equality checks.
@@ -1385,16 +1392,33 @@ def _sanitize_diagnostic_text(text: str) -> str:
         else line
         for line in result.splitlines(keepends=True)
     )
-    result = _redact_assignments(result, diagnostic=True)
+    result = _redact_assignments(result, diagnostic=True, personal=personal)
     result = _DIAGNOSTIC_URL.sub(
         lambda match: _URL_QUERY_KEY.sub(r"\1" + REDACTION_MARKER, match.group()),
         result,
     )
     result = _DIAGNOSTIC_URL_USERINFO.sub(r"\1" + REDACTION_MARKER + "@", result)
     result = _BEARER.sub(r"\1" + REDACTION_MARKER, result)
-    for pattern in (*_TOKEN_CREDENTIALS, *_DIAGNOSTIC_PII_PATTERNS):
+    patterns = _DIAGNOSTIC_PII_PATTERNS if personal else ()
+    for pattern in (*_TOKEN_CREDENTIALS, *patterns):
         result = pattern.sub(REDACTION_MARKER, result)
     return result
+
+
+def has_credential(text: str) -> bool:
+    """Return whether the log rules would mask a credential in ``text``.
+
+    Email addresses, phone numbers, SSNs, labelled personal fields and home
+    paths do not count, so text shown to its own user need not be hidden for
+    them. Logs must keep using ``sanitize_string`` or ``redact_log_line``.
+
+    Args:
+        text: The complete text to check.
+
+    Returns:
+        True when any credential rule matches.
+    """
+    return _sanitize_diagnostic_text(text, personal=False) != text
 
 
 def sanitize_string(text: str) -> str:

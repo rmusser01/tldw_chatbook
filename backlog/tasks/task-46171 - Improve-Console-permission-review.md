@@ -54,6 +54,16 @@ Rebased onto dev `3be33fae3c` on 2026-12-22 without conflicts and renumbered the
 - Typed instructions survive a chat switch and never move to a changed request. Escape from options returns to Keys. The Keys hint and the Deny button both say "Deny and send" when text will be sent. Expanded choices fit on one line, and long profile names wrap.
 - The saved-input hint no longer takes part in authority equality, which had removed the wider choices from grouped calls.
 
+A third local review (2026-12-23) led to these fixes:
+
+- "Dry run" was shown for the built-in `write_file`, which ignores that flag and writes. Only the `fs_*` tools carry the label now.
+- A patch with an enormous hunk number or an invalid Unicode character made the capture raise, so no card appeared (nothing ran either). It now shows the card with "Patch files could not be identified".
+- Patch previews show the removed and added lines the parser would apply instead of headers. An appending `write_file` says so, and a final newline no longer uses a preview line.
+- The bar also stays on the action and arguments while a decision finishes.
+- An email address, phone number or home folder path no longer hides a whole preview. The log scrubber gained `has_credential`, which runs its credential rules without the personal-detail ones. What logs mask is unchanged.
+
+CI ran the first-open probe alone for the first time and it failed at start-up, as it does on dev. It now uses the shared test profile.
+
 First-open deadline misses: the row and painted waits took up to 21 s on clean dev and 33 s here against a 5 s budget, and both pass with a longer wait. The cause is machine load, not a mount race, so only the test deadlines changed.
 
 Two card tests that also fail on dev were corrected: the scope-line test asserted the order that TASK-45500.1 reversed, and the Escape test read Details before its worker finished. The diagnostic inventory gains one fixed-text debug line for an unavailable saved-input hint. The timer-path inventory follows the row updates into their new helpers.

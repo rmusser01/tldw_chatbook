@@ -646,8 +646,9 @@ Returning to the card requires a fresh decision gesture.
 Read the action and target first. **Agent stated reason** is the model's explanation.
 Check the actual command and working directory or the file and proposed changes
 before deciding. A local edit shows the requested removal (−) and insertion (+).
-Write previews show proposed contents. Patch previews show supplied patch text,
-and the target line names the files the patch would write. The action and target,
+Write previews show proposed contents, or the text to append. Patch previews show
+the lines the patch removes and adds in its first file, and the target line names
+every file it would write. The action and target,
 a shell command's directory, **Agent stated reason** and every preview line start
 with a vertical bar: that text comes from the request, not from Chatbook. The profile, scope and policy lines carry no bar.
 A preview that looks like it holds a password, key or token is hidden, but
