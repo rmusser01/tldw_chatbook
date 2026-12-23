@@ -10,7 +10,11 @@ from tldw_chatbook.Workspaces.change_revert import (
     preflight_revert,
     revert_paths,
 )
-from tldw_chatbook.Workspaces.change_tracking import ShadowRepoService
+from tldw_chatbook.Workspaces.change_tracking import (
+    ChangeTrackingError,
+    ShadowRepo,
+    ShadowRepoService,
+)
 from tldw_chatbook.Workspaces.change_turn_tracker import ChangeTurnTracker
 
 
@@ -361,3 +365,43 @@ def test_undoing_the_whole_turn_still_reverses_a_file_folder_swap(
         for p in root.rglob("*")
         if p.is_file() and ".git" not in p.parts
     } == before
+
+
+@pytest.mark.parametrize(
+    "before, change, new",
+    [
+        ({"foo": _BODY}, _file_into_folder, "foo/main.sh"),
+        ({"foo/a.txt": _BODY}, _file_out_of_folder, "foo"),
+    ],
+)
+def test_a_failed_git_restore_puts_the_new_file_back(
+    tmp_path, monkeypatch, before, change, new
+):
+    root, revert, paths = _swap_turn(tmp_path, before, change)
+
+    def fail(self, commit, paths):
+        raise ChangeTrackingError("index.lock")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ShadowRepo, "restore_paths", fail)
+        [outcome] = revert(*paths)
+    assert not outcome.ok and (root / new).read_text() == _BODY
+    assert not list(root.glob(".undo-*"))
+
+    [outcome] = revert(*paths)
+    assert outcome.ok and not list(root.glob(".undo-*"))
+
+
+def test_undoing_a_new_file_never_deletes_through_a_symlinked_folder(tmp_path):
+    def change(root):
+        (root / "made").mkdir()
+        (root / "made" / "new.txt").write_text("agent\n")
+
+    root, revert, _ = _swap_turn(tmp_path, {"keep.txt": "k\n"}, change)
+    (root / "made").rename(root / "mine")
+    (root / "made").symlink_to(root / "mine", target_is_directory=True)
+
+    [outcome] = revert("made/new.txt")
+
+    assert not outcome.ok and "link" in outcome.error
+    assert (root / "mine" / "new.txt").exists()

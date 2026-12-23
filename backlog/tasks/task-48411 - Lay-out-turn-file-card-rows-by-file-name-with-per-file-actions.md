@@ -1,7 +1,7 @@
 ---
 id: TASK-48411
 title: Lay out turn file card rows by file name with per-file actions
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-22'
@@ -22,15 +22,15 @@ counts aligned on the right, and actions for each file.
 
 ## Acceptance Criteria
 
-- [ ] #1 Each row shows the file name first, then its folder dimmed; an added file's name is green and a deleted file's name is red
-- [ ] #2 Counts line up at the right edge, green for added and red for removed lines; a zero count is hidden and any status other than modified shows its letter
-- [ ] #3 When the row is too narrow the folder shortens before the name, the counts stay visible, and the tooltip keeps the full path
-- [ ] #4 The open button on a row shows that exact file and change window in Change Review
-- [ ] #5 The more button on a row offers copying the path and undoing that file's changes, by mouse or keyboard
-- [ ] #6 Undoing one file uses the same confirmation, warnings and refusals as Undo All, changes no other file, and marks only that row as undone
-- [ ] #7 Undo All skips files that are already undone
-- [ ] #8 Undoing a file never deletes another file, including when a file and a folder swapped places during the turn
-- [ ] #9 Expanding a diff, notes, expand all, Undo All and Review keep working
+- [x] #1 Each row shows the file name first, then its folder dimmed; an added file's name is green and a deleted file's name is red
+- [x] #2 Counts line up at the right edge, green for added and red for removed lines; a zero count is hidden and any status other than modified shows its letter
+- [x] #3 When the row is too narrow the folder shortens before the name, the counts stay visible, and the tooltip keeps the full path
+- [x] #4 The open button on a row shows that exact file and change window in Change Review
+- [x] #5 The more button on a row offers copying the path and undoing that file's changes, by mouse or keyboard
+- [x] #6 Undoing one file uses the same confirmation, warnings and refusals as Undo All, changes no other file, and marks only that row as undone
+- [x] #7 Undo All skips files that are already undone
+- [x] #8 Undoing a file never deletes another file, including when a file and a folder swapped places during the turn
+- [x] #9 Expanding a diff, notes, expand all, Undo All and Review keep working
 
 ## Implementation Plan
 
@@ -44,3 +44,30 @@ whole-turn undo path with a file filter; no new store, owner or boundary.
 5. chat_screen.py: pass those two fields through, within its size limit.
 6. change_revert.py and change_tracking.py: refuse a restore that would clear a folder with files or a file standing where a folder was; undo created files first.
 7. User Guide, rebuilt CSS, live check, preflight, review.
+
+## Implementation Notes
+
+Each file row is now one line: name, dimmed folder, counts at the right edge, then
+an open button and a more button. The more button mounts a small actions line under
+the row (Copy path, Undo this file) instead of a floating menu.
+
+- **One undo path.** A file undo is the whole-turn undo with a path and change-window
+  filter, so confirmation, warnings, refusals and native ownership are the same code.
+  The planner now skips files already recorded as undone.
+- **Undo engine.** `git checkout <baseline> -- <path>` clears whatever blocks the path.
+  When a file and a folder swapped places, that deleted files the confirmation never
+  named, including untracked ones. `change_revert.py` now refuses such a restore, and
+  undoes added files first, then renames, then the rest, so Undo All still reverses the
+  swap. `ShadowRepo.file_bytes` reads blobs only, because `git show` also succeeds for
+  a folder. This also covers the Review screen.
+- **Enter in the transcript.** `ConsoleTranscript.on_key` stops Enter before a Button's
+  own binding runs, so no card button, old or new, answered Enter there. The card now
+  presses its focused button itself.
+- **Cost.** All rows mount in one call. CPU time to load a 60-file card went from about
+  10.7 s to 3.4 s, measured the same way on both versions on a loaded machine.
+- **Tests.** The card tests' row wait is now a 10 s deadline. The old 60 polls (about
+  1.2 s) had to cover 0.5 to 0.8 s of real git reads on a loaded machine.
+
+Verified on a branch from dev 3be33fae3c, 2026-12-23: the card was rendered in the
+real Console screen under the test harness with real git changes, and the open button
+showed the chosen file in Change Review. It was not driven in a live terminal session.

@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
 from typing import Callable, Sequence
+from uuid import uuid4
 
 from loguru import logger
 
@@ -239,11 +240,7 @@ def revert_paths(
             elif change.status == "R" and change.old_path:
                 old, new = Path(change.old_path), Path(path)
                 if new in old.parents or old in new.parents:
-                    # Its own new file is in the way. Check for any other
-                    # blocker before removing it, or neither might be left.
-                    _require_clear(root, change.old_path, leaving=path)
-                    _guarded_uncreate(repo, root, baseline, path)
-                    _guarded_restore(repo, root, baseline, change.old_path)
+                    _restore_nested_rename(repo, root, baseline, change.old_path, path)
                 else:
                     _guarded_restore(repo, root, baseline, change.old_path)
                     _guarded_uncreate(repo, root, baseline, path)
@@ -329,6 +326,34 @@ def _guarded_restore(repo, root: Path, baseline: str, path: str) -> None:
     repo.restore_paths(baseline, [path])
 
 
+def _restore_nested_rename(
+    repo, root: Path, baseline: str, old_path: str, new_path: str
+) -> None:
+    """Undo a rename whose new file is what blocks the old path.
+
+    The new file is moved aside, not deleted, until git has restored the old
+    one: a failed restore puts it back instead of leaving neither.
+
+    Raises:
+        OSError: Something other than the new file is in the way.
+        ChangeTrackingError: Git could not restore the old file.
+    """
+    _require_clear(root, old_path, leaving=new_path)
+    target = root / new_path
+    aside = None
+    if target.is_symlink() or target.is_file():
+        aside = target.rename(root / f".undo-{uuid4().hex}")
+    try:
+        _guarded_restore(repo, root, baseline, old_path)
+    except BaseException:
+        if aside is not None:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            aside.rename(target)
+        raise
+    if aside is not None:
+        aside.unlink()
+
+
 def _guarded_uncreate(repo, root: Path, baseline: str, path: str) -> None:
     """Remove a turn-created file — explicitly, and only if absent at B.
 
@@ -345,8 +370,12 @@ def _guarded_uncreate(repo, root: Path, baseline: str, path: str) -> None:
         path: Root-relative path to un-create.
 
     Raises:
-        OSError: A non-empty directory occupies the path.
+        OSError: A non-empty directory occupies the path, or one of its
+            folders is now a link to somewhere else.
     """
+    for parent in list(Path(path).parents)[:-1]:
+        if (root / parent).is_symlink():
+            raise OSError(f"{parent.as_posix()} is now a link to another folder")
     if repo.file_bytes(baseline, path) is not None:
         _guarded_restore(repo, root, baseline, path)
         return
