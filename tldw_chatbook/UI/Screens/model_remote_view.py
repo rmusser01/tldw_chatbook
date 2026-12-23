@@ -1545,7 +1545,7 @@ class RemoteView(Widget):
             self._resolved = None
             self._selected_repository = None
             self._selected_candidate = None
-            self._search_notice = _discovery_error_message(error)
+            self._search_notice = _search_error_message(error)
             self._refresh_with_status(self._search_notice)
             return
         self._results = results
@@ -1912,6 +1912,19 @@ def _format_last_modified(value: str | None) -> str:
 def _candidate_primary_filename(candidate: RemoteGGUFCandidate) -> str:
     """Return the first exact file path in a selectable candidate set."""
     return candidate.files[0].upstream_path if candidate.files else candidate.label
+
+
+def _search_error_message(error: BaseException) -> str:
+    """Map a failed search to recovery copy that does not blame a repository."""
+    if isinstance(error, RemoteDiscoveryError) and error.code in {
+        "invalid_response",
+        "response_too_large",
+    }:
+        return (
+            "The search results could not be read. Enter an exact "
+            "owner/repository ID instead."
+        )
+    return _discovery_error_message(error)
 
 
 def _discovery_error_message(error: BaseException) -> str:

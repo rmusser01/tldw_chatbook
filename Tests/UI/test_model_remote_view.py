@@ -1670,6 +1670,23 @@ async def test_discovery_errors_render_sanitized_retry_guidance(
 
 
 @pytest.mark.asyncio
+async def test_unreadable_search_results_do_not_blame_a_repository() -> None:
+    """A failed search names the search and the way that still works."""
+    view = _view(adapter_factory=MagicMock(), resolver_factory=MagicMock())
+    app = _RemoteApp(view)
+
+    async with app.run_test() as pilot:
+        view._apply_search_result(
+            view._search_generation, "", (), RemoteDiscoveryError("invalid_response")
+        )
+        await pilot.pause()
+        status = str(view.query_one("#remote-model-status", Static).renderable)
+
+    assert "search results could not be read" in status
+    assert "exact owner/repository ID" in status
+
+
+@pytest.mark.asyncio
 async def test_resolve_error_keeps_results_without_stale_inspecting_copy() -> None:
     """A failed detail request must return to browse context instead of looking busy."""
     summary = _summary()

@@ -48,7 +48,7 @@ class _Hub:
         if not path:
             return httpx.Response(
                 200,
-                json=[{"modelId": "owner/found", "private": False, "gated": False}],
+                json=[{"id": "owner/found", "private": False, "gated": False}],
             )
         entry = next((e for e in RECOMMENDED_MODELS if e.repository == path), None)
         names = entry.files if entry is not None else ("found-Q4_0.gguf",)
