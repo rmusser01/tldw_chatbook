@@ -927,8 +927,7 @@ STRUCTURED = [
         ["date", "-u", "+%H:%M"], ["unshare", "-u", "pipe:marker"], ["curl", "-u", f"admin:ab:{_M}"])],
     ({"argv": ["/usr/bin/curl", "--user=admin:SECRET123", "-u", "u:SECRET123"]},
      {"argv": ["/usr/bin/curl", "--user=admin:***", "-u", "u:***"]}),
-    ({"argv": ["C:\\Windows\\System32\\curl.exe", "-u", "a:SECRET123"]},
-     {"argv": ["C:\\Windows\\System32\\curl.exe", "-u", "a:***"]}),
+    ({"argv": ["C:\\Windows\\System32\\curl.exe", "-u", "a:SECRET123"]}, None),  # round 28: a shell reads \ as an escape
     # Round 19 (M4, m4): a secret flag arms only with its value apart, never
     # one that says it takes none, nor mysql's bare ``--password`` (it
     # prompts); an armed value hides only as one inert word, so a path shows.
@@ -991,11 +990,11 @@ STRUCTURED = [
         ["sudo", "FOO=bar", "curl"], ["env", "-i", "FOO=1", "curl"], ["env", "--", "curl"], ["xargs", "-0", "--", "curl"],
         ["xargs", "-i", "curl"], ["xargs", "-l5", "curl"], ["sudo", "-h", "host1", "curl"], ["sudo", "-hhost1", "curl"],
         ["sudo", "-h", "-u", "root", "curl"])],
-    # Round 23: argv has no shell, so ``$E`` is a word; a password with a
-    # ``:`` shows (the price); ``--`` before ``NAME=x`` and ``--login=``.
-    ({"argv": ["env", "-u", "$E", "curl", "-u", "a:SECRET1", "https://h"]},
-     {"argv": ["env", "-u", "$E", "curl", "-u", "a:***", "https://h"]}),
-    ({"argv": ["sudo", "-p", "*", "curl", "--user=a:SECRET1"]}, {"argv": ["sudo", "-p", "*", "curl", "--user=a:***"]}),
+    # Round 23: a password with a ``:`` shows (the price); ``--`` before
+    # ``NAME=x`` and ``--login=``. Round 28: these two hid while argv was
+    # read as having no shell, but a shell expands ``$E`` and ``*``.
+    *[({"argv": argv}, None) for argv in (
+        ["env", "-u", "$E", "curl", "-u", "a:SECRET1", "https://h"], ["sudo", "-p", "*", "curl", "--user=a:SECRET1"])],
     ({"argv": ["sudo", "--preserve-env=PATH", "curl", "-u", "a:SECRET1"]},
      {"argv": ["sudo", "--preserve-env=PATH", "curl", "-u", "a:***"]}),
     *[({"argv": argv}, None) for argv in (
@@ -1054,6 +1053,14 @@ STRUCTURED = [
     ({"argv": ["curl", "-u", "a:S1", "https://h/?a=1&b=2"]}, {"argv": ["curl", "-u", "a:***", "https://h/?a=1&b=2"]}),
     ({"argv": ["mysql", "-pS1", "-e", "select 1; select 2"]}, {"argv": ["mysql", "-p***", "-e", "select 1; select 2"]}),
     ({"argv": ["curl", "h\r", "-u", "a:S1"]}, {"argv": ["curl", "h\r", "-u", "a:***"]}),  # sh reads only \n
+    # Round 28 (m1): joined for ``sh -c``, the list names exec's program only
+    # when each word ``_program_at`` reads is one the shell reads as itself:
+    # a space, tab, quote, redirection or a first ``NAME=x`` names none.
+    *[({"argv": [*lead, "-u", "s,^.*:,m42,e", "/tmp/f1"]}, None) for lead in (
+        ["sed -i/curl"], ["sed${IFS}-i/curl"], ["sed\t-i/curl"], ["'sed' -i/curl"], ["env", "sed -i/curl"],
+        ["sudo", "sed -i/curl"], [">/tmp/curl", "sed"], ["2>/tmp/curl", "sed"], ["</tmp/curl", "sed"],
+        ["X=/curl", "sed"], ["X=/env", "curl"], ["env", ">/tmp/curl", "sed"], ["env", "-u", ">", "curl", "v", "sed"])],
+    ({"command": "C:\\bin\\curl.exe", "args": ["-u", "a:S1"]}, None),  # the price: a \ in a key too
     *[({"argv": [*lead, "-u", "a:SECRET1", "https://h"]}, {"argv": [*lead, "-u", "a:***", "https://h"]}) for lead in (
         ["sudo", "--login", "curl"], ["env", "--ignore-environment", "curl"], ["xargs", "--null", "curl"])],
     # Round 16 (M1): an MCP command or url argument keeps its URL as written.

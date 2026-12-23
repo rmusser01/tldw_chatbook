@@ -47,10 +47,11 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
   name the same program (round 25: ``{"command": "curl", "argv": ["sed",
   ...]}`` hid sed's script; round 26: ``"sed -i/curl"`` read as curl, and a
   list-valued ``program`` was skipped). The price: a key with a space, such
-  as ``C:\\Program Files\\curl\\curl.exe``, names no program, so curl's
-  password shows. A hub launch config's ``command`` always is the program,
-  since the hub runs it with ``args`` (a command line there is a relative
-  file, ceiling (i)). It is read past a wrapper (``sudo``, ``env``,
+  as ``C:\\Program Files\\curl\\curl.exe``, or a ``\\`` (``C:\\bin\\curl.exe``,
+  round 28) names no program, so curl's password shows. A hub launch
+  config's ``command`` is the program, since the hub runs it with ``args``
+  (a command line there is a relative file, ceiling (i)), when it is such a
+  word (round 28). It is read past a wrapper (``sudo``, ``env``,
   ``nohup``, ``xargs``, ``exec``, ``command``), its options and their
   values as getopt reads them (``_program_at``, rounds 20 to 23: a
   cluster's first value letter takes the rest, an option takes a word only
@@ -90,9 +91,27 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
   and ``e`` flag when the ``:`` sits in its regex (``s,^.*:,m,e`` hides
   ``,m,e``). A misread needs a wrong wrapper table, or a believed key over a
   list that starts with an option (round 25 narrowed it to that). A list a
-  tool joins for ``sh -c`` (Node's ``shell: true``) misreads no program
-  (round 27): curl's and mysql's rules stop at the first element holding
-  ``;``, ``&``, ``|``, ``(``, ``\\n`` or a backtick (``_SHELL_STARTS``). In
+  tool joins for ``sh -c`` (Node's ``shell: true``) misreads no program, by
+  two rules. First (round 28): a hidden value harms only if the program
+  runs it, so what must agree is which program runs, and it is the one
+  exec runs exactly when every word ``_program_at`` reads (wrapper names,
+  their options and option values, ``NAME=x`` and the program word) is one
+  the shell reads as that same single literal word. Each must match
+  ``_PROGRAM_WORD_RE`` (the program word and wrapper names) or
+  ``_LITERAL_ARG_RE`` (the words between), or no program is known. They
+  leave out each character POSIX quoting makes special in a word:
+  whitespace, ``|``, ``&``, ``;``, ``<``, ``>``, ``(``, ``)``, ``$``, a
+  backtick, ``\\``, ``"``, ``'``, the pattern characters ``*``, ``?`` and
+  ``[``, brace expansion's ``{`` and ``}``, ``~`` and ``#``; ``=`` is
+  allowed after the first word only, since a shell reads an assignment only
+  before the command name. ``["X=/curl", "sed", ...]`` runs sed under a
+  shell, and ``["env", "-u", ">", "curl", "v", "sed", ...]`` redirects into
+  a file named curl and runs sed; both show. The price: a ``\\``, ``$``,
+  ``*`` or space in those words shows curl's and mysql's passwords
+  (``C:\\bin\\curl.exe``, ``env -u $E curl``, ``sudo -p '*' curl``).
+  Second (round 27), once the program agrees: curl's and mysql's rules
+  stop at the first element holding ``;``, ``&``, ``|``, ``(``, ``\\n`` or
+  a backtick (``_SHELL_STARTS``). In
   the POSIX grammar with bash's additions a command starts only after a
   control operator (``;``, ``&``, ``|``, a newline, and their forms
   ``;;``, ``&&``, ``||``, ``|&``, ``;&``) or inside a subshell or a command,
@@ -100,7 +119,7 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
   ``>(``, ``$((``) or a backtick. Reserved words (``then``, ``do``, ``{``,
   ``!``), aliases and assignments act only where a command starts, a
   here-doc body needs a newline, and no expansion without ``(`` or a
-  backtick runs a command the list names. bash 3.2, dash and macOS
+  backtick runs a command the list names. bash 3.2 and 5.2, dash and macOS
   ``/bin/sh`` read only ``\\n`` as a line end (``\\r``, ``\\v``, ``\\f``,
   NEL, U+2028 and U+2029 stay in the word), and a ``\\`` at an element's
   end quotes only the joining space. The price: an element before curl's
@@ -514,7 +533,11 @@ _WRAPPERS = {
     "nohup": _Wrapper("", ""),
 }
 _ASSIGN_ARG_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.S)  # a ``NAME=x`` that env and sudo read
-_PROGRAM_WORD_RE = re.compile(r"[A-Za-z0-9._+/\\:-]++")  # a ``program`` key believed as one word (round 26)
+#: Round 28: words a shell reads as themselves (Rule A's argv note): a
+#: program word, wrapper name or ``program`` key (round 26), and the
+#: wrapper options, values and ``NAME=x`` after the first word.
+_PROGRAM_WORD_RE = re.compile(r"[A-Za-z0-9._+/:-]++")
+_LITERAL_ARG_RE = re.compile(r"[A-Za-z0-9._+/:=-]++")
 _SPAN_PATTERNS = (  # token patterns are run separately: they extend
     # Userinfo up to the LAST @ before the host: a password may hold an @.
     # Round 18: only ``info`` hides; the scheme picks a ``git-remote-*``.
@@ -1228,10 +1251,11 @@ def _program_at(words: list[str]) -> int | None:
     ``env``, ``nohup``...), their options, those options' values and, for
     env and sudo, ``NAME=x`` (rounds 20 to 22). After ``--`` the next word
     is the program, ``NAME=x`` too (round 23). None when a wrapper's option
-    is unknown or names the command itself (``env -S``): no program is
-    known, so none is curl."""
+    is unknown or names the command itself (``env -S``), or when a word read
+    here is not one a shell reads as itself (round 28, Rule A's argv note):
+    no program is known, so none is curl."""
     at = 0
-    while at < len(words) and (wrapper := _WRAPPERS.get(_file_name(words[at]))):
+    while at < len(words) and _PROGRAM_WORD_RE.fullmatch(words[at]) and (wrapper := _WRAPPERS.get(_file_name(words[at]))):
         at += 1
         while at < len(words) and words[at].startswith("-"):
             if words[at] == "--":
@@ -1244,7 +1268,8 @@ def _program_at(words: list[str]) -> int | None:
         else:  # no ``--``
             while wrapper.assigns and at < len(words) and _ASSIGN_ARG_RE.fullmatch(words[at]):
                 at += 1
-    return at
+    named = at == len(words) or _PROGRAM_WORD_RE.fullmatch(words[at])
+    return at if named and all(map(_LITERAL_ARG_RE.fullmatch, words[:at])) else None
 
 
 def _takes_secret(flag: str, secret_name: Callable[[str], bool], mysql: bool) -> bool:

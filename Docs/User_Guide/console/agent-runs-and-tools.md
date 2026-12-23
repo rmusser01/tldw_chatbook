@@ -801,7 +801,8 @@ A header's credential is one base64-style word that ends there, so
   `{"command": "curl", "args": ["https://h", "-u", "alice:…"]}` shows the
   password, since the list might be the whole command. So does
   `C:\Program Files\curl\curl.exe` as the `command`, since it holds a
-  space. It is read past
+  space, and `C:\bin\curl.exe`, since a shell reads `\` as an escape. It
+  is read past
   `sudo`, `env`, `nohup`, `xargs`, `exec` and `command` and their options
   as each wrapper reads them (`["sudo", "-u", "root", "curl", "-u",
   "alice:…"]` hides the password); `-u` and `-p` count only after it:
@@ -835,9 +836,23 @@ A header's credential is one base64-style word that ends there, so
   "u:…"]` shows the password, because the `&` comes before `-u`; with `-u`
   first it is still hidden.
 
+  A shell must also read each word up to the program as that same word:
+  the wrapper (`sudo`, `env` …), its options and their values, `NAME=x`,
+  and the program itself. Each may hold only letters, digits and
+  `. _ + / : -`, and the options, their values and `NAME=x` may also hold
+  `=`; otherwise the program is not known and curl's `-u` and mysql's `-p`
+  show. Under a
+  shell, `["sed -i/curl", "-u", …]`, `[">/tmp/curl", "sed", …]` and
+  `["X=/curl", "sed", …]` run `sed`, and `["env", "-u", ">", "curl", "v",
+  "sed", …]` writes to a file named `curl` and runs `sed`, so all of them
+  show. The price: `["C:\bin\curl.exe", "-u", "a:…"]`, `["env", "-u",
+  "$E", "curl", …]` and `["sudo", "-p", "*", "curl", …]` show the
+  password.
+
   The
-  MCP hub's server details always name a local server's `command` as its
-  program, since the hub launches `command` with `args`. A flag with its
+  MCP hub's server details name a local server's `command` as its
+  program when it is such a word, since the hub launches `command` with
+  `args`. A flag with its
   value glued on
   (`env -uGH_TOKEN`, `sudo -pToken`), a flag that takes no value
   (`--no-password`, `--skip-password`, `--ask-pass`, `--prompt-password`,

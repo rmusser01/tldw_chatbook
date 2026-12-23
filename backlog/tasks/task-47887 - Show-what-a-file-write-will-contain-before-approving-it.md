@@ -638,7 +638,7 @@ Round 27 (2026-12-23, the round-26 review of 3f2ba34d00: 1 Minor and 1 Nit; one 
     - An expansion without `(` or a backtick runs no command the list names. `${x@P}` and arithmetic subscripts run only what a variable already holds, and the list sets none without a command start.
     - History expansion is off under `-c`.
     - `#` only removes words.
-  - Line ends, checked here with harmless `echo` commands: bash 3.2, dash and macOS `/bin/sh` split only at `\n`. `\r`, `\v`, `\f`, NEL, U+2028 and U+2029 stay in the word (`printf 'echo A<c>echo B'` gave one line for each). No bash 5 is installed here, so it was not run.
+  - Line ends, checked here with harmless `echo` commands: bash 3.2, dash and macOS `/bin/sh` split only at `\n`. `\r`, `\v`, `\f`, NEL, U+2028 and U+2029 stay in the word (`printf 'echo A<c>echo B'` gave one line for each). No bash 5 is installed here. The round-27 review ran the same check in a GNU bash 5.2.37 and dash 0.5.12 container (`r27/control_out.txt` and `r27/driver_out.txt` in the session scratchpad): `true<CR>m52` gave `$'true\rm52': command not found` under bash 5.2.37, and separators #1 to #6 stayed in the word in both shells.
     - A `\` at an element's end quotes only the joining space (`x\ ` then a newline element still splits, at that element's own `\n`). A `\` plus newline continuation joins lines, so it removes a separator and never adds one.
     - So `\r` is not in the set, pinned by a hide row: `["curl", "h\r", "-u", "a:S1"]` still hides.
   - The price: `["curl", "https://h/?a=1&b=2", "-u", "u:S1"]` shows `S1`, because the `&` comes before `-u`. With `-u` first it still hides. The price is in the docstring and the User Guide.
@@ -664,6 +664,47 @@ Round 27 (2026-12-23, the round-26 review of 3f2ba34d00: 1 Minor and 1 Nit; one 
     - Fixed in the test, not the product. The last line is now always 12 characters plus `==` (`lines[-2].rstrip("=")[:12].ljust(12, "A") + "=="`), so it is short, it has at most two `=`, and the block still does not decode, which is the failed-check path round 6 is about. A one-off check: the test as it was at fa7b1aef4c fails on a pinned key of each shape and the edited test passes on both; the new line passes on 2000 random keys, none of whose blocks decode. `rstrip("=")[:12] + "=="` alone rebuilds the original line on the `==` shape, so that block decodes. `test_redaction.py`: 120 passed; `ruff --select F` and `ruff_gate.py` pass.
   - Ratchets, run serially: 265 passed. `ruff --select F`, `ruff_gate.py` and the markup check pass. `preflight.sh`, run with a scratch HOME, passes.
 - redaction.py: 1396 -> 1416 lines; 4 are code (one a comment), the rest the docstring's argument.
+
+Round 28 (2026-12-23, the round-27 review of 1be701fabf: 1 Minor; one commit).
+
+- m1 (present since round 23): when a tool joins argv for `sh -c`, the words `_program_at` reads could name a different program without any of round 27's six characters. The forms:
+  - `["sed -i/curl", "-u", "s,^.*:,m42,e", "/tmp/f1"]`, and the same with `${IFS}`, a tab, or `'sed'`, or under `env` or `sudo`;
+  - the redirections `>/tmp/curl`, `2>/tmp/curl`, `</tmp/curl` and `env >/tmp/curl` before `sed`;
+  - the assignment `X=/curl` before `sed`;
+  - `["env", "-u", ">", "curl", "v", "sed", …]`, where `_program_at` took `>` as `-u`'s value but the shell reads `> curl` as a redirection.
+
+  The reviewer ran each one in bash 5 and dash, and the exec'd controls did not run.
+  - The docstring now states the invariant next to the six-character argument. A hidden value harms only if the program runs it, so the program is what must agree. It agrees under exec and `sh -c` exactly when every word `_program_at` reads is one the shell reads as that same single literal word. Once it agrees, round 27's stop covers any later command.
+  - `_program_at` now returns None unless two checks pass:
+    - every wrapper name and the program word match `_PROGRAM_WORD_RE` (`[A-Za-z0-9._+/:-]`);
+    - every word before the program matches `_LITERAL_ARG_RE`, which is the same class plus `=`.
+  - The classes come from POSIX quoting. They leave out every character that is special in a word: whitespace, `| & ; < > ( ) $`, the backtick, `\ " '`, `* ? [`, `{ }`, `~` and `#`. `=` is allowed only after the first word, because a shell reads an assignment only before the command name. No existing row needed `,`, `@` or `%`, so neither class has them.
+  - `\` is out of both classes, for keys too, since `_PROGRAM_WORD_RE` is also the key check. A shell reads `\` as an escape, so the invariant has no exceptions.
+    - The price, stated in the docstring and the User Guide: `C:\Windows\System32\curl.exe` as argv[0], and `C:\bin\curl.exe` as a key, show curl's password. This sits beside the existing `C:\Program Files` price.
+    - The argv[0] row changed from a hide row to a show row. No `C:\bin\curl.exe` or `y\curl` hide row existed, so the key row is new.
+  - Two round-23 hide rows became show rows: `["env", "-u", "$E", "curl", "-u", "a:…"]` and `["sudo", "-p", "*", "curl", "--user=a:…"]`. They hid while argv was read as having no shell, but a shell expands `$E` and `*`.
+  - The check lives in `_program_at`, which every caller reaches through `redact_args`, so the hub's `command` goes through it too. A hub command with a space or `\` now shows curl's and mysql's passwords. Round 27's stop already applied on the hub in the same way.
+  - Rows:
+    - the 12 lead forms above;
+    - `["X=/env", "curl", …]`, whose first word a shell reads as an assignment (it pins the wrapper-name check);
+    - the key row;
+    - the 3 converted rows.
+
+    The named hide rows stay green: `curl -u a:…`, `sudo -u root`, `--preserve-env=PATH`, `env -i FOO=1 curl`, `/usr/bin/curl` and `CURL.exe`.
+- Verified on fix/console-ux-E-chrome, 2026-12-23. Line 1 of every log gives 1be701fabf plus the git blob ids of the changed files.
+  - Tests first: on 1be701fabf's redaction.py, 17 of 1568 are red, and all 17 are the new and converted rows.
+  - Mutations: 7 of 7 red (`r28_mut.py`), each checked in memory first, and redaction.py was unchanged afterwards (cmp). Red count per mutant:
+    - no literal check: 16;
+    - the check on the program word only: 4, the lone-`>` row among them;
+    - `\` allowed back: 2;
+    - `=` allowed in the program word: 2, `X=/curl` among them;
+    - whitespace allowed: 6;
+    - `=` dropped between words: 5, the `NAME=x` and `--preserve-env=PATH` hide rows;
+    - no wrapper-name check: 1, `X=/env`.
+  - Redaction plus every approval suite: 1568 passed. `Tests/UI/test_mcp_servers_mode.py`: 67 passed.
+  - `Tests/MCP` alone: 3179 passed, 13 failed. 11 are the known reds. The other 2 are the `test_external_catalog_worker_ownership` custody[False] and custody[True] timing flakes, which passed when run alone three times.
+  - Ratchets, run serially: 265 passed. `ruff --select F`, `ruff_gate.py` and the markup check pass. `preflight.sh`, run with a scratch HOME, passes.
+- redaction.py: 1416 -> 1441 lines. 5 code lines are changed or added (2 of them new), 3 are comment lines, and the rest are docstring.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
