@@ -3210,8 +3210,8 @@ def _phase_prepare(state: LoopState) -> RunOutcome | object | None:
     if (
         turn is not None
         and turn.offered_tool_names == frozenset()
-        and not (held is not None or turn.synthetic_text)
-    ):  # TASK-47849: kept before any call, so every stop ends on this batch's prose
+        and not turn.synthetic_text
+    ):  # TASK-47849: kept before any call (held or not), so every stop ends on it
         state.kept_answer = text_beside_tool_fence(turn.text) or state.kept_answer
     for call in calls:
         if held is not None:
