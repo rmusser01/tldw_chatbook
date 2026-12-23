@@ -204,8 +204,15 @@ async def current_mixin_configuration(
         the check that the mixin capture is still current.
     """
     runtime = getattr(controller, "_hooks_v2_runtime", None)
-    resolved_app = runtime._app if runtime is not None else (None if app is _UNSET else app)
-    await publish_cold_skill_trust(resolved_app)
+    if runtime is not None:
+        await publish_cold_skill_trust(runtime._app)
+    elif app is not _UNSET:
+        await publish_cold_skill_trust(app)
+    else:
+        host = getattr(controller, "_host", None)
+        publish = getattr(host, "publish_cold_skill_trust", None)
+        if publish is not None:
+            await publish()
     service = controller.prompt_mixin_service()
     revision = service.preferences(session_id).revision
     current = service._capture_currentness(session_id, expected_revision=revision)
@@ -2775,6 +2782,7 @@ async def _controller_capture_turn_configuration_snapshot(
     context_provider: Callable[..., ConsoleTurnConfigurationSnapshot] | None = None,
     selection: Any = None,
     _prepared_skills: Any = None,
+    _app: Any = _UNSET,
 ) -> ConsoleTurnConfigurationSnapshot:
     """Prepare fresh native MCP inputs before composing on the owning loop."""
     import sys
@@ -2798,7 +2806,7 @@ async def _controller_capture_turn_configuration_snapshot(
             session_id,
             selection=selection,
             prepared_skills=_prepared_skills,
-            app=self.app,
+            app=None if _app is _UNSET else _app,
         )
     original_provider = self._turn_context_provider
     provider = (
@@ -2829,7 +2837,14 @@ async def _controller_capture_turn_configuration_snapshot(
     if provider is not None and not standard_screen:
         return synchronous_capture()
     runtime = getattr(self, "_hooks_v2_runtime", None)
-    app = runtime._app if runtime is not None else self.app
+    if runtime is not None:
+        app = runtime._app
+    elif _app is not _UNSET:
+        app = _app
+    elif standard_screen:
+        app = getattr(screen_owner, "app_instance", None)
+    else:
+        app = None
     attachment = _mcp_attachment_source(app, self)
     app_config = getattr(app, "app_config", None)
     service = getattr(app, "unified_mcp_service", None)
@@ -2878,7 +2893,7 @@ async def _controller_capture_turn_configuration_snapshot(
                 or runtime._chat_controller is not self
                 or runtime._chat_store is not store
                 or session_id in runtime._admission_fenced_sessions))
-            or (runtime._app is not app if runtime is not None else self.app is not app)
+            or (runtime is not None and runtime._app is not app)
             or self.store is not store
             or current_session is not session
             or self._turn_context_provider is not original_provider

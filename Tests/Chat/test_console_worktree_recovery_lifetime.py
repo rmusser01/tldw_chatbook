@@ -144,11 +144,14 @@ async def test_manual_authority_resolves_exact_selection_off_ui_thread(tmp_path,
     )
     controller = SimpleNamespace(
         store=SimpleNamespace(sessions=lambda: [intent]),
-        app=SimpleNamespace(
+        _console_tool_kill_switch_reader=lambda: lambda: gate == "kill",
+    )
+    bind_app(
+        controller,
+        SimpleNamespace(
             workspace_registry_service=registry,
             call_from_thread=lambda fn, *args: fn(*args),
         ),
-        _console_tool_kill_switch_reader=lambda: lambda: gate == "kill",
     )
     authority = await asyncio.to_thread(validate_intent, controller, "session", intent)
     assert (authority is not None) is (gate == "selected")

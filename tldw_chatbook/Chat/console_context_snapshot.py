@@ -57,7 +57,7 @@ def native_agent_preview_request(
         session is None
         or self._agent_bridge is None
         or session.project_instruction_state.project_instructions_enabled
-        or self.app is not None
+        or self._host.has_host
         or self._library_provider_factory is not None
         or self._agent_bridge._session_progress_inbox(session_id) is None
     ):
@@ -133,11 +133,11 @@ async def build_context_snapshot(
     session_id = session_id or self.store.active_session_id
     if not session_id:
         return ConsoleContextSnapshot(current_messages=[], next_send_payload={})
-    from .console_configuration_preparation import publish_cold_skill_trust
-
     # TASK-47790: the capture below reads it. The Inspector built it first;
     # the prompt mix-in preview, also a caller, did not.
-    await publish_cold_skill_trust(getattr(self, "app", None))
+    publish_trust = self._host.publish_cold_skill_trust
+    if publish_trust is not None:
+        await publish_trust()
     session = next(
         (item for item in self.store.sessions() if item.id == session_id), None
     )

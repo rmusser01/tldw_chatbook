@@ -39,6 +39,9 @@ async def runtime_case(snapshot_case):
         provider_gateway=SimpleNamespace(),
         agent_runtime_enabled=False,
     )
+    from Tests.Chat.console_controller_factory import bind_app
+
+    bind_app(controller, case.app)
     assert controller._turn_context_provider is None
     case.controller = controller
     case.runtime = runtime
@@ -515,7 +518,10 @@ async def test_both_adapters_use_original_producer_and_preserve_distinct_inputs(
         sys.setprofile(previous)
     assert mounted_snapshot.tool_policy_profile_id == "mounted-policy"
     assert mounted_snapshot.persona_policy_rules == ({"rule_name": "mounted"},)
-    assert calls == [(case.app, case.store, case.session.id)] * 2
+    assert calls == [
+        (case.controller.host, case.store, case.session.id),
+        (case.app, case.store, case.session.id),
+    ]
     assert len(returns) == 2
     assert returns[0] is runtime_snapshot and returns[1] is mounted_snapshot
     assert skill_workspaces == [case.session.workspace_id, case.session.workspace_id]
