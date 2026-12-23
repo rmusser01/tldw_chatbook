@@ -353,6 +353,39 @@ def test_lease_is_minted_physical_profile_custody_and_gate_drains(records, tmp_p
     listening_producer._maintenance_resume()
 
 
+def test_one_huge_article_does_not_silence_its_briefing(records):
+    m, binding, store, voice = setup_store(records)
+    with records.transaction() as c:
+        c.execute("UPDATE subscription_items SET content=? WHERE id=2", ("x" * 262145,))
+    with pytest.raises(ValueError, match="listening_article_limit"):
+        prepare(store, binding[0], voice, item=2)
+    candidate = prepare(store, binding[0], voice, brief=True)
+    assert [e.unavailable_reason for e in candidate.queue] == ["too_long", None]
+    store.replace_session(candidate, expected_revision=None)
+    assert store.load_session().queue[0].unavailable_reason == "too_long"
+
+
+def test_one_unreadable_article_does_not_silence_its_briefing(records):
+    m, binding, store, voice = setup_store(records)
+
+    def refuse(code):
+        def prepare_text(text, kind, fmt):
+            raise ValueError(code)
+
+        return store.prepare_brief(
+            1,
+            authority=binding[0],
+            voice=voice,
+            converter="speech-v1",
+            prepare_text=prepare_text,
+        )
+
+    queue = refuse("invalid_article_markup").queue
+    assert {e.unavailable_reason for e in queue} == {"unsupported_content"}
+    with pytest.raises(ValueError, match="some_bug"):
+        refuse("some_bug")
+
+
 def test_empty_replacement_and_global_source_deletion_with_foreign_owner(records):
     m, binding, store, voice = setup_store(records)
     a = binding[0]

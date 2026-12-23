@@ -1209,7 +1209,6 @@ class _SubscriptionsAdapter(_SQLiteDeclaration):
         self, connection, item, profile, candidates, topology=None
     ):
         """Match every included article payload to its profile's actual generation."""
-        from io import BytesIO
         from tldw_chatbook.Backup_Recovery.storage_admission import (
             _consume_recovery_file,
         )
@@ -1224,10 +1223,7 @@ class _SubscriptionsAdapter(_SQLiteDeclaration):
             return ()
         if topology is not None and topology.get(root) != (root, None, "", "directory"):
             return ("dependency_unavailable",)
-        from tldw_chatbook.Subscriptions.article_listening_models import (
-            AudioMetadata,
-            validate_article_audio,
-        )
+        from tldw_chatbook.Subscriptions.article_listening_models import AudioMetadata
 
         for name, *fields in self._article_rows(connection, profile):
             key = article_id(source, name)
@@ -1236,14 +1232,17 @@ class _SubscriptionsAdapter(_SQLiteDeclaration):
             if topology is not None and topology.get(key) != (root, root, name, "file"):
                 return ("dependency_unavailable",)
             metadata = AudioMetadata(*fields)
-            data = _consume_recovery_file(
+            # Hash in pieces: one file can be 384 MiB. Playback checks the layout
+            # of the WAV again before it opens an output.
+            if _consume_recovery_file(
                 "subscriptions.assets",
                 candidates[key],
                 max_bytes=metadata.byte_size,
-                collect=True,
+                collect=False,
+                digest=True,
                 private=True,
-            )
-            validate_article_audio(BytesIO(data), metadata)
+            ) != (metadata.byte_size, metadata.sha256):
+                raise ValueError("invalid_article_audio")
             keys.remove(key)
         return ("dependency_unavailable",) if keys else ()
 

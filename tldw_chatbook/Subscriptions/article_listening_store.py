@@ -24,6 +24,7 @@ from .article_listening_models import (
     ListeningConflict,
     ListeningEntry,
     ListeningSession,
+    UnavailableReason,
     VoiceDependency,
     MAX_TEXT_BYTES,
     MAX_SESSION_BYTES,
@@ -41,6 +42,15 @@ from .item_persist import (
     CONTENT_FORMAT_TEXT,
     CONTENT_KIND_ARTICLE,
 )
+
+#: Refusals of one article, by this store or by the text converter.
+_ENTRY_REFUSALS: dict[str, UnavailableReason] = {
+    "listening_article_limit": "too_long",
+    "article_text_limit": "too_long",
+    "article_chunk_limit": "too_long",
+    "invalid_article_text": "unsupported_content",
+    "invalid_article_markup": "unsupported_content",
+}
 
 __all__ = [
     "listening_profile_key",
@@ -278,7 +288,15 @@ class ArticleListeningStore:
             queue = []
             total = 0
             for item in listening_brief_items(c, brief_id):
-                entry = self._snapshot(c, item, voice, converter, prepare_text, origin)
+                try:
+                    entry = self._snapshot(
+                        c, item, voice, converter, prepare_text, origin
+                    )
+                except ValueError as error:
+                    # One unusable article must not silence the whole briefing.
+                    if (reason := _ENTRY_REFUSALS.get(str(error))) is None:
+                        raise
+                    entry = EntryCandidate.unavailable(reason, origin=origin)
                 total += len((entry.text or "").encode())
                 if total > MAX_SESSION_BYTES:
                     raise ValueError("listening_brief_limit")

@@ -123,6 +123,21 @@ because the selector path is the session's identity.
 of 64 MiB. Listening has its own constant; the shared speech buffer cap is
 unchanged. Backup and restore needed no change.
 
+2026-12-23, review fixes: the two delete triggers use `strftime`, because SQLite
+before 3.38 has no `unixepoch()` and would have refused every later delete of a
+source, article or briefing on a migrated profile. One article over the size limit
+is an unavailable queue entry (`too_long`) instead of refusing its whole briefing,
+and so is one whose markup cannot be read (`unsupported_content`).
+Backup checks each WAV by size and SHA-256 in pieces, so a 384 MiB file no longer
+needs twice its size in memory; playback still checks the WAV layout. The index
+plan test runs the product's own queries. Known limits, kept: audio that came back
+from a restore has no local proof, so it stays on disk after its source is deleted;
+audio that no selected profile's rows name blocks a complete backup, which can
+follow a moved config file (see `Docs/Backup-and-Recovery.md`); tools other than
+Chatbook cannot delete any source, item, briefing or watchlist in a v5 database,
+because the delete triggers call a function only Chatbook defines; and retiring a listening lease waits for its file reader,
+because releasing the lock early could let a second window write.
+
 One nonblocking performance follow-up remains: detached import can copy an
 unclaimed WAV from an already privately acquired tree into private staging
 before its final dependency check refuses sealing. Existing import limits and

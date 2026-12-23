@@ -61,8 +61,8 @@ def test_listening_lookups_choose_their_indexes_without_statistics(tmp_path):
         for index, query in (
             (
                 "idx_article_audio_lru",
-                "SELECT generation FROM article_audio WHERE status='ready' "
-                "AND item_id=1 AND profile='p' ORDER BY last_used DESC,generation DESC",
+                "SELECT generation FROM article_audio WHERE (item_id,profile,speech_hash,converter,voice_hash,"
+                "dependency_hash)=(1,'p','s','c','v','d') AND status='ready' ORDER BY last_used DESC,generation DESC",
             ),
             (
                 "idx_article_audio_identity",
@@ -75,7 +75,7 @@ def test_listening_lookups_choose_their_indexes_without_statistics(tmp_path):
             (
                 "idx_listening_entries_artifact",
                 "SELECT EXISTS(SELECT 1 FROM listening_entries e WHERE e.artifact=a.generation) "
-                "FROM article_audio a",
+                "FROM article_audio a WHERE profile='p' ORDER BY generation",
             ),
         ):
 
@@ -91,6 +91,16 @@ def test_listening_lookups_choose_their_indexes_without_statistics(tmp_path):
             c.execute(f"DROP INDEX {index}")
             assert index not in plan(" ")
             c.rollback()
+
+
+def test_triggers_run_on_every_sqlite_the_app_supports(tmp_path):
+    """SQLite before 3.38 has no unixepoch(), and every delete compiles a trigger."""
+    with closing(SubscriptionsDB(tmp_path / "triggers.db")) as db:
+        triggers = db.conn.execute(
+            "SELECT sql FROM sqlite_schema WHERE type='trigger' AND name LIKE 'listening%'"
+        ).fetchall()
+    assert len(triggers) == 2
+    assert not any("unixepoch" in row[0] for row in triggers)
 
 
 @pytest.mark.parametrize("existing", [None, 3, 4])

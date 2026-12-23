@@ -62,7 +62,7 @@ CREATE TABLE listening_entries (
     bookmark_rate INTEGER CHECK (bookmark_rate IS NULL OR typeof(bookmark_rate)='integer'),
     bookmark_frame INTEGER CHECK (bookmark_frame IS NULL OR (typeof(bookmark_frame)='integer' AND bookmark_frame >= 0)),
     unavailable_reason TEXT,
-    CHECK ((item_id IS NULL AND unavailable_reason IS NOT NULL AND unavailable_reason IN ('missing_item','unsupported_content','empty_body'))
+    CHECK ((item_id IS NULL AND unavailable_reason IS NOT NULL AND unavailable_reason IN ('missing_item','unsupported_content','empty_body','too_long'))
         OR (item_id IS NOT NULL AND unavailable_reason IS NULL)),
     UNIQUE(session_id,slot)
 );
@@ -81,7 +81,7 @@ WHEN EXISTS (SELECT 1 FROM listening_entries WHERE item_id=OLD.id)
 BEGIN
     SELECT listening_delete_guard();
     UPDATE listening_session SET revision=revision+1, playback_generation=playback_generation+1,
-        updated_at=unixepoch(), transport=CASE WHEN transport='completed' THEN transport ELSE 'paused' END
+        updated_at=CAST(strftime('%s','now') AS INTEGER), transport=CASE WHEN transport='completed' THEN transport ELSE 'paused' END
         WHERE id IN (SELECT session_id FROM listening_entries WHERE item_id=OLD.id);
     UPDATE listening_entries SET item_id=NULL,source_id=NULL,title=NULL,text=NULL,speech_hash=NULL,
         converter=NULL,voice=NULL,voice_hash=NULL,dependency_hash=NULL,artifact=NULL,
@@ -99,7 +99,7 @@ BEGIN
     DELETE FROM listening_entries WHERE (slot >= 0 OR item_id IS NULL)
         AND session_id IN (SELECT id FROM listening_session WHERE brief_id=OLD.id);
     UPDATE listening_session SET brief_id=NULL,cursor=NULL,resume_queue=0,revision=revision+1,
-        updated_at=unixepoch(), playback_generation=playback_generation+1,
+        updated_at=CAST(strftime('%s','now') AS INTEGER), playback_generation=playback_generation+1,
         transport=CASE WHEN EXISTS (SELECT 1 FROM listening_entries WHERE session_id=listening_session.id) THEN 'paused' ELSE 'empty' END,
         default_voice=(SELECT voice FROM listening_entries WHERE slot=-1 AND session_id=listening_session.id)
         WHERE brief_id=OLD.id;

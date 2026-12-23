@@ -278,6 +278,17 @@ now shares. The review also refuses later rollback in three cases.
 
 A refused review leaves the current files in place.
 
+A complete backup also refuses when the `article_audio` folder in the profile's
+data directory holds a file that none of the selected profiles' saved articles use,
+because the file may belong to another profile. This can follow moving or renaming
+a configuration file, which hides that profile's saved listening. Include the other
+profile, or move the configuration file back. If no profile needs the audio, delete
+the file; Chatbook can prepare the article again.
+
+Audio that came back from a restore stays in `article_audio` when you delete its
+article or source, because Chatbook cannot prove that the restored file is its own.
+Delete the file yourself to remove that spoken copy of the article.
+
 ## Manage recovered media
 
 Open **Restored profiles → Recovered media details** for the current profile.

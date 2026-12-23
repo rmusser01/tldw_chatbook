@@ -24,8 +24,15 @@ from tldw_chatbook.TTS.controlled_wav_profile import (
 )
 
 DatabaseImage = tuple[int, int, int | None] | str
-UnavailableReason = Literal["missing_item", "unsupported_content", "empty_body"]
-_UNAVAILABLE_REASONS = ("missing_item", "unsupported_content", "empty_body")
+UnavailableReason = Literal[
+    "missing_item", "unsupported_content", "empty_body", "too_long"
+]
+_UNAVAILABLE_REASONS = (
+    "missing_item",
+    "unsupported_content",
+    "empty_body",
+    "too_long",
+)
 
 MAX_ENTRIES = 256
 MAX_TEXT_BYTES = 256 * 1024
