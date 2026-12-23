@@ -213,15 +213,13 @@ async def _verify_every_approval_action_is_painted_and_focusable(
                     assert body.content_region.contains_region(header_widget.region)
                     hit, _ = host.screen.get_widget_at(*header_widget.region.center)
                     assert hit is header_widget
+                profile = str(card.query_one(".approval-row-profile", Static).content)
                 for fact in ("Writer", "Project scratch"):
-                    assert fact in header
+                    assert fact in profile
                 if captured_variant == "warning":
-                    for fact in (
-                        "Read file",
-                        "notes/owner-target.md",
-                        "will fail even if approved",
-                    ):
+                    for fact in ("Read file", "notes/owner-target.md"):
                         assert fact in header
+                    assert "will fail even if approved" in profile
                 elif captured_variant == "secrets":
                     assert "Parameters preview" in header
                     for secret in (

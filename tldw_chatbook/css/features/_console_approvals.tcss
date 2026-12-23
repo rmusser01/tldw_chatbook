@@ -79,7 +79,7 @@ ChatApprovalCard.ds-approval-card {
    fr-inside-flex bug this block already documents, and left at the default
    it balloons to the card height and takes the args line off screen. */
 .approval-row, .approval-row-controls {height:auto;min-height:$ds-size-1;width:$ds-width-fill;}
-.approval-row-header,.approval-row-args{width:$ds-width-fill;}
+.approval-row-header,.approval-row-profile,.approval-row-args{width:$ds-width-fill;}
 .approval-row-full-command{width:$ds-width-fill;height:$ds-size-6;min-height:$ds-size-3;}
 /* task-32278: the row's reason line (why this is asking -- the visible
    replacement for the old header tooltip) and its scope line (what the
@@ -97,6 +97,12 @@ ChatApprovalCard.ds-approval-card {
    20 + 8, and `Tests/UI/test_chat_approval_card.py` reads this number back
    out of this file so the two cannot drift apart again. */
 .approval-row-decision{width:$ds-approval-decision-width;}
+/* The open menu explains each choice; at the control's own width those lines
+   wrap and push Deny below the fold. */
+.approval-row-decision > SelectOverlay {
+  width: auto;
+  constrain: inside inside;
+}
 
 /* Let each folder action use its label width without indexing every Button. */
 .folder-access-button {
@@ -265,7 +271,7 @@ ChatApprovalCard.ds-approval-card {
 }
 /* Untrusted request text: the bar marks every painted line, wrapped ones
    included, so it cannot pass for the card's own copy. */
-.approval-row-proposal {
+.approval-row-request {
   border-left: thick $ds-grid-line;
   padding: $ds-space-0 $ds-space-1;
 }

@@ -17,3 +17,11 @@ a mounted row in this generation. Drop mode on focus loss or replacement.
 Global shortcuts could turn ordinary composer text into consent. Immediate
 decisions remain single-call only in this mode. Use the existing submission
 guards, deliberate review rules and feedback path.
+
+Request text is hostile input. A path, tool name or preview can contain or
+word-wrap into a line that reads like the card's own heading, profile or
+scope. Draw a bar on every painted line of request text and keep trusted facts
+in separate, unbarred widgets. Name patch targets with the parser that applies
+the patch, not a second reading of its headers. Hide a whole preview when any
+part looks like a secret; a patch's leading `+`/`-` column is removed for that
+check, because it can hide a `password =` line from the scrubber.

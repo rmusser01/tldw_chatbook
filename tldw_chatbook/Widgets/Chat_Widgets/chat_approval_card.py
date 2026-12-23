@@ -225,8 +225,12 @@ _TARGET_PREVIEW_COUNT = 3
 _TARGET_PREVIEW_CHARS = 512
 
 
-def _captured_row_header(row: ApprovalRowView, entry: Mapping[str, Any]) -> str:
-    """Bound the preview by complete identifiers; Details retains every target."""
+def _captured_row_header(row: ApprovalRowView) -> str:
+    """Bound the preview by complete identifiers; Details retains every target.
+
+    Request-controlled: a chosen path or tool name can word-wrap anywhere, so
+    this shares no widget with ``_captured_row_profile``'s trusted facts.
+    """
     owner = row.authority
     if owner.provider_kind == "raw_shell":
         target = "Command shown below"
@@ -248,11 +252,32 @@ def _captured_row_header(row: ApprovalRowView, entry: Mapping[str, Any]) -> str:
                 else f"{omitted} {noun} omitted from preview; complete {noun} in Details"
             )
             target = f"{target} · {continuation}" if target else continuation
+    return f"{row.action_label} · {target}"
+
+
+def _captured_row_profile(row: ApprovalRowView, entry: Mapping[str, Any]) -> str:
+    """Name the profile and location that own this request's permission."""
+    owner = row.authority
     warning = _PATH_PRECHECK_SUFFIX if entry.get("path_precheck_failed") else ""
-    header = f"{row.action_label} · {target}\nProfile: {owner.profile_label} · {owner.location_label}{warning}"
+    text = f"Profile: {owner.profile_label} · {owner.location_label}{warning}"
     if owner.has_saved_inputs:
-        header += "\nSaved input rules did not authorize this request. Review inputs in Details."
-    return header
+        text += "\nSaved input rules did not authorize this request. Review inputs in Details."
+    return text
+
+
+def _show_row_identity(
+    header: Static,
+    profile: Static,
+    row: ApprovalRowView | None,
+    entry: Mapping[str, Any],
+) -> None:
+    """Fill the barred request line and the card's own profile line under it."""
+    header.set_class(row is not None, "approval-row-request")
+    header.update(
+        _format_row_header(entry) if row is None else _captured_row_header(row)
+    )
+    profile.update("" if row is None else _captured_row_profile(row, entry))
+    profile.display = row is not None
 
 
 def _show_row_preview(
@@ -261,11 +286,11 @@ def _show_row_preview(
     """Fill the slot below the consent line with untrusted request text.
 
     A captured row shows its proposed change behind the bar that
-    ``.approval-row-proposal`` draws on every painted line, so model-authored
+    ``.approval-row-request`` draws on every painted line, so model-authored
     text cannot pass for the card's own heading, profile or scope lines.
     """
     text = _summarize_row_arguments(entry) if row is None else row.proposal
-    preview.set_class(row is not None, "approval-row-proposal")
+    preview.set_class(row is not None, "approval-row-request")
     preview.update(text)
     preview.display = row is None or bool(text)
 
@@ -1042,6 +1067,7 @@ class ChatApprovalCard(Container):
         state.update(
             identity=self._presentation_identity(),
             draft=self._draft.snapshot() if self._draft else {},
+            denial_reasons=self._denial_reasons(),
             raw_reviewed=[self._batch_names[index] for index in self._raw_reviewed],
             options_open=self._options_open,
             details_key=self._details_identity[3] if self._details_identity else None,
@@ -1066,6 +1092,11 @@ class ChatApprovalCard(Container):
                 self._batch_names, self._batch_selects, strict=False
             ):
                 select.value = choices[name]
+        reasons = state.get("denial_reasons", {})
+        for name, field in zip(
+            self._batch_names, self._batch_reason_inputs, strict=False
+        ):
+            field.value = reasons.get(name, "")
         self._raw_reviewed = {
             index
             for index, name in enumerate(self._batch_names)
@@ -1539,16 +1570,11 @@ class ChatApprovalCard(Container):
             reason_input = self._new_reason_input(finishing=finishing)
             reason_inputs.append(reason_input)
             legal_values.append(row_values)
-            base_header = (
-                _captured_row_header(captured[names[-1]], entry)
-                if names[-1] in captured
-                else _format_row_header(entry)
-            )
             is_raw_shell.append(_is_raw_shell_row(entry))
-            header_static = Static(
-                base_header,
-                markup=False,
-                classes="approval-row-header",
+            header_static = Static("", markup=False, classes="approval-row-header")
+            profile_static = Static("", markup=False, classes="approval-row-profile")
+            _show_row_identity(
+                header_static, profile_static, captured.get(names[-1]), entry
             )
             # task-32278 AC#3: the badge's explanation is a line on the row,
             # directly under the header it explains, not a hover tooltip.
@@ -1707,6 +1733,7 @@ class ChatApprovalCard(Container):
             rows.append(
                 Vertical(
                     header_static,
+                    profile_static,
                     *scope_children,
                     *reason_children,
                     *detail_children,
@@ -1778,9 +1805,9 @@ class ChatApprovalCard(Container):
     @on(Collapsible.Toggled, ".deny-reason")
     def _show_discard_instructions(self, event: Collapsible.Toggled) -> None:
         """Reserve the same controls before and after the first typed character."""
-        event.control.query_one(
-            ApprovalActionButton
-        ).display = not event.control.collapsed
+        # A replacement can remove the panel's children before this arrives.
+        for discard in event.control.query(ApprovalActionButton):
+            discard.display = not event.control.collapsed
 
     @on(Input.Changed, ".approval-row-denial-reason")
     def _show_denial_effect(self, event: Input.Changed) -> None:
@@ -1800,6 +1827,8 @@ class ChatApprovalCard(Container):
             for button in self._batch_fast_buttons:
                 if button.has_class(_FAST_DENY_CLASS):
                     button.label = "Deny and send" if sending else _DENY_LABEL
+                    # A label write repaints in the old box; ask for a wider one.
+                    button.refresh(layout=True)
                     self._sync_control_layout()
                     break
 
@@ -1889,6 +1918,7 @@ class ChatApprovalCard(Container):
 
         try:
             header = row.query_one(".approval-row-header", Static)
+            profile = row.query_one(".approval-row-profile", Static)
             args = row.query_one(".approval-row-args", Static)
             row.query_one(".approval-row-decision", Select)
             # task-32278: always present on a row this method built, so a
@@ -1939,15 +1969,9 @@ class ChatApprovalCard(Container):
         )
         select.disabled = finishing or not row_values
         select.display = False
-        base_header = (
-            _captured_row_header(self._batch_view.rows[0], entry)
-            if self._batch_view
-            else _format_row_header(entry)
-        )
-        header.update(base_header)
-        _show_row_preview(
-            args, self._batch_view.rows[0] if self._batch_view else None, entry
-        )
+        captured = self._batch_view.rows[0] if self._batch_view else None
+        _show_row_identity(header, profile, captured, entry)
+        _show_row_preview(args, captured, entry)
         if effect_widgets:
             effect_widgets[0].update(effect_copy)
         if reason_widgets:
@@ -2014,7 +2038,7 @@ class ChatApprovalCard(Container):
             )
         )
         # task-32278 / TASK-45500.1: keep the exact initial reading order
-        # (header -> scope -> reason -> details -> openers -> controls ->
+        # (header -> profile -> scope -> reason -> details -> openers -> controls ->
         # withheld_scope -> deny-reason) on every reused single-row approval.
         mounts.append(row.mount(replacement_controls, before=withheld_scope))
 
@@ -2184,7 +2208,8 @@ class ChatApprovalCard(Container):
         if single and "approve_once" in choices:
             hints.append("a Allow once")
         if single and "deny" in choices:
-            hints.append("d Deny")
+            sending = self._batch_reason_inputs[index].value.strip()
+            hints.append("d Deny and send" if sending else "d Deny")
         if not single:
             hints.append(f"↑↓ {index + 1}/{len(self._review_keys)}")
             if self._draft and self._draft.pending_reviews():
@@ -2278,7 +2303,7 @@ class ChatApprovalCard(Container):
             self._set_options_open(False)
             opener = self._options_opener
             if (
-                opener in self._batch_fast_buttons
+                opener in (*self._batch_fast_buttons, *self._review_keys)
                 and opener.batch_generation == self._batch_generation
                 and opener.is_mounted
                 and not self._batch_submitted
@@ -2396,9 +2421,7 @@ class ChatApprovalCard(Container):
             self._presentation_state.clear()
             self._presentation_state["retired"] = True
         self._close_details()
-        for control in self.query(
-            ".approval-review-tools Button, .deny-reason Button"
-        ):
+        for control in self.query(".approval-review-tools Button, .deny-reason Button"):
             control.disabled = True
         try:
             self.query_one("#approval-title", Static).update("Applying")

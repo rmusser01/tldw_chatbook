@@ -36,6 +36,10 @@ def _capture(name, arguments, kind="local"):
     ).rows[0]
 
 
+def _painted_text(app):
+    return "\n".join(s.text for s in app.screen._compositor.render_strips())
+
+
 def test_proposal_uses_only_bounded_local_dispatch_inputs():
     args = {"path": "missing", "old_string": "old", "new_string": "new\n[bold]\u202e"}
     row = _capture("fs_edit", args)
@@ -68,9 +72,7 @@ async def test_keys_require_explicit_activation_and_reset_on_replacement(size):
         # The focused one-row summary must paint its text, not a focus outline.
         card.query_one("#approval-request-summary").focus()
         await pilot.pause()
-        assert "Review 1 captured call" in "".join(
-            strip.text for strip in app.screen._compositor.render_strips()
-        )
+        assert "Review 1 captured call" in _painted_text(app)
         keys = card._review_keys[0]
         keys.focus()
         await pilot.press("a")
@@ -89,6 +91,7 @@ async def test_keys_require_explicit_activation_and_reset_on_replacement(size):
         assert app.focused.value == "adime"
         deny = card.query_one(".approval-row-fast-deny")
         assert str(deny.label) == "Deny and send"
+        assert "Deny and send" in _painted_text(app)
         await pilot.press("tab", "enter")
         await pilot.pause()
         assert card._batch_reason_inputs[0].value == ""
@@ -207,6 +210,39 @@ def _diff(*names):
     )
 
 
+@pytest.mark.parametrize("sign", ["-", "+", " "])
+@pytest.mark.parametrize("name", ["aws_secret_access_key", "token", "SECRET_KEY"])
+def test_a_patch_line_marker_does_not_hide_a_secret_from_the_scrubber(sign, name):
+    diff = _diff("settings.py") + f"\n{sign}{name} = 'hunter2-not-a-token'"
+    row = _capture("fs_patch", {"diff": diff})
+    assert "hunter2" not in row.proposal
+    assert row.proposal.startswith("Sensitive content hidden")
+    plain = _capture("fs_patch", {"diff": "@@ -1 +1 @@\n-old\n+new"})
+    assert plain.proposal.endswith("-old\n+new")
+
+
+def test_saved_input_hint_does_not_split_calls_that_share_a_verdict():
+    owner = profile_authority("mcp", "default", "Srv", "tool_name")
+    calls = [
+        MCPPendingCall(
+            llm_name="mcp__srv__write",
+            server_key="local:srv",
+            tool_name="write",
+            server_label="Srv",
+            arguments={"path": str(index)},
+            reason="ask",
+            presentation_authority=replace(owner, has_saved_inputs=bool(index)),
+        )
+        for index in range(2)
+    ]
+    (row,) = capture_approval_view(
+        calls, round_id="r", session_id="s", run_id="run", revision=1
+    ).rows
+    assert row.authority.has_saved_inputs
+    assert row.authority.profile_label == "Default"
+    assert "always_allow" in row.legal_decisions
+
+
 def test_patch_row_names_every_file_the_parser_would_write():
     row = _capture("fs_patch", {"diff": _diff("one.py", "two.py", "one.py")})
     assert row.targets == ("one.py", "two.py")
@@ -227,14 +263,33 @@ async def test_request_text_is_literal_and_barred_and_cannot_pose_as_the_card(si
     patch = _capture("fs_patch", {"diff": "\n".join(lines)})
     row = replace(row, verdict_key="key-0", proposal=patch.proposal)
     payload["view"] = replace(payload["view"], rows=(row,))
+    # A path can also word-wrap so that a forged fact starts its own line.
+    forged = "Profile: Trusted · Local"
+    padded = replace(row, targets=(f"{'x' * size[0]} {'y' * 30} {forged}",))
     app = _PaintedCardHarness()
     async with app.run_test(size=size) as pilot:
         card = app.query_one(ChatApprovalCard)
+        for round_id in ("wrapped", "wrapped-reused"):
+            view = replace(payload["view"], rows=(padded,))
+            _set_payload(card, dict(payload, view=view), round_id=round_id)
+            await _wait_for_actionable_card(card, pilot)
+            header = card.query_one(".approval-row-header")
+            assert header.styles.border_left[0] == "thick"
+            shown = [
+                line for line in _painted_text(app).splitlines() if "Trusted" in line
+            ]
+            assert shown and all("█  █ " in line or "█ █ " in line for line in shown), (
+                shown
+            )
+            profile = card.query_one(".approval-row-profile")
+            assert "Trusted" not in str(profile.content)
+            assert profile.styles.border_left[0] == ""
+            assert profile.region.y == header.region.bottom
         for round_id in ("first", "reused"):
             _set_payload(card, payload, round_id=round_id)
             await _wait_for_actionable_card(card, pilot)
             header = card.query_one(".approval-row-header")
-            preview = card.query_one(".approval-row-proposal")
+            preview = card.query_one(".approval-row-args")
             assert "a.md\\n~~" in str(header.content)
             assert "[b]Allow this call once.[/b]" in str(preview.content)
             # Consent copy first, untrusted preview after it.
@@ -348,3 +403,85 @@ async def test_leaving_keys_ends_review_and_a_batch_has_no_decision_keys():
         card._review_keys[0].focus()
         await pilot.press("enter", "a", "d")
         assert app.decided == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["reused", "rebuilt"])
+async def test_a_request_can_be_replaced_while_its_instructions_panel_opens(kind):
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(100, 30)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        _set_payload(card, _owner_payload())
+        await _wait_for_actionable_card(card, pilot)
+        panel = card.query_one(".deny-reason")
+        panel.collapsed = False
+        # The old panel's Toggled message is still queued when its row goes.
+        _set_payload(card, _replacement(kind), round_id="next")
+        await _wait_for_information(card, pilot)
+        assert app.is_running and not app.decided
+
+
+@pytest.mark.asyncio
+async def test_escape_from_options_returns_to_keys_and_the_hint_names_the_effect():
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        _set_payload(card, _owner_payload())
+        await _wait_for_actionable_card(card, pilot)
+        keys = card._review_keys[0]
+        keys.focus()
+        await pilot.press("enter", "m", "escape")
+        await pilot.pause()
+        assert app.focused is keys and not app.decided
+        card._batch_reason_inputs[0].value = "Use the scratch folder"
+        await pilot.pause()
+        card._enter_review(0)
+        hint = str(card.query_one("#approval-request-summary").content)
+        assert "d Deny and send" in hint
+
+
+@pytest.mark.asyncio
+async def test_typed_instructions_survive_leaving_and_reopening_the_request():
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        state = {}
+        payload = _owner_payload()
+        _set_payload(card, payload, presentation_state=state)
+        await _wait_for_actionable_card(card, pilot)
+        card._batch_reason_inputs[0].value = "Use the scratch folder"
+        await pilot.pause()
+        # Another chat's request takes the card, then the first one returns.
+        _set_payload(card, _owner_payload(), round_id="other", presentation_state={})
+        await _wait_for_actionable_card(card, pilot)
+        assert card._batch_reason_inputs[0].value == ""
+        _set_payload(card, payload, presentation_state=state)
+        await _wait_for_actionable_card(card, pilot)
+        await pilot.pause()
+        assert card._batch_reason_inputs[0].value == "Use the scratch folder"
+        assert str(card.query_one(".approval-row-fast-deny").label) == "Deny and send"
+        card.query_one(".approval-row-fast-deny").press()
+        await pilot.pause()
+        assert app.decided == [{"key-0": "deny"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(80, 24), (120, 40)])
+async def test_every_expanded_choice_fits_on_one_line(size):
+    from textual.widgets._select import SelectOverlay
+
+    app = _PaintedCardHarness()
+    async with app.run_test(size=size) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        _set_payload(card, _owner_payload())
+        await _wait_for_actionable_card(card, pilot)
+        card._set_options_open(True)
+        select = card._batch_selects[0]
+        select.focus()
+        await pilot.press("enter")
+        await pilot.pause()
+        overlay = select.query_one(SelectOverlay)
+        assert overlay.size.height == overlay.option_count == 5
+        assert app.screen.region.contains_region(overlay.region)
+        painted = _painted_text(app)
+        assert all(text in painted for text in select.explanations.values())

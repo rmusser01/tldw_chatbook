@@ -639,6 +639,7 @@ and danger warnings.
 Identifying fields show line breaks and terminal formatting as visible escapes,
 such as `\n`. **Agent stated reason** labels the agent's advisory explanation.
 While a round remains pending, revisiting Console preserves your staged choices,
+typed denial instructions,
 deliberate raw-command review, open disclosures and Details page/scroll position.
 Returning to the card requires a fresh decision gesture.
 
@@ -646,8 +647,11 @@ Read the action and target first. **Agent stated reason** is the model's explana
 Check the actual command and working directory or the file and proposed changes
 before deciding. A local edit shows the requested removal (−) and insertion (+).
 Write previews show proposed contents. Patch previews show supplied patch text,
-and the target line names the files the patch would write. Every preview line
-starts with a vertical bar: that text comes from the request, not from Chatbook.
+and the target line names the files the patch would write. The action and target
+and every preview line start with a vertical bar: that text comes from the
+request, not from Chatbook. The profile, scope and policy lines carry no bar.
+A preview that looks like it holds a password, key or token is hidden, but
+**Details** masks only recognized keys and token formats and may still show it.
 These bounded excerpts use the request alone. The file may have changed and no
 file is opened for preview. Use **Details** to inspect the redacted inputs,
 including omitted lines. For grouped actions check every listed target.
@@ -2262,8 +2266,8 @@ Once a run's cumulative returned output passes an aggregate budget
 (256 KiB), results above a 4 KiB floor spill even under the ceiling.
 Standalone providers without a scratch root keep today's truncation exactly.
 
-For ordinary MCP/catalog tools, the approval card offers **Always · these
-args** alongside the other decisions: it saves an allow scoped to exactly the
+For ordinary MCP/catalog tools, the approval card offers **Remember
+inputs** alongside the other decisions: it saves an allow scoped to exactly the
 arguments displayed on the card — the same tool called with different
 arguments still asks. Argument-scoped rules obey the same definition-hash
 rug-pull guard as whole-tool allows (a changed tool definition silently

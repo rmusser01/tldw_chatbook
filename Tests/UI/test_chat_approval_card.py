@@ -936,6 +936,7 @@ async def test_reused_single_row_preserves_reading_order_before_withheld_scope()
             for child in row.children:
                 for cls in (
                     "approval-row-header",
+                    "approval-row-profile",
                     "approval-row-scope",
                     "approval-row-reason",
                     "approval-row-args",
@@ -952,6 +953,7 @@ async def test_reused_single_row_preserves_reading_order_before_withheld_scope()
         initial_order = _row_child_order()
         assert initial_order == [
             "approval-row-header",
+            "approval-row-profile",
             "approval-row-scope",
             "approval-row-args",
             "approval-review-tools",

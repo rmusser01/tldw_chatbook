@@ -32,7 +32,8 @@ class ApprovalAuthority:
     stamp_domain: Literal["call", "tool_name", "shared_group"]
     revocation_label: str
     inherits_default: bool = False
-    has_saved_inputs: bool = False
+    # A display hint only: it must not split calls that share one verdict.
+    has_saved_inputs: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -206,6 +207,15 @@ def _patch_targets(diff: object) -> tuple[str, ...]:
     return tuple(str(redact_mapping({"path": path})["path"]) for path in paths)
 
 
+def _looks_sensitive(key: str, text: str) -> bool:
+    from tldw_chatbook.Utils.log_sanitizer import redact_log_line
+
+    return (
+        redact_mapping({key: text})[key] != text
+        or redact_log_line(text, max_length=_PREVIEW_LIMIT) != text
+    )
+
+
 def _proposal(tool: str, args: Mapping[str, object]) -> str:
     """Show dispatch inputs only. Never read the destination to construct a diff."""
     fields = {
@@ -224,18 +234,16 @@ def _proposal(tool: str, args: Mapping[str, object]) -> str:
         title += " · every match"
     if args.get("dry_run") is True:
         title += " · dry run"
-    from tldw_chatbook.Utils.log_sanitizer import redact_log_line
-
     lines = [title + " (unverified)"]
     for key, prefix in fields:
         value = args.get(key)
         if not isinstance(value, str) or len(value) > _PREVIEW_LIMIT:
             return "Preview unavailable · inspect inputs in Details"
-        safe = redact_mapping({key: value})[key]
-        scrubbed = redact_log_line(safe, max_length=_PREVIEW_LIMIT)
-        if scrubbed != value:
-            return "Sensitive content hidden · inspect redacted inputs in Details"
-        parts = safe.split("\n")
+        parts = value.split("\n")
+        # A patch's own +/- column can hide a "password =" line from the scrubber.
+        bare = "\n".join(part[1:] for part in parts) if tool == "fs_patch" else ""
+        if _looks_sensitive(key, value) or _looks_sensitive(key, bare):
+            return "Sensitive content hidden · Details may show it"
         for part in parts[:_PREVIEW_LINES]:
             literal = display_literal(part)
             lines.append(
@@ -317,6 +325,13 @@ def capture_approval_view(
                 "none",
                 "shared_group",
                 "Unknown revocation scope",
+            )
+        else:
+            owner = replace(
+                owner,
+                has_saved_inputs=any(
+                    call.presentation_authority.has_saved_inputs for call in calls
+                ),
             )
         choices = set(_DECISIONS)
         for call in calls:
