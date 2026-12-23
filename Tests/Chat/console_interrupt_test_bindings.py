@@ -4,8 +4,20 @@ No production module imports this helper. Absent fake dependencies stay None;
 real methods/globals are read at invocation. Native fixture aliases are retained.
 """
 
+from Tests.Chat.console_controller_factory import host_for_app
 from tldw_chatbook.Chat import console_chat_controller as ccc
+from tldw_chatbook.Chat.console_controller_host import NO_HOST, is_console_controller_host
 from tldw_chatbook.Chat.console_interrupt_rounds import InterruptRoundHost
+
+
+def _seams_controller_host(seams):
+    host = getattr(seams, "_host", None)
+    if is_console_controller_host(host):
+        return host
+    host = getattr(seams, "host", None)
+    if is_console_controller_host(host):
+        return host
+    return host_for_app(getattr(seams, "app", None)) or NO_HOST
 
 
 def make_interrupt_host(seams):
@@ -186,7 +198,7 @@ def make_interrupt_host(seams):
         read_controller_announce_hidden_decision=lambda: getattr(
             seams, "announce_hidden_decision", None
         ),
-        read_controller_app=lambda: getattr(seams, "app", None),
+        read_controller_host=lambda: _seams_controller_host(seams),
         read_controller_ask_user_timeout_seconds=lambda: getattr(
             seams, "ask_user_timeout_seconds", None
         ),

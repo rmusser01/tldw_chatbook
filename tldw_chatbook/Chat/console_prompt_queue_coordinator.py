@@ -2562,9 +2562,10 @@ def target_is_headless(target: Any) -> bool:
     if target is None:
         return False
     try:
-        return bool(target.is_headless)
+        value = target.is_headless
     except AttributeError:
         return False
+    return bool(value() if callable(value) else value)
 
 
 def console_audio_enabled_fast(

@@ -436,7 +436,9 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: acb876154a; with the other merged PRs the file measures 24,675 / 745, exact
     #: (PR #4342 adds 5 lines).
     #: 2026-12-24, batch merge of dev 344aeac73f (PR #3345): 24,670 / 745, measured.
-    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24670, 745),
+    #: 2026-12-28, TASK-36947.4.4 rebase onto dev 51c7766b23: wake.wire() drops
+    #: app_instance; lowered to 24,652 / 745, exact measurement.
+    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24652, 745),
     #: Added 2026-09 by the Library decomposition plan (PR 0b): this row was
     #: missing for the entire month in which library_screen.py tripled from
     #: 15,819 to 46,109 lines while chat_screen.py shrank under its budget.

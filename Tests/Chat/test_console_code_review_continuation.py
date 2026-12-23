@@ -124,8 +124,10 @@ async def test_default_two_child_schedule(
     mounted = app.run_test(size=(100, 30))
     await mounted.__aenter__()
     # Stands in for ChatScreen's attach: the app plus the report presenter.
+    from Tests.Chat.console_controller_factory import bind_app
     from tldw_chatbook.UI.Console_Modules import wiring
 
+    bind_app(controller, app)
     wiring.attach_review_presenter(controller, app)
     controller.request_mcp_approvals = lambda calls, **kw: (
         {call.llm_name: permission_decision for call in calls}

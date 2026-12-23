@@ -4083,7 +4083,7 @@ class ConsoleChatController:
             read_controller_announce_hidden_decision=lambda: (
                 self.announce_hidden_decision
             ),
-            read_controller_app=lambda: self.app,
+            read_controller_host=lambda: self._host,
             read_controller_ask_user_timeout_seconds=lambda: (
                 self.ask_user_timeout_seconds
             ),

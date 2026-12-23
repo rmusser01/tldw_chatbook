@@ -37,7 +37,20 @@ class ConsoleGoalStatus(SafeModalDismissMixin, ModalScreen[None]):
         super().__init__()
         self.coordinator, self.goal_id = coordinator, goal_id
         self.review_changes = review_changes
-        self.app_instance = app_instance or coordinator.controller.app
+        if app_instance is None:
+            runtime = getattr(coordinator.controller, "_hooks_v2_runtime", None)
+            app_instance = getattr(runtime, "_app", None)
+            if app_instance is None:
+                read_runtime = getattr(
+                    getattr(coordinator.controller, "host", None),
+                    "read_console_runtime",
+                    None,
+                )
+                owner = read_runtime() if callable(read_runtime) else None
+                app_instance = getattr(owner, "_app", None)
+            if app_instance is None:
+                app_instance = getattr(coordinator.controller, "host", None)
+        self.app_instance = app_instance
         self.snapshot = None
         self._unsubscribe = None
         self._review_identity = None
