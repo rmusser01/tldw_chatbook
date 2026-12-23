@@ -96,6 +96,10 @@ whole number 0-100.", "Max replacements must be a positive whole number.",
 "Priority must be a whole number.", "Select an entry row first." Moving on with
 entry text you have not added asks first; see
 [Leaving with unsaved edits](../roleplay-chat-dictionaries.md#leaving-with-unsaved-edits).
+If the list could not be reloaded after a change, the rows shown may no longer
+match the stored ones. **Update**, **Delete** and the move buttons then change
+nothing, and the line above the form reads "This list is out of date. Open the
+dictionary again first."
 
 ### The advisory list under the entries
 

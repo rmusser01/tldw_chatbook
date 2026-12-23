@@ -861,14 +861,26 @@ class PersonasDictionaryDetailWidget(EntryFormDraft, Vertical):
                 DictionaryEntryAddRequested(payload, self.entry_snapshot())
             )
 
+    def _target_entry_id(self) -> str | None:
+        """The row Update, Delete and Move act on; None (with a reason) if none.
+
+        Entry ids are positions, so a table that a failed reload left behind
+        may name other entries than the stored ones.
+        """
+        entry_id = None if self._entries_stale else self.selected_entry_id
+        if entry_id is None:
+            self.query_one("#personas-dict-entry-error", Static).update(
+                "This list is out of date. Open the dictionary again first."
+                if self._entries_stale
+                else "Select an entry row first."
+            )
+        return entry_id
+
     @on(Button.Pressed, "#personas-dict-entry-update")
     def _update_pressed(self, event: Button.Pressed) -> None:
         event.stop()
-        entry_id = self.selected_entry_id
+        entry_id = self._target_entry_id()
         if entry_id is None:
-            self.query_one("#personas-dict-entry-error", Static).update(
-                "Select an entry row first."
-            )
             return
         payload = self.form_payload()
         if payload is not None:
@@ -879,21 +891,15 @@ class PersonasDictionaryDetailWidget(EntryFormDraft, Vertical):
     @on(Button.Pressed, "#personas-dict-entry-delete")
     def _delete_pressed(self, event: Button.Pressed) -> None:
         event.stop()
-        entry_id = self.selected_entry_id
+        entry_id = self._target_entry_id()
         if entry_id is None:
-            self.query_one("#personas-dict-entry-error", Static).update(
-                "Select an entry row first."
-            )
             return
         self.post_message(DictionaryEntryDeleteRequested(entry_id))
 
     def _post_reorder(self, offset: int) -> None:
-        entry_id = self.selected_entry_id
+        entry_id = self._target_entry_id()
         ids = self.entry_ids_in_order()
         if entry_id is None or entry_id not in ids:
-            self.query_one("#personas-dict-entry-error", Static).update(
-                "Select an entry row first."
-            )
             return
         index = ids.index(entry_id)
         target = index + offset

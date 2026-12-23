@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-from textual.widgets import Button, Input, Static, TabbedContent, TextArea
+from textual.widgets import Button, Input, Static, Switch, TabbedContent, TextArea
 
 import tldw_chatbook.app  # noqa: F401
 from Tests.UI.roleplay_frame_harness import (
@@ -406,6 +406,17 @@ async def test_settings_and_entry_are_saved_together(kind, tmp_path, monkeypatch
         assert stored["name"] == "Renamed"
 
 
+async def test_selective_switch_counts_as_entry_text(tmp_path, monkeypatch):
+    """A switch is entry text too, although nothing was typed."""
+    async with _open_first("lore", tmp_path, monkeypatch) as ui:
+        ui.screen.query_one("#personas-lore-entry-selective", Switch).focus()
+        await ui.pilot.press("enter")
+        await settle(ui.pilot)
+        assert _chip(ui)
+        await _go(ui, "item")
+        assert "changed lore entry" in await _asked(ui, "item")
+
+
 async def test_change_to_a_vanished_lore_entry_is_kept(tmp_path, monkeypatch):
     """The store reports a missing row as False, which is not a save."""
     async with _open_first("lore", tmp_path, monkeypatch) as ui:
@@ -498,6 +509,12 @@ async def test_picking_a_row_left_by_a_failed_reload_never_overwrites(
         await ui.pilot.press("down")
         await settle(ui.pilot)
         assert ui.key.value == "other"
+        for button in ("delete", "update", "down"):
+            ui.screen.query_one(f"#personas-dict-entry-{button}", Button).press()
+            await settle(ui.pilot)
+        assert await ui.entries() == {"other": "keep", "third": "keep"}
+        error = ui.screen.query_one("#personas-dict-entry-error", Static)
+        assert "out of date" in str(error.renderable)
         await _type(ui, body="edited")
         await _go(ui, "item")
         assert "new dictionary entry" in await _asked(ui, "item")
