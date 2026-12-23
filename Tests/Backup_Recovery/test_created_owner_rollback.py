@@ -651,6 +651,9 @@ try:
                 lambda issues:service.start_restore(inspection,plan(issues),rollback_password=b'rollback-test-password')))['result']['journal_operation_id']
             assert produce('admit')['permission'][0] is True
             # Its later rollback: stopped for review and aborted, then done.
+            # A locked keyring needs that review; one with empty slots does not.
+            def locked(*args):raise RuntimeError('synthetic-locked-keyring')
+            credential_store._keyring.get_password=locked
             first=service.preview_rollback(second,old_password=b'rollback-test-password',target=service.preview_backup((source,),options={}))
             def later_second(issues=()):
                 approved=first if not issues else service.preview_rollback(second,old_password=b'rollback-test-password',

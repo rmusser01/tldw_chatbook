@@ -449,7 +449,7 @@ def capture_verify_rollback(
             encrypted=True,
             profile_scopes=profile_credential_scopes(plan.target),
         )
-        if set(issues) != set(acknowledged_credential_issues):
+        if not set(issues) <= set(acknowledged_credential_issues):
             raise RollbackCredentialReviewRequired(issues)
         material = stage / "credential-recovery.json"
         if not material.is_file():

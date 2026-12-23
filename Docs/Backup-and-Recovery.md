@@ -108,6 +108,11 @@ Supported credentials means readable values handled by Chatbook's credential
 owners. Environment variable names are setup hints, not exports of the process
 environment. An unreadable encrypted value is not a usable credential backup.
 Inspect the reported omissions and re-enter missing credentials after recovery.
+A credential that was never saved, such as one for a server or image service you
+have not set up, is not an omission and does not make the backup partial. One that
+was saved there and later removed from the keyring looks the same, so it is not
+listed either. If the keyring is locked or unavailable, as it always is in recovery
+mode, Chatbook cannot tell, and lists every credential it might hold.
 
 ## Inspect and restore separately
 
