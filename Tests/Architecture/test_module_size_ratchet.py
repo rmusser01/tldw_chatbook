@@ -286,7 +286,8 @@ _BUDGETS: dict[str, int] = {
     # +2 -> 5,768, exact measurement.
     # 2026-12-23, TASK-34100.16.1.5 rebase onto dev acb876154a (owner decision
     # 2026-10-04, expand limits): +8 (dev 5,768 -> 5,776, measured).
-    "tldw_chatbook/app.py": 5776,
+    # TASK-48349 rebase onto dev 51c7766b23: exact measurement after Logs service extraction.
+    "tldw_chatbook/app.py": 5757,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     # 2026-12-17, TASK-47318: 176 -> 175, the DB-size timer is one call.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
