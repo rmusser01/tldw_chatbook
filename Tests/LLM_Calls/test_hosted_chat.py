@@ -1446,3 +1446,15 @@ def test_owned_sse_stream_does_not_retry_after_any_body_byte(
     # ADR-222: read failure closes the response once; the registry-owned
     # session stays open for the thread's next call.
     assert sessions[0].close_calls == 0
+
+
+def test_a_history_call_nested_too_deeply_to_decode_is_a_bad_request():
+    """TASK-48414: arguments nested past the JSON decoder's recursion limit
+    raised RecursionError, not the bad-request error malformed JSON gets."""
+    validators = hosted_chat.ProviderPayloadValidators("acme", "Acme")
+    deep = "[" * 20000 + "]" * 20000
+    function = {"name": "calculator", "arguments": deep}
+    call = {"id": "c1", "type": "function", "function": function}
+
+    with pytest.raises(ChatBadRequestError, match="arguments are invalid"):
+        validators.normalize_call_batch([call], set())

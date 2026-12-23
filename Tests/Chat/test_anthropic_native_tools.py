@@ -330,6 +330,27 @@ def test_malformed_tool_call_arguments_become_empty_input(mock_post):
 
 
 @patch("requests.Session.post")
+def test_tool_call_arguments_nested_too_deeply_become_empty_input(mock_post):
+    """TASK-48414: arguments nested past the JSON decoder's recursion limit
+    raised RecursionError here, failing the run on the turn after the call."""
+    deep = "[" * 20000 + "]" * 20000
+    function = {"name": "calculator", "arguments": deep}
+    messages = [
+        {"role": "user", "content": "2+2?"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{"id": "toolu_1", "type": "function", "function": function}],
+        },
+    ]
+    sent = _call_anthropic(mock_post, messages)["messages"]
+
+    assert sent[1]["content"] == [
+        {"type": "tool_use", "id": "toolu_1", "name": "calculator", "input": {}}
+    ]
+
+
+@patch("requests.Session.post")
 def test_plain_chat_payload_unchanged(mock_post):
     messages = [
         {"role": "user", "content": "hi"},

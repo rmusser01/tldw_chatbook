@@ -2840,6 +2840,32 @@ def _run_no_tools(db, replies, shape, allowed_tools=("t0",), max_steps=10):
     return db.get_run(run_id), outcome, chat
 
 
+_DEEP_ARGUMENTS = '{"expression": ' + "[" * 20000 + "]" * 20000 + "}"
+
+
+@pytest.mark.parametrize("shape", ["fenced", "native"])
+def test_a_call_nested_too_deeply_to_decode_does_not_fail_the_run(db, shape):
+    """TASK-48414: arguments nested past the JSON decoder's recursion limit
+    raised RecursionError, and the run ended as 'unexpected provider error
+    (maximum recursion depth ...)'."""
+    if shape == "native":
+        function = {"name": "calculator", "arguments": _DEEP_ARGUMENTS}
+        reply = {"content": None, "tool_calls": [{"id": "c1", "function": function}]}
+    else:
+        call = f'{{"name": "calculator", "arguments": {_DEEP_ARGUMENTS}}}'
+        reply = f"The answer is 42.\n```tool_call\n{call}\n```"
+    service, _chat = make_service(db, [reply, "done"])
+    _run_id, outcome = service.run_turn(
+        conversation_id=f"c-deep-{shape}",
+        messages=[{"role": "user", "content": "go"}],
+        config=dataclasses.replace(CFG, native_tools=shape == "native"),
+        api_endpoint="openai",
+    )
+
+    assert outcome.status == RUN_DONE
+    assert outcome.final_text == ("done" if shape == "native" else reply)
+
+
 #: How a model calls a tool: native, a fence in its text, or (review round 1)
 #: structured tool-call data on a fenced request.
 _SHAPES = ("native", "fenced", "fenced-structured")

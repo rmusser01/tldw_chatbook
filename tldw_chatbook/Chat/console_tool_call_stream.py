@@ -180,7 +180,7 @@ class _ToolCallAccumulator:
             ids.add(call["id"])
             try:
                 arguments = json.loads(call["function"]["arguments"])
-            except (ValueError, TypeError):
+            except (RecursionError, TypeError, ValueError):  # TASK-48414
                 valid = False
             else:
                 valid = valid and isinstance(arguments, dict)

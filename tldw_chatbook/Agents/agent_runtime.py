@@ -243,7 +243,7 @@ def parse_fenced_tool_call(text: str) -> ToolCall | None:
     raw = body_and_rest[:close].strip()
     try:
         payload = json.loads(raw)
-    except (json.JSONDecodeError, ValueError):
+    except (RecursionError, ValueError):  # TASK-48414: too deep is malformed too
         return None
     if not isinstance(payload, dict):
         return None

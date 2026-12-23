@@ -231,6 +231,31 @@ def test_openai_tool_history_converts_to_gemini_parts(mock_post):
 
 
 @patch("requests.Session.post")
+def test_tool_history_nested_too_deeply_to_decode_still_converts(mock_post):
+    """TASK-48414: a call's arguments, or a tool's result, nested past the JSON
+    decoder's recursion limit raised RecursionError here, failing the run on
+    the turn after the call. They convert like any other text that is not a
+    JSON object."""
+    deep = "[" * 20000 + "]" * 20000
+    function = {"name": "calculator", "arguments": deep}
+    messages = [
+        {"role": "user", "content": "2+2?"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{"id": "call_A", "type": "function", "function": function}],
+        },
+        {"role": "tool", "tool_call_id": "call_A", "content": deep},
+    ]
+    contents = _call_google(mock_post, messages)["contents"]
+
+    call = {"name": "calculator", "args": {}}
+    assert contents[1]["parts"] == [{"functionCall": call}]
+    response = {"name": "calculator", "response": {"result": deep}}
+    assert contents[2]["parts"] == [{"functionResponse": response}]
+
+
+@patch("requests.Session.post")
 def test_project_context_follows_gemini_function_responses_as_separate_turn(mock_post):
     messages = [
         {"role": "user", "content": "go"},

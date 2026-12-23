@@ -8066,6 +8066,20 @@ def test_a_long_tool_call_accumulates_in_linear_time():
     assert elapsed < 10, f"{elapsed:.1f} s of CPU for a 4 MB tool call"
 
 
+def test_a_tool_call_nested_too_deeply_to_decode_is_an_invalid_reply():
+    """TASK-48414: arguments nested past the JSON decoder's recursion limit
+    raised RecursionError, not the invalid-reply error malformed JSON gets."""
+    from tldw_chatbook.Chat.console_provider_gateway import _ToolCallAccumulator
+
+    accumulator = _ToolCallAccumulator()
+    deep = "[" * 20000 + "]" * 20000
+    accumulator.feed_payload(
+        _delta_fragment(0, call_id="w1", name="fs_write", arguments=deep)
+    )
+    with pytest.raises(ChatProviderError, match="Native local tool response"):
+        accumulator.validated_native_calls()
+
+
 def test_a_tool_call_past_the_size_cap_is_stopped_with_plain_copy(monkeypatch):
     """TASK-47845 review: a server that ignores Max tokens could stream one
     tool call forever, its growth feeding the stall watchdog. One call's

@@ -126,6 +126,13 @@ def test_split_of_many_unparsed_fences_is_linear(unit, count):
     assert visible == text.rstrip()
 
 
+def test_split_of_a_fence_nested_too_deeply_to_decode_is_text():
+    """TASK-48414: 20,000 nested brackets raised RecursionError out of the JSON
+    decoder, and with it out of every caller of the split."""
+    text = "A.\n```tool_call\n" + "[" * 20000 + "\n```"
+    assert split_visible_text_and_tool_call(text) == (text, None)
+
+
 def test_stream_sniff_verdicts():
     assert stream_prefix_verdict("") == STREAM_UNDECIDED
     assert stream_prefix_verdict("  \n") == STREAM_UNDECIDED
