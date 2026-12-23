@@ -1676,6 +1676,13 @@ def test_off_manifest_stream_releases_replaced_idle_managed_lease(
     off_manifest.close()
 
 
+def _hub_cache(monkeypatch, lookup) -> None:
+    """Stand in for huggingface_hub, which the light CI environment lacks."""
+    monkeypatch.setitem(
+        sys.modules, "huggingface_hub", SimpleNamespace(try_to_load_from_cache=lookup)
+    )
+
+
 @pytest.mark.parametrize("place", ["cache", "folder"])
 def test_a_local_only_load_reads_the_local_copy_without_the_hub(
     boundary, store, hub, backend, tmp_path, monkeypatch, place
@@ -1686,9 +1693,8 @@ def test_a_local_only_load_reads_the_local_copy_without_the_hub(
     for name, payload in boundary.payloads.items():
         (directory / name).write_bytes(payload)
     model = str(directory) if place == "folder" else "someone/uncurated-parakeet"
-    monkeypatch.setattr(
-        "huggingface_hub.try_to_load_from_cache",
-        lambda repo, name: str(directory / name) if repo == model else None,
+    _hub_cache(
+        monkeypatch, lambda repo, name: str(directory / name) if repo == model else None
     )
 
     result = backend._transcribe_with_parakeet_mlx(
@@ -1702,9 +1708,7 @@ def test_a_local_only_load_reads_the_local_copy_without_the_hub(
 def test_a_local_only_load_refuses_a_model_that_is_not_there(
     boundary, store, hub, backend, tmp_path, monkeypatch
 ) -> None:
-    monkeypatch.setattr(
-        "huggingface_hub.try_to_load_from_cache", lambda repo, name: None
-    )
+    _hub_cache(monkeypatch, lambda repo, name: None)
     with pytest.raises(ts.TranscriptionError, match="not downloaded"):
         backend._transcribe_with_parakeet_mlx(
             str(_wav(tmp_path / "a.wav")), SMALL_MODEL, "en", local_files_only=True

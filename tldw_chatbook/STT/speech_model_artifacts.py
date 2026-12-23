@@ -403,11 +403,12 @@ def local_parakeet_mlx_dir(model: str) -> Path | None:
     managed = active_managed_speech_dir(PARAKEET_MLX_PROVIDER, model)
     if managed is not None:
         return managed
-    from huggingface_hub import try_to_load_from_cache
-
     try:
+        from huggingface_hub import try_to_load_from_cache
+
         cached = [try_to_load_from_cache(model, name) for name in files]
-    except ValueError:  # Not a repository name: a folder without the files.
+    except (ImportError, ValueError):
+        # No hub library, or not a repository name (a folder without the files).
         return None
     if all(isinstance(path, str) for path in cached):
         return Path(cached[0]).parent

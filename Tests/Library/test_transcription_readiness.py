@@ -1,5 +1,6 @@
 """Download-free selected-backend checks before Library queue creation."""
 
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -469,9 +470,15 @@ def _mlx_check(monkeypatch, model, *, installed=True, managed=None, cached=()):
     monkeypatch.setattr(
         speech_model_artifacts, "active_managed_speech_dir", lambda *a, **k: managed
     )
-    monkeypatch.setattr(
-        "huggingface_hub.try_to_load_from_cache",
-        lambda repo, name: f"/cache/{name}" if name in cached else None,
+    # A stand-in module: the light CI environment has no huggingface_hub.
+    monkeypatch.setitem(
+        sys.modules,
+        "huggingface_hub",
+        SimpleNamespace(
+            try_to_load_from_cache=lambda repo, name: (
+                f"/cache/{name}" if name in cached else None
+            )
+        ),
     )
 
     def never(name):
@@ -509,6 +516,20 @@ def test_parakeet_mlx_names_what_is_missing_without_downloading(
         _mlx_check(monkeypatch, "mlx-community/parakeet-tdt-0.6b-v2", **case)
     assert caught.value.reason == reason
     assert "Faster Whisper" in str(caught.value)
+
+
+def test_without_the_hub_library_no_cached_parakeet_mlx_copy_is_found(
+    monkeypatch, tmp_path
+):
+    from tldw_chatbook.STT import speech_model_artifacts
+
+    monkeypatch.setattr(
+        speech_model_artifacts, "active_managed_speech_dir", lambda *a, **k: None
+    )
+    monkeypatch.setitem(sys.modules, "huggingface_hub", None)
+
+    assert speech_model_artifacts.local_parakeet_mlx_dir("someone/model") is None
+    assert speech_model_artifacts.local_parakeet_mlx_dir(str(tmp_path)) is None
 
 
 def test_a_queued_parakeet_mlx_job_never_downloads_a_missing_model(monkeypatch):
