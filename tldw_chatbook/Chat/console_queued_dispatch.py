@@ -58,6 +58,39 @@ ROW_UNSAVED_NOTICE = (
     "The agent started, but its request is not in the chat yet. Resume tries again."
 )
 RECONCILED_NOTICE = "Checked the last agent. Resume to continue the queue."
+#: What to change before "Try again" can work, by launch refusal code.
+REFUSAL_COPY = {
+    "agent_runtime_off": "agents are not available in this chat",
+    "background_agents_off": "background agents are off in config.toml [agents]",
+    "chat_not_saved": "this chat is not saved yet",
+    "chat_saving": "this chat is being saved",
+    "child_start_hook_refused": "a hook blocked this agent",
+    "definition_unavailable": "that agent is turned off or deleted",
+    "hooks_unavailable": "a required hook did not start",
+    "managed_plugins_unsupported": "agents cannot use this chat's managed plugins",
+    "project_binding_required": "choose this chat's project folder first",
+    "project_instructions_declined": "project instructions were declined",
+    "provider_unavailable": "this chat's model is not ready",
+    "skill_task_unsupported": "agents cannot run skills",
+    "staged_sources": "remove attachments or staged sources first",
+    "tool_overrides_unavailable": "this chat's tool settings cannot be read",
+    "workspace_unavailable": "this chat's workspace is not available",
+    **dict.fromkeys(
+        ("queued_claim_changed", "queued_sources_changed"),
+        "this chat or the agent changed while it started",
+    ),
+    **dict.fromkeys(
+        (
+            "invalid_fallback_models",
+            "no_model_resolved",
+            "provider_not_allowlisted",
+            "provider_not_ready",
+            "unknown_endpoint_slug",
+            "unknown_provider",
+        ),
+        "this agent's own model is not ready",
+    ),
+}
 
 _LIVE = frozenset(
     {
@@ -113,6 +146,8 @@ class QueuedDispatch:
         self._waits: dict[str, _Wait] = {}
         self._reviews: dict[str, _Review] = {}
         self._launches: dict[str, _Launch] = {}
+        #: The last refusal in each chat: the prompt as it was, and the code.
+        self._refusals: dict[str, tuple[QueuedPrompt, str]] = {}
 
     def bind(self, host: ConsoleChatController) -> None:
         """Use the controller that owns the chats, agents and background tasks."""
@@ -145,14 +180,17 @@ class QueuedDispatch:
         to whether an agent started.
         """
         queue, entry_id = self._queue, claim.prompt.entry_id
+        staged = queue._has_staged_rider(session_id)
+        self._refused(session_id, claim.prompt, "staged_sources" if staged else "")
         if (
             self._host is None
             or not queue.can_delegate(session_id, entry_id)
-            or queue._has_staged_rider(session_id)
+            or staged
         ):
             self._return(session_id, entry_id, PromptQueuePauseReason.DISPATCH_REFUSED)
             return False
         launch = self._launches[session_id] = _Launch()
+        self._host._fleet_wake._notify_ui(session_id)
         task = self._host._retain_maintenance_task(
             self._launch(session_id, claim, launch)
         )
@@ -165,6 +203,38 @@ class QueuedDispatch:
             ) and task.result():
                 self._stop_after(session_id)  # It answered too late to be told.
             raise
+
+    def refusal(self, session_id: str) -> str:
+        """Why the head prompt's agent was refused, or "" when that is not known."""
+        refused, code = self._refusals.get(session_id, (None, ""))
+        snapshot = self._queue.registry.snapshot(session_id)
+        if (
+            refused is None
+            or snapshot.pause_reason is not PromptQueuePauseReason.DISPATCH_REFUSED
+            or not snapshot.entries
+        ):
+            return ""
+        head = self._queue.registry.claimed_or_waiting_prompt(
+            session_id, snapshot.entries[0].entry_id
+        )
+        if (
+            head is None
+            or (head.entry_id, head.target_definition_id, head.text)
+            != (refused.entry_id, refused.target_definition_id, refused.text)
+        ):
+            return ""
+        return REFUSAL_COPY.get(code, "")
+
+    def _refused(self, session_id: str, prompt: QueuedPrompt, code: str) -> None:
+        self._refusals[session_id] = (prompt, code)
+
+    def forget_refusal(self, session_id: str) -> None:
+        """Main tried the prompt since, so an older refusal explains nothing."""
+        self._refusals.pop(session_id, None)
+
+    def active(self) -> bool:
+        """Whether any chat's queue is launching an agent or waits for a slot."""
+        return bool(self._launches or self._waits)
 
     def launching(self, session_id: str) -> bool:
         """Whether the claim belongs to a launch that has not answered yet."""
@@ -224,6 +294,7 @@ class QueuedDispatch:
             if self._launches.get(session_id) is launch:
                 del self._launches[session_id]
 
+        self._host._fleet_wake._notify_ui(session_id)
         if not self._owns(session_id, prompt):
             if result is not None and result.attempt is not None:
                 self._abandon(session_id, _Review(result.attempt, prompt), result)
@@ -260,6 +331,7 @@ class QueuedDispatch:
             queue._emergency_stop_paused.add(session_id)
             await queue._resume_if_stop_cleared(session_id)
         else:
+            self._refused(session_id, prompt, result.reason if result else "")
             self._return(
                 session_id, prompt.entry_id, PromptQueuePauseReason.DISPATCH_REFUSED
             )
@@ -458,6 +530,13 @@ class QueuedDispatch:
         """Whether an unfinished launch still holds this chat's queue."""
         return session_id in self._reviews
 
+    def review_kind(self, session_id: str) -> Literal["unsaved", "unconfirmed"] | None:
+        """What an unfinished launch still needs: its row, or an answer."""
+        review = self._reviews.get(session_id)
+        if review is None:
+            return None
+        return "unconfirmed" if review.result is None else "unsaved"
+
     def _review(self, session_id: str, review: _Review) -> None:
         queue = self._queue
         self._reviews[session_id] = review
@@ -587,6 +666,7 @@ class QueuedDispatch:
     def close(self, session_id: str) -> None:
         """Let go of a chat's queue as it closes, without starting anything."""
         self._drop_wait(session_id)
+        self._refusals.pop(session_id, None)
         self._launches.pop(session_id, None)  # It settles its own answer.
         review = self._reviews.pop(session_id, None)
         if review is not None:

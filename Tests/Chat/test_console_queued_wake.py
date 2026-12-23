@@ -143,7 +143,7 @@ async def test_an_unconfirmed_end_wakes_nothing(rig):
     asked = ask(rig)
     settle(rig, asked, confirmed=False)
     assert await _quiet(lambda: rig.gateway.payloads or attempts(rig.db), 0.7)
-    assert not rig.wake.has_pending(rig.session.id)
+    assert await _settle(lambda: not rig.wake.has_pending(rig.session.id))
     chain = rig.db.automatic_work.snapshot(asked.receipt.work_chain_id)
     assert chain.status == "active"  # nothing was claimed, so nothing to review
 
@@ -333,7 +333,6 @@ async def test_change_at_the_model_call_stops_it(rig, monkeypatch, agent):
     settle(rig, asked)
     assert await _settle(
         lambda: [row["state"] for row in attempts(rig.db)] == ["review_required"],
-        seconds=20,
     )
     await withheld(rig, asked)
     assert calls == []
@@ -360,7 +359,7 @@ async def test_change_once_the_model_answers_is_still_a_delivery(rig, agent):
     gateway, calls = real_gateway(rig.parts, agent=agent, provider=provider)
     asked = ask(rig)
     settle(rig, asked)
-    assert await _settle(lambda: delivered(rig, asked.run_id), seconds=20)
+    assert await _settle(lambda: delivered(rig, asked.run_id))
     assert len(calls) == 1
     assert contents(rig) == ["first question"]
     back(rig, asked)
@@ -604,14 +603,14 @@ async def test_a_wake_left_for_review_does_not_hold_back_the_next_result(
     gateway, _ = real_gateway(rig.parts, agent=agent, provider=provider)
     first = ask(rig, "first task")
     settle(rig, first)
-    assert await _settle(lambda: bool(replies), seconds=20)
+    assert await _settle(lambda: bool(replies))
     await at_rest(rig)
     assert not delivered(rig, first.run_id)
     assert [row["state"] for row in attempts(rig.db)] == ["review_required"]
 
     later = ask(rig, "later task")
     settle(rig, later)
-    assert await _settle(lambda: delivered(rig, later.run_id), seconds=20)
+    assert await _settle(lambda: delivered(rig, later.run_id))
     assert not delivered(rig, first.run_id)
     await gateway.aclose()
 
@@ -637,7 +636,41 @@ async def test_a_busy_chat_only_delays_a_result(rig):
     assert (chain.status, chain.pause_reason) == ("active", None)
 
     ledger.abort_wake("busy", owner_id=rig.wake.runtime_owner_id)
-    assert await _settle(lambda: delivered(rig, asked.run_id), seconds=10)
+    assert await _settle(lambda: delivered(rig, asked.run_id))
+
+
+async def test_results_are_said_to_wait_only_while_the_queue_holds_them(rig):
+    registry = rig.controller.prompt_queue_registry
+    registry.begin_chain(
+        rig.session.id,
+        context_epoch=rig.store.conversation_context_epoch(rig.session.id),
+        expected_revision=registry.snapshot(rig.session.id).revision,
+    )
+    registry.admit(
+        rig.session.id, text="later",
+        expected_revision=registry.snapshot(rig.session.id).revision,
+    )
+    held = lambda: rig.wake.held_for_queue(rig.session.id)  # noqa: E731
+    assert not held()
+    asked = ask(rig)
+    settle(rig, asked)
+    assert await _settle(held)
+    assert not delivered(rig, asked.run_id)
+
+    # Older work waiting for a review holds back only itself.
+    [chat] = rig.wake.pending_conversation_ids()
+    rig.wake._paused[(chat, "old")] = "interrupted_work"
+    assert held()
+
+    # Another branch holds this result and its agent's report, not the queue.
+    rig.wake._pending_progress[chat] = {
+        "message": MessageIdentity(
+            "handle", asked.run_id, "parent", asked.receipt.work_chain_id, "worker"
+        )
+    }
+    assert held()
+    leave(rig)
+    assert not held()
 
 
 async def test_leaving_during_compaction_does_not_spend_the_result(rig, monkeypatch):
@@ -664,7 +697,7 @@ async def test_leaving_during_compaction_does_not_spend_the_result(rig, monkeypa
     )
     asked = ask(rig)
     settle(rig, asked)
-    assert await _settle(lambda: bool(left), seconds=20)
+    assert await _settle(lambda: bool(left))
     await withheld(rig, asked)
     assert calls == []
     _review_kept(rig, asked)
@@ -716,7 +749,6 @@ async def test_an_agent_error_after_leaving_writes_nothing_on_the_other_branch(
     settle(rig, asked)
     assert await _settle(
         lambda: [row["state"] for row in attempts(rig.db)] == ["review_required"],
-        seconds=20,
     )
     await withheld(rig, asked)
     assert contents(rig) == ["first question", "another way"]
@@ -797,7 +829,7 @@ async def test_a_wake_that_failed_early_lets_the_next_result_through(
     assert await _settle(lambda: not failures and not rig.wake._active)
     second = ask(rig, "another task")
     settle(rig, second, result="second answer")
-    assert await _settle(lambda: delivered(rig, second.run_id), 10)
+    assert await _settle(lambda: delivered(rig, second.run_id))
     assert claims.count(second.receipt.work_chain_id) <= 2
     assert {row["state"] for row in attempts(rig.db)} <= {
         "aborted", "completed", "review_required",

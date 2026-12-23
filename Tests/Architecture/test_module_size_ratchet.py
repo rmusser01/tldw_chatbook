@@ -116,7 +116,9 @@ _BUDGETS: dict[str, int] = {
     # 1571 -> 1578 (+7), exact measurement.
     # 2026-12-12, dev red at eea35844d4 (measured): +53 -> 1,631.
     # Grew on #4071 (a merge on the light tier, which skips this file).
-    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1631,
+    # 2026-12-23, TASK-41286 (owner rule: raise by the change's own lines):
+    # 1631 -> 1682 (+51), exact. Enter queues the draft for the picked agent.
+    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1682,
     # 2026-11-05, rebased onto dev 29592ecc9b: 1314 -> 1330 (polish-1b's
     # own +16; same owner decision: expand limits, don't contort code).
     # 2026-11-06, rebased onto dev 2684e5453f: 1314 -> 1330 (polish-1b's
@@ -571,7 +573,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-23, TASK-41282 (growth by the change's own lines, owner rule
     # 2026-10-04): 29261 -> 29278, exact; TASK-41283: 29278 -> 29300, exact;
     # TASK-41285: 29300 -> 29305, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29305,
+    # 2026-12-23, TASK-41286 (owner rule: raise by the change's own lines):
+    # 29305 -> 29317 (+12), exact. A queued prompt keeps the agent picked for it.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29317,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -685,7 +689,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-23, TASK-41282 (growth by the change's own lines, owner rule
     # 2026-10-04): 22432 -> 22459, exact; TASK-41283: 22459 -> 22452, exact;
     # TASK-41285: 22452 -> 22475, exact; its review: 22475 -> 22492, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22492,
+    # TASK-41286: 22492 -> 22493, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22493,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1902,7 +1907,9 @@ _BUDGETS: dict[str, int] = {
     # TASK-38931 adds the skill report callback (+2).
     # 2026-12-22, TASK-41281 (owner rule: raise by the change's own lines):
     # 4051 -> 4053. A Send waits while a queued agent's request is unsaved.
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4053,
+    # 2026-12-23, TASK-41286 (owner rule: raise by the change's own lines):
+    # 4053 -> 4060 (+7), exact. The agent picker's callbacks.
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4060,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.

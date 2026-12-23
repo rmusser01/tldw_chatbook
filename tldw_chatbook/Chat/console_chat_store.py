@@ -1567,6 +1567,7 @@ class ConsoleChatSession:
     draft: str = ""
     draft_revision: int = 0
     queued_target_definition_id: str | None = None
+    queued_target_name: str = ""
     queued_target_revision: int = 0
     _draft_authored_token: tuple[int, int] | None = field(default=None, repr=False)
     attachment_revision: int = 0

@@ -35,6 +35,7 @@ from tldw_chatbook.Chat.console_prompt_queue import (
     QueueMutationStatus,
     make_prompt_preview,
 )
+from tldw_chatbook.Chat.console_queued_dispatch import REFUSAL_COPY
 from tldw_chatbook.Chat.console_runtime import (
     ConsoleRuntime,
     ConsoleTurnRecoveryEntry,
@@ -394,6 +395,46 @@ def _every_shelf_presentation(derive=derive_prompt_queue_presentation):
             dispatch_recovery_blocked=True,
         ),
     )
+    # ADR-137: agent waits, results held back, a chosen agent, open requests.
+    longest_agent = make_prompt_preview("Quarterly report researcher", cell_budget=20)
+    for count, accepted in ((0, True), (0, False), (1, True), (10, True)):
+        yield (
+            f"draft-agent-{count}-{accepted}",
+            derive(
+                _shelf_snapshot(paused, PromptQueuePauseReason.FAILED, count=count)
+                if count
+                else _shelf_snapshot(PromptQueueMode.DRAINING, count=0),
+                _activity(accepted=accepted, count=count),
+                failed_turn_preview=failed_name if count else None,
+                next_agent=longest_agent,
+                results_held=True,
+            ),
+        )
+    for agent in ("", longest_agent):
+        yield (
+            f"refused-agent-{bool(agent)}",
+            derive(
+                _shelf_snapshot(
+                    paused,
+                    PromptQueuePauseReason.DISPATCH_REFUSED,
+                    count=MAX_CONSOLE_QUEUE_ENTRIES,
+                ),
+                _activity(count=MAX_CONSOLE_QUEUE_ENTRIES, paused=True),
+                next_agent=agent,
+                refusal=max(REFUSAL_COPY.values(), key=len),
+            ),
+        )
+    for review in ("unsaved", "unconfirmed"):
+        yield (
+            f"agent-request-{review}",
+            derive(
+                _shelf_snapshot(
+                    paused, PromptQueuePauseReason.DISPATCH_REFUSED, count=0
+                ),
+                _activity(),
+                agent_review=review,
+            ),
+        )
     yield (
         "unsent-turn-recovery",
         derive(

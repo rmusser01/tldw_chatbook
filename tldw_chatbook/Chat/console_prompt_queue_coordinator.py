@@ -2070,6 +2070,7 @@ class ConsolePromptQueueCoordinator:
                 if await self.delegations.dispatch(session_id, claim):
                     continue
                 return
+            self.delegations.forget_refusal(session_id)
             chain.quiet = False
             chain.current_entry_id = claim.prompt.entry_id
             chain.machine_entry_id = (

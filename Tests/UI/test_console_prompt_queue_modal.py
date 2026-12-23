@@ -57,6 +57,15 @@ class _QueueFacade:
         assert session_id == "pinned-session"
         return self.recovery_turns.get(action)
 
+    def agent_review(self, _session_id: str):
+        return None
+
+    def results_held(self, _session_id: str) -> bool:
+        return False
+
+    def refusal(self, _session_id: str) -> str:
+        return ""
+
     def read_waiting_text(
         self, session_id: str, entry_id: str, *, expected_revision: int
     ):

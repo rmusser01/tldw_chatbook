@@ -21,6 +21,7 @@ from enum import Enum
 from typing import Any, TYPE_CHECKING
 
 from loguru import logger
+from rich.cells import cell_len
 from textual.app import ComposeResult
 from textual.containers import Horizontal
 from textual.css.query import NoMatches
@@ -45,6 +46,7 @@ from tldw_chatbook.Chat.console_display_state import (
 from tldw_chatbook.Chat.message_metadata import is_user_turn
 from tldw_chatbook.Chat.console_prompt_queue import (
     MAX_CONSOLE_QUEUE_ENTRIES,
+    NAMED_QUEUE_REQUIRES_ACTIVE_QUEUE,
     PromptQueueEntryPhase,
     PromptQueueMode,
     PromptQueueMutationResult,
@@ -163,11 +165,42 @@ class ConsolePromptQueuePresentation:
     primary_action: str
     pause_enabled: bool
     turn_recovery_id: str | None = field(default=None, repr=False)
+    manage_enabled: bool = True
+    #: The agent chosen for the unsent draft; "" is Main.
+    next_agent: str = ""
+    results_held: bool = False
 
 
 #: TASK-33621.2: the widest unsent-turn summary that leaves whole Restore and
 #: Discard buttons on an 80-column shelf (80 - 9 - 15, less a margin).
 TURN_RECOVERY_SUMMARY_CELLS = 52
+
+
+#: ADR-137: what the head of the queue waits for.
+_WAIT_LABELS = {
+    "fleet": "Waiting for a free agent",
+    "runtime_child": "Waiting for a free agent",
+    "primary": "Waiting for main-agent capacity",
+}
+#: An accepted request whose launch or transcript row is unsettled.
+AGENT_REVIEW_LABELS = {
+    "unsaved": "Agent request not saved",
+    "unconfirmed": "Agent start not confirmed",
+}
+RESULTS_HELD_COPY = "Results ready; queued prompts have priority"
+AGENT_NAME_CELLS = 20
+#: Manage beside Keep draining, the shelf's widest pair, and a gap.
+SHELF_BUTTON_CELLS = 28
+
+
+def queue_state_label(snapshot: PromptQueueSnapshot, agent_review: str | None) -> str:
+    """Name an agent-related hold, or return "" when there is none."""
+    if agent_review is not None:
+        return AGENT_REVIEW_LABELS[agent_review]
+    head = snapshot.entries[0] if snapshot.entries else None
+    if head is None or snapshot.mode is not PromptQueueMode.DRAINING:
+        return ""
+    return _WAIT_LABELS.get(head.wait_reason or "", "")
 
 
 def turn_recovery_label(
@@ -203,6 +236,10 @@ def derive_prompt_queue_presentation(
     turn_recovery_reason: str = "",
     failed_turn_preview: str | None = None,
     sending: bool = False,
+    next_agent: str = "",
+    results_held: bool = False,
+    agent_review: str | None = None,
+    refusal: str = "",
 ) -> ConsolePromptQueuePresentation:
     """Derive exact visible queue vocabulary from bounded previews only.
 
@@ -234,6 +271,12 @@ def derive_prompt_queue_presentation(
         sending: An Enter is acknowledged on screen but not yet admitted
             (TASK-33620.5): Send reads "Sending..." and refuses, and its
             reason is the queue's, never the empty-draft copy.
+        next_agent: The named agent chosen for the unsent draft, or "". It
+            keeps the shelf visible, so the choice is never out of sight.
+        results_held: Agent results are ready and wait for this queue.
+        agent_review: ``"unsaved"`` or ``"unconfirmed"`` while an accepted
+            agent request holds the queue (ADR-137), even with no entries.
+        refusal: Why the first prompt's agent could not start, or "".
 
     Returns:
         The immutable shelf/composer presentation: Send label and gate, shelf
@@ -267,7 +310,11 @@ def derive_prompt_queue_presentation(
     elif queue_owned:
         send_label = "Queue"
         send_enabled = True
-        send_tooltip = "Queue this draft after the current turn."
+        send_tooltip = (
+            "Queue this draft for the chosen agent."
+            if next_agent
+            else "Queue this draft after the current turn."
+        )
     else:
         send_label = "Send"
         send_enabled = True
@@ -294,7 +341,7 @@ def derive_prompt_queue_presentation(
             pause_label = "Review"
             primary_action = "review"
         elif snapshot.pause_reason is PromptQueuePauseReason.DISPATCH_REFUSED:
-            state_label = "Start refused"
+            state_label = f"Start refused: {refusal}" if refusal else "Start refused"
             pause_label = "Try again"
             primary_action = "toggle-pause"
         elif snapshot.pause_reason is PromptQueuePauseReason.EMERGENCY_STOP:
@@ -317,7 +364,7 @@ def derive_prompt_queue_presentation(
         pause_label = "Pause"
         primary_action = "toggle-pause"
     else:
-        state_label = "Draining"
+        state_label = queue_state_label(snapshot, None) or "Draining"
         pause_label = "Pause"
         primary_action = "toggle-pause"
 
@@ -343,6 +390,22 @@ def derive_prompt_queue_presentation(
         pause_label = "Resume"
         primary_action = "toggle-pause"
         pause_enabled = False
+    elif agent_review is not None:
+        state_label = queue_state_label(snapshot, agent_review)
+        pause_label = "Resume"
+        primary_action = "toggle-pause"
+        pause_enabled = True
+    elif next_agent and not count:
+        state_label = (
+            f"Next prompt goes to {next_agent}"
+            if queue_owned
+            else f"{next_agent} can't be queued during this reply"
+            if activity.occupies_slot
+            else f"{next_agent} needs a running turn"
+        )
+        pause_label = "Use Main"
+        primary_action = "draft-agent"
+        pause_enabled = True
     else:
         pause_enabled = count > 0
     return ConsolePromptQueuePresentation(
@@ -351,7 +414,9 @@ def derive_prompt_queue_presentation(
         send_label=send_label,
         send_enabled=send_enabled,
         send_tooltip=send_tooltip,
-        shelf_visible=(count > 0 or turn_recovery_id is not None)
+        shelf_visible=bool(
+            count > 0 or turn_recovery_id is not None or agent_review or next_agent
+        )
         and not composer_collapsed,
         state_label=state_label,
         paused=snapshot.mode is PromptQueueMode.PAUSED,
@@ -360,6 +425,9 @@ def derive_prompt_queue_presentation(
         primary_action=primary_action,
         pause_enabled=pause_enabled,
         turn_recovery_id=turn_recovery_id,
+        manage_enabled=count > 0 or agent_review is not None,
+        next_agent=next_agent if primary_action != "draft-agent" else "",
+        results_held=results_held and count > 0,
     )
 
 
@@ -460,6 +528,7 @@ class ConsolePromptQueueRegion(Widget):
         self._session_id = ""
         self._presentation: ConsolePromptQueuePresentation | None = None
         self._last_render_key: tuple[Any, ...] | None = None
+        self._summary_cells = 0
         self._on_manage_requested = on_manage_requested
         self._on_primary_requested = on_primary_requested
 
@@ -493,12 +562,18 @@ class ConsolePromptQueueRegion(Widget):
         except NoMatches:
             return True
         summary_text = (
-            presentation.state_label
-            if presentation.primary_action == "turn-recovery" and not presentation.count
-            else f"Queue {presentation.count}/{MAX_CONSOLE_QUEUE_ENTRIES} · "
+            f"Queue {presentation.count}/{MAX_CONSOLE_QUEUE_ENTRIES} · "
             f"{presentation.state_label}"
+            if presentation.count
+            else presentation.state_label
         )
+        if presentation.next_agent:
+            summary_text = f"To {presentation.next_agent} · {summary_text}"
+        self._summary_cells = cell_len(summary_text)
+        self._sync_narrow()
         preview_text = (
+            f" · {RESULTS_HELD_COPY}" if presentation.results_held else ""
+        ) + (
             f' · Next: "{presentation.next_preview}"'
             if presentation.next_preview
             else ""
@@ -520,9 +595,16 @@ class ConsolePromptQueueRegion(Widget):
             pause_label = "Discard"
             pause.disabled = False
             pause.tooltip = "Discard this unsent turn."
+        elif presentation.primary_action == "draft-agent":
+            manage_label = "Change"
+            manage.disabled = False
+            manage.tooltip = "Choose another agent for this draft."
+            pause_label = presentation.pause_label
+            pause.disabled = False
+            pause.tooltip = "Give this draft to Main instead."
         else:
             manage_label = "Manage"
-            manage.disabled = presentation.count == 0
+            manage.disabled = not presentation.manage_enabled
             manage.tooltip = "Open the prompt queue manager."
             pause_label = presentation.pause_label
             pause.disabled = not presentation.pause_enabled
@@ -545,7 +627,12 @@ class ConsolePromptQueueRegion(Widget):
     def on_resize(self) -> None:
         """Drop the optional preview before actions can collide."""
 
-        self.set_class(self.size.width < 92, "-narrow")
+        self._sync_narrow()
+
+    def _sync_narrow(self) -> None:
+        """A summary too long to fit beside the buttons is cut, not they."""
+        limit = max(92, self._summary_cells + SHELF_BUTTON_CELLS)
+        self.set_class(self.size.width < limit, "-narrow")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         presentation = self._presentation
@@ -562,6 +649,13 @@ class ConsolePromptQueueRegion(Widget):
                     self._session_id,
                     presentation.revision,
                     f"turn-recovery:restore:{presentation.turn_recovery_id}",
+                )
+            elif (
+                presentation.primary_action == "draft-agent"
+                and self._on_primary_requested is not None
+            ):
+                self._on_primary_requested(
+                    self._session_id, presentation.revision, "draft-agent:change"
                 )
             elif self._on_manage_requested is not None:
                 self._on_manage_requested(self._session_id, presentation.revision)
@@ -580,6 +674,13 @@ class ConsolePromptQueueRegion(Widget):
                     self._session_id,
                     presentation.revision,
                     f"turn-recovery:discard:{presentation.turn_recovery_id}",
+                )
+            elif (
+                presentation.primary_action == "draft-agent"
+                and self._on_primary_requested is not None
+            ):
+                self._on_primary_requested(
+                    self._session_id, presentation.revision, "draft-agent:main"
                 )
             elif presentation.primary_action == "review":
                 if self._on_manage_requested is not None:
@@ -627,6 +728,7 @@ class ConsolePromptQueueUIController:
         guardian_checker_getter: Callable[[], Any] | None = None,
         append_captured_system_message: Callable[[str, str], Awaitable[None]] | None = None,
         turn_recovery_reason: Callable[[str], str] = lambda _session_id: "",
+        choose_draft_agent: Callable[[str], Awaitable[None]] | None = None,
         sending_accessor: Callable[[str], bool] | None = None,
         precapture: (
             Callable[[str], Awaitable[Callable[[], AbstractContextManager[None]]]]
@@ -671,6 +773,7 @@ class ConsolePromptQueueUIController:
         self._commit_queued_draft = commit_queued_draft
         self._turn_recovery_ids = turn_recovery_ids
         self._turn_recovery_reason = turn_recovery_reason
+        self._choose_draft_agent = choose_draft_agent
         self._restore_turn_recovery = restore_turn_recovery
         self._discard_turn_recovery = discard_turn_recovery
         self._load_recovered_turn = load_recovered_turn
@@ -714,6 +817,19 @@ class ConsolePromptQueueUIController:
 
         if action.startswith("turn-recovery:"):
             await self._handle_turn_recovery_intent(session_id, action)
+            return
+        if action == "draft-agent:change" and self._choose_draft_agent is not None:
+            await self._choose_draft_agent(session_id)
+            return
+        if action == "draft-agent:main":
+            try:
+                self._chat_controller_accessor().store.set_session_queue_target(
+                    session_id, None
+                )
+            except KeyError:
+                return  # The chat closed under the press.
+            await self._sync_ui()
+            self._focus_composer()  # The button it was on is gone.
             return
         if action in {"retry_response", "retry_anyway", "discard", "send_uncompacted"}:
             action_error: BaseException | None = None
@@ -880,6 +996,10 @@ class ConsolePromptQueueUIController:
             sending=bool(
                 self._sending_accessor and self._sending_accessor(session_id)
             ),
+            next_agent=self.draft_agent(session_id),
+            results_held=snapshot.total_count > 0 and self.results_held(session_id),
+            agent_review=self.agent_review(session_id),
+            refusal=self.refusal(session_id),
         )
         runtime = getattr(controller, "_hooks_v2_runtime", None)
         if runtime is not None and runtime.has_received_intents(
@@ -904,6 +1024,64 @@ class ConsolePromptQueueUIController:
                 presentation, send_label="Running", send_enabled=False, send_tooltip=""
             )
         return presentation
+
+    def draft_agent(self, session_id: str) -> str:
+        """The named agent chosen for this chat's unsent draft, or ""."""
+        sessions = self._chat_controller_accessor().store.sessions()
+        session = next((item for item in sessions if item.id == session_id), None)
+        if session is None or session.queued_target_definition_id is None:
+            return ""
+        return make_prompt_preview(
+            session.queued_target_name or "Named agent", cell_budget=AGENT_NAME_CELLS
+        )
+
+    def agent_review(self, session_id: str) -> str | None:
+        """Which unsettled agent request holds this chat's queue, if any."""
+        queue = self._chat_controller_accessor().prompt_queue_coordinator
+        delegations = getattr(queue, "delegations", None)
+        return delegations.review_kind(session_id) if delegations is not None else None
+
+    def refusal(self, session_id: str) -> str:
+        """Why the first agent prompt could not start, or ""."""
+        queue = self._chat_controller_accessor().prompt_queue_coordinator
+        delegations = getattr(queue, "delegations", None)
+        return delegations.refusal(session_id) if delegations is not None else ""
+
+    def results_held(self, session_id: str) -> bool:
+        """Whether agent results wait only because prompts are queued."""
+        wake = getattr(self._chat_controller_accessor(), "fleet_wake", None)
+        return wake is not None and wake.held_for_queue(session_id)
+
+    async def agents(self) -> tuple[tuple[str, str], ...]:
+        """The enabled agents as (definition ID, name), read off the UI loop."""
+        from tldw_chatbook.DB.base_db import run_owned_db_call
+
+        bridge = getattr(self._chat_controller_accessor(), "_agent_bridge", None)
+        database = getattr(bridge, "_db", None)
+        if database is None:
+            raise RuntimeError("agent runtime unavailable")
+        rows = await run_owned_db_call(
+            database, database.list_agent_definitions, enabled_only=True
+        )
+        return tuple((str(row["id"]), str(row["name"])) for row in rows)
+
+    def set_target(
+        self,
+        session_id: str,
+        entry_id: str,
+        *,
+        definition_id: str | None,
+        display_name: str,
+        expected_revision: int,
+    ) -> PromptQueueMutationResult:
+        """Give one waiting prompt to Main or a named agent."""
+        return self._chat_controller_accessor().prompt_queue_coordinator.set_target(
+            session_id,
+            entry_id=entry_id,
+            definition_id=definition_id,
+            display_name=display_name,
+            expected_revision=expected_revision,
+        )
 
     def recovery_turn(
         self, session_id: str, *, action: str
@@ -1435,6 +1613,8 @@ class ConsolePromptQueueUIController:
                 before_admission()
                 return {"_before_admission": before_admission}
 
+            named = self._draft_agent_inputs(controller, session_id, stash, _captured_inputs)
+
             snapshot = controller.prompt_queue_registry.snapshot(session_id)
             activity = controller.activity_for(session_id)
 
@@ -1470,6 +1650,7 @@ class ConsolePromptQueueUIController:
                         expected_revision=snapshot.revision,
                         configuration=configuration,
                         **queue_kwargs(),
+                        **({"_captured_inputs": named} if named is not None else {}),
                     )
                 except (RuntimeError, ValueError) as exc:
                     if _captured_inputs is None:
@@ -1482,6 +1663,8 @@ class ConsolePromptQueueUIController:
                         detail=detail,
                     )
                 if queued.status is QueueMutationStatus.REROUTE_NORMAL_SEND:
+                    if named is not None:
+                        return self._refuse_idle_agent(session_id)
                     return await self._stage_normal_chain(
                         controller,
                         session_id,
@@ -1494,6 +1677,8 @@ class ConsolePromptQueueUIController:
                         _allow_transformed_draft=guardian_redacted,
                     )
                 if queued.applied:
+                    if named is not None:
+                        controller.store.release_session_queue_target(named)
                     if _captured_inputs is None:
                         self._commit_queued_draft(session_id, stash)
                     else:
@@ -1514,6 +1699,8 @@ class ConsolePromptQueueUIController:
                     session_id=session_id,
                     detail=refusal,
                 )
+            if named is not None:
+                return self._refuse_idle_agent(session_id)
             return await self._stage_normal_chain(
                 controller,
                 session_id,
@@ -1532,6 +1719,29 @@ class ConsolePromptQueueUIController:
             await self._append_captured_system_message(text, session_id)
         elif session_id is None or self._chat_controller_accessor().store.active_session_id == session_id:
             await self._append_system_message(text)
+
+    @staticmethod
+    def _draft_agent_inputs(
+        controller: Any, session_id: str, stash: Any, captured_inputs: Any
+    ) -> Any:
+        """The draft's captured inputs, if the user chose an agent for it.
+
+        Text sent without a draft (review feedback) has no such choice.
+        """
+        inputs = captured_inputs
+        read = getattr(controller.store, "session_input_snapshot", None)
+        if inputs is None and stash is not None and callable(read):
+            inputs = read(session_id)
+        return inputs if getattr(inputs, "target_definition_id", None) else None
+
+    def _refuse_idle_agent(self, session_id: str) -> ConsolePromptDispatchResult:
+        """Keep a named agent's prompt when there is no queue to put it in."""
+        self._notify(NAMED_QUEUE_REQUIRES_ACTIVE_QUEUE, "warning")
+        return ConsolePromptDispatchResult(
+            ConsolePromptDispatchStatus.REFUSED,
+            session_id=session_id,
+            detail=NAMED_QUEUE_REQUIRES_ACTIVE_QUEUE,
+        )
 
     def _dispatch_builds_turn(self, session_id: str) -> bool:
         """Whether ``dispatch`` would now capture a turn rather than refuse it.

@@ -40,6 +40,7 @@ from tldw_chatbook.Chat.console_queued_private import PrivateNews
 from tldw_chatbook.Chat.console_queued_wake import (
     REQUEST_MISSING,
     left_branch,
+    off_branch_runs,
     review_after_restart,
     shows,
     wake_source,
@@ -579,6 +580,32 @@ class ConsoleFleetWakeCoordinator:
                 self._pending.get(conversation_id)
                 or self._pending_progress.get(conversation_id)
             )
+
+    def held_for_queue(self, session_id: str) -> bool:
+        """Whether results could reach Main now but for its queued prompts."""
+        conversation_id = self._controller.conversation_id_for_session(session_id)
+        with self._registry_lock:
+            reports = self._pending_progress.get(conversation_id, {})
+            waiting = {run_id: run_id for run_id in self._pending.get(conversation_id, ())}
+            waiting.update((mid, sender.run_id) for mid, sender in reports.items())
+        # One paused chain holds back only its own results.
+        runs = {
+            run_id
+            for item, run_id in waiting.items()
+            if (conversation_id, self._result_chains.get(item)) not in self._paused
+        }
+        # ``_waits_for_branch`` learns a result's branch from a delivery attempt,
+        # and none is made while the queue goes first.
+        # ponytail: an agent started by an agent-result reply has no request row,
+        # so its branch is not seen here; ``queued_wake_sources`` could tell.
+        return bool(
+            runs
+            and runs - off_branch_runs(self._controller.store, session_id)
+            and autowake_enabled()
+            and session_id not in self.delivering_session_ids()
+            and self._recovery_failure_reason is None
+            and not self._waits_for_branch(conversation_id, session_id)
+        )
 
     def delivering_conversation_ids(self) -> tuple[str, ...]:
         """Snapshot conversations occupying automatic delivery slots.

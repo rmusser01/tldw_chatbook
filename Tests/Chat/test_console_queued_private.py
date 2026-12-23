@@ -110,7 +110,7 @@ async def test_result_and_wake_stay_in_memory(chat):
     before = _dump(chat)
     chat.wake.wire()
     run_id = await _run_agent(chat)
-    assert await _settle(lambda: _delivered(chat, run_id), 20)
+    assert await _settle(lambda: _delivered(chat, run_id))
     [request] = chat.gateway.main_requests
     assert "child result" in str(request)
     assert _contents(chat)[-1] == "main answer"
@@ -129,7 +129,7 @@ async def test_agents_a_private_wake_starts_stay_in_memory(chat, monkeypatch):
     )
     run_id = await _run_agent(chat)
     try:
-        assert await _settle(lambda: _delivered(chat, run_id), 20)
+        assert await _settle(lambda: _delivered(chat, run_id))
         assert await _settle(lambda: not chat.wake.delivering_session_ids())
         runs = _private(chat).list_runs(chat.session.id, agent_kind="subagent")
         [started] = [run for run in runs if run["id"] != run_id]
@@ -138,8 +138,8 @@ async def test_agents_a_private_wake_starts_stay_in_memory(chat, monkeypatch):
     finally:
         gate.set()
     await _finish()
-    assert await _settle(lambda: _delivered(chat, started["id"]), 20)
-    assert await _settle(lambda: _save_allowed(chat), 20)
+    assert await _settle(lambda: _delivered(chat, started["id"]))
+    assert await _settle(lambda: _save_allowed(chat))
     assert len(chat.gateway.main_requests) == 3
     [chain] = {
         run["work_chain_id"] for run in _private(chat).list_runs(chat.session.id)
@@ -151,7 +151,7 @@ async def test_agents_a_private_wake_starts_stay_in_memory(chat, monkeypatch):
 async def test_ordinary_work_in_the_same_chat_keeps_its_own_store(chat):
     chat.wake.wire()
     run_id = await _run_agent(chat)
-    assert await _settle(lambda: _delivered(chat, run_id), 20)
+    assert await _settle(lambda: _delivered(chat, run_id))
     assert await _settle(lambda: not chat.wake.delivering_session_ids())
     private = len(_private(chat).list_runs(chat.session.id))
     await chat.controller.submit_draft("and a question", session_id=chat.session.id)
@@ -172,11 +172,11 @@ async def test_closing_during_the_wake_marks_nothing(chat, monkeypatch):
     chat.gateway.release_main.clear()
     chat.wake.wire()
     await _run_agent(chat)
-    assert await _settle(chat.gateway.main_entered.is_set, 20)
+    assert await _settle(chat.gateway.main_entered.is_set)
     close_controller_session(chat.controller, chat.session.id)
     chat.bridge.starting_launches.forget(chat.session.id)
     chat.gateway.release_main.set()
-    assert await _settle(lambda: not chat.wake.delivering_session_ids(), 20)
+    assert await _settle(lambda: not chat.wake.delivering_session_ids())
     assert marked == []
     assert not chat.wake._paused
     assert _dump(chat) == before
@@ -253,7 +253,7 @@ async def test_a_private_wake_cannot_write_into_a_saved_agent(chat, monkeypatch)
         )
         _autowake(monkeypatch, True)
         chat.wake.retry_soon()
-        assert await _settle(lambda: len(turns) == 4, 20)
+        assert await _settle(lambda: len(turns) == 4)
     finally:
         gate.set()
     await _finish()
@@ -272,7 +272,7 @@ async def test_a_private_run_writes_no_log_file(chat, monkeypatch):
     )
     chat.wake.wire()
     run_id = await _run_agent(chat)
-    assert await _settle(lambda: _delivered(chat, run_id), 20)
+    assert await _settle(lambda: _delivered(chat, run_id))
     assert await _settle(lambda: not chat.wake.delivering_session_ids())
     assert logged == []
     await chat.controller.submit_draft("a question", session_id=chat.session.id)
@@ -303,8 +303,8 @@ async def test_a_chat_closed_while_its_results_are_checked_pauses_nothing(
     monkeypatch.setattr(AgentRunsDB, "queued_wake_sources", lost)
     _autowake(monkeypatch, True)
     chat.wake.retry_soon()
-    assert await _settle(lambda: checked, 20)
-    assert await _settle(lambda: not chat.wake.delivering_session_ids(), 20)
+    assert await _settle(lambda: checked)
+    assert await _settle(lambda: not chat.wake.delivering_session_ids())
     assert marked == []
     assert not chat.wake._paused
 
@@ -316,13 +316,13 @@ async def test_save_waits_for_the_wake(chat):
     chat.gateway.release_main.clear()
     chat.wake.wire()
     run_id = await _run_agent(chat)
-    assert await _settle(chat.gateway.main_entered.is_set, 20)
+    assert await _settle(chat.gateway.main_entered.is_set)
     with pytest.raises(TemporarySaveBlocked, match="background agent activity"):
         chat.store.promote_ephemeral_session(chat.session.id)
     assert chat.session.ephemeral
     chat.gateway.release_main.set()
-    assert await _settle(lambda: _delivered(chat, run_id), 20)
-    assert await _settle(lambda: _save_allowed(chat), 20)
+    assert await _settle(lambda: _delivered(chat, run_id))
+    assert await _settle(lambda: _save_allowed(chat))
     assert chat.store.promote_ephemeral_session(chat.session.id)
 
 
@@ -348,8 +348,8 @@ async def test_the_wakes_canvas_turn_does_not_block_save(chat):
     canvas = _canvas(chat)
     chat.wake.wire()
     run_id = await _run_agent(chat)
-    assert await _settle(lambda: _delivered(chat, run_id), 20)
-    assert await _settle(lambda: _save_allowed(chat), 20)
+    assert await _settle(lambda: _delivered(chat, run_id))
+    assert await _settle(lambda: _save_allowed(chat))
     assert _canvas_states(canvas) == {"committed"}  # The wake did offer canvases.
     assert chat.store.promote_ephemeral_session(chat.session.id)
 
@@ -375,7 +375,7 @@ async def test_stopping_the_wake_ends_its_reply_and_frees_save(
     monkeypatch.setattr(chat.gateway, "stream_chat", stream)
     chat.wake.wire()
     await _run_agent(chat)
-    assert await _settle(streaming.is_set, 20)
+    assert await _settle(streaming.is_set)
     if partial:
         assert await _settle(
             lambda: partial in _contents(chat)[-1], 20
@@ -385,13 +385,13 @@ async def test_stopping_the_wake_ends_its_reply_and_frees_save(
         chat.controller.stop_active_run()
     finally:
         gate.set()
-    assert await _settle(lambda: not chat.wake.delivering_session_ids(), 20)
+    assert await _settle(lambda: not chat.wake.delivering_session_ids())
     assert not any(
         row.status == "streaming"
         for row in chat.store.messages_for_session(chat.session.id)
     )
-    assert await _settle(lambda: _save_allowed(chat), 20)
-    assert await _settle(lambda: _canvas_states(canvas) == {"discarded"}, 20)
+    assert await _settle(lambda: _save_allowed(chat))
+    assert await _settle(lambda: _canvas_states(canvas) == {"discarded"})
     assert chat.store.promote_ephemeral_session(chat.session.id)
 
 
@@ -419,12 +419,12 @@ async def test_a_stop_after_the_run_ended_does_not_block_save(chat, monkeypatch,
     if wake:
         chat.wake.wire()
         await _run_agent(chat)
-        assert await _settle(lambda: stopped, 20)
-        assert await _settle(lambda: not chat.wake.delivering_session_ids(), 20)
+        assert await _settle(lambda: stopped)
+        assert await _settle(lambda: not chat.wake.delivering_session_ids())
     else:
         await chat.controller.submit_draft("q", session_id=chat.session.id)
     assert stopped == [True]
-    assert await _settle(lambda: _save_allowed(chat), 20)
+    assert await _settle(lambda: _save_allowed(chat))
     assert not _canvas_states(canvas) & {"open", "ready"}
     assert chat.store.promote_ephemeral_session(chat.session.id)
 
@@ -469,13 +469,13 @@ async def test_save_waits_for_a_wakes_own_agent_to_wind_down(chat, monkeypatch):
     )
     await _run_agent(chat)
     try:
-        assert await _settle(ended.is_set, 20)
+        assert await _settle(ended.is_set)
         await _settle(lambda: not chat.wake.delivering_session_ids(), 5)
         assert not _save_allowed(chat)
     finally:
         gate.set()
     await _finish()
-    assert await _settle(lambda: _save_allowed(chat), 20)
+    assert await _settle(lambda: _save_allowed(chat))
 
 
 async def test_a_retirement_error_leaves_no_save_in_progress(chat, monkeypatch):
@@ -542,7 +542,7 @@ async def test_failed_save_loses_nothing(chat, monkeypatch):
     assert chat.session.ephemeral
     _autowake(monkeypatch, True)
     chat.wake.retry_soon()
-    assert await _settle(lambda: _delivered(chat, run_id), 20)
+    assert await _settle(lambda: _delivered(chat, run_id))
     assert len(chat.gateway.main_requests) == 1
 
 
@@ -580,8 +580,8 @@ async def test_agents_of_a_private_wake_cannot_report_progress(chat, monkeypatch
     _scripted_main(chat, monkeypatch, spawn, "started", spawn, "started too")
     chat.wake.wire()
     run_id = await _run_agent(chat)
-    assert await _settle(lambda: _delivered(chat, run_id), 20)
-    assert await _settle(lambda: len(chat.gateway.child_requests) == 2, 20)
+    assert await _settle(lambda: _delivered(chat, run_id))
+    assert await _settle(lambda: len(chat.gateway.child_requests) == 2)
     await _finish()
     assert bound == []
 
@@ -642,7 +642,7 @@ async def test_a_result_with_a_lost_signal_is_delivered_once(chat, monkeypatch):
     )
     chat.wake.wire()
     run_id = await _run_agent(chat)
-    assert await _settle(lambda: _delivered(chat, run_id), 20)
+    assert await _settle(lambda: _delivered(chat, run_id))
     chat.wake.retry_soon()
     assert await _quiet(lambda: len(chat.gateway.main_requests) > 1, 0.7)
 
@@ -661,7 +661,7 @@ async def test_an_unread_store_is_read_again_at_the_next_change(chat, monkeypatc
     run_id = await _run_agent(chat)
     assert await _settle(lambda: not failures)
     chat.wake.retry_soon()
-    assert await _settle(lambda: _delivered(chat, run_id), 20)
+    assert await _settle(lambda: _delivered(chat, run_id))
 
 
 async def test_an_unproven_end_wakes_nothing(chat, monkeypatch):
@@ -705,9 +705,9 @@ async def test_its_own_wake_can_continue_a_private_agent(chat, monkeypatch):
     )
     _autowake(monkeypatch, True)
     chat.wake.retry_soon()
-    assert await _settle(lambda: len(chat.gateway.child_requests) == 2, 20)
+    assert await _settle(lambda: len(chat.gateway.child_requests) == 2)
     await _finish()
     runs = _private(chat).list_runs(chat.session.id, agent_kind="subagent")
     [resumed] = [run for run in runs if run["resumed_from_run_id"]]
     assert resumed["resumed_from_run_id"] == run_id
-    assert await _settle(lambda: not chat.wake.delivering_session_ids(), 20)
+    assert await _settle(lambda: not chat.wake.delivering_session_ids())

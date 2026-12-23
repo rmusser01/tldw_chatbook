@@ -6469,7 +6469,9 @@ class ConsoleChatController:
                 with seal_pending_queue_capture(self, session, configuration):
                     if target_id is not None and (
                         _captured_inputs.session_id != session_id
-                        or not self.store.session_inputs_are_current(_captured_inputs)
+                        or not self.store.session_inputs_are_current(
+                            _captured_inputs, include_draft=False
+                        )
                     ):
                         result = self._invalid_queue_mutation(
                             session_id, "Console agent selection changed. Send again."
@@ -6480,6 +6482,9 @@ class ConsoleChatController:
                             text=clean_text,
                             expected_revision=expected_revision,
                             custody_request=request,
+                            target_display_name=(
+                                _captured_inputs.target_name if target_id else ""
+                            ),
                         )
             except BaseException:
                 if self.prompt_queue_registry.custody_request(session_id, request.turn_id) is None:
@@ -7019,8 +7024,11 @@ class ConsoleChatController:
         same edge the drain (and the badge it stamps) fires on.
 
         Returns:
-            True while any live session's fleet still owes a drain.
+            True while any live session's fleet still owes a drain, or its
+            queue is launching an agent or waits for a slot (ADR-137).
         """
+        if self.prompt_queue_coordinator.delegations.active():
+            return True
         bridge = self._agent_bridge
         checker = (
             getattr(bridge, "has_unsettled_children", None)
@@ -7029,9 +7037,13 @@ class ConsoleChatController:
         )
         if not callable(checker):
             return False
+        fleets = getattr(bridge, "_fleet_coordinators", {})
         for session in self.store.sessions():
             try:
-                if checker(self._agent_conversation_id(session.id)):
+                conversation_id = self._agent_conversation_id(session.id)
+                fleet = fleets.get(conversation_id)
+                # A reserved agent counts before its thread enters its scope.
+                if checker(conversation_id) or (fleet and fleet.live_count()):
                     return True
             except Exception as exc:  # noqa: BLE001 -- a UI timer must never crash on a read
                 logger.debug(

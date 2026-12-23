@@ -48,6 +48,7 @@ from ...Widgets.Console import console_speech_controls as speech_module
 from ...Widgets.Console.console_composer_bar import ConsoleComposerBar
 from ...Widgets.Console.console_composer_menu_modal import (
     ACTION_IMPROVE_CURRENT_DRAFT,
+    ACTION_QUEUE_AGENT,
     build_composer_menu_entries,
 )
 from ...Widgets.Console.console_transcript import ConsoleTranscript
@@ -86,8 +87,10 @@ _MENU_ACTION_ABSENT_COPY = {
     ACTION_IMPROVE_CURRENT_DRAFT: (
         "Write a draft first — Improve works on the unsent message."
     ),
+    ACTION_QUEUE_AGENT: (
+        "Available while your own prompt is being answered or prompts are queued."
+    ),
 }
-
 
 
 def sync_dictation_presentation(screen: Any, composer: ConsoleComposerBar) -> None:
@@ -806,7 +809,11 @@ def composer_menu_state(screen: Any) -> dict[str, Any]:
     preferences = (
         session.prompt_mixin_preferences.preferences if session is not None else None
     )
+    controller = getattr(screen, "_console_chat_controller", None)
+    has_queue = session is not None and controller is not None
     return {
+        "queue_open": has_queue and _queue_takes_prompts(controller, session.id),
+        "queue_agent": screen._prompt_queue.draft_agent(session.id) if has_queue else "",
         "mixin_count": sum(row.enabled for row in preferences.entries)
         if preferences is not None
         else None,
@@ -822,6 +829,46 @@ def composer_menu_state(screen: Any) -> dict[str, Any]:
             composer is not None and composer.improvement_undo_available
         ),
     }
+
+
+def _queue_takes_prompts(controller: Any, session_id: str) -> bool:
+    """Whether a prompt sent now would be queued, so an agent can be chosen."""
+    return bool(
+        controller.activity_for(session_id).accepted_live_turn
+        or controller.prompt_queue_registry.snapshot(session_id).total_count
+    )
+
+
+async def choose_draft_agent(screen: Any, session_id: str) -> None:
+    """Let the user choose who gets this chat's next queued prompt (ADR-137).
+
+    Args:
+        screen: The Console screen.
+        session_id: The chat whose draft the choice belongs to.
+    """
+    from ...Widgets.Console.console_queue_agent_modal import ConsoleQueueAgentModal
+
+    store = screen._ensure_console_chat_store()
+    try:
+        agents = await screen._prompt_queue.agents()
+        current = store.session_input_snapshot(session_id).target_definition_id
+    except Exception as exc:  # noqa: BLE001 - a failed read or closed chat keeps the choice
+        logger.warning("queue agents unavailable error_type={}", type(exc).__name__)
+        screen.app_instance.notify("Agents could not be read.", severity="warning")
+        return
+    if not screen._console_may_open_dialog():
+        return
+
+    def apply(choice: tuple[str | None, str] | None) -> None:
+        if choice is not None:
+            try:
+                store.set_session_queue_target(session_id, *choice)
+            except KeyError:
+                return  # The chat closed under the list.
+            screen.run_worker(screen._prompt_queue._sync_ui(), exclusive=False)
+        screen._focus_console_composer_if_needed(force=True)
+
+    screen.app.push_screen(ConsoleQueueAgentModal(agents, current=current), apply)
 
 
 def _save_chat_capture(screen: Any) -> tuple[bool | None, bool | None]:
@@ -1110,7 +1157,11 @@ async def _dispatch_console_draft_send(
             from tldw_chatbook.Agents.full_agent_tools_upgrade import FullAgentToolsCheckPending
             from tldw_chatbook.Chat.console_prompt_mixin_models import mixin_refusal_copy
             copy = mixin_refusal_copy(error) or "Draft or chat changed; Send again."
-            if isinstance(error, FullAgentToolsCheckPending):  # TASK-43755
+            from tldw_chatbook.Chat.console_prompt_queue import NAMED_QUEUE_REQUIRES_ACTIVE_QUEUE
+            if (
+                isinstance(error, FullAgentToolsCheckPending)  # TASK-43755
+                or str(error) == NAMED_QUEUE_REQUIRES_ACTIVE_QUEUE
+            ):
                 copy = str(error)
             self.app_instance.notify(copy, severity="warning")
             return False

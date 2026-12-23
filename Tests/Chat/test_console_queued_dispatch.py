@@ -1,8 +1,10 @@
 """How the queue sends named entries: order, transcript, waits and review."""
 
 # ruff: noqa: F811 - fixtures are imported by name
+import ast
 import asyncio
 import sqlite3
+from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 
@@ -587,6 +589,78 @@ async def test_refused_launch_returns_to_the_head_paused(rig, agent):
     assert (snapshot.mode, snapshot.pause_reason, snapshot.waiting_count) == (
         PromptQueueMode.PAUSED, PromptQueuePauseReason.DISPATCH_REFUSED, 2,
     )
+    delegations = rig.controller.prompt_queue_coordinator.delegations
+    assert delegations.refusal(rig.session.id) == "this chat's model is not ready"
+    # A prompt given to Main instead has nothing left to explain.
+    registry = rig.controller.prompt_queue_registry
+    assert registry.set_target(
+        rig.session.id, entry_id=snapshot.entries[0].entry_id, definition_id=None,
+        display_name="Main agent", expected_revision=snapshot.revision,
+    ).applied
+    assert delegations.refusal(rig.session.id) == ""
+
+
+async def test_a_refusal_is_told_only_for_the_prompt_and_agent_it_happened_to(
+    rig, agent
+):
+    agent.outcomes = ["refused:definition_unavailable"]
+    _queue(rig, "@first task", "@second task")
+    await _resume(rig)
+    delegations = rig.controller.prompt_queue_coordinator.delegations
+    registry, session_id = rig.controller.prompt_queue_registry, rig.session.id
+    assert delegations.refusal(session_id)
+    [first, _second] = _snapshot(rig).entries
+
+    def give(definition_id, name):
+        assert registry.set_target(
+            session_id, entry_id=first.entry_id, definition_id=definition_id,
+            display_name=name, expected_revision=_snapshot(rig).revision,
+        ).applied
+
+    give("another-agent", "other")
+    assert delegations.refusal(session_id) == ""
+    give(rig.definition_id, "reviewer")
+    assert delegations.refusal(session_id)
+    assert registry.edit(
+        session_id, entry_id=first.entry_id, text="another task",
+        expected_revision=_snapshot(rig).revision,
+    ).applied
+    assert delegations.refusal(session_id) == ""
+    assert registry.remove(
+        session_id, entry_id=first.entry_id, expected_revision=_snapshot(rig).revision
+    ).applied
+    assert delegations.refusal(session_id) == ""
+
+
+async def test_every_refusal_the_user_can_act_on_has_words():
+    """A new refusal code needs a line here or in REFUSAL_COPY."""
+    from tldw_chatbook.Agents import agent_routing, queued_child_launch
+    from tldw_chatbook.Chat import console_queued_delegation
+
+    def words(node):
+        if isinstance(node, ast.IfExp):
+            return words(node.body) | words(node.orelse)
+        return {node.value} if isinstance(node, ast.Constant) else set()
+
+    codes = set()
+    for module in (agent_routing, queued_child_launch, console_queued_delegation):
+        for call in ast.walk(ast.parse(Path(module.__file__).read_text("utf-8"))):
+            if not isinstance(call, ast.Call):
+                continue
+            name = getattr(call.func, "id", getattr(call.func, "attr", ""))
+            if name in {"_Refused", "RoutingError"}:
+                codes |= words(call.args[0])
+            elif name == "_abandon":
+                codes |= words(call.args[1])
+            elif call.args and words(call.args[0]) == {"refused"}:
+                for keyword in call.keywords:
+                    codes |= words(keyword.value) if keyword.arg == "reason" else set()
+    unexplained = {
+        "conversation_closing", "queued_launch_failed", "queued_launch_stopped",
+        "emergency_stop", "queued_acceptance_rolled_back",
+        "override_disabled",  # Only for a model's own spawn arguments.
+    }
+    assert codes - unexplained == set(dispatch.REFUSAL_COPY) - {"staged_sources"}
 
 
 async def test_cancelled_drain_keeps_the_launch_and_pauses_the_rest(rig, agent):
@@ -656,3 +730,41 @@ async def test_closing_a_private_chat_with_an_unsaved_row_frees_its_save(
         rig.store.temporary_save_fence.require_unheld(rig.session)
     rig.controller.prompt_queue_coordinator.shutdown()
     rig.store.temporary_save_fence.require_unheld(rig.session)
+
+
+# --- what the screen is told ------------------------------------------------
+
+
+async def test_a_launch_with_no_main_turn_keeps_the_screen_refreshing(rig):
+    """After Resume nothing else repaints the strip or the agent's row."""
+    told = []
+    rig.controller._fleet_wake.delivery_ui_hook = told.append
+    refreshing = rig.controller.fleet_has_unsettled_children
+    rig.gateway.child_gate, resolving = Event(), asyncio.Event()
+
+    async def hold():
+        resolving.set()
+        assert refreshing()  # Starting: no agent exists yet.
+        assert told == [rig.session.id]
+
+    rig.gateway.on_resolve = hold
+    _queue(rig, "@review the parser")
+    assert not refreshing()
+    await _resume(rig)
+    assert resolving.is_set()
+    assert told == [rig.session.id] * 2  # Once more when the agent is there.
+    assert refreshing()
+    rig.gateway.child_gate.set()
+    await _finish()
+    await _idle(rig)
+    assert not refreshing()
+
+
+async def test_a_wait_for_a_slot_keeps_the_screen_refreshing(rig, agent):
+    agent.outcomes = ["fleet", "fleet"]
+    agent.fleet.reserve("busy", None)
+    _queue(rig, "@review the parser")
+    await _resume(rig)
+    assert rig.controller.prompt_queue_coordinator.delegations.waiting(rig.session.id)
+    agent.fleet._live_ids.clear()  # Only the wait itself is left to report.
+    assert rig.controller.fleet_has_unsettled_children()

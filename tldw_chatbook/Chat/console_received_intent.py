@@ -46,6 +46,7 @@ class ConsoleSessionInputSnapshot:
     )
     target_definition_id: str | None = None
     target_revision: int = 0
+    target_name: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,11 +130,38 @@ def _input_session_locked(
     return session
 
 
+def _same_target(
+    session: ConsoleChatSession, snapshot: ConsoleSessionInputSnapshot
+) -> bool:
+    return (session.queued_target_definition_id, session.queued_target_revision) == (
+        snapshot.target_definition_id,
+        snapshot.target_revision,
+    )
+
+
 class ConsoleReceivedIntentInputMixin:
     """Input checks on the store's existing session objects and admission lock."""
 
+    def release_session_queue_target(
+        self: ConsoleChatStore, snapshot: ConsoleSessionInputSnapshot
+    ) -> None:
+        """Send what follows an accepted prompt to Main, unless re-chosen since."""
+        with self._preparation_lock:
+            session = _input_session_locked(self, snapshot)
+            if (
+                session is not None
+                and snapshot.target_definition_id is not None
+                and _same_target(session, snapshot)
+            ):
+                session.queued_target_definition_id = None
+                session.queued_target_name = ""
+                session.queued_target_revision += 1
+
     def set_session_queue_target(
-        self: ConsoleChatStore, session_id: str, definition_id: str | None
+        self: ConsoleChatStore,
+        session_id: str,
+        definition_id: str | None,
+        name: str = "",
     ) -> None:
         """Set the authored target in the same custody as the unsent draft."""
         from .console_turn_preparation import _validate_optional_identifier
@@ -141,9 +169,11 @@ class ConsoleReceivedIntentInputMixin:
         _validate_optional_identifier(definition_id, "queue target")
         with self._preparation_lock:
             session = self._session_or_raise(session_id)
-            if session.queued_target_definition_id != definition_id:
+            # Choosing the same agent again is a new choice, for the next prompt.
+            if definition_id or session.queued_target_definition_id is not None:
                 session.queued_target_definition_id = definition_id
                 session.queued_target_revision += 1
+            session.queued_target_name = name if definition_id is not None else ""
 
     def set_session_draft(
         self,
@@ -267,6 +297,7 @@ class ConsoleReceivedIntentInputMixin:
                 tool_overrides=session.tool_overrides,
                 target_definition_id=session.queued_target_definition_id,
                 target_revision=session.queued_target_revision,
+                target_name=session.queued_target_name,
             )
 
     def session_inputs_are_current(
@@ -277,6 +308,9 @@ class ConsoleReceivedIntentInputMixin:
 
         Args:
             snapshot: The original received input snapshot.
+            include_draft: Also require the unsent draft, and the agent chosen
+                for it, to be unchanged. A pressed prompt keeps its own copy of
+                both, so the user may go on to the next one.
 
         Returns:
             Whether the original live source and every captured input still match.
@@ -302,11 +336,10 @@ class ConsoleReceivedIntentInputMixin:
                 == snapshot.generation_settings_revision
                 and session.context_policy_revision == snapshot.context_policy_revision
                 and session.identity_revision == snapshot.identity_revision
-                and session.queued_target_definition_id == snapshot.target_definition_id
-                and session.queued_target_revision == snapshot.target_revision
                 and (
                     not include_draft
-                    or (session.draft_revision == snapshot.draft_revision
+                    or (_same_target(session, snapshot)
+                        and session.draft_revision == snapshot.draft_revision
                         and session.draft == snapshot.draft)
                 )
                 and session.attachment_revision == snapshot.attachment_revision
@@ -334,20 +367,18 @@ class ConsoleReceivedIntentInputMixin:
         """
         with self._preparation_lock:
             session = _input_session_locked(self, snapshot)
+            if session is None:
+                return False
+            if queued:
+                self.release_session_queue_target(snapshot)
             if (
-                session is None
-                or session.draft_revision != snapshot.draft_revision
+                session.draft_revision != snapshot.draft_revision
                 or session.draft != snapshot.draft
-                or session.queued_target_definition_id != snapshot.target_definition_id
-                or session.queued_target_revision != snapshot.target_revision
             ):
                 return False
             changed = _replace_session_draft_locked(session, "")
             if not changed:
                 session.draft_revision += 1
-            if queued and session.queued_target_definition_id is not None:
-                session.queued_target_definition_id = None
-                session.queued_target_revision += 1
         # Original handoff effects stay outside the input/admission lock.
         self._publish_session_draft_handoff(session, "")
         return True

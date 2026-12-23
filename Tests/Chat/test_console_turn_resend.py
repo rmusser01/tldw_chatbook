@@ -659,6 +659,29 @@ async def test_refused_echo_resend_keeps_the_draft_when_the_send_path_refuses(
     assert console.store.session_draft(console.session_id) == "hello there"
 
 
+@pytest.mark.asyncio
+async def test_refused_echo_resend_waits_while_the_draft_is_for_an_agent(
+    tmp_path, databases
+):
+    """That message was for Main, so a chosen agent must not get it (ADR-137)."""
+    from tldw_chatbook.Chat.console_turn_resend import RESEND_AGENT_CHOSEN_COPY
+
+    console = _console(tmp_path, databases, "blocked")
+    await console.controller.submit_draft("hello there")
+    echo = _user(console)
+    console.store.set_session_queue_target(console.session_id, "agent-1", "researcher")
+
+    async def dispatch(*_args):
+        raise AssertionError("not sent")
+
+    copy = await resend_refused_echo(
+        echo, store=console.store, runtime=None, composer=_Composer(), dispatch=dispatch
+    )
+
+    assert copy == RESEND_AGENT_CHOSEN_COPY
+    assert _user(console).id == echo.id
+
+
 # --- every normal send gate applies ----------------------------------------
 
 

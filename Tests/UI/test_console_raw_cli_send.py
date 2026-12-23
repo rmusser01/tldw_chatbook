@@ -557,7 +557,7 @@ def _bind_visible_send_contract(screen, stash=None):
         _first_send_source_scope=nullcontext
     )
     screen._ui_responsiveness_monitor = lambda: None
-    screen._answer_pending_question_with_draft = lambda _draft: False
+    screen._answer_pending_question_with_draft = lambda *_args: False
     screen._send_console_message_from_visible_action_observed = MethodType(
         ChatScreen._send_console_message_from_visible_action_observed, screen
     )

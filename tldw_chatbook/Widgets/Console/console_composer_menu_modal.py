@@ -23,6 +23,7 @@ from tldw_chatbook.Chat.console_ephemeral import (
     SAVE_CHAT_LABEL,
     blocked_reason,
 )
+from tldw_chatbook.Utils.input_validation import escape_markup
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 #: Action ids returned by the menu. Stable strings, not indexes: the
@@ -50,6 +51,8 @@ ACTION_LIBRARY_ACCESS = "library-access"
 #: temporary-chat block needs no translation layer.
 ACTION_SAVE_CHATBOOK = "save-chatbook"
 ACTION_PROMPTS = "prompts"
+#: ADR-137: who gets the next queued prompt.
+ACTION_QUEUE_AGENT = "queue-agent"
 ACTION_IMPROVE_CURRENT_DRAFT = "improve-current-draft"
 ACTION_SAVE_PROMPT_DRAFT = "save-prompt-draft"
 ACTION_UNDO_PROMPT_IMPROVEMENT = "undo-prompt-improvement"
@@ -75,6 +78,8 @@ def build_composer_menu_entries(
     save_enables_capture: bool | None = None,
     next_send_capture: bool | None = None,
     mixin_count: int | None = 0,
+    queue_open: bool = False,
+    queue_agent: str = "",
 ) -> tuple[ComposerMenuEntry, ...]:
     """Build the menu rows for the current composer state.
 
@@ -106,6 +111,8 @@ def build_composer_menu_entries(
         next_send_capture: The chat's one-time Next send Capture choice, or
             None. Promotion keeps it and it outranks the chat's setting for
             one send, so when it differs the hint names that send.
+        queue_open: Whether a prompt sent now would be queued.
+        queue_agent: The named agent chosen for the draft, or "" for Main.
 
     Returns:
         The menu entries in display order.
@@ -154,6 +161,17 @@ def build_composer_menu_entries(
             if mixin_count is not None
             else "Prompts · choices unavailable…",
             "Browse saved Prompts and Recipes; manage enabled mix-ins for this chat",
+        ),
+        *(
+            (
+                ComposerMenuEntry(
+                    ACTION_QUEUE_AGENT,
+                    f"Agent for next prompt: {escape_markup(queue_agent or 'Main')}…",
+                    "Give the next queued prompt to Main or one of your agents",
+                ),
+            )
+            if queue_open or queue_agent
+            else ()
         ),
         ComposerMenuEntry(
             # CN-03 (TASK-2154.13): this entry opens the file picker
@@ -318,6 +336,8 @@ class ConsoleComposerMenuModal(SafeModalDismissMixin, ModalScreen["str | None"])
         save_enables_capture: bool | None = None,
         next_send_capture: bool | None = None,
         mixin_count: int | None = 0,
+        queue_open: bool = False,
+        queue_agent: str = "",
         **kwargs: Any,
     ) -> None:
         """Initialize the menu.
@@ -337,6 +357,8 @@ class ConsoleComposerMenuModal(SafeModalDismissMixin, ModalScreen["str | None"])
                 when unknown.
             next_send_capture: The one-time Next send Capture choice, which
                 the Save chat hint names when it differs.
+            queue_open: Whether a prompt sent now would be queued.
+            queue_agent: The named agent chosen for the draft, or "".
             **kwargs: Forwarded to ``ModalScreen``.
         """
         super().__init__(**kwargs)
@@ -349,6 +371,8 @@ class ConsoleComposerMenuModal(SafeModalDismissMixin, ModalScreen["str | None"])
             save_enables_capture=save_enables_capture,
             next_send_capture=next_send_capture,
             mixin_count=mixin_count,
+            queue_open=queue_open,
+            queue_agent=queue_agent,
         )
 
     def compose(self) -> ComposeResult:

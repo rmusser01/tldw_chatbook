@@ -45,6 +45,9 @@ TURN_CHANGED_COPY = "Turn changed before replay; try again."
 RESEND_COMPOSER_BUSY_COPY = (
     "Send or clear the composer draft before resending this message."
 )
+RESEND_AGENT_CHOSEN_COPY = (
+    "Set the next prompt back to the Main agent before resending this message."
+)
 RESEND_STAGED_ATTACHMENTS_COPY = (
     "Send or remove the staged attachments before resending this message."
 )
@@ -532,6 +535,8 @@ async def resend_refused_echo(
         Refusal copy when nothing was handed to the send path, else ``None``.
     """
     session_id = store.session_id_for_message(echo.id)
+    if store.session_input_snapshot(session_id).target_definition_id is not None:
+        return RESEND_AGENT_CHOSEN_COPY  # This was a message to Main (ADR-137).
     recovery = _matching_recovery(runtime, session_id, echo)
     draft = recovery.draft if recovery is not None else echo.content
     composer_text = composer.draft_text() if composer is not None else ""

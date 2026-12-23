@@ -357,6 +357,50 @@ async def test_named_draft_carries_exact_target_into_queue_and_resets(received_w
     assert store.session_input_snapshot(session.id).target_definition_id is None
 
 
+@pytest.mark.parametrize(
+    "next_choice",
+    [None, ("other-id", "Hunter"), (None, "")],
+    ids=["types-on", "another-agent", "use-main"],
+)
+async def test_named_draft_shows_its_agents_name_and_lets_the_user_type_on(
+    received_workspace, monkeypatch, next_choice
+):
+    """The next prompt, or its agent, must not refuse or rename this one."""
+    case = received_workspace
+    store, session, controller = case.store, case.session, case.controller
+    store.set_session_draft(session.id, "named task", authored_token=(5, 1))
+    store.set_session_queue_target(session.id, "definition-id", "Researcher")
+    registry = controller.prompt_queue_registry
+    before = registry.begin_chain(
+        session.id, context_epoch=store.conversation_context_epoch(session.id),
+        expected_revision=registry.snapshot(session.id).revision,
+    ).snapshot
+    original_admission = controller.hook_admission_reason
+
+    async def type_on():
+        store.set_session_draft(session.id, "named task, then more", authored_token=(5, 2))
+        if next_choice is not None:
+            store.set_session_queue_target(session.id, *next_choice)
+        return await original_admission()
+
+    monkeypatch.setattr(controller, "hook_admission_reason", type_on)
+    intent = _stock_intent(case, queue_revision=before.revision)
+    intent = replace(intent, _pressed_inputs=intent.inputs)
+    case.runtime.accept_received_intent(intent)
+    result = await _outcome(case.runtime._turn_custody[intent.turn_id])
+
+    assert getattr(result, "applied", result) is True
+    entry, = registry.snapshot(session.id).entries
+    assert (entry.target_definition_id, entry.target_display_name) == (
+        "definition-id", "Researcher",
+    )
+    # The choice belonged to the accepted prompt, so what follows goes to Main
+    # unless the user has chosen again since.
+    expected = next_choice[0] if next_choice else None
+    assert store.session_input_snapshot(session.id).target_definition_id == expected
+    assert "then more" in store.session_draft(session.id)
+
+
 async def test_named_draft_never_reroutes_to_main_when_queue_ends(
     received_workspace, monkeypatch
 ):

@@ -40,6 +40,20 @@ def shows(store: Any, session_id: str, sources: Collection[str] | None) -> bool:
     return shown.issuperset(sources)
 
 
+def off_branch_runs(store: Any, session_id: str) -> set[str]:
+    """The runs whose queued request is on a branch the chat does not show."""
+
+    def runs(rows: Iterable[Any]) -> set[str]:
+        return {
+            row.metadata.delegated_run_id
+            for row in rows
+            if row.metadata is not None and row.metadata.delegated_run_id
+        }
+
+    every = runs(store._nodes_by_session.get(session_id, {}).values())
+    return every - runs(store._messages_by_session.get(session_id, ()))
+
+
 def wake_source(
     sources: Mapping[str, frozenset[str] | None],
     message_ids: Iterable[str],
