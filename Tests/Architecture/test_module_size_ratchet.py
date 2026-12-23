@@ -2476,7 +2476,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-23, TASK-48402 review round 10 (same rule): 4333 -> 4355 (+22),
     # exact. A reply ending in a call it never finished ends without it in
     # its final text, history row and final checkpoint round alike.
-    "tldw_chatbook/Agents/agent_runtime.py": 4355,
+    # 2026-12-23, TASK-48402 review round 11 (same rule): 4355 -> 4357 (+2),
+    # exact. A reply that was only a cut-off call is an empty turn, and its
+    # retry diagnostic says it ended inside an unfinished tool call.
+    "tldw_chatbook/Agents/agent_runtime.py": 4357,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.

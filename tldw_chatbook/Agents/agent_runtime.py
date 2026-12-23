@@ -3073,7 +3073,7 @@ def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
     """A turn without tool calls: late Stop, empty-turn guard, final continuation."""
     if state.calls:
         return None
-    raw_text = state.turn.text  # an only-a-cut-off-call reply is not empty
+    raw_text = state.turn.text  # for the diagnostic; the guard reads the cut text
     state.turn = _without_cut_off_call(state.turn)
     deps, turn, config = state.deps, state.turn, state.config
     # A Stop can land while this (tool-call-free) turn was still
@@ -3098,7 +3098,7 @@ def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
     # checkpoint in flight, a shape the validators were never written
     # for. Skipping persistence here also keeps blank model steps out
     # of the transcript and the run log.
-    if not str(raw_text or "").strip():
+    if not str(turn.text or "").strip():
         state.consecutive_empty_turns += 1
         if state.consecutive_empty_turns >= EMPTY_TURN_LIMIT:
             state.add(
@@ -3112,14 +3112,16 @@ def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
                 ),
             )
             return _loop_outcome(state, RUN_STUCK)
+        source = f"'{state.active_provider}' model '{config.model}'"
         _trace(
             state,
             STEP_MODEL_ERROR,
             summary=(
-                f"Empty response from '{state.active_provider}' "
-                f"model '{config.model}'; retrying "
-                f"({state.consecutive_empty_turns} of {EMPTY_TURN_LIMIT})"
-            ),
+                f"Reply from {source} ended inside an unfinished tool call"
+                if str(raw_text or "").strip()
+                else f"Empty response from {source}"
+            )
+            + f"; retrying ({state.consecutive_empty_turns} of {EMPTY_TURN_LIMIT})",
             status="failed",
             field_states={"payload": "omitted"},
             sensitivity="diagnostic",
@@ -3208,7 +3210,7 @@ def _phase_record_model_turn(state: LoopState) -> RunOutcome | None:
         )
     if not calls:
         # Emptiness was already classified by `_phase_settle_text_turn`
-        # (review I2), so a turn reaching here has real text.
+        # (review I2) on the cut text, so a turn reaching here has real text.
         state.consecutive_empty_turns = 0
         kept = turn.synthetic_text and state.kept_answer  # fallback copy loses
         return _loop_outcome(
