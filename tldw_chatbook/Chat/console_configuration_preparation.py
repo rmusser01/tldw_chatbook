@@ -2614,6 +2614,16 @@ async def capture_mounted_configuration_owned(
         _class_slot(owner, "_build_console_turn_execution_context"),
         _class_slot(owner, "_build_console_turn_capture_selection"),
     )
+    # The UI owns the answer to "is this the stock capture seam"; Chat only asks.
+    # Validate the mounted adapter before any no-runtime fallback reads it.
+    stock = turn_admission.stock_mounted_capture(owner)
+    if stock is None:
+        return None
+    selector, stock_still_current = stock
+    adapter = owner._scratch_snapshot_provider
+    if not stock_still_current(adapter):  # a custom scratch provider keeps fallback
+        return None
+    screen = adapter.args[0]
     runtime = getattr(controller, "_hooks_v2_runtime", None)
     if runtime is not None:
         resolved_app = runtime._app
@@ -2622,10 +2632,7 @@ async def capture_mounted_configuration_owned(
     else:
         resolved_app = getattr(owner, "app_instance", None)
         if resolved_app is None:
-            mounted_adapter = getattr(owner, "_scratch_snapshot_provider", None)
-            mounted_args = getattr(mounted_adapter, "args", ())
-            if mounted_args:
-                resolved_app = getattr(mounted_args[0], "app_instance", None)
+            resolved_app = getattr(screen, "app_instance", None)
     store = controller.store
     cold_preparation = None
     if not standard_console_configuration_sources(
@@ -2639,15 +2646,6 @@ async def capture_mounted_configuration_owned(
         )
         if cold_preparation is None or cold_preparation.trust_source is None:
             return None
-    # The UI owns the answer to "is this the stock capture seam"; Chat only asks.
-    stock = turn_admission.stock_mounted_capture(owner)
-    if stock is None:
-        return None
-    selector, stock_still_current = stock
-    adapter = owner._scratch_snapshot_provider
-    if not stock_still_current(adapter):  # a custom scratch provider keeps fallback
-        return None
-    screen = adapter.args[0]
     runtime_accessor = screen._console_runtime
     runtime_slot = _class_slot(screen, "_console_runtime")
     selection = selector(session_id, scratch_owner=controller._scratch_spaces)
