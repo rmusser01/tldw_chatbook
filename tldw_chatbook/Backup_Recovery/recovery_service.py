@@ -200,6 +200,14 @@ _ISSUE_MESSAGES = {
         "Select required safety-copy files, then review restore again. "
         "The before-replacement copy needs these preserved files to recover your current data."
     ),
+    "credential_store_unavailable": (
+        "This backup contains saved passwords, and Chatbook could not use a system "
+        "keyring to put them in. Nothing was changed. Unlock the keyring, or set one "
+        "up, then try again. A profile that was restored separately never uses the "
+        "keyring: start your normal Chatbook to replace data. Without a keyring, "
+        "restore into a separate profile, or leave out the data group that holds "
+        "the passwords."
+    ),
     "admission_timeout": "The application could not pause background work in time. Review the recovery status, let active work finish, then retry.",
     # TASK-43700: the app refused to pause; the line above names what it is.
     "needs_user_save_discard": "Chatbook cannot pause while work may be unsaved. Save or discard it, or close any open dialog, then try again.",

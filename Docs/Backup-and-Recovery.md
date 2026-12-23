@@ -111,8 +111,9 @@ Inspect the reported omissions and re-enter missing credentials after recovery.
 A credential that was never saved, such as one for a server or image service you
 have not set up, is not an omission and does not make the backup partial. One that
 was saved there and later removed from the keyring looks the same, so it is not
-listed either. If the keyring is locked or unavailable, as it always is in recovery
-mode, Chatbook cannot tell, and lists every credential it might hold.
+listed either. If the keyring is locked or unavailable, as it always is in a
+profile that was restored separately, Chatbook cannot tell, and lists every
+credential it might hold.
 
 ## Inspect and restore separately
 
@@ -174,6 +175,15 @@ first. If it only found screens it could not check, it names them and asks you
 to check them for unsaved work. Enter
 passwords and inspect the archive again in the fresh recovery screen; approval
 does not carry across the restart.
+
+Recovery mode uses the same system keyring as normal Chatbook, so your system may
+ask you to unlock it. Saved passwords from an encrypted backup go into new keyring
+entries, and the safety copy keeps the passwords you have now. Replace never
+changes or deletes a keyring entry that was there before. If the backup holds saved
+passwords and no usable keyring can be reached, the review says so and nothing is
+changed. Then unlock or set up the keyring, or restore into a separate profile. A
+profile that was restored separately never uses the keyring, and neither does
+recovery mode when you open it from one.
 
 Selected groups replace their current data; individual records are not merged.
 Unselected groups are preserved. If **Settings** is unselected, existing local

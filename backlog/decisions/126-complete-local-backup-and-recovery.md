@@ -2310,6 +2310,29 @@ A name that appears between the check and the create (another connection's SQLit
 - `test_backup_refuses_a_destination_shaped_like_a_temp_file` (upper-case variants included) and `test_a_published_backup_is_never_swept_by_a_later_backup[date|upper-case over an existing lower-case entry]`.
 - `test_backup_fails_rather_than_run_without_its_folder_lock`: another descriptor holds the folder exclusively; the backup fails with `backup_failed`, retains nothing, and never calls `mkstemp` there.
 - `test_sweep_spares_the_live_store_at_a_temp_shaped_path` and `test_sweep_deletes_nothing_when_the_live_store_cannot_be_identified`.
+
+### 2026-12-23 owner decision (TASK-48430): recovery mode uses the user's keyring for Replace
+
+**The question.** TASK-34100.16.1.10 (filed on the branch of PR 4078) asked whether recovery mode may read the system keychain for Replace's safety copy. Until now the restart into recovery mode forced the null keyring, as for an isolated profile. So Replace started from the running app refused every encrypted backup with a saved server or calendar password (`credential_store_unavailable`), left Personal Context locked on a machine with a working keyring, and listed every credential the profile might hold as an omission of the safety copy. `tldw-cli recovery restore` and the recovery screen of an app that cannot start always ran with the user's keyring.
+
+**The decision.** On 2026-12-23 the owner chose to allow it, on these terms:
+
+- Replace restores saved passwords, always into new keychain entries. It never overwrites or deletes an existing entry (decision 8, unchanged).
+- Its safety copy may also keep the current passwords (decision 8: "Capture readable affected Chatbook-owned keyring values").
+- Recovery mode gains the keychain access that normal Chatbook already has, and no more. The OS may ask to unlock the keychain.
+- Separately restored (isolated) profiles still get no keychain (decision 9, unchanged).
+
+This goes further than that task's option 2, which was read-only: it includes writing the new entries for restored passwords and for the Personal Context key.
+
+**What it means for the code.**
+
+- Only the recovery restart changes. Its environment names no keyring of its own; it passes on what selects the user's (`PYTHON_KEYRING_BACKEND`, `KEYRING_PROPERTY_*`, the macOS keychain path, the folder of keyring's settings file, and the D-Bus session on Linux). Every other variable stays filtered, provider API keys included.
+- A process that is pinned to the null keyring passes that pin on. So recovery mode started from an isolated or a portable profile has no keyring either.
+- The environment of an isolated profile and of the portable relocation host still names the null keyring, whatever process starts it, and an isolated profile sets the null keyring again when it is selected.
+- Chatbook keeps a server password under the profile's configuration path only when `TLDW_CONFIG_PATH` is set. The restart drops that variable, so it passes it on in the one case where the name depends on it: when it names the default configuration.
+- Recovery mode now also does what normal Chatbook does with entries that a restore or a re-encryption created: a rollback removes the Personal Context account that its restore created, and deleting the last recovery copy that needs a kept account removes that account.
+- Without a usable keyring nothing changes, except that the refusal says so.
+
 ### ADR-244 mobile consolidation and recovery amendments
 
 - **Unused default citation keys:** Export and archive reference verification share `citation_fingerprint_policy.fingerprint_bearing_rows_exist`; only a validated `default` context with zero fingerprint-bearing rows and a positively missing keyring entry may omit an unused key without provisioning one. Export reads the keyring; archive verification judges the captured rows alone, because recovery mode restores without a keyring.

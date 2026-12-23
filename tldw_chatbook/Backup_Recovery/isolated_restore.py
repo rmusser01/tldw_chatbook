@@ -434,6 +434,44 @@ def _launch_environment() -> dict[str, str]:
     return env
 
 
+#: What selects the user's keyring: the backend, its settings file's folder, the
+#: macOS keychain file, and the D-Bus session and desktop on Linux.
+_KEYRING_SELECTORS = (
+    "PYTHON_KEYRING_BACKEND",
+    "KEYCHAIN_PATH",
+    "XDG_CONFIG_HOME",
+    "LOCALAPPDATA",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "XDG_RUNTIME_DIR",
+    "XDG_CURRENT_DESKTOP",
+)
+
+
+def _recovery_launch_environment() -> dict[str, str]:
+    """The restart into recovery mode: as above, but with the user's own keyring.
+
+    ADR-126, 2026-12-23: Replace may restore and keep saved passwords. A process
+    pinned to the null keyring (an isolated or portable profile) passes that on.
+    """
+    from .profile_paths import default_config_path, effective_config_path
+
+    env = _launch_environment()
+    del env["PYTHON_KEYRING_BACKEND"]
+    env.update(
+        (name, value)
+        for name, value in os.environ.items()
+        if name in _KEYRING_SELECTORS or name.startswith("KEYRING_PROPERTY_")
+    )
+    # The app names server passwords by the config path once this is set, even to
+    # the default; for any other path the reviewed target already says so.
+    if (
+        os.environ.get("TLDW_CONFIG_PATH")
+        and effective_config_path() == default_config_path()
+    ):
+        env["TLDW_CONFIG_PATH"] = os.environ["TLDW_CONFIG_PATH"]
+    return env
+
+
 def _profile_launch_environment(entry, control_root: Path) -> dict[str, str]:
     from .portable_relocation import _selected_environment
 
