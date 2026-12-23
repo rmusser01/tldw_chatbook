@@ -300,6 +300,31 @@ def _is_sensitive_diagnostic_key(key: object) -> bool:
     return normalized in _DIAGNOSTIC_PII_LABELS or _is_credential_label(key)
 
 
+#: Personal labels that identify a person rather than unlock something.
+_CONTACT_LABELS = frozenset(
+    {
+        "email",
+        "email_address",
+        "phone",
+        "phone_number",
+        "user",
+        "username",
+        "postal_address",
+        "street_address",
+        "full_name",
+        "first_name",
+        "last_name",
+        "user_name",
+    }
+)
+
+
+def _is_non_contact_diagnostic_key(key: object) -> bool:
+    """Diagnostic labels minus contact details: card and ID numbers stay."""
+    normalized = str(key).casefold().replace("-", "_")
+    return normalized not in _CONTACT_LABELS and _is_sensitive_diagnostic_key(key)
+
+
 def _protocol_value_end(text: str, start: int, end: int) -> int:
     """Stop at a separate log field, never inside a header parameter or quote."""
     index = start + 7 if text[start : start + 7].casefold() == "digest " else start
@@ -339,11 +364,11 @@ def _protocol_value_end(text: str, start: int, end: int) -> int:
 
 
 def _redact_assignments(
-    text: str, *, diagnostic: bool = False, personal: bool = True
+    text: str, *, diagnostic: bool = False, contacts: bool = True
 ) -> str:
     """Classify label prefixes first, collect replacement spans, and always advance."""
     is_diagnostic_key = (
-        _is_sensitive_diagnostic_key if personal else _is_credential_label
+        _is_sensitive_diagnostic_key if contacts else _is_non_contact_diagnostic_key
     )
     spans: list[tuple[int, int]] = []
     cursor = 0
@@ -511,9 +536,10 @@ def sanitize_trace_credentials_v3(text: str) -> str:
     return result
 
 
+_SSN = re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)")
 _DIAGNOSTIC_PII_PATTERNS = (
     re.compile(r"(?i)(?<![\w.%+-])[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+"),
-    re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)"),
+    _SSN,
     re.compile(
         r"(?<!\w)(?:\+\d{1,3}[ -]?)?(?:\(\d{3}\)|\d{3})[ .-]\d{3}[ .-]\d{4}(?!\w)"
     ),
@@ -1377,10 +1403,10 @@ def mask_url_query_keys(text: str, marker: str = REDACTION_MARKER) -> str:
     return "".join(parts)
 
 
-def _sanitize_diagnostic_text(text: str, *, personal: bool = True) -> str:
+def _sanitize_diagnostic_text(text: str, *, contacts: bool = True) -> str:
     """Mask private spans while retaining surrounding application diagnostics.
 
-    ``personal=False`` keeps the credential rules and skips the PII ones.
+    ``contacts=False`` skips the rules for contact labels, emails and phones.
 
     The ``sanitize_trace_credentials_v1`` projection stays unchanged: stored trace
     artifacts use its versioned credential policy during equality checks.
@@ -1392,33 +1418,53 @@ def _sanitize_diagnostic_text(text: str, *, personal: bool = True) -> str:
         else line
         for line in result.splitlines(keepends=True)
     )
-    result = _redact_assignments(result, diagnostic=True, personal=personal)
+    result = _redact_assignments(result, diagnostic=True, contacts=contacts)
     result = _DIAGNOSTIC_URL.sub(
         lambda match: _URL_QUERY_KEY.sub(r"\1" + REDACTION_MARKER, match.group()),
         result,
     )
     result = _DIAGNOSTIC_URL_USERINFO.sub(r"\1" + REDACTION_MARKER + "@", result)
     result = _BEARER.sub(r"\1" + REDACTION_MARKER, result)
-    patterns = _DIAGNOSTIC_PII_PATTERNS if personal else ()
-    for pattern in (*_TOKEN_CREDENTIALS, *patterns):
+    personal = _DIAGNOSTIC_PII_PATTERNS if contacts else (_SSN,)
+    for pattern in (*_TOKEN_CREDENTIALS, *personal):
         result = pattern.sub(REDACTION_MARKER, result)
     return result
 
 
-def has_credential(text: str) -> bool:
-    """Return whether the log rules would mask a credential in ``text``.
+#: ``name:secret`` pairs that logs mask only through a contact rule: before a
+#: host with no URL scheme, and as the value of a user label. Both lengths are
+#: bounded so a long run of near-misses stays cheap.
+_USER_SECRET_PAIRS = (
+    re.compile(
+        r"(?<![\w.+%:@-])(?!mailto:)[\w.+%-]{1,64}:[^\s\"']{1,128}"
+        r"@[a-z0-9-]+(?:\.[a-z0-9-]+)+",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?<![\w.-])user(?:_?name)?[\"']?[ \t]*[:=][ \t]*[\"']?"
+        r"[\w.+%@-]{1,64}:[^\s\"']",
+        re.IGNORECASE,
+    ),
+)
 
-    Email addresses, phone numbers, SSNs, labelled personal fields and home
-    paths do not count, so text shown to its own user need not be hidden for
-    them. Logs must keep using ``sanitize_string`` or ``redact_log_line``.
+
+def has_credential(text: str) -> bool:
+    """Return whether ``text`` holds something the log rules mask as a secret.
+
+    Names, email addresses, phone numbers and home paths do not count, so text
+    shown to its own user need not be hidden for them. Card, passport and
+    social security numbers do. Logs must keep using ``sanitize_string`` or
+    ``redact_log_line``.
 
     Args:
         text: The complete text to check.
 
     Returns:
-        True when any credential rule matches.
+        True when any of those rules matches.
     """
-    return _sanitize_diagnostic_text(text, personal=False) != text
+    return _sanitize_diagnostic_text(text, contacts=False) != text or any(
+        pattern.search(text) for pattern in _USER_SECRET_PAIRS
+    )
 
 
 def sanitize_string(text: str) -> str:

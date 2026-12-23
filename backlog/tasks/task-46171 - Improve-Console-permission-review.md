@@ -60,7 +60,8 @@ A third local review (2026-12-23) led to these fixes:
 - A patch with an enormous hunk number or an invalid Unicode character made the capture raise, so no card appeared (nothing ran either). It now shows the card with "Patch files could not be identified".
 - Patch previews show the removed and added lines the parser would apply instead of headers. An appending `write_file` says so, and a final newline no longer uses a preview line.
 - The bar also stays on the action and arguments while a decision finishes.
-- An email address, phone number or home folder path no longer hides a whole preview. The log scrubber gained `has_credential`, which runs its credential rules without the personal-detail ones. What logs mask is unchanged.
+- An email address, phone number, username or home folder path no longer hides a whole preview. The log scrubber gained `has_credential`, which skips those rules but still counts `user:password` pairs and card, passport and social security numbers. What logs mask is unchanged.
+- A patch with several sections for its first file previews all of them, a cut line always adds "more in Details", and the secret check breaks patch lines where the parser does.
 
 CI ran the first-open probe alone for the first time and it failed at start-up, as it does on dev. It now uses the shared test profile.
 

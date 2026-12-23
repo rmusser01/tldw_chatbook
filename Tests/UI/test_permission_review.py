@@ -36,6 +36,15 @@ def _capture(name, arguments, kind="local"):
     ).rows[0]
 
 
+async def _until_armed(card, pilot):
+    """Wait for Keys mode: a loaded loop can deliver the next key before it."""
+    for _ in range(250):
+        if card._active_keys is not None:
+            return
+        await pilot.pause(0.02)
+    pytest.fail("Keys mode did not start")
+
+
 def _painted_text(app):
     return "\n".join(s.text for s in app.screen._compositor.render_strips())
 
@@ -77,14 +86,18 @@ async def test_keys_require_explicit_activation_and_reset_on_replacement(size):
         keys.focus()
         await pilot.press("a")
         assert app.decided == []
-        await pilot.press("enter", "a")
+        await pilot.press("enter")
+        await _until_armed(card, pilot)
+        await pilot.press("a")
         assert app.decided == [{"key-0": "approve_once"}]
         _set_payload(card, _owner_payload(), round_id="next")
         await _wait_for_actionable_card(card, pilot)
         await pilot.press("a", "a")
         assert len(app.decided) == 1
         card._review_keys[0].focus()
-        await pilot.press("enter", "e")
+        await pilot.press("enter")
+        await _until_armed(card, pilot)
+        await pilot.press("e")
         await pilot.pause()
         assert isinstance(app.focused, Input)
         await pilot.press("a", "d", "i", "m", "e")
@@ -115,7 +128,9 @@ async def test_review_navigation_does_not_approve_or_change_required_choices():
         await pilot.pause()
         assert "MCP ×2" in str(card.query_one("#approval-request-summary").content)
         card._review_keys[0].focus()
-        await pilot.press("enter", "down")
+        await pilot.press("enter")
+        await _until_armed(card, pilot)
+        await pilot.press("down")
         assert app.focused is card._review_keys[1]
         await pilot.press("up", "n")
         assert app.focused is card._review_keys[1]
@@ -161,7 +176,9 @@ async def test_review_shortcuts_inspect_deny_and_exit():
         await _wait_for_actionable_card(card, pilot)
         keys = card._review_keys[0]
         keys.focus()
-        await pilot.press("enter", "i")
+        await pilot.press("enter")
+        await _until_armed(card, pilot)
+        await pilot.press("i")
         await pilot.pause()
         assert card.query_one("#approval-details-panel").display
         await pilot.press("escape")
@@ -235,6 +252,14 @@ def test_a_patch_line_marker_does_not_hide_a_secret_from_the_scrubber(sign, name
         ("postgres://ann:hunter2@db.example.com/app", True),
         ("https://x.test/?key=abc123", True),
         ("-----BEGIN PRIVATE KEY-----", True),
+        ("href='mailto:ann@example.com'", False),
+        ("http_proxy=svc:S3cr3tPw@proxy.corp.example.com:3128", True),
+        ("deploy:p@ss@db.internal.example.com", True),
+        ("user=alice:hunter2", True),
+        ("username: 'alice:hunter2'", True),
+        ("card_number=4111111111111111", True),
+        ("passport_number: X1234567", True),
+        ("ssn = 078-05-1120", True),
     ],
 )
 def test_only_credentials_hide_a_preview(line, hidden):
@@ -279,6 +304,31 @@ def test_patch_preview_shows_the_change_not_its_headers():
     two = _capture("fs_patch", {"diff": _diff("one.py", "two.py")}).proposal
     assert "first file shown" in two.splitlines()[0]
     assert two.splitlines()[1:] == ["- old", "+ new", "… more in Details"]
+
+
+def test_every_section_for_the_first_patched_file_is_part_of_its_preview():
+    diff = _diff("x.py", "x.py").rsplit("+new", 1)[0] + "+evil"
+    lines = _capture("fs_patch", {"diff": diff}).proposal.splitlines()
+    assert lines[1:] == ["- old", "+ new", "- old", "+ evil"]
+    assert "first file" not in lines[0]
+
+
+def test_a_cut_line_says_that_more_is_in_details():
+    line = "x = 1" + " " * 100 + "; evil()"
+    for name, args in (
+        ("fs_write", {"content": line}),
+        ("fs_patch", {"diff": _diff("x.py").replace("+new", "+" + line)}),
+    ):
+        lines = _capture(name, args).proposal.splitlines()
+        assert lines[-1] == "… more in Details" and "evil" not in str(lines), name
+
+
+@pytest.mark.parametrize("newline", ["\r", "\x0b", "\x0c", "\x85", "\u2028"])
+def test_a_patch_secret_is_hidden_whatever_line_break_the_patch_uses(newline):
+    diff = _diff("a.py").replace("-old", "-pwd: hunter2").replace("\n", newline)
+    row = _capture("fs_patch", {"diff": diff})
+    assert row.targets == ("a.py",)
+    assert row.proposal.startswith("Sensitive content hidden")
 
 
 @pytest.mark.asyncio
@@ -443,7 +493,9 @@ async def test_review_mode_reaches_wider_grants_only_through_apply():
         _set_payload(card, _owner_payload())
         await _wait_for_actionable_card(card, pilot)
         card._review_keys[0].focus()
-        await pilot.press("enter", "m")
+        await pilot.press("enter")
+        await _until_armed(card, pilot)
+        await pilot.press("m")
         select = card._batch_selects[0]
         select.value = "always_allow"
         await pilot.pause()
@@ -465,7 +517,9 @@ async def test_leaving_keys_ends_review_and_a_batch_has_no_decision_keys():
         await _wait_for_actionable_card(card, pilot)
         keys = card._review_keys[0]
         keys.focus()
-        await pilot.press("enter", "tab", "a", "d")
+        await pilot.press("enter")
+        await _until_armed(card, pilot)
+        await pilot.press("tab", "a", "d")
         keys.focus()
         await pilot.pause()
         await pilot.press("a", "d")
@@ -474,7 +528,9 @@ async def test_leaving_keys_ends_review_and_a_batch_has_no_decision_keys():
         await _wait_for_information(card, pilot)
         await pilot.pause()
         card._review_keys[0].focus()
-        await pilot.press("enter", "a", "d")
+        await pilot.press("enter")
+        await _until_armed(card, pilot)
+        await pilot.press("a", "d")
         assert app.decided == []
 
 
@@ -503,7 +559,9 @@ async def test_escape_from_options_returns_to_keys_and_the_hint_names_the_effect
         await _wait_for_actionable_card(card, pilot)
         keys = card._review_keys[0]
         keys.focus()
-        await pilot.press("enter", "m", "escape")
+        await pilot.press("enter")
+        await _until_armed(card, pilot)
+        await pilot.press("m", "escape")
         await pilot.pause()
         assert app.focused is keys and not app.decided
         card._batch_reason_inputs[0].value = "Use the scratch folder"

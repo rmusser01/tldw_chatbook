@@ -242,7 +242,10 @@ def _proposal(tool: str, args: Mapping[str, object]) -> str:
     if tool != "write_file" and args.get("dry_run") is True:
         title += " · dry run"
     plans = _patch_plans(args.get("diff")) if tool == "fs_patch" else ()
-    if len(plans) > 1:
+    # A patch may hold several sections for one file; all of them apply.
+    first = [plan for plan in plans if plan.new_path == plans[0].new_path]
+    more = len(first) < len(plans)
+    if more:
         title += " · first file shown"
     lines = [title + " (unverified)"]
     for key, prefix in fields:
@@ -251,7 +254,12 @@ def _proposal(tool: str, args: Mapping[str, object]) -> str:
             return "Preview unavailable · inspect inputs in Details"
         parts = value.split("\n")
         # A patch's own +/- column can hide a "password =" line from the scrubber.
-        bare = "\n".join(part[1:] for part in parts) if tool == "fs_patch" else ""
+        # splitlines() because the patch parser breaks lines on more than "\n".
+        bare = (
+            "\n".join(part[1:] for part in value.splitlines())
+            if tool == "fs_patch"
+            else ""
+        )
         if _looks_sensitive(key, value) or _looks_sensitive(key, bare):
             return "Sensitive content hidden · Details may show it"
         if key == "content" and len(parts) > 1 and not parts[-1]:
@@ -261,10 +269,12 @@ def _proposal(tool: str, args: Mapping[str, object]) -> str:
             # What the parser would apply, not headers or text it would skip.
             shown = [
                 ("- " if line.kind == "remove" else "+ ", line.text)
-                for hunk in plans[0].hunks
+                for plan in first
+                for hunk in plan.hunks
                 for line in hunk.lines
                 if line.kind != "context"
             ]
+        cut = more or len(shown) > _PREVIEW_LINES
         for sign, part in shown[:_PREVIEW_LINES]:
             literal = display_literal(part)
             lines.append(
@@ -272,7 +282,8 @@ def _proposal(tool: str, args: Mapping[str, object]) -> str:
                 + literal[:_PREVIEW_COLUMNS]
                 + ("…" if len(literal) > _PREVIEW_COLUMNS else "")
             )
-        if len(shown) > _PREVIEW_LINES or len(plans) > 1:
+            cut = cut or len(literal) > _PREVIEW_COLUMNS
+        if cut:
             lines.append("… more in Details")
     return "\n".join(lines)
 
