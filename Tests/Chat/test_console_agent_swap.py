@@ -148,6 +148,16 @@ def _disable_project_instructions_for_legacy_agent_swap_tests(monkeypatch):
     monkeypatch.setattr(ConsoleChatStore, "create_session", create_legacy_session)
 
 
+@pytest.fixture(autouse=True)
+def _calendar_tools_off(monkeypatch):
+    """Keep the catalog small enough to offer every tool directly.
+
+    The nine default-on Calendar tools push this file's 32k-token context into
+    on-demand loading, where a scripted MCP call is refused as not loaded.
+    """
+    monkeypatch.setenv("TLDW_TOOLS_CALENDAR_TOOLS_ENABLED", "false")
+
+
 def _fence(name, args):
     return f"{FENCE_OPEN}\n{json.dumps({'name': name, 'arguments': args})}\n```"
 
