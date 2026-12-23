@@ -49,6 +49,122 @@ def parakeet_readiness_error(error: BaseException) -> TranscriptionReadinessErro
     )
 
 
+def configured_auto_transcription() -> dict[str, Any]:
+    """Read the settings that decide which engine Auto resolves to.
+
+    Returns:
+        ``default_provider`` and ``parakeet_mlx_model``, in the shape
+        ``resolve_batch_stt_route`` and ``freeze_batch_stt_options`` accept.
+    """
+    from tldw_chatbook.config import get_cli_setting
+    from tldw_chatbook.Local_Ingestion.stt_batch_routing import (
+        PARAKEET_MLX_DEFAULT_MODEL,
+    )
+
+    return {
+        "default_provider": get_cli_setting("transcription.default_provider", None),
+        "parakeet_mlx_model": get_cli_setting(
+            "transcription.parakeet_model", PARAKEET_MLX_DEFAULT_MODEL
+        )
+        or PARAKEET_MLX_DEFAULT_MODEL,
+    }
+
+
+def freeze_audio_options(owner: Any, options: Mapping[str, Any]) -> dict[str, Any]:
+    """Return import options naming the engine and model the form is showing.
+
+    Args:
+        owner: The screen holding the captured transcription settings.
+        options: The form's audio/video options; never modified.
+
+    Returns:
+        A copy with Auto resolved to an exact engine. Options that cannot be
+        routed come back unresolved: a text import must not fail over them, and
+        the readiness check explains them for audio and video.
+    """
+    from tldw_chatbook.Local_Ingestion.stt_batch_routing import (
+        BatchSTTRoutingError,
+        freeze_batch_stt_options,
+    )
+
+    default_model = getattr(owner, "_transcription_default_model", "base") or "base"
+    try:
+        return freeze_batch_stt_options(
+            options,
+            default_model=default_model,
+            **getattr(owner, "_transcription_auto", {}),
+        )
+    except BatchSTTRoutingError:
+        return dict(options)
+
+
+def freeze_queued_options(options: Mapping[str, Any]) -> dict[str, Any]:
+    """Resolve what a queued job left open, using the current configuration.
+
+    Args:
+        options: The job's audio/video options; never modified.
+
+    Returns:
+        A copy that always has ``transcription_provider``. Jobs the Library
+        form already froze come back unchanged.
+
+    Raises:
+        BatchSTTRoutingError: If the options cannot be routed.
+    """
+    from tldw_chatbook.Local_Ingestion.stt_batch_routing import freeze_batch_stt_options
+
+    provider = options.get("transcription_provider")
+    if provider is None:
+        provider = "default"
+    options = {**options, "transcription_provider": provider}
+    if provider == "default" or (
+        provider == "parakeet-mlx" and not options.get("parakeet_mlx_model")
+    ):
+        return freeze_batch_stt_options(
+            options, default_model=None, **configured_auto_transcription()
+        )
+    return options
+
+
+def check_parakeet_mlx(model: str) -> None:
+    """Refuse a Parakeet MLX import that cannot run or would start a download.
+
+    Args:
+        model: Repository name or local folder of the model to use.
+
+    Raises:
+        TranscriptionReadinessError: The package or the model is missing.
+    """
+    from tldw_chatbook.STT import speech_model_artifacts
+    from tldw_chatbook.Utils import local_stt_providers
+
+    if not local_stt_providers.provider_installed("parakeet-mlx"):
+        raise TranscriptionReadinessError(
+            "package_missing",
+            "Parakeet MLX is not installed, or this computer is not an Apple "
+            "Silicon Mac. On one, run in the Python environment that launches "
+            "Chatbook: python -m pip install -e '.[mlx_whisper]'. Restart "
+            "Chatbook, then retry, or choose Faster Whisper.",
+        )
+    files = ("config.json", "model.safetensors")
+    if all((Path(model) / name).is_file() for name in files):
+        return
+    if speech_model_artifacts.active_managed_speech_dir("parakeet-mlx", model):
+        return
+    from huggingface_hub import try_to_load_from_cache
+
+    try:
+        if all(isinstance(try_to_load_from_cache(model, name), str) for name in files):
+            return
+    except ValueError:
+        pass  # Not a repository name: a local folder without the files.
+    raise TranscriptionReadinessError(
+        "model_missing",
+        "The configured Parakeet MLX model is not downloaded. Install it in "
+        "Lab > Models, then retry, or choose Faster Whisper.",
+    )
+
+
 def check_transcription_readiness(
     options: Mapping[str, Any],
     *,
@@ -100,7 +216,13 @@ def check_transcription_readiness(
         language=options.get("language"),
         target_language=target,
         precision=options.get("transcription_precision"),
+        parakeet_mlx_model=options.get("parakeet_mlx_model"),
     )
+    if route.provider == "parakeet-mlx":
+        # Presence only: importing the package here would start its GPU runtime
+        # in the app process.
+        check_parakeet_mlx(route.model or "")
+        return
     module, extra = {
         "faster-whisper": ("faster_whisper", "transcription_faster_whisper"),
         "parakeet-onnx": ("onnx_asr", "transcription_parakeet_onnx"),

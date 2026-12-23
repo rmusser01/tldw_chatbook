@@ -2904,8 +2904,26 @@ def _missing_dependency_from(message: str, chain: Sequence[str]) -> str:
     return ""
 
 
+def _auto_provider(options: Mapping[str, Any], auto: Mapping[str, Any]) -> str:
+    """Return the engine Auto resolves to, or ``default`` if it cannot route."""
+    from tldw_chatbook.Local_Ingestion.stt_batch_routing import (
+        BatchSTTRoutingError,
+        freeze_batch_stt_options,
+    )
+
+    try:
+        frozen = freeze_batch_stt_options(options, default_model="base", **auto)
+    except BatchSTTRoutingError:
+        return "default"
+    return frozen["transcription_provider"]
+
+
 def _transcription_summary_line(
-    options: Mapping[str, Any], default_model: str, *, gguf_configured: bool
+    options: Mapping[str, Any],
+    default_model: str,
+    *,
+    gguf_configured: bool,
+    auto: Mapping[str, Any],
 ) -> str:
     """Describe the local route without exposing custom filesystem paths."""
     from tldw_chatbook.Local_Ingestion.stt_batch_routing import (
@@ -2914,11 +2932,16 @@ def _transcription_summary_line(
         resolve_batch_stt_route,
     )
 
+    provider = options.get("transcription_provider") or "default"
+    # Only Auto changes engine to translate; elsewhere the option is inert.
+    translating = provider == "default" and options.get("translate_to_english")
     try:
         route = resolve_batch_stt_route(
-            provider=options.get("transcription_provider") or "default",
+            provider=provider,
             language=options.get("language"),
+            target_language="en" if translating else None,
             precision=options.get("transcription_precision"),
+            **auto,
         )
     except BatchSTTRoutingError:
         return ""
@@ -2927,6 +2950,7 @@ def _transcription_summary_line(
         selected_model=options.get("model") or options.get("transcription_model"),
         default_model=default_model or "base",
     )
+    suffix = " (Auto)" if route.requested_provider == "default" else ""
     if route.provider == "faster-whisper":
         catalog = next(
             field.options
@@ -2934,10 +2958,14 @@ def _transcription_summary_line(
             if field.name == "transcription_model"
         )
         label = model if model in catalog else "custom model"
-        auto = " (Auto)" if route.requested_provider == "default" else ""
-        return f"Transcription: Faster Whisper · {label}{auto}"
+        return f"Transcription: Faster Whisper · {label}{suffix}"
+    if route.provider == "parakeet-mlx":
+        repo = str(model).removeprefix("mlx-community/")
+        label = repo if "/" not in repo and "\\" not in repo else "custom model"
+        return f"Transcription: Parakeet MLX · {label}{suffix}"
     if route.provider == "parakeet-onnx":
-        return f"Transcription: Parakeet ONNX · {model} · {route.precision.upper()}"
+        precision = route.precision.upper()
+        return f"Transcription: Parakeet ONNX · {model} · {precision}{suffix}"
     label = "configured GGUF" if gguf_configured else "choose a GGUF model"
     return f"Transcription: transcribe.cpp · {label}"
 
@@ -3114,6 +3142,7 @@ def build_library_ingest_state(
     server_ingest_available: bool = False,
     transcribe_cpp_configured: bool = False,
     transcription_default_model: str = "base",
+    transcription_auto: Mapping[str, Any] | None = None,
     recent_ledger: Sequence[LibraryIngestJob] = (),
     clear_finished_armed: bool = False,
     expanded_details: frozenset[str] | set[str] = frozenset(),
@@ -3176,6 +3205,8 @@ def build_library_ingest_state(
         transcribe_cpp_configured: Whether the dedicated direct-local model
             setting exists. Only the boolean reaches render state.
         transcription_default_model: Captured configured Whisper model used by Auto.
+        transcription_auto: Captured ``default_provider`` and
+            ``parakeet_mlx_model``, which decide the engine Auto resolves to.
         start_confirm_armed: Whether the screen has an immutable pending
             consent snapshot for the current request.
         start_confirm_line: Optional active-duplicate/combined consent copy.
@@ -3191,9 +3222,10 @@ def build_library_ingest_state(
     resolved_now = now if now is not None else time.monotonic()
     active_preflight = preflight if preflight is not None else form.preflight
     if active_preflight is not None and "audio_video" in active_preflight.type_groups:
-        provider = form.type_options.get("audio_video", {}).get(
-            "transcription_provider", "default"
-        )
+        audio_options = form.type_options.get("audio_video", {})
+        provider = audio_options.get("transcription_provider", "default")
+        if provider == "default":
+            provider = _auto_provider(audio_options, transcription_auto or {})
         # Project once before BOTH display and forecast/consent computation.
         # Preserve the original inventory for subsequent provider changes.
         active_preflight = replace(
@@ -3600,6 +3632,7 @@ def build_library_ingest_state(
             form.type_options.get("audio_video", {}),
             transcription_default_model,
             gguf_configured=transcribe_cpp_configured,
+            auto=transcription_auto or {},
         )
         if transcription_line:
             commit_summary_line += "\n" + transcription_line

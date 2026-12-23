@@ -283,6 +283,7 @@ def test_get_capabilities_audio_video() -> None:
     provider_field = next(f for f in caps.fields if f.name == "transcription_provider")
     assert provider_field.options == (
         "default",
+        "parakeet-mlx",
         "parakeet-onnx",
         "faster-whisper",
         "transcribe-cpp",

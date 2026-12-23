@@ -456,3 +456,84 @@ def test_direct_local_preview_does_not_claim_a_missing_gguf_is_configured():
     state = build_library_ingest_state((), form=form, transcribe_cpp_configured=False)
     assert "transcribe.cpp · choose a GGUF model" in state.commit_summary_line
     assert "configured GGUF" not in state.commit_summary_line
+
+
+def _mlx_check(monkeypatch, model, *, installed=True, managed=None, cached=()):
+    from tldw_chatbook.Library import transcription_readiness as readiness
+    from tldw_chatbook.STT import speech_model_artifacts
+    from tldw_chatbook.Utils import local_stt_providers
+
+    monkeypatch.setattr(
+        local_stt_providers, "provider_installed", lambda provider: installed
+    )
+    monkeypatch.setattr(
+        speech_model_artifacts, "active_managed_speech_dir", lambda *a, **k: managed
+    )
+    monkeypatch.setattr(
+        "huggingface_hub.try_to_load_from_cache",
+        lambda repo, name: f"/cache/{name}" if name in cached else None,
+    )
+
+    def never(name):
+        raise AssertionError(f"readiness must not import {name}")
+
+    readiness.check_transcription_readiness(
+        {"transcription_provider": "parakeet-mlx", "parakeet_mlx_model": model},
+        import_module=never,
+    )
+
+
+def test_parakeet_mlx_accepts_managed_cached_and_local_models(monkeypatch, tmp_path):
+    repo = "mlx-community/parakeet-tdt-0.6b-v2"
+    files = ("config.json", "model.safetensors")
+    for name in files:
+        (tmp_path / name).write_text("{}")
+
+    _mlx_check(monkeypatch, repo, managed=tmp_path)
+    _mlx_check(monkeypatch, repo, cached=files)
+    _mlx_check(monkeypatch, str(tmp_path))
+
+
+@pytest.mark.parametrize(
+    "case, reason",
+    [
+        ({"installed": False}, "package_missing"),
+        ({}, "model_missing"),
+        ({"cached": ("config.json",)}, "model_missing"),
+    ],
+)
+def test_parakeet_mlx_names_what_is_missing_without_downloading(
+    monkeypatch, case, reason
+):
+    with pytest.raises(TranscriptionReadinessError) as caught:
+        _mlx_check(monkeypatch, "mlx-community/parakeet-tdt-0.6b-v2", **case)
+    assert caught.value.reason == reason
+    assert "Faster Whisper" in str(caught.value)
+
+
+def test_a_queued_parakeet_mlx_job_never_downloads_a_missing_model(monkeypatch):
+    """Jobs queued outside the form, or after the model was deleted, still check."""
+    from tldw_chatbook.Library import transcription_readiness as readiness
+    from tldw_chatbook.Local_Ingestion import transcription_service
+    from tldw_chatbook.Local_Ingestion.audio_processing import LocalAudioProcessor
+
+    checked = []
+
+    def missing(model):
+        checked.append(model)
+        raise TranscriptionReadinessError("model_missing", "not downloaded")
+
+    def never(*args, **kwargs):
+        raise AssertionError("the transcription service must not be reached")
+
+    monkeypatch.setattr(readiness, "check_parakeet_mlx", missing, raising=False)
+    monkeypatch.setattr(transcription_service, "TranscriptionService", never)
+
+    with pytest.raises(TranscriptionReadinessError, match="not downloaded"):
+        LocalAudioProcessor(None)._transcribe_audio(
+            "clip.wav",
+            provider="parakeet-mlx",
+            model="mlx-community/parakeet-tdt-0.6b-v2",
+            local_files_only=True,
+        )
+    assert checked == ["mlx-community/parakeet-tdt-0.6b-v2"]

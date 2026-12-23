@@ -1,16 +1,20 @@
 """Dependency-free routing policy for batch speech-to-text requests."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from tldw_chatbook.STT.routing import VALIDATED_V3_LANGUAGES
 
 
 PARAKEET_V2_MODEL = "nemo-parakeet-tdt-0.6b-v2"
 PARAKEET_V3_MODEL = "nemo-parakeet-tdt-0.6b-v3"
+PARAKEET_MLX_DEFAULT_MODEL = "mlx-community/parakeet-tdt-0.6b-v2"
 
 _DEFAULT_PROVIDER = "default"
 _FASTER_WHISPER_PROVIDER = "faster-whisper"
 _PARAKEET_PROVIDER = "parakeet-onnx"
+_PARAKEET_MLX_PROVIDER = "parakeet-mlx"
 _TRANSCRIBE_CPP_PROVIDER = "transcribe-cpp"
 _AUTO_LANGUAGE = "auto"
 # Qodo review (task-1301 PR #1184): this set used to be a hand-duplicated
@@ -75,6 +79,8 @@ def resolve_batch_stt_route(
     target_language: object | None = None,
     precision: object | None = None,
     parakeet_defaults_enabled: bool = False,
+    default_provider: object | None = None,
+    parakeet_mlx_model: str | None = None,
 ) -> BatchSTTRoute:
     """Resolve a batch STT request to its permitted local implementation.
 
@@ -84,6 +90,10 @@ def resolve_batch_stt_route(
         target_language: Translation target, when requested.
         precision: Optional Parakeet precision (``int8`` or ``f32``).
         parakeet_defaults_enabled: Whether the Parakeet default promotion gate is open.
+        default_provider: The configured ``transcription.default_provider``. A
+            Parakeet engine named here serves the semantic default whenever it
+            can do the work; any other value leaves the default unchanged.
+        parakeet_mlx_model: The configured Parakeet MLX model name.
 
     Returns:
         The immutable routing decision.
@@ -112,6 +122,14 @@ def resolve_batch_stt_route(
             precision,
         )
 
+    if requested_provider == _PARAKEET_MLX_PROVIDER:
+        return _parakeet_mlx_route(
+            requested_provider,
+            requested_language,
+            normalized_target,
+            parakeet_mlx_model,
+        )
+
     if requested_provider == _TRANSCRIBE_CPP_PROVIDER:
         if normalized_target is not None:
             raise BatchSTTRoutingError(
@@ -133,7 +151,10 @@ def resolve_batch_stt_route(
             f"Unsupported batch STT provider: {requested_provider}"
         )
 
-    if not parakeet_defaults_enabled:
+    uses_mlx = default_provider == _PARAKEET_MLX_PROVIDER
+    if not (
+        uses_mlx or default_provider == _PARAKEET_PROVIDER or parakeet_defaults_enabled
+    ):
         return _faster_whisper_route(
             requested_provider,
             requested_language,
@@ -148,9 +169,10 @@ def resolve_batch_stt_route(
             normalized_target,
             "translation_requires_faster_whisper",
         )
-    if (
-        requested_language == _AUTO_LANGUAGE
-        or requested_language not in _PARAKEET_V3_LANGUAGES
+    if requested_language == _AUTO_LANGUAGE or requested_language not in (
+        _parakeet_mlx_languages(parakeet_mlx_model)
+        if uses_mlx
+        else _PARAKEET_V3_LANGUAGES
     ):
         return _faster_whisper_route(
             requested_provider,
@@ -158,12 +180,72 @@ def resolve_batch_stt_route(
             normalized_target,
             "language_requires_faster_whisper",
         )
+    if uses_mlx:
+        return _parakeet_mlx_route(
+            requested_provider,
+            requested_language,
+            normalized_target,
+            parakeet_mlx_model,
+        )
     return _parakeet_route(
         requested_provider,
         requested_language,
         normalized_target,
         precision,
     )
+
+
+def freeze_batch_stt_options(
+    options: Mapping[str, Any],
+    *,
+    default_model: str | None,
+    default_provider: object | None = None,
+    parakeet_mlx_model: str | None = None,
+) -> dict[str, Any]:
+    """Replace Auto with the engine it resolves to, and capture its model.
+
+    A queued job must run what the form showed, not what the configuration
+    says by the time the job starts.
+
+    Args:
+        options: Audio/video import options; never modified.
+        default_model: Configured Whisper model for Auto. ``None`` leaves an
+            Auto request that resolves to Faster Whisper untouched, so the
+            worker reads the model itself.
+        default_provider: The configured ``transcription.default_provider``.
+        parakeet_mlx_model: The configured Parakeet MLX model name.
+
+    Returns:
+        A copy naming an exact provider and, where it applies, its model.
+
+    Raises:
+        BatchSTTRoutingError: If the options cannot be routed.
+    """
+    frozen = dict(options)
+    provider = options.get("transcription_provider") or _DEFAULT_PROVIDER
+    if provider == _DEFAULT_PROVIDER:
+        target = options.get("translation_target_language")
+        if target is None:
+            target = options.get("target_language")
+        if target is None and options.get("translate_to_english"):
+            target = "en"
+        provider = resolve_batch_stt_route(
+            provider=provider,
+            language=options.get("language"),
+            target_language=target,
+            default_provider=default_provider,
+            parakeet_mlx_model=parakeet_mlx_model,
+        ).provider
+        if provider == _FASTER_WHISPER_PROVIDER:
+            if default_model is None:
+                return frozen
+            frozen["transcription_model"] = frozen["model"] = default_model
+        frozen["transcription_provider"] = provider
+    if provider == _PARAKEET_MLX_PROVIDER:
+        # Its own key: the inert Whisper model field keeps its value, and
+        # Parakeet MLX asked for "base" fails to load.
+        frozen["parakeet_mlx_model"] = parakeet_mlx_model
+    return frozen
 
 
 def _normalize_provider(provider: object | None) -> str:
@@ -237,6 +319,41 @@ def _parakeet_route(
         reason="parakeet_v2_english"
         if model == PARAKEET_V2_MODEL
         else "parakeet_v3_language",
+    )
+
+
+def _parakeet_mlx_languages(model: str | None) -> frozenset[str] | set[str]:
+    """Return the languages a Parakeet MLX model serves; only v3 is multilingual."""
+    if "-v3" in (model or PARAKEET_MLX_DEFAULT_MODEL):
+        return _PARAKEET_V3_LANGUAGES
+    return {"en"}
+
+
+def _parakeet_mlx_route(
+    requested_provider: str,
+    requested_language: str,
+    target_language: str | None,
+    model: str | None,
+) -> BatchSTTRoute:
+    if target_language is not None:
+        raise BatchSTTRoutingError(
+            "Parakeet MLX does not support translation. Retry with faster-whisper "
+            "only for target en."
+        )
+    if requested_language not in _parakeet_mlx_languages(model):
+        raise BatchSTTRoutingError(
+            "The configured Parakeet MLX model does not support this language. "
+            "Retry with faster-whisper."
+        )
+    return BatchSTTRoute(
+        requested_provider=requested_provider,
+        provider=_PARAKEET_MLX_PROVIDER,
+        model=model or PARAKEET_MLX_DEFAULT_MODEL,
+        requested_language=requested_language,
+        target_language=None,
+        precision="native",
+        local_files_only=True,
+        reason="parakeet_mlx",
     )
 
 

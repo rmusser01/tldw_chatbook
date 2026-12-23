@@ -1945,7 +1945,7 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: guard, the Read later door call sites and Sets count): 33916 lines, 1321
     #: methods (measured). The dated TASK-34000.36 blocks above record the
     #: per-commit growth on their own bases.
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33916, 1321),
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33913, 1321),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

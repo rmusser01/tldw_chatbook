@@ -698,7 +698,13 @@ class LocalAudioProcessor:
                         ),
                         "timestamps": kwargs.get("timestamp_option", True),
                     }
-                    if provider in {"faster-whisper", "parakeet-onnx", "transcribe-cpp"}
+                    if provider
+                    in {
+                        "faster-whisper",
+                        "parakeet-mlx",
+                        "parakeet-onnx",
+                        "transcribe-cpp",
+                    }
                     else {}
                 )
                 transcription_result = self._transcribe_audio(
@@ -951,6 +957,12 @@ class LocalAudioProcessor:
                 "transcription_provenance": provenance,
             }
 
+        if kwargs.get("provider") == "parakeet-mlx" and kwargs.get("local_files_only"):
+            # Its loader has no local-only mode: a missing model would download.
+            from tldw_chatbook.Library import transcription_readiness
+
+            transcription_readiness.check_parakeet_mlx(kwargs.get("model") or "")
+
         # Import transcription service when available
         try:
             logger.info("[AUDIO] Importing TranscriptionService")
@@ -986,7 +998,7 @@ class LocalAudioProcessor:
 
             if (
                 result
-                and kwargs.get("provider") == "faster-whisper"
+                and kwargs.get("provider") in {"faster-whisper", "parakeet-mlx"}
                 and isinstance(kwargs.get("attempt_id"), str)
             ):
                 from tldw_chatbook.STT.contracts import (
@@ -1003,6 +1015,7 @@ class LocalAudioProcessor:
                     build_transcription_provenance_document,
                 )
 
+                uses_mlx = kwargs["provider"] == "parakeet-mlx"
                 requested_language = str(kwargs.get("language") or "en").lower()
                 observed_language = str(result.get("language") or "").lower() or None
                 detected_language = (
@@ -1018,6 +1031,8 @@ class LocalAudioProcessor:
                     effective_device = ExecutionDevice(configured_device)
                 except ValueError:
                     effective_device = ExecutionDevice.AUTO
+                if uses_mlx:
+                    effective_device = ExecutionDevice.METAL
                 is_translation = result.get("task") == "translation" or (
                     str(kwargs.get("target_lang") or "").lower() == "en"
                     and requested_language != "en"
@@ -1046,14 +1061,16 @@ class LocalAudioProcessor:
                         job_id=kwargs.get("job_id"),
                         retry_of_attempt_id=kwargs.get("retry_of_attempt_id"),
                         retry_of_job_id=kwargs.get("retry_of_job_id"),
-                        provider_id="faster-whisper",
+                        provider_id=kwargs["provider"],
                         model_id=str(
                             result.get("model") or kwargs.get("model") or "base"
                         ),
                         artifact_root=None,
                         artifact_dependencies=(),
                         precision=str(
-                            kwargs.get("compute_type")
+                            result.get("precision")
+                            if uses_mlx
+                            else kwargs.get("compute_type")
                             or service.config.get("compute_type")
                             or "int8"
                         ),
@@ -1076,7 +1093,7 @@ class LocalAudioProcessor:
                         ),
                         punctuation=True,
                         capitalization=True,
-                        vad=bool(kwargs.get("vad_filter", False)),
+                        vad=not uses_mlx and bool(kwargs.get("vad_filter", False)),
                         diarization=bool(result.get("diarization_performed", False)),
                     ),
                     duration_seconds=float(result.get("duration") or 0.0),

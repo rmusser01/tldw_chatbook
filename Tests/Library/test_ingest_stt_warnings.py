@@ -137,3 +137,45 @@ def test_server_import_ignores_missing_local_runtime(monkeypatch):
         server_ingest_available=True,
     )
     assert state.start_enabled
+
+
+@pytest.mark.parametrize(
+    ("provider", "auto_suffix"), [("default", " (Auto)"), ("parakeet-mlx", "")]
+)
+def test_parakeet_mlx_is_named_and_needs_no_whisper(monkeypatch, provider, auto_suffix):
+    installed = {"audio_processing", "video_processing", "yt_dlp"}
+    monkeypatch.setattr(capabilities, "_is_installed", lambda name: name in installed)
+    form = LibraryIngestFormState(
+        path=URL,
+        preflight=analyze_path(URL, probe_url=False),
+        type_options={"audio_video": {"transcription_provider": provider}},
+    )
+    state = build_library_ingest_state(
+        (),
+        form=form,
+        transcription_auto={
+            "default_provider": "parakeet-mlx",
+            "parakeet_mlx_model": "mlx-community/parakeet-tdt-0.6b-v2",
+        },
+    )
+    assert state.warning_lines == []
+    assert state.forecast.consent_affected == 0
+    line = state.commit_summary_line.splitlines()[-1]
+    assert line == f"Transcription: Parakeet MLX · parakeet-tdt-0.6b-v2{auto_suffix}"
+
+
+def test_a_local_parakeet_mlx_folder_is_not_shown(monkeypatch):
+    monkeypatch.setattr(capabilities, "_is_installed", lambda name: True)
+    form = LibraryIngestFormState(
+        path=URL, preflight=analyze_path(URL, probe_url=False)
+    )
+    state = build_library_ingest_state(
+        (),
+        form=form,
+        transcription_auto={
+            "default_provider": "parakeet-mlx",
+            "parakeet_mlx_model": "/Users/someone/private/model",
+        },
+    )
+    assert "Parakeet MLX · custom model (Auto)" in state.commit_summary_line
+    assert "someone" not in state.commit_summary_line
