@@ -8,6 +8,7 @@ from textual.app import App
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Select, SelectionList, Static
 
+from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
 from tldw_chatbook.DB.research_radar import SavedProfile
 from tldw_chatbook.Research_Interop.radar import RadarProfile
 from tldw_chatbook.UI.Watchlists_Modules import (
@@ -50,6 +51,31 @@ def watch_form(*, rows=(), watchlist=None, saved=None, current=lambda: True):
         [1] if saved else [],
         watchlist,
     )
+
+
+class BootStyles(ConsolidatedCSSApp):
+    """The styles parsed at start-up only, so a dialog must bring its own."""
+
+    CSS_PATH = str(BUNDLED_STYLESHEET)
+
+
+@pytest.mark.parametrize(
+    ("make", "wide"),
+    [
+        (watch_form, False),
+        (watch_form, True),
+        (lambda: radar_details.HistoryDialog([], []), True),
+    ],
+)
+async def test_dialogs_load_their_own_styles_on_first_open(make, wide):
+    app = BootStyles()
+    async with app.run_test(size=(200, 50)) as pilot:
+        app.set_class(wide, "-wide-viewport")
+        await app.push_screen(make())
+        await pilot.pause()
+        box = app.screen.query_one("#radar-dialog")
+        assert box.region.size == (150 if wide else 96, 28)
+        assert box.region.x == (200 - box.region.width) // 2
 
 
 @pytest.mark.parametrize("name", ["[/]", "[AI] papers"])

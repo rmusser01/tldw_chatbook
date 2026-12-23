@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -16,6 +18,9 @@ from ...Widgets.modal_dismissal import SafeModalDismissMixin
 
 
 class DetailDialog(SafeModalDismissMixin, ModalScreen):
+    CSS_PATH = str(
+        Path(__file__).resolve().parents[2] / "css" / "screen_modal_research_radar.tcss"
+    )
     SAFE_MODAL_CONTENT = "#radar-dialog"
     BINDINGS = [("escape", "request_safe_cancel", "Close")]
 
