@@ -566,9 +566,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-14, rebased onto dev a687dcc72b (29,243 measured): TASK-34100.28's
     # +13 on top, 29,256, exact.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    # 2026-12-22, queued delegation (TASK-41278..41280; growth by the change's own
-    # lines, owner rule 2026-10-04): 29248 -> 29259, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29259,
+    # 2026-12-22, queued delegation (TASK-41278..41281; growth by the change's own
+    # lines, owner rule 2026-10-04): 29248 -> 29264, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29264,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -676,8 +676,8 @@ _BUDGETS: dict[str, int] = {
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # TASK-48053 shares receipt validation with the promotion owner.
     # 2026-12-22, queued delegation (TASK-41278..41280; growth by the change's own
-    # lines, owner rule 2026-10-04): 22411 -> 22431, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22431,
+    # lines, owner rule 2026-10-04): 22411 -> 22432, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22432,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1096,7 +1096,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-18, TASK-47560 rebase onto 8be92076be. TASK-47119 adds
     # eight lines for storage refusals to the prior 35,038.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/UI/Screens/settings_screen.py": 35137,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
+    # 2026-12-22, TASK-41281 (growth by the change's own lines): 35137 -> 35139 (+2),
+    # an adopted config tells a queue that waits for an agent slot. Exact.
+    "tldw_chatbook/UI/Screens/settings_screen.py": 35139,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
     # TASK-33007.8: the two Settings region modules Phase 7 created, pinned
     # at birth so the split cannot regrow a god module there. New code for
     # either goes in a sibling module under UI/Settings_Modules/.
@@ -1886,7 +1888,9 @@ _BUDGETS: dict[str, int] = {
     # 4007 -> 4008 (+1), exact measurement.
     # 2026-12-09, PR #4035 (controlled audio ownership console wiring): +41 -> 4,049.
     # TASK-38931 adds the skill report callback (+2).
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4051,
+    # 2026-12-22, TASK-41281 (owner rule: raise by the change's own lines):
+    # 4051 -> 4053. A Send waits while a queued agent's request is unsaved.
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4053,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.

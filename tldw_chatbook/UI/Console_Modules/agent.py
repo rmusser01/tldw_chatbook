@@ -2392,6 +2392,12 @@ class ConsoleAgentController:
         cancel_all = getattr(bridge, "cancel_all_subagents", None)
         if cancel_all is None:
             return 0
+        # First, or the slots this frees would start queued replacements.
+        controller = self._console_chat_controller
+        if controller is not None:
+            controller.prompt_queue_coordinator.delegations.pause_for_stop_all(
+                conversation_id
+            )
         return int(cancel_all(conversation_id))
 
     def _console_agent_steering_state(self) -> ConsoleAgentSteeringState:

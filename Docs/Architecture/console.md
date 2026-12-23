@@ -39,7 +39,7 @@ including when source capture had PII redaction off.
 | Compaction | `Chat/console_context_compaction.py`, `console_context_policy.py`, `console_context_repository.py` | `CompactionPlan`, `ResolvedConsoleContextPolicy`, memory records |
 | Session tool overrides & Inspector | `Chat/console_chat_models.py`, `Chat/console_tool_overrides.py`, `console_tool_override_store.py`, `console_tool_override_persistence.py`, `console_tool_inventory.py`, `DB/console_tool_overrides.py`, `UI/Console_Modules/tools_inspector.py`, `tools_inspector_wiring.py`, `Widgets/Console/console_tools_inspector_section.py`, `console_tool_details_modal.py` | `ConsoleSessionToolOverrides`, `ConsoleToolInventorySnapshot`, `ConsoleToolsInspectorController`, `ConsoleToolsInspectorSection`, `ConsoleToolDetailsModal` |
 
-Supporting modules: `console_chat_fork.py` (fork/branch), `console_prompt_queue_coordinator.py` (bounded prompt queue, ADR-098), `console_fleet_wake.py`, `console_interrupt_rounds.py`, `console_dispatch_checkpoint.py` (crash recovery).
+Supporting modules: `console_chat_fork.py` (fork/branch), `console_prompt_queue_coordinator.py` (bounded prompt queue, ADR-098), `console_queued_dispatch.py` (sends the queue's named entries to their agents, waits for slots, and settles unfinished launches, ADR-137), `console_fleet_wake.py`, `console_interrupt_rounds.py`, `console_dispatch_checkpoint.py` (crash recovery).
 
 Frozen automatic Library preparation is delegated to `Chat/console_library_preparation.py` through the controller's unchanged entry point. Controller and runtime retain ownership of preparation transitions, timeout configuration and recovery.
 

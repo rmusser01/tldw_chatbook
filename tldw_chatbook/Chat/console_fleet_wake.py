@@ -17,7 +17,7 @@ import threading
 import time
 import weakref
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -414,6 +414,12 @@ class ConsoleFleetWakeCoordinator:
         if self._automatic_primary_claims.get(session_id) is not token:
             return False
         del self._automatic_primary_claims[session_id]
+        queue = getattr(self._controller, "prompt_queue_coordinator", None)
+        if queue is not None and self._loop is not None:
+            with suppress(RuntimeError):  # The loop has closed.
+                self._loop.call_soon_threadsafe(
+                    queue.notify_primary_capacity_available
+                )
         return True
 
     async def drain_automatic_primary(

@@ -72,9 +72,16 @@
     },
     {
       "call_count": 4,
-      "diagnostic_digest": "ea44b2e6a11b3094c882",
+      "diagnostic_digest": "a5cea7b5721485c1443b",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Agents/execution_capacity.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 1,
+      "diagnostic_digest": "77a9d88ae4b0fa0bc3e0",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Agents/fleet_coordinator.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
@@ -817,6 +824,13 @@
       "diagnostic_digest": "936ddc7a98c29cd0e4cf",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_queued_delegation.py",
+      "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
+    },
+    {
+      "call_count": 3,
+      "diagnostic_digest": "8cde3d252b99f0cb8062",
+      "owner": "TASK-492",
+      "path": "tldw_chatbook/Chat/console_queued_dispatch.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {

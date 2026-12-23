@@ -13134,6 +13134,39 @@ def test_settings_diagnostics_strictly_reports_corrupt_toml(
     assert "Config reload: failed" in screen._reload_current_config()
 
 
+@pytest.mark.asyncio
+@private_profile_test
+async def test_settings_save_and_config_reload_notify_waiting_console_capacity(
+    request, monkeypatch
+):
+    """TASK-41281: a queue waiting for an agent slot hears of saved limits."""
+    from tldw_chatbook.Chat import console_queued_dispatch
+
+    told = []
+    monkeypatch.setattr(
+        console_queued_dispatch, "refresh_prompt_queue_capacity", told.append
+    )
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(190, 55)) as pilot:
+        screen = _active_destination_screen(host)
+        await _open_settings_category(pilot, "#settings-category-console-behavior")
+        await host.workers.wait_for_complete()
+        await pilot.pause()
+        app = screen.app_instance
+
+        screen._apply_console_behavior_save_result(False, {}, {})
+        assert told == []
+        screen._apply_console_behavior_save_result(True, {"max_parallel_runs": 7}, {})
+        assert told == [app]
+
+        path = Path(os.environ["TLDW_CONFIG_PATH"])
+        assert screen._reload_current_config() == "Config reload: loaded"
+        assert told == [app, app]
+        path.write_text("[agents\n", encoding="utf-8")
+        assert "Config reload: failed" in screen._reload_current_config()
+        assert told == [app, app]
+
+
 #: A TLDW_CONFIG_PATH folder validate_path_simple refuses: a "~/" left inside
 #: the path, refused before any filesystem access (TASK-47794). Shell
 #: characters such as "$(" are not refused since TASK-38227, because they are

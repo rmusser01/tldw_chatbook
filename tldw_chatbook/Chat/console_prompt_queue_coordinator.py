@@ -74,6 +74,7 @@ _AUTHORIZATION_KEY = object()
 CONTEXT_CHANGED_REVIEW_NOTICE = (
     "The conversation has changed. Review it before the queue continues."
 )
+UNFINISHED_AGENT_REFUSAL = "Resume the queue first to settle its last agent."
 
 
 #: The setup probe scope's module name (TASK-34100.28): looked up, never imported.
@@ -150,6 +151,8 @@ class _PromptChain:
     machine_receipt: MachineFollowupReceipt | None = None
     native_proposal: object | None = None
     native_budget: tuple[str, RunBudget | bool, float] | None = None
+    #: Only named entries ran, so there is no turn of Main's to announce.
+    quiet: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,6 +234,9 @@ class ConsolePromptQueueCoordinator:
         self._native_limit_reached = lambda _source: None
         self._stop_outcomes = {}
         self._sealed_continuations: set[str] = set()
+        from .console_queued_dispatch import QueuedDispatch
+
+        self.delegations = QueuedDispatch(self)
         self._continuation_admission_current = lambda _request: not self._maintenance_paused
 
     def maintenance_close_admission(self) -> None:
@@ -1429,7 +1435,12 @@ class ConsolePromptQueueCoordinator:
             snapshot.total_count > 0
             or snapshot.expected_context_epoch is not None
             or session_id in self._dispatch_recoveries
+            or self.delegations.in_review(session_id)
         )
+
+    def notify_primary_capacity_available(self) -> None:
+        """Start queues that wait for a Main slot and can now have one."""
+        self.delegations.notify_primary()
 
     def hydrate_dispatch_recovery(
         self,
@@ -1536,6 +1547,7 @@ class ConsolePromptQueueCoordinator:
         # Retry or Discard press that settled the owner (TASK-33621.19).
         if not resumed.applied or resumed.snapshot.mode is PromptQueueMode.PAUSED:
             return resumed
+        self._chains[session_id].quiet = False  # The settled turn is still news.
         await self._drain_waiting(session_id, terminal_status)
         return resumed
 
@@ -1576,6 +1588,7 @@ class ConsolePromptQueueCoordinator:
 
         self._sealed_continuations.add(session_id)
         self._invalidate_machine_admission(session_id)
+        self.delegations.stop(session_id)
         snapshot = self.registry.snapshot(session_id)
         if snapshot.total_count == 0:
             self._changed(session_id)
@@ -1665,9 +1678,23 @@ class ConsolePromptQueueCoordinator:
     ) -> PromptQueueMutationResult:
         """Request a pause and refresh the immutable activity cache."""
 
-        result = self.registry.request_pause_after_turn(
-            session_id, expected_revision=expected_revision
-        )
+        snapshot = self.registry.snapshot(session_id)
+        if (
+            snapshot.mode is PromptQueueMode.DRAINING
+            and snapshot.waiting_count
+            and not snapshot.claimed_count
+            and snapshot.reservation is not PromptQueueReservation.HELD
+        ):
+            # Waiting for a slot: there is no turn to pause after.
+            result = self.registry.pause(
+                session_id,
+                reason=PromptQueuePauseReason.MANUAL,
+                expected_revision=expected_revision,
+            )
+        else:
+            result = self.registry.request_pause_after_turn(
+                session_id, expected_revision=expected_revision
+            )
         if result.applied:
             self._changed(session_id)
         return result
@@ -1698,6 +1725,11 @@ class ConsolePromptQueueCoordinator:
             return ConsoleSubmitResult(
                 False, False, "Console generation is paused for backup maintenance."
             )
+        if self.delegations.in_review(session_id):
+            # A turn now would move the chat on before the agent's row is saved.
+            from tldw_chatbook.Chat.console_chat_controller import ConsoleSubmitResult
+
+            return ConsoleSubmitResult(False, False, UNFINISHED_AGENT_REFUSAL)
 
         if session_id in self._chains:
             return await initial_turn()
@@ -1941,13 +1973,14 @@ class ConsolePromptQueueCoordinator:
         stop_checked: int | None = None
         while not self._shutting_down:
             snapshot = self.registry.snapshot(session_id)
-            if snapshot.mode is PromptQueueMode.PAUSE_AFTER_TURN:
-                self.registry.pause(
-                    session_id,
-                    reason=PromptQueuePauseReason.MANUAL,
-                    expected_revision=snapshot.revision,
-                )
+            if snapshot.mode is PromptQueueMode.PAUSED:
+                # Paused while this drain waited; that pause keeps its reason.
                 self._finish_visible_terminal(session_id, status)
+                return
+            if snapshot.mode is PromptQueueMode.PAUSE_AFTER_TURN:
+                self._pause_or_finish(
+                    session_id, PromptQueuePauseReason.MANUAL, status
+                )
                 return
             if self._maintenance_paused:
                 if snapshot.waiting_count and snapshot.mode is PromptQueueMode.DRAINING:
@@ -2014,6 +2047,11 @@ class ConsolePromptQueueCoordinator:
                 stop_checked = snapshot.revision
                 continue
 
+            held = self.delegations.hold_head(session_id, snapshot)
+            if held is not None:
+                if held:
+                    continue
+                return
             claim_result = self.registry.claim_next(
                 session_id,
                 expected_revision=snapshot.revision,
@@ -2023,20 +2061,15 @@ class ConsolePromptQueueCoordinator:
                 return
             claim = claim_result.claim
             if claim.prompt.target_definition_id is not None:
-                entry_id = claim.prompt.entry_id
-                if not self.can_delegate(session_id, entry_id):
-                    self.registry.return_claim_to_head(
-                        session_id, entry_id=entry_id,
-                        reason=PromptQueuePauseReason.DISPATCH_REFUSED,
-                        expected_revision=claim_result.snapshot.revision,
-                    )
-                    self._changed(session_id)
-                else:
-                    # Task 4 connects the named dispatch path.
-                    self._return_claim(
-                        session_id, entry_id, PromptQueuePauseReason.DISPATCH_REFUSED
-                    )
+                chain.current_entry_id = claim.prompt.entry_id
+                chain.machine_entry_id = None
+                chain.continuation = chain.machine_receipt = None
+                chain.continuation_started = None
+                self._changed(session_id)
+                if await self.delegations.dispatch(session_id, claim):
+                    continue
                 return
+            chain.quiet = False
             chain.current_entry_id = claim.prompt.entry_id
             chain.machine_entry_id = (
                 claim.prompt.entry_id
@@ -2231,6 +2264,8 @@ class ConsolePromptQueueCoordinator:
     def _pause_after_exception(self, session_id: str) -> None:
         if self._shutting_down:
             return
+        if self.delegations.launching(session_id):
+            return  # Its agent may have started; the launch settles the claim.
         chain = self._chains.get(session_id)
         snapshot = self.registry.snapshot(session_id)
         if snapshot.claimed_count and chain and chain.current_entry_id:
@@ -2275,14 +2310,22 @@ class ConsolePromptQueueCoordinator:
         self._recovered_logical_outcomes.pop(session_id, None)
         self._changed(session_id)
         callback = self.on_chain_terminal
-        if callback is not None and status in self._TERMINAL:
+        if (
+            callback is not None
+            and status in self._TERMINAL
+            and not (chain is not None and chain.quiet)
+        ):
             callback(session_id, status, logical_outcome_id)
 
-    def resume(self, session_id: str) -> PromptQueueMutationResult:
+    def resume(
+        self, session_id: str, *, main_turn: bool = False
+    ) -> PromptQueueMutationResult:
         """Reacquire a slot and resume a manually/dispatch-paused queue.
 
         Args:
             session_id: Session whose paused queue should resume.
+            main_turn: Whether Main runs before the next entry, so a slot is
+                needed even when that entry goes to an agent.
 
         Returns:
             The resume result, or a refusal. If the conversation context
@@ -2297,7 +2340,9 @@ class ConsolePromptQueueCoordinator:
             return self._maintenance_refusal(session_id)
 
         snapshot = self.registry.snapshot(session_id)
-        if session_id in self._dispatch_recoveries:
+        if session_id in self._dispatch_recoveries or self.delegations.in_review(
+            session_id
+        ):
             return PromptQueueMutationResult(
                 QueueMutationStatus.INVALID,
                 snapshot,
@@ -2318,30 +2363,40 @@ class ConsolePromptQueueCoordinator:
             }:
                 return replace(result, detail=CONTEXT_CHANGED_REVIEW_NOTICE)
             return result
-        if not self._can_reacquire_slot(session_id):
-            return PromptQueueMutationResult(
-                QueueMutationStatus.INVALID,
-                snapshot,
-                detail="All agent slots are currently in use.",
+        named = not main_turn and self.registry.head_is_named(session_id)
+        if not named:
+            if not self._can_reacquire_slot(session_id):
+                return PromptQueueMutationResult(
+                    QueueMutationStatus.INVALID,
+                    snapshot,
+                    detail="All agent slots are currently in use.",
+                )
+            reserved = self.registry.reserve(
+                session_id, expected_revision=snapshot.revision
             )
-        reserved = self.registry.reserve(
+            if not reserved.applied:
+                return reserved
+            snapshot = reserved.snapshot
+        resumed = self.registry.resume(
             session_id, expected_revision=snapshot.revision
         )
-        if not reserved.applied:
-            return reserved
-        resumed = self.registry.resume(
-            session_id, expected_revision=reserved.snapshot.revision
-        )
         if resumed.applied:
-            self._chains[session_id] = _PromptChain(
-                logical_outcome_id=self._recovered_logical_outcomes.get(session_id)
-            )
+            self._begin_resumed_chain(session_id, quiet=named)
             self._changed(session_id)
         return resumed
+
+    def _begin_resumed_chain(self, session_id: str, *, quiet: bool = True) -> None:
+        self._chains[session_id] = _PromptChain(
+            logical_outcome_id=self._recovered_logical_outcomes.get(session_id),
+            quiet=quiet,
+        )
 
     async def resume_and_drain(self, session_id: str) -> PromptQueueMutationResult:
         """Reacquire one slot and dispatch the next waiting entry."""
 
+        settled = await self.delegations.reconcile(session_id)
+        if settled is not None:
+            return settled
         resumed = self.resume(session_id)
         # A changed context epoch makes resume() re-pause as CONTEXT_CHANGED,
         # which the registry reports as APPLIED with no chain created. Drain
@@ -2429,7 +2484,7 @@ class ConsolePromptQueueCoordinator:
     ) -> PromptQueueMutationResult:
         """Run one typed failed/stopped recovery, adopt its epoch, then drain."""
 
-        resumed = self.resume(session_id)
+        resumed = self.resume(session_id, main_turn=True)
         # Same guard as resume_and_drain: a CONTEXT_CHANGED re-pause is
         # APPLIED with no chain, so a recovery turn run now is refused, its
         # refusal is lost and the FAILED/STOPPED pause is written back -- a
@@ -2511,6 +2566,7 @@ class ConsolePromptQueueCoordinator:
             session_id, expected_revision=snapshot.revision
         )
         self._chains.pop(session_id, None)
+        self.delegations.close(session_id)
         self._changed(session_id)
         return result
 
@@ -2523,6 +2579,7 @@ class ConsolePromptQueueCoordinator:
         )
         self._chains.pop(session_id, None)
         self._queue_snapshots.pop(session_id, None)
+        self.delegations.close(session_id)
         self._changed(session_id)
         return result
 
@@ -2538,6 +2595,7 @@ class ConsolePromptQueueCoordinator:
         )
         self._chains.clear()
         self._queue_snapshots.clear()
+        self.delegations.close_all()
         for session_id in session_ids:
             self._changed(session_id)
 
@@ -2577,6 +2635,7 @@ class ConsolePromptQueueCoordinator:
         if session_id and not self._shutting_down:
             try:
                 self._queue_snapshots[session_id] = self.registry.snapshot(session_id)
+                self.delegations.queue_changed(session_id)
             except QueueThreadViolation:
                 pass
         callback = self.on_activity_changed

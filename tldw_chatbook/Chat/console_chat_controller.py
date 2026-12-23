@@ -4275,6 +4275,7 @@ class ConsoleChatController:
             on_activity_changed=self._note_controller_activity_changed,
             received_turn_for_session=getattr(self.store, "received_turn_for_session", None),
         )
+        self.prompt_queue_coordinator.delegations.bind(self)
         restored_sessions = getattr(self.store, "sessions", lambda: ())
         for restored_session in restored_sessions():
             self._hydrate_dispatch_recovery_queue(restored_session.id, force=True)
@@ -6012,6 +6013,7 @@ class ConsoleChatController:
         """Receive queue-owner changes without copying its state."""
 
         self._advance_lifecycle_revision(session_id)
+        self.prompt_queue_coordinator.notify_primary_capacity_available()
         runtime = getattr(self, "_hooks_v2_runtime", None)
         if runtime is not None:
             runtime._wake_first_send()
@@ -6582,7 +6584,7 @@ class ConsoleChatController:
         """Clear waiting prompts and publish the queue activity revision."""
 
         entries = self.prompt_queue_registry.snapshot(session_id).entries
-        result = self.prompt_queue_registry.clear_waiting(
+        result = self.prompt_queue_coordinator.delegations.clear(
             session_id, expected_revision=expected_revision
         )
         if result.applied:
@@ -10248,9 +10250,11 @@ class ConsoleChatController:
                 )
         elif target_id and self.prompt_queue_coordinator.controls_generation(target_id):
             visible_copy = "Queued messages control the next turn. Resume or manage the queue first."
-            if target_id and any(
-                session.id == target_id for session in self.store.sessions()
-            ):
+            # No row while an agent's own request row waits to be saved: it would
+            # take that row's place and leave it unsaveable.
+            if not self.prompt_queue_coordinator.delegations.in_review(
+                target_id
+            ) and any(session.id == target_id for session in self.store.sessions()):
                 self.store.append_message(
                     target_id,
                     role=ConsoleMessageRole.SYSTEM,
@@ -28687,6 +28691,7 @@ class ConsoleChatController:
                     updated_owners.pop(target, None)
                     self._buddy_run_owner_context.set(updated_owners or None)
         self._advance_lifecycle_revision(target)
+        self.prompt_queue_coordinator.notify_primary_capacity_available()
         terminal_notification_eligible = self.activity_for(
             target
         ).terminal_notification_eligible

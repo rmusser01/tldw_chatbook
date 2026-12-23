@@ -119,6 +119,8 @@ class QueuedLaunchAttempt:
     cancel: Event = field(repr=False)
     save_hold: TemporarySaveHold | None = field(default=None, repr=False)
     child_hold: TemporarySaveHold | None = field(default=None, repr=False)
+    #: This window's own ID for the message the request follows.
+    source_leaf_id: str | None = None
     _writer_lock: Lock = field(default_factory=Lock, init=False, repr=False)
     _writer_rolled_back: bool | None = field(default=None, init=False, repr=False)
 
@@ -593,6 +595,7 @@ async def submit_queued_agent(
         cancel=Event(),
         save_hold=holds[0],
         child_hold=holds[1],
+        source_leaf_id=leaf_id,
     )
     # Main's finished turn may still be this task's ambient authority.
     with bind_ordinary_tree(None), manual_work_scope():

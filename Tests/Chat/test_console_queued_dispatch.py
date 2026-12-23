@@ -1,0 +1,658 @@
+"""How the queue sends named entries: order, transcript, waits and review."""
+
+# ruff: noqa: F811 - fixtures are imported by name
+import asyncio
+import sqlite3
+from threading import Event
+from types import SimpleNamespace
+
+import pytest
+
+from Tests.Chat.test_console_queued_agent_entry import _finish, rig  # noqa: F401
+from tldw_chatbook.Agents.agent_models import QueuedChildReceipt
+from tldw_chatbook.Agents.fleet_coordinator import FleetCoordinator
+from tldw_chatbook.Chat import console_queued_dispatch as dispatch
+from tldw_chatbook.Chat.console_chat_controller import ConsoleSubmitResult
+from tldw_chatbook.Chat.console_chat_models import (
+    ConsoleMessageRole,
+    ConsoleRunState,
+    ConsoleRunStatus,
+    ConsoleSubmissionOrigin,
+)
+from tldw_chatbook.Chat.console_prompt_queue import (
+    PromptQueueMode,
+    PromptQueuePauseReason,
+    PromptQueueReservation,
+    QueueMutationStatus,
+)
+from tldw_chatbook.Chat.console_queued_delegation import (
+    QueuedChildLaunchResult,
+    QueuedLaunchAttempt,
+    QueuedLaunchIdentity,
+)
+from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
+
+pytestmark = [
+    pytest.mark.bootstrap_profile,
+    pytest.mark.asyncio,
+    pytest.mark.usefixtures("shut_down_console_controllers"),
+]
+
+temporary = pytest.mark.parametrize("rig", ["temporary"], indirect=True)
+both_kinds = pytest.mark.parametrize("rig", ["saved", "temporary"], indirect=True)
+
+
+def _snapshot(rig):
+    return rig.controller.prompt_queue_registry.snapshot(rig.session.id)
+
+
+def _admit(rig, text, *, named=True, machine=False):
+    registry, session_id = rig.controller.prompt_queue_registry, rig.session.id
+    entry_id = registry.allocate_entry_id()
+    admitted = registry.admit(
+        session_id, text=text, expected_revision=_snapshot(rig).revision,
+        custody_request=ConsoleTurnCustodyRequest(
+            turn_id=entry_id, session_id=session_id, draft=text,
+            configuration=rig.controller.resolve_turn_configuration_snapshot(
+                session_id
+            ),
+            target_definition_id=rig.definition_id if named else None,
+        ),
+        _target_display_name="reviewer" if named else "",
+        _machine=machine,
+    )
+    assert admitted.applied, admitted
+    return entry_id
+
+
+def _queue(rig, *entries):
+    """A paused queue: ``"@task"`` goes to the agent, anything else to Main."""
+    registry, session_id = rig.controller.prompt_queue_registry, rig.session.id
+    registry.begin_chain(
+        session_id, context_epoch=rig.store.conversation_context_epoch(session_id),
+        expected_revision=_snapshot(rig).revision,
+    )
+    ids = [_admit(rig, text.lstrip("@"), named=text[0] == "@") for text in entries]
+    assert registry.pause(
+        session_id, reason=PromptQueuePauseReason.MANUAL,
+        expected_revision=_snapshot(rig).revision,
+    ).applied
+    return ids
+
+
+def _resume(rig):
+    return rig.controller.resume_prompt_queue(rig.session.id)
+
+
+async def _idle(rig):
+    """Let released slots reach the queue and everything they start finish."""
+    for _turn in range(5):
+        await asyncio.sleep(0)
+        while rig.controller._maintenance_background:
+            await asyncio.wait(set(rig.controller._maintenance_background))
+
+
+def _contents(rig):
+    return [row.content for row in rig.store.messages_for_session(rig.session.id)]
+
+
+@pytest.fixture
+def main(rig):
+    """Main's side of the queue, answering at once unless a test holds it."""
+    seen = SimpleNamespace(prompts=[], gate=None)
+    coordinator = rig.controller.prompt_queue_coordinator
+
+    async def submit(prompt, *, session_id, entry_id, authorization):
+        seen.prompts.append(prompt.text)
+        rig.store.append_message(
+            session_id, role=ConsoleMessageRole.USER, content=prompt.text,
+            persist=not rig.session.ephemeral,
+        )
+        coordinator.turn_accepted(
+            session_id, origin=ConsoleSubmissionOrigin.QUEUED,
+            context_epoch=rig.store.conversation_context_epoch(session_id),
+            entry_id=entry_id,
+        )
+        if seen.gate is not None:
+            await seen.gate.wait()
+        return ConsoleSubmitResult(
+            True, True, "", terminal_status=ConsoleRunStatus.COMPLETED
+        )
+
+    coordinator.bind_runtime_submitter(submit)
+    return seen
+
+
+@pytest.fixture
+def agent(rig, monkeypatch):
+    """A scripted launcher: each call takes the next outcome, then accepts."""
+    script = SimpleNamespace(outcomes=[], calls=[], gate=None, entered=Event())
+    script.fleet = FleetCoordinator(1, clock=lambda: 0.0)
+    rig.bridge._fleet_coordinators[
+        rig.controller._agent_conversation_id(rig.session.id)
+    ] = script.fleet
+
+    async def submit(*, session_id, claim, authorization):
+        coordinator = rig.controller.prompt_queue_coordinator
+        assert coordinator.authorizes(authorization, session_id)
+        script.calls.append(claim.prompt.text)
+        leaf = rig.store.active_leaf(session_id)
+        script.entered.set()
+        if script.gate is not None:
+            await script.gate.wait()
+        outcome = script.outcomes.pop(0) if script.outcomes else "accepted"
+        if callable(outcome):
+            outcome = outcome()
+        if outcome in ("fleet", "runtime_child"):
+            return QueuedChildLaunchResult("capacity_wait", wait_reason=outcome)
+        attempt = _attempt(rig, claim.prompt.entry_id, leaf)
+        status, _, reason = outcome.partition(":")
+        receipt = _receipt(attempt) if status == "accepted" else None
+        return QueuedChildLaunchResult(
+            status, receipt=receipt, reason=reason, attempt=attempt
+        )
+
+    monkeypatch.setattr(rig.controller, "submit_queued_agent", submit)
+    return script
+
+
+def _attempt(rig, entry_id, leaf):
+    number = f"{entry_id}-run"
+    source = leaf
+    if not rig.session.ephemeral and leaf is not None:
+        source = rig.store.get_message(leaf).persisted_message_id
+    return QueuedLaunchAttempt(
+        identity=QueuedLaunchIdentity(
+            entry_id=entry_id, run_id=number,
+            conversation_id=rig.controller._agent_conversation_id(rig.session.id),
+            runtime_owner_id="owner", definition_id=rig.definition_id,
+            definition_fingerprint="fingerprint", owner_message_id=f"{entry_id}-row",
+            source_parent_message_id=source,
+        ),
+        store=rig.db, session_incarnation=rig.session.incarnation_id, cancel=Event(),
+        save_hold=rig.store.temporary_save_fence.hold(rig.session.id),
+        source_leaf_id=leaf,
+    )
+
+
+def _receipt(attempt):
+    identity = attempt.identity
+    return QueuedChildReceipt(
+        entry_id=identity.entry_id, run_id=identity.run_id,
+        conversation_id=identity.conversation_id, work_chain_id="chain",
+        runtime_owner_id=identity.runtime_owner_id,
+        definition_id=identity.definition_id,
+        owner_message_id=identity.owner_message_id,
+        source_parent_message_id=identity.source_parent_message_id,
+    )
+
+
+# --- order and transcript ---------------------------------------------------
+
+
+@both_kinds
+async def test_two_children_then_main_preserves_acceptance_fifo_without_waiting_for_results(  # noqa: E501
+    rig, main
+):
+    """End to end: the real launcher, with both agents still running."""
+    rig.gateway.child_gate = Event()
+    _queue(rig, "@first task", "@second task", "then ask Main")
+    before = _contents(rig)
+    result = await _resume(rig)
+    assert result.applied
+    assert main.prompts == ["then ask Main"]
+    assert _contents(rig) == [*before, "first task", "second task", "then ask Main"]
+    rows = rig.store.messages_for_session(rig.session.id)[len(before):]
+    assert [bool(rig.store._is_delegated_message(row)) for row in rows] == [
+        True, True, False,
+    ]
+    assert not rig.controller.prompt_queue_coordinator.controls_generation(
+        rig.session.id
+    )
+    for row in rows[:2]:
+        assert row.metadata.delegated_run_id
+    rig.gateway.child_gate.set()
+    await _finish()
+
+
+async def test_machine_named_claim_refuses_before_native_admission(rig, agent):
+    [entry_id] = _queue(rig, "@review the parser")
+    rig.controller.prompt_queue_coordinator._machine_entries[entry_id] = (None,) * 7
+    await _resume(rig)
+    snapshot = _snapshot(rig)
+    assert agent.calls == []
+    assert snapshot.waiting_count == 1
+    assert snapshot.pause_reason is PromptQueuePauseReason.DISPATCH_REFUSED
+    rig.controller.prompt_queue_coordinator._machine_entries.clear()
+
+
+@pytest.mark.parametrize("successor", ["@next task", "ask Main"])
+async def test_delayed_delegated_projection_gates_next_claim(
+    rig, agent, main, monkeypatch, successor
+):
+    """The next entry is not claimed until the first one's row is written."""
+    _queue(rig, "@first task", successor)
+    seen = []
+    real = dispatch.project_queued_delegation
+
+    def project(*args, **kwargs):
+        snapshot = _snapshot(rig)
+        seen.append((snapshot.waiting_count, snapshot.claimed_count))
+        assert rig.controller.prompt_queue_coordinator.controls_generation(
+            rig.session.id
+        )
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(dispatch, "project_queued_delegation", project)
+    await _resume(rig)
+    assert seen[0] == (1, 0)
+    assert _contents(rig)[1:] == ["first task", successor.lstrip("@")]
+
+
+@both_kinds
+async def test_failed_delegated_projection_pauses_without_requeue(
+    rig, agent, main, monkeypatch
+):
+    _queue(rig, "@first task", "ask Main")
+    real = dispatch.project_queued_delegation
+    failures = [sqlite3.OperationalError("disk I/O error")]
+
+    def project(*args, **kwargs):
+        if failures:
+            raise failures.pop()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(dispatch, "project_queued_delegation", project)
+    await _resume(rig)
+    snapshot = _snapshot(rig)
+    assert (snapshot.mode, snapshot.waiting_count, snapshot.claimed_count) == (
+        PromptQueueMode.PAUSED, 1, 0,
+    )
+    assert main.prompts == [] and len(_contents(rig)) == 1
+    if rig.session.ephemeral:
+        with pytest.raises(RuntimeError):
+            rig.store.temporary_save_fence.require_unheld(rig.session)
+
+    assert (await _resume(rig)).applied
+    assert agent.calls == ["first task"]
+    assert main.prompts == ["ask Main"]
+    assert _contents(rig)[1:] == ["first task", "ask Main"]
+    rig.store.temporary_save_fence.require_unheld(rig.session)
+
+
+@pytest.mark.parametrize("committed", [True, False])
+async def test_clear_at_zero_unsent_reconciles_entered_projection(
+    rig, agent, monkeypatch, committed
+):
+    """Clear keeps a row that was saved, and never writes one that was not."""
+    _queue(rig, "@only task")
+    real, coordinator = (
+        dispatch.project_queued_delegation, rig.controller.prompt_queue_coordinator
+    )
+
+    def lost_answer(store, session_id, receipt, **kwargs):
+        if committed:
+            row = real(store, session_id, receipt, **kwargs)
+            store._rollback_new_tree_node(
+                session_id, row.id,
+                previous_active_leaf=kwargs["expected_native_leaf_id"],
+                previous_updated_at=rig.session.updated_at,
+            )
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(dispatch, "project_queued_delegation", lost_answer)
+    await _resume(rig)
+    assert _snapshot(rig).total_count == 0
+    assert coordinator.controls_generation(rig.session.id)
+
+    def unreadable(*_args, **_kwargs):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    def clear():
+        return rig.controller.clear_queued_prompts(
+            rig.session.id, expected_revision=_snapshot(rig).revision
+        )
+
+    monkeypatch.setattr(dispatch, "project_queued_delegation", unreadable)
+    clear()
+    assert coordinator.controls_generation(rig.session.id)
+    monkeypatch.setattr(dispatch, "project_queued_delegation", real)
+    assert clear().status is QueueMutationStatus.APPLIED
+    assert not coordinator.controls_generation(rig.session.id)
+    assert _contents(rig)[1:] == (["only task"] if committed else [])
+    assert agent.calls == ["only task"]
+
+
+# --- waiting for capacity ---------------------------------------------------
+
+
+async def test_local_fleet_full_does_not_retry_on_provisional_runtime_release(
+    rig, agent
+):
+    handle = agent.fleet.reserve("busy", None)
+    capacity = rig.bridge.runtime_capacity
+
+    def refused():
+        # A launch takes a runtime slot before the fleet turns it down.
+        capacity._notify(capacity._child_observers)
+        return "fleet"
+
+    agent.outcomes = [refused] * 3
+    [entry_id] = _queue(rig, "@first task")
+    before = _snapshot(rig).revision
+    await _resume(rig)
+    await _idle(rig)
+    snapshot = _snapshot(rig)
+    assert len(agent.calls) == 2  # The attempt and one race-closing recheck.
+    assert snapshot.revision > before
+    assert (snapshot.mode, snapshot.reservation) == (
+        PromptQueueMode.DRAINING, PromptQueueReservation.RELEASED,
+    )
+    assert snapshot.entries[0].wait_reason == "fleet"
+    assert snapshot.entries[0].can_edit_target
+    token = rig.controller.prompt_queue_coordinator.delegations._waits[rig.session.id]
+    capacity._notify(capacity._child_observers)
+    await _idle(rig)
+    assert len(agent.calls) == 2
+
+    agent.fleet.finish(handle.handle_id, "done")  # The third scripted refusal.
+    await _idle(rig)
+    assert len(agent.calls) == 3
+    waits = rig.controller.prompt_queue_coordinator.delegations._waits
+    assert waits[rig.session.id] is token
+    assert len(agent.fleet._availability_observers) == 1
+
+    agent.fleet.set_max_live(2)
+    await _idle(rig)
+    assert len(agent.calls) == 4
+    assert _contents(rig)[1:] == ["first task"]
+    assert _snapshot(rig).total_count == 0
+    assert waits == {} and agent.fleet._availability_observers == set()
+    assert entry_id not in str(waits)
+
+
+async def test_release_between_refusal_and_subscription_is_observed(rig, agent):
+    """Nothing announces a slot freed just before the queue starts listening."""
+    handle = agent.fleet.reserve("busy", None)
+
+    def refused_then_freed():
+        agent.fleet.finish(handle.handle_id, "done")
+        return "fleet"
+
+    agent.outcomes = [refused_then_freed]
+    _queue(rig, "@first task")
+    await _resume(rig)
+    await _idle(rig)
+    assert agent.calls == ["first task"] * 2
+    assert _contents(rig)[1:] == ["first task"]
+
+
+@pytest.mark.parametrize(
+    "change", ["retarget", "remove", "clear", "pause", "stop", "close", "shutdown"]
+)
+async def test_old_wait_callback_cannot_launch_after_retarget_or_close(
+    rig, agent, main, change
+):
+    agent.outcomes = ["fleet"] * 2
+    [entry_id] = _queue(rig, "@first task")
+    await _resume(rig)
+    controller, session_id = rig.controller, rig.session.id
+    coordinator = controller.prompt_queue_coordinator
+    token = coordinator.delegations._waits[session_id]
+    revision = _snapshot(rig).revision
+    if change == "retarget":
+        coordinator.set_target(
+            session_id, entry_id=entry_id, definition_id=None, display_name="",
+            expected_revision=revision,
+        )
+    elif change == "remove":
+        controller.remove_queued_prompt(
+            session_id, entry_id=entry_id, expected_revision=revision
+        )
+    elif change == "clear":
+        controller.clear_queued_prompts(session_id, expected_revision=revision)
+    elif change == "pause":
+        assert controller.pause_prompt_queue_after_turn(
+            session_id, expected_revision=revision
+        ).applied
+        assert _snapshot(rig).mode is PromptQueueMode.PAUSED
+    elif change == "stop":
+        coordinator.pause_for_stop(session_id)
+    elif change == "close":
+        coordinator.mark_closing(session_id)
+        coordinator.remove_session(session_id)
+    else:
+        coordinator.shutdown()
+    assert session_id not in coordinator.delegations._waits
+    assert agent.fleet._availability_observers == set()
+    coordinator.delegations._signal(session_id, token)
+    await _idle(rig)
+    assert agent.calls == ["first task"] * 2
+    # Main has its own slot, so the retargeted entry goes to it at once.
+    assert main.prompts == (["first task"] if change == "retarget" else [])
+    if change not in ("close", "shutdown"):
+        waits_on_user = change in ("pause", "stop")
+        assert coordinator.controls_generation(session_id) is waits_on_user
+
+
+async def test_editing_a_waiting_entry_keeps_its_wait(rig, agent):
+    handle = agent.fleet.reserve("busy", None)
+    agent.outcomes = ["fleet"] * 2
+    [entry_id] = _queue(rig, "@first task")
+    await _resume(rig)
+    assert rig.controller.prompt_queue_registry.edit(
+        rig.session.id, entry_id=entry_id, text="a better task",
+        expected_revision=_snapshot(rig).revision,
+    ).applied
+    rig.controller.prompt_queue_coordinator.publish_registry_change(rig.session.id)
+    await _idle(rig)
+    assert agent.calls == ["first task"] * 2
+    agent.fleet.finish(handle.handle_id, "done")
+    await _idle(rig)
+    assert _contents(rig)[1:] == ["a better task"]
+
+
+async def test_cross_conversation_physical_release_retries_once(rig, agent):
+    """A runtime wait listens to the shared child slots, not this chat's fleet."""
+    agent.outcomes = ["runtime_child"] * 2
+    capacity = rig.bridge.runtime_capacity
+    _queue(rig, "@first task")
+    await _resume(rig)
+    handle = agent.fleet.reserve("unrelated", None)
+    agent.fleet.finish(handle.handle_id, "done")
+    capacity._notify_tool_available()
+    await _idle(rig)
+    assert len(agent.calls) == 2
+    await asyncio.to_thread(capacity._notify, capacity._child_observers)
+    await _idle(rig)
+    assert len(agent.calls) == 3
+    assert _contents(rig)[1:] == ["first task"]
+
+
+async def test_main_wait_retries_after_plain_primary_completion(
+    rig, agent, main, monkeypatch
+):
+    """Main cannot borrow the agent's turn: it waits for its own slot."""
+    controller = rig.controller
+    monkeypatch.setattr(type(controller), "max_parallel_runs", 1)
+    other = rig.store.create_session(title="Other", ephemeral=True)
+    _queue(rig, "@first task", "ask Main")
+    controller._set_run_state(
+        ConsoleRunState(status=ConsoleRunStatus.STREAMING, visible_copy=""),
+        session_id=other.id,
+    )
+    assert (await _resume(rig)).applied  # The agent needs no Main slot.
+    assert agent.calls == ["first task"]
+    snapshot = _snapshot(rig)
+    assert main.prompts == []
+    assert snapshot.mode is PromptQueueMode.DRAINING
+    assert snapshot.entries[0].wait_reason == "primary"
+    controller._set_run_state(
+        ConsoleRunState(status=ConsoleRunStatus.COMPLETED, visible_copy=""),
+        session_id=other.id,
+    )
+    await _idle(rig)
+    assert main.prompts == ["ask Main"]
+
+
+# --- unknown outcomes -------------------------------------------------------
+
+
+@pytest.mark.parametrize("verdict", ["committed", "rolled_back", "unreadable"])
+async def test_resume_uncertain_queued_launch_reconciles_without_dispatch(
+    rig, agent, main, monkeypatch, verdict
+):
+    agent.outcomes = ["uncertain:queued_launch_unconfirmed"]
+    _queue(rig, "@first task", "@second task")
+    await _resume(rig)
+    held = _snapshot(rig)
+    assert (held.mode, held.claimed_count, held.waiting_count) == (
+        PromptQueueMode.PAUSED, 1, 1,
+    )
+    reads = []
+
+    def read(attempt):
+        reads.append(attempt)
+        if verdict == "unreadable":
+            return QueuedChildLaunchResult("uncertain", attempt=attempt)
+        if verdict == "rolled_back":
+            return QueuedChildLaunchResult("refused", reason="x", attempt=attempt)
+        return QueuedChildLaunchResult(
+            "already_accepted", receipt=_receipt(attempt), attempt=attempt
+        )
+
+    monkeypatch.setattr(dispatch, "read_queued_launch_outcome", read)
+    result = await _resume(rig)
+    assert len(reads) == 1
+    assert agent.calls == ["first task"] and main.prompts == []
+    after = _snapshot(rig)
+    assert after.mode is PromptQueueMode.PAUSED
+    if verdict == "unreadable":
+        assert not result.applied and result.detail
+        assert (after.claimed_count, after.waiting_count) == (1, 1)
+        # Clear removes only what has not been sent.
+        rig.controller.clear_queued_prompts(
+            rig.session.id, expected_revision=after.revision
+        )
+        assert (_snapshot(rig).claimed_count, _snapshot(rig).waiting_count) == (1, 0)
+        assert rig.controller.prompt_queue_coordinator.controls_generation(
+            rig.session.id
+        )
+        return
+    assert after.claimed_count == 0
+    if verdict == "committed":
+        assert _contents(rig)[1:] == ["first task"] and after.waiting_count == 1
+        expected = ["first task", "second task"]
+    else:
+        assert _contents(rig)[1:] == [] and after.waiting_count == 2
+        expected = ["first task", "first task", "second task"]
+    await _resume(rig)
+    assert agent.calls == expected
+    assert _contents(rig)[1:] == ["first task", "second task"]
+
+
+async def test_late_reconciliation_after_close_changes_nothing(
+    rig, agent, monkeypatch
+):
+    agent.outcomes = ["uncertain:queued_launch_unconfirmed"]
+    _queue(rig, "@first task")
+    await _resume(rig)
+    reading, release = asyncio.Event(), Event()
+    loop = asyncio.get_running_loop()
+
+    def read(attempt):
+        loop.call_soon_threadsafe(reading.set)
+        release.wait(10)
+        return QueuedChildLaunchResult(
+            "already_accepted", receipt=_receipt(attempt), attempt=attempt
+        )
+
+    monkeypatch.setattr(dispatch, "read_queued_launch_outcome", read)
+    pressed = asyncio.ensure_future(_resume(rig))
+    await reading.wait()
+    coordinator = rig.controller.prompt_queue_coordinator
+    coordinator.mark_closing(rig.session.id)
+    coordinator.remove_session(rig.session.id)
+    release.set()
+    assert not (await pressed).applied
+    assert len(_contents(rig)) == 1
+
+
+async def test_refused_launch_returns_to_the_head_paused(rig, agent):
+    agent.outcomes = ["refused:provider_unavailable"]
+    _queue(rig, "@first task", "@second task")
+    await _resume(rig)
+    snapshot = _snapshot(rig)
+    assert agent.calls == ["first task"]
+    assert (snapshot.mode, snapshot.pause_reason, snapshot.waiting_count) == (
+        PromptQueueMode.PAUSED, PromptQueuePauseReason.DISPATCH_REFUSED, 2,
+    )
+
+
+async def test_cancelled_drain_keeps_the_launch_and_pauses_the_rest(rig, agent):
+    """The claim never goes back while its agent may already have started."""
+    agent.gate = asyncio.Event()
+    _queue(rig, "@first task", "@second task")
+    pressed = asyncio.ensure_future(_resume(rig))
+    await asyncio.to_thread(agent.entered.wait, 10)
+    pressed.cancel()
+    await asyncio.wait([pressed])
+    assert _snapshot(rig).claimed_count == 1
+    agent.gate.set()
+    await _idle(rig)
+    snapshot = _snapshot(rig)
+    assert _contents(rig)[1:] == ["first task"]
+    assert agent.calls == ["first task"]
+    assert (snapshot.mode, snapshot.waiting_count, snapshot.claimed_count) == (
+        PromptQueueMode.PAUSED, 1, 0,
+    )
+
+
+async def test_stop_during_a_launch_stops_the_queue_after_it(rig, agent):
+    agent.gate = asyncio.Event()
+    agent.outcomes = ["accepted"]
+    _queue(rig, "@first task", "@second task")
+    pressed = asyncio.ensure_future(_resume(rig))
+    await asyncio.to_thread(agent.entered.wait, 10)
+    rig.controller.prompt_queue_coordinator.pause_for_stop(rig.session.id)
+    agent.gate.set()
+    await pressed
+    snapshot = _snapshot(rig)
+    assert agent.calls == ["first task"]
+    assert snapshot.pause_reason is PromptQueuePauseReason.STOPPED
+    assert (snapshot.waiting_count, snapshot.claimed_count) == (1, 0)
+    assert _contents(rig)[1:] == ["first task"]
+
+
+async def test_pause_during_a_launch_pauses_once_it_has_answered(rig, agent):
+    agent.gate = asyncio.Event()
+    _queue(rig, "@first task", "@second task")
+    pressed = asyncio.ensure_future(_resume(rig))
+    await asyncio.to_thread(agent.entered.wait, 10)
+    assert rig.controller.pause_prompt_queue_after_turn(
+        rig.session.id, expected_revision=_snapshot(rig).revision
+    ).applied
+    agent.gate.set()
+    await pressed
+    snapshot = _snapshot(rig)
+    assert agent.calls == ["first task"]
+    assert _contents(rig)[1:] == ["first task"]
+    assert (snapshot.pause_reason, snapshot.waiting_count) == (
+        PromptQueuePauseReason.MANUAL, 1,
+    )
+
+
+@temporary
+async def test_closing_a_private_chat_with_an_unsaved_row_frees_its_save(
+    rig, agent, monkeypatch
+):
+    def fail(*_args, **_kwargs):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(dispatch, "project_queued_delegation", fail)
+    _queue(rig, "@first task")
+    await _resume(rig)
+    with pytest.raises(RuntimeError):
+        rig.store.temporary_save_fence.require_unheld(rig.session)
+    rig.controller.prompt_queue_coordinator.shutdown()
+    rig.store.temporary_save_fence.require_unheld(rig.session)

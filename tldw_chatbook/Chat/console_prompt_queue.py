@@ -367,6 +367,10 @@ class _SessionQueueState:
     expected_context_epoch: int | None = None
     closing: bool = False
     reroute_admission_revision: int | None = None
+    #: Which slot the head entry waits for while the queue stays DRAINING.
+    wait_reason: str | None = None
+    #: An accepted or unconfirmed launch still needs this chat's queue.
+    under_review: bool = False
     snapshot_cache: PromptQueueSnapshot | None = None
 
     @property
@@ -515,6 +519,10 @@ class ConsolePromptQueueRegistry:
                 target_definition_id=prompt.target_definition_id,
                 target_display_name=prompt.target_display_name,
                 can_edit_target=prompt.entry_source == "user" and phase is PromptQueueEntryPhase.WAITING,
+                wait_reason=(
+                    "uncertain" if phase is PromptQueueEntryPhase.STARTING and state.under_review
+                    else state.wait_reason if position == 0 else None
+                ),
             )
             projected.append(reusable.get(entry, entry))
 
@@ -760,9 +768,23 @@ class ConsolePromptQueueRegistry:
         return state.claimed is not None and state.claimed.prompt.entry_id == entry_id
 
     @staticmethod
+    def _head_is_named(state: _SessionQueueState) -> bool:
+        """A user's named entry runs in its agent's slot, not this chat's."""
+        return bool(
+            state.waiting
+            and state.waiting[0].target_definition_id is not None
+            and state.waiting[0].entry_source == "user"
+        )
+
+    @staticmethod
     def _finalize_released_empty_state(state: _SessionQueueState) -> None:
-        if state.total_count != 0 or state.reservation is PromptQueueReservation.HELD:
+        if (
+            state.total_count != 0
+            or state.reservation is PromptQueueReservation.HELD
+            or state.under_review
+        ):
             return
+        state.wait_reason = None
         state.expected_context_epoch = None
         state.mode = PromptQueueMode.DRAINING
         state.pause_reason = None
@@ -1086,7 +1108,10 @@ class ConsolePromptQueueRegistry:
                 return self._result(QueueMutationStatus.LOCKED, session_id, state=state)
             if (
                 state.mode is not PromptQueueMode.DRAINING
-                or state.reservation is not PromptQueueReservation.HELD
+                or not (
+                    state.reservation is PromptQueueReservation.HELD
+                    or self._head_is_named(state)
+                )
                 or state.expected_context_epoch is None
             ):
                 return self._result(
@@ -1104,6 +1129,7 @@ class ConsolePromptQueueRegistry:
             prompt = state.waiting.pop(0)
             state.claimed = PromptQueueClaim(prompt=prompt, claimed_at=claimed_at)
             state.claimed_preparation_id = None
+            state.wait_reason = None
             self._bump(state)
             return self._result(
                 QueueMutationStatus.APPLIED,
@@ -1112,6 +1138,12 @@ class ConsolePromptQueueRegistry:
                 entry_id=prompt.entry_id,
                 claim=state.claimed,
             )
+
+    def head_is_named(self, session_id: str) -> bool:
+        """Whether the next waiting entry is a user's request to a named agent."""
+        self._assert_owner_thread()
+        state = self._states.get(session_id)
+        return state is not None and self._head_is_named(state)
 
     def owns_claimed_prompt(self, session_id, prompt):
         """Check the exact current in-memory claim without invoking callbacks."""
@@ -1323,6 +1355,7 @@ class ConsolePromptQueueRegistry:
             state.mode = PromptQueueMode.PAUSED
             state.pause_reason = reason
             state.reservation = PromptQueueReservation.RELEASED
+            state.under_review = False
             self._bump(state)
             return self._result(
                 QueueMutationStatus.APPLIED,
@@ -1330,6 +1363,69 @@ class ConsolePromptQueueRegistry:
                 state=state,
                 entry_id=entry_id,
             )
+
+    def hold_for_capacity(
+        self,
+        session_id: str,
+        *,
+        reason: Literal["fleet", "runtime_child", "primary"],
+        expected_revision: int,
+    ) -> PromptQueueMutationResult:
+        """Keep the head first and editable until a slot is free.
+
+        The queue stays DRAINING without a slot of its own. A claim goes back
+        to the head.
+        """
+        with self._lock:
+            session_id, state, refusal = self._check(session_id, expected_revision)
+            if refusal is not None:
+                return refusal
+            assert state is not None
+            if state.mode is not PromptQueueMode.DRAINING or state.total_count == 0:
+                return self._result(QueueMutationStatus.INVALID, session_id, state=state)
+            if state.claimed is not None:
+                state.waiting.insert(0, state.claimed.prompt)
+                state.claimed = None
+                state.claimed_preparation_id = None
+            state.reservation = PromptQueueReservation.RELEASED
+            state.wait_reason = reason
+            self._bump(state)
+            return self._result(QueueMutationStatus.APPLIED, session_id, state=state)
+
+    def hold_for_review(
+        self, session_id: str, *, expected_revision: int
+    ) -> PromptQueueMutationResult:
+        """Pause around an unfinished launch, even with nothing left to send.
+
+        Unlike ``pause`` this keeps a claim whose agent may have started.
+        """
+        with self._lock:
+            session_id, state, refusal = self._check(session_id, expected_revision)
+            if refusal is not None:
+                return refusal
+            assert state is not None
+            state.mode = PromptQueueMode.PAUSED
+            state.pause_reason = PromptQueuePauseReason.DISPATCH_REFUSED
+            state.reservation = PromptQueueReservation.RELEASED
+            state.under_review = True
+            self._bump(state)
+            return self._result(QueueMutationStatus.APPLIED, session_id, state=state)
+
+    def end_review(
+        self, session_id: str, *, expected_revision: int
+    ) -> PromptQueueMutationResult:
+        """Finish a review; the queue stays paused, or ends if it is empty."""
+        with self._lock:
+            session_id, state, refusal = self._check(session_id, expected_revision)
+            if refusal is not None:
+                return refusal
+            assert state is not None
+            if not state.under_review or state.claimed is not None:
+                return self._result(QueueMutationStatus.INVALID, session_id, state=state)
+            state.under_review = False
+            self._finalize_released_empty_state(state)
+            self._bump(state)
+            return self._result(QueueMutationStatus.APPLIED, session_id, state=state)
 
     def request_pause_after_turn(
         self,
@@ -1343,7 +1439,10 @@ class ConsolePromptQueueRegistry:
         assert state is not None
         if (
             state.mode is not PromptQueueMode.DRAINING
-            or state.reservation is not PromptQueueReservation.HELD
+            or (
+                state.reservation is not PromptQueueReservation.HELD
+                and state.claimed is None
+            )
             or state.total_count == 0
         ):
             return self._result(QueueMutationStatus.INVALID, session_id, state=state)
@@ -1391,6 +1490,7 @@ class ConsolePromptQueueRegistry:
         state.mode = PromptQueueMode.PAUSED
         state.pause_reason = reason
         state.reservation = PromptQueueReservation.RELEASED
+        state.wait_reason = None
         self._bump(state)
         return self._result(QueueMutationStatus.APPLIED, session_id, state=state)
 
@@ -1443,7 +1543,9 @@ class ConsolePromptQueueRegistry:
         assert state is not None
         if state.mode is not PromptQueueMode.PAUSED:
             return self._result(QueueMutationStatus.INVALID, session_id, state=state)
-        if state.reservation is not PromptQueueReservation.HELD:
+        if state.under_review or not (
+            state.reservation is PromptQueueReservation.HELD or self._head_is_named(state)
+        ):
             return self._result(QueueMutationStatus.INVALID, session_id, state=state)
         state.mode = PromptQueueMode.DRAINING
         state.pause_reason = None

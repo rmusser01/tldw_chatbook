@@ -13319,11 +13319,13 @@ class SettingsScreen(BaseAppScreen):
     def _adopt_config(self, loaded: dict, *, force: bool = False) -> bool:
         """Install a config and its lists in place, so no picker rebuilds (TASK-35010);
         ``force`` re-reads the file; False when its republish failed (refresh_providers_models)."""
+        from ...Chat import console_queued_dispatch
         from ...LLM_Provider_Catalog.model_discovery_persistence import (
             refresh_providers_models,
         )
 
         self.app_instance.app_config = loaded
+        console_queued_dispatch.refresh_prompt_queue_capacity(self.app_instance)
         refreshed = refresh_providers_models(self.app_instance, force=force)
         if self.is_attached:  # a popped screen stays is_mounted
             self._sync_model_picker(self._provider_widget_value() or None, reload=True)
