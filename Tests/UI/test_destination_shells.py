@@ -69,6 +69,10 @@ from tldw_chatbook.UI.Screens import library_screen as library_screen_module
 from tldw_chatbook.UI.Screens import watchlists_collections_screen as wc_screen_module
 
 
+# These tests mount real screens, whose config reads need the collection-time
+# profile (TASK-45911).
+pytestmark = pytest.mark.bootstrap_profile
+
 SCREEN_BY_ROUTE = {
     "library": LibraryScreen,
     "artifacts": ArtifactsScreen,
@@ -1390,7 +1394,6 @@ async def test_watchlists_collections_lists_local_snapshot_from_services():
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_watchlists_collections_empty_state_disables_console_attach():
     app = _build_test_app()
     app.watchlist_scope_service = StaticWatchlistsScopeService([])
@@ -1465,7 +1468,6 @@ async def test_watchlists_collections_initial_load_uses_distinct_loading_copy(
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_watchlists_collections_policy_denial_uses_runtime_recovery_taxonomy():
     app = _build_test_app()
     app.watchlist_scope_service = PolicyDeniedWatchlistsScopeService()
@@ -1491,7 +1493,6 @@ async def test_watchlists_collections_policy_denial_uses_runtime_recovery_taxono
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_watchlists_collections_policy_denial_uses_recovery_state_selector(
     monkeypatch,
 ):

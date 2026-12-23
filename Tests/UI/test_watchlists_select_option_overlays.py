@@ -39,7 +39,9 @@ from Tests.UI.test_settings_configuration_hub import (
 from tldw_chatbook.UI.Watchlists_Modules.article_list import ArticleListPane
 from tldw_chatbook.UI.Watchlists_Modules.rules_pane import RulesPane
 
-pytestmark = pytest.mark.asyncio
+# These tests mount real screens, whose config reads need the collection-time
+# profile (TASK-45911).
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 # The UAT's own terminal size, so the geometry asserted here is the geometry
 # it saw.
