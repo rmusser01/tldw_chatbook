@@ -5153,8 +5153,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 1,
-      "diagnostic_digest": "37f0f81e3462a6b5f12d",
+      "call_count": 2,
+      "diagnostic_digest": "03950ad8a2a4c4dd693d",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Widgets/Library/library_search_rag_panel.py",
       "reason": "remaining Chatbook production diagnostic owner"

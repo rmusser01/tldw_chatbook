@@ -21,7 +21,7 @@ Address the December 11 Library review so users can verify what happened and con
 ## Implementation Plan
 
 ADR required: yes
-ADR path: backlog/decisions/376-library-entry-and-evidence-return.md
+ADR path: backlog/decisions/432-library-entry-and-evidence-return.md
 Reason: Cross-route return and optional entry affect durable interaction conventions.
 
 1. Compare the review with the latest dev behavior and existing regression coverage.
@@ -30,6 +30,6 @@ Reason: Cross-route return and optional entry affect durable interaction convent
 
 ## Implementation Notes
 
-Added a collapsible set of task-oriented routes to library_entry_canvases using existing gated actions. Clarified what moves to Study and what is staged in Console. X-ref ADR-376. Verified mounted search entry, Study handoff copy and local and server Console staging using test doubles. Kept the existing default and all direct destinations.
+Added a collapsible set of task-oriented routes to library_entry_canvases using existing gated actions. Clarified what moves to Study and what is staged in Console. X-ref ADR-432. Verified mounted search entry, Study handoff copy and local and server Console staging using test doubles. Kept the existing default and all direct destinations.
 
 See Docs/QA/library-ux-agent-validation-2026-12-11.md for limitations and outstanding validation.

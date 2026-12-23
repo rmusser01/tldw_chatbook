@@ -1562,7 +1562,7 @@ async def test_library_search_rag_panel_exposes_blocked_recovery_for_empty_query
         visible_text = _visible_text(screen)
 
         assert query_input.value == ""
-        assert str(run_button.label) == "Search words"
+        assert str(run_button.label) == "Run"
         assert run_button.disabled is True
         assert "Enter a question or search query" in str(run_button.tooltip)
         assert not screen.query(".library-rag-result-action")

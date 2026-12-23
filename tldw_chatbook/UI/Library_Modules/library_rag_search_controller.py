@@ -384,7 +384,6 @@ from ...Widgets.Library import (
     library_rag_results_body_children,
     library_rag_scope_recovery_children,
     library_rag_scope_shows_recovery,
-    results_heading_text,
     scope_toggle_label,
 )
 from ...Widgets.Library.library_search_rag_panel import (
@@ -487,9 +486,8 @@ class LibraryRagSearchController:
                 would_block`` -- used by ``_stage_library_rag_result_in_
                 console`` to decide whether to show the pre-navigation
                 Console-locked notice.
-            open_library_item_by_id: ``LibraryScreen._open_evidence_source``
-                routes through the shared detail opener and remembers the
-                initiating evidence card for this visit.
+            open_library_item_by_id: ``EvidenceReturns.open_source`` -- opens
+                an evidence row's detail surface and remembers the way back.
             safe_text: ``LibraryScreen._safe_text`` -- used by ``_load_
                 library_search_history``/``handle_library_search_
                 submitted`` to sanitize history entries/the submitted
@@ -1620,8 +1618,7 @@ class LibraryRagSearchController:
             row.open_source_type,
             record_id,
             display_name=row.title,
-            evidence_index=index,
-            evidence_id=row.result_id,
+            evidence=(index, row.result_id),
         )
 
     def _focused_library_rag_result_card_index(self) -> int | None:
@@ -2478,10 +2475,7 @@ class LibraryRagSearchController:
         results_container = self.query_one("#library-rag-results", Vertical)
         self.query_one(
             "#library-search-rag-panel", LibrarySearchRagPanel
-        ).sync_evidence_jump(panel_state)
-        self.query_one("#library-rag-results-heading", Static).update(
-            results_heading_text(panel_state)
-        )
+        ).sync_results_heading(panel_state)
         focused = self.focused
         focused_card_id = (
             focused.id

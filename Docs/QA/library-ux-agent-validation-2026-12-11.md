@@ -9,10 +9,10 @@ This is an engineering evaluation using three LLM agents and targeted tests. Age
 |Review ID|Disposition and verification|
 |---|---|
 |LIB-UX-001|Landing and rail name the four search types. The Library scope text and exclusions point to the other browsers. Console keeps its own wording. No new owner is queried.|
-|002|The panel offers a jump to the first hit from query controls. A rail-focused search repositions evidence on resize. At 24 rows or fewer the rail can replace the duplicate word-search field. Collapsing the rail restores the panel field with the same draft. Answer mode retains its own editor.|
+|002|The panel offers a jump to the first hit from query controls. A rail-focused search repositions evidence on resize. Both query fields stay visible at every size.|
 |003|Already fixed in the chosen base by TASK-44148 and ADR-371. Agent reran SQLite reopen and upgrade checks. No duplicate migration.|
 |004|Card-only open hint and contextual staging hint. Keyboard regression tests exercise an empty search and a live result.|
-|005|Separate Search words and Ask with sources actions, configured retrieval method, storage receipt and staged-evidence instructions. Existing provider notices and scope guards remain authoritative. Storage success does not assert any vector coverage. No new per-record index or network telemetry.|
+|005|Each mode states its scope or its configured retrieval method. Also a storage receipt and staged-evidence instructions. Existing provider notices and scope guards remain authoritative. Storage success does not assert any vector coverage. No new per-record index or network telemetry.|
 |006|A visit-scoped return control reuses the existing search and checks owner identity. No replay. The Study screen still owns study work. A Library snapshot is distinct from the passage being read.|
 |007|Starter steps and duplicate actions account for available space and rail presentation. Verify the visible control instead of relying on existence in the widget tree.|
 |008|An active Collections page with an unknown total does not borrow a misleading prefetched zero.|
@@ -20,7 +20,7 @@ This is an engineering evaluation using three LLM agents and targeted tests. Age
 |010|Media and Notes cues distinguish a highlighted row from opened detail. Existing arrow preview and reader actions remain.|
 |011|Sequential comparison is testable with Return to results. A second full document pane remains a research alternative. No evidence that its extra navigation cost is justified.|
 
-The full landing offers an optional **Find, continue or add** disclosure. It calls the same guarded row selectors as the rail. The existing shortcuts, aliases, persistent reader choices, approval boundaries and original stores remain in effect. To revert the task disclosure, remove it and its action definitions without migrating data. Keep the independent durability fix. ADR-376 describes the entry and return decision.
+The full landing offers an optional **Find, continue or add** disclosure. It calls the same guarded row selectors as the rail. The existing shortcuts, aliases, persistent reader choices, approval boundaries and original stores remain in effect. To revert the task disclosure, remove it and its action definitions without migrating data. Keep the independent durability fix. ADR-432 describes the entry and return decision.
 
 ## Agent validation by task
 

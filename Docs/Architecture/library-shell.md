@@ -19,7 +19,7 @@ This document describes the Library destination: the rail/canvas navigation mode
 
 ## Navigation model (dataflow)
 
-ADR-376 keeps the optional task shortcuts on the landing canvas under
+ADR-432 keeps the optional task shortcuts on the landing canvas under
 the same guarded row dispatch as Browse. The results shortcut reads the
 current visible evidence. Opening a source may retain a single in-memory
 return origin for the same authority. Its purpose is to restore focus

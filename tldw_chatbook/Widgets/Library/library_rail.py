@@ -24,7 +24,6 @@ from tldw_chatbook.Library.library_rail_state import (
     LibraryRailPreferences,
 )
 from tldw_chatbook.Library.library_shell_state import (
-    LIBRARY_ROW_BROWSE_COLLECTIONS,
     LIBRARY_ROW_CREATE_NOTE,
     LIBRARY_ROW_INGEST_MEDIA,
     LibraryRailRow,
@@ -539,6 +538,10 @@ class LibraryRail(PostRecomposeCallback, RecomposeCaptureGuard, Vertical):
     #: on, and live it never appeared at all.
     _fold_cue_visible: bool = False
 
+    #: TASK-41716: a landing focuses a rail row, and evidence arriving later
+    #: rebuilds the rail; without this Textual moves focus to the nav bar.
+    RECOMPOSE_KEEPS_FOCUS = True
+
     def __init__(
         self,
         shell: LibraryShellState,
@@ -1012,8 +1015,6 @@ class LibraryRail(PostRecomposeCallback, RecomposeCaptureGuard, Vertical):
                 gloss_fit_len = len(prefix) + len(raw_title) + reserved_count_len
                 if gloss_fit_len + len(f" — {row.subtitle}") > width:
                     subtitle_markup = ""
-                    if row.row_id == LIBRARY_ROW_BROWSE_COLLECTIONS:
-                        raw_title = "Saved pages"
         label = f"{prefix}{escape_markup(raw_title)}{count_markup}{subtitle_markup}"
         return label
 

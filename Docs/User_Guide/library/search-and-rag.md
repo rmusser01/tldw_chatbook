@@ -42,16 +42,17 @@ Top to bottom on the main canvas:
   Library sources" in Search, "Ask a question about Library sources" in RAG
   Answer), and **Run** (reads
   "Searching…" while a search is in flight). A one-line status sits
-  underneath. In a short terminal, use the rail to enter words. Collapsing
-  the rail restores the panel editor with the same draft. Answer mode
-  keeps its own editor and names the configured retrieval method. Changing
-  mode alone does not generate an answer.
+  underneath. Once results land, **"N matches · Go to …"** appears after
+  Run; it moves focus to the first evidence card, which can sit below the
+  fold in a short terminal.
 - **"Sources"** — the scope block: a "Scope: …" summary line (reads "Scope:
   all available search types" when every available source is selected, otherwise the
   selected sources followed by what's off, e.g. "Scope: Notes, Conversations
   (Media, Prompts off)") and one toggle per source type — ☐/☑ **Notes**,
   **Media**, **Conversations**, **Prompts**, each with its count, e.g.
-  "☑ Media (1)" — laid out two to a row, so the block stays short and the
+  "☑ Media (1)". A quiet line between them names the types Search leaves
+  out, or in RAG Answer the retrieval your profile uses ("Retrieval profile ·
+  hybrid"). The toggles are laid out two to a row, so the block stays short and the
   Answer or Evidence heading lands in view after a run, even at 100x30.
 - **"Answer"** (RAG Answer mode only) — the generated answer, its
   citations, or an honest abstention; sits between "Sources" and the
@@ -228,8 +229,8 @@ real counts arrive — the toggle strip and the run gate read the same
 either way.
 
 Scope changes do not restart an in-flight search or regenerate its answer;
-the answer remains based on the evidence retrieved for that run. Press **Ask with sources**
-to retrieve and answer with the new scope. With every source off, the action stays
+the answer remains based on the evidence retrieved for that run. Press Run
+to retrieve and answer with the new scope. With every source off, Run stays
 disabled until you select a source again.
 
 ### Older-engine chunks: the report line and Re-chunk
@@ -321,7 +322,7 @@ Four outcomes:
   question, the same sentence is what the model itself is asked to say
   back.
 - **A failed call** — "Answer failed: \<reason>" plus "Run the query
-  again to retry."; there's no separate retry button, since **Ask with sources**
+  again to retry."; there's no separate retry button, since **Run**
   already re-triggers both retrieval and the answer step.
 
 **What it cost.** Every outcome above gets a quiet footer line naming what
@@ -346,7 +347,7 @@ from "your notes were never searched."
 **Needs its own provider.** Separately from the embeddings support
 retrieval itself needs, RAG Answer mode needs an LLM provider *with a
 working credential* configured — an endpoint name alone is no longer
-enough to enable the action. If no provider is selected, or the selected provider
+enough to unblock Run. If no provider is selected, or the selected provider
 has no usable credential, the panel says **"No analysis provider is configured ·
 Set one in Settings ▸ Providers & Models."** and offers **"Open Settings ▸
 Providers"**. Tab to the button and press Enter to open that Settings category.
@@ -354,7 +355,7 @@ The credential-specific environment/config remedy remains in the log.
 
 Return to Library with **Ctrl+3**, which opens the Library landing, and reopen
 **Search / RAG**. Your query, mode and source choices are retained; both
-query fields show the same draft. The query and recovery actions refresh to reflect
+query fields show the same draft. Run and the recovery action refresh to reflect
 current provider readiness, without repeating a search or generating an answer.
 
 An empty Library instead offers **"Open Import media"**. It opens the existing
@@ -426,7 +427,9 @@ Each hit is one block:
   what travels to Console when you stage the evidence.
 - **"Citations: …"** — the citation labels, when present.
 - **Actions** — **Open** (jumps to the item in its own Library surface: the
-  media viewer, notes editor, prompt editor, or that conversation) and
+  media viewer, notes editor, prompt editor, or that conversation; **Return
+  to results** at the top of Library then brings you back to the same card
+  without searching again) and
   **Select evidence**. On a selected row the button reads **"Selected
   evidence"** and an inline **"Use in Console"** button appears beside it.
   Selecting keeps keyboard focus on the control you pressed, and the panel
@@ -587,7 +590,9 @@ indexes — if RAG Answer mode reports an empty index, go there to backfill.
    **Conversations**, and **Prompts** so they show ☐, leaving "☑ Media";
    run again.
 3. **Open an evidence hit** — press **Open** on its row; you jump straight
-   to that item's editor or viewer in Library.
+   to that item's editor or viewer in Library. Press **Return to results**
+   to come back to the same card, then open the next one to compare. The
+   button goes away once you choose another section or leave Library.
 4. **Send evidence to Console** — press **Select evidence** on the best
    row, then the inline **Use in Console** (or press `u`). Console opens
    with "Review evidence in Console" staged.
@@ -616,10 +621,11 @@ indexes — if RAG Answer mode reports an empty index, go there to backfill.
 | Page Up / Page Down (with an evidence card focused) | Scroll the panel to read the generated answer, citation feedback and evidence |
 | Enter (on a focused evidence card) | Select that evidence — the same as clicking its select action |
 | `o` (on a focused evidence card) | Open that item in its own Library surface |
-| `u` | Use Library context in Console — only while the "Search / RAG" rail row is selected; the footer hint appears here and nowhere else in Library. With an evidence card focused it selects that card first, so one key stages what you're looking at |
+| `u` | Stage the evidence in Console — only while the "Search / RAG" rail row is selected, and not while you type in a text field; the footer shows it once there is evidence to stage. With an evidence card focused it selects that card first, so one key stages what you're looking at |
 | Esc (in the query box) | Leave the query box for the panel, so the panel's own keys work on the next keystroke. Nothing you typed is cleared |
 
-From the query box, Tab visits Run, each enabled source toggle, then the
+From the query box, Tab visits Run, **N matches · Go to …** once results
+land, each enabled source toggle, then the
 evidence cards. The number of stops depends on which sources are available.
 The card you are on draws a solid block down its left edge — a shape, not
 just a colour — so it stays visible in a monochrome terminal and next to a
@@ -663,8 +669,8 @@ model call. The rail's **Search Library…** box says the same while you are
 on this canvas, and "run search" on other canvases (its Enter there always
 runs Search), unless that canvas's own Enter hint is showing; "toggle
 Notes"/"toggle Media"/… on a source button, "switch mode" on the
-Search ⇄ RAG Answer toggle, and "select evidence" on a card. It used to
-read "select evidence" everywhere, including in the query box.
+Search ⇄ RAG Answer toggle, "focus evidence" on **N matches · Go to …**, and
+"select evidence" on a card. The **o** hint shows only on a card.
 
 ## Related settings & docs
 

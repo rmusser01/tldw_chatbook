@@ -4,17 +4,18 @@
 
 Press **Ctrl+3** to open Library. If you know the type, open its section
 directly. On the full landing page, expand **Find, continue or add** for
-shortcuts by task. The landing focus starts in the navigation rail, on
-Media when available, Import on the Starter rail, or Nav if collapsed.
+shortcuts by task. Keyboard focus starts in the rail: on **Media**, on
+**Import…** while the rail shows Get started, or on **Nav** when the rail is
+collapsed.
 
-* **Find remembered words.** Press `/` outside an editor. **Search words**
-  looks in available notes, media, conversations and prompts. Check the
+* **Find remembered words.** Press `/` outside an editor and type. **Search**
+  looks in notes, media, conversations and prompts. Check the
   selected sources and any retrieval warnings before interpreting a miss.
   Browse **Collections** for saved pages, **Skills** for tools and
   **Artifacts** for Chatbooks, Reports and Dreams.
-* **Check a claim.** Choose **Ask with sources** to request an answer.
-  Retrieval depends on your profile and index. Check the provider before
-  running it. Use the match count button to reach evidence. On a card,
+* **Check a claim.** Switch the mode to **RAG Answer** and press **Run**.
+  Retrieval depends on your profile and index. Check the provider line before
+  running it. **N matches · Go to …** jumps to the first evidence card. On a card,
   Enter selects it, `o` opens it and `u` stages it in Console. Use
   **Return to results** when offered to resume the same search. Check the
   chat and citations before sending. Staging alone doesn't send a message.
@@ -600,10 +601,10 @@ Screen-level keys only — global keys live in the [guide index](index.md).
 | Key | Action |
 |---|---|
 | / | Focus the filter of the list you're on — the Media, Conversations, Prompts, or Notes canvas's own **Title/keyword…** / filter box — so the footer's "/ focus search" lands where you're looking. On the landing, or on a canvas `/` isn't wired to (Skills, Collections, Search / RAG, Study), it focuses the rail's **Search Library…** box instead — those canvases have their own filter/query inputs, but `/` does not route to them today. Never fires while a text field already has focus. Get started has no hidden search target; use **Explore all tools** or a direct route. |
-| u | Use Library context in Console — only while the Search / RAG row is selected (the footer hint appears only there) |
+| u | Stage the evidence in Console — only while the Search / RAG row is selected (the footer shows it once there is evidence to stage) |
 | ↑ / ↓ | Inside a Media, Notes, Prompts, or Skills list — or the New note canvas's Blank note / template rows — move to the previous/next row (stops at the first/last row — it does not wrap) |
 | Enter | Open the focused list row (same as clicking it) |
-| Tab / Shift+Tab | Move to the next/previous control **within Library**. Once focus is in the rail or a canvas, Tab cycles there and never tabs off the end of a canvas into the top navigation bar, which is reached with its own keys (Ctrl+digit / F-keys). When Library opens — at startup, or on your first visit from another screen — focus starts on the navigation bar's first button (**⌃1 Home**, where Enter leaves Library), and Tab walks the bar's buttons before it reaches the rail. From there, on the landing, **/** or **F6** goes straight to the rail's **Search Library…** box, and Shift+Tab reaches Library's last control |
+| Tab / Shift+Tab | Move to the next/previous control **within Library**. Once focus is in the rail or a canvas, Tab cycles there and never tabs off the end of a canvas into the top navigation bar, which is reached with its own keys (Ctrl+digit / F-keys). When Library opens, focus starts in the rail: on **Media**, on **Import…** while the rail shows Get started, or on **Nav** when the rail is collapsed. On the landing, **/** goes straight to the rail's **Search Library…** box |
 | Esc | Context-dependent — see below |
 
 Entering a Media, Notes, Prompts, or Skills list (from the rail, or

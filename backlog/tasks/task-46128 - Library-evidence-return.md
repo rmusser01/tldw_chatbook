@@ -21,7 +21,7 @@ Address the December 11 Library review so users can verify what happened and con
 ## Implementation Plan
 
 ADR required: yes
-ADR path: backlog/decisions/376-library-entry-and-evidence-return.md
+ADR path: backlog/decisions/432-library-entry-and-evidence-return.md
 Reason: Cross-route return and optional entry affect durable interaction conventions.
 
 1. Compare the review with the latest dev behavior and existing regression coverage.
@@ -30,6 +30,8 @@ Reason: Cross-route return and optional entry affect durable interaction convent
 
 ## Implementation Notes
 
-Implemented the ADR-376 return origin in library_evidence_return, LibraryScreen and the search controller. Guards retain the existing save and authority checks. The two-source Media test verifies the same search, focused result and scroll position after keyboard and mouse return. Long passages and human comparison accuracy need further evaluation.
+`library_evidence_return.py` owns the return: it opens the source, remembers one origin (owner identity, result id, card index, scroll offset, navigation generation) and offers **Return to results** at the top of Library. The return goes through the normal rail switch and never runs a query. Choosing another section, leaving Library or a changed owner ends it. A dialog that only covers the screen does not.
 
-See Docs/QA/library-ux-agent-validation-2026-12-11.md for limitations and outstanding validation.
+`Tests/UI/test_library_evidence_return.py` compares two media sources by keyboard and mouse with one recorded search, and covers the dialog, the ended visit and the changed owner. ADR-432 records the decision. Long passages and human comparison accuracy need further evaluation.
+
+See Docs/QA/library-ux-agent-validation-2026-12-11.md for the agent validation and its limits.

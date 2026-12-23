@@ -31,6 +31,8 @@ Reason: Presentation fixes and tests preserve existing contracts including ADR-2
 
 ## Implementation Notes
 
-Updated library_shell_state, library_rag_state, LibraryScreen, LibrarySearchRagPanel and the search controller. Clarified keyword scope and provider action, added a first-hit jump and restored the search outcome on resize. Verified the empty footer, scope order and live evidence controls. Kept the existing paired inputs at large sizes and protected answer entry on short screens.
+Search names the four types it covers and where the others live. RAG Answer names the retrieval method of the active profile. After a run, **N matches · Go to …** beside Run moves focus to the first evidence card. The footer shows `o` only on a card and `u` only when there is evidence to stage. A resize keeps the evidence in view while the rail search box has focus.
 
-See Docs/QA/library-ux-agent-validation-2026-12-11.md for limitations and outstanding validation.
+Rebased on 2026-12-22 over TASK-34000.34, which had reworked the same panel. Kept from dev: the **Run** label, the per-mode placeholders and the provider line. Dropped from this task: the separate "Search words" and "Ask with sources" labels, and hiding the panel's query box in short terminals, because dev moves focus to that box.
+
+The agent walkthrough and its limits are in Docs/QA/library-ux-agent-validation-2026-12-11.md.

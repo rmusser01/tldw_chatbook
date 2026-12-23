@@ -180,7 +180,9 @@ async def test_unknown_capture_capability_explains_disabled_action_without_invit
         reason = app.query_one("#library-collections-capture-reason", Static)
         assert "Availability has not been checked" in str(reason.renderable)
         empty = app.query_one("#library-collections-items-empty", Static)
-        assert str(empty.renderable) == "No saved captures yet."
+        assert str(empty.renderable).startswith("No saved captures yet. ")
+        assert "Quick Capture" not in str(empty.renderable)
+        assert "Read later in Media" in str(empty.renderable)
 
 
 @pytest.mark.asyncio
