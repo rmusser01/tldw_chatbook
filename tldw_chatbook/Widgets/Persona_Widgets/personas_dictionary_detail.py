@@ -39,16 +39,18 @@ def _prob_pct(value: Any) -> int:
 
 
 class DictionaryEntryAddRequested(Message):
-    def __init__(self, payload: dict) -> None:
+    def __init__(self, payload: dict, submitted: tuple) -> None:
         super().__init__()
         self.payload = payload
+        self.submitted = submitted  # the form's entry_snapshot() it was built from
 
 
 class DictionaryEntryUpdateRequested(Message):
-    def __init__(self, entry_id: str, payload: dict) -> None:
+    def __init__(self, entry_id: str, payload: dict, submitted: tuple) -> None:
         super().__init__()
         self.entry_id = entry_id
         self.payload = payload
+        self.submitted = submitted  # the form's entry_snapshot() it was built from
 
 
 class DictionaryEntryDeleteRequested(Message):
@@ -778,9 +780,12 @@ class PersonasDictionaryDetailWidget(EntryFormDraft, Vertical):
             error = self.query_one("#personas-dict-entry-error", Static)
             self.set_status(str(error.renderable))
             return None
-        if self.draft_updates_entry:
-            return DictionaryEntryUpdateRequested(self._form_entry_id, payload)
-        return DictionaryEntryAddRequested(payload)
+        entry_id = self.draft_entry_id
+        if entry_id is not None:
+            return DictionaryEntryUpdateRequested(
+                entry_id, payload, self.entry_snapshot()
+            )
+        return DictionaryEntryAddRequested(payload, self.entry_snapshot())
 
     # ----- events -----
 
@@ -852,7 +857,9 @@ class PersonasDictionaryDetailWidget(EntryFormDraft, Vertical):
         event.stop()
         payload = self.form_payload()
         if payload is not None:
-            self.post_message(DictionaryEntryAddRequested(payload))
+            self.post_message(
+                DictionaryEntryAddRequested(payload, self.entry_snapshot())
+            )
 
     @on(Button.Pressed, "#personas-dict-entry-update")
     def _update_pressed(self, event: Button.Pressed) -> None:
@@ -865,7 +872,9 @@ class PersonasDictionaryDetailWidget(EntryFormDraft, Vertical):
             return
         payload = self.form_payload()
         if payload is not None:
-            self.post_message(DictionaryEntryUpdateRequested(entry_id, payload))
+            self.post_message(
+                DictionaryEntryUpdateRequested(entry_id, payload, self.entry_snapshot())
+            )
 
     @on(Button.Pressed, "#personas-dict-entry-delete")
     def _delete_pressed(self, event: Button.Pressed) -> None:

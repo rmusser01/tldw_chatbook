@@ -295,6 +295,8 @@ def aggregate_draft_snapshot(
         inflight.append("lore settings")
     if screen._dictionary_settings_save_completion is not None:
         inflight.append("dictionary settings")
+    if detail is not None and detail.entry_write.locked():
+        inflight.append(detail.ENTRY_NOUN)
     pack = screen._actor_pack_operation_task
     saving = generation or pack is None or pack.done()
     if screen._character_save_inflight and saving:

@@ -40,16 +40,18 @@ class LoreBookEnableToggled(Message):
 
 
 class LoreEntryAddRequested(Message):
-    def __init__(self, payload: dict) -> None:
+    def __init__(self, payload: dict, submitted: tuple) -> None:
         super().__init__()
         self.payload = payload
+        self.submitted = submitted  # the form's entry_snapshot() it was built from
 
 
 class LoreEntryUpdateRequested(Message):
-    def __init__(self, entry_id: str, payload: dict) -> None:
+    def __init__(self, entry_id: str, payload: dict, submitted: tuple) -> None:
         super().__init__()
         self.entry_id = entry_id
         self.payload = payload
+        self.submitted = submitted  # the form's entry_snapshot() it was built from
 
 
 class LoreEntryDeleteRequested(Message):
@@ -629,7 +631,7 @@ class PersonasLoreDetailWidget(EntryFormDraft, Vertical):
         # A NEW entry always appends after the current maximum insertion_order,
         # regardless of which row is selected in the form.
         payload["insertion_order"] = self._next_insertion_order()
-        return LoreEntryAddRequested(payload)
+        return LoreEntryAddRequested(payload, self.entry_snapshot())
 
     def entry_draft_request(
         self,
@@ -638,8 +640,10 @@ class PersonasLoreDetailWidget(EntryFormDraft, Vertical):
         payload = self._valid_entry_payload()
         if payload is None:
             return None
-        if self.draft_updates_entry:
-            return LoreEntryUpdateRequested(self._form_entry_id, payload)
+        entry_id = self.draft_entry_id
+        if entry_id is not None:
+            del payload["insertion_order"]  # read from the table's row; keep its own
+            return LoreEntryUpdateRequested(entry_id, payload, self.entry_snapshot())
         return self._add_request(payload)
 
     # ----- events -----
@@ -711,7 +715,9 @@ class PersonasLoreDetailWidget(EntryFormDraft, Vertical):
             return
         payload = self._valid_entry_payload()
         if payload is not None:
-            self.post_message(LoreEntryUpdateRequested(entry_id, payload))
+            self.post_message(
+                LoreEntryUpdateRequested(entry_id, payload, self.entry_snapshot())
+            )
 
     @on(Button.Pressed, "#personas-lore-entry-delete")
     def _delete_pressed(self, event: Button.Pressed) -> None:

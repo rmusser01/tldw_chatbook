@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -361,7 +362,13 @@ class _ActorPackCreateSession:
     portrait_choices: tuple[_ActorPackPortraitChoice, ...] = ()
 
 
-class EntryFormDraft:
+if TYPE_CHECKING:
+    from textual.widget import Widget as _EntryFormHost
+else:
+    _EntryFormHost = object
+
+
+class EntryFormDraft(_EntryFormHost):
     """The unsaved half of a lore or dictionary entry form (TASK-33910.67).
 
     Mixed into both detail widgets. The form is always filled from an entry or
@@ -381,9 +388,15 @@ class EntryFormDraft:
     #: The stored entries changed and the table does not show it yet.
     _entries_stale: bool = False
 
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        #: Held while the item's entries are written and reloaded. The unsaved
+        #: question waits for it, so it never stores the same text twice.
+        self.entry_write = asyncio.Lock()
+
     def entry_snapshot(self) -> tuple:
         """The raw entry controls, unfinished input included."""
-        controls = (self.query_one(selector) for selector, _ in self.ENTRY_CONTROLS)
+        controls: list[Any] = [self.query_one(sel) for sel, _ in self.ENTRY_CONTROLS]
         return tuple(
             control.text if hasattr(control, "text") else control.value
             for control in controls
@@ -414,9 +427,9 @@ class EntryFormDraft:
         instead of overwriting.
 
         Args:
-            saved: ``entry_snapshot()`` as sent when the form itself was
-                stored (anything typed since stays a draft), or None for a
-                delete or a move.
+            saved: ``entry_snapshot()`` the stored request was built from
+                (anything typed since stays a draft), or None for a delete or
+                a move.
         """
         self._form_entry_id = None
         self._entries_stale = True
@@ -434,23 +447,22 @@ class EntryFormDraft:
         return raw.strip()
 
     @property
-    def draft_updates_entry(self) -> bool:
-        """Whether saving the draft changes the entry the form was filled from.
+    def draft_entry_id(self) -> str | None:
+        """The entry that saving the draft changes, or None when it adds one.
 
         A form always shows some entry once an item has any, so a new entry is
         typed over an old one. Only an unchanged key means the same entry;
         otherwise Save adds, and nothing is overwritten.
         """
-        return (
-            self._form_entry_id is not None
-            and self._form_baseline is not None
-            and self._entry_key(self.entry_snapshot()[0])
-            == self._entry_key(self._form_baseline[0])
-        )
+        if self._form_baseline is None or self._entry_key(
+            self.entry_snapshot()[0]
+        ) != self._entry_key(self._form_baseline[0]):
+            return None
+        return self._form_entry_id
 
     @property
     def entry_draft(self) -> str:
         """What the unsaved question calls the typed text, or ``""`` if none."""
         if self._form_baseline is None or self.entry_snapshot() == self._form_baseline:
             return ""
-        return f"{'changed' if self.draft_updates_entry else 'new'} {self.ENTRY_NOUN}"
+        return f"{'new' if self.draft_entry_id is None else 'changed'} {self.ENTRY_NOUN}"

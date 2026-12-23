@@ -9,6 +9,7 @@ the irreversible shutdown is replaced by a recorder.
 from __future__ import annotations
 
 import asyncio
+import threading
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
@@ -248,7 +249,10 @@ async def test_new_entry_text_is_asked_about_kept_and_saved(
 @pytest.mark.parametrize("kind", KINDS)
 async def test_discard_drops_only_the_entry_text(kind, path, tmp_path, monkeypatch):
     async with _open_first(kind, tmp_path, monkeypatch) as ui:
-        await _type(ui, key="fresh", body="typed")
+        if path == "item":
+            await _type(ui, key="fresh", body="typed")
+        else:
+            await _type(ui, body="edited")
         await _go(ui, path)
         await _asked(ui, path)
         assert await ui.pilot.click("#roleplay-draft-discard-continue")
@@ -257,7 +261,9 @@ async def test_discard_drops_only_the_entry_text(kind, path, tmp_path, monkeypat
         if path == "item":
             await settle(ui.pilot)
             assert (ui.key.value, ui.body.text) == ("key2", "body2")
-            assert not _chip(ui)
+        else:
+            assert (ui.key.value, ui.body.text) == ("key1", "body1")
+        await wait_until(ui.pilot, lambda: not _chip(ui), what="the chip to clear")
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -280,6 +286,11 @@ async def test_entry_that_cannot_be_saved_offers_retry_and_stays(
 ):
     async with _open_first(kind, tmp_path, monkeypatch) as ui:
         await _type(ui, key="", body="orphan")
+        # The reason must show from another tab too.
+        ui.screen.query_one(
+            f"#personas-{ui.prefix}-tabs", TabbedContent
+        ).active = f"personas-{ui.prefix}-tab-settings"
+        await settle(ui.pilot)
         await _go(ui, "quit")
         await _asked(ui, "quit")
         assert await ui.pilot.click("#roleplay-draft-save-continue")
@@ -315,6 +326,53 @@ async def test_added_text_and_row_moves_are_not_drafts(kind, tmp_path, monkeypat
         assert await ui.entries() == {"key1": "body1", "fresh": "again"}
         await _go(ui, "item")
         await wait_until(ui.pilot, lambda: _arrived(ui, "item"), what="the item")
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_an_add_still_being_written_is_waited_for(kind, tmp_path, monkeypatch):
+    """Asking about it would let Save store the same text a second time."""
+    async with _open_first(kind, tmp_path, monkeypatch) as ui:
+        entered, release, writes = threading.Event(), threading.Event(), []
+        if kind == "lore":
+            write = WorldBookManager.create_world_book_entry
+
+            def held(*args, **kwargs):
+                writes.append(kwargs)
+                entered.set()
+                assert release.wait(60)
+                return write(*args, **kwargs)
+
+            monkeypatch.setattr(WorldBookManager, "create_world_book_entry", held)
+        else:
+            service = ui.screen._dictionary_scope_service()
+            write = service.add_entry
+
+            async def held(*args, **kwargs):
+                writes.append(kwargs)
+                entered.set()
+                assert await asyncio.to_thread(release.wait, 60)
+                return await write(*args, **kwargs)
+
+            monkeypatch.setattr(service, "add_entry", held)
+        try:
+            await _type(ui, key="fresh", body="typed")
+            ui.screen.query_one(f"#personas-{ui.prefix}-entry-add", Button).press()
+            async with asyncio.timeout(20):
+                while not entered.is_set():
+                    await asyncio.sleep(0.01)
+            assert f"{kind} entry" in (
+                ui.screen._aggregate_roleplay_draft_snapshot().inflight_save_domains
+            )
+            quitting = asyncio.create_task(ui.pilot.press("ctrl+q"))
+            await asyncio.sleep(0.5)
+            assert ui.app.screen is ui.screen, "asked about text already being stored"
+            assert ui.events == []
+        finally:
+            release.set()
+        await quitting
+        await wait_until(ui.pilot, lambda: _arrived(ui, "quit"), what="the quit")
+        assert await ui.entries() == {"key1": "body1", "fresh": "typed"}
+        assert len(writes) == 1
 
 
 @pytest.mark.parametrize("kind", KINDS)

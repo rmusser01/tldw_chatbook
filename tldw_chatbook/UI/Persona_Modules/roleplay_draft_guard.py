@@ -298,6 +298,13 @@ async def _save_entry_draft(
         await screen._handle_dictionary_entry_update(request)
 
 
+async def _entry_write_done(
+    detail: PersonasLoreDetailWidget | PersonasDictionaryDetailWidget,
+) -> None:
+    async with detail.entry_write:
+        pass
+
+
 async def _await_roleplay_save_owners(screen: PersonasScreen) -> None:
     """Join only incumbent save owners, never the navigation worker."""
 
@@ -313,6 +320,9 @@ async def _await_roleplay_save_owners(screen: PersonasScreen) -> None:
     dictionary_save = screen._dictionary_settings_save_completion
     if dictionary_save is not None:
         waits.append(asyncio.shield(dictionary_save))
+    detail = screen._selected_settings_detail()
+    if detail is not None and detail.entry_write.locked():
+        waits.append(_entry_write_done(detail))
     completion = screen._profile_save_completion
     if completion is not None and not completion.done():
         waits.append(asyncio.shield(completion))
