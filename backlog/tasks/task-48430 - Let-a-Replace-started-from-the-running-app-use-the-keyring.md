@@ -1,7 +1,7 @@
 ---
 id: TASK-48430
 title: Let a Replace started from the running app use the keyring
-status: In Progress
+status: Done
 assignee:
 - '@claude'
 created_date: 2026-12-23 19:30
