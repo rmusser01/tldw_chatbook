@@ -204,6 +204,7 @@ async def test_duplicate_delete_cancel_failure_undo_and_dismiss_journey(
             assert (
                 db.fetch_prompt_details(copy_id, include_deleted=True)["deleted"] == 1
             )
+            await pilot.pause()
             action = screen.query_one(f"#library-prompts-delete-{recovery}", Button)
             action.focus()
             await pilot.pause()
@@ -291,8 +292,10 @@ async def test_new_prompt_route_can_delete_and_restore_its_saved_item(tmp_path, 
             message="Confirmed Create-route deletion was not applied",
         )
         assert db.fetch_prompt_details(created_id, include_deleted=True)["deleted"] == 1
+        await pilot.pause()
         undo = screen.query_one("#library-prompts-delete-undo", Button)
         undo.focus()
+        await pilot.pause()
         await pilot.press("enter")
         await _wait_for_condition(
             pilot,
