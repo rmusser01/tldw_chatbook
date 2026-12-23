@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from ...Subscriptions.db_offload import run_db_off_loop
 from ...Subscriptions.html_text import strip_control_characters
+from ...Utils.timestamps import utc_now_iso
 from .runs_pane import RunsPane
 from .screen_diagnostics import BACKEND_ERRORS, LOCAL_ERRORS, logger
 from .snapshot_view_modal import SnapshotViewModal
@@ -96,9 +96,7 @@ async def show_notification_evidence(
 
 def _show(screen: WatchlistsCollectionsScreen, title: str, body: str) -> None:
     screen.app.push_screen(
-        SnapshotViewModal(
-            url=title, created_at=datetime.now(timezone.utc).isoformat(), content=body
-        )
+        SnapshotViewModal(url=title, created_at=utc_now_iso(), content=body)
     )
 
 
