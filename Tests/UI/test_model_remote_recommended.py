@@ -352,3 +352,9 @@ async def test_narrow_cards_open_the_model_and_show_a_failed_search() -> None:
         pane = view.query_one(".remote-results-pane")
         assert pane.display is True
         assert "Remote request failed. Retry." in _text(pane)
+
+        # A card that then works must not leave the old failure behind.
+        hub.offline = False
+        await _choose(app, pilot, _STARTING_PICK.repository)
+        assert _selected_files(view) == _STARTING_PICK.files
+        assert "Remote request failed. Retry." not in _text(pane)

@@ -56,7 +56,7 @@ Remote Models now shows four models picked by Chatbook until search results repl
 - Fixed on the way, because the cards make both easy to reach: choosing another repository after a completed install kept the finished install's buttons, and selecting or filtering a variant after an install raised `NoMatches`.
 - A search that fails or finds nothing now says so above the cards too. In a narrow window the status line is on the hidden side.
 
-Local code review findings, all fixed: an id on the "Show Recommended Models" button raised `DuplicateIds` when the host restored an install started from search results, which left the install lock held; the message for missing files claimed too much for repositories past the 100-file cap; the variant controls after an install; the hidden search outcome; test gaps.
+Local code review findings, all fixed: an id on the "Show Recommended Models" button raised `DuplicateIds` when the host restored an install started from search results, which left the install lock held; the message for missing files claimed too much for repositories past the 100-file cap; the variant controls after an install; the hidden search outcome, and then that message outliving the next successful choice; test gaps.
 
 Verified 2026-12-22 on a branch from `origin/dev` 3386f816d3, in the real app on scratch profiles. With a network: all four cards, the Qwen shard set selected among 8 choices, the review dialog (31373.8 MiB, cancelled, nothing downloaded), and the drill-down at 80x30. With the network blocked: the cards, and a failed choice that keeps them. Repositories, files, sizes and licences were read from Hugging Face the same day.
 

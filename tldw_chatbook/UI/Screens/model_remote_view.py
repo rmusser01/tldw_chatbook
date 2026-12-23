@@ -799,7 +799,11 @@ class RemoteView(Widget):
     def _result_widgets(self, *, disabled: bool):
         if not self._results:
             if self._search_notice:
-                yield Static(self._search_notice, markup=False)
+                yield Static(
+                    self._search_notice,
+                    classes="remote-search-notice",
+                    markup=False,
+                )
             yield Static(
                 "Recommended Models",
                 classes="remote-detail-section",
@@ -1357,8 +1361,10 @@ class RemoteView(Widget):
         repository = getattr(event.button, "repository", None)
         if not isinstance(repository, str):
             return
-        # The newest choice wins over a search that is still running.
+        # The newest choice wins over a running search and an earlier failed one.
         self._search_generation += 1
+        self._search_notice = ""
+        self.query(".remote-search-notice").remove()
         self._resolve_generation += 1
         self._resolved = None
         self._selected_repository = repository
