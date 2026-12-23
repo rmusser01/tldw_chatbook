@@ -7,7 +7,7 @@ import sqlite3
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import closing, contextmanager
 from threading import RLock
-from typing import Any
+from typing import Any, NamedTuple
 
 from tldw_chatbook.Agents.agent_models import QueuedChildReceipt
 
@@ -336,6 +336,65 @@ class QueuedRunReceipts:
                 named = frozenset(owner for owner in owners if owner is not None)
                 sources[run_id] = named if len(named) == len(owners) else None
         return sources
+
+    def unconfirmed_queued_work(
+        self: Any, current_owner_id: str
+    ) -> tuple[tuple[str, str], ...]:
+        """Name the chat and chain of each earlier agent with no confirmed end."""
+        with self.connection() as conn:
+            return tuple(
+                (row[0], row[1])
+                for row in conn.execute(
+                    """SELECT conversation_id, work_chain_id FROM agent_runs
+                       WHERE launch_origin='queued_user' AND queued_settled_at IS NULL
+                       AND queued_runtime_owner_id IS NOT ? ORDER BY updated_at, id""",
+                    (current_owner_id,),
+                )
+            )
+
+    def owed_queued_requests(
+        self: Any, conversation_ids: Iterable[str], current_owner_id: str
+    ) -> tuple[OwedQueuedRequest, ...]:
+        """List saved news whose request an earlier app run should have written.
+
+        Work already in review, and requests this owner may still be writing,
+        are left out.
+        """
+        owed = []
+        for conversation_id in conversation_ids:
+            chains = {
+                row["id"]: row["work_chain_id"]
+                for row in self.pending_wake_results(conversation_id)
+                if row["work_chain_id"] is not None
+            }
+            sources = self.queued_wake_sources(conversation_id, chains)
+            for run_id, messages in sources.items():
+                chain_id = chains[run_id]
+                if messages == frozenset() or (
+                    self.automatic_work.snapshot(chain_id).status == "review_required"
+                ):
+                    continue
+                try:
+                    receipt = self.queued_receipt_for_chain(conversation_id, chain_id)
+                except ValueError:
+                    receipt = None
+                if receipt is None or receipt.runtime_owner_id != current_owner_id:
+                    owed.append(
+                        OwedQueuedRequest(conversation_id, chain_id, receipt, messages)
+                    )
+        return tuple(owed)
+
+
+class OwedQueuedRequest(NamedTuple):
+    """Undelivered news of a queued request, and the messages it belongs under.
+
+    A missing receipt, or messages that cannot be named, is ``None``.
+    """
+
+    conversation_id: str
+    chain_id: str
+    receipt: QueuedChildReceipt | None
+    messages: frozenset[str] | None
 
 
 def _lineage_row(conn, run_id):

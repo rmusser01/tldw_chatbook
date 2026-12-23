@@ -258,7 +258,7 @@ class FleetCoordinator:
         self._retained_transcript_max_chars = retained_transcript_max_chars
         self._retained: dict[str, RetainedTranscript] = {}
         self._on_reserve = on_reserve
-        self._availability_observers: set[Callable[[], None]] = set()
+        self._availability_observers: frozenset[Callable[[], None]] = frozenset()
         self._pruned_identities: dict[str, PrunedFleetIdentity] = {}
 
     def reserve(
@@ -708,18 +708,17 @@ class FleetCoordinator:
             A function that stops the notifications.
         """
         with self._lock:
-            self._availability_observers.add(callback)
+            self._availability_observers |= {callback}
 
         def unsubscribe() -> None:
             with self._lock:
-                self._availability_observers.discard(callback)
+                self._availability_observers -= {callback}
 
         return unsubscribe
 
     def _notify_available(self) -> None:
-        with self._lock:
-            observers = tuple(self._availability_observers)
-        for callback in observers:
+        # Replaced whole under the lock, so a plain read sees one complete set.
+        for callback in self._availability_observers:
             try:
                 callback()
             except Exception:  # noqa: BLE001 - observers cannot undo a finish
@@ -993,19 +992,36 @@ class FleetCoordinator:
             mutation can never corrupt the store), or ``None``.
         """
         with self._lock:
-            entry = self._retained.get(target_id)
-            if entry is None:
-                entry = next(
-                    (
-                        candidate
-                        for candidate in self._retained.values()
-                        if candidate.run_id == target_id
-                    ),
-                    None,
-                )
+            entry = self._find_retained_locked(target_id)
             if entry is None:
                 return None
             return dataclasses.replace(entry, messages=copy.deepcopy(entry.messages))
+
+    def retained_run_id(self, target_id: str) -> str | None:
+        """Name a retained child's run without reading its transcript.
+
+        Args:
+            target_id: A retained child's handle id, or its run id.
+
+        Returns:
+            The run id, or ``None`` when nothing is retained or it has none.
+        """
+        with self._lock:
+            entry = self._find_retained_locked(target_id)
+            return None if entry is None else entry.run_id
+
+    def _find_retained_locked(self, target_id: str) -> RetainedTranscript | None:
+        entry = self._retained.get(target_id)
+        if entry is not None:
+            return entry
+        return next(
+            (
+                candidate
+                for candidate in self._retained.values()
+                if candidate.run_id == target_id
+            ),
+            None,
+        )
 
     def get_pruned_identity(self, target_id: str) -> PrunedFleetIdentity | None:
         """Resolve recent pruned identity by handle ID, then run ID.

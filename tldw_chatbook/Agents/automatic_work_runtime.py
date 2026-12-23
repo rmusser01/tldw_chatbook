@@ -121,9 +121,15 @@ class QueuedWakeSource:
 
     REFUSED = "source_branch_changed"
 
-    def __init__(self, sources: frozenset[str], message_ids: frozenset[str]) -> None:
+    def __init__(
+        self,
+        sources: frozenset[str],
+        message_ids: frozenset[str],
+        shown: Callable[[frozenset[str]], bool],
+    ) -> None:
         self.sources = sources
         self.message_ids = message_ids
+        self._shown = shown
         self._lock = threading.Lock()
         self._left = self._published = self._sent = False
 
@@ -132,6 +138,10 @@ class QueuedWakeSource:
         """Whether the chat left this branch before the wake could answer."""
         with self._lock:
             return self._left
+
+    def holds(self, sources: frozenset[str] | None) -> bool:
+        """Whether the chat now shows this other work's messages (TASK-41284)."""
+        return sources is not None and not self.left and self._shown(sources)
 
     def leave(self) -> None:
         """Record that the chat no longer shows this wake's messages."""

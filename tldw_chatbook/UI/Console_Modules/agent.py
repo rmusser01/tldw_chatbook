@@ -162,6 +162,7 @@ from ...Chat.console_chat_models import (
     console_pending_round_copy_for,
 )
 from ...Chat.console_glyphs import STATUS_GLYPHS
+from ...Chat.console_queued_wake import REQUEST_MISSING
 from ...Widgets.Console.console_agent_steering_bar import (
     STEERING_STATE_HIDDEN,
     ConsoleAgentSteeringState,
@@ -322,6 +323,9 @@ def _automatic_work_pause_notice(reason: str, *, results_saved: bool = True) -> 
     next_step = "Send a message to continue"
     if reason == "compaction_ask":  # TASK-33621.80: compacting lets it go on.
         explanation, next_step = "context limit", "Run /compact to continue"
+    elif reason == REQUEST_MISSING:
+        explanation = "Delegated request could not be restored"
+        next_step = "Review View all runs"
     elif reason == "history_unavailable":
         next_step = "Retry View all runs"
     elif reason not in limits:

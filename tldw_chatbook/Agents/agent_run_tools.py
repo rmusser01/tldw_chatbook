@@ -40,6 +40,8 @@ import uuid
 from typing import TYPE_CHECKING, Any, Callable, Literal
 from uuid import uuid4
 
+from loguru import logger
+
 from tldw_chatbook.Provider_Contract.sampling_params import params_to_tuple
 
 from . import agent_service
@@ -94,6 +96,11 @@ if TYPE_CHECKING:
     from .fleet_coordinator import FleetCoordinator, FleetHandle, PeerMessenger
     from .fleet_messages import MessageReader, MessageSender
     from .run_log import RunLogWriter
+
+QUEUED_SCOPE_REFUSED = (
+    "send_to_agent: This background agent can only be continued from its "
+    "original run scope."
+)
 
 
 def _execution_provider(service, target):
@@ -410,6 +417,12 @@ class AgentRunTools:
         resumed_managed=None,
         managed_resume_ceiling=None,
     ):
+        if resumed_managed is not None and self._outside_queued_scope(
+            resumed_managed.run_id
+        ):
+            # The chat left the branch while this continuation was prepared.
+            self.sub_agent_spawns -= 1
+            return None, ToolResult(ok=False, error=QUEUED_SCOPE_REFUSED)
         child_owner, child_reservation, failure = self._reserve_child_execution(
             child_kwargs,
             # A resume is the model's send_to_agent call, not a spawn.
@@ -444,6 +457,37 @@ class AgentRunTools:
         finally:
             if not launched:
                 self.sub_agent_spawns -= 1
+
+    def _outside_queued_scope(self, run_id: str | None) -> bool:
+        """Whether this turn may not continue a finished run (TASK-41284).
+
+        A queued request's agent, and whatever its wakes started, is continued
+        only by an automatic turn of the same chain, while the chat shows the
+        messages that run belongs under. Every other run is anyone's.
+        """
+        if run_id is None:
+            return False
+        try:
+            db = self.service.db
+            sources = db.queued_wake_sources(self.conversation_id, (run_id,))[run_id]
+            if sources == frozenset():
+                return False
+            run = db.get_run_metadata(run_id)
+        except Exception as exc:  # noqa: BLE001 - unreadable history proves nothing
+            logger.warning(
+                "continuation scope could not be read (exception_type={})",
+                type(exc).__name__,
+            )
+            return True
+        work = self.service._automatic_work
+        source = getattr(work, "queued_source", None)
+        return (
+            run is None
+            or work is None
+            or source is None
+            or work.chain_id != run["work_chain_id"]
+            or not source.holds(sources)
+        )
 
     def initialize_child_hooks(self, child_kwargs, child_task, *, inline=False):
         if self.hook_run is None:
@@ -1692,6 +1736,8 @@ class AgentRunTools:
         # `finish` (one critical section), so a real retainable child
         # can never be observed terminal-but-unretained by this
         # lookup.
+        if self._outside_queued_scope(self.fleet.retained_run_id(target_id)):
+            return ToolResult(ok=False, error=QUEUED_SCOPE_REFUSED)
         retained = self.fleet.get_retained(target_id)
         if retained is not None:
             self.durable_handle_ids[retained.handle_id] = retained.run_id

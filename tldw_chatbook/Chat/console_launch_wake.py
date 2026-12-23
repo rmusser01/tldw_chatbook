@@ -84,15 +84,22 @@ def pending_conversations_at_launch(app: Any) -> tuple[str, ...]:
                 if "wake_delivered_at" in columns
                 else ""
             )
+            # No turn started a queued request's agent (TASK-41283).
+            queued_filter = (
+                "child.queued_settled_at IS NOT NULL OR "
+                if "queued_settled_at" in columns
+                else ""
+            )
             # Same survivor predicate as AgentRunsDB.pending_wake_conversation_ids.
             # Do not construct AgentRunsDB here: its startup sweep mutates runs.
             rows = connection.execute(
                 "SELECT DISTINCT child.conversation_id FROM agent_runs AS child "
-                "JOIN agent_runs AS parent ON parent.id=child.parent_run_id "
+                "LEFT JOIN agent_runs AS parent ON parent.id=child.parent_run_id "
                 f"WHERE {delivery_filter}child.agent_kind!='primary' "
                 "AND child.status IN ('done','error','cancelled') "
-                f"AND parent.status IN ({', '.join('?' for _ in TERMINAL_RUN_STATUSES)}) "
-                "AND child.updated_at>=parent.updated_at ORDER BY child.conversation_id",
+                f"AND ({queued_filter}("
+                f"parent.status IN ({', '.join('?' for _ in TERMINAL_RUN_STATUSES)}) "
+                "AND child.updated_at>=parent.updated_at)) ORDER BY child.conversation_id",
                 tuple(sorted(TERMINAL_RUN_STATUSES)),
             ).fetchall()
         return tuple(str(row[0]) for row in rows)

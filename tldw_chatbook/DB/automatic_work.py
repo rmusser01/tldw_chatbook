@@ -2039,8 +2039,10 @@ class AutomaticWorkLedger:
                 for row in conn.execute(
                     "SELECT chain_id FROM automatic_wake_attempts WHERE owner_id!=? AND state IN ('prepared', 'accepted') "
                     "UNION SELECT chain_id FROM automatic_chat_start_attempts WHERE owner_id!=? AND state IN ('prepared', 'accepted') "
-                    "UNION SELECT chain_id FROM automatic_work_reservations WHERE owner_id!=? AND (state='reserved' OR (kind='tokens' AND state='committed'))",
-                    (current_owner_id, current_owner_id, current_owner_id),
+                    "UNION SELECT chain_id FROM automatic_work_reservations WHERE owner_id!=? AND (state='reserved' OR (kind='tokens' AND state='committed')) "
+                    # A queued agent whose end nobody confirmed (TASK-41284).
+                    "UNION SELECT work_chain_id FROM agent_runs WHERE launch_origin='queued_user' AND queued_settled_at IS NULL AND queued_runtime_owner_id IS NOT ?",
+                    (current_owner_id,) * 4,
                 )
             }
             # An open workflow interval is unsettled even if its logical run rows ended.

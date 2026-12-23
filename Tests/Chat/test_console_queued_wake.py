@@ -45,6 +45,7 @@ async def rig(tmp_path):
 def ask(rig, text="review the parser"):
     """An accepted queued request: its saved row and its running child."""
     run_id = uuid4().hex
+    (*_, before) = rig.store.messages_for_session(rig.session.id)
     row = rig.store.append_message(
         rig.session.id, role=ConsoleMessageRole.USER, content=text, persist=True,
         metadata=MessageMetadata(
@@ -56,7 +57,7 @@ def ask(rig, text="review the parser"):
         runtime_owner_id=rig.wake.runtime_owner_id, definition_id="definition",
         definition_fingerprint="fingerprint",
         owner_message_id=row.persisted_message_id,
-        source_parent_message_id=rig.first.persisted_message_id,
+        source_parent_message_id=before.persisted_message_id,
         run_fields={"task": text, "budget": {"max_steps": 4}},
     )
     return SimpleNamespace(row=row, receipt=receipt, run_id=run_id)

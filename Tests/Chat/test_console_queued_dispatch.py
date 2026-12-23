@@ -32,6 +32,7 @@ from tldw_chatbook.Chat.console_queued_delegation import (
     _source_parent,
 )
 from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
+from tldw_chatbook.Chat.message_metadata import is_delegated_message
 
 pytestmark = [
     pytest.mark.bootstrap_profile,
@@ -202,7 +203,7 @@ async def test_two_children_then_main_preserves_acceptance_fifo_without_waiting_
     assert main.prompts == ["then ask Main"]
     assert _contents(rig) == [*before, "first task", "second task", "then ask Main"]
     rows = rig.store.messages_for_session(rig.session.id)[len(before):]
-    assert [bool(rig.store._is_delegated_message(row)) for row in rows] == [
+    assert [is_delegated_message(row) for row in rows] == [
         True, True, False,
     ]
     assert not rig.controller.prompt_queue_coordinator.controls_generation(

@@ -19,6 +19,7 @@ import weakref
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -37,6 +38,7 @@ from tldw_chatbook.Chat.console_fleet_attention import (
 )
 from tldw_chatbook.Chat.console_queued_wake import (
     left_branch,
+    review_after_restart,
     shows,
     wake_source,
 )
@@ -1422,7 +1424,9 @@ class ConsoleFleetWakeCoordinator:
                     claim_cancelled = True
             claim_task.result()
             source = wake_source(
-                {key: sources[key] for key in (*run_ids, *message_ids)}, message_ids
+                {key: sources[key] for key in (*run_ids, *message_ids)},
+                message_ids,
+                partial(shows, store, session_id),
             )
             context = AutomaticWorkContext(
                 ledger, chain_id, self._owner_id, attempt_id, queued_source=source
@@ -1787,6 +1791,9 @@ class ConsoleFleetWakeCoordinator:
                 return
             with self._registry_lock:
                 pending = {cid: dict(bucket) for cid, bucket in self._pending.items()}
+            await review_after_restart(self, ledger._db, tuple(pending))
+            if self._disposed:
+                return
             for cid, bucket in pending.items():
                 rows = await run_owned_db_call(ledger._db, self._rows_for, cid, bucket, database=ledger._db)
                 if self._disposed:

@@ -88,9 +88,7 @@ def project_queued_delegation(
     with store._pending_row_insert_lock:
         try:
             with db.transaction(immediate=True) if db else nullcontext() as conn:
-                saved = conn is not None and _saved_row_exists(
-                    conn, receipt, text, metadata
-                )
+                saved = conn is not None and _saved_row_exists(conn, receipt, text)
                 if adopt_only and (moved_on or not saved):
                     return None  # A saved row off this path shows on reload.
                 if conn is not None and not saved:
@@ -131,30 +129,50 @@ def _same_origin(found: MessageMetadata | None, wanted: MessageMetadata) -> bool
     )
 
 
-def _saved_row_exists(
-    conn: Any, receipt: QueuedChildReceipt, text: str, metadata: MessageMetadata
-) -> bool:
-    """Whether an earlier try committed this exact row."""
-    row = conn.execute(
+def _is_request_row(row: Any, receipt: QueuedChildReceipt) -> bool:
+    """Whether a stored row is the one this receipt reserved."""
+    return (
+        row["conversation_id"],
+        row["parent_message_id"],
+        row["sender"],
+        row["deleted"],
+    ) == (
+        receipt.conversation_id,
+        receipt.source_parent_message_id,
+        ConsoleMessageRole.USER.value,
+        0,
+    ) and _same_origin(
+        MessageMetadata.from_json(row["metadata_json"]),
+        MessageMetadata(
+            origin=MESSAGE_ORIGIN_QUEUED_DELEGATION, delegated_run_id=receipt.run_id
+        ),
+    )
+
+
+def request_is_saved(conn: Any, receipt: QueuedChildReceipt) -> bool:
+    """Whether the chat still holds this exact request (TASK-41284).
+
+    After a restart nobody has the request's text, so everything but the text
+    must match.
+    """
+    row = _stored_row(conn, receipt)
+    return row is not None and _is_request_row(row, receipt)
+
+
+def _stored_row(conn: Any, receipt: QueuedChildReceipt) -> Any:
+    return conn.execute(
         "SELECT conversation_id, parent_message_id, sender, content, "
         "metadata_json, deleted FROM messages WHERE id = ?",
         (receipt.owner_message_id,),
     ).fetchone()
+
+
+def _saved_row_exists(conn: Any, receipt: QueuedChildReceipt, text: str) -> bool:
+    """Whether an earlier try committed this exact row."""
+    row = _stored_row(conn, receipt)
     if row is None:
         return False
-    if (
-        row["conversation_id"],
-        row["parent_message_id"],
-        row["sender"],
-        row["content"],
-        row["deleted"],
-    ) != (
-        receipt.conversation_id,
-        receipt.source_parent_message_id,
-        ConsoleMessageRole.USER.value,
-        text,
-        0,
-    ) or not _same_origin(MessageMetadata.from_json(row["metadata_json"]), metadata):
+    if row["content"] != text or not _is_request_row(row, receipt):
         raise QueuedProjectionConflict("row_differs")
     return True
 
