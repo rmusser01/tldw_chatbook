@@ -94,14 +94,15 @@ async def test_dated_preview_matches_saved_validation_and_isolates_siblings(
 
     def request(self, method, url, **kwargs):
         if "arxiv" in url:
-            body = f"""<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom"><opensearch:totalResults>1</opensearch:totalResults><entry><title>Paper</title><id>https://arxiv.org/abs/2601.01234v1</id>{journal}</entry></feed>"""
+            body = f"""<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom"><opensearch:totalResults>1</opensearch:totalResults><entry><title>Paper</title><id>https://arxiv.org/abs/2601.01234{version}</id><arxiv:doi>broken</arxiv:doi></entry></feed>"""
         else:
             body = json.dumps({"meta": {"count": 1}, "results": [alex]})
         return SimpleNamespace(status_code=200, text=body)
 
     monkeypatch.setattr(api.httpx.Client, "request", request)
     alex = {"id": "https://openalex.org/W1", "title": "Paper", **bad}
-    journal = "" if bad else "<arxiv:doi>broken</arxiv:doi>"
+    # A broken journal DOI is only a hint. A missing version is malformed.
+    version = "v1" if bad else ""
     profile = configure(db, sid, providers=("openalex", "arxiv"))
     invalid, valid = ("openalex", "arxiv") if bad else ("arxiv", "openalex")
     before = db.conn.total_changes

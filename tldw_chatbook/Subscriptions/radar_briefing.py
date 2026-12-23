@@ -17,6 +17,11 @@ from .radar_history import fingerprint, notices_for, supplier
 _NARRATIVE = (
     "## Unverified model interpretation · literal text, item IDs identify sources only"
 )
+# The app's own words, so never under the model heading.
+_WITHHELD = (
+    "## Generated conclusions withheld\n\n"
+    "Evidence changed during generation. Generated conclusions withheld. Review the affected papers."
+)
 _COMPARISONS = "\n\n## Paper comparisons\n\n"
 _HISTORICAL = "**Historical report · Review before relying on these conclusions.** "
 
@@ -228,7 +233,7 @@ def reports_with_warnings(db, rows):
             or body.startswith("## Unverified model interpretation")
         ):
             row = dict(row, _radar_preview_owner=id(db))
-            if not body.startswith(_NARRATIVE + "\n\n"):
+            if not body.startswith((_NARRATIVE + "\n\n", _WITHHELD + "\n\n")):
                 # Older bodies mix model prose with attribution. No delimiter
                 # inside that text can authenticate a heading retrospectively.
                 row = dict(row, body_markdown=_literal_narrative(body))
@@ -319,11 +324,7 @@ def recheck(db, items, body):
         if warning != item.get("editorial", ""):
             item["editorial"] = warning or "changed evidence"
             changed = True
-    return (
-        "Evidence changed during generation. Generated conclusions withheld. Review the affected papers."
-        if changed
-        else body
-    )
+    return _WITHHELD if changed else body
 
 
 def _discovery_keys(items, groups, notices):
@@ -541,7 +542,7 @@ def finalize(body: str, items: list[dict], pattern: re.Pattern) -> str:
         )
     elif warning:
         notes.insert(0, "Coverage incomplete. Review provider checks in Runs.")
-    if any("radar_input" in item for item in items):
+    if body != _WITHHELD and any("radar_input" in item for item in items):
         body = _literal_narrative(body)
     return (
         body + "\n\n## Research evidence\n\n" + "\n".join("- " + note for note in notes)

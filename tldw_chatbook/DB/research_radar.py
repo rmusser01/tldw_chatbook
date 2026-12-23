@@ -143,7 +143,21 @@ class RadarStore:
             if not changed.rowcount:
                 raise ValueError("Stale academic profile revision")
             if previous.profile != profile:
-                conn.execute("DELETE FROM radar_progress WHERE source_id=?", (source,))
+                # A new page size only moves page boundaries. Keep the completed
+                # dates, or the days since the last lookback are never requested.
+                resized = previous.profile.model_copy(update={"limit": profile.limit})
+                conn.execute(
+                    """DELETE FROM radar_progress WHERE source_id=? AND (? OR
+                       CASE WHEN json_valid(cursor)
+                       THEN json_extract(cursor,'$.state')='page_limit' ELSE 1 END)""",
+                    (source, resized != profile),
+                )
+                conn.execute(
+                    """UPDATE radar_progress SET cursor=json_set(cursor,'$.page',1,
+                       '$.seen',json('[]'),'$.expected_total',NULL,'$.skipped',0)
+                       WHERE source_id=?""",
+                    (source,),
+                )
             conn.execute(
                 "UPDATE subscriptions SET check_frequency=?,is_paused=? WHERE id=?",
                 (frequency, paused, source),

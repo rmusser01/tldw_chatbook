@@ -518,10 +518,14 @@ class AnalysisQueue:
 
     @staticmethod
     def _malformed_run(conn, route) -> bool:
-        """Whether this route's latest finished papers were all malformed."""
+        """Whether this route's latest finished papers were all malformed.
+
+        ``finish`` stores the time plus a backoff that grows with each attempt, so
+        subtract it. Otherwise a retried paper looks newer than it is.
+        """
         latest = conn.execute(
             """SELECT status FROM radar_jobs WHERE source_id=? AND endpoint=? AND model=?
-            AND status IN ('done','unusable') ORDER BY available DESC, rowid DESC LIMIT ?""",
+            AND status IN ('done','unusable') ORDER BY available-60*(1<<(attempts-1)) DESC, rowid DESC LIMIT ?""",
             (route["source_id"], route["endpoint"], route["model"], UNUSABLE_LIMIT),
         ).fetchall()
         return len(latest) == UNUSABLE_LIMIT and all(

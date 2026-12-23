@@ -922,12 +922,12 @@ def _finish_success(
             for position, item_id in enumerate(extract_citation_ids(body))
         }
         body = finalize(body, selection.items, _CITATION_ID_PATTERN)
-        if any(item.get("matches") for item in selection.items):
+        # Reopening resolves the same papers. A shorter list here would differ.
+        papers = [i["item_id"] for i in selection.items if "radar_input" in i]
+        if papers:
             from .radar_pairs import briefing_reviews
 
-            reviews = briefing_reviews(
-                db, [item["item_id"] for item in selection.items if item.get("matches")]
-            )
+            reviews = briefing_reviews(db, papers)
             if reviews:
                 body += "\n\n## Paper comparisons\n\n" + reviews
         body_markdown = _append_overflow(body, selection.overflow_count)
