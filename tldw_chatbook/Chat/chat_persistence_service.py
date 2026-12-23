@@ -2228,6 +2228,7 @@ class ChatPersistenceService:
                         message.status,
                         attachments[0]["display_name"] if attachments else "",
                         message.trace_turn_id,
+                        delegated=message.delegated,
                     )
                 persisted_id = self.create_message(
                     conversation_id=target_id,

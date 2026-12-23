@@ -17,6 +17,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from tldw_chatbook.Chat.message_metadata import is_user_turn
 from tldw_chatbook.Chat.console_trace_provenance import (
     ConsoleRequestRoute,
     ConsoleTraceCaptureMode,
@@ -151,7 +152,7 @@ class _OnceSent:
         rows = store.messages_for_session(self._session_id)
         reply = next(i for i, row in enumerate(rows) if row.id == self._assistant_id)
         turn = next(
-            (i for i in range(reply, -1, -1) if rows[i].role is ConsoleMessageRole.USER),
+            (i for i in range(reply, -1, -1) if is_user_turn(rows[i])),
             0,
         )
         if any(row.role is ConsoleMessageRole.USER for row in rows[reply:]):
@@ -280,8 +281,6 @@ def turn_user_id(
     controller: ConsoleChatController, session_id: str, assistant_message_id: str
 ) -> str:
     """Return the saved user row that owns the reply, as the reply path does."""
-    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
-
     transcript = controller.store.messages_for_session(session_id)
     position = next(
         i for i, row in enumerate(transcript) if row.id == assistant_message_id
@@ -289,7 +288,7 @@ def turn_user_id(
     return next(
         row.id
         for row in reversed(transcript[:position])
-        if row.role is ConsoleMessageRole.USER
+        if is_user_turn(row)
     )
 
 

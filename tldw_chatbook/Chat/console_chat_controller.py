@@ -176,6 +176,9 @@ from tldw_chatbook.Chat.message_metadata import (
     HANDOFF_LAUNCH_DRAFT,
     HANDOFF_LAUNCH_NOT_STARTED,
     HANDOFF_LAUNCH_REVIEW_REQUIRED,
+    DELEGATED_REQUEST_COPY,
+    is_delegated_message,
+    is_user_turn,
 )
 from tldw_chatbook.Chat.console_command_grammar import COMMAND_PREFIX
 from tldw_chatbook.Chat.console_history_budget import (
@@ -2823,8 +2826,10 @@ def _render_skill_bundle_block(results: Iterable[Mapping[str, Any]]) -> str:
     return "Bundled files (readable via skill_file): " + ", ".join(rows)
 
 
-def _is_empty_transcript_row(message: ConsoleChatMessage) -> bool:
-    """Whether ``message`` is a committed voice turn whose transcript was empty.
+def _is_kept_from_model(message: ConsoleChatMessage) -> bool:
+    """Whether ``message`` is an empty voice turn or a request to an agent.
+
+    A request sent to a named agent (ADR-137) was never said to this model.
 
     task-2391: the realtime loop persists such a row with a real, non-blank
     placeholder as its CONTENT ("(no speech detected)") -- durable rows need
@@ -2854,12 +2859,14 @@ def _is_empty_transcript_row(message: ConsoleChatMessage) -> bool:
             ``AttributeError`` on an attribute it never declared.
 
     Returns:
-        True when the row's ``metadata.transcript_status`` is ``"empty"``.
-        Every non-realtime row (the overwhelming majority) has no metadata
-        at all and returns False without inspecting content.
+        True when the row's ``metadata.transcript_status`` is ``"empty"`` or
+        the row is a delegated request. Most rows have no metadata at all and
+        return False without inspecting content.
     """
     metadata = getattr(message, "metadata", None)
-    return getattr(metadata, "transcript_status", None) == "empty"
+    if getattr(metadata, "transcript_status", None) == "empty":
+        return True
+    return is_delegated_message(message)
 
 
 class ConsoleProviderGatewayProtocol(Protocol):
@@ -18985,6 +18992,8 @@ class ConsoleChatController:
         from .console_turn_resend import _replay_message
 
         message = self.store.get_message(message_id)
+        if is_delegated_message(message):
+            return self._block(session_id, DELEGATED_REQUEST_COPY)
         return await _replay_message(
             self,
             message_id,
@@ -19476,7 +19485,7 @@ class ConsoleChatController:
             return self._summarize_block(
                 session_id, "Switch to that branch before summarizing."
             )
-        if target.role is not ConsoleMessageRole.USER:
+        if not is_user_turn(target):
             return self._summarize_block(
                 session_id, "Only your own messages can be summarized here."
             )
@@ -19999,6 +20008,11 @@ class ConsoleChatController:
         span = self._note_span_messages(session_id, message_id)
         if isinstance(span, ConsoleSubmitResult):
             return span
+        span = [row for row in span if not is_delegated_message(row)]
+        if not span:
+            return self._summarize_block(
+                session_id, "The selected conversation range is not ready."
+            )
         configuration = await self.capture_with_skill_trust(session_id)
         try:
             resolution = await self._resolve_for_send_bounded(
@@ -20128,7 +20142,7 @@ class ConsoleChatController:
                 continue
             if not seen_user and role is ConsoleMessageRole.ASSISTANT:
                 continue
-            if _is_empty_transcript_row(message):
+            if _is_kept_from_model(message):
                 continue
             content = self._context_content_for(
                 session_id,
@@ -20323,6 +20337,8 @@ class ConsoleChatController:
             return self._block(
                 session_id, "Only your messages can be edited and re-sent."
             )
+        if is_delegated_message(message):
+            return self._block(session_id, DELEGATED_REQUEST_COPY)
         if self.store.session_id_for_message(message_id) != session_id:
             visible_copy = "Open the original session before editing this message."
             self._set_run_state(
@@ -23583,7 +23599,7 @@ class ConsoleChatController:
             provider_visible = (
                 message.role in {ConsoleMessageRole.USER, ConsoleMessageRole.ASSISTANT}
                 and message.status != "failed"
-                and not _is_empty_transcript_row(message)
+                and not _is_kept_from_model(message)
             )
             snapshots.append(
                 DurableMessageSnapshot(
@@ -23600,6 +23616,7 @@ class ConsoleChatController:
                     status=message.status,
                     deleted=False,
                     provider_visible=provider_visible,
+                    delegated=is_delegated_message(message),
                     selected_variant_id=variant_id,
                     selected_variant_index=variant_index,
                     attachment_digests=tuple(attachment_digests),
@@ -25015,7 +25032,7 @@ class ConsoleChatController:
             (
                 row
                 for row in reversed(transcript[:assistant_position])
-                if row.role is ConsoleMessageRole.USER
+                if is_user_turn(row)
             ),
             None,
         ) if wake_authorization is None else None
@@ -28097,7 +28114,7 @@ class ConsoleChatController:
         """
         collected: list[str] = []
         for message in session_messages:
-            if message.role is ConsoleMessageRole.USER:
+            if is_user_turn(message):
                 break
             if message.role is not ConsoleMessageRole.ASSISTANT:
                 continue
@@ -28369,7 +28386,7 @@ class ConsoleChatController:
                 # reserve image budget a real message would then lose (TASK-457
                 # code-review finding 2).
                 continue
-            if _is_empty_transcript_row(message):
+            if _is_kept_from_model(message):
                 # task-2391: an empty-transcript row never carries real
                 # attachments (it is a bare text placeholder), but excluding
                 # it here too keeps this loop's skip set identical to the
@@ -28393,7 +28410,7 @@ class ConsoleChatController:
                 continue
             if skip_failed and message.status == "failed":
                 continue
-            if _is_empty_transcript_row(message):
+            if _is_kept_from_model(message):
                 # task-2391: this row's content is a placeholder
                 # ("(no speech detected)") written so a committed voice
                 # turn with no words could still be durably created -- it

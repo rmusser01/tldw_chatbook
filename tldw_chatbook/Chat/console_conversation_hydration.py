@@ -70,7 +70,7 @@ from tldw_chatbook.Chat.console_session_settings import (
     ConsoleSessionSettings,
     default_console_session_settings,
 )
-from tldw_chatbook.Chat.message_metadata import MessageMetadata
+from tldw_chatbook.Chat.message_metadata import MessageMetadata, is_delegated_message_json
 from tldw_chatbook.Chat.provider_usage import ProviderUsage
 from tldw_chatbook.Utils.timestamps import as_utc
 from tldw_chatbook.Video_Generation.video_metadata import VideoGenerationMetadata
@@ -253,7 +253,7 @@ def console_messages_from_conversation_tree(
         )
         if fork_metadata is not None and (
             metadata is None or metadata.mixin_snapshot_schema_version is None
-        ):
+        ) and not is_delegated_message_json(raw_metadata_json):
             metadata = None
         raw_id = node.get("id")
         node_persisted_id = str(raw_id) if raw_id is not None else None

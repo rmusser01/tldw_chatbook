@@ -568,7 +568,9 @@ _BUDGETS: dict[str, int] = {
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # 2026-12-22, queued delegation (TASK-41278..41281; growth by the change's own
     # lines, owner rule 2026-10-04): 29248 -> 29261, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29261,
+    # 2026-12-23, TASK-41282 (growth by the change's own lines, owner rule
+    # 2026-10-04): 29261 -> 29278, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29278,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -589,7 +591,9 @@ _BUDGETS: dict[str, int] = {
     # TASK-46522 (dev 4b2bd65944 to 55bb23c284 measures 4,215): the Ask stop's
     # copy moved to console_context_budget_copy, 4,215 -> 4,214 lines; the row
     # is set to that measurement.
-    "tldw_chatbook/Chat/console_context_compaction.py": 4214,
+    # 2026-12-23, TASK-41282 (growth by the change's own lines, owner rule
+    # 2026-10-04): 4214 -> 4222, exact.
+    "tldw_chatbook/Chat/console_context_compaction.py": 4222,
     # 2026-10-29 (TASK-33621.53 review follow-up, owner decision: a fix over
     # a size ratchet raises the row): 22338 -> 22346 (+8) -- the store owns
     # pause_unreserved_failed_commit, a thin method over its body in
@@ -677,7 +681,9 @@ _BUDGETS: dict[str, int] = {
     # TASK-48053 shares receipt validation with the promotion owner.
     # 2026-12-22, queued delegation (TASK-41278..41280; growth by the change's own
     # lines, owner rule 2026-10-04): 22411 -> 22432, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22432,
+    # 2026-12-23, TASK-41282 (growth by the change's own lines, owner rule
+    # 2026-10-04): 22432 -> 22442, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22442,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -2521,7 +2527,9 @@ _BUDGETS: dict[str, int] = {
     # revision classified as a forbidden voice-promotion revision locator.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # TASK-48053 shares the exact pair checks for citation-aware recovery.
-    "tldw_chatbook/Chat/chat_persistence_service.py": 4227,
+    # 2026-12-23, TASK-41282 (growth by the change's own lines, owner rule
+    # 2026-10-04): 4227 -> 4228, exact.
+    "tldw_chatbook/Chat/chat_persistence_service.py": 4228,
     "tldw_chatbook/UI/Screens/evals_screen.py": 4211,
     # 2026-11-02, TASK-37655 review (owner rule: a fix over a size ratchet
     # raises the row with a dated comment): dev 88af9f9379's 4,304 + 1 = 4,305. The

@@ -7,6 +7,7 @@ from dataclasses import replace
 from typing import Literal, cast
 
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+from tldw_chatbook.Chat.message_metadata import is_user_turn
 
 from .models import RuleEvidence
 from .store import ResponseRuleStore
@@ -122,7 +123,7 @@ def response_rule_task_root(self, message_id: str) -> str | None:
                 (
                     node_id
                     for node_id in reversed(prefix[: prefix.index(current)])
-                    if nodes[node_id].role is ConsoleMessageRole.USER
+                    if is_user_turn(nodes[node_id])
                 ),
                 None,
             )

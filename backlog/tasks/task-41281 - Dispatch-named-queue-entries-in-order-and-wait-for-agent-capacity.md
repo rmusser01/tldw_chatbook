@@ -1,7 +1,7 @@
 ---
 id: TASK-41281
 title: Dispatch named queue entries in order and wait for agent capacity
-status: In Progress
+status: Done
 created_date: 2026-12-22 21:30
 dependencies:
 - TASK-41280
@@ -96,4 +96,6 @@ Third review (2026-12-23): the eight fixes hold. Three gaps, fixed with tests.
 - A refusal or notice shown while an agent was starting still paused the queue. A launch now records the last message that is not an unsaved System row, so notices may come and go.
 - Clearing or removing the last waiting entry did not retry a held-back agent result. This also covers queues for Main.
 - Left as is: if a wait ends and its queue empties while a manual send is still being prepared, follow-ups cannot be queued behind that one turn.
+
+Final review (2026-12-23) of the last fixes: no findings. Wake suites on the final code: 58 passed in `test_console_fleet_wake.py`; 33 passed and 3 failed in the safety and progress files, and the same 3 fail on unmodified code.
 <!-- SECTION:NOTES:END -->

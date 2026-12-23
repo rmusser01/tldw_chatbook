@@ -30,6 +30,7 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleMessageRole,
 )
 from tldw_chatbook.Chat.console_message_actions import is_refused_echo, resend_target_id
+from tldw_chatbook.Chat.message_metadata import is_user_turn
 from tldw_chatbook.Utils.input_validation import validate_console_draft
 
 if TYPE_CHECKING:
@@ -270,7 +271,7 @@ async def _replay_message(
             (
                 row.content
                 for row in reversed(rows[: position + 1])
-                if row.role is ConsoleMessageRole.USER
+                if is_user_turn(row)
             ),
             "",
         )

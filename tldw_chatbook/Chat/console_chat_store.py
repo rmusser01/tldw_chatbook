@@ -279,7 +279,9 @@ from tldw_chatbook.Chat.message_metadata import (
     AgentHandoffLaunchMetadata,
     CharacterEmoteEventMetadata,
     CharacterEmoteMetadata,
+    DELEGATED_REQUEST_COPY,
     MessageMetadata,
+    is_delegated_message,
     terminal_receipt_id_for_message,
 )
 from tldw_chatbook.Provider_Contract.provider_continuation import (
@@ -7944,6 +7946,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             persisted_revision=(persisted_state[0] if persisted_state else None),
             persisted_content=(persisted_state[1] if persisted_state else None),
             attachment_fingerprint=self._fork_media_fingerprint(message),
+            delegated=is_delegated_message(message),
         )
 
     def fork_eligibility(self, message_id: str) -> ConsoleForkEligibility:
@@ -8767,6 +8770,11 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     attachments=tuple(attachments),
                     generation_metadata=tuple(generation_metadata),
                     video_metadata=video_metadata,
+                    metadata=(
+                        MessageMetadata(origin=MESSAGE_ORIGIN_QUEUED_DELEGATION)
+                        if projected.delegated
+                        else None
+                    ),
                 )
             )
             if message_has_image:
@@ -12579,6 +12587,8 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         if not content.strip():
             raise ValueError("Message content cannot be blank.")
         message = self._message_or_raise(message_id)
+        if is_delegated_message(message):
+            raise ValueError(DELEGATED_REQUEST_COPY)
         self._bump_display_revision_for_message(message.id)
         self._reject_quarantined_generation_mutation(message)
         self._materialize_stream_buffer(message)
@@ -19012,11 +19022,13 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             attachment_display_name = (
                 message.attachments[0].display_name if message.attachments else ""
             )
+            delegated = is_delegated_message(message)
             fork_metadata_json = (
                 encode_console_fork_message_metadata(
                     message.status,
                     attachment_display_name,
                     message.trace_turn_id,
+                    delegated=delegated,
                 )
                 if session.fork_projection
                 else None
@@ -19028,7 +19040,11 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     raise ValueError("Console video metadata shape is invalid.")
                 create_kwargs["metadata_json"] = message.video_metadata.to_json()
             elif fork_metadata_json is not None:
-                if (
+                if delegated:
+                    remapped_message_metadata[message.id] = replace(
+                        message.metadata, delegated_run_id=None
+                    )
+                elif (
                     message.metadata is not None
                     and not replace(
                         message.metadata,
@@ -19039,9 +19055,10 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     raise ValueError("Console message metadata shape is invalid.")
                 create_kwargs["metadata_json"] = fork_metadata_json
             elif message.metadata is not None and not message.metadata.is_empty:
-                remapped_metadata = message.metadata.remap_canvas_origins(
-                    staged_message_ids
-                )
+                # The agent's run stayed in memory: keep the mark, not the link.
+                remapped_metadata = replace(
+                    message.metadata, delegated_run_id=None
+                ).remap_canvas_origins(staged_message_ids)
                 # Promotion writes retained attempts in order. Their contribution
                 # publishes the newest marker only after every predecessor exists.
                 persisted_metadata = remapped_metadata
@@ -20100,7 +20117,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             if (
                 ancestor is not None
                 and ancestor.persisted_message_id is not None
-                and (not for_sync or not self._is_delegated_message(ancestor))
+                and (not for_sync or not is_delegated_message(ancestor))
             ):
                 return ancestor.persisted_message_id
             current = self._native_parent_by_message.get(current)
@@ -20181,7 +20198,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     and message.thinking is not None
                 )
                 or force_stable_message_id
-                or self._is_delegated_message(message)
+                or is_delegated_message(message)
             )
             else None,
             parent_message_id=parent_persisted_id,
@@ -21532,7 +21549,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             message.persisted_message_id is not None
             and message.status == "complete"
             and bool(message.content)
-            and not ConsoleChatStore._is_delegated_message(message)
+            and not is_delegated_message(message)
         )
 
     def _previous_persisted_message_id(self, message: ConsoleChatMessage) -> str | None:
@@ -21558,13 +21575,6 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         if session_id is None:
             return None
         return self._nearest_persisted_ancestor_id(session_id, message)
-
-    @staticmethod
-    def _is_delegated_message(message: ConsoleChatMessage) -> bool:
-        return (
-            message.metadata is not None
-            and message.metadata.origin == MESSAGE_ORIGIN_QUEUED_DELEGATION
-        )
 
     @staticmethod
     def _sync_variant_metadata(

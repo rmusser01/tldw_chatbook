@@ -276,7 +276,7 @@ from ...Backup_Recovery.async_file_participants import FileJob
 from ...Chat.console_cost_tracker import (
     build_cost_snapshot,
 )
-from ...Chat.message_metadata import terminal_receipt_id_for_message
+from ...Chat.message_metadata import is_user_turn, terminal_receipt_id_for_message
 from ...LLM_Calls.pricing_catalog import get_pricing_catalog
 from ...Event_Handlers.Chat_Events.chat_events_console_dictionaries import (
     console_attachable_dictionaries,
@@ -19175,7 +19175,7 @@ class ChatScreen(BaseAppScreen):
         user_messages = [
             message
             for message in store.messages_for_session(session_id)
-            if message.role is ConsoleMessageRole.USER and message.id != held
+            if is_user_turn(message) and message.id != held
         ]
         active_path = [
             mid for mid in store.active_path_message_ids(session_id) if mid != held

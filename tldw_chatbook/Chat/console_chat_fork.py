@@ -53,6 +53,10 @@ from tldw_chatbook.Provider_Contract.thinking_blocks import (
     ThinkingHistoryPolicy,
     normalize_thinking_history_policy,
 )
+from tldw_chatbook.Chat.message_metadata import (
+    MESSAGE_ORIGIN_QUEUED_DELEGATION,
+    is_delegated_message_json,
+)
 from tldw_chatbook.Chat.rag_scope import RagScope, ScopeItem
 from tldw_chatbook.Event_Handlers.Chat_Events.chat_image_events import (
     PAYLOAD_FORMAT_MIME,
@@ -82,6 +86,8 @@ def encode_console_fork_message_metadata(
     status: ConsoleMessageStatus,
     attachment_display_name: str,
     trace_turn_id: str | None = None,
+    *,
+    delegated: bool = False,
 ) -> str | None:
     """Encode the fork-only durable facts that have no schema column.
 
@@ -89,6 +95,8 @@ def encode_console_fork_message_metadata(
         status: Durable projected message status.
         attachment_display_name: Sanitized attachment label retained by the fork.
         trace_turn_id: Optional source trace-turn alias for lineage reconstruction.
+        delegated: Whether the row is a request to an agent. The copy keeps
+            that mark but no link to the agent's run.
 
     Returns:
         Canonical JSON metadata, or None when no fork-only facts need storage.
@@ -108,10 +116,16 @@ def encode_console_fork_message_metadata(
         or len(trace_turn_id.encode("utf-8")) > _CONSOLE_FORK_IDENTITY_TEXT_MAX_BYTES
     ):
         raise ValueError("Fork trace turn id is invalid.")
-    if status == "complete" and not attachment_display_name and trace_turn_id is None:
+    if (
+        status == "complete"
+        and not attachment_display_name
+        and trace_turn_id is None
+        and not delegated
+    ):
         return None
     return json.dumps(
         {
+            **({"origin": MESSAGE_ORIGIN_QUEUED_DELEGATION} if delegated else {}),
             CONSOLE_FORK_MESSAGE_METADATA_KEY: {
                 "version": 2,
                 "status": status,
@@ -136,6 +150,8 @@ def parse_console_fork_message_metadata(
         return None
     if not isinstance(decoded, dict):
         return None
+    if is_delegated_message_json(raw):
+        decoded.pop("origin")
     envelope_keys = {CONSOLE_FORK_MESSAGE_METADATA_KEY}
     marker_keys = {"mixin_attempt_id", "mixin_snapshot_schema_version"}
     if set(decoded) == envelope_keys | marker_keys:
@@ -214,6 +230,7 @@ class ConsoleForkLineageFence:
     persisted_content: str | None
     attachment_fingerprint: str
     trace_turn_id: str | None = None
+    delegated: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -314,6 +331,7 @@ class ConsoleForkProjectedMessage:
     attachments: tuple[ConsoleForkProjectedAttachment, ...] = ()
     generation_metadata: tuple[ConsoleForkProjectedGeneration, ...] = ()
     video_tombstone: ConsoleForkProjectedVideoTombstone | None = None
+    delegated: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1518,6 +1536,7 @@ def project_console_fork_message(
         attachments=tuple(attachments),
         generation_metadata=tuple(generation_rows),
         video_tombstone=video_tombstone,
+        delegated=entry.delegated,
     )
     return projected_message, message_has_image
 
@@ -1567,6 +1586,7 @@ def console_fork_candidate_matches_fence(
             == (entry.visible_variant_id is None)
             and message.role is entry.role
             and message.status == entry.status
+            and message.delegated is entry.delegated
             and message.content
             == (
                 CONSOLE_FORK_VIDEO_TOMBSTONE_CONTENT

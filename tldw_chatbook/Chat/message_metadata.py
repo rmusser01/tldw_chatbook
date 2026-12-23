@@ -114,6 +114,28 @@ MESSAGE_ORIGIN_QUEUED_DELEGATION = "queued_delegation"
 MESSAGE_ORIGIN_UNTRUSTED = "untrusted"
 
 
+#: Shown where a request sent to a named agent refuses a Main-only action.
+DELEGATED_REQUEST_COPY = (
+    "This request was sent to an agent. Copy it to send it again."
+)
+
+
+def is_delegated_message(message: object) -> bool:
+    """Whether a transcript row is a request sent to a named agent.
+
+    It holds the user's words, but the user did not say them to Main.
+    """
+    metadata = getattr(message, "metadata", None)
+    return getattr(metadata, "origin", None) == MESSAGE_ORIGIN_QUEUED_DELEGATION
+
+
+def is_user_turn(message: object) -> bool:
+    """Whether a transcript row is a user message meant for the main model."""
+    return getattr(message, "role", None) == "user" and not is_delegated_message(
+        message
+    )
+
+
 def is_delegated_message_json(raw: str | None) -> bool:
     """Recognize a local delegation marker without decoding unrelated metadata."""
     if not raw:

@@ -1,7 +1,7 @@
 ---
 id: TASK-41282
 title: Keep a queued agent request out of later prompts and message actions
-status: To Do
+status: In Progress
 created_date: 2026-12-23 02:50
 dependencies:
 - TASK-41281
@@ -23,9 +23,38 @@ A request sent to a named agent is saved in the transcript as a user message. Th
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Later prompts, Continue, retries and summaries for the main model never include a delegated request. Copy and export still show it.
-- [ ] #2 Edit, Resend, Continue and Edit and Resend are not offered on a delegated request. Calling them directly changes nothing, calls no model and starts no agent.
-- [ ] #3 When a delegated request follows a broken turn, Resend does not pick the older turn or delete anything.
-- [ ] #4 A forked, saved or reopened chat keeps the request's text and its delegated mark. A copy gets a new message ID, no link to the original run and no result to deliver.
-- [ ] #5 Chat Sync never sends a delegated request, live or during catch-up. The messages around it keep their order and parents.
+- [x] #1 Later prompts, Continue, retries and summaries for the main model never include a delegated request. Copy and export still show it.
+- [x] #2 Edit, Resend, Continue and Edit and Resend are not offered on a delegated request. Calling them directly changes nothing, calls no model and starts no agent.
+- [x] #3 When a delegated request follows a broken turn, Resend does not pick the older turn or delete anything.
+- [x] #4 A forked, saved or reopened chat keeps the request's text and its delegated mark. A copy gets a new message ID, no link to the original run and no result to deliver.
+- [x] #5 Chat Sync never sends a delegated request, live or during catch-up. The messages around it keep their order and parents.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Give messages one shared test for "a request to an agent" and one for "a user turn".
+2. Use the first where history for a model is built (sends, estimates, Continue, retries, suggested replies, voice reconnect, summaries) and let compaction step over such a row.
+3. Use the second where a reply looks for the user turn it belongs to.
+4. Take Edit, Resend, Continue and rewind off the row and refuse direct calls. Resend never looks past it.
+5. Copy the mark, not the run link, through fork, Save and reopen. Check Chat Sync against a real fork.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+A request to a named agent is still a user row, so the transcript, Copy and export show it as before. Two shared tests in `Chat/message_metadata.py` now tell it apart: `is_delegated_message` and `is_user_turn`.
+
+- **What a model reads.** `_is_kept_from_model` (formerly `_is_empty_transcript_row`) leaves these rows out of sends, Continue, retries, suggested replies and spend estimates. The voice reconnect seed and range summaries leave them out too. Compaction steps over such a row, so it no longer ends the stretch of chat that can be summarized.
+- **Which question a reply belongs to.** Trace capture, retry, resend, response rules, the memory banner and the rewind list look for a user turn, not just a user row.
+- **Actions.** Edit, Resend, Continue and Regenerate are not offered. A direct call is refused before any model call. The refusal adds the usual notice row to the chat and leaves existing rows alone. If the request follows a broken turn, Resend offers nothing instead of reaching past it.
+- **Copies.** Fork and Save keep the text and the mark and drop the link to the agent's run. The mark is stored where Chat Sync already looks for it, so a forked request is held back from sync as well.
+
+Trade-off: if a delegated request is the chat's last message, summarizing by hand is refused until something follows it.
+
+Checks (2026-12-23, on `feat/queued-delegation`, merge base ea7c6ad61f):
+- 27 new tests in `Tests/Chat/test_console_delegated_request.py`. The first 25 were seen failing before the change; the retry-fence and rewind tests were added after it.
+- The suites for message actions, resend, fork, store, controller, compaction, spend, rewind, voice wiring, response rules and the sync outbox pass, except three response-rule tests that fail the same way on unmodified code (`test_actual_agent_send_binds_definitive_callback_to_response_owner` and two cases of `test_real_agent_remaining_budget_limits_native_repairs`).
+- Ruff and mypy gates, size limits and the inventory and backlog scripts pass.
+- In the running app, on a sandboxed scratch profile with a stand-in model that logs what it receives: an agent request queued between two prompts reached the agent only, and Main's next request held just the user's two prompts. Edit and Continue on the row were refused.
+<!-- SECTION:NOTES:END -->
