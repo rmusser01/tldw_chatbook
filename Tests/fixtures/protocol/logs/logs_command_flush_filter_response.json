@@ -1,0 +1,12 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "accepted": true,
+    "action": "flush_filter",
+    "persisted": true,
+    "revision": 3
+  },
+  "request_id": "logs-cmd-3",
+  "type": "logs.command.response",
+  "version": 2
+}

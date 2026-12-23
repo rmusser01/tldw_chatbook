@@ -1,0 +1,10 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "action": "set_level",
+    "level_chip": "error"
+  },
+  "request_id": "logs-cmd-1",
+  "type": "logs.command.request",
+  "version": 2
+}

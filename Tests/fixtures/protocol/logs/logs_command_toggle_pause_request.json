@@ -1,0 +1,9 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "action": "toggle_pause"
+  },
+  "request_id": "logs-cmd-4",
+  "type": "logs.command.request",
+  "version": 2
+}
