@@ -30,7 +30,7 @@ from Tests.UI.test_personas_dictionaries import (
     patch_character_paging,
 )
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 CHARACTERS = [
     {

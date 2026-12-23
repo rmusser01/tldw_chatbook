@@ -32,7 +32,7 @@ from tldw_chatbook.Widgets.Persona_Widgets.personas_lore_detail import (
     PersonasLoreDetailWidget,
 )
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 _DEFERRED_TYPES = (
     PersonasCharacterEditorWidget,
@@ -55,6 +55,7 @@ _EXPECTED_STACK_ORDER = [
     "personas-conversation-transcript-view",
     "personas-mode-placeholder",
     "personas-characters-empty",
+    "personas-character-link-recovery",
 ]
 
 

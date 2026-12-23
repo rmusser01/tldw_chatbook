@@ -51,7 +51,7 @@ from tldw_chatbook.Widgets.Persona_Widgets.world_book_picker import WorldBookPic
 
 from Tests.UI.test_personas_dictionaries import PersonasTestApp, patch_character_paging
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 
 # ===================================================================
