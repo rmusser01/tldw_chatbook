@@ -1053,7 +1053,6 @@ The control owner now exclusively creates bounded version-1 before/after write i
 | tldw_chatbook/Local_Ingestion/OCR_Backends.py | DocextOCRBackend.process_pdf | os.unlink | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend.transcribe | os.unlink | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend.transcribe_buffer | os.unlink | 1 | unsupported | miscellaneous |
-| tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend._transcribe_with_parakeet_mlx | os.unlink | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend._transcribe_buffer_with_parakeet_mlx | os.unlink | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/video_processing.py | LocalVideoProcessor._discard_temp_cookiefile | os.unlink | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Notes/file_notes_service.py | FileNotesService.save_file | os.unlink | 1 | external_input | external-notes-workspace-or-export |
@@ -3164,7 +3163,7 @@ subprocess writer is the owner review's job, not the census's.
 | tldw_chatbook/Local_Ingestion/parakeet_v2_installer.py | install_verified_parakeet_v2 | mkdtemp | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend._ensure_wav_format | NamedTemporaryFile | 1 | process_artifact | process |
 | tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend._transcribe_buffer_with_parakeet_mlx | NamedTemporaryFile | 1 | unsupported | miscellaneous |
-| tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend._transcribe_with_parakeet_mlx | NamedTemporaryFile | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend._transcribe_with_parakeet_mlx | TemporaryDirectory | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend.transcribe_buffer | NamedTemporaryFile | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/video_processing.py | LocalVideoProcessor._write_temp_cookiefile | NamedTemporaryFile | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/video_processing.py | LocalVideoProcessor.process_videos | TemporaryDirectory | 1 | process_artifact | process |

@@ -546,6 +546,18 @@ def _qualified_fixed_validation_dispatch(source_path, production_module, symbol,
             and ast.unparse(call)
             == "open_recovery_validation(OWNER, candidate, writable=True, with_restrictions=True)"
         )
+    if production_module == "tldw_chatbook/Backup_Recovery/rollback_credentials":
+        if symbol != "_verify_caldav_archive_identity":
+            return False
+        writable_kw = next(
+            (kw.value for kw in call.keywords if kw.arg == "writable"),
+            None,
+        )
+        return (
+            _literal_string_argument(call, 0, "owner_id") == "calendar.local"
+            and isinstance(writable_kw, ast.Constant)
+            and writable_kw.value is False
+        )
     declarations = {
         "tldw_chatbook/DB/recovery_operations": ("_SubscriptionsAdapter", "db.subscriptions"),
         "tldw_chatbook/Backup_Recovery/recovered_media": ("_RecoveredAdapter", "recovered.media"),
@@ -629,6 +641,7 @@ def _private_sqlite_seam_violations(
                 (production_module, symbol) in {
                     ("tldw_chatbook/Backup_Recovery/sqlite_validation", "_validate_candidate"),
                     ("tldw_chatbook/Backup_Recovery/credentials", "_rewrite_database"),
+                    ("tldw_chatbook/Backup_Recovery/credentials", "_rewrite_caldav_db_refs"),
                     ("tldw_chatbook/Backup_Recovery/credentials", "_material"),
                 }
                 and call.args
@@ -636,6 +649,7 @@ def _private_sqlite_seam_violations(
                 and (
                     "installed = _installed_owner(owner.owner_id)" in source_path.read_text()
                     or (symbol == "_rewrite_database" and "installed = _installed_owner(owner_id)" in source_path.read_text())
+                    or (symbol == "_rewrite_caldav_db_refs" and "installed = _installed_owner(CALENDAR_CALDAV_OWNER)" in source_path.read_text())
                     or (symbol == "_material" and "installed = _installed_owner(CITATION_OWNER)" in source_path.read_text())
                 )
             ):
