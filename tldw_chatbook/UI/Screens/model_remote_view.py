@@ -552,6 +552,8 @@ class RemoteView(Widget):
         self._search_generation = 0
         self._resolve_generation = 0
         self._results: tuple[RemoteModelSummary, ...] = ()
+        #: Why a search listed nothing; the narrow layout hides the status line.
+        self._search_notice = ""
         self._resolved: ResolvedRemoteModel | None = None
         self._selected_repository: str | None = None
         self._selected_candidate: RemoteGGUFCandidate | None = None
@@ -796,6 +798,8 @@ class RemoteView(Widget):
 
     def _result_widgets(self, *, disabled: bool):
         if not self._results:
+            if self._search_notice:
+                yield Static(self._search_notice, markup=False)
             yield Static(
                 "Recommended Models",
                 classes="remote-detail-section",
@@ -810,9 +814,11 @@ class RemoteView(Widget):
             for entry in RECOMMENDED_MODELS:
                 yield self._recommended_widget(entry, disabled=disabled)
             return
+        # A class, not an id: this pane is remounted before its old children are
+        # gone, and a repeated id would raise DuplicateIds.
         yield Button(
             "Show Recommended Models",
-            id="remote-show-recommended",
+            classes="remote-show-recommended",
             disabled=disabled,
         )
         for summary in self._results:
@@ -1266,7 +1272,7 @@ class RemoteView(Widget):
     def _set_search_controls_disabled(self, disabled: bool) -> None:
         """Disable query submission without disturbing focused result rows."""
         for control in self.query(
-            "#remote-model-query, #remote-model-search, #remote-show-recommended"
+            "#remote-model-query, #remote-model-search, .remote-show-recommended"
         ):
             control.disabled = disabled
 
@@ -1278,7 +1284,7 @@ class RemoteView(Widget):
             control.disabled = disabled
         for button in self.query(
             ".remote-result, .remote-candidate, #remote-model-install, "
-            "#remote-show-recommended"
+            ".remote-show-recommended"
         ).results(Button):
             button.disabled = disabled
 
@@ -1298,6 +1304,7 @@ class RemoteView(Widget):
         self._search_generation += 1
         self._resolve_generation += 1
         self._results = ()
+        self._search_notice = ""
         self._resolved = None
         self._selected_repository = None
         self._selected_candidate = None
@@ -1381,7 +1388,7 @@ class RemoteView(Widget):
         relevant_input = self.query_one("#remote-model-query", Input).value.strip()
         self._resolve_remote(repository, resolve_generation, relevant_input)
 
-    @on(Button.Pressed, "#remote-show-recommended")
+    @on(Button.Pressed, ".remote-show-recommended")
     def _show_recommended_pressed(self, event: Button.Pressed) -> None:
         """Replace search results with the offline recommendations."""
         event.stop()
@@ -1403,6 +1410,7 @@ class RemoteView(Widget):
             or self._resolved is None
             or candidate not in self._resolved.candidates
             or self._operation_reference is not None
+            or self._completed_reference is not None
         ):
             return
         self._selected_candidate = candidate
@@ -1531,7 +1539,8 @@ class RemoteView(Widget):
             self._resolved = None
             self._selected_repository = None
             self._selected_candidate = None
-            self._refresh_with_status(_discovery_error_message(error))
+            self._search_notice = _discovery_error_message(error)
+            self._refresh_with_status(self._search_notice)
             return
         self._results = results
         self._resolved = None
@@ -1542,6 +1551,7 @@ class RemoteView(Widget):
             if results
             else "No matching repositories were found. Try another search."
         )
+        self._search_notice = "" if results else message
         self._refresh_with_status(message)
 
     @work(thread=True, group="remote_model_resolve", exit_on_error=False)
@@ -1637,7 +1647,7 @@ class RemoteView(Widget):
             )
         elif is_recommended:
             message = (
-                "The files Chatbook recommends are no longer in this repository. "
+                "The files Chatbook recommends were not found in this repository. "
                 "Select another GGUF candidate, or choose a different model."
             )
         else:
@@ -1680,7 +1690,8 @@ class RemoteView(Widget):
             for row in self._variant_guidance_rows(resolved)
         }
         if (
-            self._selected_candidate is not None
+            self._completed_reference is None
+            and self._selected_candidate is not None
             and self._selected_candidate not in visible_candidates
         ):
             self._selected_candidate = None

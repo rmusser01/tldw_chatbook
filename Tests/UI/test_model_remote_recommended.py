@@ -20,8 +20,12 @@ from Tests.UI.test_model_remote_view import (
     _text,
     _view,
 )
+from tldw_chatbook.Model_Artifacts.model_browser_state import format_mib
 from tldw_chatbook.Model_Artifacts.recommended_models import RECOMMENDED_MODELS
-from tldw_chatbook.Model_Artifacts.remote_huggingface import HuggingFaceRemoteAdapter
+from tldw_chatbook.Model_Artifacts.remote_huggingface import (
+    HuggingFaceRemoteAdapter,
+    build_remote_catalog,
+)
 from tldw_chatbook.Model_Artifacts.service import ArtifactRef
 
 _STARTING_PICK = RECOMMENDED_MODELS[0]
@@ -99,6 +103,15 @@ async def _choose(app, pilot, repository: str) -> None:
     await pilot.pause()
 
 
+async def _wait_for_focus(app, pilot, repository: str) -> None:
+    """Focus lands after a refresh, so a fixed number of pauses can read early."""
+    for _ in range(100):
+        if getattr(app.focused, "repository", None) == repository:
+            break
+        await pilot.pause(0.05)
+    assert app.focused is _card(app.view, repository)
+
+
 def _selected_files(view) -> tuple[str, ...]:
     candidate = view._selected_candidate
     return tuple(item.upstream_path for item in candidate.files) if candidate else ()
@@ -117,6 +130,7 @@ async def test_cards_are_shown_without_any_request() -> None:
         for entry in RECOMMENDED_MODELS:
             for shown in (entry.slot, entry.title, entry.reason, entry.repository):
                 assert shown in text
+            assert f"{format_mib(entry.total_bytes)} · {entry.quantization}" in text
             assert entry.license_label in text
         assert "3 files" in text
     adapter_factory.assert_not_called()
@@ -159,7 +173,7 @@ async def test_missing_shard_is_reported_and_nothing_is_selected() -> None:
         await _choose(app, pilot, _SHARDED.repository)
         assert _selected_files(view) == ()
         assert not view.query(".remote-recommended-marker")
-        assert "no longer in this repository" in _text(view)
+        assert "recommends were not found" in _text(view)
         assert view.query_one("#remote-model-install", Button).disabled is True
 
 
@@ -211,15 +225,14 @@ async def test_recommendations_return_after_a_search_without_a_request() -> None
         await _choose(app, pilot, "owner/found")
         requests = list(hub.requests)
 
-        show = view.query_one("#remote-show-recommended", Button)
+        show = view.query_one(".remote-show-recommended", Button)
         show.focus()
         show.press()
         await pilot.pause()
         await pilot.pause()
 
         assert hub.requests == requests
-        card = _card(view, _STARTING_PICK.repository)
-        assert app.focused is card
+        await _wait_for_focus(app, pilot, _STARTING_PICK.repository)
         # The repository already open on the right stays open.
         assert view._resolved.repository == "owner/found"
 
@@ -244,4 +257,98 @@ async def test_another_card_after_an_install_offers_its_own_install() -> None:
         assert _selected_files(view) == _SHARDED.files
         # The host must also forget the finished install, or a remount restores it.
         assert [m for m in posted if isinstance(m, view.DiscoveryStarted)]
-        assert app.focused is _card(view, _SHARDED.repository)
+        await _wait_for_focus(app, pilot, _SHARDED.repository)
+
+
+@pytest.mark.asyncio
+async def test_host_can_restore_an_install_started_from_search_results() -> None:
+    """The host calls this before the review opens; raising here strands its lock."""
+    view, app, _ = _hub_app(_Hub())
+    async with app.run_test(size=(120, 60)) as pilot:
+        await _submit(app, pilot, "found")
+        await _choose(app, pilot, "owner/found")
+        assert len(view._resolved.candidates) > 1
+        candidate = view._resolved.candidates[0]
+        catalog = build_remote_catalog(view._resolved, candidate)
+
+        assert view.restore_install_context(catalog, candidate) is True
+        await pilot.pause()
+
+        assert _card(view, "owner/found").disabled is True
+        assert len(view.query(".remote-show-recommended")) == 1
+
+
+@pytest.mark.asyncio
+async def test_cards_are_disabled_when_a_remount_restores_a_running_install() -> None:
+    view, app, _ = _hub_app(_Hub())
+    async with app.run_test(size=(120, 60)) as pilot:
+        await pilot.pause()
+        await _choose(app, pilot, _SHARDED.repository)
+        candidate = view._selected_candidate
+        catalog = build_remote_catalog(view._resolved, candidate)
+        fresh = _view(adapter_factory=MagicMock())
+        await view.remove()
+        await app.mount(fresh)
+        assert fresh.restore_install_context(catalog, candidate) is True
+        await pilot.pause()
+        assert all(
+            _card(fresh, entry.repository).disabled for entry in RECOMMENDED_MODELS
+        )
+
+
+@pytest.mark.asyncio
+async def test_recommended_files_lead_every_sort_and_obey_the_filter() -> None:
+    view, app, _ = _hub_app(_Hub())
+    async with app.run_test(size=(120, 60)) as pilot:
+        await pilot.pause()
+        await _choose(app, pilot, _STARTING_PICK.repository)
+        candidates = view._resolved.candidates
+        for order in ("source", "size-asc", "size-desc", "quantization"):
+            view._variant_sort = order
+            first = view._variant_guidance_rows(view._resolved)[0]
+            assert candidates[first.source_index] == view._selected_candidate
+
+        view._variant_filter = "Q2_K"
+        view._apply_variant_filter()
+        await pilot.pause()
+        assert _selected_files(view) == ()
+        assert not view.query(".remote-recommended-marker")
+        assert view.query_one("#remote-model-install", Button).disabled is True
+
+
+@pytest.mark.asyncio
+async def test_variant_controls_after_an_install_leave_the_result_alone() -> None:
+    view, app, _ = _hub_app(_Hub())
+    async with app.run_test(size=(120, 60)) as pilot:
+        await pilot.pause()
+        await _choose(app, pilot, _STARTING_PICK.repository)
+        view.finish_install(
+            "done", completed_reference=ArtifactRef("model", "a" * 40, "q4_0")
+        )
+        await pilot.pause()
+        view.query(".remote-candidate").first(Button).press()
+        await pilot.pause()
+        view._variant_filter = "Q2_K"
+        view._apply_variant_filter()
+        await pilot.pause()
+        assert view.query("#remote-model-open-installed")
+        assert _selected_files(view) == _STARTING_PICK.files
+
+
+@pytest.mark.asyncio
+async def test_narrow_cards_open_the_model_and_show_a_failed_search() -> None:
+    hub = _Hub()
+    view, app, _ = _hub_app(hub)
+    async with app.run_test(size=(71, 40)) as pilot:
+        await pilot.pause()
+        await _choose(app, pilot, _STARTING_PICK.repository)
+        assert view.query_one(".remote-results-pane").display is False
+        view.query_one("#remote-back-to-results", Button).press()
+        await pilot.pause()
+        await _wait_for_focus(app, pilot, _STARTING_PICK.repository)
+
+        hub.offline = True
+        await _submit(app, pilot, "found")
+        pane = view.query_one(".remote-results-pane")
+        assert pane.display is True
+        assert "Remote request failed. Retry." in _text(pane)

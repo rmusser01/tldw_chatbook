@@ -1,7 +1,7 @@
 ---
 id: TASK-48371
 title: Recommended Models section for beginners in Remote Models
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-22 17:45'
@@ -22,13 +22,13 @@ Remote Models explains which file of a repository to choose, but a first-time us
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Before any search, Remote Models shows a "Recommended Models" section with one starting pick and Lightweight, Coding and Reasoning alternatives; each entry states its purpose, repository, file type, download size and licence.
-- [ ] #2 The section is shown without any network request and stays usable after a failed request.
-- [ ] #3 Choosing an entry opens the existing repository inspection with one metadata request, and marks and selects the exact main GGUF file or the complete shard set, never an auxiliary GGUF.
-- [ ] #4 If the recommended file or a shard is no longer in the repository, the screen says so and selects nothing.
-- [ ] #5 Nothing downloads until the user reviews and confirms the install.
-- [ ] #6 After search results replace the section, the user can bring it back.
-- [ ] #7 Choosing another repository after a completed install offers its own install action.
+- [x] #1 Before any search, Remote Models shows a "Recommended Models" section with one starting pick and Lightweight, Coding and Reasoning alternatives; each entry states its purpose, repository, file type, download size and licence.
+- [x] #2 The section is shown without any network request and stays usable after a failed request.
+- [x] #3 Choosing an entry opens the existing repository inspection with one metadata request, and marks and selects the exact main GGUF file or the complete shard set, never an auxiliary GGUF.
+- [x] #4 If the recommended file or a shard is no longer in the repository, the screen says so and selects nothing.
+- [x] #5 Nothing downloads until the user reviews and confirms the install.
+- [x] #6 After search results replace the section, the user can bring it back.
+- [x] #7 Choosing another repository after a completed install offers its own install action.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -43,3 +43,24 @@ Reason: four static entries in one module; no new provider contract, request, st
 4. Clear a completed install when another repository is chosen from the list.
 5. Test the data, the entry-to-inspection step and shard-set selection; update the User Guide; check the app live.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+Remote Models now shows four models picked by Chatbook until search results replace them. Choosing one runs the same repository inspection a search result runs, and its recommended files are pinned first, marked and selected.
+
+- The list is plain data in `Model_Artifacts/recommended_models.py`. Entries name exact files, not a revision: the Qwen repository moved to a new commit between the lineup proposal and this task with the same files, and inspection pins the current commit anyway. A shard set matches only when every shard is present and in order.
+- Cards use the existing repository button and its handler, so there is no second inspection path and no extra request. No new CSS.
+- Selecting the recommended files does not start anything. Review and install, and then the consent dialog, are still separate steps.
+- Whenever a listed repository is inspected, by card, search or typed ID, it is treated the same.
+- Fixed on the way, because the cards make both easy to reach: choosing another repository after a completed install kept the finished install's buttons, and selecting or filtering a variant after an install raised `NoMatches`.
+- A search that fails or finds nothing now says so above the cards too. In a narrow window the status line is on the hidden side.
+
+Local code review findings, all fixed: an id on the "Show Recommended Models" button raised `DuplicateIds` when the host restored an install started from search results, which left the install lock held; the message for missing files claimed too much for repositories past the 100-file cap; the variant controls after an install; the hidden search outcome; test gaps.
+
+Verified 2026-12-22 on a branch from `origin/dev` 3386f816d3, in the real app on scratch profiles. With a network: all four cards, the Qwen shard set selected among 8 choices, the review dialog (31373.8 MiB, cancelled, nothing downloaded), and the drill-down at 80x30. With the network blocked: the cards, and a failed choice that keeps them. Repositories, files, sizes and licences were read from Hugging Face the same day.
+
+Not verified live: bringing the cards back after a successful search, because free-text search fails for every query on `origin/dev` too. Hugging Face no longer returns `gated` in search results and the parser refuses them. That is separate work; the round trip is covered by a test.
+
+Files: `Model_Artifacts/recommended_models.py` (new), `UI/Screens/model_remote_view.py`, `Docs/User_Guide/lab.md`, `Tests/Model_Artifacts/test_recommended_models.py` (new), `Tests/UI/test_model_remote_recommended.py` (new), `Tests/UI/test_model_remote_view.py`.
+<!-- SECTION:IMPLEMENTATION_NOTES:END -->

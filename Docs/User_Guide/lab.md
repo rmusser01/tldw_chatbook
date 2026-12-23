@@ -78,13 +78,16 @@ the left side shows **Recommended Models**, a short list picked by Chatbook:
    Nothing downloads until you confirm the review.
 
 The cards need no connection; opening one does. If the request fails, the cards
-stay, so press **View model** again. If a repository no longer has the
-recommended files, the screen says so and selects nothing. The list is a
+stay, so press **View model** again. If the recommended files are not found in
+the repository, the screen says so and selects nothing. The list is a
 starting point, not a guarantee: Chatbook has not checked that a model runs
 with your installed runtime.
 
 Search results take the place of the cards. **Show Recommended Models** above
 the results brings the cards back.
+
+In a narrow window the model opens in place of the cards. Press **Back to
+repositories** to return to them.
 
 ## Getting there
 
