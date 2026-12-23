@@ -253,11 +253,11 @@ Recovery copies remain until explicit deletion. Deleting a copy removes that
 later-rollback option; the UI asks for acknowledgement and protects copies needed
 by active recovery. There is no automatic retention cleanup in this version.
 
-**Finish recovery** refuses when a server or calendar password that the backup
-includes was changed or removed in the keyring after the restore started, but before
-the restore had saved its own copy of it. The app shows only a general recovery
-message. Put the old password back and try again, or choose **Roll back interrupted
-replacement**.
+For each server or calendar password it installs, a **Replace** restore creates a new
+keyring entry and leaves the old one alone. **Finish recovery** refuses if the old
+entry was changed or removed after the restore started, but before the new one was
+created. The app shows only a general recovery message. Put the old entry back as it
+was and try again, or choose **Roll back interrupted replacement**.
 
 Later rollback replaces changes made since the selected copy while first
 preserving those current changes in a new verified encrypted safety copy. Select
