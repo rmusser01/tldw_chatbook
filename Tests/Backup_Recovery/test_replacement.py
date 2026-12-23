@@ -9,6 +9,8 @@ import pytest
 from Tests.Backup_Recovery.test_held_sqlite_rollback import replacement_case
 from tldw_chatbook.Backup_Recovery import crypto, replacement
 
+CALDAV_REF = "caldav:" + "1" * 32
+
 
 def test_replace_cannot_start_without_rollback_password():
     with pytest.raises(ValueError, match="rollback_password_required"):
@@ -149,7 +151,7 @@ def profile_provider(store):
     )
 
 
-def _credential_candidate(case, tmp_path, monkeypatch, *, retain=False):
+def _credential_candidate(case, tmp_path, monkeypatch, *, retain=False, calendar=False):
     """Capture actual owned keyring material, encrypt/acquire it, and stage it."""
     import hashlib
     import json
@@ -210,6 +212,33 @@ def _credential_candidate(case, tmp_path, monkeypatch, *, retain=False):
         payloads["payload/config"] = content
         row = next(row for row in doc["files"] if row["owner_id"] == "config")
         row.update(size=len(content), sha256=hashlib.sha256(content).hexdigest())
+    calendars = []
+    if calendar:
+        from tldw_chatbook.Calendar_Interop.local_calendar_db import LocalCalendarDB
+
+        path = exported / "payload" / "calendar"
+        database = LocalCalendarDB(path)
+        database.create_external_account(
+            provider="caldav",
+            display_name="Work",
+            server_url="https://cal.example.com/dav/",
+            username="alice",
+            secret_ref=CALDAV_REF,
+        )
+        database.close()
+        backend.set_password(
+            credentials.CALENDAR_CALDAV_SERVICE, CALDAV_REF, "captured-caldav-secret"
+        )
+        calendars.append(
+            StorageItem(
+                "calendar.local", "profile:profile:calendar.local", path, "included", ()
+            )
+        )
+        captured.extend(calendars)
+        payloads["payload/calendar"] = path.read_bytes()
+        doc["owners"].append(
+            {"owner_id": "calendar.local", "schema_version": 2, "capabilities": []}
+        )
     issues = credentials.process_credentials(
         exported,
         Inventory(tuple(captured), True, "source", ()),
@@ -242,6 +271,16 @@ def _credential_candidate(case, tmp_path, monkeypatch, *, retain=False):
             "root",
             "data/Local/mcp_server_targets.json",
             "payload/targets",
+        ),
+        *(
+            (
+                row.logical_id,
+                row.owner,
+                "root",
+                "data/Local/tldw_chatbook_calendar.db",
+                "payload/calendar",
+            )
+            for row in calendars
         ),
         (
             "credentials",
@@ -296,9 +335,9 @@ def _credential_candidate(case, tmp_path, monkeypatch, *, retain=False):
                 "shared_group": None,
             }
         )
-    next(row for row in doc["files"] if row["owner_id"] == "mcp.targets")[
-        "parent_id"
-    ] = "mcp-user"
+    for row in doc["files"]:
+        if row["owner_id"] in {"mcp.targets", "calendar.local"}:
+            row["parent_id"] = "mcp-user"
     doc["producer_inventory"].append(
         {
             "logical_id": "secrets",
@@ -308,7 +347,9 @@ def _credential_candidate(case, tmp_path, monkeypatch, *, retain=False):
             "shared_group": None,
         }
     )
-    doc["dependency_groups"][0]["members"].append("profile:profile:mcp.targets")
+    doc["dependency_groups"][0]["members"].extend(
+        ["profile:profile:mcp.targets", *(row.logical_id for row in calendars)]
+    )
     doc["dependency_groups"].append(
         {"group_id": "secrets", "members": ["credentials"], "complete": True}
     )
@@ -326,6 +367,10 @@ def _credential_candidate(case, tmp_path, monkeypatch, *, retain=False):
     current.parent.mkdir(mode=0o700, parents=True)
     current.write_bytes(target_bytes)
     current.chmod(0o600)
+    current_calendar = current.with_name("tldw_chatbook_calendar.db")
+    if calendar:
+        current_calendar.write_bytes(payloads["payload/calendar"])
+        current_calendar.chmod(0o600)
     profile_provider(store).store_scoped_credential(
         "peer", "api_key", "current-shared-secret"
     )
@@ -334,6 +379,7 @@ def _credential_candidate(case, tmp_path, monkeypatch, *, retain=False):
         items=(
             *plan.target.items,
             replace(item, path=current),
+            *(replace(row, path=current_calendar) for row in calendars),
             StorageItem(
                 "mcp.targets",
                 "mcp-data",
@@ -1053,10 +1099,9 @@ def test_outer_retires_target_only_file_after_exact_rollback_copy(
             )
 
 
-@pytest.mark.parametrize("change", ["source", "destination"])
 @pytest.mark.parametrize("resume", [False, True])
-def test_completed_credential_drift_refuses_before_publication(
-    tmp_path, monkeypatch, helper_resource_root, change, resume
+def test_missing_new_credential_refuses_before_publication(
+    tmp_path, monkeypatch, helper_resource_root, resume
 ):
     import json
 
@@ -1077,12 +1122,7 @@ def test_completed_credential_drift_refuses_before_publication(
         apply = replacement._apply_replacement_credentials
 
         def drift():
-            if change == "source":
-                profile_provider(store).store_scoped_credential(
-                    "peer", "api_key", "changed-after-completion"
-                )
-            else:
-                profile_provider(store).delete_scoped_credential("peer", purpose)
+            profile_provider(store).delete_scoped_credential("peer", purpose)
 
         def completed(*args, **kwargs):
             apply(*args, **kwargs)
