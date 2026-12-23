@@ -47,6 +47,7 @@ from tldw_chatbook.Model_Artifacts.machine_memory import (
     ProbeReason,
     SystemMemoryState,
 )
+from tldw_chatbook.Model_Artifacts.recommended_models import recommendation_for
 from tldw_chatbook.Model_Artifacts.remote_huggingface import (
     HuggingFaceRemoteAdapter,
     RemoteDiscoveryError,
@@ -1600,9 +1601,14 @@ async def test_resolution_mismatch_removes_stale_rendered_candidate_controls() -
         )
         await pilot.pause()
 
-        stale_controls = list(
-            view.query(".remote-result, .remote-candidate").results(Button)
-        )
+        # The offline Recommended Models cards return here; nothing else may stay.
+        stale_controls = [
+            button
+            for button in view.query(".remote-result, .remote-candidate").results(
+                Button
+            )
+            if recommendation_for(getattr(button, "repository", None)) is None
+        ]
         status = str(view.query_one("#remote-model-status", Static).renderable)
         search_disabled = view.query_one("#remote-model-search", Button).disabled
         query_disabled = query.disabled

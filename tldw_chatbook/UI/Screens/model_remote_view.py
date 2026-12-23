@@ -31,6 +31,12 @@ from tldw_chatbook.Model_Artifacts.machine_memory import (
     MachineMemorySnapshot,
     project_gguf_memory,
 )
+from tldw_chatbook.Model_Artifacts.recommended_models import (
+    RECOMMENDED_MODELS,
+    RecommendedModel,
+    recommendation_for,
+    recommended_candidate,
+)
 from tldw_chatbook.Model_Artifacts.service import (
     ArtifactRef,
     ModelArtifactService,
@@ -678,16 +684,21 @@ class RemoteView(Widget):
         self._apply_pane_visibility()
         if not restore_focus:
             return
-        repository = self._repository_focus_locator
-        for button in self.query(".remote-result").results(Button):
-            if getattr(button, "repository", None) == repository:
-                self.call_later(self.screen.set_focus, button)
-                return
+        if self._focus_repository(self._repository_focus_locator):
+            return
         try:
             query = self.query_one("#remote-model-query", Input)
         except NoMatches:
             return
         self.call_later(self.screen.set_focus, query)
+
+    def _focus_repository(self, repository: str | None) -> bool:
+        """Focus one listed repository's button; report whether it is listed."""
+        for button in self.query(".remote-result").results(Button):
+            if getattr(button, "repository", None) == repository:
+                self.call_later(self.screen.set_focus, button)
+                return True
+        return False
 
     def _show_repository_detail(self, repository: str | None = None) -> None:
         """Show narrow detail while retaining a bounded result focus locator."""
@@ -752,13 +763,58 @@ class RemoteView(Widget):
             classes="remote-result-row",
         )
 
+    def _recommended_widget(
+        self, entry: RecommendedModel, *, disabled: bool
+    ) -> Vertical:
+        """Build one offline card that opens the ordinary repository inspection."""
+        button = Button(
+            "View model",
+            classes="remote-result",
+            variant=(
+                "primary"
+                if entry.repository == self._selected_repository
+                else "default"
+            ),
+            disabled=disabled,
+        )
+        button.repository = entry.repository
+        file_set = "" if len(entry.files) == 1 else f" · {len(entry.files)} files"
+        return Vertical(
+            Static(entry.slot, classes="remote-title", markup=False),
+            Static(entry.title, markup=False),
+            Static(entry.reason, markup=False),
+            Static(
+                f"{format_mib(entry.total_bytes)} · {entry.quantization}{file_set} · "
+                f"{entry.license_label}",
+                classes="remote-muted",
+                markup=False,
+            ),
+            Static(entry.repository, classes="remote-muted", markup=False),
+            button,
+            classes="remote-result-row",
+        )
+
     def _result_widgets(self, *, disabled: bool):
         if not self._results:
             yield Static(
-                "Search by model name, architecture, or publisher.",
+                "Recommended Models",
+                classes="remote-detail-section",
+                markup=False,
+            )
+            yield Static(
+                "Picked by Chatbook for getting started. Nothing downloads until "
+                "you review and install.",
                 classes="remote-muted",
                 markup=False,
             )
+            for entry in RECOMMENDED_MODELS:
+                yield self._recommended_widget(entry, disabled=disabled)
+            return
+        yield Button(
+            "Show Recommended Models",
+            id="remote-show-recommended",
+            disabled=disabled,
+        )
         for summary in self._results:
             yield self._result_widget(summary, disabled=disabled)
 
@@ -781,8 +837,9 @@ class RemoteView(Widget):
         yield Static("Select a model", classes="remote-title", markup=False)
         yield Static(
             (
-                "Search on the left, then inspect a repository without losing "
-                "your result list. You can also paste an exact owner/repository ID."
+                "Pick a recommended model or search on the left, then inspect a "
+                "repository without losing your list. You can also paste an exact "
+                "owner/repository ID."
             ),
             classes="remote-muted",
             markup=False,
@@ -877,7 +934,15 @@ class RemoteView(Widget):
                 )
             )
         filtered = filter_variant_guidance(rows, self._variant_filter)
-        return sort_variant_guidance(filtered, self._variant_sort)
+        ordered = sort_variant_guidance(filtered, self._variant_sort)
+        recommended = recommended_candidate(resolved.repository, resolved.candidates)
+        # Stable: the recommended file set leads, the rest keep the chosen order.
+        return tuple(
+            sorted(
+                ordered,
+                key=lambda row: resolved.candidates[row.source_index] != recommended,
+            )
+        )
 
     def _variant_widgets(
         self,
@@ -894,6 +959,7 @@ class RemoteView(Widget):
                 markup=False,
             )
             return
+        recommended = recommended_candidate(resolved.repository, resolved.candidates)
         for row in rows:
             candidate = resolved.candidates[row.source_index]
             selected = candidate == self._selected_candidate
@@ -908,7 +974,19 @@ class RemoteView(Widget):
                 "1 file" if row.file_count == 1 else f"{row.file_count} shards"
             )
             quantization = row.quantization or "Not identified"
+            marker = (
+                (
+                    Static(
+                        "Recommended by Chatbook",
+                        classes="remote-variant-guidance remote-recommended-marker",
+                        markup=False,
+                    ),
+                )
+                if candidate == recommended
+                else ()
+            )
             yield Vertical(
+                *marker,
                 Static(
                     row.filename,
                     classes="remote-title remote-variant-filename",
@@ -1149,11 +1227,15 @@ class RemoteView(Widget):
         set_status_line(self, "#remote-model-status", message)
 
     def _refresh_with_status(self, message: str) -> None:
+        self._refresh_results()
+        self._refresh_details_with_status(message)
+
+    def _refresh_results(self) -> None:
+        """Rebuild only the left pane from the retained results."""
         disabled = self._operation_reference is not None
         results = self.query_one("#remote-model-results", VerticalScroll)
         results.remove_children()
         results.mount(*self._result_widgets(disabled=disabled))
-        self._refresh_details_with_status(message)
 
     def _refresh_details_with_status(self, message: str) -> None:
         """Update only the right pane so browse context and focus remain stable."""
@@ -1183,7 +1265,9 @@ class RemoteView(Widget):
 
     def _set_search_controls_disabled(self, disabled: bool) -> None:
         """Disable query submission without disturbing focused result rows."""
-        for control in self.query("#remote-model-query, #remote-model-search"):
+        for control in self.query(
+            "#remote-model-query, #remote-model-search, #remote-show-recommended"
+        ):
             control.disabled = disabled
 
     def _set_metadata_controls_disabled(self, disabled: bool) -> None:
@@ -1193,7 +1277,8 @@ class RemoteView(Widget):
         ):
             control.disabled = disabled
         for button in self.query(
-            ".remote-result, .remote-candidate, #remote-model-install"
+            ".remote-result, .remote-candidate, #remote-model-install, "
+            "#remote-show-recommended"
         ).results(Button):
             button.disabled = disabled
 
@@ -1265,18 +1350,48 @@ class RemoteView(Widget):
         repository = getattr(event.button, "repository", None)
         if not isinstance(repository, str):
             return
+        # The newest choice wins over a search that is still running.
+        self._search_generation += 1
         self._resolve_generation += 1
         self._resolved = None
         self._selected_repository = repository
         self._repository_focus_locator = repository
         self._selected_candidate = None
         self._variant_filter = ""
+        if self._completed_reference is not None:
+            # Another model replaces the finished install and its action bar.
+            self._completed_reference = None
+            self.post_message(self.DiscoveryStarted(repository))
+            self.refresh(recompose=True)
+            self.call_after_refresh(
+                self._begin_inspection, repository, self._resolve_generation
+            )
+            self.call_after_refresh(self._focus_repository, repository)
+            return
+        self._begin_inspection(repository, self._resolve_generation)
+
+    def _begin_inspection(self, repository: str, resolve_generation: int) -> None:
+        """Inspect a listed repository after any completion-state recompose."""
+        if resolve_generation != self._resolve_generation:
+            return
         self._set_search_controls_disabled(True)
         self._set_selected_result_variant()
         self._show_repository_detail(repository)
         self._refresh_details_with_status("Inspecting repository…")
         relevant_input = self.query_one("#remote-model-query", Input).value.strip()
-        self._resolve_remote(repository, self._resolve_generation, relevant_input)
+        self._resolve_remote(repository, resolve_generation, relevant_input)
+
+    @on(Button.Pressed, "#remote-show-recommended")
+    def _show_recommended_pressed(self, event: Button.Pressed) -> None:
+        """Replace search results with the offline recommendations."""
+        event.stop()
+        if self._operation_reference is not None:
+            return
+        self._results = ()
+        self._refresh_results()
+        self.call_after_refresh(
+            self._focus_repository, RECOMMENDED_MODELS[0].repository
+        )
 
     @on(Button.Pressed, ".remote-candidate")
     def _candidate_pressed(self, event: Button.Pressed) -> None:
@@ -1474,7 +1589,8 @@ class RemoteView(Widget):
         if generation != self._resolve_generation:
             return
         current_input = self.query_one("#remote-model-query", Input).value.strip()
-        repository_is_current = (
+        is_recommended = recommendation_for(requested_repository) is not None
+        repository_is_current = is_recommended or (
             requested_repository == relevant_input
             if is_exact_repository(relevant_input)
             else any(
@@ -1501,29 +1617,36 @@ class RemoteView(Widget):
             self._selected_repository = None
             self._selected_candidate = None
             message = _discovery_error_message(error or RuntimeError("resolve failed"))
-            if self._results:
-                self._set_selected_result_variant()
-                self._refresh_details_with_status(message)
-            else:
-                self._refresh_with_status(message)
+            self._set_selected_result_variant()
+            self._refresh_details_with_status(message)
             return
         self._resolved = resolved
         self._selected_repository = resolved.repository
-        self._selected_candidate = None
+        self._selected_candidate = recommended_candidate(
+            resolved.repository, resolved.candidates
+        )
         self._variant_filter = ""
         if self._machine_snapshot is None:
             self._machine_presentation = build_machine_memory_presentation(
                 None, active=True
             )
-        message = (
-            f"Pinned {resolved.repository} at {resolved.commit}. "
-            "Select one GGUF candidate."
-        )
-        if self._results:
-            self._set_selected_result_variant()
-            self._refresh_details_with_status(message)
+        if self._selected_candidate is not None:
+            message = (
+                "The recommended download is selected below. Check the memory "
+                "estimate, then review the install. Nothing has been downloaded."
+            )
+        elif is_recommended:
+            message = (
+                "The files Chatbook recommends are no longer in this repository. "
+                "Select another GGUF candidate, or choose a different model."
+            )
         else:
-            self._refresh_with_status(message)
+            message = (
+                f"Pinned {resolved.repository} at {resolved.commit}. "
+                "Select one GGUF candidate."
+            )
+        self._set_selected_result_variant()
+        self._refresh_details_with_status(message)
         self.post_message(self.MachineMemoryRequested(force=False))
 
     def _stop_variant_filter_timer(self) -> None:
