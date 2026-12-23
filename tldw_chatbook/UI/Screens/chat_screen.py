@@ -21275,10 +21275,10 @@ class ChatScreen(BaseAppScreen):
     _console_popup_dismissed_context: str | None = None
 
     #: TASK-18921 usage-ranking cache over the shared prompt history:
-    #: ``((id(history), history.revision), counts)``. A CLASS attribute for the same
+    #: ``((weak ref to history, revision), counts)``. A CLASS attribute for the same
     #: hand-built-fixture reason as its neighbors; assignment always lands
     #: on the instance, so screens never share a cache.
-    _console_suggestion_usage_cache: tuple[tuple[int, int], dict[str, int]] | None = None
+    _console_suggestion_usage_cache: tuple[tuple[Any, int], dict[str, int]] | None = None
 
     def _sync_console_command_popup(self) -> None:
         """Show/hide the slash-command popup from the current composer draft.

@@ -23,6 +23,7 @@ file-backed database. Only the provider call is a double.
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from uuid import uuid4
 
@@ -46,6 +47,7 @@ from tldw_chatbook.Chat.console_turn_preparation import (
     ConsolePreparationPauseKind,
     ConsoleTurnPreparationState,
 )
+from tldw_chatbook.UI.Console_Modules import workspace
 from Tests.Chat.console_controller_factory import bound_app
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
@@ -493,3 +495,79 @@ async def test_a_temporary_chats_prompts_stay_in_that_chat(monkeypatch):
             lambda: saved.entry_texts()[-1:] == ("ordinary prompt",), 20
         )
         assert "zebra" not in saved.path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("insertion", ["ghost text", "recall"])
+async def test_a_private_prompt_does_not_follow_you_into_a_saved_chat(
+    monkeypatch, insertion
+):
+    """TASK-48345: only what you type while a saved chat opens moves to it."""
+    async with _received_console_case(
+        monkeypatch, f"opening-{insertion}", durable=True
+    ) as case:
+        console, composer = case.console, case.console._console_composer_or_none()
+        temporary = await _temporary_tab(case)
+        await _send_draft(case, "zebra secret prompt")
+        assert await _until(lambda: _replied(case, temporary), 20)
+        opening, release = asyncio.Event(), asyncio.Event()
+
+        async def slow_tree(*_args, **_kwargs):
+            opening.set()
+            await release.wait()
+            return {
+                "conversation": {"id": "saved", "title": "Saved chat", "version": 1},
+                "root_threads": [],
+                "messages": [],
+            }
+
+        monkeypatch.setattr(workspace, "load_console_conversation_tree", slow_tree)
+        resume = asyncio.create_task(
+            console._workspace._resume_console_workspace_conversation("saved")
+        )
+        await asyncio.wait_for(opening.wait(), 10)
+        if insertion == "recall":
+            assert composer.recall_history_previous()
+            assert await _until(lambda: composer.draft_text() != "", 5)
+            composer.insert_text("!")
+        else:
+            composer.insert_text("zeb")
+            assert composer.accept_ghost_text()
+        private = composer.draft_text()
+        assert "zebra secret prompt" in private
+        release.set()
+        assert await resume
+
+        opened = case.store.active_session_id
+        assert opened != temporary
+        assert composer.draft_text() == case.store.session_draft(opened) == ""
+        assert case.store.session_draft(temporary) == private
+
+
+@pytest.mark.parametrize("ephemeral", [False, True])
+async def test_the_unsent_draft_behind_a_recall_survives_a_chat_switch(
+    monkeypatch, ephemeral
+):
+    """Down still brings back what you were typing, and only in its own chat."""
+    async with _received_console_case(
+        monkeypatch, f"recall-switch-{ephemeral}", durable=True
+    ) as case:
+        console, composer = case.console, case.console._console_composer_or_none()
+        case.probe.release.set()
+        await case.runtime.ensure_prompt_history().append("older prompt")
+        first = case.session.id
+        second = case.store.create_session(title="Second", ephemeral=ephemeral).id
+        for session_id in (first, second):
+            console._session.switch_and_bind(session_id)
+            composer.load_draft(f"unsent in {session_id}")
+            assert composer.recall_history_previous()
+            assert await _until(lambda: composer.draft_text() == "older prompt", 5)
+        for session_id in (first, second):
+            console._session.switch_and_bind(session_id)
+            assert composer.draft_text() == "older prompt"
+            assert composer.recall_history_next()
+            assert await _until(
+                lambda: composer.draft_text() == f"unsent in {session_id}", 5
+            )
+        case.store.close_session(second)
+        console._session._sync_console_session_draft()
+        assert second not in console._console_undo_histories

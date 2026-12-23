@@ -5480,6 +5480,7 @@ class ConsoleSessionController:
         if composer is None:
             self._console_draft_switch_snapshot = None
             return
+        composer.private_text_added = False
         self._console_draft_switch_snapshot = (
             self._console_visible_draft_session_id,
             composer.draft_text(),
@@ -5597,7 +5598,12 @@ class ConsoleSessionController:
         resident_draft_changed = False
         if snapshot is not None and snapshot[0] == visible_session_id:
             snap_text, snap_serial = snapshot[1], snapshot[2]
-            if composer.edit_serial != snap_serial and live_text.startswith(snap_text):
+            if (
+                composer.edit_serial != snap_serial
+                and live_text.startswith(snap_text)
+                # A Temporary Chat's own prompts stay with it (TASK-48345).
+                and not composer.private_text_added
+            ):
                 # User typed during the settle window: the old session keeps
                 # what it actually had at the keypress; the new typing rides
                 # into the new session below. (Non-append edits — e.g.
@@ -5618,7 +5624,7 @@ class ConsoleSessionController:
             try:
                 store.set_session_draft(visible_session_id, save_text)
             except KeyError:
-                pass
+                resident_draft_changed = True  # Closed: bank nothing of it.
             # TASK-1281: this composer is about to start showing a DIFFERENT
             # session's draft -- bank its undo/redo history under the
             # session it actually belongs to before the swap below discards
@@ -5740,6 +5746,7 @@ class ConsoleSessionController:
         store = self._ensure_console_chat_store()
         if composer is None or store.active_session_id == session_id:
             return None
+        composer.private_text_added = False
         return (
             self._console_visible_draft_session_id,
             composer.draft_text(),

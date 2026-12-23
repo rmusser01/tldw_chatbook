@@ -1,6 +1,7 @@
 """Moved derivations retain screen state and live dependency ownership."""
 
 import asyncio
+import weakref
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +14,7 @@ from tldw_chatbook.Chat.console_command_suggestions import (
     rank_suggestions_by_usage,
 )
 from tldw_chatbook.UI.Console_Modules.command_handoff import (
+    console_suggestion_usage_counts,
     console_unknown_command_hint,
     rank_console_command_suggestions,
     record_console_command_dispatch,
@@ -30,9 +32,13 @@ from tldw_chatbook.UI.Screens.study_scope_models import (
 pytestmark = pytest.mark.bootstrap_profile
 
 
+class _History(SimpleNamespace):
+    """A stand-in that, like the real history, can be weakly referenced."""
+
+
 def test_command_ranking_reuses_only_the_current_history_revision():
     entries = ["/model", "/model", "/help"]
-    history = SimpleNamespace(revision=1, entry_texts=lambda: tuple(entries))
+    history = _History(revision=1, entry_texts=lambda: tuple(entries))
     screen = SimpleNamespace(
         _ensure_console_prompt_history=lambda: history,
         _console_suggestion_usage_cache=None,
@@ -62,7 +68,7 @@ def test_command_ranking_reuses_only_the_current_history_revision():
         for row in rank_console_command_suggestions(screen, suggestions, source=source)
     ] == ["/help", "/model", "/new"]
     # Another chat's own history, which happens to share the revision number.
-    other = SimpleNamespace(revision=history.revision, entry_texts=lambda: ("/new",))
+    other = _History(revision=history.revision, entry_texts=lambda: ("/new",))
     screen._ensure_console_prompt_history = lambda: other
     assert [
         row.label
@@ -73,6 +79,27 @@ def test_command_ranking_reuses_only_the_current_history_revision():
         console_unknown_command_hint(screen, "missing")
         == "Unknown command /missing — available: /fresh. Press Enter again to send as text."
     )
+
+
+def test_command_ranking_forgets_a_closed_chats_history():
+    """A later chat's history can be given the closed one's memory address."""
+
+    def history(command):
+        return _History(revision=1, entry_texts=lambda: (command,))
+
+    source = {"count_suggestion_usage": count_suggestion_usage}
+    screen = SimpleNamespace(_console_suggestion_usage_cache=None)
+    chat = {"history": history("/private")}
+    screen._ensure_console_prompt_history = lambda: chat["history"]
+    private = console_suggestion_usage_counts(screen, source=source)
+    closed, address = weakref.ref(chat["history"]), id(chat["history"])
+    chat.clear()
+    assert closed() is None  # The cache must not keep the closed chat alive.
+    others = []
+    while id(chat.setdefault("history", history("/other"))) != address:
+        others.append(chat.pop("history"))
+        assert len(others) < 100_000
+    assert console_suggestion_usage_counts(screen, source=source) != private
 
 
 @pytest.mark.asyncio

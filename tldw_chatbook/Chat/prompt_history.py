@@ -187,6 +187,9 @@ class PromptHistory:
         # memo is the consumer that motivated it.
         self._revision: int = 0
 
+    #: Whether this is one Temporary Chat's history rather than the saved one.
+    temporary: bool = False
+
     @property
     def size(self) -> int:
         """Number of stored entries (excludes the live draft pseudo-entry)."""
@@ -452,6 +455,8 @@ class TemporaryChatHistory(PromptHistory):
     that stay in memory. The chat's session owns the object, so closing the
     chat drops it.
     """
+
+    temporary = True
 
     def __init__(self, saved: PromptHistory, session: ConsoleChatSession) -> None:
         """Start an empty history for ``session``.

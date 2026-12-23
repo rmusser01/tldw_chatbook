@@ -295,7 +295,7 @@ def console_suggestion_usage_counts(
         if not isinstance(revision, int) or not callable(entry_texts):
             return {}
         cached = self._console_suggestion_usage_cache
-        key = (id(history), revision)  # Each Temporary Chat has its own.
+        key = (weakref.ref(history), revision)  # Each Temporary Chat has its own.
         if cached is not None and cached[0] == key:
             return cached[1]
         counts = source["count_suggestion_usage"](entry_texts())

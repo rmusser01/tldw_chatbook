@@ -1942,8 +1942,10 @@ returns false on failure/refusal while preserving dirty/error state. Direct
 read/merge/sidecar publication preserves unrelated sections and previous good bytes
 on a failed write. Pending queued snapshots cannot redirect to another profile.
 
-Actual caller handoff: `ConsolePromptsController._ensure_console_prompt_history`
-retains the shared default instance; `console_prompt_history_factory` is an
+Actual caller handoff: the Console runtime's `ensure_prompt_history` retains the
+shared default instance; `ConsolePromptsController._ensure_console_prompt_history`
+returns it, or a Temporary Chat's own memory-only history while that chat is open;
+`console_prompt_history_factory` is an
 external/test seam, not installed authority. Composer mount warm-load and exclusive
 recall share the history lifetime, and accepted-send `_record_prompt_history`
 remains best effort on persistence refusal. `ChatScreen.on_unmount` uses the same

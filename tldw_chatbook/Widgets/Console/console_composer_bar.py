@@ -356,6 +356,8 @@ class _HistoryStack(list[_DraftHistorySnapshot]):
         self.current_text = current_text
         self.current_segments = current_segments
         self.current_cursor = current_cursor
+        #: Prompt recall in this chat: (index, the unsent draft behind it).
+        self.recall: tuple[int, str] = (0, "")
 
 
 #: Public alias for the (undo stack, redo stack) pair `export_undo_history`
@@ -975,15 +977,15 @@ class ConsoleComposerBar(Horizontal):
         self._visible_render_cache: tuple[tuple[Any, ...], dict[bool, Text]] | None = (
             None
         )
-        #: TASK-1364: shared JSONL prompt-history store, injected by the
-        #: owning screen (`set_prompt_history`). Drives fish-shell-style
-        #: ghost text (most-recent prefix match) and Up/Down recall. None
-        #: (e.g. a bare composer in unit tests) disables both.
+        #: TASK-1364: the open chat's prompt history, for ghost text and
+        #: Up/Down recall. None (a bare composer in unit tests) disables both.
         self._prompt_history: PromptHistory | None = None
-        #: Shell-style recall index: 0 is the live draft pseudo-entry (whose
-        #: in-progress text is stashed in the history store while
+        #: Recall index: 0 is the live draft (stashed in the history while
         #: navigating), negatives walk backwards through stored entries.
         self._history_index: int = 0
+        #: Set when recall or ghost text adds a Temporary Chat's history to the
+        #: draft; the session controller clears it when a chat switch begins.
+        self.private_text_added: bool = False
         # Process-memory-only input provenance. Text alone can never set either
         # bit; only the physical printable-key branch advances stage one into
         # the trusted exact ``! `` prefix.
@@ -5028,6 +5030,8 @@ class ConsoleComposerBar(Horizontal):
             current_segments=current.segments,
             current_cursor=current.cursor_index,
         )
+        if self._prompt_history is not None:
+            undo_entries.recall = (self._history_index, self._prompt_history.current)
         return (undo_entries, list(self._redo_stack))
 
     def restore_undo_history(self, history: ConsoleComposerUndoHistory | None) -> None:
@@ -5061,6 +5065,12 @@ class ConsoleComposerBar(Horizontal):
             cursor_index=current_cursor if type(current_cursor) is int else -1,
             segments=current_segments if type(current_segments) is tuple else None,
         )
+        index, unsent = getattr(undo_entries, "recall", (0, ""))
+        # Only over the draft it was left on; keys typed while leaving moved on.
+        resumed = index and current.text.startswith(self.draft_text())
+        self._history_index = index if resumed else 0
+        if resumed and self._prompt_history is not None:
+            self._prompt_history.stash_draft(unsent)
         if (
             current_segments is not None
             and current_text == self.draft_text()
@@ -6116,6 +6126,7 @@ class ConsoleComposerBar(Horizontal):
             return False
         # The ghost is only offered with the caret at the end, so this
         # inserts exactly the suggested suffix as ordinary typed text.
+        self.private_text_added = self._prompt_history.temporary
         self.insert_text(suffix)
         return True
 
@@ -6218,6 +6229,7 @@ class ConsoleComposerBar(Horizontal):
         if history is not self._prompt_history:
             return  # The chat changed; this prompt may be private to the last one.
         self._history_index = new_index
+        self.private_text_added = history.temporary
         # A scope swap, like a chat switch: wipes undo/redo, caret at the end.
         self.load_draft(entry["input"])
 
