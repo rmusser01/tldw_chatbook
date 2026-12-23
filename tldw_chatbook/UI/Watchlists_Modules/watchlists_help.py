@@ -93,7 +93,7 @@ def watchlists_help(section: str, focused: object) -> WorkbenchHelpPanel:
                 ("d", "Delete / ignore"),
                 ("F6", "Move between panes and grips"),
                 ("z", "Toggle focused side pane"),
-                ("[ / ]", "Navigation / Inspector"),
+                ("[ / ]", "Scope (navigation) / Details (Inspector)"),
             ),
         )
     )
@@ -115,7 +115,7 @@ def quick_help(section: str, focused: object) -> str:
     return (
         f"{_SETUP}\n{_SECTIONS} | n=new d=delete/ignore c=check p=preview ?=help | "
         f"{keys} | z=toggle focused side pane Z=Article Focus (Read only) "
-        "[=Navigation ]=Inspector | Reader is permanent"
+        "[=Scope (navigation) ]=Details (Inspector)"
     )
 
 

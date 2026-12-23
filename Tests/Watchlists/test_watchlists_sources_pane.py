@@ -52,9 +52,9 @@ async def test_edit_row_submits_only_the_changed_interval():
 
 def test_status_line_strips_control_bytes_from_an_imported_name():
     pane = SourcesPane()
-    pane.set_reactive(SourcesPane.selected_source, {"name": "Desk\x1b[31m\x9b2J"})
+    pane.set_reactive(SourcesPane.selected_source, {"name": "Desk\nnews\x1b[31m\x9b2J"})
     text = pane._selection_status_text()
-    assert "Row: Desk" in text and "\x1b" not in text and "\x9b" not in text
+    assert "Row: Desk news" in text and "\x1b" not in text and "\x9b" not in text
 
 
 def test_id_selection_model_keeps_filtered_and_sorted_selection_by_id():

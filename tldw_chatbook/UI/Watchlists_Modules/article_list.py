@@ -338,6 +338,8 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
     snapshot_count = reactive(0)
     snapshot_unread: reactive[int | None] = reactive(None)
     arrival_boundary = reactive("last 30 days")
+    #: The date the user applied, or blank for the 30-day default.
+    arrival_date = reactive("")
     page_number = reactive(1)
     has_previous = reactive(False)
     has_next = reactive(False)
@@ -374,6 +376,10 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
     def watch_arrival_boundary(self, boundary: str) -> None:
         for label in self.query("#items-arrival-label").results(Static):
             label.update(Text(f"Arrived since {boundary} · publication order"))
+
+    def watch_arrival_date(self, date: str) -> None:
+        for field in self.query("#items-arrived-since").results(Input):
+            field.value = date
 
     def watch_snapshot_unread(self) -> None:
         self.watch_snapshot_count(self.snapshot_count)
@@ -550,11 +556,13 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
                 classes="watchlists-hint-line",
             ),
             Input(
+                self.arrival_date,
                 placeholder="YYYY-MM-DD UTC · Enter · blank resets to 30 days",
                 id="items-arrived-since",
                 compact=True,
                 max_length=10,
-                tooltip="Filter by receipt date from midnight UTC. Press Enter to apply.",
+                tooltip="Filter by receipt date from midnight UTC. Press Enter to apply. "
+                "Clear it and press Enter for the last 30 days.",
             ),
             id="items-arrivals-explanation",
             classes="h-auto",
