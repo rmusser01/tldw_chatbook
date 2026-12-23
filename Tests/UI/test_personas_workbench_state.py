@@ -26,8 +26,9 @@ never mount a screen before its saved state has been seeded.
 """
 
 import tomllib
+from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -151,7 +152,8 @@ async def test_restart_restores_selection_open_collapsed_and_geometry(
     assert restarted.current_preferences() == expected
 
     durable_before = config_path.read_bytes()
-    restarted._preference_writer = lambda _preferences: False
+    refused_writer = Mock(return_value=False)
+    restarted._preference_writer = refused_writer
     mock_app_instance.persona_buddy_controller = restarted
     mock_app_instance.reconcile_persona_buddy_view.reset_mock()
     restarted_app = PersonasTestApp(mock_app_instance)
@@ -171,6 +173,8 @@ async def test_restart_restores_selection_open_collapsed_and_geometry(
         await pilot.app.workers.wait_for_complete()
     await restarted.shutdown()
 
+    # The show request reached the writer, was refused, and was rolled back.
+    refused_writer.assert_any_call(replace(expected, open=True))
     assert restarted.current_preferences() == expected
     assert config_path.read_bytes() == durable_before
     mock_app_instance.reconcile_persona_buddy_view.assert_not_awaited()
