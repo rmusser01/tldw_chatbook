@@ -1035,6 +1035,25 @@ STRUCTURED = [
       for program in (["sed"], 123, {"name": "sed"})],
     ({"command": "/usr/bin/curl", "args": ["-u", "a:S1"]}, {"command": "/usr/bin/curl", "args": ["-u", "a:***"]}),
     ({"command": "C:\\Program Files\\curl\\curl.exe", "args": ["-u", "a:S1"]}, None),  # the price: a space
+    ({"program": None, "command": "curl", "args": ["-u", "a:S1"]}, None),  # round 26 (n1): None is a key given
+    # Round 27 (m1): a list joined for ``sh -c`` starts a new command at
+    # ``;``, ``&``, ``|``, ``(``, a line break or a backtick, so curl's and
+    # mysql's rules stop at the first element that holds one.
+    ({"command": "curl", "args": ["-k", ";", "sed", "-u", "s,^.*:,m21,e", "/tmp/fa"]}, None),
+    ({"argv": ["curl", "-u", "a:b", ";", "sed", "-u", "s,^.*:,m22,e", "/tmp/fb"]},
+     {"argv": ["curl", "-u", "a:***", ";", "sed", "-u", "s,^.*:,m22,e", "/tmp/fb"]}),
+    ({"argv": ["curl", "-u", "a:b", "<(sed", "-u", "s,^.*:,m,e", "f)"]},
+     {"argv": ["curl", "-u", "a:***", "<(sed", "-u", "s,^.*:,m,e", "f)"]}),
+    *[({"argv": ["curl", *lead, "sed", "-u", "s,^.*:,m,e", "f"]}, None) for lead in (
+        ["h", "|"], ["h;"], ["h", "&&"], ["h", "\n"], ["h", "||"])],
+    *[({"argv": ["curl", f"{opener}sed", "-u", "s,^.*:,m,e", f"f{closer}"]}, None) for opener, closer in (
+        ("`", "`"), ("$(", ")"))],  # sed runs inside the substitution
+    ({"argv": ["sudo", "-u", "x;sed", "curl", "-u", "s,^.*:,m,e", "f"]}, None),  # in a wrapper's words too
+    ({"argv": ["mysql", "db", ";", "x", "-pS1"]}, None),
+    ({"argv": ["curl", "https://h/?a=1&b=2", "-u", "u:S1"]}, None),  # the price: the & comes first
+    ({"argv": ["curl", "-u", "a:S1", "https://h/?a=1&b=2"]}, {"argv": ["curl", "-u", "a:***", "https://h/?a=1&b=2"]}),
+    ({"argv": ["mysql", "-pS1", "-e", "select 1; select 2"]}, {"argv": ["mysql", "-p***", "-e", "select 1; select 2"]}),
+    ({"argv": ["curl", "h\r", "-u", "a:S1"]}, {"argv": ["curl", "h\r", "-u", "a:***"]}),  # sh reads only \n
     *[({"argv": [*lead, "-u", "a:SECRET1", "https://h"]}, {"argv": [*lead, "-u", "a:***", "https://h"]}) for lead in (
         ["sudo", "--login", "curl"], ["env", "--ignore-environment", "curl"], ["xargs", "--null", "curl"])],
     # Round 16 (M1): an MCP command or url argument keeps its URL as written.

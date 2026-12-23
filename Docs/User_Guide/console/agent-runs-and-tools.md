@@ -824,6 +824,17 @@ A header's credential is one base64-style word that ends there, so
     does a program after any other wrapper (`nice curl`). Options that take
     an optional value still take one (`sudo --preserve-env=PATH curl`).
 
+  A tool may join its list into one line for a shell (`sh -c`), where a
+  `;`, `&`, `|`, `(`, line break or backtick starts another command
+  (`["curl", "h", ";", "sed", "-u", …]` runs `sed`). So from the first
+  argument that holds one of those, curl's `-u` and mysql's `-p` show. A
+  shell starts a command nowhere else: `&&`, `||`, `$(`, `<(` and the rest
+  begin with one of those characters, and words such as `then` or `{` count
+  only after one. A carriage return or other line separator is not a line
+  break to `sh` or `bash`. The price: `["curl", "https://h/?a=1&b=2", "-u",
+  "u:…"]` shows the password, because the `&` comes before `-u`; with `-u`
+  first it is still hidden.
+
   The
   MCP hub's server details always name a local server's `command` as its
   program, since the hub launches `command` with `args`. A flag with its

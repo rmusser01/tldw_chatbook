@@ -629,6 +629,40 @@ Round 26 (2026-12-22, the round-25 review of 3c5d4855d0: no Major, 1 Minor and 2
   - `Tests/MCP` alone: 3147 passed, 14 failed. 11 are known base reds. The other 3 are the two custody tests and the typed-result cancellation (`after_write`), which passed alone 3 of 3.
   - Ratchets 265 passed (serially). ruff F, ruff_gate, the markup check and preflight (scratch HOME) pass on the final code. `/verify` was not run; the coordinator runs it after a clean review.
 - redaction.py: 1387 -> 1396 lines.
+Round 27 (2026-12-23, the round-26 review of 3f2ba34d00: 1 Minor and 1 Nit; one commit).
+- m1 (present since round 23): in argv a shell separator did not end curl's reading. `redact_args` decided curl once and applied it to every later element. A tool that joins `command` plus `args` for `sh -c` (Node's `spawn(..., {shell: true})`) starts a new statement at `;`, `|` or `&&`, so sed's `e` tail hid. Repros: `{"command": "curl", "args": ["-k", ";", "sed", "-u", "s,^.*:,m21,e", "/tmp/fa"]}`, `["curl", "-u", "a:b", ";", "sed", …]`, `["curl", "h", "|", "sed", …]`, `["curl", "h;", "sed", …]` and `&&`. The reviewer ran m21 to m23; the exec'd control did not run.
+  - `redact_args` now keeps a running `joined` flag: from the first element holding a `_SHELL_STARTS` character (`;`, `&`, `|`, `(`, `\n`, backtick), the curl and mysql rules are off for that element and the rest of the list. That includes a wrapper's words before the program (`["sudo", "-u", "x;sed", "curl", …]`). Stopping at that element or after it reads the same, since `_INERT_RE` refuses each of those characters in a password.
+  - Why that set is closed (the argument is in the docstring next to ceiling (i)). In the POSIX grammar with bash's additions, a command starts only after a control operator (`;`, `&`, `|`, newline, and `;;`, `&&`, `||`, `|&`, `;&`, `;;&`), or inside a subshell or a command, process or arithmetic substitution, each opened by `(` (`$(`, `<(`, `>(`, `$((`) or a backtick.
+    - `)` is not needed: `case … in x)` needs `case` where a command starts, which follows one of the above.
+    - Reserved words (`then`, `do`, `{`, `!`, `time`, `coproc`), aliases and assignments act only where a command starts. A here-doc body needs a newline.
+    - An expansion without `(` or a backtick runs no command the list names. `${x@P}` and arithmetic subscripts run only what a variable already holds, and the list sets none without a command start.
+    - History expansion is off under `-c`.
+    - `#` only removes words.
+  - Line ends, checked here with harmless `echo` commands: bash 3.2, dash and macOS `/bin/sh` split only at `\n`. `\r`, `\v`, `\f`, NEL, U+2028 and U+2029 stay in the word (`printf 'echo A<c>echo B'` gave one line for each). No bash 5 is installed here, so it was not run.
+    - A `\` at an element's end quotes only the joining space (`x\ ` then a newline element still splits, at that element's own `\n`). A `\` plus newline continuation joins lines, so it removes a separator and never adds one.
+    - So `\r` is not in the set, pinned by a hide row: `["curl", "h\r", "-u", "a:S1"]` still hides.
+  - The price: `["curl", "https://h/?a=1&b=2", "-u", "u:S1"]` shows `S1`, because the `&` comes before `-u`. With `-u` first it still hides. The price is in the docstring and the User Guide.
+  - The hub path shares `redact_args`, so an arg holding one of these characters now shows curl's `-u` there too. That errs toward showing, and the hub's pins still pass.
+- n1: `{"program": None, "command": "curl", "args": ["-u", "a:S1"]}` is a show row, and the `value.get(name) is not None` mutant is in the battery.
+- Corpus: STRUCTURED 211 -> 228.
+  - These show: m21, the five lead forms (`|`, `h;`, `&&`, a newline element, `||`), a backtick and a `$(` substitution around sed, `<(sed`, a separator in sudo's words, mysql after `;`, the `&`-URL price, and the `None` key.
+  - These hide: m22 and `<(sed` keep `a:***` for curl's own `-u` before the separator; `-u` before an `&` URL; mysql `-p***` before `-e "select 1; select 2"`; and the `\r` element.
+  - My draft rows `["curl", "$(x)", "sed", …]` and a backtick-`x` form were wrong, since the words after them stay curl's. They became substitutions that wrap sed.
+- Verified on fix/console-ux-E-chrome, 2026-12-23. Line 1 of every log gives 3f2ba34d00 plus the git blob ids of the changed files.
+  - Tests first: on 3f2ba34d00's redaction.py, 13 of 1554 are red, all of them new show rows. The hide pins, the `\r` pin and the `None` row pass there (the `None` row since round 26).
+  - Mutations: 10 of 10 red (`r27_mut.py`), each first checked in memory:
+    - no stop (13);
+    - `(` dropped from the set (2);
+    - the stop applied to the whole list (4);
+    - `None` not counted as given (1);
+    - each of `;` (5), `&` (2), `|` (2), `\n` (1) and the backtick (1) dropped;
+    - `\r` added (1).
+  - Redaction plus every approval suite: 1554 passed. `Tests/UI/test_mcp_servers_mode.py`: 67 passed.
+  - `Tests/MCP` alone: 3164 passed, 14 failed. 11 are the known reds. The other 3 pass when run alone, three times each:
+    - `test_external_catalog_worker_ownership` custody[False] and custody[True], the known timing flakes.
+    - `test_redaction.py::test_a_short_line_after_a_hidden_run_is_hidden`. This one is not round 27's doing. Its fixture makes a new random key on every run, and the test sets the last line to `[:12] + "=="`. When the key's last line is exactly 12 characters ending in one `=`, that gives `X===`, which shows. Over 400 random keys this happened once each for 3f2ba34d00's redaction.py and the new one, on the same key. It is left for its own task.
+  - Ratchets, run serially: 265 passed. `ruff --select F`, `ruff_gate.py` and the markup check pass. `preflight.sh`, run with a scratch HOME, passes.
+- redaction.py: 1396 -> 1416 lines; 4 are code (one a comment), the rest the docstring's argument.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

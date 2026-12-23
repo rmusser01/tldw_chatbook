@@ -89,7 +89,23 @@ The approval card's span mode (TASK-47887 security reviews) has three rules:
   after the first ``:`` of a ``-u`` value, which is a sed script's command
   and ``e`` flag when the ``:`` sits in its regex (``s,^.*:,m,e`` hides
   ``,m,e``). A misread needs a wrong wrapper table, or a believed key over a
-  list that starts with an option (round 25 narrowed it to that); (ii)
+  list that starts with an option (round 25 narrowed it to that). A list a
+  tool joins for ``sh -c`` (Node's ``shell: true``) misreads no program
+  (round 27): curl's and mysql's rules stop at the first element holding
+  ``;``, ``&``, ``|``, ``(``, ``\\n`` or a backtick (``_SHELL_STARTS``). In
+  the POSIX grammar with bash's additions a command starts only after a
+  control operator (``;``, ``&``, ``|``, a newline, and their forms
+  ``;;``, ``&&``, ``||``, ``|&``, ``;&``) or inside a subshell or a command,
+  process or arithmetic substitution, each opened by ``(`` (``$(``, ``<(``,
+  ``>(``, ``$((``) or a backtick. Reserved words (``then``, ``do``, ``{``,
+  ``!``), aliases and assignments act only where a command starts, a
+  here-doc body needs a newline, and no expansion without ``(`` or a
+  backtick runs a command the list names. bash 3.2, dash and macOS
+  ``/bin/sh`` read only ``\\n`` as a line end (``\\r``, ``\\v``, ``\\f``,
+  NEL, U+2028 and U+2029 stay in the word), and a ``\\`` at an element's
+  end quotes only the joining space. The price: an element before curl's
+  ``-u`` that holds one shows the password (``["curl",
+  "https://h/?a=1&b=2", "-u", "u:S1"]``); after it, it still hides; (ii)
   a hidden token glued onto a visible word runs with it
   (``/abs/dir/"password="x"`` runs ``/abs/dir/password=x``), though the
   visible ``/abs/dir/`` shows that something runs; (iii) a BEGIN marker glued
@@ -1175,6 +1191,8 @@ def redact_for_review(
 
 
 _MYSQL_PROGRAMS = frozenset({"mysql", "mysqldump", "mariadb", "mysqladmin"})  # where ``-pX`` is a password
+#: Round 27: where a list joined for ``sh -c`` can start another command (Rule A's argv note).
+_SHELL_STARTS = frozenset(";&|(\n`")
 #: A secret flag with one of these words takes no value (round 19:
 #: ``--ask-pass /abs/evil.yml`` hid the playbook; ``--password-stdin`` too).
 _NO_VALUE_WORDS = frozenset({"no", "skip", "ask", "prompt", "stdin"})
@@ -1286,10 +1304,12 @@ def redact_args(
     at = _program_at(words)  # rounds 20 to 22: past sudo, env... and their options
     command = _file_name(words[at]).removesuffix(".exe") if at is not None and at < len(words) else ""
     start = (at or 0) + (program is None)  # the first of args after the program
-    previous = ""
+    previous, joined = "", False  # joined: an element so far can start another command (round 27)
     for index, arg in enumerate(args):
         text = str(arg)
-        mysql, curl = index >= start and command in _MYSQL_PROGRAMS, index >= start and command == "curl"
+        joined = joined or not _SHELL_STARTS.isdisjoint(text)
+        mysql = not joined and index >= start and command in _MYSQL_PROGRAMS
+        curl = not joined and index >= start and command == "curl"
         user, previous = curl and previous in ("-u", "--user"), text
         if armed:
             armed = False
