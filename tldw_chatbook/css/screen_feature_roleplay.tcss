@@ -798,3 +798,80 @@ $ds-writing-modal-height: 88%;
 #personas-lore-tryit-nearmiss {
     height: $ds-height-auto;
 }
+
+.personas-dict-detail,
+.personas-lore-detail {
+    height: $ds-height-fill;
+    min-height: $ds-size-0;
+}
+
+#personas-dict-entries-scroll,
+#personas-dict-settings-scroll,
+#personas-lore-entries-scroll,
+#personas-lore-settings-scroll {
+    height: $ds-height-fill;
+}
+
+#personas-dict-entries-table,
+#personas-lore-entries-table {
+    min-height: $ds-size-6;
+    max-height: $ds-size-12;
+}
+
+.personas-dict-detail .personas-dict-form-row,
+#personas-dict-stats-body,
+#personas-dict-version-snapshot,
+.personas-lore-detail .personas-lore-form-row {
+    height: $ds-height-auto;
+}
+
+.personas-dict-field-label,
+.personas-lore-field-label {
+    width: $ds-width-auto;
+    height: $ds-size-1;
+    color: $ds-text-muted;
+}
+
+#personas-dict-entry-pattern,
+#personas-lore-entry-keys,
+#personas-lore-entry-secondary-keys {
+    width: $ds-width-fill;
+}
+
+#personas-dict-entry-replacement,
+#personas-dict-description,
+#personas-lore-entry-content,
+#personas-lore-description {
+    height: $ds-size-4;
+}
+
+#personas-dict-entry-error,
+#personas-lore-entry-error {
+    width: $ds-width-fill;
+    height: $ds-height-auto;
+    color: $ds-status-error-readable;
+    padding-left: $ds-space-1;
+}
+
+#personas-dict-status,
+#personas-lore-status {
+    height: $ds-size-1;
+}
+
+#personas-dict-validation {
+    height: $ds-height-auto;
+    max-height: $ds-size-5;
+}
+
+#personas-dict-versions-table,
+#personas-dict-attachments-table,
+#personas-lore-attachments-table {
+    height: $ds-height-auto;
+    max-height: $ds-size-8;
+}
+
+#personas-lore-world-info-disabled {
+    height: $ds-height-auto;
+    color: $ds-status-warning-readable;
+    padding: $ds-space-0 $ds-space-1;
+}

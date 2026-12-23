@@ -100,17 +100,8 @@ class LoreDetachRequested(Message):
 class PersonasLoreDetailWidget(Vertical):
     """Entries + Settings tabs for one lore/world book. Emits intents; owns no I/O."""
 
+    DEFAULT_CLASSES = "personas-lore-detail"
     BUNDLED_CSS = """
-    PersonasLoreDetailWidget { height: 1fr; min-height: 0; }
-    PersonasLoreDetailWidget #personas-lore-world-info-disabled { height: auto; color: $ds-status-warning-readable; padding: 0 1; }
-    PersonasLoreDetailWidget #personas-lore-entries-scroll, PersonasLoreDetailWidget #personas-lore-settings-scroll { height: 1fr; }
-    PersonasLoreDetailWidget #personas-lore-entries-table { min-height: 6; max-height: 12; }
-    PersonasLoreDetailWidget .personas-lore-form-row { height: auto; }
-    PersonasLoreDetailWidget .personas-lore-field-label { width: auto; height: 1; color: $ds-text-muted; }
-    PersonasLoreDetailWidget #personas-lore-entry-error { width: 1fr; height: auto; color: $ds-status-error-readable; padding-left: 1; }
-    PersonasLoreDetailWidget #personas-lore-entry-content, PersonasLoreDetailWidget #personas-lore-description { height: 4; }
-    PersonasLoreDetailWidget #personas-lore-status { height: 1; }
-    PersonasLoreDetailWidget #personas-lore-attachments-table { height: auto; max-height: 8; }
     PersonasLoreDetailWidget .personas-work-form-row { height: $ds-height-auto; align-vertical: middle; }
     PersonasLoreDetailWidget .personas-work-form-label { width: $ds-width-auto; margin-right: $ds-space-1; }
     PersonasLoreDetailWidget .personas-work-form-control { width: $ds-width-fill; min-width: $ds-size-5; margin-right: $ds-space-1; }
