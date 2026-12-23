@@ -52,7 +52,7 @@ from tldw_chatbook.Widgets.Persona_Widgets.personas_pane_messages import (
 from Tests.UI.test_personas_dictionaries import PersonasTestApp, patch_character_paging
 from Tests.UI.roleplay_frame_harness import start_new
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 
 # ===================================================================

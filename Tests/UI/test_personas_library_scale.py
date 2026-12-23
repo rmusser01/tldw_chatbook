@@ -36,7 +36,7 @@ from tldw_chatbook.Widgets.Persona_Widgets.personas_library_pane import (
 from Tests.private_profile import private_profile_test
 from Tests.UI.test_personas_dictionaries import PersonasTestApp
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 
 @pytest.fixture
