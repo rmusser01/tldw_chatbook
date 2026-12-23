@@ -338,6 +338,16 @@ async def _submit(app: _RemoteApp, pilot, query: str) -> None:
     await pilot.pause()
 
 
+async def _wait_for_variants(view, pilot, count: int) -> list[Button]:
+    """Return the listed variants once the debounced filter shows ``count``."""
+    for _ in range(100):
+        await pilot.pause(0.05)
+        visible = list(view.query(".remote-candidate").results(Button))
+        if len(visible) == count:
+            break
+    return visible
+
+
 def _text(view) -> str:
     return "\n".join(str(item.renderable) for item in view.query(Static))
 
@@ -1263,8 +1273,7 @@ async def test_variant_rows_use_exact_file_authority_for_long_paths_and_shards()
         assert "Quantization: Q5_K_M · 2 shards" in rendered
 
         view.query_one("#remote-variant-filter", Input).value = "00002"
-        await pilot.pause()
-        visible = list(view.query(".remote-candidate").results(Button))
+        visible = await _wait_for_variants(view, pilot, 1)
 
     assert len(visible) == 1
     assert getattr(visible[0], "candidate") == candidates[1]
@@ -1291,9 +1300,7 @@ async def test_variant_filter_is_local_and_clears_a_hidden_selection() -> None:
         variant_filter = view.query_one("#remote-variant-filter", Input)
         app.screen.set_focus(variant_filter)
         variant_filter.value = "q4_k_m"
-        await pilot.pause()
-
-        visible = list(view.query(".remote-candidate").results(Button))
+        visible = await _wait_for_variants(view, pilot, 1)
         assert len(visible) == 1
         assert getattr(visible[0], "candidate") == resolved.candidates[1]
         assert view._selected_candidate is None
@@ -1302,10 +1309,8 @@ async def test_variant_filter_is_local_and_clears_a_hidden_selection() -> None:
         assert adapter.resolve_calls == [(resolved.repository, "configured-token")]
 
         variant_filter.value = "does-not-exist"
-        await pilot.pause()
-
+        assert await _wait_for_variants(view, pilot, 0) == []
         assert "No GGUF variants match this filter" in _text(view)
-        assert list(view.query(".remote-candidate").results(Button)) == []
         assert adapter.resolve_calls == [(resolved.repository, "configured-token")]
 
 
@@ -1990,6 +1995,9 @@ async def test_install_dependency_failure_keeps_the_selected_candidate_retryable
     ]
 
 
+# The per-test sandbox refuses the real resolver's config read
+# (RecoveryRequired: raw_source_selection_changed).
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_default_credential_resolver_factory_builds_env_config_resolver_for_the_posted_intent() -> (
     None
