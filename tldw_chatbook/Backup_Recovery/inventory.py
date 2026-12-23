@@ -164,6 +164,8 @@ def _sqlite_sidecars(declared, adapters):
     registered schema-policy owner, and unsafe aliases, remain explicit
     blocking items. Existing library sync locks and Media transfer prefixes stay
     with their product owners so replacing a database preserves these paths.
+    The Console execution lock is never unlinked, so it is claimed even when its
+    run store is gone.
     """
     sqlite_owners = {
         adapter.owner_id
@@ -180,10 +182,12 @@ def _sqlite_sidecars(declared, adapters):
         and item.logical_id.endswith(":legacy-mobile-execution-lock")
     }
 
-    def claim(item):
+    def claim(item, *, absent=False):
         main_path, logical_prefix = item.path, item.logical_id
-        main = os.stat(main_path, follow_symlinks=False)
-        if item.owner == "db.media.primary" and stat.S_ISREG(main.st_mode):
+        regular = absent or stat.S_ISREG(
+            os.stat(main_path, follow_symlinks=False).st_mode
+        )
+        if item.owner == "db.media.primary" and regular:
             sidecars.extend(media_download_cache(main_path, logical_prefix))
         paths = [
             (
@@ -191,7 +195,7 @@ def _sqlite_sidecars(declared, adapters):
                 "sqlite.transient",
                 ":sqlite" + suffix,
             )
-            for suffix in ("-wal", "-shm")
+            for suffix in (() if absent else ("-wal", "-shm"))
         ]
         if item.owner == "db.agent_runs":
             lock = main_path.with_name(f".{main_path.name}.execution.lock")
@@ -203,11 +207,11 @@ def _sqlite_sidecars(declared, adapters):
             paths.append((main_path.with_name(main_path.name + "." + sync_suffix), item.owner, ":" + sync_suffix))
         for path, owner, label in paths:
             sync_lock = owner == item.owner
-            safe = stat.S_ISREG(main.st_mode) and path not in declared_paths
+            safe = regular and path not in declared_paths
             try:
                 info = os.stat(path, follow_symlinks=False)
             except FileNotFoundError:
-                if sync_lock:
+                if sync_lock or absent:
                     continue
             else:
                 safe = (
@@ -255,9 +259,11 @@ def _sqlite_sidecars(declared, adapters):
             continue
         try:
             os.stat(item.path, follow_symlinks=False)
-        except OSError:
+        except OSError as error:
             # An absent or unreadable main store gains no sidecar scope;
             # residual lookalikes beside it stay unknown-lookalike blockers.
+            if item.owner == "db.agent_runs" and isinstance(error, FileNotFoundError):
+                claim(item, absent=True)
             continue
         claim(item)
     return tuple(sidecars)

@@ -744,6 +744,37 @@ def test_agent_runs_execution_lock_is_local_and_unsafe_aliases_are_blocked(tmp_p
     assert retained.is_file()
 
 
+@pytest.mark.parametrize("kind", ["empty", "content", "symlink", "absent"])
+def test_execution_lock_left_without_its_run_store_is_not_unknown_data(tmp_path, kind):
+    """The lock is never unlinked, so it outlives a deleted or rolled-back store."""
+    from tldw_chatbook.Backup_Recovery.inventory import _sqlite_sidecars
+    from tldw_chatbook.Backup_Recovery.models import StorageItem
+    from tldw_chatbook.Backup_Recovery.sqlite_adapters import recovery_adapters
+    from tldw_chatbook.DB.console_execution_owner import ConsoleExecutionOwner
+
+    main = tmp_path / "agent_runs.db"
+    lock = main.with_name(".agent_runs.db.execution.lock")
+    if kind != "absent":
+        with ConsoleExecutionOwner.acquire(main):
+            pass
+        assert lock.is_file() and not main.exists()
+    if kind == "content":
+        lock.write_bytes(b"not a lock")
+    elif kind == "symlink":
+        lock.rename(tmp_path / "retained")
+        lock.symlink_to(tmp_path / "retained")
+    item = StorageItem("db.agent_runs", "runs", main, "missing_required", ())
+    rows = _sqlite_sidecars((item,), recovery_adapters())
+    expected = {
+        "empty": ["intentionally_excluded"],
+        "content": ["unsupported"],
+        "symlink": ["unsupported"],
+        "absent": [],
+    }[kind]
+    assert [row.status for row in rows] == expected
+    assert all((row.path, row.owner) == (lock, "recovery.control") for row in rows)
+
+
 def test_mixed_recovered_owner_does_not_claim_payload_sidecars(tmp_path):
     from tldw_chatbook.Backup_Recovery.inventory import _sqlite_sidecars
     from tldw_chatbook.Backup_Recovery.recovered_media import recovery_adapters
