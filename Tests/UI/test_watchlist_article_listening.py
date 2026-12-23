@@ -16,6 +16,7 @@ from Tests.UI.app_factory import _build_test_app, swap_app_aliases
 from Tests.UI.test_destination_visual_parity_correction import (
     _visual_destination_harness,
 )
+from tldw_chatbook.Subscriptions.article_listening_audio import MAX_ARTICLE_SECONDS
 from tldw_chatbook.Subscriptions.article_listening_service import (
     BriefListeningPreview,
     ListeningRevision,
@@ -107,6 +108,8 @@ def _painted(screen, widget):
 
 
 async def _click(screen, pilot, selector):
+    # A dialog becomes the current screen before its buttons are mounted.
+    await _until(lambda: screen.query(selector))
     button = screen.query_one(selector, Button)
     assert not button.disabled
     # Textual ignores mouse presses on a button during its active effect.
@@ -728,6 +731,8 @@ async def test_refused_listen_is_a_notice_and_a_preview_crash_is_contained(monke
         await _open_reader(state)
         await _click(screen, pilot, "#watchlists-listen")
         await _until(lambda: any("too long" in text for text, _ in notices))
+        limit = f"about {MAX_ARTICLE_SECONDS // 60} minutes"
+        assert any(limit in text for text, _ in notices)
         assert all(options.get("markup") is False for _, options in notices)
         assert not screen.query_one("#wl-listening").display
         await _open_brief(state)

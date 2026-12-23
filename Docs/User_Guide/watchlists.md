@@ -229,9 +229,12 @@ voices work at normal speed. Kokoro, Pocket-TTS and audio.cpp voices do not yet.
 off and say so. When you use the served browser interface, audio plays on the
 computer running Chatbook.
 
-One recording holds about six minutes of speech (roughly 5,200 characters at
-normal speed). Longer articles are refused before anything is sent to your
-speech provider. Saved audio is reused when you listen again. If you press
+One recording holds about 30 minutes of speech (roughly 27,000 characters, or
+4,500 words, at normal speed). Longer articles are refused before anything is
+sent to your speech provider. A long article costs more to prepare, takes longer
+to start, and uses about 12 MB of disk and backup space for each minute.
+
+Saved audio is reused when you listen again. If you press
 **Pause** or **Stop** while an article is still being prepared, the pieces made
 so far are dropped, and a paid provider charges for them again next time.
 

@@ -66,4 +66,5 @@ Rebased onto dev on top of TASK-41180. The controls were replayed on dev's resiz
 - The User Guide names the platform, voices, length limit, dropped paid audio and the one-window rule.
 
 Checked in the real app on macOS with a throwaway profile whose version 4 database was written by dev: it upgraded to version 5 with every article kept, Listen and the briefing controls were off and said why, a title containing markup showed literally, deleting a source worked, and the app quit normally. Playback on Windows was not run for this rebase.
+2026-12-23: the too-long message and the User Guide now state the 30-minute limit.
 <!-- SECTION:NOTES:END -->
