@@ -429,6 +429,46 @@ Round 21 (2026-12-22, the round-20 review of 72a3eb194a: 1 Major, 1 Minor, a nit
     - Six are timing failures. Five pass alone 3 of 3. The `[hang]` test fails alone 1 of 3 here and 2 of 3 on 72a3eb194a's redaction.py.
   - Ratchets 265 passed (serially). ruff F, ruff_gate, the markup check and preflight (scratch HOME) pass on the final code. `/verify` was not run; the coordinator runs it after a clean review.
 - Left open: a long option missing from the tables (one a later sudo, env or xargs adds) is still read as taking the next word. Followed by a real program and then `curl`, it would hide that program's `-u` value.
+Round 22 (2026-12-22, the round-21 review of 18b9a31ceb: no Major, no Minor, 2 Nits and a rule; one commit).
+- Rule (the coordinator's decision, which the reviewer confirmed): a wrapper option the tables do not hold stops the parse, and the command is then not curl. This applies to long and short options, in text and in argv; the cost, a curl password shown behind an option the tables lack, is on the price list. The tables now hold every option of each wrapper:
+  - short no-value letters: sudo `ABbEeHiKklNnPSsVv`, env `i0v`, xargs `0oprtx`, exec `cl`, command `pvV`. The value letters are round 21's.
+  - long value names: sudo 13, env `argv0 chdir split-string unset`, xargs 6. The no-value names are round 21's 18, 9 and 12.
+  - A unique prefix of one name reads as that name. A prefix of no name, or of several (`env --i`, `sudo --p`, `sudo --logi`), stops.
+  - sudo's `-h` keeps its special case: a bare `-h` takes the next word as the host only when that word has no leading `-` and no `=`.
+- N1: GNU xargs' `-e`, `-i` and `-l` take only a glued value. Each takes the rest of its cluster and never the next word, so `xargs -in sed curl -u s:x:reboot:e` runs sed and shows. `env -S`, `-Sx` and `--split-string[=x]` stop the parse, because their value is the command.
+- N2: after `--` the next word is the program, even one that starts with `-` (`sudo -- -u x curl` runs `-u`). Only env and sudo take `NAME=x` words before the program (checked against sudo's man page and GNU and BSD env), and no option after one (`env FOO=1 -u x curl` runs `-u`). For xargs, exec, command and nohup, a `NAME=x` word is the program.
+- One parser for both surfaces:
+  - `_program_at` reads each wrapper through a `_Wrapper` table and `_option_width`. It returns None when the parse stops, and `redact_args` then reads no program, so neither curl's `-u` nor mysql's `-p` hides.
+  - In text, `_CURL_STATEMENT_RE` takes a wrapper's words loosely, up to the first curl word (group `wrap`). `_runs_curl` keeps the match only when `_program_at` reads that word as the program.
+  - The regex wrapper parse (`_short_value`, `_prefixes`, `_wrapper_pattern`, `_WRAPPER`, `_WRAPPER_OPTIONS`, `_WRAPPER_FLAGS`) is gone.
+- Changed beyond the brief:
+  - Two cases now show, and both are on the price list. `sudo time curl` shows: round 20's prefix let `time` follow a wrapper, but the wrapper's program is `time`. `sudo -u curl curl` shows in text: the text side reads only the first curl word, while argv still hides.
+  - One case now hides in text as it does in argv: a wrapper named by path after another wrapper (`sudo /usr/bin/env curl`).
+- Docs: the docstring's wrapper sentence and price list. The User Guide's wrapper paragraph is now a list, and its argv sentence has a showing example.
+- Corpus: MUST_HIDE 240 -> 252, MUST_SHOW 373 -> 400, STRUCTURED 145 -> 176. There is one new adversarial input (`sudo -- ` x 9362).
+  - Every case has rows in text and in argv: the unknown long and short stops, ambiguous prefixes, the four xargs clusters, the four `env -S` forms, `--`, `NAME=x` for each wrapper, and sudo's `-h` both ways.
+  - MUST_HIDE keeps the common path: `sudo -u root`, `sudo --login`, `env -i FOO=1`, `xargs -n1`, `nohup`, `sudo FOO=bar`, `env --`, `xargs -i`/`-l5`/`-e`, `sudo -h host1`/`-hhost1` and `--pro=x`.
+- Verified on fix/console-ux-E-chrome, 2026-12-22.
+  - Tests first: on 18b9a31ceb's redaction.py, 41 of 1156 are red (21 MUST_SHOW, 19 STRUCTURED, and one MUST_HIDE, `sudo -h -u root curl`, where round 21 took `-u` as the host). The rows that pass there are common-path pins that already hid.
+  - Mutations: 19 of 19 red. They covered:
+    - the rule: an unknown long option back to taking no word, or the next word; an unknown short letter as a flag, or as a value letter; an ambiguous prefix read as its first match;
+    - N1: `e`, `i` and `l` each as a no-value letter; the `env -S` stop removed, and short only or long only;
+    - N2: the `--` stop removed; `NAME=x` skipped for every wrapper;
+    - sudo's `-h`: the `-` check dropped, the `=` check dropped, the host always taken (round 21's reading), the host never taken;
+    - the text side: no `_runs_curl` check, and a check that accepts any program.
+    - One draft mutation applied the host rule to every value letter. No row could catch that, so it was replaced by the two "always" and "never" host mutations, and their rows (`sudo -h -u root curl` hides, `sudo -h A=1 -u x curl` shows) came in with them.
+  - CPU (thread time, best of 3, load about 57), span mode at 1 MB, r21 -> r22:
+    - word 0.40 both ways, `token=x` 0.69 both ways, `curl -u` 0.57 both ways, `xargs -in` 0.46 -> 0.45, a URL query 0.77 -> 0.74;
+    - wrapper floods cost more, because each wrapper statement now runs the parser in Python: `sudo -u root curl` 0.54 -> 0.61, `sudo --login curl` 0.55 -> 0.68, `env -i FOO=1 curl` 0.47 -> 0.64;
+    - one 500 KB `sudo -u x ...` lead 0.21 -> 0.27 s, and 20k argv wrapper words 0.21 -> 0.20 s;
+    - the new adversarial `sudo -- ` input passes the linearity test.
+    - This was measured before two table lines were split (the same logic).
+  - Affected files (round 18's 85 paths, the atomic-writes file and `Tests/UI/test_mcp_servers_mode.py`): 8057 passed, 52 failed, at load 57-74.
+    - 48 of the failures are known base reds.
+    - Four are timing failures, and all four pass alone 3 of 3: the control-plane local-hub timeout, the two external-catalog custody tests, and a settings permission-summary held-write journey that uses no part of the wrapper parse.
+  - `Tests/MCP` alone: 2974 passed, 11 failed, all 11 known base reds.
+  - Ratchets 265 passed (serially). ruff F, ruff_gate, the markup check and preflight (scratch HOME) pass on the final code. `/verify` was not run; the coordinator runs it after a clean review.
+- Left open: `sudo -u curl curl -u` in text (only the first curl word is tried) and `sudo time curl` both show (see above), and an option a later sudo, env or xargs adds now stops the parse and shows.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

@@ -255,6 +255,7 @@ _ADVERSARIAL = {
     "xargs --x": "xargs --x " * 6553 + "curl",
     "sudo --login": "sudo --login " * 5041 + "curl -u a:b",
     "sudo --no-updatex": "sudo --no-updatex x " * 3276 + "curl",
+    "sudo --": "sudo -- " * 9362 + "curl -u a:b",
     "env -uuC": "env -" + "u" * 65536 + "C x curl",
     "$'": ";curl $'\\'" * 7281,
     'curl "$': ';curl "$' * 9362,

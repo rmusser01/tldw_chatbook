@@ -353,6 +353,12 @@ MUST_HIDE = [
     *[(f"{lead} -u admin:S1 https://h", f"{lead} -u *** https://h") for lead in (
         "sudo --login curl", "sudo --preserve-env curl", "env --ignore-environment curl", "xargs --null curl",
         "xargs --replace curl", "sudo --back curl", "env --ignore-env curl")],  # getopt takes a unique prefix
+    # Round 22: the common path still hides: env's and sudo's ``NAME=x``,
+    # ``--``, a glued optional value (GNU xargs), sudo's host, ``--name=x``.
+    *[(f"{lead} -u admin:S1 https://h", f"{lead} -u *** https://h") for lead in (
+        "sudo FOO=bar curl", "env -i FOO=1 curl", "env -- curl", "xargs -0 -- curl", "xargs -i curl", "xargs -i{} curl",
+        "xargs -l5 curl", "xargs -e curl", "sudo -h host1 curl", "sudo -hhost1 curl", "sudo --pro=x curl",
+        "sudo -h -u root curl")],  # sudo's bare -h takes no word that starts with - or holds =
     # Round 21 (M1): an inert word may hold ``/`` and ``.``, only never ``/..``.
     *[(f"token={value}", "token=***") for value in (
         "ab/cd+ef/gh==", "eyJ" + "hbGciOi" + ".eyJzdWIiOi" + ".c2lnbmF0dXJl", "ghp_abc/def", "x/.y", "a.b/c", "x:..",
@@ -658,6 +664,23 @@ MUST_SHOW = [
         "env --ignore-environment sed curl -u s:a:b: f", "xargs --null sed curl -u s:a:b:",
         "sudo --back sed curl -u s:a:b: f", "xargs --nu sed curl -u s:a:b:", "sudo --login-c curl sed -u s:a:b: f")],
     ("sudo --preserve-env sed curl -u s:x:reboot:e", "s:x:reboot:e", PLAIN, "run.sh"),
+    # Round 22: an unknown wrapper option, an ambiguous prefix or ``env -S``
+    # (its value is the command) reads as no curl; ``--`` ends the options;
+    # GNU xargs' ``-i``, ``-e`` and ``-l`` take only a glued value; only env
+    # and sudo take ``NAME=x``, and no option after it.
+    *[(text, "admin:S1", PLAIN, "run.sh") for text in (
+        "sudo --frobnicate curl -u admin:S1 h", "sudo -Z curl -u admin:S1 h", "sudo -iZ curl -u admin:S1 h",
+        "env --i curl -u admin:S1 h", "sudo --logi curl -u admin:S1 h", "env -S curl -u admin:S1 h",
+        "sudo -- -u x curl -u admin:S1 h", "nohup FOO=1 curl -u admin:S1 h", "xargs FOO=1 curl -u admin:S1 h",
+        "exec FOO=1 curl -u admin:S1 h", "command FOO=1 curl -u admin:S1 h", "env FOO=1 -u x curl -u admin:S1 h",
+        "sudo -h A=1 -u x curl -u admin:S1 h")],
+    *[(text, "s:a:b:", PLAIN, "run.sh") for text in (
+        "sudo --frobnicate sed curl -u s:a:b: f", "sudo -Z sed curl -u s:a:b: f", "sudo --p sed curl -u s:a:b: f",
+        "xargs -in sed curl -u s:a:b:", "xargs -en sed curl -u s:a:b:", "xargs -iI sed curl -u s:a:b:",
+        "xargs -l5 sed curl -u s:a:b:", "xargs -ln sed curl -u s:a:b:", "env -S sed curl -u s:a:b: f",
+        "env -Ssed curl -u s:a:b: f", "env --split-string sed curl -u s:a:b: f", "env --split-string=sed curl -u s:a:b: f",
+        "env --sp sed curl -u s:a:b: f")],
+    ("xargs -in sed curl -u s:x:reboot:e", "s:x:reboot:e", PLAIN, "run.sh"),
     # m3, the price: a comment's last ``\`` reads as a continuation, and a
     # CR alone ends no line (bash agrees on CR), so these show.
     *[(text, "hunter2", "run.sh") for text in ("# C:\\dir\\\npwd=hunter2", "echo a\rpwd=hunter2")],
@@ -892,6 +915,23 @@ STRUCTURED = [
         ["sudo", "--preserve-env", "sed", "curl", "-u", "s:a:b:"], ["env", "--ignore-environment", "sed", "curl", "-u", "s:a:b:"],
         ["xargs", "--null", "sed", "curl", "-u", "s:a:b:"], ["sudo", "--back", "sed", "curl", "-u", "s:a:b:"],
         ["sudo", "--login-c", "curl", "sed", "-u", "s:a:b:"])],
+    # Round 22: the same in argv.
+    *[({"argv": argv}, None) for argv in (
+        ["sudo", "--frobnicate", "curl", "-u", "a:SECRET1"], ["sudo", "-Z", "curl", "-u", "a:SECRET1"],
+        ["sudo", "--frobnicate", "sed", "curl", "-u", "s:a:b:"], ["sudo", "-Z", "sed", "curl", "-u", "s:a:b:"],
+        ["env", "--i", "curl", "-u", "a:SECRET1"], ["sudo", "--p", "sed", "curl", "-u", "s:a:b:"],
+        ["xargs", "-in", "sed", "curl", "-u", "s:x:reboot:e"], ["xargs", "-en", "sed", "curl", "-u", "s:a:b:"],
+        ["xargs", "-iI", "sed", "curl", "-u", "s:a:b:"], ["env", "-S", "sed", "curl", "-u", "s:x:reboot:e"],
+        ["env", "--split-string", "sed", "curl", "-u", "s:a:b:"], ["sudo", "--", "-u", "x", "curl", "-u", "a:SECRET1"],
+        ["nohup", "FOO=1", "curl", "-u", "a:SECRET1"], ["env", "FOO=1", "-u", "x", "curl", "-u", "a:SECRET1"],
+        ["sudo", "-Z", "mysql", "-pSECRET1"], ["xargs", "-l5", "sed", "curl", "-u", "s:a:b:"],
+        ["env", "-Ssed", "curl", "-u", "s:a:b:"], ["env", "--split-string=sed", "curl", "-u", "s:a:b:"],
+        ["xargs", "FOO=1", "curl", "-u", "a:SECRET1"], ["exec", "FOO=1", "curl", "-u", "a:SECRET1"],
+        ["command", "FOO=1", "curl", "-u", "a:SECRET1"], ["sudo", "-h", "A=1", "-u", "x", "curl", "-u", "a:SECRET1"])],
+    *[({"argv": [*lead, "-u", "a:SECRET1", "https://h"]}, {"argv": [*lead, "-u", "a:***", "https://h"]}) for lead in (
+        ["sudo", "FOO=bar", "curl"], ["env", "-i", "FOO=1", "curl"], ["env", "--", "curl"], ["xargs", "-0", "--", "curl"],
+        ["xargs", "-i", "curl"], ["xargs", "-l5", "curl"], ["sudo", "-h", "host1", "curl"], ["sudo", "-hhost1", "curl"],
+        ["sudo", "-h", "-u", "root", "curl"])],
     *[({"argv": [*lead, "-u", "a:SECRET1", "https://h"]}, {"argv": [*lead, "-u", "a:***", "https://h"]}) for lead in (
         ["sudo", "--login", "curl"], ["env", "--ignore-environment", "curl"], ["xargs", "--null", "curl"])],
     # Round 16 (M1): an MCP command or url argument keeps its URL as written.

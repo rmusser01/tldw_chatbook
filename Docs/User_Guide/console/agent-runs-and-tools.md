@@ -669,14 +669,26 @@ command (also after a `$ ` prompt, `NAME=x` or a backtick, after `sudo`,
 `nohup sed -u s:a:b:` and `docker run -u 1000:1000` show. The command ends at
 `$(` or a backtick, even inside double quotes, so in
 `curl "$(sed -u s:a:b: f)"` the `sed` part shows. Wrapper options are read
-as the wrapper reads them: an option that takes a value takes the next word
-(`sudo -u curl sed -u s:a:b:` runs `sed`, so it shows), a short cluster's
-first value letter takes the rest (`env -uC` names `C`), and a long option
-known to take no value takes none, abbreviated too (`sudo --login curl` and
-`sudo --back curl` hide the password). A long option it does not know, without
-`=`, is read as taking the next word, so `sudo --unknown curl -u` shows its
-password, and so does `curl` after any other wrapper (`nice curl`). A
-header's credential is one base64-style word that ends there, so
+as the wrapper reads them, in a file's text and in a tool's argument list
+alike:
+
+- An option that takes a value takes the next word
+  (`sudo -u curl sed -u s:a:b:` runs `sed`, so it shows), and a short
+  cluster's first value letter takes the rest (`env -uC` names `C`).
+- GNU xargs' `-i`, `-e` and `-l` take only a value glued on (`xargs -in sed`
+  runs `sed`).
+- A long option that takes no value takes no word, abbreviated too
+  (`sudo --login curl` and `sudo --back curl` hide the password).
+- After `--` the next word is the program, even one that starts with `-`.
+- Only `env` and `sudo` take `NAME=x` words before the program (after
+  `nohup FOO=1` the program is `FOO=1`), and no option after one.
+- An option the wrapper does not have, an abbreviation that fits more than
+  one option, or `env -S` (whose value is the command itself) means the
+  program is not known, so nothing after it is read as curl's.
+  `sudo --frobnicate curl -u` and `sudo -Z curl -u` show the password, and so
+  does `curl` after any other wrapper (`nice curl`).
+
+A header's credential is one base64-style word that ends there, so
 `Authorization: token PATH=ab:/abs/bin` shows. Two rules decide the last case:
 
 - The key's last word must name a secret, such as `DB_PASSWORD`, `api_key`,
@@ -798,8 +810,10 @@ header's credential is one base64-style word that ends there, so
   with a space or a line break, shows. The program is the first argument, or
   the tool's `program` or `command` argument when the list (`argv`, `args` or
   `arguments`) leaves it out, read past `sudo`, `env`, `nohup`, `xargs`,
-  `exec` and `command` and their options (`["sudo", "-u", "root", "curl", "-u",
-  "admin:…"]` hides the password); `-u` and `-p` count only after it. The
+  `exec` and `command` and their options as a file's text is read
+  (`["sudo", "-u", "root", "curl", "-u", "admin:…"]` hides the password, and
+  `["sudo", "-Z", "curl", "-u", "admin:…"]` shows it); `-u` and `-p` count
+  only after it. The
   MCP hub's server details name a local server's `command` as its program
   too. A `program` argument is believed over the list's first argument, so a
   list that runs something else is read as that program's. A flag with its
