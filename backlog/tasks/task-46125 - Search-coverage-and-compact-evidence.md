@@ -17,6 +17,7 @@ Address the December 11 Library review so users can verify what happened and con
 - [x] #1 Word search names its supported families and exclusions. Generation and staging have distinct consequences.
 - [x] #2 Compact searches show the outcome and reachable evidence while preserving query and source selection. Footer reflects action gates.
 - [x] #3 Verify with agent walkthroughs and focused regressions.
+- [ ] #4 F6 moves from the rail into the Search page: to the first evidence card, or to the query box when there is no evidence.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -31,7 +32,7 @@ Reason: Presentation fixes and tests preserve existing contracts including ADR-2
 
 ## Implementation Notes
 
-Search names the four types it covers and where the others live. RAG Answer names the retrieval method of the active profile. After a run, **N matches · Go to …** beside Run moves focus to the first evidence card. The footer shows `o` only on a card and `u` only when there is evidence to stage. A resize keeps the evidence in view while the rail search box has focus.
+Search names the four types it covers and where the others live. RAG Answer names the retrieval method of the active profile. After a run, **N matches · Go to …** on the Run row moves focus to the first evidence card. The footer shows `o` only on a card and `u` only when there is evidence to stage. A resize keeps the evidence in view while the rail search box has focus. F6 crosses from the rail to the first evidence card, or to the query box before there are results; before, Search had no F6 target and the key returned to the rail.
 
 Rebased on 2026-12-22 over TASK-34000.34, which had reworked the same panel. Kept from dev: the **Run** label, the per-mode placeholders and the provider line. Dropped from this task: the separate "Search words" and "Ask with sources" labels, and hiding the panel's query box in short terminals, because dev moves focus to that box.
 

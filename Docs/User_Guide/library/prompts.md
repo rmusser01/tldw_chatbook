@@ -283,7 +283,7 @@ archive aborts instead of claiming a partial success.
   came from and what state it is in ("Persisted source: Local · Prompt ·
   \<definition state\>"), reminds you that "History and collection
   memberships describe the saved Prompt; unsaved Basic or Advanced edits
-  remain draft-only until Save.", and shows the **Collections** membership
+  remain draft-only until Save.", and shows the **Prompt collections** membership
   block that Advanced also carries. Your draft is untouched by switching
   into and out of it. Disabled while a save is in flight.
 - **Remembered view** — choosing Basic or Advanced is saved for this profile.
@@ -299,7 +299,7 @@ archive aborts instead of claiming a partial success.
   included when saving a new Recipe.
 - **Keywords (comma-separated)** and **Author**.
 
-Saved local Prompts also show **Collections** with their current membership
+Saved local Prompts also show **Prompt collections** with their current membership
 names. If a referenced collection cannot be found, its honest fallback is
 `Collection #ID`. **Manage collections** opens the shared manager in multi-select
 mode. Check zero, one, or many collections; those checks are staged only. Focusing

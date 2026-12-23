@@ -532,9 +532,9 @@ class LibraryCollectionsItemsPane(Vertical):
         # task-32352 AC#1 / task-32057 (critique #10): the rail row says
         # "Collections (N)" and this canvas had no heading at all, so its
         # first painted line -- the Quick Capture button -- read as the
-        # title and the feature appeared to have two names. One name
-        # everywhere; "Quick Capture" survives only on the button below,
-        # because it is a verb (save this URL) and not a place.
+        # title and the feature appeared to have two names. The heading opens
+        # with the rail's name and adds what the section holds; "Quick Capture"
+        # survives only below, as a verb (save this URL) and not a place.
         yield Static(
             "Collections · saved pages",
             id="library-collections-header",
@@ -555,8 +555,15 @@ class LibraryCollectionsItemsPane(Vertical):
                 compact=True,
             )
         if not capture_enabled:
+            checking = (
+                self.presentation.capabilities is None
+                and state.page is None
+                and not state.page_error
+            )
             yield Static(
-                f"Quick Capture unavailable · {capture_reason}",
+                "Checking whether Quick Capture is available…"
+                if checking
+                else f"Quick Capture unavailable · {capture_reason}",
                 id="library-collections-capture-reason",
                 classes="destination-purpose",
                 markup=False,

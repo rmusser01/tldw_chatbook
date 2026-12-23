@@ -186,6 +186,18 @@ async def test_unknown_capture_capability_explains_disabled_action_without_invit
 
 
 @pytest.mark.asyncio
+async def test_a_capture_check_still_running_is_not_called_unavailable():
+    state = CollectionsCaptureControllerState(
+        authority_key=AUTHORITY, requested_scope=CapturePageRequest(AUTHORITY)
+    )
+    app = _ItemsApp(CollectionsCaptureReaderPresentation(state=state, capabilities=None))
+    async with app.run_test(size=(80, 24)):
+        assert app.query_one("#library-collections-quick-capture", Button).disabled
+        reason = app.query_one("#library-collections-capture-reason", Static)
+        assert str(reason.renderable) == "Checking whether Quick Capture is available…"
+
+
+@pytest.mark.asyncio
 async def test_collections_empty_state_never_blames_an_unset_filter():
     """task-32352 AC#2: a profile that never captured anything.
 

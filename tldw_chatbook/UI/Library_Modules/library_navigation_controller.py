@@ -130,6 +130,7 @@ class LibraryNavigationController:
         if screen._prompts_state.mutation_in_flight or not isinstance(context, Mapping):
             return
         self.character_candidate = None
+        screen._evidence.set(None)
         screen._library_navigation_context_generation += 1
         if set(context) == {LIBRARY_NAV_CONTEXT_CHARACTER_REPAIR}:
             from ..Navigation.character_conversation_navigation import (

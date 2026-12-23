@@ -1515,10 +1515,9 @@ class LibraryScreen(BaseAppScreen):
         ),
         WorkbenchPaneTarget(
             "library-canvas",
-            # task-3302 (MI-03): the hub's first action exists only on the
-            # landing, so the canvas pane target was landing-only and F6
-            # skipped the Ingest canvas entirely; the path field is the
-            # canvas target there (candidates are tried in order).
+            # task-3302 (MI-03): the hub's actions exist only on the landing,
+            # so F6 skipped Ingest, and later Search, entirely. Candidates are
+            # tried in order; Search prefers evidence over its query box.
             (
                 "library-hub-continue",
                 "library-hub-attention-action",
@@ -1528,6 +1527,8 @@ class LibraryScreen(BaseAppScreen):
                 "library-hub-step-import",
                 "library-hub-action-import",
                 "library-ingest-path",
+                "library-rag-result-card-0",
+                "library-rag-query-input",
             ),
         ),
         WorkbenchPaneTarget(
@@ -4634,7 +4635,7 @@ class LibraryScreen(BaseAppScreen):
         """
         enter_label = self._library_focus_enter_label()
         if enter_label:
-            return tier + (("enter", enter_label),)
+            return self._evidence.name_enter(tier, enter_label)
         return tier
 
     @staticmethod
@@ -4845,7 +4846,7 @@ class LibraryScreen(BaseAppScreen):
             # row. Appended, not prepended, for the reason task-32246 AC#2
             # records: the narrow stage keeps only the leading chips that
             # fit, and naming focus is the smaller promise of the two.
-            shortcuts = shortcuts + (("enter", enter_label),)
+            shortcuts = self._evidence.name_enter(shortcuts, enter_label)
         # TASK-34000.40 (N-31): the one typing-field transform, shared with
         # the Notes tiers (``_library_notes_footer_shortcuts``).
         shortcuts = LibraryScreen._library_typing_field_footer(self, shortcuts)

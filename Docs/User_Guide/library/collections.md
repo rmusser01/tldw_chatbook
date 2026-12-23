@@ -67,10 +67,13 @@ right.
 
 **Capture list (middle):**
 
-- **Collections** — the canvas heading, the same name the rail row carries.
+- **Collections · saved pages** — the canvas heading: the rail row's name,
+  then what the section holds.
 - **Quick Capture** — opens the save form (see
-  [Common tasks](#common-tasks)). Disabled with its reason in the tooltip
-  when the active authority cannot capture.
+  [Common tasks](#common-tasks)). When the active authority cannot capture,
+  the button is disabled and a line below it says why ("Quick Capture
+  unavailable · …"). While that is still being checked the line reads
+  "Checking whether Quick Capture is available…".
 - **Filters** — a disclosure holding **Domain**, **Tags, comma separated**,
   **From date (YYYY-MM-DD)**, **To date (YYYY-MM-DD)**, then **Apply
   filters** and **Clear** on separate rows. At compact sizes the expanded
@@ -97,7 +100,9 @@ right.
     saved."
   - Neither: "No saved captures yet · captures are web pages saved by URL:
     press Quick Capture above to save one. To keep a Library file for later,
-    use Read later in Media."
+    use Read later in Media." When Quick Capture is unavailable, the
+    message leaves it out: "No saved captures yet. To keep a Library file for
+    later, use Read later in Media."
 
   A filter set *inside* a scope takes the filter sentence: it is the
   narrowing the reader can undo from the canvas. None of the three appears
@@ -107,7 +112,8 @@ right.
   result. If a page is left on screen while a new scope loads, the sentence
   describes the page you can see, not the scope being fetched.
 - **Range line** — `1–20 of 57 · Page 1 of 3`, or `0–0 of 0` when the scope
-  is empty, or `Page N · total unavailable` when a refresh failed.
+  is empty. Without a total it reads `Page N · checking total…` while the page
+  loads, or `Page N · total unavailable` when a refresh failed.
 - **Previous** / **Next** — 20 captures per page. They are drawn **only
   when a second page exists**: a scope that fits on one page has nowhere to
   page to, so the page number, the boundary reason and both controls are

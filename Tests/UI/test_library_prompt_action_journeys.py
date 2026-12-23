@@ -23,6 +23,9 @@ from tldw_chatbook.Widgets.Library.prompt_delete_confirmation_modal import (
 )
 
 
+# The Library harness reads config (app_factory's `load_settings()`), which the
+# per-test profile redirect refuses; keep the collection-time profile, as
+# test_library_shell.py does (TASK-39141).
 pytestmark = pytest.mark.bootstrap_profile
 
 
@@ -66,7 +69,11 @@ async def test_more_actions_keyboard_reaches_every_painted_control(
         ):
             await pilot.press("tab")
             action = screen.query_one(f"#library-prompt-{action_id}", Button)
-            assert screen.focused is action
+            await _wait_for_condition(
+                pilot,
+                lambda action=action: screen.focused is action,
+                message=f"Tab never reached {label}",
+            )
             assert label in _painted_text(host, action.region), (
                 label,
                 action.region,
@@ -92,17 +99,22 @@ async def _activate_more_action(screen, pilot, action_id):
 
 
 async def _answer_delete(host, pilot, *, confirm):
+    selector = "#prompt-delete-confirm" if confirm else "#prompt-delete-cancel"
     await _wait_for_condition(
         pilot,
-        lambda: isinstance(host.screen, PromptDeleteConfirmationModal),
+        lambda: (
+            isinstance(host.screen, PromptDeleteConfirmationModal)
+            and bool(host.screen.query(selector))
+        ),
         message="Delete confirmation did not open",
     )
-    button = host.screen.query_one(
-        "#prompt-delete-confirm" if confirm else "#prompt-delete-cancel", Button
-    )
+    button = host.screen.query_one(selector, Button)
     button.focus()
-    await pilot.pause()
-    assert str(button.label) in _painted_text(host, button.region)
+    await _wait_for_condition(
+        pilot,
+        lambda: str(button.label) in _painted_text(host, button.region),
+        message="Delete confirmation was never painted",
+    )
     await pilot.press("enter")
 
 
@@ -181,7 +193,11 @@ async def test_duplicate_delete_cancel_failure_undo_and_dismiss_journey(
         assert field.text == original["user_prompt"]
         assert db.fetch_prompt_details(copy_id)["version"] == 1
         status = screen.query_one("#library-prompt-save-status", Static)
-        assert "Nothing was deleted" in _painted_text(host, status.region)
+        await _wait_for_condition(
+            pilot,
+            lambda: "Nothing was deleted" in _painted_text(host, status.region),
+            message="The recovery message was never painted",
+        )
         delete_action = screen.query_one("#library-prompt-delete", Button)
         assert not delete_action.disabled
         assert "Delete" in _painted_text(host, delete_action.region)
@@ -207,9 +223,14 @@ async def test_duplicate_delete_cancel_failure_undo_and_dismiss_journey(
             await pilot.pause()
             action = screen.query_one(f"#library-prompts-delete-{recovery}", Button)
             action.focus()
-            await pilot.pause()
-            assert screen.focused is action
-            assert str(action.label) in _painted_text(host, action.region)
+            await _wait_for_condition(
+                pilot,
+                lambda action=action: (
+                    screen.focused is action
+                    and str(action.label) in _painted_text(host, action.region)
+                ),
+                message=f"{recovery} was never focused and painted",
+            )
             receipt = screen.query_one("#library-prompts-delete-receipt-copy", Static)
             assert "(copy)" in str(receipt.renderable)
             await pilot.press("enter")

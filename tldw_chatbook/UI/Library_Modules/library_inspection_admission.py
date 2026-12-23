@@ -278,6 +278,7 @@ async def prepare_character_inspection(
         return None
     if not is_current() or self._prompts_state.mutation_in_flight:
         return None
+    self._evidence.set(None)
     self._library_navigation_context_generation += 1
     admission = _library_character_navigation_admission(
         self, context, generation=self._library_navigation_context_generation

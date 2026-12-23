@@ -146,6 +146,7 @@ knows more than the source owners do:
 |                      |   Database note / Media / Conversation       |
 |                      | Quick actions                                |
 |                      |   [Import…] [New note] [Search]              |
+|                      | ▶ Find, continue or add                      |
 +----------------------+-----------------------------------------------+
 ```
 
@@ -187,6 +188,10 @@ knows more than the source owners do:
   mentioned the row at all.
 - **Quick actions** are **Import…**, **New note**, then **Search**. They use the
   same guarded destinations as the rail.
+- **Find, continue or add** is closed until you open it. It lists the same
+  destinations by task: **Find words**, **Read documents & media**, **Resume a
+  conversation**, **Save a link in Collections**, **Import files or page text**
+  and **Write a note**.
 
 "Compact" here means the **single-stage** layout below 64 columns, not
 merely a narrow terminal: at 100 columns the rail and the landing canvas
@@ -313,9 +318,10 @@ readable measure rather than stretched across the whole canvas.
   "/ focus search"; Get started keeps focus on its visible actions. The
   landing adds "i import content"
   and "ctrl+n new note" (the hub's own accelerators);
-  the Search / RAG canvas adds "u use Library
-  context in Console", "o open evidence", and an "enter" hint that names
-  whatever Enter does on the control you are focused on;
+  the Search / RAG canvas adds "u stage evidence in Console" once there is
+  evidence to send, "o open evidence" while an evidence card has focus, and an
+  "enter" hint that names whatever Enter does on the control you are focused
+  on;
   a Media/Notes/Prompts/Skills/Collections list adds "esc focus rail";
   that list's item viewer/editor (or the media viewer) adds "esc back to
   list" instead; the Export canvas adds "esc back to Media" (or whichever
