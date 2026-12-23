@@ -42,6 +42,9 @@ from Tests.UI.test_library_shell import (
 )
 
 
+pytestmark = pytest.mark.bootstrap_profile
+
+
 def _media_host() -> LibraryProductionCSSHarness:
     """The Library with two local media items, list and Reader both usable."""
     app = _build_media_test_app()
@@ -55,7 +58,6 @@ def _media_host() -> LibraryProductionCSSHarness:
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_a_focused_search_box_keeps_the_canvas_verbs_behind_one_named_key():
     host = _library_host()
     async with host.run_test(size=(235, 52)) as pilot:
