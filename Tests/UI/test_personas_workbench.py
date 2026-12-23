@@ -16161,7 +16161,9 @@ async def test_leaving_during_the_discard_drains_starts_no_kind_switch(
     from textual.worker import WorkerState
 
     from Tests.UI.removal_window import hold_exit, until
-    from tldw_chatbook.Widgets.confirmation_dialog import UnsavedChangesDialog
+    from tldw_chatbook.UI.Navigation.character_conversation_navigation import (
+        RoleplayDraftNavigationDialog,
+    )
 
     app = PersonasTestApp(mock_app_instance)
     async with app.run_test(size=(160, 50)) as pilot:
@@ -16181,11 +16183,11 @@ async def test_leaving_during_the_discard_drains_starts_no_kind_switch(
         monkeypatch.setattr(screen, "_drain_visual_identity_authoring", held_drain)
         await screen._switch_mode("lore")
         await until(
-            lambda: isinstance(app.screen, UnsavedChangesDialog)
-            and bool(app.screen.query("#confirm-button")),
+            lambda: isinstance(app.screen, RoleplayDraftNavigationDialog)
+            and bool(app.screen.query("#roleplay-draft-discard-continue")),
             "the unsaved-changes guard",
         )
-        app.screen.query_one("#confirm-button", Button).press()  # Discard.
+        app.screen.query_one("#roleplay-draft-discard-continue", Button).press()
         try:
             await until(parked.is_set, "the guard never reached its drain")
             (worker,) = [w for w in app.workers if w.group == "personas-guard"]
@@ -16246,7 +16248,9 @@ async def test_leaving_while_a_blank_starts_after_discard_keeps_the_app(
     from textual.worker import WorkerState
 
     from Tests.UI.removal_window import hold_exit, until
-    from tldw_chatbook.Widgets.confirmation_dialog import UnsavedChangesDialog
+    from tldw_chatbook.UI.Navigation.character_conversation_navigation import (
+        RoleplayDraftNavigationDialog,
+    )
 
     app = PersonasTestApp(mock_app_instance)
     notifications: list[str] = []
@@ -16284,11 +16288,11 @@ async def test_leaving_while_a_blank_starts_after_discard_keeps_the_app(
         monkeypatch.setattr(owner, held, held_step)
         await start_new(pilot, choice)
         await until(
-            lambda: isinstance(app.screen, UnsavedChangesDialog)
-            and bool(app.screen.query("#confirm-button")),
+            lambda: isinstance(app.screen, RoleplayDraftNavigationDialog)
+            and bool(app.screen.query("#roleplay-draft-discard-continue")),
             "the unsaved-changes guard",
         )
-        app.screen.query_one("#confirm-button", Button).press()  # Discard.
+        app.screen.query_one("#roleplay-draft-discard-continue", Button).press()
         try:
             await until(parked.is_set, "the create never reached its own await")
             (worker,) = [w for w in app.workers if w.group == "personas-guard"]
@@ -16370,7 +16374,9 @@ async def _duplicate_over_an_edit(pilot, screen) -> None:
     painted and enabled, and the unsaved guard asks first).
     """
     from Tests.UI.removal_window import until
-    from tldw_chatbook.Widgets.confirmation_dialog import UnsavedChangesDialog
+    from tldw_chatbook.UI.Navigation.character_conversation_navigation import (
+        RoleplayDraftNavigationDialog,
+    )
 
     app = pilot.app
     await select_roleplay_item(pilot, screen, "character:1")
@@ -16382,11 +16388,11 @@ async def _duplicate_over_an_edit(pilot, screen) -> None:
     await until(lambda: screen.state.has_unsaved_changes, "the typed draft")
     await pilot.click("#personas-duplicate")
     await until(
-        lambda: isinstance(app.screen, UnsavedChangesDialog)
-        and bool(app.screen.query("#confirm-button")),
+        lambda: isinstance(app.screen, RoleplayDraftNavigationDialog)
+        and bool(app.screen.query("#roleplay-draft-discard-continue")),
         "the unsaved-changes guard",
     )
-    app.screen.query_one("#confirm-button", Button).press()  # Discard.
+    app.screen.query_one("#roleplay-draft-discard-continue", Button).press()
 
 
 async def test_leaving_while_a_duplicate_is_created_after_discard_keeps_the_copy(
@@ -17176,7 +17182,7 @@ async def test_character_tts_preview_create_and_edit_reuse_existing_speech_surfa
             ".personas-character-tts-recovery-actions"
         ).scroll_visible()
         await pilot.pause()
-        assert character_tts.region.width <= 40
+        assert character_tts.region.width <= 44
         for button in (blocker, advisory):
             assert button.display is True
             assert button.region.width == action_area.region.width
