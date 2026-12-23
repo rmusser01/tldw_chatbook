@@ -18,7 +18,7 @@ import json
 import re
 import time
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -310,29 +310,35 @@ def split_visible_text_and_tool_call(text: str) -> tuple[str, ToolCall | None]:
         the text preceding the fence (right-stripped) and ``tool_call`` is
         the parsed call.
     """
+    for idx, _end, call in _parsed_fences(text):
+        return text[:idx].rstrip(), call
+    return text, None
+
+
+def _parsed_fences(text: str) -> Iterator[tuple[int, int, ToolCall]]:
+    """Yield ``(start, end, call)`` for each fence the parser takes, in order.
+
+    TASK-48402/48413: one linear pass. A tag is parsed only after a tag line
+    the parser takes, from a slice ending at its own close, so no tag costs
+    more than its own fence, however many fences fail to parse.
+    """
     start = 0
-    while True:
-        idx = text.find(FENCE_OPEN, start)
-        if idx == -1:
-            return text, None
-        call = parse_fenced_tool_call(text[idx:])
-        if call is not None:
-            return text[:idx].rstrip(), call
-        start = idx + len(FENCE_OPEN)
-
-
-def text_beside_tool_fence(text: str) -> str:
-    """The text with its parsed tool fences cut out, what surrounds them kept."""
-    # TASK-48402: every fence, in one linear pass (no recursion, no tail copies).
-    parts, cut, start = [], 0, 0
     while (idx := text.find(FENCE_OPEN, start)) != -1:
         start = idx + len(FENCE_OPEN)
         line = _TAG_LINE_END.match(text, start)  # a tag line the parser takes
         close = -1 if line is None else text.find(_FENCE_CLOSE, line.end())
         end = close + len(_FENCE_CLOSE)
-        if close != -1 and parse_fenced_tool_call(text[idx:end]) is not None:
-            parts.append(text[cut:idx].strip())
-            cut = start = end
+        if close != -1 and (call := parse_fenced_tool_call(text[idx:end])) is not None:
+            yield idx, end, call
+            start = end
+
+
+def text_beside_tool_fence(text: str) -> str:
+    """The text with its parsed tool fences cut out, what surrounds them kept."""
+    parts, cut = [], 0
+    for idx, end, _call in _parsed_fences(text):
+        parts.append(text[cut:idx].strip())
+        cut = end
     parts.append(text[cut:].strip())
     return "\n\n".join(part for part in parts if part)
 
