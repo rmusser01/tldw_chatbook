@@ -293,6 +293,7 @@ def _has_served_relay_publisher(app: Any) -> bool:
 
 def _set_console_attention(app: Any, pending: int) -> None:
     """UI THREAD: remember ``pending`` on the app and repaint mounted chrome."""
+    # Literal matches tldw_chatbook.Constants.CONSOLE_ATTENTION_ATTR.
     app._console_pending_interrupts = int(pending)
     try:
         stack = app.screen_stack

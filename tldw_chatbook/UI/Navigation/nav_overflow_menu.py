@@ -18,8 +18,8 @@ from textual.containers import VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Static
 
+from tldw_chatbook.Constants import CONSOLE_ATTENTION_ATTR
 from .main_navigation import (
-    CONSOLE_ATTENTION_ATTR,
     CONSOLE_ATTENTION_TOOLTIP,
     NavigateToScreen,
     navigation_destination_label,
