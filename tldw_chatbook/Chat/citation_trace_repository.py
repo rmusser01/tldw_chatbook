@@ -41,6 +41,7 @@ from tldw_chatbook.Chat.citation_trace_identity import (
     LocalCitationIdentityContext,
     TraceNamespace,
     cache_owner_idempotency_key,
+    fingerprint_bearing_rows_exist,
     load_fingerprint_codec,
     local_trace_namespace,
     message_owner_idempotency_key,
@@ -620,27 +621,7 @@ class CitationTraceRepository:
     def fingerprint_bearing_rows_exist(self) -> bool:
         """Return whether silently provisioning a replacement key is forbidden."""
 
-        row = (
-            self.db.get_connection()
-            .execute(
-                """
-            SELECT
-              EXISTS(SELECT 1 FROM rag_message_trace_owners)
-              OR EXISTS(SELECT 1 FROM rag_payload_tombstones)
-              OR EXISTS(SELECT 1 FROM rag_legacy_migration_journal)
-              OR EXISTS(
-                SELECT 1 FROM rag_citation_traces
-                WHERE origin = 'imported' OR import_package_fingerprint IS NOT NULL
-              )
-              OR EXISTS(
-                SELECT 1 FROM rag_evidence_snapshots
-                WHERE content_hash IS NOT NULL OR comparison_fingerprint IS NOT NULL
-              )
-            """
-            )
-            .fetchone()
-        )
-        return bool(row[0])
+        return fingerprint_bearing_rows_exist(self.db.get_connection())
 
     @property
     def canonical_writes_enabled(self) -> bool:

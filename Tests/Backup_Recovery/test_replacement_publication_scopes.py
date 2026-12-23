@@ -13,6 +13,7 @@ from Tests.Backup_Recovery.conftest import (
 from Tests.Backup_Recovery.native_package import (
     native_package as native_package,  # noqa: PLC0414 - installed product fixture
 )
+from Tests.Backup_Recovery.restart_observation import _wait_while_busy
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
 from Tests.Backup_Recovery.test_recovery_service import _LIVE_BACKUP
 
@@ -123,6 +124,7 @@ print('actual CLI replacement completed')
 """
 
 
+@pytest.mark.timeout(900)
 @pytest.mark.parametrize("different_selector", [False, True])
 def test_complete_cli_replacement_admits_mapped_sources(
     tmp_path, native_package, different_selector
@@ -158,18 +160,20 @@ def test_complete_cli_replacement_admits_mapped_sources(
     )
     output = tmp_path / "first-replacement-child.log"
     with output.open("w") as stream:
-        result = subprocess.run(
+        process = subprocess.Popen(
             [sys.executable, "-c", _REPLACE],
             cwd=tmp_path,
             env=env,
             stdout=stream,
             stderr=subprocess.STDOUT,
             text=True,
-            timeout=90,
-            check=False,
         )
+        # The child runs two Replace attempts and an abort between them, more
+        # than a CI runner does in the old fixed 90 s. It fails once it uses no
+        # CPU for 60 s (a hang).
+        returncode = _wait_while_busy(process, idle=60, timeout=600)
     observed = output.read_text()
-    assert result.returncode == 0, observed[-7000:]
+    assert returncode == 0, observed[-7000:]
     assert "actual CLI replacement completed" in observed
 
 

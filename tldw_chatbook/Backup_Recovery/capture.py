@@ -526,7 +526,7 @@ def _capture_under_maintenance(
                 type(acknowledged) is not tuple
                 or mode == "exclude"
                 and issues
-                or set(issues) != set(acknowledged)
+                or not set(issues) <= set(acknowledged)
             ):
                 raise CaptureReviewRequired(issues or ("credential_coverage_changed",))
             if mode != "exclude":

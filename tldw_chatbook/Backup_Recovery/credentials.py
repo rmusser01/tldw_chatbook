@@ -162,6 +162,11 @@ def _config_server_id(data):
 
 
 def _capture_owned(owner, path, data, staging, material, issues, profile_id=None):
+    """Record the passwords one staged file names or may have.
+
+    A server or service without a named entry only says where a password would be,
+    so those slots are optional: an empty one is not an omission.
+    """
     relative = path.relative_to(staging).as_posix()
     scope = {"profile_id": profile_id} if profile_id is not None else {}
     if owner == "mcp.targets":
@@ -203,6 +208,7 @@ def _capture_owned(owner, path, data, staging, material, issues, profile_id=None
                     },
                     material,
                     issues,
+                    optional=purpose is None,
                 )
     if owner in CONFIG_OWNERS:
         server_id = _config_server_id(data)
@@ -220,6 +226,7 @@ def _capture_owned(owner, path, data, staging, material, issues, profile_id=None
                     },
                     material,
                     issues,
+                    optional=True,
                 )
         for section, service, names in GENERATION_KEYRINGS:
             values = data.get(section, {})
@@ -236,7 +243,7 @@ def _capture_owned(owner, path, data, staging, material, issues, profile_id=None
                     },
                     material,
                     issues,
-                    optional=name not in values,
+                    optional=True,
                 )
         _capture_encrypted(data, relative, material, issues)
 
@@ -1147,6 +1154,10 @@ def _rewrite_database(staging, path, owner_id, *, export=None):
                             if not isinstance(value, str) or not value:
                                 raise TypeError("unsupported_credential_format")
                             if value != RECOVERY_SETUP_REQUIRED:
+                                from tldw_chatbook.Chat.citation_trace_identity import (
+                                    fingerprint_bearing_rows_exist,
+                                )
+
                                 _capture_record(
                                     {
                                         "kind": "citation",
@@ -1157,6 +1168,7 @@ def _rewrite_database(staging, path, owner_id, *, export=None):
                                     },
                                     material,
                                     coverage,
+                                    optional=not fingerprint_bearing_rows_exist(source),
                                 )
                         elif value and kind != "url":
                             decoded = json.loads(value)

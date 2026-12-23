@@ -298,7 +298,9 @@ def test_implicit_config_keyring_is_retained_with_explicit_issue(
     issues = process_credentials(
         staging, inventory(path), mode="include", encrypted=True
     )
-    assert any("manual_recovery" in issue for issue in issues)
+    # The server's three other slots are empty and say nothing.
+    (issue,) = issues
+    assert issue.startswith("credential_manual_recovery_required:")
     assert "implicit-secret" in (staging / "credential-recovery.json").read_text()
     assert restore_credential_values(staging, plan_credential_scopes(staging))
 
@@ -442,6 +444,56 @@ def test_missing_keyring_reports_omission_without_secret_error(
         "synthetic-provider-secret"
         not in (staging / "credential-recovery.json").read_text()
     )
+
+
+def _shipped_config(tmp_path):
+    """The config every new profile starts with; no password is saved for it yet."""
+    from tldw_chatbook.config import CONFIG_TOML_CONTENT
+
+    staging, path = config_file(tmp_path, {})
+    path.write_text(CONFIG_TOML_CONTENT, encoding="utf-8")
+    return staging, path
+
+
+@pytest.mark.parametrize("mode", ["include", "rollback"])
+@pytest.mark.parametrize("owner", ["config", "mcp.targets"])
+def test_password_slots_nobody_filled_are_not_omissions(tmp_path, owner, mode):
+    staging, path = _shipped_config(tmp_path)
+    if owner == "mcp.targets":
+        target = {
+            "server_id": "http://127.0.0.1:8000",
+            "auth_reference": "legacy:tldw_api",
+        }
+        path.write_text(json.dumps({"targets": [target]}))
+    assert (
+        process_credentials(staging, inventory(path, owner), mode=mode, encrypted=True)
+        == ()
+    )
+
+
+def test_an_empty_password_slot_that_is_named_stays_an_omission(keyring_capture):
+    staging, path, store, _ = keyring_capture
+    store.delete_secret("shared-peer", "api_key")
+    (issue,) = process_credentials(
+        staging, inventory(path, "mcp.targets"), mode="include", encrypted=True
+    )
+    assert issue.startswith("credential_missing:")
+
+
+def test_unused_password_slots_that_cannot_be_read_stay_omissions(
+    tmp_path, monkeypatch
+):
+    """A keyring that does not answer says nothing about what its slots hold."""
+
+    def locked():
+        raise RuntimeError("synthetic-locked-keyring")
+
+    monkeypatch.setattr(credentials, "_credential_store", locked)
+    staging, path = _shipped_config(tmp_path)
+    issues = process_credentials(
+        staging, inventory(path), mode="include", encrypted=True
+    )
+    assert {issue.partition(":")[0] for issue in issues} == {"credential_unreadable"}
 
 
 def test_scope_destination_probe_redacts_backend_error(keyring_capture, monkeypatch):
@@ -705,8 +757,9 @@ def test_skill_trust_bytes_are_retained_with_explicit_key_cache_coverage(
     assert path.read_bytes() == b"synthetic-encrypted-trust"
 
 
-@pytest.mark.parametrize("mode", ["exclude", "include", "invalid"])
+@pytest.mark.parametrize("mode", ["exclude", "include", "invalid", "unused", "lost"])
 def test_citation_credential_policy_uses_real_staged_identity(tmp_path, mode):
+    """The database names a key from the start; the app makes one at its first use."""
     from Tests.Backup_Recovery.test_home_citation_retirement import _run
 
     _run(
@@ -724,14 +777,17 @@ from tldw_chatbook.Backup_Recovery.models import Inventory, StorageItem
 root=Path.home()/'stage'; root.mkdir(mode=0o700)
 path=root/'notes.db'
 db=CharactersRAGDB(path, client_id='test'); db.close_connection(); path.chmod(0o600)
+mode=sys.argv[1]
 with closing(sqlite3.connect(path)) as conn:
     conn.execute("UPDATE rag_identity_context SET fingerprint_key_id='synthetic-citation-key'")
+    if mode=='lost':
+        conn.execute("INSERT INTO rag_payload_tombstones VALUES('p','n','i','s','r','v','2026','2027')")
     conn.commit()
 reads=[]
-mode=sys.argv[1]
 def get(service, key):
     reads.append((service,key))
     if mode=='exclude': raise AssertionError('excluded key read')
+    if mode in ('unused','lost'): return None
     return 'invalid-base64' if mode=='invalid' else base64.b64encode(b'k'*32).decode()
 credentials._credential_store=lambda: SimpleNamespace(_keyring=SimpleNamespace(get_password=get))
 inv=Inventory((StorageItem('db.chachanotes.primary','profile:p:notes',path,'included',()),), True,'scope',())
@@ -742,6 +798,10 @@ if mode=='exclude':
         assert conn.execute('SELECT fingerprint_key_id FROM rag_identity_context').fetchone()[0]=='recovery:setup_required'
     assert b'synthetic-citation-key' not in path.read_bytes()
     assert not reads
+elif mode=='unused':
+    assert not issues, issues
+elif mode=='lost':
+    assert [issue.partition(':')[0] for issue in issues]==['credential_missing'], issues
 else:
     records=json.loads((root/'credential-recovery.json').read_text())['records']
     selected=[r for r in records if r['kind']=='citation']
