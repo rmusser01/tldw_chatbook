@@ -320,10 +320,10 @@ class _NativeInitializationIssuer(_NativeReviewResources):
         self.initializer = service._initialize_root
         self.capability_reader = service._capability_reader
         self._app_identity_current = lambda: (
-            self.runtime._app is original_app
-            and original_app.console_runtime is self.runtime
-            and original_app.change_review_consent_service is self.service
-            and original_app.workspace_registry_service is self.registry
+            runtime._app is original_app
+            and original_app.console_runtime is runtime
+            and original_app.change_review_consent_service is service
+            and original_app.workspace_registry_service is registry
         )
 
     def identity_current(self) -> bool:
