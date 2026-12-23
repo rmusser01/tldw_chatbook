@@ -95,9 +95,9 @@ async def confirm_roleplay_drafts(
         screen: The Roleplay screen holding the drafts.
         ask: Awaits one prompt and returns its answer (``None`` is Stay).
         before: What the wait is holding up, for its toast.
-        wait_for_generation: Whether to wait for reaction work before asking.
-            When False, only saves are waited for: Discard cancels the
-            reaction work and Save waits for it.
+        wait_for_generation: Whether to wait for reactions and a new Actor
+            Pack before asking. When False, only other saves are waited for:
+            Discard cancels that work and Save waits for it.
 
     Returns:
         True when the drafts are clean, saved or discarded; False to stay.

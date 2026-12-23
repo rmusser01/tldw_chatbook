@@ -16697,7 +16697,7 @@ class PersonasScreen(BaseAppScreen):
         double-fire the confirm dialog or its continuation.
         """
         if (
-            self._aggregate_roleplay_draft_snapshot().is_clean
+            roleplay_work_area.aggregate_draft_snapshot(self, generation=False).is_clean
             and not self._visual_identity_has_unsaved_authoring()
             and not self._persona_shared_visual_identity_has_unsaved_authoring()
             and not self._persona_visual_has_unsaved_authoring()
@@ -16738,7 +16738,7 @@ class PersonasScreen(BaseAppScreen):
     async def _confirm_discard_unsaved(self) -> bool:
         """Use the same safe, retryable decision for item changes and navigation.
 
-        Unlike leaving, this asks at once while reactions are generating:
+        Unlike leaving, this asks at once while reactions or a pack are being made:
         Discard cancels that work, and only Save waits for it.
         """
         from ..Persona_Modules.roleplay_draft_guard import confirm_roleplay_drafts

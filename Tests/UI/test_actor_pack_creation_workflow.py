@@ -376,7 +376,8 @@ async def test_navigation_signals_and_drains_pack_creation_before_continuing(
                 break
             await asyncio.sleep(0.01)
 
-        screen.state.has_unsaved_changes = False
+        # The draft asks at once; its Discard cancels the creation too.
+        app.push_screen_wait = AsyncMock(return_value="discard")
         continued: list[bool] = []
 
         async def continuation() -> None:
@@ -384,6 +385,8 @@ async def test_navigation_signals_and_drains_pack_creation_before_continuing(
             continued.append(True)
 
         await screen._run_guarded(continuation)
+        await app.workers.wait_for_complete()
+        assert app.push_screen_wait.await_count == 1
         assert calls == 1
         assert cancel_observed.is_set()
         assert continued == [True]

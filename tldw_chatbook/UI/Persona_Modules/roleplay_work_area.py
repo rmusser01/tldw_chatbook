@@ -279,8 +279,8 @@ def aggregate_draft_snapshot(
 
     Args:
         screen: The Roleplay screen.
-        generation: Whether cancellable reaction work counts as in flight,
-            next to saves and publications.
+        generation: Whether work that Discard cancels (reactions, a new Actor
+            Pack) counts as in flight, next to saves and publications.
     """
     from ..Navigation.character_conversation_navigation import RoleplayDraftSnapshot
 
@@ -295,12 +295,14 @@ def aggregate_draft_snapshot(
         inflight.append("lore settings")
     if screen._dictionary_settings_save_completion is not None:
         inflight.append("dictionary settings")
-    if screen._character_save_inflight:
+    pack = screen._actor_pack_operation_task
+    saving = generation or pack is None or pack.done()
+    if screen._character_save_inflight and saving:
         inflight.append("character form")
     # ``_profile_save_inflight`` also remains true after a successful
     # save to deduplicate that editor baseline. Only the operation flag
     # denotes work that navigation must await.
-    if screen._profile_save_operation_inflight:
+    if screen._profile_save_operation_inflight and saving:
         inflight.append("Persona form")
     for domain, publishing, task in (
         (
