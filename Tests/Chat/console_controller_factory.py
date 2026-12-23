@@ -120,8 +120,6 @@ def update_app(controller: Any, **attributes: Any) -> None:
     """
     app = bound_app(controller)
     if app is None:
-        app = getattr(getattr(controller, "_hooks_v2_runtime", None), "_app", None)
-    if app is None:
         raise AttributeError("controller holds no app")
     host = getattr(controller, "_host", None)
     if isinstance(host, _MarksHost):
