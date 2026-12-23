@@ -322,6 +322,13 @@ assert len(new_accepted_entry_ids) == 1
 
 ### Task 5: Delegated transcript, parentless completion and recovery
 
+> **Delivery (2026-12-23):** too large for one change, so it lands as four tasks in this order. Each takes the named tests below that prove its criteria.
+>
+> 1. TASK-41282, the delegated row: Main history, message actions, fork, Save, Chat Sync.
+> 2. TASK-41283, the wake fence for saved chats: settlement proof, branch and source checks, descendants, progress IDs, `new_chat`.
+> 3. TASK-41284, restart recovery and retained continuation.
+> 4. TASK-41285, Temporary Chat scope, Save fence and catch-up.
+
 **Files:** Modify `Chat/message_metadata.py`, `console_chat_store.py`, `console_turn_grouping.py`, `console_message_actions.py`, `console_chat_fork.py`, `console_conversation_hydration.py`, `chat_persistence_service.py`, `console_chat_controller.py`, `console_agent_bridge.py`, `console_agent_preparation.py`, `console_fleet_wake.py`, `console_queued_delegation.py`, `console_prompt_queue_coordinator.py`, `console_runtime.py`, `Agents/agent_service.py`, `agent_native_execution.py`, `agent_run_tools.py`, `fleet_coordinator.py`, `fleet_messages.py`, `DB/AgentRuns_DB.py`, `DB/automatic_work.py`, and `UI/Console_Modules/{session,agent,message}.py`. Extend `Tests/Chat/test_message_metadata.py`, `test_console_turn_grouping.py`, `test_console_fleet_wake.py`, `test_console_fleet_wake_safety.py`, `test_automatic_work_lineage.py`, `test_console_queued_delegation.py`, `test_console_chat_store.py`, `test_console_chat_fork_persistence.py`, `test_console_agent_bridge.py`, `test_console_message_actions.py`, `test_progress_wakes.py`, `Tests/DB/test_queued_agent_delegation.py`, `Tests/UI/test_console_temporary_save_copy.py` and `test_console_fleet_history_navigation.py`.
 
 **Interfaces:**
@@ -410,6 +417,8 @@ assert saved_transcript_after_late_wake == saved_transcript_at_promotion
 - [ ] **Step 7: Review and checkpoint.** Check every parent assumption, recovery path and provider-history builder. Record execution and delivery outcomes, update relevant architecture docs and checkpoint scoped files only.
 
 ### Task 6: Expose targets and saved-result state, then qualify the whole path
+
+> **Delivery (2026-12-23):** TASK-41286.
 
 **Files:** Modify the existing composer bar, prompt-queue modal and `UI/Console_Modules/{prompt_queue,composer_run_controls}.py`; minimal `chat_screen.py` wiring. Extend `Tests/UI/test_console_prompt_queue.py`, `test_console_prompt_queue_modal.py`, and the native-hierarchy integration harness used there. Update `Docs/User_Guide/console.md`, `Docs/Architecture/{console,agent-runtime}.md` and affected token-backed source styles only when necessary.
 
