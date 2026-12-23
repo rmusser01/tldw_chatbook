@@ -2465,7 +2465,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-23, TASK-48402 review round 7 (same rule): 4317 -> 4323 (+6),
     # exact. Fences are cut in one linear loop instead of one recursion per
     # fence, and a wrap-up reply cut off inside a fence drops the fragment.
-    "tldw_chatbook/Agents/agent_runtime.py": 4323,
+    # 2026-12-23, TASK-48402 review round 8 (same rule): 4323 -> 4326 (+3),
+    # exact. The fence cut checks a tag's line before searching for its close,
+    # and a padded tag line counts as a cut-off fence (import re for both).
+    "tldw_chatbook/Agents/agent_runtime.py": 4326,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.

@@ -9,7 +9,7 @@ labels:
 priority: medium
 assignee:
 - '@claude'
-updated_date: 2026-12-23 07:44
+updated_date: 2026-12-23 10:23
 ---
 
 ## Description
@@ -56,6 +56,14 @@ Implemented: a budget-exhausted run's closing text never shows a tool-call fence
 - User Guide (Nit). The budget paragraph names the four limits that ask for a summary (token, wall-clock, model turns, steps), says the per-tool-call limit does not, and that none is asked for in an automatic-goal run, while a provider continuation is in flight, or after a stop.
 - Tests (red at e8f6ef73a4): Tests/Agents/test_agent_runtime.py::test_a_turn_of_a_thousand_fences_keeps_its_answer (RecursionError there), Tests/Agents/test_agent_service.py::test_a_thousand_fences_end_on_the_answer_not_a_provider_error (RUN_ERROR there), and the cut-off case of test_a_budget_wrap_up_never_closes_on_a_tool_fence; its new bad-json and look-alike cases pin what stays text. Mutations: the recursion restored turns both thousand-fence tests red; the wrap-up without strip_trailing_open_fence turns cut-off red.
 - Pin: agent_runtime.py 4,317 -> 4,323 (+6), dated.
+
+**Review round 8 (2026-12-23).**
+- Still quadratic (Nit, mine). Round 7's 'the pass is linear' was wrong: a tag whose line holds more than whitespace cannot parse, yet the loop searched for its newline and close anyway, each search running to the end of the text. ```tool_call repeated with no line end took 199 ms at 32k tags and about 1.4 s at 100k; with one line end and a close at the very end, 100k tags took 6.5 s. The suggested stop at a tag with no newline and close fixes the first shape but not the second (a first cut of this round with only that stop left the far-close case red, and was amended before review). Instead the loop now checks the tag line first, with the parser's own rule (only whitespace before the LF, a regex matched at the tag), and searches for a close only after a tag line the parser takes. Each tag then costs its padding, and each close search ends at the next tag, so the pass is linear for every shape: 100k tags of each shape take 26 to 31 ms, and closed bad-JSON fences 8k / 16k / 32k / 100k take 18.7 / 41.9 / 79.1 / 256.9 ms. The reviewer's generator (60,044 cases) finds 0 mismatches against the recursive version, and the regex's whitespace class matches str.isspace on every code point.
+- Padded tag line (Nit). strip_trailing_open_fence took a tag followed by spaces (```tool_call plus padding, then a newline) as a look-alike and left the cut-off fragment raw, while the parser and the live StreamGate both treat it as a fence. It now skips the tag line's padding first. Decision: the padding rule is StreamGate's (non-line-end whitespace, then a CR or LF or the end), not the parser's (everything up to LF is whitespace): the two agree on the padded case, and the gate's rule also keeps the old handling of a bare CR after the tag, which the parser's rule would have left raw. Over 60,044 generated cases the helper's output changes only where the tag is padded.
+- Prose after a fence that never closes (Nit, kept). A wrap-up reply such as 'So far: 43.' + an unclosed fence + 'The answer is 43.' closes on 'So far: 43.': the fragment goes with everything after it. That is intended, because the live StreamGate hides everything after the first confirmed fence while streaming, so the closing text matches what the reader saw; the case is now pinned. The User Guide's budget paragraph says a cut-off call shows only the text before it (it said 'around it').
+- Test (Nit): test_a_turn_of_a_thousand_fences_keeps_its_answer also asserts console_replace_stream.
+- Tests (red at 782cbaf96e): Tests/Agents/test_agent_runtime.py::test_tags_the_parser_refuses_are_cut_in_linear_time[no-newline|newline-at-end|far-close] (1 s bound; 1.4 / 1.4 / 6.5 s there) and test_a_budget_wrap_up_never_closes_on_a_tool_fence[padded-cut-off]; [unclosed-then-prose] pins the kept behaviour. Mutations: the round-7 newline search restored turns all three linear-time cases red; the old tag-line rule in strip_trailing_open_fence turns padded-cut-off red.
+- Pin: agent_runtime.py 4,323 -> 4,326 (+3), dated.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

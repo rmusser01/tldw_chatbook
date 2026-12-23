@@ -3222,9 +3222,10 @@ limit runs out, the agent is asked once more, with no tools, to sum up, and
 the run ends on that summary. The per-tool-call limit does not ask for one,
 and none is asked for in a run working toward an automatic goal, while a
 provider continuation is in flight, or once you have stopped the run. A tool
-call written into the summary, or one cut off partway, is dropped and only the
-text around it is shown; a summary that is nothing but a tool call ends the
-run without one (or, on a request that offered no tools, on the text kept
+call written into the summary is dropped and only the text around it is
+shown. A call cut off partway is dropped with everything after it, so only
+the text before it is shown. A summary that is nothing but a tool call ends
+the run without one (or, on a request that offered no tools, on the text kept
 beside an earlier call).
 
 Steps accepts **1–199,999**, enough for up to **66,667 turns**. Older
