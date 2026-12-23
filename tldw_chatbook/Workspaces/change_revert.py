@@ -357,10 +357,17 @@ def _restore_nested_rename(
         aside = target.rename(root / f".undo-{uuid4().hex}")
     try:
         _guarded_restore(repo, root, baseline, old_path)
-    except BaseException:
+    except BaseException as error:
         if aside is not None:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            aside.rename(target)
+            try:
+                if target.is_dir() and not target.is_symlink():
+                    target.rmdir()  # only an empty folder git left behind
+                target.parent.mkdir(parents=True, exist_ok=True)
+                aside.rename(target)
+            except OSError:
+                raise OSError(
+                    f"{error}; {new_path} was kept as {aside.name}"
+                ) from error
         raise
     if aside is not None:
         aside.unlink()

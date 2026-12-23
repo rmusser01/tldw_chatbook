@@ -417,3 +417,33 @@ def test_undoing_a_nested_rename_never_deletes_through_a_symlinked_folder(tmp_pa
     assert not outcome.ok and "link" in outcome.error
     assert (root / "bar" / "main.sh").read_text() == _BODY
     assert (root / "foo").is_symlink()
+
+
+@pytest.mark.parametrize("partial", ["file", "empty folder"])
+def test_a_half_finished_git_restore_never_loses_the_new_file(
+    tmp_path, monkeypatch, partial
+):
+    before, change = (
+        ({"foo": _BODY}, _file_into_folder)
+        if partial == "file"
+        else ({"foo/a.txt": _BODY}, _file_out_of_folder)
+    )
+    root, revert, paths = _swap_turn(tmp_path, before, change)
+
+    def fail(self, commit, paths):
+        if partial == "file":
+            (root / "foo").rmdir()
+            (root / "foo").write_text("half")
+        else:
+            (root / "foo").mkdir()
+        raise ChangeTrackingError("disk full")
+
+    monkeypatch.setattr(ShadowRepo, "restore_paths", fail)
+    [outcome] = revert(*paths)
+
+    assert not outcome.ok and "disk full" in outcome.error
+    kept = list(root.glob(".undo-*"))
+    if partial == "file":
+        assert kept[0].name in outcome.error and kept[0].read_text() == _BODY
+    else:
+        assert not kept and (root / "foo").read_text() == _BODY
