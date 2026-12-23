@@ -233,15 +233,10 @@ class RoleplayItemList(OptionList):
         self.set_options(
             [Option(self._content_for(row_id), id=row_id) for row_id in self._rows]
         )
-        self._restore(
-            cursor_id=cursor_id,
-            cursor_index=anchor.cursor_index if anchor is not None else None,
-            top_index=anchor.top_index if anchor is not None else 0,
-        )
+        index, top = (anchor.cursor_index, anchor.top_index) if anchor else (None, 0)
+        self._restore(cursor_id=cursor_id, cursor_index=index, top_index=top)
         if self.option_count and self._new_kind:
-            # A kind switch focuses the list: Enter needs a target. A search or
-            # sort may leave no cursor on purpose (TASK-33910.34).
-            self._new_kind = False
+            self._new_kind = False  # Enter needs a target; a search may owe none.
             if self.has_focus and self.highlighted is None:
                 self.highlighted = 0
         self._apply_pending_active()
