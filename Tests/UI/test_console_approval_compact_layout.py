@@ -286,6 +286,7 @@ async def _verify_every_approval_action_is_painted_and_focusable(
             focused = {host.focused.id} if host.focused in buttons else set()
             for _ in range(8):
                 await pilot.press("tab")
+                await pilot.pause()
                 if host.focused in buttons:
                     _assert_painted(host, card, host.focused)
                     focused.add(host.focused.id)
