@@ -2347,13 +2347,14 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         count = len(self._multi_selection.selected_ids)
         if count > 100:
             return f"{self._multi_selection.status_text} · choose at most 100"
-        # The row verbs act on the focused row, not on the checked set.
+        # The row verbs act on the focused row, not on the checked set. Its name
+        # goes last: a long one is what may be cut off, not the key hints.
         row = self.selected_source or {}
         title = row.get("title") or row.get("name")
         named = f" · Row: {title}" if title else ""
         if self._multi_selection.hidden_count:
-            return f"{self._multi_selection.status_text}{named}  {SOURCE_HINT}"
-        return f"{count} selected, 0 hidden{named}  {SOURCE_HINT}"
+            return f"{self._multi_selection.status_text}  {SOURCE_HINT}{named}"
+        return f"{count} selected, 0 hidden  {SOURCE_HINT}{named}"
 
     def _update_action_buttons(self) -> None:
         """Keep Preview/Check-now in step with this pane's own selection.

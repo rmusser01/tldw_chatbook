@@ -80,7 +80,7 @@ def _render_row(item: dict[str, Any], *, now: datetime | None = None) -> Text:
 
     Appended, never parsed -- see the module docstring. The status-derived
     vocabulary is the filter's own (`_FILTER_OPTIONS`): `new` is "unread",
-    `reviewed` is "read", `ingested` renders read-styled with a marker.
+    `reviewed` is "read", `ingested` renders read-styled, named in words.
 
     Args:
         item: The subscription item to render.
@@ -97,19 +97,18 @@ def _render_row(item: dict[str, Any], *, now: datetime | None = None) -> Text:
         out.append("Ignored · ")
     elif status == "reviewed":
         out.append("Read · ")
+    elif ingested:
+        out.append("Ingested · ", style="dim")
+    # The row clips to one line, so its markers go before the source name.
+    if item.get("is_flagged"):
+        out.append(f"{ArticleListPane._STAR_GLYPH} ", style="yellow")
+    if item.get("queued_for_briefing"):
+        out.append(f"{ArticleListPane._QUEUED_GLYPH} ", style="cyan")
     source = strip_control_characters(str(item.get("source_name") or "unknown source"))
     out.append(source, style="dim")
     stamp = relative_time(effective_date(item), now=now)
     if stamp != "-":
         out.append(f" · {stamp}", style="dim")
-    if item.get("is_flagged"):
-        out.append(f" {ArticleListPane._STAR_GLYPH}", style="yellow")
-    if item.get("queued_for_briefing"):
-        out.append(f" {ArticleListPane._QUEUED_GLYPH}", style="cyan")
-    if ingested:
-        # The spec's "small marker": read-styled rows plus a word, which is
-        # self-explaining in a way a third bare glyph could never be.
-        out.append(" · ingested", style="dim italic")
     out.append("\n")
 
     # One line per headline, whatever the feed sent. `_ArticleRow.render`
