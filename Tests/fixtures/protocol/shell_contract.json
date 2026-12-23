@@ -619,41 +619,41 @@
     "palette": {
       "accent": "#22D3EE",
       "background": "#08111F",
-      "error": "#FF5A6A",
+      "error": "#FE5A6A",
       "foreground": "#D7E8F7",
       "panel": "#0D1626",
       "primary": "#4CC9F0",
       "secondary": "#38BDF8",
       "success": "#39D98A",
       "surface": "#101A2A",
-      "warning": "#FBBF24"
+      "warning": "#FABF24"
     },
     "semantic_colors": {
       "active_fg": "#88DBF5",
       "background": "#08111F",
-      "border": "#5C687A",
-      "control_edge": "#5C687A",
+      "border": "#636A78",
+      "control_edge": "#636A78",
       "focus_accent": "#4CC9F0",
-      "focus_bg": "#224E65",
-      "focus_fg": "#D7E8F7",
+      "focus_bg": "#214E65",
+      "focus_fg": "#DFE1E3",
       "footer_key": "#4CC9F0",
       "panel": "#0D1626",
-      "status_error": "#FF5A6A",
-      "status_error_readable": "#FF919C",
+      "status_error": "#FE5A6A",
+      "status_error_readable": "#FF929C",
       "status_info": "#22D3EE",
-      "status_paused": "#FBBF24",
+      "status_paused": "#FABF24",
       "status_ready": "#39D98A",
-      "status_ready_readable": "#7BE6B1",
+      "status_ready_readable": "#7CE5B1",
       "status_running": "#4CC9F0",
-      "status_warning": "#FBBF24",
-      "status_warning_readable": "#FCD46D",
+      "status_warning": "#FABF24",
+      "status_warning_readable": "#FCD46E",
       "surface": "#101A2A",
       "surface_raised": "#101A2A",
-      "surface_sunken": "#0F1928",
-      "text_disabled": "#5C6878",
+      "surface_sunken": "#00061A",
+      "text_disabled": "#6A717A",
       "text_muted": "#7C8EA6",
-      "text_primary": "#D7E8F7",
-      "value_fg": "#6CE2F4"
+      "text_primary": "#DFE1E3",
+      "value_fg": "#6DE1F3"
     },
     "tokens": {
       "ds-action-focus": {
@@ -698,7 +698,7 @@
       },
       "ds-authority-remote-only": {
         "raw": "$warning",
-        "resolved": "#FBBF24"
+        "resolved": "#FABF24"
       },
       "ds-authority-server": {
         "raw": "$primary",
@@ -710,7 +710,7 @@
       },
       "ds-chat-assistant-accent-dark": {
         "raw": "#ffc473",
-        "resolved": "#ffc473"
+        "resolved": "#FFC473"
       },
       "ds-chat-assistant-accent-light": {
         "raw": "#704000",
@@ -718,23 +718,23 @@
       },
       "ds-chat-rp-action-dark": {
         "raw": "#d7b2ff",
-        "resolved": "#d7b2ff"
+        "resolved": "#D7B2FF"
       },
       "ds-chat-rp-action-light": {
         "raw": "#5e3578",
-        "resolved": "#5e3578"
+        "resolved": "#5E3578"
       },
       "ds-chat-rp-speech-dark": {
         "raw": "#8bd5ff",
-        "resolved": "#8bd5ff"
+        "resolved": "#8BD5FF"
       },
       "ds-chat-rp-speech-light": {
         "raw": "#004d6d",
-        "resolved": "#004d6d"
+        "resolved": "#004D6D"
       },
       "ds-chat-rp-strong-dark": {
         "raw": "#fff0a6",
-        "resolved": "#fff0a6"
+        "resolved": "#FFF0A6"
       },
       "ds-chat-rp-strong-light": {
         "raw": "#665000",
@@ -742,11 +742,11 @@
       },
       "ds-chat-rp-thought-dark": {
         "raw": "#2dd4bf",
-        "resolved": "#2dd4bf"
+        "resolved": "#2DD4BF"
       },
       "ds-chat-rp-thought-light": {
         "raw": "#0b5d4a",
-        "resolved": "#0b5d4a"
+        "resolved": "#0B5D4A"
       },
       "ds-chat-settings-width": {
         "raw": "176",
@@ -758,15 +758,15 @@
       },
       "ds-chat-user-accent-dark": {
         "raw": "#8bd5ff",
-        "resolved": "#8bd5ff"
+        "resolved": "#8BD5FF"
       },
       "ds-chat-user-accent-light": {
         "raw": "#004d6d",
-        "resolved": "#004d6d"
+        "resolved": "#004D6D"
       },
       "ds-column-line": {
         "raw": "$tldw-boundary",
-        "resolved": "#5C687A"
+        "resolved": "#636A78"
       },
       "ds-console-composer-height": {
         "raw": "1",
@@ -774,7 +774,7 @@
       },
       "ds-console-frame": {
         "raw": "#6f7782",
-        "resolved": "#6f7782"
+        "resolved": "#6F7782"
       },
       "ds-console-workspace-grid-height": {
         "raw": "1fr",
@@ -786,7 +786,7 @@
       },
       "ds-control-edge": {
         "raw": "$tldw-boundary",
-        "resolved": "#5C687A"
+        "resolved": "#636A78"
       },
       "ds-control-height": {
         "raw": "3",
@@ -834,7 +834,7 @@
       },
       "ds-disabled-bg": {
         "raw": "$surface-darken-1",
-        "resolved": "#0F1928"
+        "resolved": "#00061A"
       },
       "ds-duration-fast": {
         "raw": "0.2s",
@@ -858,11 +858,11 @@
       },
       "ds-focus-bg": {
         "raw": "$block-cursor-blurred-background",
-        "resolved": "#224E65"
+        "resolved": "#214E65"
       },
       "ds-focus-fg": {
         "raw": "$ds-text-primary",
-        "resolved": "#D7E8F7"
+        "resolved": "#DFE1E3"
       },
       "ds-focus-list-tint": {
         "raw": "12%",
@@ -894,7 +894,7 @@
       },
       "ds-grid-line": {
         "raw": "$tldw-boundary",
-        "resolved": "#5C687A"
+        "resolved": "#636A78"
       },
       "ds-height-auto": {
         "raw": "auto",
@@ -926,11 +926,11 @@
       },
       "ds-hover-bg": {
         "raw": "$surface-lighten-1",
-        "resolved": "#1C2535"
+        "resolved": "#1F293A"
       },
       "ds-hover-fg": {
         "raw": "$ds-text-primary",
-        "resolved": "#D7E8F7"
+        "resolved": "#DFE1E3"
       },
       "ds-input-focus-accent": {
         "raw": "$primary",
@@ -938,7 +938,7 @@
       },
       "ds-input-focus-bg": {
         "raw": "$ds-focus-bg",
-        "resolved": "#224E65"
+        "resolved": "#214E65"
       },
       "ds-input-focus-border": {
         "raw": "$primary",
@@ -1410,7 +1410,7 @@
       },
       "ds-source-role-editable-target": {
         "raw": "$warning",
-        "resolved": "#FBBF24"
+        "resolved": "#FABF24"
       },
       "ds-source-role-evidence": {
         "raw": "$accent",
@@ -1458,19 +1458,19 @@
       },
       "ds-status-approval-required": {
         "raw": "$warning",
-        "resolved": "#FBBF24"
+        "resolved": "#FABF24"
       },
       "ds-status-blocked": {
         "raw": "$error",
-        "resolved": "#FF5A6A"
+        "resolved": "#FE5A6A"
       },
       "ds-status-error": {
         "raw": "$error",
-        "resolved": "#FF5A6A"
+        "resolved": "#FE5A6A"
       },
       "ds-status-error-readable": {
         "raw": "$text-error",
-        "resolved": "#FF919C"
+        "resolved": "#FF929C"
       },
       "ds-status-info": {
         "raw": "$accent",
@@ -1478,7 +1478,7 @@
       },
       "ds-status-paused": {
         "raw": "$warning",
-        "resolved": "#FBBF24"
+        "resolved": "#FABF24"
       },
       "ds-status-ready": {
         "raw": "$success",
@@ -1486,7 +1486,7 @@
       },
       "ds-status-ready-readable": {
         "raw": "$text-success",
-        "resolved": "#7BE6B1"
+        "resolved": "#7CE5B1"
       },
       "ds-status-recovered": {
         "raw": "$success",
@@ -1498,15 +1498,15 @@
       },
       "ds-status-unsaved": {
         "raw": "$warning",
-        "resolved": "#FBBF24"
+        "resolved": "#FABF24"
       },
       "ds-status-warning": {
         "raw": "$warning",
-        "resolved": "#FBBF24"
+        "resolved": "#FABF24"
       },
       "ds-status-warning-readable": {
         "raw": "$text-warning",
-        "resolved": "#FCD46D"
+        "resolved": "#FCD46E"
       },
       "ds-surface-inspector": {
         "raw": "$surface",
@@ -1522,11 +1522,11 @@
       },
       "ds-surface-sunken": {
         "raw": "$surface-darken-1",
-        "resolved": "#0F1928"
+        "resolved": "#00061A"
       },
       "ds-text-disabled": {
         "raw": "$text-disabled",
-        "resolved": "#5C6878"
+        "resolved": "#6A717A"
       },
       "ds-text-disabled-readable": {
         "raw": "$text-muted",
@@ -1546,7 +1546,7 @@
       },
       "ds-text-primary": {
         "raw": "$text",
-        "resolved": "#D7E8F7"
+        "resolved": "#DFE1E3"
       },
       "ds-text-strong": {
         "raw": "bold",
@@ -1738,7 +1738,7 @@
       },
       "ds-value-fg": {
         "raw": "$text-accent",
-        "resolved": "#6CE2F4"
+        "resolved": "#6DE1F3"
       },
       "ds-watchlists-artifacts-detail-share": {
         "raw": "8fr",
