@@ -1,7 +1,7 @@
 ---
 id: TASK-48426
 title: Research Radar - Fix the merge-gate review findings
-status: In Progress
+status: Done
 created_date: 2026-12-23 17:50
 labels:
 - research-radar
@@ -41,3 +41,26 @@ ADR required: no, amends ADR-418 (skipped records and page size changes).
 2. Fix it in the shared function and add a regression that fails on the old code.
 3. Rebase onto dev and run the Radar, briefing, picker and repository checks.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Two local reviews replaced Qodo and CodeRabbit, one for analysis and screens and one for collection, storage and backup. Each fix below has a regression that fails on the old code, in `Tests/Subscriptions/test_radar_landing_review.py` or `Tests/UI/test_enhanced_file_dialog_mount.py`, apart from the untitled-paper fallback and the help entry.
+
+- **Policy:** `authorize` turns the runtime policy's `PolicyDeniedError` into the `PermissionError` that a denied check already handles.
+- **Malformed records:** the window after a skipped record starts with `skip_invalid`. Crossref and OpenAlex records are built one at a time, so any malformed one can be skipped. An unreadable arXiv journal DOI becomes no DOI.
+- **Lookup:** `_EXISTING_ITEM` fixes the join order. Without statistics SQLite started from the watch and read its whole history for every record.
+- **Page size:** new watches read 50 records per page. In a 25-day simulation at 40 papers a day, 10 per page ended ten days behind and 50 kept up. At 60 a day, 50 per page was one day behind. Changing only the page size restarts the pages and keeps the completed dates.
+- **Reports and trends:** publication and reopening use the same comparisons. The withheld message has its own heading. A trend needs three matches in both periods.
+- **File picker:** the menus use `PruneSafeSelect`. That class moved from `Widgets` to `Utils`, because the picker library may not import from the widgets layer.
+
+Not changed:
+
+- **Backup size:** the restore check refuses about 22,000 papers. PR 4355 fixes that separately. With both changes, 30,000 papers passed.
+- Deleting a watch gets slow as its history grows, as on dev.
+- A long check holds the sequential scheduler during its pauses between pages.
+- Identifier conflicts cannot be dismissed, and provider responses have no size limit.
+- A report withheld because its evidence changed still uses up its papers.
+
+Checked on 2026-12-23, rebased on dev `acb876154a`: the Radar, briefing, file picker, layer and size-limit tests pass, as do the repository preflight checks. Three tests fail the same way on a clean copy of that dev commit: `test_construct_time_runtime_imports_stay_within_the_allowlist`, `test_destination_action_buttons_explain_their_outcome[watchlists_collections]` and, in this local setup, `test_confirm_coalesces_recent_and_last_dir_into_one_write`. The eight-second import limit failed at 20.6 seconds with the machine at load 130.
+<!-- SECTION:NOTES:END -->
