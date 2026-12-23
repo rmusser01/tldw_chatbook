@@ -1059,13 +1059,11 @@ def test_restore_items_new_only_restores_reviewed(db_with_memberships):
     db.mark_all_read()  # in.example/0 is now reviewed
     db.mark_item_status(ingested, "ingested")  # this one moved past reviewed
 
-    n = db.restore_items_new([marked_read, ingested])
-
-    assert n == 1
+    assert db.restore_items_new([marked_read, ingested]) == [marked_read]
     assert db.get_item_status(marked_read) == "new"
     assert db.get_item_status(ingested) == "ingested"
     # An empty undo batch is a no-op, not an error.
-    assert db.restore_items_new([]) == 0
+    assert db.restore_items_new([]) == []
 
 
 def test_restore_items_new_chunks_batches_bigger_than_the_host_parameter_limit(
@@ -1090,7 +1088,7 @@ def test_restore_items_new_chunks_batches_bigger_than_the_host_parameter_limit(
 
     restored = db.restore_items_new(ids)
 
-    assert restored == len(ids)
+    assert sorted(restored) == sorted(ids)
     assert all(db.get_item_status(item_id) == "new" for item_id in ids)
 
 

@@ -70,6 +70,13 @@ async def test_confirmed_copy_uses_local_owner_and_staging_does_not_send(tmp_pat
     assert staged.body_truncated
 
 
+def test_review_says_when_only_an_excerpt_is_copied():
+    whole = ArticleExcerpt.capture({"title": "Short", "content": "All of it"})
+    cut = ArticleExcerpt.capture({"title": "Long", "content": "a" * 5000})
+    assert "Excerpt only" not in whole.review_text()
+    assert "Excerpt only" in cut.review_text().splitlines()[0]
+
+
 def test_empty_item_does_not_create_empty_copies():
     with pytest.raises(ValueError):
         ArticleExcerpt.capture({"title": "No body"})

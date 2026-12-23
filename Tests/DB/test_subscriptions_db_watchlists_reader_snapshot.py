@@ -41,7 +41,7 @@ def test_mark_read_matches_frozen_search_arrivals_and_starred_scope(db):
     for item_id in stale, unrelated, plain, arrived:
         assert db.get_item_status(item_id) == "new"
     db.mark_item_status(late, "ignored")
-    assert db.restore_items_new([late]) == 0
+    assert db.restore_items_new([late]) == []
     assert db.restore_ignored_item(late)
     assert db.get_item_status(late) == "new"
     db.mark_item_status(late, "ingested")
