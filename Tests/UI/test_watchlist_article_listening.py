@@ -17,6 +17,7 @@ from Tests.UI.test_destination_visual_parity_correction import (
     _visual_destination_harness,
 )
 from tldw_chatbook.Subscriptions.article_listening_audio import MAX_ARTICLE_SECONDS
+from tldw_chatbook.Subscriptions.article_listening_models import ListeningConflict
 from tldw_chatbook.Subscriptions.article_listening_service import (
     BriefListeningPreview,
     ListeningRevision,
@@ -24,10 +25,16 @@ from tldw_chatbook.Subscriptions.article_listening_service import (
 )
 from tldw_chatbook.Subscriptions.item_persist import persist_subscription_item
 from tldw_chatbook.TTS import controlled_wav_profile
+from tldw_chatbook.app_article_listening import install_article_listening
 from tldw_chatbook.UI.Watchlists_Modules import listening_transport
 from tldw_chatbook.UI.Watchlists_Modules.article_list import ArticleListPane
 from tldw_chatbook.UI.Watchlists_Modules.artifacts_pane import ArtifactsPane
+from tldw_chatbook.UI.Watchlists_Modules.listening_palette import (
+    ArticleListeningCommandProvider,
+)
 from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import TreeScope
+from tldw_chatbook.UI.Watchlists_Modules.watchlists_help import watchlists_help
+from tldw_chatbook.UI.Watchlists_Modules.watchlists_listening import _item_issue
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 
 pytestmark = [pytest.mark.ui, pytest.mark.bootstrap_profile]
@@ -264,18 +271,104 @@ async def test_reader_listens_with_a_visible_control_and_contextual_key(
 
 
 @pytest.mark.asyncio
-async def test_reader_explains_missing_output_before_starting(monkeypatch):
-    async with _watchlists(
-        monkeypatch, unavailable="qualified_ffplay_unavailable"
-    ) as state:
+@pytest.mark.parametrize(
+    "code, reason",
+    [
+        ("qualified_ffplay_unavailable", "ffplay 7.1"),
+        ("unsupported_platform", "requires windows"),
+    ],
+)
+async def test_reader_explains_missing_output_before_starting(
+    monkeypatch, code, reason
+):
+    async with _watchlists(monkeypatch, unavailable=code) as state:
         await _open_reader(state)
         screen = state.screen
         assert screen.query("#watchlists-listen-note"), "Reader needs inline readiness"
         note = screen.query_one("#watchlists-listen-note", Static)
-        await _until(lambda: "ffplay" in _text(note).lower())
+        await _until(lambda: reason in _text(note).lower())
         assert screen.query_one("#watchlists-listen", Button).disabled
         await state.pilot.press("l")
         assert state.service.calls == []
+
+        # The palette and F1 do not offer what cannot run here either.
+        state.service.state = ListeningSnapshot(
+            phase="paused",
+            revision=state.service.state.revision,
+            actions=frozenset({"resume", "stop"}),
+        )
+        state.host.services = state.app.services
+        provider = ArticleListeningCommandProvider(screen)
+        await provider.startup()
+        assert [str(hit.match_display) async for hit in provider.discover()] == [
+            "Stop article listening"
+        ]
+
+        async def broken_check():
+            raise OSError
+
+        monkeypatch.setattr(listening_transport, "output_issue", broken_check)
+        provider = ArticleListeningCommandProvider(screen)
+        await provider.startup()
+        assert [str(hit.match_display) async for hit in provider.discover()] == [
+            "Stop article listening"
+        ]
+        help_keys = watchlists_help("items", None).state.shortcuts
+        assert "l" not in dict(help_keys) and "j/k" in dict(help_keys)
+        assert "l" in dict(watchlists_help("items", None, True).state.shortcuts)
+
+        await _open_brief(state)
+        brief_note = screen.query_one("#artifacts-listening-note", Static)
+        await _until(lambda: reason in _text(brief_note).lower())
+        assert not _text(screen.query_one("#artifacts-citation-listen-note", Static))
+
+
+@pytest.mark.parametrize(
+    "item, body, reason",
+    [
+        ({"backend": "server"}, "Saved prose", "Switch to Local"),
+        (
+            {"backend": "local", "content_kind": "change", "content_format": "text"},
+            "Saved prose",
+            "Change reports are unavailable",
+        ),
+        ({"backend": "local"}, " ", "No saved body"),
+        ({"backend": "local"}, "Saved prose", ""),
+    ],
+)
+def test_items_that_cannot_be_read_aloud_say_why(item, body, reason):
+    issue = _item_issue(item, body)
+    assert (reason in issue) if reason else issue == ""
+
+
+@pytest.mark.asyncio
+async def test_a_held_skip_or_retry_buys_one_article(monkeypatch):
+    async with _watchlists(monkeypatch) as state:
+        screen, pilot, service = state.screen, state.pilot, state.service
+        monkeypatch.setattr(listening_transport, "START_GUARD_SECONDS", 30)
+        for number, (action, button) in enumerate(
+            (("skip", "skip"), ("retry", "primary")), 1
+        ):
+            for revision in (1, 2):
+                service.state = ListeningSnapshot(
+                    phase="preparing" if action == "skip" else "paused",
+                    revision=ListeningRevision("owner", number, "q", revision, "e"),
+                    actions=frozenset({action, "clear"}),
+                    error=None if action == "skip" else "article_at_end",
+                )
+                strip = screen.query_one("#wl-listening")
+                await _until(lambda: strip._revision == service.state.revision)
+                if revision == 1:
+                    strip._start_guard = 0
+                    widget = screen.query_one(f"#wl-listening-{button}", Button)
+                    await _until(lambda: widget.region.width > 0)
+                    widget.focus()
+                await pilot.press("enter")
+                await _until(lambda: len(service.calls) == number)
+        await pilot.pause()
+        assert [call[0] for call in service.calls] == ["skip", "retry"]
+        detail = screen.query_one("#wl-listening-detail", Static)
+        assert "This article has finished" in _text(detail)
 
 
 @pytest.mark.asyncio
@@ -489,10 +582,9 @@ async def test_transport_projects_progress_and_recovery_without_losing_focus(
 
 @pytest.mark.asyncio
 async def test_global_palette_uses_the_live_owner_from_another_screen(monkeypatch):
-    from tldw_chatbook.app import ArticleListeningCommandProvider
-
     provider_class = ArticleListeningCommandProvider
     async with _watchlists(monkeypatch) as state:
+        install_article_listening(state.app, state.db)
         assert provider_class in state.app.COMMANDS
         revision = ListeningRevision("owner", 1, "queue", 7, "entry")
         state.service.state = ListeningSnapshot(
@@ -675,6 +767,8 @@ async def test_a_repeated_press_never_starts_audio_or_drops_focus(monkeypatch):
         await _until(lambda: screen.focused is primary)
         await pilot.press("enter")
         assert service.calls == [("pause", revision)]
+        # A press still queued on a busy machine must not start a new 600 s guard.
+        monkeypatch.setattr(listening_transport, "START_GUARD_SECONDS", 0)
         screen.query_one("#wl-listening")._start_guard = 0
         await pilot.press("enter")
         await _until(lambda: service.calls[-1] == ("play_again", revision))
@@ -735,6 +829,21 @@ async def test_refused_listen_is_a_notice_and_a_preview_crash_is_contained(monke
         assert any(limit in text for text, _ in notices)
         assert all(options.get("markup") is False for _, options in notices)
         assert not screen.query_one("#wl-listening").display
+
+        # A saved article must not hide that a different one was refused.
+        async def refuse_beside_saved(*args, **kwargs):
+            raise ListeningConflict("article_audio_limit")
+
+        monkeypatch.setattr(service, "listen", refuse_beside_saved)
+        notices.clear()
+        service.state = ListeningSnapshot(
+            phase="paused",
+            revision=replace(service.state.revision, revision=3, entry_id="saved"),
+            actions=frozenset({"resume", "clear"}),
+        )
+        await _until(lambda: screen.query_one("#wl-listening").display)
+        await _click(screen, pilot, "#watchlists-listen")
+        await _until(lambda: any("too long" in text for text, _ in notices))
         await _open_brief(state)
         note = screen.query_one("#artifacts-listening-note", Static)
         await _until(lambda: "Article listening failed" in _text(note))

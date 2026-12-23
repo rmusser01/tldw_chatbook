@@ -62,7 +62,7 @@ async def close_listening_first(app, owners) -> None:
 
 
 def start_article_listening(app):
-    """Install listening after the first frame; it loads eight modules (ADR-097)."""
+    """Install listening after the first frame; it loads nine modules (ADR-097)."""
     if app.exit_started():
         return
     listening = install_article_listening(app, app.subscriptions_db)
@@ -134,6 +134,10 @@ def install_article_listening(app, db):
         profiles = await app._ensure_tts_profile_service() if bound else None
         return app.tts_service, profiles
 
+    from .UI.Watchlists_Modules.listening_palette import ArticleListeningCommandProvider
+
+    # On this app only: naming it in ``TldwCli.COMMANDS`` would load it at start-up.
+    app.COMMANDS = app.COMMANDS | {ArticleListeningCommandProvider}
     app.article_listening_service = ArticleListeningService(
         lambda: ArticleListeningStore(db, current_authority=authorize),
         root,

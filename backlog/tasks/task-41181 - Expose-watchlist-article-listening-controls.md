@@ -67,4 +67,5 @@ Rebased onto dev on top of TASK-41180. The controls were replayed on dev's resiz
 
 Checked in the real app on macOS with a throwaway profile whose version 4 database was written by dev: it upgraded to version 5 with every article kept, Listen and the briefing controls were off and said why, a title containing markup showed literally, deleting a source worked, and the app quit normally. Playback on Windows was not run for this rebase.
 2026-12-23: the too-long message and the User Guide now state the 30-minute limit.
+2026-12-23 review fixes: every start action and Skip share the one-second guard; an excerpt note no longer claims to know an unknown source; a finished article says to choose Skip or Clear; F1 and the palette offer listening only where it can work; the palette command is registered when the service is installed, so it adds nothing to start-up; new messages cover an unusable drive, a too-long citation and the speech provider's refusals (key, rate limit, outage, rejected request). Kept on purpose: `l` and Clear act without a confirmation.
 <!-- SECTION:NOTES:END -->

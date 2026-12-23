@@ -8,6 +8,25 @@ from textual.command import Hit, Hits, Provider
 class ArticleListeningCommandProvider(Provider):
     """Live controls for Watchlists audio from any destination."""
 
+    _issue = ""
+
+    async def startup(self) -> None:
+        """Check the output once per palette, and only when Resume is on offer."""
+        from .listening_transport import (
+            LOCAL_ERRORS,
+            listening_reason,
+            listening_service,
+            output_issue,
+        )
+
+        service = listening_service(self.app)
+        if service is not None and "resume" in service.snapshot().actions:
+            try:
+                self._issue = await output_issue()
+            except LOCAL_ERRORS:
+                # Pause and Stop must stay listed when the check itself fails.
+                self._issue = listening_reason("article_audio_unavailable")
+
     def _commands(self):
         from .listening_transport import audio_host_notice, listening_service
 
@@ -26,7 +45,7 @@ class ArticleListeningCommandProvider(Provider):
                 "Stop output and keep the saved position.",
             ),
         ):
-            if action in snapshot.actions:
+            if action in snapshot.actions and not (action == "resume" and self._issue):
                 if action == "resume" and (notice := audio_host_notice(self.app)):
                     help_text += " " + notice
                 yield (

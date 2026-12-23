@@ -52,20 +52,23 @@ _REASONS = {
     "missing_item": "The cited item is no longer available.",
     "empty_body": "No saved body to read.",
     "unsupported_content": "Only saved article bodies can be read aloud.",
+    "too_long": "This article is too long to read aloud. The limit is about 30 minutes of speech.",
     "unsupported_platform": "Article listening requires Windows.",
     "unsupported_audio_route": "Use the default Windows audio output for article listening.",
-    "qualified_ffplay_unavailable": "Install the supported ffplay build on the Chatbook computer.",
+    "qualified_ffplay_unavailable": "Install ffplay 7.1 essentials (the gyan.dev build) on the Chatbook computer.",
     "player_containment_unavailable": "The player could not start safely. Check the ffplay setup and retry.",
     "article_conversion_unavailable": "Audio conversion is unavailable. Check the audio dependencies.",
     "article_audio_missing": "Saved audio is missing. Regenerate to start at the beginning.",
     "article_audio_corrupt": "Saved audio is damaged. Regenerate to start at the beginning.",
+    "article_at_end": "This article has finished. Choose Skip or Clear.",
     "explicit_regeneration_required": "Regenerate the saved audio to start at the beginning.",
     "article_audio_disk_full": "Free space in the Chatbook profile and retry.",
+    "article_audio_effects_unqualified": "Article listening needs the Chatbook profile on an NTFS drive.",
     "article_audio_database_unavailable": "Article listening storage is unavailable. Check the profile and retry.",
     "article_audio_storage_unavailable": "Article listening storage is unavailable. Check the profile and retry.",
     "article_audio_limit": "This article is too long to read aloud. The limit is about 30 minutes of speech.",
-    "article_text_limit": "This article is too long to read aloud.",
-    "article_chunk_limit": "This article is too long to read aloud.",
+    "article_text_limit": "This article is too long to read aloud. The limit is about 30 minutes of speech.",
+    "article_chunk_limit": "This article is too long to read aloud. The limit is about 30 minutes of speech.",
     "article_kokoro_engine_unbound": "Kokoro voices cannot read articles aloud yet. Choose another speech voice in Settings.",
     "article_speed_unavailable": "This speech provider can only read articles at normal speed. Set its speed to 1 in Settings.",
     "listening_article_limit": "This article is too long to read aloud. The limit is about 30 minutes of speech.",
@@ -74,6 +77,10 @@ _REASONS = {
     "listening_busy": "Article listening is busy, or in use by another Chatbook window. Try again shortly.",
     "listening_revision_changed": "Listening changed in the meantime. Check what is shown, then try again.",
     "checkpoint_unconfirmed": "The latest position could not be saved. Check free disk space, then retry.",
+    "speech_authentication_failed": "The speech provider refused the request. Check the API key in Settings and the account's quota, then retry.",
+    "speech_rate_limited": "The speech provider's limit was reached. Wait a while, then retry.",
+    "speech_service_unavailable": "The speech provider is not available right now. Try again later.",
+    "speech_request_rejected": "The speech provider rejected the request. Check the speech voice and model in Settings.",
     "listening_voice_changed": "The saved voice changed. Restore that voice before retrying.",
     "listening_voice_unavailable": "Check the default speech voice in Settings, then retry.",
     "listening_voice_unbound": "Choose a supported, explicit speech voice in Settings.",
@@ -348,9 +355,12 @@ class ListeningTransport(Vertical):
             "wl-listening-skip": "skip",
             "wl-listening-clear": "clear",
         }.get(event.button.id)
-        if action in START_ACTIONS and monotonic() < self._start_guard:
-            # Also outlast a held key, which repeats faster than the guard.
+        if action in START_ACTIONS or action == "skip":
+            # Every press extends the guard, so a held key acts only once. Each
+            # skip or retry can buy speech for the article it starts.
+            guarded = monotonic() < self._start_guard
             self._start_guard = monotonic() + START_GUARD_SECONDS
-            return
+            if guarded:
+                return
         if action is not None:
             self.post_message(ListeningTransportRequested(action, self._revision))

@@ -45,6 +45,7 @@ if TYPE_CHECKING:
 _NO_SERVICE = "Article listening is unavailable in this profile."
 _FEED_TEXT = "Reads the saved feed text, which may be an excerpt."
 _SAVED_TEXT = "Reads the saved article body."
+_UNKNOWN_TEXT = "Reads the saved text, which may be an excerpt."
 _CHECKING_ARTICLE = "Checking saved article…"
 _BRIEF_LABELS = {
     "play": "Play cited excerpts",
@@ -358,11 +359,13 @@ class WatchlistsListening:
                 # optional check must never delay its Open or read receipt.
                 self._check_reader_availability(item)
             issue = self._reader_issue(snapshot)
-            item = item or {}
+            source_type = (item or {}).get("source_type")
             copy = issue or (
                 _FEED_TEXT
-                if item.get("source_type") in {"rss", "atom", "json_feed", "podcast"}
+                if source_type in {"rss", "atom", "json_feed", "podcast"}
                 else _SAVED_TEXT
+                if source_type
+                else _UNKNOWN_TEXT  # opened from a citation outside the list
             )
             button.disabled = bool(issue)
             update_listening_note(note, " ".join(filter(None, (copy, host))))
@@ -450,7 +453,7 @@ class WatchlistsListening:
                 "Resumes the current article. The saved queue stays in place. " + copy
             )
         elif preview and snapshot and "retry" in snapshot.actions and not available:
-            copy += ". Use Retry in the listening bar"
+            copy = copy.rstrip(".") + ". Use Retry in the listening bar."
         update_listening_note(note, " ".join(filter(None, (copy, host))))
         try:
             listen = pane.query_one("#artifacts-listen-citation", Button)
@@ -459,7 +462,10 @@ class WatchlistsListening:
             return
         citation_issue = issue or self._citation_issue(pane.highlighted_citation())
         listen.disabled = bool(citation_issue)
-        update_listening_note(reason, " ".join(filter(None, (citation_issue, host))))
+        # The briefing's own note already gives a reason that covers both.
+        update_listening_note(
+            reason, "" if issue else " ".join(filter(None, (citation_issue, host)))
+        )
 
     def _guidance_key(self, service, briefing_id, snapshot) -> tuple:
         return (
@@ -553,7 +559,7 @@ class WatchlistsListening:
                 if not await screen.app.push_screen_wait(
                     ConfirmationDialog(
                         title="Replace saved listening?",
-                        message=_preview_copy(preview)
+                        message=_preview_copy(preview).rstrip(".")
                         + ". This replaces the saved queue and its position.",
                         confirm_label="Replace and play",
                     )
@@ -633,7 +639,15 @@ class WatchlistsListeningMixin:
         self._listening.transport(event)
 
     def _reader_verb_blocked(self) -> bool:
-        """Keep Read verbs scoped to Local Read outside editable text."""
+        """Whether a Read-tab verb key (`l`/`m`/`a`/`u`) must do nothing.
+
+        The same two guards `_navigate_item` applies — see its docstring for
+        the full rationale: typing in an `Input` or editable `TextArea` is
+        typing, not a verb (defensive against a future `priority=True` edit);
+        and read-state writes are scoped to the Read tab, where the affected
+        items are actually visible (off-tab writes would silently rewrite
+        rows the user cannot see).
+        """
         focused = self.focused
         if isinstance(focused, Input) or (
             isinstance(focused, TextArea) and not focused.read_only

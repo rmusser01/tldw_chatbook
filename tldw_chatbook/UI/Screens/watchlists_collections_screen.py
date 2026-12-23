@@ -13618,7 +13618,8 @@ class WatchlistsCollectionsScreen(WatchlistsListeningMixin, BaseAppScreen):
 
     def action_show_workbench_help(self) -> None:
         """Show the focused Watchlists shortcuts through the global F1 action."""
-        self.app.push_screen(watchlists_help(self.active_section, self.focused))
+        can_listen = self._listening.reader_key_available()
+        self.app.push_screen(watchlists_help(self.active_section, self.focused, can_listen))
 
     def action_show_help(self) -> None:
         """Show the quick keyboard reference."""

@@ -53,7 +53,9 @@ def source_table_focused(section: str, focused: object) -> bool:
     )
 
 
-def watchlists_help(section: str, focused: object) -> WorkbenchHelpPanel:
+def watchlists_help(
+    section: str, focused: object, can_listen: bool = False
+) -> WorkbenchHelpPanel:
     """Build the F1 panel before the modal takes focus."""
     shortcuts = (("n", "New source"), ("?", "Quick help"))
     notes = (_SETUP, _SECTIONS)
@@ -63,7 +65,8 @@ def watchlists_help(section: str, focused: object) -> WorkbenchHelpPanel:
         notes += ("Click a checkbox to select. Click a name to focus the row.",)
         shortcuts = SOURCE_SHORTCUTS + shortcuts
     elif section == "items":
-        shortcuts = _READER + shortcuts
+        reader = tuple(row for row in _READER if can_listen or row[0] != "l")
+        shortcuts = reader + shortcuts
     return WorkbenchHelpPanel(
         WorkbenchHelpState(
             route_id="watchlists_collections",
