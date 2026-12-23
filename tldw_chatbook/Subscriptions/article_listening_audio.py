@@ -568,6 +568,25 @@ def _require_reconstructible(provider: str, speed: float) -> None:
         raise ArticleSpeechError("article_speed_unavailable")
 
 
+def check_speakable(text: str, voice: FrozenVoice) -> list[str]:
+    """Return the pieces to synthesize, or refuse what no request could finish."""
+    _require_reconstructible(voice.provider, voice.speed)
+    _require_bounded(voice.provider)
+    chunks = article_chunks(text)
+    _check_length(sum(map(_speech_length, chunks)), voice.speed)
+    if _digest([text, asdict(voice)]) in _PAID_TOO_LONG:
+        raise ArticleSpeechError("article_audio_limit")
+    return chunks
+
+
+def storage_needed(chunks: list[str], voice: FrozenVoice) -> int:
+    """Estimate the bytes one saved WAV of these pieces takes."""
+    characters = sum(map(_speech_length, chunks))
+    seconds = characters / SPEECH_CHARACTERS_PER_SECOND / voice.speed
+    # As much room a second as the slowest voice the file limit allows.
+    return int(seconds * MAX_ARTICLE_AUDIO_BYTES / MAX_ARTICLE_SECONDS) + _WAV_OVERHEAD
+
+
 class ArticleListeningAudio:
     """Prepare one source-owned artifact at a time for this profile; never starts output."""
 
@@ -780,23 +799,15 @@ class ArticleListeningAudio:
             if artifact is not None:
                 self.attached_session = assets.attached_session
                 return artifact
-            _require_reconstructible(entry.voice.provider, entry.voice.speed)
-            _require_bounded(entry.voice.provider)
-            chunks = await asyncio.to_thread(article_chunks, entry.text)
-            characters = sum(map(_speech_length, chunks))
-            _check_length(characters, entry.voice.speed)
-            too_long = _digest([entry.text, asdict(entry.voice)])
-            if too_long in _PAID_TOO_LONG:
-                raise ArticleSpeechError("article_audio_limit")
+            chunks = await asyncio.to_thread(check_speakable, entry.text, entry.voice)
             check()
             if reason := await self.readiness():
                 raise ArticleSpeechError(reason)
             if not conversion_available():
                 raise ArticleSpeechError("article_conversion_unavailable")
-            seconds = characters / SPEECH_CHARACTERS_PER_SECOND / entry.voice.speed
-            # As much room a second as the slowest voice the file limit allows.
-            size = int(seconds * MAX_ARTICLE_AUDIO_BYTES / MAX_ARTICLE_SECONDS)
-            await asyncio.to_thread(assets.require_storage, size + _WAV_OVERHEAD)
+            await asyncio.to_thread(
+                assets.require_storage, storage_needed(chunks, entry.voice)
+            )
             check()
             if self.speech_services is not None:
                 self.tts, self.profiles = await self.speech_services(entry.voice)
@@ -814,6 +825,7 @@ class ArticleListeningAudio:
                 raise ListeningConflict("listening_database_changed")
             assembly = ArticleWavAssembly()
             spoken = 0
+            characters = sum(map(_speech_length, chunks))
             if self.progress is not None:
                 self.progress(0, len(chunks))
             for index, chunk in enumerate(chunks, 1):
@@ -904,7 +916,7 @@ class ArticleListeningAudio:
         except (ArticleSpeechError, ListeningConflict, ArticleAudioError) as error:
             if claim is not None and str(error) == "article_audio_limit":
                 # Learned from paid speech; asking again would only pay again.
-                _PAID_TOO_LONG.add(too_long)
+                _PAID_TOO_LONG.add(_digest([entry.text, asdict(entry.voice)]))
             raise
         except ListeningBusy:
             raise ArticleSpeechError("listening_busy") from None

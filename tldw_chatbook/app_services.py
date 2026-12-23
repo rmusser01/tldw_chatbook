@@ -16,7 +16,7 @@ database class.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -638,6 +638,15 @@ def installed_article_listening(app: Any) -> ArticleListeningService | None:
         return app.article_listening_service
     except AttributeError:
         return None
+
+
+async def delete_source(
+    app: Any, source_id: int, *, database: Any, otherwise: Callable[[], Awaitable[bool]]
+) -> bool:
+    """Delete through the listening owner when installed, so its queue stays valid."""
+    if (listening := installed_article_listening(app)) is not None:
+        return await listening.delete_source(source_id, database=database)
+    return await otherwise()
 
 
 async def delete_watchlist(

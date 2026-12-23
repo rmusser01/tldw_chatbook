@@ -252,7 +252,7 @@ from tldw_chatbook.runtime_policy.server_credentials import (
     UnavailableServerCredentialStore,
     build_default_server_credential_store,
 )
-from tldw_chatbook.app_article_listening import install_article_listening
+from tldw_chatbook.app_services import delete_source
 from tldw_chatbook.app_manual_sync import ManualSyncWiringMixin
 from tldw_chatbook.Scheduling.constants import (
     HANDLER_TIMEOUT_SECONDS,
@@ -809,6 +809,7 @@ class ServiceWiringMixin(
     """
 
     services: "ApplicationServices"
+    _delete_watchlist_source = delete_source
 
     @property
     def audio_output(self) -> "AudioOutputOwnership":
@@ -2673,9 +2674,8 @@ class ServiceWiringMixin(
         self._subscriptions_prior_process_boundary = capture_prior_process_boundary(
             subscriptions_db
         )
-        listening = install_article_listening(self, subscriptions_db)
         self.local_watchlists_service = LocalWatchlistsService(
-            db_factory=lambda: subscriptions_db, delete_source=listening.delete_source
+            db_factory=lambda: subscriptions_db, delete_source=self._delete_watchlist_source
         )
         try:
             self.server_watchlists_service = ServerWatchlistsService.from_config(

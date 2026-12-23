@@ -10,7 +10,7 @@ import sqlite3
 import threading
 import time
 from datetime import datetime, timezone
-from functools import cached_property
+from functools import cached_property, partial
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence
 
 from loguru import logger
@@ -1266,10 +1266,11 @@ class LocalWatchlistsService:
 
     async def delete_source(self, source_id: Any) -> dict[str, Any]:
         db = self._db()
-        success = (
-            await self._delete_listening_source(int(source_id), database=db)
+        remove = partial(run_db_off_loop, db, db.delete_subscription, int(source_id))
+        success = await (
+            self._delete_listening_source(int(source_id), database=db, otherwise=remove)
             if self._delete_listening_source
-            else await run_db_off_loop(db, db.delete_subscription, int(source_id))
+            else remove()
         )
         return {
             "success": success,

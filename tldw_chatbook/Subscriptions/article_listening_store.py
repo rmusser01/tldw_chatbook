@@ -701,6 +701,26 @@ class ArticleListeningStore:
                 )
             )
 
+    def has_audio(self, entry: EntryCandidate) -> bool:
+        """Whether a finished recording exists that this unsaved entry would reuse."""
+        voice = asdict(entry.voice)
+        identity = {
+            "item_id": entry.item_id,
+            "speech_hash": _hash(entry.text),
+            "converter": entry.converter,
+            "voice_hash": _hash(_encoded(voice)),
+            "dependency_hash": _hash(_encoded(voice["dependencies"])),
+        }
+        with self.db.artifact_read_snapshot() as c:
+            return bool(
+                c.execute(
+                    "SELECT 1 FROM article_audio WHERE (item_id,profile,speech_hash,"
+                    "converter,voice_hash,dependency_hash)=(?,?,?,?,?,?) "
+                    "AND status='ready' LIMIT 1",
+                    self._identity(identity, self._authority()),
+                ).fetchone()
+            )
+
     def reserve_audio(
         self,
         entry_id: str,

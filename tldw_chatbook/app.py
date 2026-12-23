@@ -826,6 +826,7 @@ class TldwCli(
     """A Textual app for interacting with LLMs."""
 
     _runtime_policy_projection_snapshot: tuple[str, str | None] = ("local", None)
+    article_listening_service = None  # start_article_listening sets it
 
     def action_report_bug(self) -> None:
         """Open the bug report through its lazy app action."""
@@ -3342,9 +3343,6 @@ class TldwCli(
         self.watchlists_operation_coordinator.bind_running_loop()
         self._wire_watchlists_command_service()
         self._bind_tts_service()
-        self._create_deferred_startup_task(
-            self.article_listening_service.restore(), name="restore_article_listening"
-        )
         self._start_backup_maintenance_monitor()
         # TASK-21247: gate CONSTRUCTION, not only start. Reading the lazy
         # property unconditionally paid the ~15-module notes-sync
@@ -4599,6 +4597,8 @@ class TldwCli(
         self._wire_guardian_scheduler_integration()
 
         self._schedule_deferred_startup_work()
+        from .app_article_listening import start_article_listening
+        start_article_listening(self)
         from .Backup_Recovery.profile_open import acknowledge_mounted
 
         self.call_after_refresh(acknowledge_mounted, self)

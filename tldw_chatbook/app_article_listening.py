@@ -61,6 +61,17 @@ async def close_listening_first(app, owners) -> None:
         raise held
 
 
+def start_article_listening(app):
+    """Install listening after the first frame; it loads eight modules (ADR-097)."""
+    if app.exit_started():
+        return
+    listening = install_article_listening(app, app.subscriptions_db)
+    app._publish_application_services()
+    app._create_deferred_startup_task(
+        listening.restore(), name="restore_article_listening"
+    )
+
+
 def install_article_listening(app, db):
     """Install a profile-bound transport without opening speech or touching audio files."""
     from .Subscriptions.article_listening_service import ArticleListeningService

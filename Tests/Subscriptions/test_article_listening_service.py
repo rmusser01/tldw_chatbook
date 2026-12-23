@@ -25,6 +25,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from contextlib import asynccontextmanager
 import os
+import sqlite3
 import subprocess
 import sys
 import time
@@ -571,6 +572,7 @@ async def test_stop_in_padding_exact_end_manual_resume_and_failure_do_not_return
         await service.resume()
         await asyncio.wait_for(service._active.task, 5)
         assert service.snapshot().phase == "paused"
+        assert service.snapshot().actions == {"stop", "skip", "clear"}
         assert store.load_session().foreground.item_id == 1 and output.started.empty()
         await service.skip()
         back = await started(output)
@@ -841,7 +843,8 @@ async def test_large_selection_validates_replacement_and_replay_resets_bookmarks
         assert (
             await service.preview_brief(1, runtime_backend="local")
         ).playable_count == 63
-        await service.play_brief(2, runtime_backend="local", replace=True)
+        with pytest.raises(m.ListeningConflict, match="no_playable_articles"):
+            await service.play_brief(2, runtime_backend="local", replace=True)
         assert store.load_session() == session
         await service.resume()
         assert not output.runs
@@ -1821,9 +1824,224 @@ async def test_clear_and_delete_clean_up_and_leave_later_deletes_ordinary(
         )
         await service.clear()
         assert cleaned == [True] and service._holder is None
+        # Audio is kept for reuse, so deletes stay guarded until it is pruned.
+        assert records.has_saved_listening()
         records.conn.execute("DELETE FROM article_audio")
         records.conn.commit()
         assert not records.has_saved_listening()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("playing", [False, True])
+async def test_refused_article_leaves_the_saved_one_alone(records, tmp_path, playing):
+    """An article that cannot be spoken must not cost the saved position."""
+    with records.transaction() as c:
+        c.execute(
+            "UPDATE subscription_items SET content=? WHERE id=2", ("word " * 6000,)
+        )
+    async with saved_service(records, tmp_path / "root") as (service, store, _, output):
+        await service.clear()
+        await service.listen("local:watchlist_item:1", runtime_backend="local")
+        run = await started(output)
+        run.bookmark = replace(run.bookmark, frame=123)
+        if not playing:
+            await service.pause()
+        with pytest.raises(ValueError, match="article_audio_limit"):
+            await service.listen("local:watchlist_item:2", runtime_backend="local")
+        assert service.snapshot().phase == ("playing" if playing else "paused")
+        assert service.snapshot().error is None and len(output.runs) == 1
+        await service.pause()
+        saved = store.load_session().foreground
+        assert (saved.item_id, saved.bookmark.frame) == (1, 123)
+
+
+@pytest.mark.asyncio
+async def test_full_drive_leaves_the_saved_article_alone(
+    records, tmp_path, monkeypatch
+):
+    from tldw_chatbook.Subscriptions import article_audio_assets
+    from tldw_chatbook.TTS import controlled_wav_profile
+
+    def full(_, size):
+        assert size > 0
+        raise article_audio_assets.ArticleAudioError("article_audio_disk_full")
+
+    async with saved_service(records, tmp_path / "root") as (service, store, _, output):
+        queued = next(e for e in store.load_session().queue if e.item_id == 2)
+        await service.clear()
+        await service.listen("local:watchlist_item:1", runtime_backend="local")
+        await started(output)
+        await service.pause()
+        assert store.has_audio(queued)
+        # A recording made with another voice cannot be replayed from a full drive.
+        records.conn.execute(
+            "UPDATE article_audio SET voice_hash=? WHERE item_id=2", ("b" * 64,)
+        )
+        records.conn.commit()
+        assert not store.has_audio(queued)
+        service._prepare_output = None
+        monkeypatch.setattr(
+            controlled_wav_profile,
+            "controlled_wav_readiness",
+            AsyncMock(return_value=None),
+        )
+        monkeypatch.setattr(
+            article_audio_assets.ArticleAudioAssets, "require_storage", full
+        )
+        with pytest.raises(ValueError, match="article_audio_disk_full"):
+            await service.listen("local:watchlist_item:2", runtime_backend="local")
+        assert store.load_session().foreground.item_id == 1
+
+
+@pytest.mark.asyncio
+async def test_briefing_replaces_a_paused_article_that_has_a_position(
+    records, tmp_path
+):
+    async with saved_service(records, tmp_path / "root") as (service, store, _, output):
+        await service.clear()
+        await service.listen("local:watchlist_item:1", runtime_backend="local")
+        run = await started(output)
+        run.bookmark = replace(run.bookmark, frame=123)
+        await service.pause()
+        await service.play_brief(1, runtime_backend="local", replace=True)
+        await started(output)
+        saved = store.load_session()
+        assert saved.brief_id == 1 and saved.foreground is None
+
+
+@pytest.mark.asyncio
+async def test_real_output_is_checked_before_a_session_is_saved(
+    records, tmp_path, monkeypatch
+):
+    from tldw_chatbook.TTS import controlled_wav_profile
+
+    monkeypatch.setattr(
+        controlled_wav_profile,
+        "controlled_wav_readiness",
+        AsyncMock(return_value="unsupported_platform"),
+    )
+    _, binding, store, voice = setup_store(records)
+    create_private_directory(tmp_path / "root")
+    service = service_type()(
+        store,
+        tmp_path / "root",
+        freeze_voice=AsyncMock(return_value=voice),
+        authorize=lambda: binding[0],
+        output=Output().owner,
+    )
+    try:
+        await service.restore()
+        await service.listen("local:watchlist_item:1", runtime_backend="local")
+        assert service.snapshot().error == "unsupported_platform"
+        assert not records.has_saved_listening() and service._holder is None
+    finally:
+        await service.close()
+
+
+@pytest.mark.asyncio
+async def test_paused_skip_works_after_the_policy_changed(records, tmp_path):
+    async with saved_service(records, tmp_path / "root") as (
+        service,
+        store,
+        binding,
+        output,
+    ):
+        binding[0] = replace(binding[0], policy_epoch=9)
+        service.policy_changed()
+        await asyncio.wait_for(service._retiring_task, 5)
+        await service.skip()
+        await started(output)
+        assert store.load_session().cursor == 1
+
+
+@pytest.mark.asyncio
+async def test_listen_while_finished_audio_is_being_saved(
+    records, tmp_path, monkeypatch
+):
+    """The save already under way finishes, and the new article still starts."""
+    entered, finish = asyncio.Event(), asyncio.Event()
+
+    class Committing(RowAudio):
+        def revoke(self):
+            finish.set()
+            return False
+
+        async def prepare(self, entry_id, **options):
+            if not entered.is_set():
+                entered.set()
+                await finish.wait()
+            return await super().prepare(entry_id, **options)
+
+    monkeypatch.setattr(
+        "tldw_chatbook.Subscriptions.article_listening_audio.ArticleListeningAudio",
+        Committing,
+    )
+    async with saved_service(records, tmp_path / "root") as (service, store, _, output):
+        await service.listen("local:watchlist_item:1", runtime_backend="local")
+        await asyncio.wait_for(entered.wait(), 5)
+        before = store.load_session().revision
+        await service.listen("local:watchlist_item:2", runtime_backend="local")
+        assert store.load_session().revision > before
+        assert store.load_session().foreground.item_id == 2
+
+
+@pytest.mark.asyncio
+async def test_one_failed_write_keeps_the_exact_stop_frame(
+    records, tmp_path, monkeypatch
+):
+    async with saved_service(records, tmp_path / "root") as (service, store, _, output):
+        await service.resume()
+        run = await started(output)
+        run.bookmark = replace(run.bookmark, frame=321)
+
+        def locked(*_args, **_kwargs):
+            raise sqlite3.OperationalError("database is locked")
+
+        monkeypatch.setattr(store, "checkpoint", locked)
+        with pytest.raises(ValueError, match="article_audio_database_unavailable"):
+            await service.skip()
+        assert store.load_session().queue[0].bookmark.frame == 321
+
+
+@pytest.mark.asyncio
+async def test_a_failed_lock_thread_does_not_leave_a_dead_holder(records, tmp_path):
+    async with saved_service(records, tmp_path / "root") as (service, _, _, _output):
+        real, stop = service._holder_task, service._holder_stop
+
+        async def failed():
+            stop.set()
+            await real
+            raise OSError("unlock failed")
+
+        service._holder_task = asyncio.create_task(failed())
+        with pytest.raises(OSError):
+            await service._release_holder()
+        assert service._holder is None and service._holder_task is None
+
+
+@pytest.mark.asyncio
+async def test_delete_shows_a_session_that_another_window_saved(records, tmp_path):
+    with records.transaction() as c:
+        c.execute(
+            "INSERT INTO subscriptions(id,name,type,source) VALUES (2,'b','rss','local')"
+        )
+    _, binding, store, voice = setup_store(records)
+    create_private_directory(tmp_path / "root")
+    service = service_type()(
+        store,
+        tmp_path / "root",
+        freeze_voice=AsyncMock(return_value=voice),
+        authorize=lambda: binding[0],
+    )
+    try:
+        await service.restore()
+        store.replace_session(
+            prepare(store, binding[0], voice, brief=True), expected_revision=None
+        )
+        assert await service.delete_source(2, database=records)
+        assert service.snapshot().phase == "paused"
+    finally:
+        await service.close()
 
 
 @pytest.mark.asyncio
@@ -1866,3 +2084,33 @@ async def test_close_runs_its_own_cleanup_after_an_earlier_failure(records, tmp_
         service._retiring_task = service._retain(failed())
         await service.close()
         assert service._holder_task is None
+
+
+def test_quitting_during_startup_never_installs_listening():
+    from tldw_chatbook.app_article_listening import start_article_listening
+
+    # Anything past the check would fail on this bare object.
+    start_article_listening(SimpleNamespace(exit_started=lambda: True))
+
+
+@pytest.mark.asyncio
+async def test_source_delete_goes_through_listening_only_when_installed(records):
+    from functools import partial
+    from tldw_chatbook.app_services import delete_source
+    from tldw_chatbook.Subscriptions.local_watchlists_service import (
+        LocalWatchlistsService,
+    )
+
+    listening = SimpleNamespace(delete_source=AsyncMock(return_value=True))
+    app = SimpleNamespace(article_listening_service=listening)
+    watchlists = LocalWatchlistsService(
+        db_factory=lambda: records, delete_source=partial(delete_source, app)
+    )
+    source = records.conn.execute("SELECT id FROM subscriptions").fetchone()[0]
+    assert (await watchlists.delete_source(source))["success"]
+    listening.delete_source.assert_awaited_once_with(source, database=records)
+    assert records.get_subscription(source)
+
+    app.article_listening_service = None
+    assert (await watchlists.delete_source(source))["success"]
+    assert not records.get_subscription(source)

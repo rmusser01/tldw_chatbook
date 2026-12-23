@@ -66,9 +66,16 @@ Updated service/output tests, app composition/lifecycle, coordinated deletion/re
 
 Rebased onto dev on top of TASK-41179. `app_audio_shutdown.py` is gone: `app_article_listening.py` now installs the service and closes it first, within five seconds, and dev's shutdown is otherwise unchanged. Ordinary deletes take no listening lock and no policy check when nothing is saved.
 
-An independent review found 22 points. The serious one: the app always built the audio owner without a speech service and refused before opening one, so no new article could ever be spoken; only tests that passed a service in worked. Also fixed: quitting could hang after a failed close; one failed position write blocked all audio until restart; saved audio was never pruned; cleanup errors could block unrelated deletes; Clear left later deletes on the slow path; a deleted article's audio could stay on disk; a second window could stay stuck; Listen again lost the position; other audio discarded speech already bought; Listen right after Stop was refused. ADR-367's sessions note records the resulting rules.
+An independent review found 22 points. The serious one: the app always built the audio owner without a speech service and refused before opening one, so no new article could ever be spoken; only tests that passed a service in worked. Also fixed: quitting could hang after a failed close; one failed position write blocked all audio until restart; saved audio was never pruned; cleanup errors could block unrelated deletes; Clear left later deletes checked against listening even with no saved audio; a deleted article's audio could stay on disk; a second window could stay stuck; Listen again lost the position; other audio discarded speech already bought; Listen right after Stop was refused. ADR-367's sessions note records the resulting rules.
 
 Left as they are: deleting the article that is being prepared waits for its request (up to 60 s), so its text cannot still be on its way out after the delete; Stop, Skip and Clear raise while Listen and Resume report through the snapshot, and the controls handle both; a single article still replaces a completed brief's queue; Resume at the exact end of an article still waits for Skip, as the plan asks.
 
 28 session tests that needed Windows now also run on macOS and Linux with saved rows standing in for the files. Actual file publication and playback on Windows were not rerun after the rebase.
+
+### 2026-12-23 review fixes
+
+- An article that cannot be spoken (too long, unsupported voice, no usable output) is refused before it replaces the saved session. Listen now raises that refusal while a session exists instead of marking the session failed.
+- Skip while paused checks the current policy; a failed output retirement no longer starts the next article; a failed lock thread or database error no longer leaves the service stuck.
+- The service is built and restored after the first screen is drawn, which keeps start-up within the module limit of ADR-097.
+- Clear keeps the audio for reuse, so deletes still check listening until that audio is pruned (seven days or 512 MiB).
 <!-- SECTION:NOTES:END -->

@@ -677,7 +677,9 @@ async def test_app_speech_is_opened_only_when_new_speech_is_needed(
 ):
     """The app has no speech service at start-up; the first article opens it."""
     store, session, root = listening
-    monkeypatch.setattr(api().audio_stitch, "PYDUB_AVAILABLE", True)
+    monkeypatch.setattr(
+        api().ArticleAudioAssets, "require_storage", lambda self, size: None
+    )
     svc, transport = service()
     opened = []
 

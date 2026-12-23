@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 import re
+import sqlite3
 from threading import Event
 from typing import TYPE_CHECKING, Literal
 from functools import wraps
@@ -141,12 +142,15 @@ _REASONS = frozenset(
     player_containment_unavailable player_failed player_retirement_unconfirmed player_start_failed
     player_start_refused previous_player_unconfirmed progress_unavailable qualified_ffplay_unavailable
     resource_retirement_unconfirmed terminal_progress_unconfirmed unsupported_audio_route unsupported_platform
-    startup_deadline_exceeded checkpoint_unconfirmed
+    startup_deadline_exceeded checkpoint_unconfirmed speech_authentication_failed speech_rate_limited
+    speech_service_unavailable speech_request_rejected
 """.split()
 )
 
 
 def _reason(error):
+    if isinstance(error, sqlite3.Error):
+        return "article_audio_database_unavailable"
     if isinstance(error, (ValueError, ListeningBusy)) and len(error.args) == 1:
         value = error.args[0]
         if type(value) is str and value in _REASONS:
@@ -224,6 +228,11 @@ class ArticleListeningService:
             else None
         )
 
+    def _show(self, session):
+        """Show the session as saved, with nothing playing."""
+        self._session = session
+        self._phase = session.transport if session else "empty"
+
     def _clean_audio(self, lease=None):
         """Remove audio nobody needs; a failure waits for the next attempt."""
         from .article_audio_assets import ArticleAudioAssets
@@ -284,8 +293,8 @@ class ArticleListeningService:
             raise
         if saved == shown:
             return False
-        self._session, self._error = saved, None
-        self._phase = saved.transport if saved else "empty"
+        self._show(saved)
+        self._error = None
         return True
 
     def _track_audio_result(self, s, a, updated, audio):
@@ -312,10 +321,14 @@ class ArticleListeningService:
 
     async def _release_holder(self):
         if self._holder_task:
+            task = self._holder_task
             self._holder_stop.set()
-            await asyncio.shield(self._holder_task)
-            self._holder_task = self._holder = self._holder_stop = None
-            self._empty_holder_owner = None
+            try:
+                await asyncio.shield(task)
+            finally:
+                if task.done():
+                    self._holder_task = self._holder = self._holder_stop = None
+                    self._empty_holder_owner = None
 
     def _may_prepare(self, attempt):
         """Other audio only pauses playback; paid speech still finishes and is kept."""
@@ -396,7 +409,9 @@ class ArticleListeningService:
             if current.availability == "missing":
                 actions += ("regenerate",)
             elif self._error:
-                actions += ("retry",)
+                # Retrying a finished article only reports the same end again.
+                if self._error != "article_at_end":
+                    actions += ("retry",)
             else:
                 actions += ("resume",)
         frame = point.frame if point else None
@@ -447,8 +462,7 @@ class ArticleListeningService:
                     self.store = self.store()
                 if self._active is not None:
                     return
-                self._session = await asyncio.to_thread(self.store.load_session)
-                self._phase = self._session.transport if self._session else "empty"
+                self._show(await asyncio.to_thread(self.store.load_session))
                 self._error = None
                 self._ownership_error = False
                 if self._session is not None:
@@ -458,8 +472,7 @@ class ArticleListeningService:
                     if self._closed or self._paused_for_maintenance:
                         await self._release_holder()
                         return
-                    self._session = await asyncio.to_thread(self.store.load_session)
-                    self._phase = self._session.transport if self._session else "empty"
+                    self._show(await asyncio.to_thread(self.store.load_session))
                     if self._session is None and self._empty_holder_owner is None:
                         await self._release_holder()
                 elif await asyncio.to_thread(self.store.db.has_saved_listening):
@@ -516,10 +529,11 @@ class ArticleListeningService:
             point = result.bookmark if result is not None else None
             try:
                 await self._apply_terminal(attempt, result, s, current, point)
-            except ListeningConflict as error:
+            except Exception as error:
                 if attempt.transition == "stop" or self._session is not s:
                     raise
-                # Live admission can expire while the original process is reaping.
+                # Live admission can expire while the original process is reaping,
+                # and one write can fail while the next one succeeds.
                 # Only the original held session may retain its last observation.
                 self._session = await asyncio.to_thread(
                     self.store.pause_held, s, point, owner=attempt.terminal_owner
@@ -661,6 +675,10 @@ class ArticleListeningService:
             # A selected SQLite commit must publish its result, and an in-flight
             # output preparation must hand back its pins before this owner leaves.
             await asyncio.shield(attempt.task)
+            s = self._session
+            if candidate and s and s.incarnation == candidate.observed_incarnation:
+                # Only this owner's own attachment moved the revision on.
+                attempt.candidate = replace(candidate, observed_revision=s.revision)
         if attempt.ambiguous_readiness_pin:
             raise ListeningBusy("pin_retirement_unconfirmed")
         if attempt.run and not attempt.ended:
@@ -800,7 +818,8 @@ class ArticleListeningService:
                 if completion.done():
                     break
                 if not self._eligible(a):
-                    await self._retire_output(a)
+                    if not await self._retire_output(a):
+                        return
                     break
                 await self._save_progress(a, time.monotonic())
             result = completion.result()
@@ -943,6 +962,7 @@ class ArticleListeningService:
         asked = candidate.foreground
         return (
             self._active is None
+            and asked is not None
             and saved is not None
             and self._session.transport != "completed"
             and saved.availability == "ready"
@@ -950,6 +970,43 @@ class ArticleListeningService:
             and (saved.item_id, saved.text, saved.converter, saved.voice)
             == (asked.item_id, asked.text, asked.converter, asked.voice)
         )
+
+    async def _check_speakable(self, candidate):
+        """Refuse what cannot play while the saved position is still in place."""
+        if self._continues(candidate):
+            return
+        from tldw_chatbook.TTS.controlled_wav_profile import controlled_wav_readiness
+        from .article_audio_assets import ArticleAudioAssets
+        from .article_listening_audio import (
+            check_speakable,
+            conversion_available,
+            storage_needed,
+        )
+
+        if self._prepare_output is None:
+            if reason := await controlled_wav_readiness():
+                raise ListeningConflict(reason)
+            if not conversion_available():
+                raise ListeningConflict("article_conversion_unavailable")
+
+        def check():
+            refusal = None
+            for entry in (candidate.foreground, *candidate.queue):
+                if entry is None or entry.item_id is None:
+                    continue
+                try:
+                    chunks = check_speakable(entry.text, entry.voice)
+                    # A finished recording can replay from a full drive.
+                    if self._prepare_output is None and not self.store.has_audio(entry):
+                        ArticleAudioAssets(
+                            self.store, profile_data_root=self.root
+                        ).require_storage(storage_needed(chunks, entry.voice))
+                    return  # The user can skip to it past any other refusal.
+                except ValueError as error:
+                    refusal = refusal or error
+            raise refusal
+
+        await asyncio.to_thread(check)
 
     async def _prepare_candidate(self, ident, brief, authority, voice):
         from .article_speech import CONVERTER, prepare_saved_text
@@ -1036,7 +1093,9 @@ class ArticleListeningService:
         self, request, ident, *, brief, expected_revision, replace_session=False
     ):
         if not self._accept(expected_revision):
-            return
+            if self._closed or self._accept(None):
+                return
+            raise ListeningBusy("listening_busy")
         ticket = None
         epoch = None
         try:
@@ -1054,7 +1113,8 @@ class ArticleListeningService:
                 holder = self._holder
                 s = self._session
                 if s is None:
-                    s = self._session = await asyncio.to_thread(self.store.load_session)
+                    s = await asyncio.to_thread(self.store.load_session)
+                    self._show(s)
                 if request.cancelled:
                     return
                 if brief and s and s.brief_id == ident:
@@ -1084,6 +1144,7 @@ class ArticleListeningService:
             ):
                 return
             candidate = await self._prepare_candidate(ident, brief, authority, voice)
+            await self._check_speakable(candidate)
             async with self._command:
                 if (
                     epoch != (self._epoch, self._admission)
@@ -1121,9 +1182,10 @@ class ArticleListeningService:
                         await self._halt("interrupt", candidate)
                     else:
                         if current.authority != authority:
-                            current = self._session = await asyncio.to_thread(
+                            current = await asyncio.to_thread(
                                 self.store.adopt_session, current, lease=holder
                             )
+                            self._show(current)
                             candidate = await self._prepare_candidate(
                                 ident, brief, authority, voice
                             )
@@ -1137,11 +1199,13 @@ class ArticleListeningService:
                 elif self._active:
                     await self._halt("replace", candidate)
                 else:
-                    self._session = await asyncio.to_thread(
-                        self.store.replace_session,
-                        candidate,
-                        expected_revision=current.revision if current else None,
-                        lease=holder,
+                    self._show(
+                        await asyncio.to_thread(
+                            self.store.replace_session,
+                            candidate,
+                            expected_revision=current.revision if current else None,
+                            lease=holder,
+                        )
                     )
                 if epoch == (self._epoch, self._admission) and ticket.is_current():
                     self._epoch += 1
@@ -1149,6 +1213,9 @@ class ArticleListeningService:
                     ticket = None
         except Exception as error:
             if not request.cancelled and (epoch is None or epoch[1] == self._admission):
+                if self._session is not None and not request.selected:
+                    # The saved article is untouched, so it must not take the blame.
+                    raise ListeningConflict(_reason(error)) from error
                 self._error = _reason(error)
         finally:
             if ticket is not None:
@@ -1181,11 +1248,13 @@ class ArticleListeningService:
     async def _adopt(self, authority, replay=False):
         """Make the saved session this process's own before it plays."""
         if self._adopt_on_resume or self._session.authority != authority or replay:
-            self._session = await asyncio.to_thread(
-                self.store.adopt_session,
-                self._session,
-                lease=self._holder,
-                replay=replay,
+            self._show(
+                await asyncio.to_thread(
+                    self.store.adopt_session,
+                    self._session,
+                    lease=self._holder,
+                    replay=replay,
+                )
             )
             self._adopt_on_resume = False
 
@@ -1228,6 +1297,7 @@ class ArticleListeningService:
             if a.advance:
                 await self._launch()
         else:
+            await self._adopt(self._authorize())
             s = self._session
             if s.foreground and s.queue:
                 await self._checkpoint(cursor=s.cursor, foreground="remove")
@@ -1407,7 +1477,7 @@ class ArticleListeningService:
         try:
             db = self.store.db
             if self._session is None:
-                self._session = await asyncio.to_thread(self.store.load_session)
+                self._show(await asyncio.to_thread(self.store.load_session))
             s = self._session
             entries = (
                 (*s.queue, *((s.foreground,) if s.foreground else ())) if s else ()
@@ -1452,8 +1522,7 @@ class ArticleListeningService:
 
             result = await asyncio.to_thread(remove)
             if affected:
-                self._session = await asyncio.to_thread(self.store.load_session)
-                self._phase = self._session.transport if self._session else "empty"
+                self._show(await asyncio.to_thread(self.store.load_session))
             # The removal is committed, and its audio may be saved but not queued.
             await asyncio.to_thread(self._clean_audio, self._holder)
             return result
