@@ -1200,7 +1200,7 @@ class LoopState:
     consecutive_stop_held_turns: int = 0
     consecutive_unoffered_turns: int = 0  # TASK-47849
     unoffered_streak_names: tuple[str, ...] = ()
-    #: TASK-47849 review rounds 2-4: the prose of the newest batch a request
+    #: TASK-47849 review rounds 2-5: the prose of the newest batch a request
     #: that offered no tools proposed; a stuck run or a fallback-copy reply
     #: ends on it. A call that runs, or steering, clears it.
     kept_answer: str = ""
@@ -1480,14 +1480,14 @@ def _dispatch_load_tools(call: ToolCall, state: LoopState) -> Any:
     if not state.load_batch_exclusive:
         # TASK-47848: say nothing loaded, that the rest are separate, what to resend.
         others = sum(other.name != LOAD_TOOLS_NAME for other in state.calls)
-        ran = (
+        handled = (
             f" The other {others} call(s) in this batch were handled separately;"
             " see their own results."
         )
         resend = f"with ids {json.dumps(ids)}" if ids else "with the ids you need"
         error = (
             "Nothing was loaded: call load_tools alone in its own tool batch."
-            f"{ran if others else ''} Next turn, call load_tools alone {resend}."
+            f"{handled if others else ''} Next turn, call load_tools alone {resend}."
         )
         return ToolResult(ok=False, error=error, dispatch_state="not_started")
     selection = deps.load_schemas(ids, state.messages, call)

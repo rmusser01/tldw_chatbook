@@ -1796,3 +1796,4 @@ def test_a_held_batch_keeps_its_newer_answer(on, third, status, kept):
     out = run_agent_loop(CFG, [{"role": "user", "content": "6*7?"}], [CALC], deps)
 
     assert out.status == status and out.final_text == kept
+    assert out.console_replace_stream is (status == RUN_DONE)

@@ -154,9 +154,12 @@ a plain request with no tools. If the model calls one of the conversation's
 tools anyway (models do invent calls), nothing runs, whether it sends the call
 as structured tool-call data or writes it into its text: the call is answered
 "Tool not available: … This request offered no tools", so the model can answer
-in text. Text it sent beside the call is kept: its next answer in text replaces
-it, but if the model then sends nothing, the run ends on that text rather
-than on "Provider returned no assistant content.". On llama.cpp an empty reply
+in text. Text it sent beside the call is kept. An answer in text ends the run
+as usual; newer text beside a later call replaces the kept text (even when the
+emergency stop held that call), a tool that actually runs drops it, and any
+stop (repeated calls, the budget, the emergency stop) ends on it. If the model
+sends nothing, the run ends on that text rather than on "Provider returned no
+assistant content.". On llama.cpp an empty reply
 has no such copy and is asked again; two in a row end the run with "Agent run
 stuck: 2 consecutive empty responses …", followed by the kept text. A message
 you send while the run is going, or a redirect, starts fresh: the kept text
