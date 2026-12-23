@@ -171,8 +171,8 @@ Preview and collection check the same paper links and identifiers. A malformed
 DOI or unsafe link leaves the whole provider page pending with
 no examples. Other providers can finish. If the record is still malformed
 after three checks, Radar skips it, collects the rest of the page and reports
-incomplete coverage with the number skipped. Later checks skip it at once while
-the overlap still includes it. A page where every record is
+incomplete coverage with the number skipped. While the overlap still includes
+that record, later checks skip any malformed record at once. A page where every record is
 malformed stays pending. An unreadable journal DOI on an arXiv paper is ignored. Resolver tracking parameters and
 fragments do not change a DOI. A punctuation mark can belong to the DOI
 itself, so check a trailing period if two papers look alike.

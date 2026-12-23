@@ -353,7 +353,10 @@ async def test_scheduled_empty_capped_receipt_keeps_legacy_default_scope(
     assert "openalex truncated" in body and f"run {run['run_id']}" in body
     assert dispatch.dispatch.call_args.kwargs["severity"] == "warning"
     assert db.latest_completed_watermark(wid) is None
-    legacy = profile.model_dump_json(exclude={"overlap_days"})
+    # The page size is not part of the scope. Its default stands in for it.
+    legacy = profile.model_copy(update={"limit": 10}).model_dump_json(
+        exclude={"overlap_days"}
+    )
     assert (
         db.conn.execute("SELECT scope FROM radar_days").fetchone()[0]
         == hashlib.sha256(legacy.encode()).hexdigest()

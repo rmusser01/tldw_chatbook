@@ -51,16 +51,22 @@ Two local reviews replaced Qodo and CodeRabbit, one for analysis and screens and
 - **Malformed records:** the window after a skipped record starts with `skip_invalid`. Crossref and OpenAlex records are built one at a time, so any malformed one can be skipped. An unreadable arXiv journal DOI becomes no DOI.
 - **Lookup:** `_EXISTING_ITEM` fixes the join order. Without statistics SQLite started from the watch and read its whole history for every record.
 - **Page size:** new watches read 50 records per page. In a 25-day simulation at 40 papers a day, 10 per page ended ten days behind and 50 kept up. At 60 a day, 50 per page was one day behind. Changing only the page size restarts the pages and keeps the completed dates.
-- **Reports and trends:** publication and reopening use the same comparisons. The withheld message has its own heading. A trend needs three matches in both periods.
+- **Reports and trends:** publication and reopening use the same comparisons. The withheld message has its own heading. A trend needs three matches in the previous period.
 - **File picker:** the menus use `PruneSafeSelect`. That class moved from `Widgets` to `Utils`, because the picker library may not import from the widgets layer.
+
+A third review covered these fixes. It found that changing only the page size cleared the record of a skipped entry, so Runs reported complete coverage and the entry held up the next three checks. A finished window now stays as it is, and an unfinished one restarts without losing its skip. The page size no longer counts as a new trend scope, separators such as a carriage return become a space, organization and author choices are cleaned like titles, and a withheld report without live sources gets the same re-check as other reports.
+
+The startup import list gained four modules that opening the notes database already loaded on dev.
 
 Not changed:
 
+- Evidence saved by earlier builds of this branch can show one false revision if its text held control characters.
+- While a skipped record stays in the overlap, any other malformed record is skipped at once too.
 - **Backup size:** the restore check refuses about 22,000 papers. PR 4355 fixes that separately. With both changes, 30,000 papers passed.
 - Deleting a watch gets slow as its history grows, as on dev.
 - A long check holds the sequential scheduler during its pauses between pages.
 - Identifier conflicts cannot be dismissed, and provider responses have no size limit.
 - A report withheld because its evidence changed still uses up its papers.
 
-Checked on 2026-12-23, rebased on dev `acb876154a`: the Radar, briefing, file picker, layer and size-limit tests pass, as do the repository preflight checks. Three tests fail the same way on a clean copy of that dev commit: `test_construct_time_runtime_imports_stay_within_the_allowlist`, `test_destination_action_buttons_explain_their_outcome[watchlists_collections]` and, in this local setup, `test_confirm_coalesces_recent_and_last_dir_into_one_write`. The eight-second import limit failed at 20.6 seconds with the machine at load 130.
+Checked on 2026-12-23, rebased on dev `e476f17315`: the Radar, layer, size-limit and startup-import tests pass, as do the repository preflight checks, Ruff and mypy. The briefing and file picker tests passed before that rebase. The machine ran at load 120, so five Radar dialog tests needed longer waits, with their assertions unchanged. Two tests fail the same way on a clean copy of dev: `test_destination_action_buttons_explain_their_outcome[watchlists_collections]` and, in this local setup, `test_confirm_coalesces_recent_and_last_dir_into_one_write`.
 <!-- SECTION:NOTES:END -->

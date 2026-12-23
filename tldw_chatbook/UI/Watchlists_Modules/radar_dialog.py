@@ -234,7 +234,7 @@ class RadarDialog(SafeModalDismissMixin, ModalScreen[int | None]):
                     ),
                     (
                         "limit",
-                        "Records per page · 1–100 · up to 10 pages per provider per check",
+                        f"Records per page · 1–100 · up to {radar.PAGES_PER_CHECK} pages per provider per check",
                         str(profile.limit if profile else DEFAULT_LIMIT),
                     ),
                     (

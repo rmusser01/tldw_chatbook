@@ -12,31 +12,36 @@ from Tests.Subscriptions import test_radar_collection as shared
 from Tests.Subscriptions.test_radar_insights import add
 from Tests.Subscriptions.test_radar_review import correction, paper
 from Tests.Subscriptions.test_radar_revisions import queue
-from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
 from tldw_chatbook.DB.research_radar import RadarStore
+from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
 from tldw_chatbook.Research_Interop import academic_providers
 from tldw_chatbook.Research_Interop.radar import (
     ProviderPage,
     Publication,
     RadarProfile,
+    _plain,
     preview_pages,
 )
+from tldw_chatbook.runtime_policy.enforcement import ServicePolicyEnforcer
+from tldw_chatbook.runtime_policy.types import PolicyDeniedError, RuntimeSourceState
 from tldw_chatbook.Subscriptions import (
     briefing_cast,
     briefing_keep,
-    radar_analysis as analysis,
     radar_briefing,
-    radar_collection as collection,
     radar_history,
     radar_pairs,
     radar_ranking,
     radar_trends,
 )
+from tldw_chatbook.Subscriptions import (
+    radar_analysis as analysis,
+)
+from tldw_chatbook.Subscriptions import (
+    radar_collection as collection,
+)
 from tldw_chatbook.Subscriptions.briefing_service import generate_briefing
 from tldw_chatbook.Subscriptions.item_persist import persist_subscription_item
 from tldw_chatbook.Subscriptions.radar_cards import unfenced
-from tldw_chatbook.runtime_policy.enforcement import ServicePolicyEnforcer
-from tldw_chatbook.runtime_policy.types import PolicyDeniedError, RuntimeSourceState
 from tldw_chatbook.Utils.sensitive_llm_logging import llm_retry_count
 
 setup = shared.setup
@@ -399,7 +404,7 @@ async def test_permanently_invalid_record_is_skipped_after_three_checks(
         clock[0] += timedelta(hours=1)
     assert states == ["invalid_record"] * 3 + ["complete"]
     assert result["stats"]["items_ingested"] == 1 and result["stats"]["incomplete"]
-    assert "skipped after 3 checks: 1" in collection.run_detail(result["stats"])
+    assert "records skipped: 1" in collection.run_detail(result["stats"])
     assert collection.coverage_by_source(db)[sid].state == "incomplete"
 
 
@@ -550,6 +555,55 @@ async def test_new_page_size_keeps_completed_dates(setup, monkeypatch):
     assert not db.conn.execute("SELECT 1 FROM radar_progress").fetchone()
 
 
+async def test_new_page_size_keeps_the_skipped_record(setup, monkeypatch):
+    db, service, sid, _, clock = setup
+    scope = dict(providers=("crossref",), overlap_days=7)
+    configure(db, sid, limit=5, **scope)
+    crossref(monkeypatch, deposit("10.1234/good"), deposit("10.1234/bad", abstract=7))
+    for _ in range(4):
+        await shared.check(service, sid)
+        clock[0] += timedelta(days=1)
+    cursor = "SELECT cursor FROM radar_progress WHERE source_id=?"
+    finished = db.conn.execute(cursor, (sid,)).fetchone()[0]
+    assert collection.Window.model_validate_json(finished).skipped == 1
+    configure(db, sid, limit=6, **scope)
+    # The finished window still reports the gap, and the next one still skips.
+    assert db.conn.execute(cursor, (sid,)).fetchone()[0] == finished
+    lane = (await shared.check(service, sid))["stats"]["radar"]["crossref"]
+    assert lane["state"] == "complete" and lane["skipped"] == 1
+    # An unfinished window starts again without losing its skip.
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE radar_progress SET cursor=json_set(cursor,'$.state','truncated',"
+            "'$.page',2) WHERE source_id=?",
+            (sid,),
+        )
+    configure(db, sid, limit=7, **scope)
+    window = collection.Window.model_validate_json(
+        db.conn.execute(cursor, (sid,)).fetchone()[0]
+    )
+    assert (window.page, window.skipped, window.skip_invalid) == (1, 0, True)
+
+
+async def test_withheld_report_without_live_sources_is_still_a_radar_report(setup):
+    db = setup[0]
+    for body in (radar_briefing._WITHHELD, "Ordinary report"):
+        row = {"id": 999, "status": "complete", "body_markdown": body + "\n\nRows"}
+        (shown,) = radar_briefing.reports_with_warnings(db, [row])
+        assert ("_radar_preview_owner" in shown) == (body != "Ordinary report")
+        assert shown["body_markdown"] == row["body_markdown"]
+
+
+async def test_new_page_size_is_not_a_new_trend_scope(setup, monkeypatch):
+    db, service, sid, _, _ = setup
+    monkeypatch.setattr(collection, "fetch_page", paged(lambda: 1, []))
+    for limit in (2, 3):
+        configure(db, sid, providers=("openalex",), limit=limit)
+        await shared.check(service, sid)
+    scopes = db.conn.execute("SELECT scope FROM radar_days").fetchall()
+    assert len(scopes) == 1 and scopes[0][0] != "mixed"
+
+
 async def test_existing_item_lookup_starts_from_the_work(setup):
     db = setup[0]
     plan = [
@@ -569,6 +623,7 @@ async def test_provider_text_cannot_carry_terminal_escapes(monkeypatch):
         date_window=(date(2026, 12, 9), date(2026, 12, 9)),
     )
     assert page.items[0]["title"] == "A]0;own study"
+    assert _plain("Deep\rlearning\x85now\x1b[2J") == "Deep learning now[2J"
 
 
 async def test_unreadable_journal_doi_is_ignored():
