@@ -645,7 +645,9 @@ Returning to the card requires a fresh decision gesture.
 Read the action and target first. **Agent stated reason** is the model's explanation.
 Check the actual command and working directory or the file and proposed changes
 before deciding. A local edit shows the requested removal (−) and insertion (+).
-Write previews show proposed contents and patch previews show supplied patch text.
+Write previews show proposed contents. Patch previews show supplied patch text,
+and the target line names the files the patch would write. Every preview line
+starts with a vertical bar: that text comes from the request, not from Chatbook.
 These bounded excerpts use the request alone. The file may have changed and no
 file is opened for preview. Use **Details** to inspect the redacted inputs,
 including omitted lines. For grouped actions check every listed target.
@@ -826,12 +828,12 @@ Closing that Console chat
 removes its finishing row because the session no longer exists; it does not
 retroactively cancel a mutation that already started.
 
-**Always** applies to MCP tools *and* local workspace tools — built-in tools
+**Always allow tool** applies to MCP tools *and* local workspace tools — built-in tools
 are the exception, and only ever get a decision that lasts to the end of the
 session. A remembered allow is tied to the tool's current definition: if the
 server later changes the tool, the approval card comes back with a
 "(definition changed)" badge. Change a remembered allow under **Settings ▸ Tools & MCP ▸
-Permissions**; **Always · these args** stores a narrower rule instead — the
+Permissions**; **Remember inputs** stores a narrower rule instead — the
 same tool with different arguments still asks — and is removed from the
 tool's row in [Settings ▸ Tools & MCP ▸ Tools](../mcp.md#exact-input-allow-rules). A **This
 session** grant is listed there too, with a **Revoke** beside it.

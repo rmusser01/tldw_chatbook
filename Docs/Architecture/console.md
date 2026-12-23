@@ -522,7 +522,7 @@ command APIs. Full qualification receipts retain their source and platform scope
 
 ## Approvals
 
-[ADR-401](../../backlog/decisions/401-console-permission-review.md) covers
+[ADR-430](../../backlog/decisions/430-console-permission-review.md) covers
 focused keyboard review and request-only previews. The worker captures
 bounded proposed edits from dispatch arguments. MCP asks carry only a boolean
 for existing input rules. Failed rule lookups omit that hint. Neither fact

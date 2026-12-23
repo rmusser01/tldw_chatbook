@@ -31,7 +31,7 @@ Make proposed actions, refusal instructions and permission boundaries understand
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: yes
-ADR path: backlog/decisions/401-console-permission-review.md
+ADR path: backlog/decisions/430-console-permission-review.md
 Reason: Extend the review interaction defined by ADR-235, ADR-299 and ADR-332.
 1. Derive display facts and proposed edits from existing worker snapshots.
 2. Add scoped review controls, instructions, navigation and summaries.
@@ -42,7 +42,7 @@ Reason: Extend the review interaction defined by ADR-235, ADR-299 and ADR-332.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Implemented [ADR-401](../decisions/401-console-permission-review.md) in the Console card, presentation snapshot, draft and MCP provider. Added request-only edit previews, saved-input hints, expanded scope explanations, Grants navigation, explicit keyboard review, optional instructions with discard, and outstanding batch counts. Rebuilt the CSS bundle and updated the Console guide and architecture reference. Pending requests display `~~ Approval Required ~~` in bold while finishing requests keep the existing status. Verified the mounted title at four terminal sizes and refreshed the guide image using a sample edit. No grant or dispatch policy changes.
+Implemented [ADR-430](../decisions/430-console-permission-review.md) in the Console card, presentation snapshot, draft and MCP provider. Added request-only edit previews, saved-input hints, expanded scope explanations, Grants navigation, explicit keyboard review, optional instructions with discard, and outstanding batch counts. Rebuilt the CSS bundle and updated the Console guide and architecture reference. Pending requests display `~~ Approval Required ~~` in bold while finishing requests keep the existing status. Verified the mounted title at four terminal sizes and refreshed the guide image using a sample edit. No grant or dispatch policy changes.
 
 The initial implementation passed 324 distinct targeted tests across runs, including compact production Console focus, keyboard replacement, denial delivery, provider hints and token governance. Changed ranges pass formatting and introduce no lint findings. Baseline checks on dev show three B905 findings in the provider, three unused imports in the diagnostic probe and existing formatting drift. Participant timing and comprehension targets remain unmeasured.
 <!-- SECTION:NOTES:END -->

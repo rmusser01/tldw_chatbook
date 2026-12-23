@@ -191,6 +191,21 @@ _PREVIEW_COLUMNS = 96
 _PREVIEW_LIMIT = 8192
 
 
+def _patch_targets(diff: object) -> tuple[str, ...]:
+    """Name every file a patch would write, using the parser that applies it."""
+    from tldw_chatbook.Tools.patch_tool_impls import (
+        FilesystemPatchError,
+        parse_patch_targets,
+    )
+
+    try:
+        plans = parse_patch_targets(diff)  # type: ignore[arg-type]
+    except FilesystemPatchError:
+        return ("Patch files could not be identified; inspect the patch in Details",)
+    paths = dict.fromkeys(plan.new_path or "" for plan in plans)
+    return tuple(str(redact_mapping({"path": path})["path"]) for path in paths)
+
+
 def _proposal(tool: str, args: Mapping[str, object]) -> str:
     """Show dispatch inputs only. Never read the destination to construct a diff."""
     fields = {
@@ -336,10 +351,13 @@ def capture_approval_view(
         arguments = tuple(_capture_arguments(call) for call in calls)
         # Display redaction must precede target derivation. Matching keeps originals above.
         targets = tuple(
-            "See proposed patch and Details"
-            if owner.provider_kind == "local" and call.tool_name == "fs_patch"
-            else display_literal(_display_target(call.arguments, owner.provider_kind))
+            display_literal(target)
             for call in calls
+            for target in (
+                _patch_targets(call.arguments.get("diff"))
+                if owner.provider_kind == "local" and call.tool_name == "fs_patch"
+                else (_display_target(call.arguments, owner.provider_kind),)
+            )
         )
         rows.append(
             ApprovalRowView(

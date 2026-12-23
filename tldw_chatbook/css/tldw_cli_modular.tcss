@@ -3615,7 +3615,8 @@ ChatApprovalCard.ds-approval-card {
   text-style: $ds-text-strong;
 }
 #approval-request-summary:focus {
-  border: none;
+
+  outline: none;
   background: $ds-focus-bg;
 }
 .approval-more-options {
@@ -3707,6 +3708,11 @@ ChatApprovalCard.ds-approval-card {
 }
 .approval-row-header {
   text-style: $ds-text-strong;
+}
+
+.approval-row-proposal {
+  border-left: thick $ds-grid-line;
+  padding: $ds-space-0 $ds-space-1;
 }
 
 ConsoleScopePickerModal {

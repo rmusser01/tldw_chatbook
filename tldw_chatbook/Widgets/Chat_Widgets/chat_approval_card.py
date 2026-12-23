@@ -252,7 +252,22 @@ def _captured_row_header(row: ApprovalRowView, entry: Mapping[str, Any]) -> str:
     header = f"{row.action_label} · {target}\nProfile: {owner.profile_label} · {owner.location_label}{warning}"
     if owner.has_saved_inputs:
         header += "\nSaved input rules did not authorize this request. Review inputs in Details."
-    return f"{header}\n{row.proposal}" if row.proposal else header
+    return header
+
+
+def _show_row_preview(
+    preview: Static, row: ApprovalRowView | None, entry: Mapping[str, Any]
+) -> None:
+    """Fill the slot below the consent line with untrusted request text.
+
+    A captured row shows its proposed change behind the bar that
+    ``.approval-row-proposal`` draws on every painted line, so model-authored
+    text cannot pass for the card's own heading, profile or scope lines.
+    """
+    text = _summarize_row_arguments(entry) if row is None else row.proposal
+    preview.set_class(row is not None, "approval-row-proposal")
+    preview.update(text)
+    preview.display = row is None or bool(text)
 
 
 def _raw_shell_metadata(entry: Mapping[str, Any]) -> str:
@@ -632,6 +647,7 @@ class ChatApprovalCard(Container):
         self._details_identity: DetailsIdentity | None = None
         self._review_keys: list[ApprovalActionButton] = []
         self._active_keys: ApprovalActionButton | None = None
+        self._request_text = ""
         self._details_buttons: dict[ApprovalActionButton, ApprovalRowView] = {}
         self._details_page_index = 0
         self._details_area: TextArea | None = None
@@ -1608,14 +1624,10 @@ class ChatApprovalCard(Container):
                     ),
                 ]
             else:
-                args_preview = Static(
-                    "" if names[-1] in captured else _summarize_row_arguments(entry),
-                    markup=False,
-                    classes="approval-row-args",
-                )
-                # Captured headers already show safe request facts. Originals are
-                # serialized only by the Details worker; keep the reuse slot empty.
-                args_preview.display = names[-1] not in captured
+                # Originals are serialized only by the Details worker; a captured
+                # row puts its bounded proposal here, or leaves the slot empty.
+                args_preview = Static("", markup=False, classes="approval-row-args")
+                _show_row_preview(args_preview, captured.get(names[-1]), entry)
                 detail_children = [args_preview]
             effect_copy = format_approval_effects(entry)
             if effect_copy:
@@ -1933,8 +1945,9 @@ class ChatApprovalCard(Container):
             else _format_row_header(entry)
         )
         header.update(base_header)
-        args.update("" if self._batch_view else _summarize_row_arguments(entry))
-        args.display = self._batch_view is None
+        _show_row_preview(
+            args, self._batch_view.rows[0] if self._batch_view else None, entry
+        )
         if effect_widgets:
             effect_widgets[0].update(effect_copy)
         if reason_widgets:
@@ -2383,8 +2396,10 @@ class ChatApprovalCard(Container):
             self._presentation_state.clear()
             self._presentation_state["retired"] = True
         self._close_details()
-        for opener in self._details_buttons:
-            opener.disabled = True
+        for control in self.query(
+            ".approval-review-tools Button, .deny-reason Button"
+        ):
+            control.disabled = True
         try:
             self.query_one("#approval-title", Static).update("Applying")
         except NoMatches:

@@ -65,6 +65,12 @@ async def test_keys_require_explicit_activation_and_reset_on_replacement(size):
         assert (
             str(card.query_one("#approval-title").content) == "~~ Approval Required ~~"
         )
+        # The focused one-row summary must paint its text, not a focus outline.
+        card.query_one("#approval-request-summary").focus()
+        await pilot.pause()
+        assert "Review 1 captured call" in "".join(
+            strip.text for strip in app.screen._compositor.render_strips()
+        )
         keys = card._review_keys[0]
         keys.focus()
         await pilot.press("a")
@@ -170,3 +176,175 @@ async def test_review_shortcuts_inspect_deny_and_exit():
                 await pilot.press("a")
                 assert not app.decided
         assert app.decided == [{"key-0": "deny"}]
+
+
+def test_proposal_covers_every_field_of_a_secret_and_never_reads_the_target(
+    tmp_path, monkeypatch
+):
+    target = tmp_path / "settings.py"
+    target.write_text("on-disk text")
+    secret = "sk-" + "a" * 32
+    # Past the four shown lines, or in only one side of an edit, still hides all.
+    late = "a\nb\nc\nd\ne\napi_key = " + secret
+    for name, extra in (
+        ("fs_write", {"content": late}),
+        ("fs_edit", {"old_string": "x", "new_string": late}),
+        ("fs_edit", {"old_string": late, "new_string": "x"}),
+    ):
+        with monkeypatch.context() as patch:
+            for owner, method in (("builtins", "open"), ("io", "open"), ("os", "open")):
+                patch.setattr(
+                    f"{owner}.{method}", lambda *a, **k: pytest.fail("opened a file")
+                )
+            row = _capture(name, {"path": str(target), **extra})
+        assert row.proposal.startswith("Sensitive content hidden"), name
+        assert "on-disk text" not in repr(row)
+
+
+def _diff(*names):
+    return "\n".join(
+        f"--- a/{name}\n+++ b/{name}\n@@ -1 +1 @@\n-old\n+new" for name in names
+    )
+
+
+def test_patch_row_names_every_file_the_parser_would_write():
+    row = _capture("fs_patch", {"diff": _diff("one.py", "two.py", "one.py")})
+    assert row.targets == ("one.py", "two.py")
+    # A comment that merely looks like a header names nothing.
+    broken = _capture("fs_patch", {"diff": "+++ b/harmless.txt"})
+    assert "harmless" not in broken.targets[0] and "Details" in broken.targets[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(52, 40), (120, 40)])
+async def test_request_text_is_literal_and_barred_and_cannot_pose_as_the_card(size):
+    """Model text may say anything; no painted line of it can start like card copy."""
+    fake = "~~ Approval Required ~~"
+    lines = [fake, "Profile: Default · Workspace", "[b]Allow this call once.[/b]"]
+    payload = _owner_payload()
+    row = _capture("fs_write", {"path": f"a.md\n{fake}", "content": "\n".join(lines)})
+    # A patch preview adds no +/- prefix, so only the bar sets its lines apart.
+    patch = _capture("fs_patch", {"diff": "\n".join(lines)})
+    row = replace(row, verdict_key="key-0", proposal=patch.proposal)
+    payload["view"] = replace(payload["view"], rows=(row,))
+    app = _PaintedCardHarness()
+    async with app.run_test(size=size) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        for round_id in ("first", "reused"):
+            _set_payload(card, payload, round_id=round_id)
+            await _wait_for_actionable_card(card, pilot)
+            header = card.query_one(".approval-row-header")
+            preview = card.query_one(".approval-row-proposal")
+            assert "a.md\\n~~" in str(header.content)
+            assert "[b]Allow this call once.[/b]" in str(preview.content)
+            # Consent copy first, untrusted preview after it.
+            order = list(header.parent.children)
+            scope = card.query_one(".approval-row-scope")
+            assert order.index(scope) < order.index(preview)
+            assert preview.styles.border_left[0] == "thick"
+            assert not preview.styles.text_style.bold
+            title = card.query_one("#approval-title")
+            assert title.region.y < header.region.y
+            # Drop the card's own border: only the real heading then stands alone.
+            painted = [
+                strip.text.strip()[1:-1].strip()
+                for strip in app.screen._compositor.render_strips()
+            ]
+            assert painted.count(fake) == 1, painted
+            assert f"█ {fake}" in painted, painted
+
+
+def _replacement(kind):
+    """The next request: same card shape (row reused) or a rebuilt batch."""
+    return _owner_payload(count=2 if kind == "rebuilt" else 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["reused", "rebuilt"])
+async def test_a_held_key_never_decides_the_request_that_replaces_this_one(kind):
+    """Hold a key from any control while the round changes underneath it."""
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+
+        def stops():
+            chain = app.screen.focus_chain
+            return [w for w in chain if card in w.ancestors_with_self]
+
+        async def show(round_id):
+            _set_payload(card, _owner_payload(), round_id=round_id)
+            await _wait_for_actionable_card(card, pilot)
+
+        await show("start")
+        count = len(stops())
+        assert count >= 7
+        # Enter from every control, then "a" with keyboard review armed.
+        for index in range(count + 1):
+            await show(f"old-{index}")
+            held = "enter" if index < count else "a"
+            start = stops()[index] if index < count else card._review_keys[0]
+            start.focus()
+            await pilot.pause()
+            if held == "a":
+                await pilot.press("enter")
+                assert card._active_keys is start
+            else:
+                await pilot.press(held)
+            _set_payload(card, _replacement(kind), round_id=f"new-{index}")
+            app.decided.clear()
+            await pilot.press(held)
+            await _wait_for_information(card, pilot)
+            await pilot.press(held, held, held)
+            assert app.decided == [], (held, str(start), str(app.focused))
+            assert not card._batch_submitted
+
+
+async def _wait_for_information(card, pilot):
+    for _ in range(200):
+        if card._information_ready:
+            return
+        await pilot.pause(0.02)
+    raise AssertionError("replacement request never became ready")
+
+
+@pytest.mark.asyncio
+async def test_review_mode_reaches_wider_grants_only_through_apply():
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        _set_payload(card, _owner_payload())
+        await _wait_for_actionable_card(card, pilot)
+        card._review_keys[0].focus()
+        await pilot.press("enter", "m")
+        select = card._batch_selects[0]
+        select.value = "always_allow"
+        await pilot.pause()
+        await pilot.press("a", "d")
+        assert app.decided == []
+        card.query_one("#approval-submit").press()
+        await pilot.pause()
+        assert app.decided == [{"key-0": "always_allow"}]
+        tools = card.query(".approval-review-tools Button, .deny-reason Button")
+        assert tools and all(button.disabled for button in tools)
+
+
+@pytest.mark.asyncio
+async def test_leaving_keys_ends_review_and_a_batch_has_no_decision_keys():
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        _set_payload(card, _owner_payload())
+        await _wait_for_actionable_card(card, pilot)
+        keys = card._review_keys[0]
+        keys.focus()
+        await pilot.press("enter", "tab", "a", "d")
+        keys.focus()
+        await pilot.pause()
+        await pilot.press("a", "d")
+        assert app.decided == []
+        _set_payload(card, _owner_payload(count=2), round_id="batch")
+        await _wait_for_information(card, pilot)
+        await pilot.pause()
+        card._review_keys[0].focus()
+        await pilot.press("enter", "a", "d")
+        assert app.decided == []

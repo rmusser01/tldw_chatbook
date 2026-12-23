@@ -93,8 +93,8 @@ ChatApprovalCard.ds-approval-card {
    ellipsize -- `SelectCurrent` is `height: auto` and its `Static#label`
    wraps -- so a label one cell over grows the control instead of clipping:
    "Always allow this exact input" measured FOUR lines tall at width 26.
-   The labels are short now (longest: "Always · these args", 19); 27 is
-   19 + 8, and `Tests/UI/test_chat_approval_card.py` reads this number back
+   The labels are short now (longest: "All shell: this chat", 20); 28 is
+   20 + 8, and `Tests/UI/test_chat_approval_card.py` reads this number back
    out of this file so the two cannot drift apart again. */
 .approval-row-decision{width:$ds-approval-decision-width;}
 
@@ -166,7 +166,8 @@ ChatApprovalCard.ds-approval-card {
   text-style: $ds-text-strong;
 }
 #approval-request-summary:focus {
-  border: none;
+  /* One row tall: the global focus outline would paint over the text. */
+  outline: none;
   background: $ds-focus-bg;
 }
 .approval-more-options {
@@ -261,4 +262,10 @@ ChatApprovalCard.ds-approval-card {
 }
 .approval-row-header {
   text-style: $ds-text-strong;
+}
+/* Untrusted request text: the bar marks every painted line, wrapped ones
+   included, so it cannot pass for the card's own copy. */
+.approval-row-proposal {
+  border-left: thick $ds-grid-line;
+  padding: $ds-space-0 $ds-space-1;
 }

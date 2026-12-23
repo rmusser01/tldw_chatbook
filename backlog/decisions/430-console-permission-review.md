@@ -1,4 +1,4 @@
-# ADR-401 Console permission review
+# ADR-430 Console permission review
 
 Accepted 2026-12-11 for TASK-46171. Extends ADR-235, ADR-299 and ADR-332.
 

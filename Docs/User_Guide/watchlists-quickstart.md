@@ -128,7 +128,7 @@ open and summarize the completed briefing.
 ```
 
 For a fixed schedule, replace “every 24 hours” with “daily at 08:00 in
-America/Los_Angeles”. Review each **Approval required** card and allow
+America/Los_Angeles”. Review each `~~ Approval Required ~~` card and allow
 only the intended operation. Check the target, addresses and timing.
 Source checks access the network. Generating and summarizing can use
 paid model quota.
