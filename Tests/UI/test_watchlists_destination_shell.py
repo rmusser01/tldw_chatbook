@@ -48,6 +48,11 @@ from tldw_chatbook.Widgets.Chat_Widgets.watchlists_operation_card import (
 pytestmark = pytest.mark.bootstrap_profile
 
 
+# These tests mount real screens, whose config reads need the collection-time
+# profile (TASK-45911).
+pytestmark = pytest.mark.bootstrap_profile
+
+
 def _settings_without_splash(section, key=None, default=None):
     if section == "splash_screen" and key == "enabled":
         return False

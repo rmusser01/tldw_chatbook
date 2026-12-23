@@ -6,7 +6,9 @@ import pytest
 # (TASK-15450); without it the widgets under test mount unstyled.
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
 
-pytestmark = pytest.mark.unit
+# These tests mount real screens, whose config reads need the collection-time
+# profile (TASK-45911).
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 
 def _render_to_console(renderable, *, width: int = 100) -> tuple[str, str]:
