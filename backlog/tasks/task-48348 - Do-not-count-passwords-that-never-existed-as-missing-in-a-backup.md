@@ -66,6 +66,8 @@ An empty credential slot now counts as missing only if the stored data depends o
 
 **Existing tests.** Four relied on the false lines. `test_manual_credential_readiness_is_separate_from_snapshot_consistency` now uses a keyring that cannot be read as its example of missing data. The service test and the later rollback test expect no lines (review found both). The pet-folder chain in `test_created_owner_rollback.py` gets its review from a locked keyring.
 
+**The CI run found one more.** Both cases of `test_replacement_publication_scopes.py::test_complete_cli_replacement_admits_mapped_sources` ran into the fixed 90 s it gave two Replace attempts and the abort between them. No lane runs that file; it was picked here because it imports a script from `test_recovery_service.py`. Side by side at load 40 that step took 310 s on dev's code and 324 s here, with the same 21 lines to acknowledge and the same CPU time at the same point, so the limit was wrong and not the change. The step now waits with `_wait_while_busy`, like the backup step before it: it fails after 60 s without CPU, or at 600 s.
+
 **Checked** (2026-12-22/23, base dev 3be33fae3c, macOS, scratch profiles, fake keyring, machine load 80-180).
 - New tests: red on dev's code, green here. The case where one warning stays unacknowledged is green here and red with a deliberately wrong rule.
 - `test_capture.py`, `test_credentials.py`, `test_rollback_credentials.py`, `test_credential_profile_scopes.py`, `test_replacement_abort.py` and the size rows: 402 passed. `test_replacement.py` and `test_credential_admission_recovery.py`: 31 passed. The six citation files: 206 passed, plus the race test with longer child limits; the one failure is listed under "Seen, not touched".
