@@ -2468,7 +2468,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-23, TASK-48402 review round 8 (same rule): 4323 -> 4326 (+3),
     # exact. The fence cut checks a tag's line before searching for its close,
     # and a padded tag line counts as a cut-off fence (import re for both).
-    "tldw_chatbook/Agents/agent_runtime.py": 4326,
+    # 2026-12-23, TASK-48413 (same rule): 4326 -> 4332 (+6), exact. The split
+    # of a fenced reply shares that bounded scan, so fences that do not parse
+    # no longer cost quadratic time (the shared generator and its docstring).
+    "tldw_chatbook/Agents/agent_runtime.py": 4332,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.
