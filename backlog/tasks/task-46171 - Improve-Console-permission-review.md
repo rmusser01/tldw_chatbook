@@ -1,7 +1,7 @@
 ---
 id: TASK-46171
 title: Improve Console permission review
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-11T18:00:00Z'
@@ -46,7 +46,7 @@ Implemented [ADR-430](../decisions/430-console-permission-review.md) in the Cons
 
 The initial implementation passed 324 distinct targeted tests across runs, including compact production Console focus, keyboard replacement, denial delivery, provider hints and token governance. Changed ranges pass formatting and introduce no lint findings. Baseline checks on dev show three B905 findings in the provider, three unused imports in the diagnostic probe and existing formatting drift. Participant timing and comprehension targets remain unmeasured.
 
-Rebased onto dev `3386f816d3` on 2026-12-22 without conflicts and renumbered the ADR from 401 to 430. Two independent local reviews stood in for Qodo. Fixes made after the rebase:
+Rebased onto dev `3be33fae3c` on 2026-12-22 without conflicts and renumbered the ADR from 401 to 430. Two independent local reviews stood in for Qodo. Fixes made after the rebase:
 
 - Request text and trusted facts no longer share a widget. The action and target, shell directory, stated reason, advisory summary and preview sit behind a bar on every painted line, so a word-wrapped path or reason cannot pose as the profile or scope line.
 - `fs_patch` names the files its own parser would write. Its preview is hidden when a secret sits behind the `+`/`-` column.
@@ -56,7 +56,7 @@ Rebased onto dev `3386f816d3` on 2026-12-22 without conflicts and renumbered the
 
 First-open deadline misses: the row and painted waits took up to 21 s on clean dev and 33 s here against a 5 s budget, and both pass with a longer wait. The cause is machine load, not a mount race, so only the test deadlines changed.
 
-Two card tests that also fail on dev were corrected: the scope-line test asserted the order that TASK-45500.1 reversed, and the Escape test read Details before its worker finished. The diagnostic inventory gains one fixed-text debug line for an unavailable saved-input hint.
+Two card tests that also fail on dev were corrected: the scope-line test asserted the order that TASK-45500.1 reversed, and the Escape test read Details before its worker finished. The diagnostic inventory gains one fixed-text debug line for an unavailable saved-input hint. The timer-path inventory follows the row updates into their new helpers.
 
 Live check on a scratch profile with a scripted model, 160×50 and 80×24: composer typing stays in the composer, Keys, options, Details, Grants and Escape work, instructions survive a chat switch and reach the model as user text, and a denied write creates no file.
 
