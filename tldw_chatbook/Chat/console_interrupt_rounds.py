@@ -2480,7 +2480,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
         `MCPToolProvider._record_decision_safe` (the normal recording
         path) is never reached for these calls, since `run_agent_loop`
         cancels the whole turn before dispatching any of them. Reached via
-        `self.app.unified_mcp_service` (the same object
+        `self.read_controller_host().unified_mcp_service` (the same object
         `_compose_mcp_provider` built this run's `MCPToolProvider` from --
         see that method), never raises: a missing app/service, or the
         service lacking `record_tool_decision`, is a silent no-op, and any
@@ -4088,7 +4088,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
         ``request_approvals``, so this runs on the agent bridge's
         background OS thread (the ``asyncio.to_thread`` call inside
         ``_run_agent_reply``) -- it must never touch a widget directly,
-        only through ``self.app.call_from_thread``.
+        only through ``host.call_from_thread``.
 
         Builds a fresh ``threading.Event`` + shared decisions dict (stored
         under this round's own entry in ``_pending_approval_rounds``, keyed

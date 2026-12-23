@@ -566,7 +566,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-14, rebased onto dev a687dcc72b (29,243 measured): TASK-34100.28's
     # +13 on top, 29,256, exact.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29248,
+    "tldw_chatbook/Chat/console_chat_controller.py": 29241,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -1882,7 +1882,7 @@ _BUDGETS: dict[str, int] = {
     # 4007 -> 4008 (+1), exact measurement.
     # 2026-12-09, PR #4035 (controlled audio ownership console wiring): +41 -> 4,049.
     # TASK-38931 adds the skill report callback (+2).
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4051,
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4049,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -2137,7 +2137,7 @@ _BUDGETS: dict[str, int] = {
     # (code review, Minor 4): a public console_local_marks_service wrapper
     # for the setup probe. 7229, exact.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/Chat/console_runtime.py": 7222,
+    "tldw_chatbook/Chat/console_runtime.py": 7209,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in

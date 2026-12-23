@@ -3,10 +3,10 @@
 Binds the served mobile companion surface (Phase 1b) to the real Console
 engine inside the parent process: one lazily constructed
 ``ConsoleChatController`` + persisted ``ConsoleChatStore`` + real
-``ConsoleAgentBridge`` per service instance, with a duck-typed
-``HeadlessAppContext`` standing in for the Textual App the controller's
-agent/approval paths read (construction recipe: the 2026-10-15
-mobile-engine-binding spike, Docs/superpowers/spikes/).
+``ConsoleAgentBridge`` per service instance, with a direct
+``ConsoleControllerHost`` for controller services/callbacks and a minimal
+``HeadlessAppContext`` for the conversation-resume helpers (construction
+recipe: the 2026-10-15 mobile-engine-binding spike, Docs/superpowers/spikes/).
 
 No Textual anywhere on this module's own paths: ``call_from_thread`` is a
 direct invocation (there is no UI loop to marshal onto), the approval
@@ -70,7 +70,6 @@ and bounded — never message content, never credentials.
 from __future__ import annotations
 
 import asyncio
-import functools
 import logging
 import os
 import threading
@@ -81,8 +80,8 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Callable, NamedTuple
 
 from tldw_chatbook.Agents.plain_chat_tool_surface import (
+    AppToolKillSwitch,
     light_surface_configured,
-    tool_kill_switch_engaged,
 )
 from tldw_chatbook.Canvas.control_protocol import ControlProtocolError
 from tldw_chatbook.Chat.chat_conversation_scope_service import (
@@ -495,36 +494,19 @@ class MobileEvent:
 
 
 class HeadlessAppContext:
-    """Duck-typed stand-in for the Textual App the controller reads.
+    """Minimal stand-in carrying only what mobile's resume helpers read (TASK-36947.4.6).
 
-    The agent path touches App attributes via ``getattr(..., None)`` and
-    tolerates absence; the two that MUST exist are ``unified_mcp_service``
-    (permission-store owner for the local ``fs_*`` tools — store-less means
-    fail-closed ``"ask"``) and ``workspace_registry_service`` (admitted
-    workspace roots — without it the ``fs_*`` family is never advertised).
-    ``call_from_thread`` is the only METHOD the approval path calls; off
-    the UI loop a direct invocation is correct (spike note).
-
-    The persisted-session resume machinery additionally reads
-    ``chachanotes_db`` and ``chat_conversation_scope_service`` (the same two
-    attributes the TUI resume and the launch wake read off the real App) —
-    here they point at the service's own isolated mobile chat DB, so the
-    lazy restore hydrates exactly the conversations this surface owns.
+    ``load_console_conversation_tree`` reads ``chat_conversation_scope_service``
+    and ``hydrate_console_session`` reads ``chachanotes_db``. The Console
+    controller receives its services and ``call_from_thread`` directly through
+    ``ConsoleControllerHost``.
     """
 
     def __init__(
         self,
-        workspace_registry_service: LocalWorkspaceRegistryService,
         chachanotes_db: CharactersRAGDB,
         conversation_service: ChatConversationService,
     ) -> None:
-        self.unified_mcp_service = UnifiedMCPControlPlaneService(
-            target_store=None,
-            context_store=None,
-            local_service=None,
-            server_service=None,
-        )
-        self.workspace_registry_service = workspace_registry_service
         self.chachanotes_db = chachanotes_db
         # Local-only scope service over the mobile chat DB, same shape the
         # app wires: no server service, no policy gates — mode "local" is
@@ -533,10 +515,6 @@ class HeadlessAppContext:
             local_service=conversation_service,
             server_service=None,
         )
-
-    def call_from_thread(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-        """Invoke directly — there is no UI loop to marshal onto."""
-        return fn(*args, **kwargs)
 
 
 @dataclass
@@ -731,8 +709,13 @@ class MobileChatService:
                     workspace_registry=registry,
                 )
             )
+            mcp_service = UnifiedMCPControlPlaneService(
+                target_store=None,
+                context_store=None,
+                local_service=None,
+                server_service=None,
+            )
             app_context = HeadlessAppContext(
-                workspace_registry_service=registry,
                 chachanotes_db=chat_db,
                 conversation_service=conversation_service,
             )
@@ -746,7 +729,7 @@ class MobileChatService:
                 # tools is on -- the same readers ConsoleRuntime hands the
                 # desktop bridge.
                 light_tool_surface=light_surface_configured,
-                tool_kill_switch=functools.partial(tool_kill_switch_engaged, app_context),
+                tool_kill_switch=AppToolKillSwitch(read_service=lambda: mcp_service),
             )
             # TASK-34100.5.3.2.2: no fixed provider. Sessions carry the
             # profile's new-session defaults (``create_session``, the lazy
@@ -764,7 +747,7 @@ class MobileChatService:
             # provider-history admission without a turn context). A getter
             # would need a controller change; nothing on the phone needs one.
             from tldw_chatbook.Chat.console_controller_host import (
-                console_controller_host,
+                ConsoleControllerHost,
             )
 
             defaults = self._new_session_settings()
@@ -784,14 +767,14 @@ class MobileChatService:
                 # hooks-free profile admits sends. No ``ensure_run_hooks`` is
                 # wired: mobile v1 does not fire run hooks (spike shape).
                 hook_permissions_accessor=lambda: self._ensure_hook_permissions(),
-                host=console_controller_host(
-                    app_context,
-                    unified_mcp_service=app_context.unified_mcp_service,
+                host=ConsoleControllerHost(
+                    has_host=True,
+                    unified_mcp_service=mcp_service,
                     workspace_registry_service=registry,
                     chachanotes_db=chat_db,
+                    call_from_thread=lambda fn, *args, **kwargs: fn(*args, **kwargs),
                 ),
             )
-            controller.app = app_context
             controller.set_pending_approval = self._on_pending_approval
             self._engine = _Engine(
                 registry=registry,
@@ -1713,8 +1696,8 @@ class MobileChatService:
     def _on_pending_approval(self, payload: dict[str, Any] | None) -> None:
         """Capture callback for ``controller.set_pending_approval``.
 
-        Runs on the agent worker thread (delivered through
-        ``HeadlessAppContext.call_from_thread``); every mutation of
+        Runs on the agent worker thread (delivered through the host's
+        ``call_from_thread`` lambda); every mutation of
         loop-owned state is marshalled into the event loop.
         """
         loop = self._loop

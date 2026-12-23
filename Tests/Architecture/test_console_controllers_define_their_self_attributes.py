@@ -457,6 +457,13 @@ def controller_app_sites(source: str) -> list[ast.AST]:
     def visit(scope: ast.AST, inherited: set[str]) -> None:
         nodes = _scope_nodes(scope)
         aliases = _scope_aliases(nodes, inherited)
+        if (
+            isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and scope.name.startswith("_controller_")
+            and scope.args.args
+            and scope.args.args[0].arg == "self"
+        ):
+            aliases = aliases | {"self"}
         for node in nodes:
             receiver = _app_receiver(node)
             if receiver is not None and _is_controller(receiver, aliases):
@@ -473,13 +480,11 @@ def _controller_app_lines(source: str) -> list[int]:
 
 
 def test_no_test_sets_or_reads_the_console_controllers_app() -> None:
-    """Only ``Tests/Chat/console_controller_factory.py`` touches ``controller.app``."""
+    """No test file under ``Tests/`` sets or reads ``controller.app`` (TASK-36947.4.6 AC #1)."""
 
     offenders, scanned = [], 0
     for path in sorted(_TESTS.rglob("*.py")):
         rel = path.relative_to(_REPO_ROOT).as_posix()
-        if rel == _APP_HELPER:
-            continue
         scanned += 1
         text = path.read_text(encoding="utf-8")
         if _MENTIONS_APP.search(text):  # parse only files that can hold a site
@@ -488,7 +493,40 @@ def test_no_test_sets_or_reads_the_console_controllers_app() -> None:
     assert not offenders, (
         f"{offenders} set or read a Console controller's ``app``; use bind_app, "
         "bound_app or update_app from Tests/Chat/console_controller_factory.py "
-        "(TASK-36947.4.1)"
+        "(TASK-36947.4.6)"
+    )
+
+
+def test_no_module_reads_the_console_controllers_app() -> None:
+    """No production module under ``tldw_chatbook/`` sets or reads a Console controller's ``app`` (TASK-36947.4.6 AC #1)."""
+
+    package = _REPO_ROOT / "tldw_chatbook"
+    offenders, scanned = [], 0
+    for path in sorted(package.rglob("*.py")):
+        rel = path.relative_to(_REPO_ROOT).as_posix()
+        if rel in _NOT_THE_CONSOLE_CONTROLLER_PROD:
+            continue
+        scanned += 1
+        text = path.read_text(encoding="utf-8")
+        if _MENTIONS_APP.search(text):
+            offenders += [f"{rel}:{line}" for line in _controller_app_lines(text)]
+    assert scanned > 500, f"only {scanned} production modules were scanned"
+    assert not offenders, (
+        f"{offenders} set or read a Console controller's ``app``; "
+        "read services/capabilities from controller.host or take the app from "
+        "ConsoleRuntime for custody proofs (TASK-36947.4.6)"
+    )
+
+
+def test_console_chat_controller_has_no_app_attribute() -> None:
+    """A constructed ``ConsoleChatController`` exposes no ``app`` attribute (TASK-36947.4.6 AC #1)."""
+
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+
+    controller = ConsoleChatController(store=ConsoleChatStore(), provider_gateway=None)
+    assert "app" not in dir(controller), (
+        "ConsoleChatController must not define or hold an ``app`` attribute"
     )
 
 
@@ -514,6 +552,7 @@ def test_no_test_sets_or_reads_the_console_controllers_app() -> None:
         "ctrl = object.__new__(ConsoleChatController)\nctrl.app = None",
         "ctrl = ConsoleChatController.__new__(ConsoleChatController)\nctrl.app = x",
         "item = rig[7]\nitem.app = x\ndef rig(tmp_path):\n    return _controller_rig(tmp_path)",
+        "def _controller_moved(self):\n    return self.app",
     ],
     ids=[
         "write",
@@ -534,6 +573,7 @@ def test_no_test_sets_or_reads_the_console_controllers_app() -> None:
         "object-new",
         "class-new",
         "rig-item-alias",
+        "moved-method-self",
     ],
 )
 def test_controller_app_scan_flags_each_shape(source: str) -> None:
@@ -626,11 +666,8 @@ _CONTROLLER_HOST_MODULES = (
     "tldw_chatbook/Chat/console_configuration_preparation.py",
 )
 
-#: Exact lines in ConsoleChatController.__init__ intentionally deferred to
-#: TASK-36947.4.6 (attribute removal).
-_DEFERRED_CONTROLLER_APP_LINES = {
-    "self.app: Any | None = None",
-}
+#: No controller ``self.app`` lines remain after TASK-36947.4.6.
+_DEFERRED_CONTROLLER_APP_LINES: set[str] = set()
 
 _NOT_THE_CONSOLE_CONTROLLER_PROD = {
     "tldw_chatbook/UI/Library_Modules/library_file_export.py",
@@ -1021,9 +1058,7 @@ def _bounded_walk_app_holders(
     and ``functools.partial`` bound ``args``/``keywords`` (except capability
     partials stored directly on ``ConsoleControllerHost``, which ADR-250 §7
     records as transitional UI/app bridges). Plain function/lambda closure
-    cells are not traversed (TASK-43107 narrow-callable definition), and
-    ``root.app`` on the controller itself is skipped until TASK-36947.4.6
-    removes that attribute.
+    cells are not traversed (TASK-43107 narrow-callable definition).
     """
     import functools
     import types
@@ -1059,8 +1094,6 @@ def _bounded_walk_app_holders(
         if hasattr(obj, "__dict__"):
             try:
                 for key, value in vars(obj).items():
-                    if obj is root and key == "app":
-                        continue
                     if is_host and isinstance(value, functools.partial):
                         continue
                     children.append((f"{path}.{key}", value, child_owner))
@@ -1173,3 +1206,133 @@ def test_idle_runtime_built_controller_reaches_no_object_holding_the_app(
         assert any("_UnexpectedPartialHolder" in hit for hit in probe_hits)
     finally:
         chacha.close()
+
+
+# --- TASK-36947.4.6: Held ordinary turn reaches only named custody holders ---
+
+#: Exact fully-qualified class names of custody objects allowed to hold the app
+#: while an ordinary turn is held (ADR-250 section 7 amendment, 2026-11-30 ruling).
+_HELD_ORDINARY_TURN_CUSTODY_HOLDERS: frozenset[str] = frozenset(
+    {
+        "tldw_chatbook.Agents.ordinary_tree.OrdinaryTurn",
+        "tldw_chatbook.Agents.native_source_storage._AgentSources",
+        "tldw_chatbook.Agents.legacy_hook_ownership._NativeLegacyHookSource",
+    }
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_held_ordinary_turn_reaches_only_named_custody_app_holders(
+    tmp_path: Path,
+) -> None:
+    """With an ordinary turn held, only the named custody classes hold the app (TASK-36947.4.6 AC #2)."""
+    import asyncio
+    import threading
+
+    from Tests.Chat.test_console_skill_substitution import _RecordingGateway
+    from Tests.UI.app_factory import _build_test_app, attach_chachanotes_db
+    from tldw_chatbook import config as config_module
+
+    entered = threading.Event()
+    release = threading.Event()
+
+    class _HoldingGateway(_RecordingGateway):
+        async def stream_chat(self, resolution, messages, **kwargs):
+            self.payloads.append(messages)
+            entered.set()
+            await asyncio.to_thread(release.wait, 30)
+            yield "held reply"
+
+    app = _build_test_app(user_data_dir=config_module.get_user_data_dir())
+    attach_chachanotes_db(app, db_path=config_module.get_chachanotes_db_path())
+    try:
+        trust = await app.ensure_local_skill_trust_service()
+        assert app.local_skills_service.trust_service is trust
+        _ = app.skills_scope_service
+        runtime = app.console_runtime
+        store = runtime.ensure_chat_store()
+        session = store.ensure_session()
+        gateway = _HoldingGateway()
+        bridge = runtime.ensure_agent_bridge(
+            store_factory=lambda: store,
+            provider_gateway_factory=lambda: gateway,
+        )
+        assert bridge is not None
+        controller = runtime.ensure_chat_controller(
+            store=store,
+            provider_gateway=gateway,
+            provider="openai",
+            model="gpt-4o-mini",
+            agent_bridge=bridge,
+            agent_runtime_enabled=True,
+        )
+        runtime.ensure_archive_recovery()
+        assert "app" not in dir(controller)
+        task = asyncio.create_task(
+            controller.submit_draft("hold ordinary turn", session_id=session.id)
+        )
+        try:
+            async with asyncio.timeout(30):
+                while not (entered.is_set() or task.done()):
+                    await asyncio.sleep(0.01)
+            assert entered.is_set(), (
+                f"ordinary turn did not reach held provider stream: {task.result() if task.done() else 'pending'}"
+            )
+            holders = sorted(
+                set(
+                    _bounded_walk_app_holders(
+                        controller, app, stop_at=(runtime,), max_depth=10
+                    )
+                )
+                - _PINNED_RUNTIME_APP_PARTIALS
+            )
+            holder_classes = {entry.split(": ", 1)[0] for entry in holders}
+            assert holder_classes == _HELD_ORDINARY_TURN_CUSTODY_HOLDERS, (
+                "Held ordinary turn app holders must match the exact named custody list "
+                f"(expected {sorted(_HELD_ORDINARY_TURN_CUSTODY_HOLDERS)}, "
+                f"got {sorted(holder_classes)}):\n  " + "\n  ".join(holders)
+            )
+        finally:
+            release.set()
+            await asyncio.wait_for(task, timeout=30)
+        after = sorted(
+            set(
+                _bounded_walk_app_holders(
+                    controller, app, stop_at=(runtime,), max_depth=10
+                )
+            )
+            - _PINNED_RUNTIME_APP_PARTIALS
+        )
+        assert not after, (
+            "Settled ordinary turn must release all custody app holders:\n  "
+            + "\n  ".join(after)
+        )
+        # Negative control: an unlisted object holding the app (even inside a
+        # tuple) is attributed to its owning module.QualName and rejected.
+        class _UnexpectedHolder:
+            def __init__(self, hidden: object) -> None:
+                self.bag = (hidden,)
+
+        controller._unexpected_probe_holder = _UnexpectedHolder(app)
+        try:
+            extra = {
+                entry.split(": ", 1)[0]
+                for entry in (
+                    set(
+                        _bounded_walk_app_holders(
+                            controller, app, stop_at=(runtime,), max_depth=10
+                        )
+                    )
+                    - _PINNED_RUNTIME_APP_PARTIALS
+                )
+            }
+            assert extra == {
+                f"{_UnexpectedHolder.__module__}.{_UnexpectedHolder.__qualname__}"
+            }, extra
+            assert not (extra <= _HELD_ORDINARY_TURN_CUSTODY_HOLDERS), extra
+        finally:
+            del controller._unexpected_probe_holder
+    finally:
+        if getattr(app, "chachanotes_db", None) is not None:
+            app.chachanotes_db.close()
