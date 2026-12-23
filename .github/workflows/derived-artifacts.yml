@@ -271,6 +271,13 @@ jobs:
           # milliseconds.
           python scripts/check_ui_pr_gate_census.py
 
+      - name: ADR-385 Rule 7 shell contract is in sync
+        if: ${{ !cancelled() }}
+        run: |
+          # TASK-48351. Keep Tests/fixtures/protocol/shell_contract.json in sync
+          # with routes, keybindings, and $ds-* theme tokens (stdlib-only).
+          python scripts/check_shell_contract.py
+
       - name: Install preflight test tools
         if: ${{ !cancelled() }}
         run: python -m pip install pytest PyYAML ruff==0.16.6 mypy==2.3.0
@@ -2409,6 +2416,7 @@ jobs:
             Tests/Architecture/test_profile_owned_path_inventory.py::test_python_outside_the_package_and_tests_parses \
             Tests/Architecture/test_progress_widget_clock_guard.py \
             Tests/Architecture/test_recovery_entrypoints.py \
+            Tests/Architecture/test_shell_contract.py \
             Tests/Architecture/test_task2062_3_legacy_downloader_retirement.py \
             Tests/Architecture/test_worker_exclusive_group_inventory.py \
             Tests/Persona_Buddy/test_controller_failure_logging.py \

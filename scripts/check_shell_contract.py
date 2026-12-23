@@ -9,7 +9,13 @@ ADR-385 Rule 7 ("Generated, not copied"):
 
 This script is strictly stdlib-only (no ``tldw_chatbook`` import, no Textual
 import, no config/profile side effects) so it runs in milliseconds inside
-``./scripts/preflight.sh`` and install-free CI jobs.
+``./scripts/preflight.sh`` and the install-free ``derived-artifacts.yml`` job.
+
+To stay stdlib-only without importing Textual, the default ``agentic_terminal``
+derived colors mirror Textual's exact ``ColorSystem._generate()`` CIE-Lab /
+``Color.blend()`` / ``themes.py::ensure_readable_text_hues()`` math. Live
+runtime parity with Textual is pinned bit-for-bit by
+``Tests/Architecture/test_shell_contract.py``.
 
 Usage:
     python scripts/check_shell_contract.py          # verify in-sync (exit 0/1)
@@ -31,6 +37,19 @@ SHELL_CONTRACT_SCHEMA_VERSION = 1
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_REL_PATH = Path("Tests/fixtures/protocol/shell_contract.json")
+
+#: Single authoritative source-file table (used by both extractors and output metadata).
+SOURCE_PATHS: dict[str, str] = {
+    "control_protocol": "tldw_chatbook/Canvas/control_protocol.py",
+    "logs_protocol": "tldw_chatbook/Logs/protocol.py",
+    "shell_destinations": "tldw_chatbook/UI/Navigation/shell_destinations.py",
+    "logs_window": "tldw_chatbook/UI/Logs_Window.py",
+    "logs_service": "tldw_chatbook/Utils/logs_service.py",
+    "app": "tldw_chatbook/app.py",
+    "app_command_providers": "tldw_chatbook/app_command_providers.py",
+    "variables_tcss": "tldw_chatbook/css/core/_variables.tcss",
+    "themes": "tldw_chatbook/css/Themes/themes.py",
+}
 
 _COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 _TOKEN_LINE_RE = re.compile(r"^\s*\$(ds-[a-z0-9-]+)\s*:\s*([^;]+?)\s*;\s*$")
@@ -108,7 +127,6 @@ def _eval_expr(node: ast.expr, env: dict[str, Any] | None = None) -> Any:
         index = _eval_expr(node.slice, lookup)
         return container[index]
     if isinstance(node, ast.Call):
-        # Unwrap simple wrappers like MappingProxyType({...}) or frozenset({...})
         if isinstance(node.func, ast.Name) and node.func.id in (
             "MappingProxyType",
             "frozenset",
@@ -143,17 +161,28 @@ def _eval_expr(node: ast.expr, env: dict[str, Any] | None = None) -> Any:
 
 
 def _parse_binding_call(
-    call: ast.Call, env: dict[str, Any]
+    node: ast.expr, env: dict[str, Any]
 ) -> dict[str, Any]:
-    if not (isinstance(call.func, ast.Name) and call.func.id == "Binding"):
-        raise ValueError(f"Expected Binding(...) call, got {ast.dump(call)}")
-    positional = [_eval_expr(arg, env) for arg in call.args]
-    kw = {k.arg: _eval_expr(k.value, env) for k in call.keywords if k.arg is not None}
+    """Parse one ``Binding(...)`` AST node; fails loudly on unexpected list items.
+
+    Captures the 5 shell-relevant ``Binding`` fields (``key``, ``action``,
+    ``description``, ``show``, ``priority``); Textual-only fields such as
+    ``key_display``, ``tooltip``, ``id``, and ``system`` are intentionally omitted.
+    """
+    if not (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "Binding"
+    ):
+        raise ValueError(f"Expected Binding(...) call, got {ast.dump(node)}")
+    positional = [_eval_expr(arg, env) for arg in node.args]
+    kw = {k.arg: _eval_expr(k.value, env) for k in node.keywords if k.arg is not None}
+    # Textual Binding positional order: (key, action, description, show, key_display, priority, ...)
     key = kw.get("key", positional[0] if len(positional) > 0 else "")
     action = kw.get("action", positional[1] if len(positional) > 1 else "")
     description = kw.get("description", positional[2] if len(positional) > 2 else "")
     show = bool(kw.get("show", positional[3] if len(positional) > 3 else True))
-    priority = bool(kw.get("priority", False))
+    priority = bool(kw.get("priority", positional[5] if len(positional) > 5 else False))
     return {
         "key": str(key),
         "action": str(action),
@@ -164,7 +193,8 @@ def _parse_binding_call(
 
 
 # ---------------------------------------------------------------------------
-# Color / WCAG helpers (pure stdlib; mirrors themes.py ensure_readable_text_hues)
+# Color / CIE-Lab / WCAG helpers (pure stdlib; exact match to Textual 8.x
+# Color.blend, Color.lighten, ColorSystem._generate, and themes.py guards)
 # ---------------------------------------------------------------------------
 
 
@@ -186,13 +216,68 @@ def _rgb_to_hex(rgb: tuple[int, int, int]) -> str:
 def _blend_rgb(
     base: tuple[int, int, int], target: tuple[int, int, int], factor: float
 ) -> tuple[int, int, int]:
-    # Matches Textual's Color.blend(destination, factor):
-    # int(r1 + (r2 - r1) * factor) using round-half-away/int semantics.
+    """Exact replica of ``textual.color.Color.blend`` (truncating ``int()``)."""
+    if factor <= 0.0:
+        return base
+    if factor >= 1.0:
+        return target
     return (
-        int(round(base[0] + (target[0] - base[0]) * factor)),
-        int(round(base[1] + (target[1] - base[1]) * factor)),
-        int(round(base[2] + (target[2] - base[2]) * factor)),
+        int(base[0] + (target[0] - base[0]) * factor),
+        int(base[1] + (target[1] - base[1]) * factor),
+        int(base[2] + (target[2] - base[2]) * factor),
     )
+
+
+def _rgb_to_lab(rgb: tuple[int, int, int]) -> tuple[float, float, float]:
+    """Exact replica of ``textual.color.rgb_to_lab``."""
+    r, g, b = rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0
+    r = pow((r + 0.055) / 1.055, 2.4) if r > 0.04045 else r / 12.92
+    g = pow((g + 0.055) / 1.055, 2.4) if g > 0.04045 else g / 12.92
+    b = pow((b + 0.055) / 1.055, 2.4) if b > 0.04045 else b / 12.92
+
+    x = (r * 41.24 + g * 35.76 + b * 18.05) / 95.047
+    y = (r * 21.26 + g * 71.52 + b * 7.22) / 100.0
+    z = (r * 1.93 + g * 11.92 + b * 95.05) / 108.883
+
+    off = 16.0 / 116.0
+    x = pow(x, 1.0 / 3.0) if x > 0.008856 else 7.787 * x + off
+    y = pow(y, 1.0 / 3.0) if y > 0.008856 else 7.787 * y + off
+    z = pow(z, 1.0 / 3.0) if z > 0.008856 else 7.787 * z + off
+
+    return (116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z))
+
+
+def _lab_to_rgb(lab: tuple[float, float, float]) -> tuple[int, int, int]:
+    """Exact replica of ``textual.color.lab_to_rgb(...).clamped``."""
+    l_val, a_val, b_val = lab
+    y = (l_val + 16.0) / 116.0
+    x = a_val / 500.0 + y
+    z = y - b_val / 200.0
+
+    off = 16.0 / 116.0
+    y = pow(y, 3) if y > 0.2068930344 else (y - off) / 7.787
+    x = 0.95047 * pow(x, 3) if x > 0.2068930344 else 0.122059 * (x - off)
+    z = 1.08883 * pow(z, 3) if z > 0.2068930344 else 0.139827 * (z - off)
+
+    r = x * 3.2406 + y * -1.5372 + z * -0.4986
+    g = x * -0.9689 + y * 1.8758 + z * 0.0415
+    b = x * 0.0557 + y * -0.2040 + z * 1.0570
+
+    r = 1.055 * pow(r, 1.0 / 2.4) - 0.055 if r > 0.0031308 else 12.92 * r
+    g = 1.055 * pow(g, 1.0 / 2.4) - 0.055 if g > 0.0031308 else 12.92 * g
+    b = 1.055 * pow(b, 1.0 / 2.4) - 0.055 if b > 0.0031308 else 12.92 * b
+
+    return (
+        max(0, min(255, int(r * 255))),
+        max(0, min(255, int(g * 255))),
+        max(0, min(255, int(b * 255))),
+    )
+
+
+def _lighten_rgb(rgb: tuple[int, int, int], amount: float) -> tuple[int, int, int]:
+    """Exact replica of ``textual.color.Color.lighten(amount)``."""
+    l_val, a_val, b_val = _rgb_to_lab(rgb)
+    return _lab_to_rgb((l_val + amount * 100.0, a_val, b_val))
 
 
 def _relative_luminance(rgb: tuple[int, int, int]) -> float:
@@ -229,8 +314,8 @@ def _blend_to_contrast_floor(
 
 
 def _extract_protocol_versions(repo_root: Path) -> dict[str, int]:
-    control_tree = _parse_python(repo_root / "tldw_chatbook/Canvas/control_protocol.py")
-    logs_tree = _parse_python(repo_root / "tldw_chatbook/Logs/protocol.py")
+    control_tree = _parse_python(repo_root / SOURCE_PATHS["control_protocol"])
+    logs_tree = _parse_python(repo_root / SOURCE_PATHS["logs_protocol"])
     return {
         "control_protocol_version": int(
             _eval_expr(_find_module_assignment(control_tree, "CONTROL_PROTOCOL_VERSION"))
@@ -245,7 +330,7 @@ def _extract_protocol_versions(repo_root: Path) -> dict[str, int]:
 
 
 def _extract_routes(repo_root: Path) -> dict[str, Any]:
-    path = repo_root / "tldw_chatbook/UI/Navigation/shell_destinations.py"
+    path = repo_root / SOURCE_PATHS["shell_destinations"]
     tree = _parse_python(path)
 
     order_expr = _find_module_assignment(tree, "SHELL_DESTINATION_ORDER")
@@ -271,7 +356,6 @@ def _extract_routes(repo_root: Path) -> dict[str, Any]:
     destinations: list[dict[str, Any]] = []
     route_aliases: dict[str, dict[str, str]] = {}
 
-    # Field order of ShellDestination dataclass
     field_names = (
         "destination_id",
         "label",
@@ -386,11 +470,11 @@ def _extract_routes(repo_root: Path) -> dict[str, Any]:
 
 
 def _extract_keybindings(repo_root: Path) -> dict[str, Any]:
-    shell_tree = _parse_python(repo_root / "tldw_chatbook/UI/Navigation/shell_destinations.py")
-    cmd_tree = _parse_python(repo_root / "tldw_chatbook/app_command_providers.py")
-    app_tree = _parse_python(repo_root / "tldw_chatbook/app.py")
-    logs_win_tree = _parse_python(repo_root / "tldw_chatbook/UI/Logs_Window.py")
-    logs_svc_tree = _parse_python(repo_root / "tldw_chatbook/Utils/logs_service.py")
+    shell_tree = _parse_python(repo_root / SOURCE_PATHS["shell_destinations"])
+    cmd_tree = _parse_python(repo_root / SOURCE_PATHS["app_command_providers"])
+    app_tree = _parse_python(repo_root / SOURCE_PATHS["app"])
+    logs_win_tree = _parse_python(repo_root / SOURCE_PATHS["logs_window"])
+    logs_svc_tree = _parse_python(repo_root / SOURCE_PATHS["logs_service"])
 
     env = {
         "ARTIFACTS_COMPATIBILITY_SHORTCUT": _eval_expr(
@@ -413,20 +497,12 @@ def _extract_keybindings(repo_root: Path) -> dict[str, Any]:
     if not isinstance(global_list, ast.List):
         raise ValueError("Expected list literal for TldwCli.BINDINGS global bindings")
 
-    global_bindings = [
-        _parse_binding_call(elt, env)
-        for elt in global_list.elts
-        if isinstance(elt, ast.Call)
-    ]
+    global_bindings = [_parse_binding_call(elt, env) for elt in global_list.elts]
 
     logs_bindings_expr = _find_class_assignment(logs_win_tree, "LogsWindow", "BINDINGS")
     if not isinstance(logs_bindings_expr, ast.List):
         raise ValueError("Expected list literal for LogsWindow.BINDINGS")
-    logs_bindings = [
-        _parse_binding_call(elt, env)
-        for elt in logs_bindings_expr.elts
-        if isinstance(elt, ast.Call)
-    ]
+    logs_bindings = [_parse_binding_call(elt, env) for elt in logs_bindings_expr.elts]
 
     logs_shortcuts_raw = _eval_expr(
         _find_class_assignment(logs_win_tree, "LogsWindow", "LOGS_SHORTCUTS")
@@ -456,7 +532,7 @@ def _extract_keybindings(repo_root: Path) -> dict[str, Any]:
 
 
 def _extract_theme_and_tokens(repo_root: Path) -> dict[str, Any]:
-    themes_tree = _parse_python(repo_root / "tldw_chatbook/css/Themes/themes.py")
+    themes_tree = _parse_python(repo_root / SOURCE_PATHS["themes"])
     theme_call = _find_module_assignment(themes_tree, "agentic_terminal_theme")
     if not (
         isinstance(theme_call, ast.Call)
@@ -488,62 +564,81 @@ def _extract_theme_and_tokens(repo_root: Path) -> dict[str, Any]:
         "warning",
         "error",
     )
-    palette: dict[str, str] = {k: str(theme_kw[k]).upper() for k in base_keys}
+    # Textual's ColorSystem._generate() emits each base color via color.lighten(0.0).hex
+    # (a CIE-Lab round-trip), so mirror that exact transformation for runtime parity.
+    raw_base_rgb: dict[str, tuple[int, int, int]] = {
+        k: _hex_to_rgb(str(theme_kw[k])) for k in base_keys
+    }
+    palette: dict[str, str] = {
+        k: _rgb_to_hex(_lighten_rgb(rgb, 0.0)) for k, rgb in raw_base_rgb.items()
+    }
 
     surface_rgb = _hex_to_rgb(palette["surface"])
     panel_rgb = _hex_to_rgb(palette["panel"])
-    fg_rgb = _hex_to_rgb(palette["foreground"])
-    primary_rgb = _hex_to_rgb(palette["primary"])
-    pole_rgb = (255, 255, 255) if is_dark else (0, 0, 0)
+    primary_raw_rgb = raw_base_rgb["primary"]
+    contrast_text_rgb = (255, 255, 255) if is_dark else (0, 0, 0)
     contrast_surfaces = (surface_rgb, panel_rgb)
 
-    # Derived base variables matching Textual's ColorSystem + themes.py WCAG guards.
+    # Derived base variables matching Textual's ColorSystem._generate() +
+    # themes.py::ensure_readable_text_hues(), with translucent/auto values
+    # composited over `surface` into opaque #RRGGBB terminal cell colors.
     derived_vars: dict[str, str] = dict(palette)
-    derived_vars["text"] = palette["foreground"]
+    # `text` is "auto 87%" -> surface + contrast_text(alpha=0.87)
+    derived_vars["text"] = _rgb_to_hex(_blend_rgb(surface_rgb, contrast_text_rgb, 0.87))
     derived_vars["text-muted"] = (
         raw_vars["text-muted"].upper()
         if "text-muted" in raw_vars and _HEX_COLOR_RE.fullmatch(raw_vars["text-muted"])
-        else _rgb_to_hex(_blend_rgb(surface_rgb, fg_rgb, 0.60))
+        else _rgb_to_hex(_blend_rgb(surface_rgb, contrast_text_rgb, 0.60))
     )
-    derived_vars["text-disabled"] = _rgb_to_hex(_blend_rgb(surface_rgb, fg_rgb, 0.38))
+    # `text-disabled` is "auto 38%" -> surface + contrast_text(alpha=0.38)
+    derived_vars["text-disabled"] = _rgb_to_hex(
+        _blend_rgb(surface_rgb, contrast_text_rgb, 0.38)
+    )
     derived_vars["footer-key-foreground"] = (
         raw_vars["footer-key-foreground"].upper()
         if "footer-key-foreground" in raw_vars
         and _HEX_COLOR_RE.fullmatch(raw_vars["footer-key-foreground"])
-        else palette["primary"]
+        else palette["accent"]
     )
 
-    # Polarity-aware readable text tints (33.3% toward pole, lifted to WCAG AA 4.5:1).
+    # Textual generates text-<hue> as contrast_text.tint(hue.with_alpha(0.66)),
+    # i.e. contrast_text.blend(hue, 0.66) using int() truncation, then
+    # ensure_readable_text_hues lifts to WCAG AA (>= 4.5:1) if needed.
     for hue_key in ("primary", "accent", "success", "warning", "error"):
-        tinted = _blend_rgb(_hex_to_rgb(palette[hue_key]), pole_rgb, 1.0 / 3.0)
-        readable = _blend_to_contrast_floor(tinted, pole_rgb, contrast_surfaces, 4.5)
+        tinted = _blend_rgb(contrast_text_rgb, raw_base_rgb[hue_key], 0.66)
+        readable = _blend_to_contrast_floor(tinted, contrast_text_rgb, contrast_surfaces, 4.5)
         derived_vars[f"text-{hue_key}"] = _rgb_to_hex(readable)
 
-    # Opaque surface shifts and focus fill for terminal cell rendering.
-    derived_vars["surface-lighten-1"] = _rgb_to_hex(
-        _blend_rgb(surface_rgb, (255, 255, 255), 0.05)
-    )
-    derived_vars["surface-darken-1"] = _rgb_to_hex(
-        _blend_rgb(surface_rgb, (0, 0, 0), 0.05)
-    )
+    # Textual ColorSystem luminosity_spread=0.15 => step=0.075 per shade.
+    surface_raw_rgb = raw_base_rgb["surface"]
+    surface_lighten_1 = _lighten_rgb(surface_raw_rgb, 0.075)
+    surface_lighten_2 = _lighten_rgb(surface_raw_rgb, 0.15)
+    surface_darken_1 = _lighten_rgb(surface_raw_rgb, -0.075)
+    derived_vars["surface-lighten-1"] = _rgb_to_hex(surface_lighten_1)
+    derived_vars["surface-lighten-2"] = _rgb_to_hex(surface_lighten_2)
+    derived_vars["surface-darken-1"] = _rgb_to_hex(surface_darken_1)
+
+    # block-cursor-blurred-background = primary.with_alpha(0.3) -> hex #RRGGBB4C
+    # (alpha byte int(0.3 * 255) = 76), composited over surface.
+    focus_alpha = int(0.3 * 255) / 255.0
     derived_vars["block-cursor-blurred-background"] = _rgb_to_hex(
-        _blend_rgb(surface_rgb, primary_rgb, 0.30)
+        _blend_rgb(surface_rgb, primary_raw_rgb, focus_alpha)
     )
     derived_vars["tldw-focus-fill"] = derived_vars["block-cursor-blurred-background"]
 
-    # Boundary line clearing WCAG 1.4.11 non-text 3:1 against surface & panel.
-    boundary_seed_hex = raw_vars.get("ds-grid-line", palette["surface"])
+    # themes.py:441-445: tldw-boundary starts from explicit tldw-boundary var or
+    # surface + surface-lighten-2, then blends toward pole to WCAG 3.0.
     boundary_seed = (
-        _hex_to_rgb(boundary_seed_hex)
-        if _HEX_COLOR_RE.fullmatch(boundary_seed_hex)
-        else surface_rgb
+        _hex_to_rgb(raw_vars["tldw-boundary"])
+        if "tldw-boundary" in raw_vars and _HEX_COLOR_RE.fullmatch(raw_vars["tldw-boundary"])
+        else surface_lighten_2
     )
     derived_vars["tldw-boundary"] = _rgb_to_hex(
-        _blend_to_contrast_floor(boundary_seed, pole_rgb, contrast_surfaces, 3.0)
+        _blend_to_contrast_floor(boundary_seed, contrast_text_rgb, contrast_surfaces, 3.0)
     )
 
     # Parse every $ds-* declaration in tldw_chatbook/css/core/_variables.tcss
-    tcss_path = repo_root / "tldw_chatbook/css/core/_variables.tcss"
+    tcss_path = repo_root / SOURCE_PATHS["variables_tcss"]
     stripped = _COMMENT_RE.sub("", tcss_path.read_text(encoding="utf-8"))
     raw_tokens: dict[str, str] = {}
     for line in stripped.splitlines():
@@ -557,15 +652,22 @@ def _extract_theme_and_tokens(repo_root: Path) -> dict[str, Any]:
 
     def resolve_token(value: str, seen: frozenset[str] = frozenset()) -> str:
         ref = _VAR_REF_RE.match(value)
-        if not ref:
-            return value
-        target = ref.group(1)
-        if target in seen:
-            raise ValueError(f"Cycle detected while resolving token ${target}")
-        if target in raw_tokens:
-            return resolve_token(raw_tokens[target], seen | {target})
-        if target in derived_vars:
-            return derived_vars[target]
+        if ref:
+            target = ref.group(1)
+            if target in seen:
+                raise ValueError(f"Cycle detected while resolving token ${target}")
+            if target in raw_tokens:
+                return resolve_token(raw_tokens[target], seen | {target})
+            if target in derived_vars:
+                return derived_vars[target]
+            raise ValueError(f"Unresolved TCSS variable reference ${target!r}")
+        if "$" in value:
+            raise ValueError(
+                f"Unsupported compound TCSS variable expression {value!r}; "
+                "extend check_shell_contract.py to resolve it explicitly"
+            )
+        if _HEX_COLOR_RE.fullmatch(value):
+            return _rgb_to_hex(_hex_to_rgb(value))
         return value
 
     tokens: dict[str, dict[str, str]] = {}
@@ -626,17 +728,7 @@ def build_shell_contract(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     """Build the complete ADR-385 Rule 7 shell contract from repository sources."""
     return {
         "schema_version": SHELL_CONTRACT_SCHEMA_VERSION,
-        "sources": [
-            "tldw_chatbook/Canvas/control_protocol.py",
-            "tldw_chatbook/Logs/protocol.py",
-            "tldw_chatbook/UI/Navigation/shell_destinations.py",
-            "tldw_chatbook/UI/Logs_Window.py",
-            "tldw_chatbook/Utils/logs_service.py",
-            "tldw_chatbook/app.py",
-            "tldw_chatbook/app_command_providers.py",
-            "tldw_chatbook/css/core/_variables.tcss",
-            "tldw_chatbook/css/Themes/themes.py",
-        ],
+        "sources": list(SOURCE_PATHS.values()),
         "protocol": _extract_protocol_versions(repo_root),
         "routes": _extract_routes(repo_root),
         "keybindings": _extract_keybindings(repo_root),

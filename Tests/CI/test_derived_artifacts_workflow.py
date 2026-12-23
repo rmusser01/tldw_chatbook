@@ -63,6 +63,9 @@ CHECKERS = (
     # runs in the ui-fast-lane job, and this checker is what stops that subset
     # from being quietly edited away instead of fixed.
     "scripts/check_ui_pr_gate_census.py",
+    # TASK-48351 / ADR-385 Rule 7. Generated routes, keybindings, and $ds-*
+    # theme tokens shared with the Rust ratatui client must stay in sync.
+    "scripts/check_shell_contract.py",
 )
 
 
