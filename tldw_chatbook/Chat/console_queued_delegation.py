@@ -486,7 +486,7 @@ def _live_session(
 
 def _source_parent(store: ConsoleChatStore, session: ConsoleChatSession) -> str | None:
     """The message the request follows: a saved row's ID, or a private chat's own."""
-    leaf_id = store.active_leaf(session.id)
+    leaf_id = store.local_command_anchor_leaf(session.id)
     if leaf_id is None or session.ephemeral:
         return leaf_id
     leaf = store.get_message(leaf_id)
@@ -551,7 +551,8 @@ async def submit_queued_agent(
     if definition is None:
         return QueuedChildLaunchResult("refused", reason="definition_unavailable")
 
-    leaf_id = controller.store.active_leaf(session_id)
+    # Never a refusal or notice: one may appear or go while the agent starts.
+    leaf_id = controller.store.local_command_anchor_leaf(session_id)
     source_parent = _source_parent(controller.store, session)
     binding = session.conversation_binding_revision
     coordinator = controller.prompt_queue_coordinator
@@ -566,7 +567,7 @@ async def submit_queued_agent(
             and authorization.entry_id == prompt.entry_id
             and coordinator.registry.owns_claimed_prompt(session_id, prompt)
             and coordinator.can_delegate(session_id, prompt.entry_id)
-            and controller.store.active_leaf(session_id) == leaf_id
+            and controller.store.local_command_anchor_leaf(session_id) == leaf_id
         )
 
     if not claim_current():

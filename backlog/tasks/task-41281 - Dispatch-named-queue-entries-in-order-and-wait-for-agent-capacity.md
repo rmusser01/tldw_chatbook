@@ -90,4 +90,10 @@ Second review (2026-12-23): no double launch, eight findings, all reproduced wit
 - Closing a chat during the emergency-stop check could raise.
 - A refused send during a wait left the queue stuck.
 - Leaving the Console during a launch could trap the chat's next turn.
+
+Third review (2026-12-23): the eight fixes hold. Three gaps, fixed with tests.
+- Retry of a failed queued turn was still refused after a chat switch, one check later than Resume. Older than this branch.
+- A refusal or notice shown while an agent was starting still paused the queue. A launch now records the last message that is not an unsaved System row, so notices may come and go.
+- Clearing or removing the last waiting entry did not retry a held-back agent result. This also covers queues for Main.
+- Left as is: if a wait ends and its queue empties while a manual send is still being prepared, follow-ups cannot be queued behind that one turn.
 <!-- SECTION:NOTES:END -->

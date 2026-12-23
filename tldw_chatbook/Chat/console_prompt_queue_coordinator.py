@@ -1309,7 +1309,8 @@ class ConsolePromptQueueCoordinator:
             )
             and not chain.accepted_live_turn
             and snapshot.reservation is PromptQueueReservation.HELD
-            and self._run_status(session_id) in self._TERMINAL
+            and self._run_status(session_id)
+            in {*self._TERMINAL, ConsoleRunStatus.IDLE}  # IDLE: the user left it.
             and session_id not in self._dispatch_recoveries
         )
 
@@ -2311,7 +2312,7 @@ class ConsolePromptQueueCoordinator:
         self._recovered_logical_outcomes.pop(session_id, None)
         self._changed(session_id)
         if quiet:
-            self.delegations.retry_wakes()  # The callback below does it otherwise.
+            self.delegations.retry_wakes()
             return
         callback = self.on_chain_terminal
         if callback is not None and status in self._TERMINAL:
@@ -2634,8 +2635,15 @@ class ConsolePromptQueueCoordinator:
     def _changed(self, session_id: str) -> None:
         if session_id and not self._shutting_down:
             try:
+                before = self._queue_snapshots.get(session_id)
                 self._queue_snapshots[session_id] = self.registry.snapshot(session_id)
                 self.delegations.queue_changed(session_id)
+                if (
+                    before is not None
+                    and before.total_count
+                    and not self.controls_generation(session_id)
+                ):
+                    self.delegations.retry_wakes()  # The user emptied the queue.
             except QueueThreadViolation:
                 pass
         callback = self.on_activity_changed

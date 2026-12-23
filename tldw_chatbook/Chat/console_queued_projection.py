@@ -43,7 +43,8 @@ def project_queued_delegation(
         store: The store that owns the chat.
         session_id: The chat the request was accepted in.
         receipt: The committed acceptance.
-        expected_native_leaf_id: The chat's last message at acceptance.
+        expected_native_leaf_id: The chat's last message at acceptance, not
+            counting unsaved System rows.
         text: The exact request text.
         adopt_only: Show a row an earlier try saved, but write none.
 
@@ -77,10 +78,7 @@ def project_queued_delegation(
         return None
     leaf_id = store.active_leaf(session_id)
     # A refusal or notice shown meanwhile is a local row, not the chat moving on.
-    moved_on = (
-        store.local_command_anchor_leaf(session_id, stop_at=expected_native_leaf_id)
-        != expected_native_leaf_id
-    )
+    moved_on = store.local_command_anchor_leaf(session_id) != expected_native_leaf_id
     if moved_on and not adopt_only:
         raise QueuedProjectionConflict("chat_moved_on")
 

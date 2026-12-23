@@ -465,3 +465,65 @@ async def test_leaving_during_a_launch_does_not_trap_the_next_visit(rig, agent):
     agent.gate.set()
     await pressed
     assert not controlled
+
+
+async def test_a_refused_send_during_preparation_does_not_stop_the_queue(rig):
+    """With the real launcher, which checks the chat again before it starts."""
+    refused = []
+
+    async def send_meanwhile():
+        if not refused:
+            refused.append(
+                await rig.controller.submit_draft("hello", session_id=rig.session.id)
+            )
+
+    rig.gateway.on_resolve = send_meanwhile
+    _queue(rig, "@only task")
+    await _resume(rig)
+    await _finish()
+    assert [result.accepted for result in refused] == [False]
+    assert _contents(rig)[-1] == "only task"
+
+
+async def test_removing_the_notice_an_agent_started_after_keeps_its_row(
+    rig, agent, monkeypatch
+):
+    notice = rig.store.append_message(
+        rig.session.id, role=ConsoleMessageRole.SYSTEM, content="Set up a provider."
+    )
+    repair = _unwritten_row(rig, monkeypatch)
+    _queue(rig, "@only task")
+    await _resume(rig)
+    repair()
+    rig.store.delete_message(notice.id)
+    await _resume(rig)
+    assert _contents(rig)[-1] == "only task"
+
+
+@pytest.mark.parametrize("named", [True, False])
+@pytest.mark.parametrize("press", ["clear", "remove"])
+async def test_emptying_a_queue_retries_a_held_back_wake(
+    rig, agent, monkeypatch, named, press
+):
+    agent.outcomes = ["fleet"] * 2
+    _queue(rig, "@only task" if named else "ask Main")
+    if named:
+        await _resume(rig)
+        assert _snapshot(rig).entries[0].wait_reason == "fleet"
+    retries, session_id = [], rig.session.id
+    rig.controller.prompt_queue_coordinator.publish_registry_change(session_id)
+    monkeypatch.setattr(
+        rig.controller._fleet_wake, "retry_soon", lambda: retries.append(1)
+    )
+    snapshot = _snapshot(rig)
+    if press == "clear":
+        rig.controller.clear_queued_prompts(
+            session_id, expected_revision=snapshot.revision
+        )
+    else:
+        rig.controller.remove_queued_prompt(
+            session_id, entry_id=snapshot.entries[0].entry_id,
+            expected_revision=snapshot.revision,
+        )
+    assert not rig.controller.prompt_queue_coordinator.controls_generation(session_id)
+    assert retries == [1]

@@ -14149,9 +14149,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         self._session_or_raise(session_id)
         return self._active_leaf_by_session.get(session_id)
 
-    def local_command_anchor_leaf(
-        self, session_id: str, *, stop_at: str | None = None
-    ) -> str | None:
+    def local_command_anchor_leaf(self, session_id: str) -> str | None:
         """The row a raw command is filed under: the leaf, past unsaved System rows.
 
         TASK-33620.1.10: a refusal or notice is a System row that is never
@@ -14162,7 +14160,6 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         An unsaved user or assistant row (a reply still in flight) is returned
         as it is, so the command is refused rather than filed under the turn
         before it. ``None`` means no row above the leaf is saved: the start.
-        ``stop_at`` is returned when reached, even if it is such a System row.
         """
         nodes = self._nodes_by_session.get(session_id, {})
         current = self.active_leaf(session_id)
@@ -14171,8 +14168,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             visited.add(current)
             node = nodes.get(current)
             if (
-                current == stop_at
-                or node is None
+                node is None
                 or node.persisted_message_id is not None
                 or node.role is not ConsoleMessageRole.SYSTEM
             ):

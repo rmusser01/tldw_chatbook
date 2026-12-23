@@ -137,7 +137,7 @@ def agent(rig, monkeypatch):
         coordinator = rig.controller.prompt_queue_coordinator
         assert coordinator.authorizes(authorization, session_id)
         script.calls.append(claim.prompt.text)
-        leaf = rig.store.active_leaf(session_id)
+        leaf = rig.store.local_command_anchor_leaf(session_id)
         source = _source_parent(rig.store, rig.session)
         script.entered.set()
         if script.gate is not None:
