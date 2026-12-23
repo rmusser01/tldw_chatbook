@@ -1433,16 +1433,18 @@ def _sanitize_diagnostic_text(text: str, *, contacts: bool = True) -> str:
 
 #: ``name:secret`` pairs that logs mask only through a contact rule: before a
 #: host with no URL scheme, and as the value of a user label. Both lengths are
-#: bounded so a long run of near-misses stays cheap.
+#: bounded so a long run of near-misses stays cheap. ``//`` after the colon is
+#: a URL, whose own rule judges it; ``pkg@1.2.3`` is a version, not a host; and
+#: ``user: "1000:1000"`` is a uid:gid pair.
 _USER_SECRET_PAIRS = (
     re.compile(
-        r"(?<![\w.+%:@-])(?!mailto:)[\w.+%-]{1,64}:[^\s\"']{1,128}"
-        r"@[a-z0-9-]+(?:\.[a-z0-9-]+)+",
+        r"(?<![\w.+%:@-])(?!mailto:)[\w.+%-]{1,64}:(?!//)[^\s\"']{1,128}"
+        r"@(?:\d{1,3}(?:\.\d{1,3}){3}|(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*)",
         re.IGNORECASE,
     ),
     re.compile(
         r"(?<![\w.-])user(?:_?name)?[\"']?[ \t]*[:=][ \t]*[\"']?"
-        r"[\w.+%@-]{1,64}:[^\s\"']",
+        r"(?!\d+:\d+\b)[\w.+%@-]{1,64}:[^\s\"']",
         re.IGNORECASE,
     ),
 )
