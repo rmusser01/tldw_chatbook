@@ -55,7 +55,7 @@ async def main():
  stop_diagnostics=observe_threads(fixture/'ui-child-stacks.log',interval=10)
  try:
   async with app.run_test(size=(100,36)):
-   async with asyncio.timeout(60 if sys.platform=='win32' else 20):
+   async with asyncio.timeout(60):
     while not getattr(app,'_recovery_open_checked',False):await asyncio.sleep(.03)
    assert opened_receipt(profile,control,attempt) is not None
    assert app._initial_screen_pushed and app._ui_ready
@@ -168,7 +168,7 @@ async def main():
    ui_event('open_handler');return actual_open(profile_id)
   app.open_recovery_profile=observed_open
   async def press(query):
-   async with asyncio.timeout(90 if sys.platform=='win32' else 30):
+   async with asyncio.timeout(120):
     while True:
      buttons=list(app.screen.query(query))
      if len(buttons)!=1:
@@ -183,8 +183,7 @@ async def main():
    if query=='.backup-open-profile':ui_event('open_button_focused')
    await pilot.press('enter')
    if query=='.backup-open-profile':ui_event('open_enter_delivered')
-  async def ready(predicate,timeout=30):
-   if sys.platform=='win32':timeout*=3
+  async def ready(predicate,timeout=120):
    try:
     async with asyncio.timeout(timeout):
      while not predicate():await asyncio.sleep(.03)
@@ -192,8 +191,8 @@ async def main():
     (fixture/'ui-timeout.json').write_text(json.dumps({'screen':type(app.screen).__name__,'mode':getattr(app.screen,'_mode',None),'revision':getattr(app.screen,'_revision',None)}))
     snapshot_threads(fixture/'ui-timeout-stacks.log')
     raise
-  async def finished(kind,previous=None,timeout=65):
-   if sys.platform=='win32':timeout*=3
+  # A whole backup, restore or profile start: a loaded machine is slow, not hung (TASK-41116).
+  async def finished(kind,previous=None,timeout=540):
    service=app.recovery_service
    await ready(lambda:service.current() is not None and service.current()['kind']==kind and service.current()['operation_id']!=previous)
    operation=service.current()['operation_id']
@@ -255,7 +254,7 @@ async def main():
   if credentials:
    await ready(lambda:app.recovery_service.current() is not None and app.recovery_service.current()['kind']=='backup')
    refused=app.recovery_service.current()['operation_id']
-   rejection=await asyncio.to_thread(app.recovery_service.wait,refused,timeout=195 if sys.platform=='win32' else 65)
+   rejection=await asyncio.to_thread(app.recovery_service.wait,refused,timeout=540)
    (fixture/'ui-credential-observed-shape.json').write_text(json.dumps({'captures':credential_shapes,'read_errors':credential_read_errors},indent=2))
    assert rejection['state']=='failed' and rejection['issues']==('review_required',),dict(rejection)
    assert len(credential_observations)==1,dict(rejection)
@@ -340,7 +339,7 @@ async def main():
    assert kwargs['env']['PYTHONPATH']==str(package)
    reader='import sys;sys.path.append('+repr(str(test_root))+')\n'+OPEN_CHILD
    with (fixture/'ui-child.log').open('w') as output:
-    result=subprocess.run([sys.executable,'-c',reader,*argv[4:],str(fixture)],**kwargs,stdout=output,stderr=subprocess.STDOUT,text=True,timeout=135 if sys.platform=='win32' else 45)
+    result=subprocess.run([sys.executable,'-c',reader,*argv[4:],str(fixture)],**kwargs,stdout=output,stderr=subprocess.STDOUT,text=True,timeout=240)
    assert result.returncode==0,(fixture/'ui-child.log').read_text()[-10000:]
    return result.returncode
   subprocess.call=child
@@ -351,7 +350,7 @@ async def main():
    (fixture/'ui-phase.txt').write_text('opening fresh profile')
    assert app._driver.can_suspend and not app.is_headless
    await press('.backup-open-profile')
-   opened_operation,state=await finished('open_profile',restored_operation,timeout=55)
+   opened_operation,state=await finished('open_profile',restored_operation)
    assert state['result']['opened_successfully'] and state['result']['needs_setup'],dict(state)
    assert json.loads((fixture/'ui-opened.json').read_text())['profile']==state['result']['profile_id']
   finally:subprocess.call=original_call
@@ -496,6 +495,8 @@ def _run_windows_console(
             process.wait(timeout=5)
 
 
+# Includes the wheel build of the first case, which took 410 s at load 100.
+@pytest.mark.timeout(2400)
 @pytest.mark.skipif(
     sys.platform not in {"darwin", "linux", "win32"}, reason="Native terminal workflow"
 )
@@ -573,7 +574,8 @@ def _run_f9_journey(
         )
         os.close(slave)
         log = tmp_path / "ui-terminal.log"
-        deadline = time.monotonic() + 180
+        # Above the journey's own limits, which name the step that hangs.
+        deadline = time.monotonic() + 1500
         try:
             with log.open("wb") as output:
                 while True:

@@ -35,6 +35,9 @@ from tldw_chatbook.Subscriptions.briefing_audio import generate_script_audio,aud
 async def main():
  app=TldwCli()
  try:
+  # This fixture explicitly selects a Research path; initialize its lazy store
+  # so the capture has the required file.
+  assert app.local_research_service.list_sessions()==[]
   repository=await app._ensure_tts_profile_repository()
   assert repository is not None
   profile=(await repository.create_profile(TTSProfileDraft(display_name='Retained briefing voice',provider_id='openai',model_id='tts-1',voice_id='alloy',response_format='wav',speed=1.0,options={}))).value
@@ -84,7 +87,8 @@ from tldw_chatbook.Backup_Recovery import storage_admission
 from tldw_chatbook.config import get_user_data_dir
 async def main():
  app=TldwCli();monitoring=asyncio.create_task(monitor_app(app))
- cancel=threading.Event();watchdog=asyncio.get_running_loop().call_later(50,cancel.set)
+ # Inside the child's cap (_run_profile_child): a loaded capture is slow, not hung (TASK-41116).
+ cancel=threading.Event();watchdog=asyncio.get_running_loop().call_later(300 if sys.platform=='win32' else 540,cancel.set)
  try:
   seed=json.loads((fixture/'seed.json').read_text())
   source_root=get_user_data_dir()
@@ -245,6 +249,8 @@ def _captured_briefing(tmp_path):
     return root, environment
 
 
+# Each child fails on a hang by itself; the sum of slow children is no defect.
+@pytest.mark.timeout(1500)
 def test_native_briefing_audio_restores_with_fresh_passive_reference(tmp_path):
     root, environment = _captured_briefing(tmp_path)
     restored_environment = _isolated_environment(root, environment)

@@ -311,7 +311,7 @@ def test_native_and_detached_v12_upgrade_preserves_existing_memberships(
     for db_path in (source, candidate):
         upgraded = WorkspaceDB(db_path)
         try:
-            assert upgraded.get_schema_version() == 13
+            assert upgraded.get_schema_version() == WorkspaceDB._CURRENT_SCHEMA_VERSION
             registry = LocalWorkspaceRegistryService(upgraded)
             assert registry.list_workspace_note_memberships(work.workspace_id)[0] == (
                 membership,

@@ -353,7 +353,7 @@ async def main():
     destination = home / 'retained-temporary.tldw-backup.zip'
     monitoring = asyncio.create_task(monitor_app(app))
     cancel = threading.Event()
-    watchdog = asyncio.get_running_loop().call_later(30, cancel.set)
+    watchdog = asyncio.get_running_loop().call_later(540, cancel.set)
     try:
         captured = await asyncio.to_thread(capture, (selector,), preview.scope_digest, destination, options=options, cancel=cancel)
         for _ in range(500):
@@ -412,10 +412,13 @@ print('retired and reopened')
 """
 
 
+# Each child fails on a hang by itself; the sum of slow children is no defect.
+@pytest.mark.timeout(1500)
 def test_public_capture_materializes_available_temporary_bytes_and_resumes(tmp_path):
     from Tests.Backup_Recovery.test_home_citation_retirement import _run
 
-    _run(tmp_path, "temporary", "complete", script=_PUBLIC)
+    # 150 s without CPU, 600 s in all: above the capture's own 540 s.
+    _run(tmp_path, "temporary", "complete", script=_PUBLIC, timeout=150)
 
 
 _RESTORE = r"""
@@ -562,7 +565,7 @@ async def main():
     assert not activation.allowed(witness['generation'], 'eval.definitions')
     monitoring = asyncio.create_task(monitor_app(app))
     cancel = threading.Event()
-    watchdog = asyncio.get_running_loop().call_later(30,cancel.set)
+    watchdog = asyncio.get_running_loop().call_later(540,cancel.set)
     try:
         captured = await asyncio.to_thread(capture,(selector,),preview.scope_digest,home/'second.tldw-backup.zip',options=options,cancel=cancel)
         manifest = json.loads(captured.manifest_bytes)
@@ -614,45 +617,61 @@ print('retired and reopened')
 """
 
 
-def _first_temporary_roundtrip(tmp_path, *, delete_one=False):
+def _run_restored(root, script, *flags):
+    """Run one fresh process on a restored home.
+
+    ``_run`` creates its home, so it cannot reopen one. Like it, this fails the
+    child on a hang, not on a loaded machine: the captures above cancel
+    themselves after 540 s, inside this 600 s cap (as TASK-41116).
+    """
     import os
     import subprocess
     import sys
     from pathlib import Path
 
+    from Tests.Backup_Recovery.restart_observation import _wait_while_busy
+
+    environment = os.environ.copy()
+    environment.update(
+        HOME=str(root / "home"),
+        USERPROFILE=str(root / "home"),
+        XDG_CONFIG_HOME=str(root / "config"),
+        XDG_DATA_HOME=str(root / "data"),
+        TLDW_CONFIG_PATH=str(root / "config" / "config.toml"),
+        TLDW_TEST_MODE="1",
+        TLDW_DISABLE_CONFIG_WATCH="1",
+    )
+    log = root / "reopen-output.log"
+    with log.open("w", encoding="utf-8") as output:
+        process = subprocess.Popen(
+            [sys.executable, "-X", "utf8", "-c", script, *flags],
+            cwd=Path(__file__).resolve().parents[2],
+            env=environment,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+        )
+        returncode = _wait_while_busy(process, idle=60, timeout=600)
+    text = log.read_text(encoding="utf-8", errors="replace")
+    assert returncode == 0, text[-7000:]
+    assert "retired and reopened" in text
+
+
+def _first_temporary_roundtrip(tmp_path, *, delete_one=False):
     from Tests.Backup_Recovery.test_home_citation_retirement import _run
 
     original = tmp_path / "original"
     original.mkdir()
-    _run(original, "temporary", "complete", script=_PUBLIC)
+    _run(original, "temporary", "complete", script=_PUBLIC, timeout=150)
     restored = tmp_path / "restored"
     restored.mkdir()
     _run(restored, str(original / "home"), "isolated", script=_RESTORE)
-    environment = os.environ.copy()
-    environment.update(
-        HOME=str(restored / "home"),
-        USERPROFILE=str(restored / "home"),
-        XDG_CONFIG_HOME=str(restored / "config"),
-        XDG_DATA_HOME=str(restored / "data"),
-        TLDW_CONFIG_PATH=str(restored / "config" / "config.toml"),
-        TLDW_TEST_MODE="1",
-        TLDW_DISABLE_CONFIG_WATCH="1",
-    )
     flags = ["--delete-one-before-rebackup"] if delete_one else []
-    result = subprocess.run(
-        [sys.executable, "-c", _REOPEN, *flags],
-        cwd=Path(__file__).resolve().parents[2],
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=45,
-    )
-    assert result.returncode == 0, result.stderr[-6000:] + result.stdout[-1000:]
-    assert "retired and reopened" in result.stdout
+    _run_restored(restored, _REOPEN, *flags)
     return restored
 
 
+# Each child fails on a hang by itself; the sum of slow children is no defect.
+@pytest.mark.timeout(1500)
 def test_temporary_capture_isolated_restore_reopens_without_ttl_sources(tmp_path):
     _first_temporary_roundtrip(tmp_path)
 
@@ -723,15 +742,12 @@ print('retired and reopened')
 """
 
 
+# Each child fails on a hang by itself; the sum of slow children is no defect.
+@pytest.mark.timeout(1500)
 def test_second_temporary_archive_restores_ready_assets_and_deleted_references(
     tmp_path,
 ):
     """A real deletion survives a Complete temp-off backup and second restore."""
-    import os
-    import subprocess
-    import sys
-    from pathlib import Path
-
     from Tests.Backup_Recovery.test_home_citation_retirement import _run
 
     first = _first_temporary_roundtrip(tmp_path, delete_one=True)
@@ -739,28 +755,7 @@ def test_second_temporary_archive_restores_ready_assets_and_deleted_references(
     second.mkdir()
     _run(second, str(first / "home"), "second-archive", script=_RESTORE)
     assert not (first / "home").exists()
-    environment = os.environ.copy()
-    environment.update(
-        HOME=str(second / "home"),
-        USERPROFILE=str(second / "home"),
-        XDG_CONFIG_HOME=str(second / "config"),
-        XDG_DATA_HOME=str(second / "data"),
-        TLDW_CONFIG_PATH=str(second / "config" / "config.toml"),
-        TLDW_TEST_MODE="1",
-        TLDW_DISABLE_CONFIG_WATCH="1",
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", _SECOND_REOPEN],
-        cwd=Path(__file__).resolve().parents[2],
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=45,
-    )
-    (second / "reopen-output.log").write_text(result.stdout + result.stderr)
-    assert result.returncode == 0, result.stderr[-6000:] + result.stdout[-1000:]
-    assert "retired and reopened" in result.stdout
+    _run_restored(second, _SECOND_REOPEN)
 
 
 @pytest.mark.parametrize(
@@ -898,7 +893,9 @@ _DELETED_PUBLIC = (
 )
 
 
+# Each child fails on a hang by itself; the sum of slow children is no defect.
+@pytest.mark.timeout(1500)
 def test_public_temporary_capture_keeps_existing_deleted_reference_deleted(tmp_path):
     from Tests.Backup_Recovery.test_home_citation_retirement import _run
 
-    _run(tmp_path, "deleted", "complete", script=_DELETED_PUBLIC)
+    _run(tmp_path, "deleted", "complete", script=_DELETED_PUBLIC, timeout=150)
