@@ -166,7 +166,7 @@ def capture_side_chat_snapshot(
         content = row.variants.current.content if row.variants else row.content
         if not isinstance(content, str) or not content:
             continue
-        # Reloaded rows all have status "complete"; only the generation state
+        # Reloaded rows normally have status "complete"; the generation state
         # still says that a reply failed. A live partial reply stays visible.
         if (
             row.role is ConsoleMessageRole.ASSISTANT

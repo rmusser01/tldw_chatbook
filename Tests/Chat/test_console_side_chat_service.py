@@ -521,6 +521,7 @@ def test_capture_copies_only_visible_dialogue_and_current_variant():
         _row("user", "machine input", metadata=MessageMetadata(origin="hook")),
         _row("user", "@secret\n<file:secret>\nprivate body\n</file:secret>"),
         _row("user", "attachment", image_data=b"secret"),
+        _row("user", "never sent", status="failed"),
         _row("assistant", "quarantined", generation_projection_quarantined=True),
         _row("assistant", "<think>private inline reasoning</think>\nvisible reply"),
         user,
