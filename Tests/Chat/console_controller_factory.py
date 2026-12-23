@@ -50,11 +50,17 @@ def host_for_app(app: Any) -> ConsoleControllerHost | None:
 class _LiveHost:
     """A host read through ``host_for_app(app)`` on every attribute access."""
 
-    _is_console_controller_host = True
     __slots__ = ("_fake_app",)
 
     def __init__(self, app: Any) -> None:
         self._fake_app = app
+
+    @property
+    def change_review_consent_service(self) -> Any:
+        return host_for_app(self._fake_app).change_review_consent_service
+
+    def read_console_runtime_static(self) -> Any:
+        return host_for_app(self._fake_app).read_console_runtime_static()
 
     def __getattr__(self, name: str) -> Any:
         return getattr(host_for_app(self._fake_app), name)
