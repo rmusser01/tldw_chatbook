@@ -367,6 +367,10 @@ class LibraryCollectionsController:
             loaded.freeform_note or ""
         ):
             draft.pop("freeform-note", None)
+        linkable_notes = ()
+        if active_source != "server" and self._library_collections_reader_mode == "notes":
+            from .library_safety_helpers import list_linkable_local_notes as _notes
+            linkable_notes = _notes(self.app_instance)
         return CollectionsCaptureReaderPresentation(
             state=state,
             capabilities=self._library_collections_capture_capabilities,
@@ -402,6 +406,7 @@ class LibraryCollectionsController:
             legacy_recovery_lines=self._library_collections_legacy_recovery_lines,
             action_status=self._library_collections_action_status,
             action_content=self._library_collections_action_content,
+            linkable_notes=linkable_notes,
         )
 
     def _library_collections_capture_request(
@@ -639,9 +644,9 @@ class LibraryCollectionsController:
         return result
 
     def _notify_library_collections_warning(self, message: str) -> None:
-        notify = getattr(self.app_instance, "notify", None)
-        if callable(notify):
-            notify(message or "Collections action failed.", severity="warning")
+        if callable(notify := getattr(self.app_instance, "notify", None)):
+            from .library_safety_helpers import humanize_collections_error
+            notify(humanize_collections_error(message), severity="warning")
 
     @on(Button.Pressed, ".library-collections-item-row")
     async def select_library_collection_capture(self, event: Button.Pressed) -> None:
@@ -1613,11 +1618,11 @@ class LibraryCollectionsController:
         )
 
     @on(Button.Pressed, "#library-collections-mark-read")
-    async def mark_library_collection_capture_read(
-        self, event: Button.Pressed
-    ) -> None:
+    async def mark_library_collection_capture_read(self, event: Button.Pressed) -> None:
         event.stop()
-        await self._update_selected_library_collection_capture({"status": "read"})
+        detail = self._library_collections_capture_controller.state.loaded_detail if self._library_collections_capture_controller is not None else None
+        target = "saved" if detail is not None and detail.capture.status == "read" else "read"
+        await self._update_selected_library_collection_capture({"status": target})
 
     @on(Button.Pressed, "#library-collections-favorite")
     async def favorite_library_collection_capture(

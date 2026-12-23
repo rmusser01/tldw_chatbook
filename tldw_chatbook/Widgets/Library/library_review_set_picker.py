@@ -155,7 +155,7 @@ class LibraryReviewSetPickerDialog(
                     disabled=read_later_empty,
                     tooltip="Build a review set from your read-later queue.",
                 )
-                yield Button("Close", id="library-review-set-picker-close")
+                yield Button("Close", id="library-review-set-picker-close", compact=True)
 
     def on_resize(self, event: events.Resize) -> None:
         """Fit the set list to the room left, on first layout and every resize.

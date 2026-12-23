@@ -78,7 +78,12 @@ def validate_prompt_application_guards(
         raise ValueError("Append application forbids a composer fingerprint")
 
     if requires_system_fingerprint:
-        if not _is_system_fingerprint(system_fingerprint):
+        initial_append = (
+            destination == "append_active" and target_session_id == "__initial__"
+        )
+        if not (initial_append and system_fingerprint is None) and not _is_system_fingerprint(
+            system_fingerprint
+        ):
             raise ValueError("Prompt application System fingerprint is invalid")
     elif system_fingerprint is not None:
         raise ValueError("Inactive System lane forbids a System fingerprint")

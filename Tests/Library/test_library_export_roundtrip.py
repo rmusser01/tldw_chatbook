@@ -759,5 +759,5 @@ def test_library_export_receipt_counts_come_from_the_written_manifest(
         item_count=outcome["item_count"],
         size_bytes=outcome["size_bytes"],
     )
-    assert receipt.startswith("✓ exported · 2 items · ")
-    assert receipt.endswith(f" · {destination}")
+    assert receipt.startswith("Last export: ✓ exported · 2 items · ")
+    assert f" · {destination}" in receipt

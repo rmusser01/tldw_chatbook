@@ -3266,6 +3266,7 @@ def build_library_ingest_state(
         in (
             IngestJobState.DONE,
             IngestJobState.FAILED,
+            IngestJobState.CANCELLED,
             IngestJobState.SKIPPED,
         )
         for job in jobs
@@ -3277,6 +3278,7 @@ def build_library_ingest_state(
         in (
             IngestJobState.DONE,
             IngestJobState.FAILED,
+            IngestJobState.CANCELLED,
             IngestJobState.SKIPPED,
         )
     )

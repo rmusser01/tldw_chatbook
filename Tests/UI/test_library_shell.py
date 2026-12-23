@@ -7669,6 +7669,11 @@ async def test_library_shell_handoff_canvas_button_reads_continue_in_study():
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
 
+        expected_button_labels = {
+            "#library-open-flashcards": "Open Flashcards",
+            "#library-open-study": "Open Study decks",
+            "#library-open-quizzes": "Open Quizzes",
+        }
         for row_id, button_id, header in (
             (
                 "#library-row-create-flashcards",
@@ -7684,7 +7689,7 @@ async def test_library_shell_handoff_canvas_button_reads_continue_in_study():
             title = screen.query_one("#library-active-mode-title", Static)
             assert str(title.renderable) == header
             button = screen.query_one(button_id, Button)
-            assert str(button.label) == "Continue in Study"
+            assert str(button.label) == expected_button_labels[button_id]
 
 
 @pytest.mark.asyncio

@@ -1639,15 +1639,11 @@ class LibraryPromptsController:
         except AttributeError:
             target_getter = None
         target = target_getter() if callable(target_getter) else None
-        if (
+        initial_open = (
             target is None
             or target.target_incarnation_id is None
             or target.preference_revision is None
-        ):
-            app.notify(
-                "Open Console once, then retry Enable in current chat.", severity="warning"
-            )
-            return
+        )
         detail = self._library_prompt_detail or {}
         try:
             identity = app.prompt_scope_service.mixin_source_identity(mode=state.source)
@@ -1661,9 +1657,9 @@ class LibraryPromptsController:
             source = MixinSourceRef(identity[0], state.source, detail.get("uuid"))
             request = ConsoleMixinEnableRequest(
                 source,
-                target.target_session_id,
-                target.target_incarnation_id,
-                target.preference_revision,
+                "__initial__" if initial_open else target.target_session_id,
+                "__initial__" if initial_open else target.target_incarnation_id,
+                0 if initial_open else target.preference_revision,
                 (app.prompt_scope_service, *identity[1:]),
             )
         except (ValueError, AttributeError):
