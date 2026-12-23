@@ -3647,7 +3647,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     break
             else:
                 reader_actions().forget_missing_article(self, pane)
-        table.scroll_to(y=self._items_view_scroll_y, animate=False)
+        # Deferred past the scroll that setting the cursor above queues.
+        table.call_after_refresh(
+            table.scroll_to, y=self._items_view_scroll_y, animate=False
+        )
         focus_id = self._items_view_focus_id
         restored_focus = False
         if focus_id is not None:
@@ -11596,15 +11599,17 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         search: str,
     ) -> tuple[Any, ...]:
         """Return the page-independent identity of one Reader query."""
+        status = _normalize_items_status_filter(status)
+        if status == "arrivals":
+            status = f"arrivals:{self._arrival_floor}"
         return (
             self.runtime_backend,
             scope.kind,
             scope.parent_context,
             scope.watchlist_id,
             scope.source_id,
-            _normalize_items_status_filter(status),
+            status,
             _normalize_items_search(search),
-            self._arrival_floor if status == "arrivals" else None,
         )
 
     @on(Input.Submitted, "#items-arrived-since")

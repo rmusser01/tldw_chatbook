@@ -1016,7 +1016,10 @@ async def test_reader_empty_state_uses_the_approved_copy() -> None:
     async with app.run_test():
         empty = app.query_one("#content-empty", Static)
 
-        assert str(empty.renderable) == "Choose an article to read. Opening it marks it read."
+        assert (
+            str(empty.renderable)
+            == "Choose an article to read. Opening it marks it read."
+        )
 
 
 @pytest.mark.asyncio
@@ -1030,6 +1033,8 @@ async def test_reader_exposes_only_core_actions_in_the_approved_order() -> None:
             "content-star-button",
             "content-mark-unread-button",
             "content-open-button",
+            "content-save-note",
+            "content-stage-article",
         ]
         assert _direct_child_ids(footer) == [
             "content-position",

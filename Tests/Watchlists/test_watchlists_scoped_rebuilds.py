@@ -54,6 +54,10 @@ from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import (
     TreeScopeChanged,
     WatchlistTree,
 )
+from tldw_chatbook.UI.Watchlists_Modules.watchlists_tab_strip import (
+    ACTIVITY_SECTIONS,
+    WatchlistsTabStrip,
+)
 from tldw_chatbook.UI.Watchlists_Modules.watchlists_workbench import (
     RegionLayoutApplied,
     RegionLayoutApplyFailed,
@@ -230,6 +234,11 @@ async def _wait_for_mount_loads(screen, pilot, *, timeout: float = 30.0) -> None
             for widget in screen.walk_children()
         )
         quiet = 0 if busy else quiet + 1
+
+
+#: Narrow, but still wide enough for the article list beside the reader. Below
+#: 101 columns Read shows one pane at a time (ADR-402).
+READ_THREE_PANE_MIN_WIDTH = 104
 
 
 async def _settle(pilot, host) -> None:
@@ -1347,7 +1356,7 @@ async def test_article_focus_preserves_priority_lease_and_hidden_baseline(
             real_request(layout, token=token)
 
         monkeypatch.setattr(workbench, "request_region_layout", record_request)
-        await pilot.resize_terminal(90, 50)
+        await pilot.resize_terminal(READ_THREE_PANE_MIN_WIDTH, 50)
         await _settle(pilot, host)
 
         hidden_baseline = screen._responsive_region_layout
@@ -1400,7 +1409,7 @@ async def test_priority_lease_parks_across_management_and_replaces_in_read() -> 
         await _settle(pilot, host)
         assert screen._responsive_priority_lease == read_lease
 
-        await pilot.resize_terminal(90, 50)
+        await pilot.resize_terminal(READ_THREE_PANE_MIN_WIDTH, 50)
         await _settle(pilot, host)
         screen.query_one("#wl-grip-left_rail", Button).press()
         await _settle(pilot, host)
@@ -1588,8 +1597,9 @@ async def test_mounted_layout_cycles_preserve_complete_reader_and_list_state() -
         for _ in range(2):
             await pilot.resize_terminal(90, 50)
             await _settle(pilot, host)
-            assert screen.focused is screen.query_one("#wl-grip-items")
-            assert not screen.query("#watchlists-items-pane")
+            # One pane at a time, with the list still mounted (ADR-402).
+            assert screen.has_class("wl-single", "wl-show-items")
+            assert screen.query_one("#watchlists-items-pane")
             await pilot.resize_terminal(180, 50)
             await _settle(pilot, host)
             await assert_restored()
@@ -1906,6 +1916,10 @@ async def test_suppressed_manual_preference_change_does_not_reuse_stale_token(
             await _settle(pilot, host)
         assert screen.region_layout.is_collapsed(Region.RIGHT_RAIL)
 
+        # Read shows one pane at this width (ADR-402); a management section
+        # still suppresses a rail that does not fit.
+        screen.active_section = "sources"
+        await _settle(pilot, host)
         await pilot.resize_terminal(60, 50)
         await _settle(pilot, host)
         workbench = screen.query_one(WatchlistsWorkbench)
@@ -1924,7 +1938,7 @@ async def test_suppressed_manual_preference_change_does_not_reuse_stale_token(
         assert screen._current_layout_request_token == stale_token
         assert screen._manual_layout_rollback is None
         assert screen._responsive_priority_lease == ResponsivePriorityLease(
-            Region.RIGHT_RAIL, read_mode=True
+            Region.RIGHT_RAIL, read_mode=False
         )
         assert persisted == [preferred]
 
@@ -2488,7 +2502,7 @@ async def test_section_factory_failure_rolls_back_mode_and_can_retry(
         assert parked_lease == ResponsivePriorityLease(
             Region.RIGHT_RAIL, read_mode=True
         )
-        await pilot.resize_terminal(90, 50)
+        await pilot.resize_terminal(READ_THREE_PANE_MIN_WIDTH, 50)
         await _settle(pilot, host)
 
         workbench = screen.query_one(WatchlistsWorkbench)
@@ -2575,7 +2589,13 @@ async def test_a_header_refresh_keeps_the_tab_strip_so_a_tab_press_lands():
 
 
 def _active_tabs(screen) -> list[str | None]:
-    return [tab.id for tab in screen.query("#wl-tabs Button.is-active")]
+    """The marked tabs of every visible strip, top row first."""
+    return [
+        tab.id
+        for strip in screen.query(WatchlistsTabStrip)
+        if strip.display
+        for tab in strip.query("Button.is-active")
+    ]
 
 
 async def test_a_tab_press_made_during_a_section_swap_lands(monkeypatch):
@@ -2611,7 +2631,7 @@ async def test_a_tab_press_made_during_a_section_swap_lands(monkeypatch):
         await _settle(pilot, host)
         assert screen.query("#watchlists-runs-pane"), "and its section is shown"
         assert screen.query_one("#wl-tabs") is strip
-        assert _active_tabs(screen) == ["wl-tab-runs"]
+        assert _active_tabs(screen) == ["wl-tab-activity", "wl-tab-runs"]
 
 
 async def test_a_swap_whose_header_cannot_be_built_leaves_the_old_view_whole(
@@ -2649,7 +2669,8 @@ async def test_every_section_swap_marks_its_own_tab_and_only_it():
             screen.active_section = section
             await _settle(pilot, host)
             assert screen._rendered_section == section
-            assert _active_tabs(screen) == [f"wl-tab-{section}"]
+            expected = ["wl-tab-activity"] if section in ACTIVITY_SECTIONS else []
+            assert _active_tabs(screen) == [*expected, f"wl-tab-{section}"]
 
 
 async def test_the_all_scope_summary_names_no_count_until_the_tree_has_loaded():

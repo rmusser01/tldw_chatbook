@@ -2969,7 +2969,7 @@ async def test_undo_failure_keeps_the_batch_for_retry(monkeypatch):
         assert screen._last_mark_all_read_batch == batch, (
             "a failed restore must leave the undo batch intact for retry"
         )
-        failed = call("Undo failed — press u to retry.", severity="error")
+        failed = call("Undo failed — press u to retry.", severity="error", markup=True)
         assert await _wait_until(pilot, lambda: failed in app.notify.call_args_list)
 
         await pilot.press("u")
@@ -5128,7 +5128,8 @@ async def test_a_hostile_search_query_renders_inert_and_never_raises():
 
         row_widget = pane._find_row(str(pane.items[0]["id"]))
         row_text = str(row_widget.render())
-        assert "[bold red]Evil Feed[/]" in row_text
+        # The row clips to its width, so only the opening tag is sure to show.
+        assert "[bold red]Evil Feed" in row_text
         assert "[script]" in row_text
 
 
