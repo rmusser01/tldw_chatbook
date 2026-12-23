@@ -1,0 +1,7 @@
+{
+  "deadline_ms": null,
+  "payload": {},
+  "request_id": "logs-snap-1",
+  "type": "logs.snapshot.request",
+  "version": 2
+}

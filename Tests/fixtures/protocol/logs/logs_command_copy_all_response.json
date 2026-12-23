@@ -1,0 +1,17 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "accepted": true,
+    "action": "copy_all",
+    "copy": {
+      "count": 4,
+      "notice": "Copied 4 log entries. Recognized credentials and PII are masked.",
+      "ok": true,
+      "text": "2026-12-23 09:00:00 - tldw.chat.trace - DEBUG - trace detail\n2026-12-23 09:00:01 - tldw.app.boot - INFO - boot ok\n2026-12-23 09:00:02 - tldw.app.sync - WARNING - slow pull\n2026-12-23 09:00:03 - tldw.app.tts - ERROR - voice failed"
+    },
+    "revision": 5
+  },
+  "request_id": "logs-cmd-6",
+  "type": "logs.command.response",
+  "version": 2
+}

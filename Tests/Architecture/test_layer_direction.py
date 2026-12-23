@@ -420,3 +420,18 @@ def test_logs_service_imports_without_textual() -> None:
         capture_output=True, text=True, env=dict(os.environ), timeout=120,
     )
     assert result.returncode == 0, result.stderr[-2000:]
+
+
+def test_logs_protocol_imports_without_textual() -> None:
+    """TASK-48350 / ADR-385 Rule 5 Step 2: Logs protocol surface must not load Textual."""
+    probe = (
+        "import sys\n"
+        "from tldw_chatbook.Logs.protocol import LogsProtocolHandler, export_logs_protocol_fixtures\n"
+        "loaded = [m for m in sys.modules if m == 'textual' or m.startswith('textual.')]\n"
+        "assert not loaded, f'{len(loaded)} textual modules were imported'\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True, text=True, env=dict(os.environ), timeout=120,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]

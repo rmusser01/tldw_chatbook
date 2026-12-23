@@ -1,0 +1,17 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "accepted": true,
+    "action": "copy_visible",
+    "copy": {
+      "count": 1,
+      "notice": "Copied 1 visible log lines. Recognized credentials and PII are masked.",
+      "ok": true,
+      "text": "2026-12-23 09:00:03 - tldw.app.tts - ERROR - voice failed"
+    },
+    "revision": 5
+  },
+  "request_id": "logs-cmd-5",
+  "type": "logs.command.response",
+  "version": 2
+}

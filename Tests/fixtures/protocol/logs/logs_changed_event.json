@@ -1,0 +1,13 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "error_count": 2,
+    "paused": true,
+    "pending_while_paused": 1,
+    "revision": 5,
+    "total_buffered": 5
+  },
+  "request_id": "logs-evt-1",
+  "type": "logs.changed",
+  "version": 2
+}

@@ -53,6 +53,8 @@ _REQUEST_REPLY = {
     "bridge.request": "bridge.response",
     "bridge.decision.request": "bridge.decision.response",
     "relay.decide.request": "relay.decide.response",
+    "logs.snapshot.request": "logs.snapshot.response",
+    "logs.command.request": "logs.command.response",
     "health.request": "health.response",
     "shutdown.request": "shutdown.response",
 }
@@ -144,6 +146,53 @@ _MESSAGE_FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "relay.run.status": (frozenset({"session_id", "status"}), frozenset()),
     "relay.decide.request": (frozenset({"round_id", "decisions"}), frozenset()),
     "relay.decide.response": (frozenset({"round_id", "delivered"}), frozenset()),
+    "logs.snapshot.request": (frozenset(), frozenset({"reseed"})),
+    "logs.snapshot.response": (
+        frozenset(
+            {
+                "schema_version",
+                "revision",
+                "seeded_through",
+                "is_empty",
+                "rendered",
+                "rendered_count",
+                "visible_total",
+                "total_buffered",
+                "max_records",
+                "level_chip",
+                "filter_text",
+                "chip_counts",
+                "paused",
+                "pending_while_paused",
+                "status_line",
+                "error_count",
+                "header_status",
+                "header_label",
+                "error_row_indices",
+            }
+        ),
+        frozenset(),
+    ),
+    "logs.command.request": (
+        frozenset({"action"}),
+        frozenset({"level_chip", "filter_text", "paused", "persist"}),
+    ),
+    "logs.command.response": (
+        frozenset({"action", "accepted", "revision"}),
+        frozenset({"snapshot", "copy", "persisted", "reason"}),
+    ),
+    "logs.changed": (
+        frozenset(
+            {
+                "revision",
+                "total_buffered",
+                "error_count",
+                "paused",
+                "pending_while_paused",
+            }
+        ),
+        frozenset(),
+    ),
     "health.request": (frozenset(), frozenset()),
     "health.response": (frozenset({"status"}), frozenset()),
     "shutdown.request": (frozenset(), frozenset()),
@@ -159,12 +208,22 @@ _CHILD_EVENT_TYPES = frozenset(
         "relay.approval.raised",
         "relay.approval.cleared",
         "relay.run.status",
+        "logs.changed",
     }
 )
+# Coalescable content-free push events (ADR-385 Rule 4: overflow is not a fault;
+# a newer event supersedes any older queued copy of the same type).
+_COALESCABLE_EVENT_TYPES = frozenset({"logs.changed"})
 # The relay subset a child may push through `CanvasControlClient.send_relay_event`
 # (ADR-236). `canvas.events` stays on `send_event`, which derives its request
 # id from the payload's own `event_id`.
-_RELAY_EVENT_TYPES = frozenset(_CHILD_EVENT_TYPES - {"canvas.events"})
+_RELAY_EVENT_TYPES = frozenset(
+    {
+        "relay.approval.raised",
+        "relay.approval.cleared",
+        "relay.run.status",
+    }
+)
 
 
 class ControlProtocolError(RuntimeError):
@@ -269,6 +328,12 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
         "code",
         "round_id",
         "resolution",
+        "level_chip",
+        "filter_text",
+        "status_line",
+        "header_status",
+        "header_label",
+        "reason",
     }
     nullable_string_fields = {
         "selected_canvas_id",
@@ -281,6 +346,33 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
         "request",
         "presentation",
         "decisions",
+        "chip_counts",
+        "snapshot",
+        "copy",
+    }
+    bool_fields = {
+        "following",
+        "approved",
+        "delivered",
+        "reseed",
+        "is_empty",
+        "paused",
+        "persist",
+        "accepted",
+        "persisted",
+    }
+    non_negative_int_fields = {
+        "source_bytes",
+        "timeout_seconds",
+        "schema_version",
+        "revision",
+        "seeded_through",
+        "rendered_count",
+        "visible_total",
+        "total_buffered",
+        "max_records",
+        "pending_while_paused",
+        "error_count",
     }
     for key, value in payload.items():
         if key == "runtime_snapshot_id":
@@ -306,11 +398,11 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
             raise ControlProtocolError("invalid_payload_field")
         if key in mapping_fields and not isinstance(value, Mapping):
             raise ControlProtocolError("invalid_payload_field")
-        if key in {"following", "approved", "delivered"} and type(value) is not bool:
+        if key in bool_fields and type(value) is not bool:
             raise ControlProtocolError("invalid_payload_field")
         if key in {"events", "canvases"} and not isinstance(value, list):
             raise ControlProtocolError("invalid_payload_field")
-        if key == "source_bytes" and (
+        if key in non_negative_int_fields and (
             not isinstance(value, int) or isinstance(value, bool) or value < 0
         ):
             raise ControlProtocolError("invalid_payload_field")
@@ -324,8 +416,17 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
             or any(not isinstance(item, Mapping) for item in value)
         ):
             raise ControlProtocolError("invalid_payload_field")
-        if key == "timeout_seconds" and (
-            not isinstance(value, int) or isinstance(value, bool) or value < 0
+        if key == "rendered" and (
+            not isinstance(value, list)
+            or any(not isinstance(item, Mapping) for item in value)
+        ):
+            raise ControlProtocolError("invalid_payload_field")
+        if key == "error_row_indices" and (
+            not isinstance(value, list)
+            or any(
+                not isinstance(item, int) or isinstance(item, bool) or item < 0
+                for item in value
+            )
         ):
             raise ControlProtocolError("invalid_payload_field")
 
@@ -418,6 +519,34 @@ async def _read_message(reader: asyncio.StreamReader) -> ControlMessage:
         return decode_control_frame(await reader.readexactly(size))
     except asyncio.IncompleteReadError:
         raise ControlProtocolError("connection_closed") from None
+
+
+def _enqueue_coalescable_event(
+    queue: asyncio.Queue[ControlMessage], message: ControlMessage
+) -> None:
+    """Enqueue a coalescable event without faulting on overflow (ADR-385 Rule 4).
+
+    Drops any older queued event of the same ``message_type`` so the newer
+    event supersedes it. If the queue is still full of non-coalescable events,
+    the new coalescable event is dropped; a snapshot reconciles the view.
+    """
+    retained: list[ControlMessage] = []
+    for _ in range(queue.qsize()):
+        try:
+            existing = queue.get_nowait()
+        except asyncio.QueueEmpty:
+            break
+        if existing.message_type != message.message_type:
+            retained.append(existing)
+    for existing in retained:
+        try:
+            queue.put_nowait(existing)
+        except asyncio.QueueFull:
+            break
+    try:
+        queue.put_nowait(message)
+    except asyncio.QueueFull:
+        pass
 
 
 async def _write_message(
@@ -693,6 +822,9 @@ class CanvasControlBroker:
             while True:
                 message = await _read_message(reader)
                 if message.message_type in _CHILD_EVENT_TYPES:
+                    if message.message_type in _COALESCABLE_EVENT_TYPES:
+                        _enqueue_coalescable_event(state.events, message)
+                        continue
                     try:
                         state.events.put_nowait(message)
                     except asyncio.QueueFull:
@@ -957,6 +1089,29 @@ class CanvasControlClient:
                 CONTROL_PROTOCOL_VERSION,
                 message_type,
                 f"relay-{uuid4().hex}",
+                None,
+                payload,
+            ),
+        )
+
+    async def send_logs_changed_event(self, payload: Mapping[str, Any]) -> None:
+        """Push one content-free ``logs.changed`` notification over this connection."""
+
+        writer = self._writer
+        if (
+            writer is None
+            or self._reader_task is None
+            or self._reader_task.done()
+            or self._disconnected.is_set()
+        ):
+            raise ControlProtocolError("client_not_connected")
+        await _write_message(
+            writer,
+            self._write_lock,
+            ControlMessage(
+                CONTROL_PROTOCOL_VERSION,
+                "logs.changed",
+                f"logs-{uuid4().hex}",
                 None,
                 payload,
             ),

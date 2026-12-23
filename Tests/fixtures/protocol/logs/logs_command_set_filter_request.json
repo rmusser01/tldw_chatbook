@@ -1,0 +1,10 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "action": "set_filter",
+    "filter_text": "voice"
+  },
+  "request_id": "logs-cmd-2",
+  "type": "logs.command.request",
+  "version": 2
+}
