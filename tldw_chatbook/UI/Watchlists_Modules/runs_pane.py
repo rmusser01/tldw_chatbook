@@ -47,7 +47,7 @@ def _rule_comparison(
                 formula, matches = "status = failed", run.get("status") == "failed"
             elif condition == "error_rate_above":
                 limit = 0.5 if threshold is None else float(threshold)
-                formula, matches = f"rate {ratio!r} > {limit!r}", ratio > limit
+                formula, matches = f"rate {ratio:.4g} > {limit:.4g}", ratio > limit
             elif condition in {"items_below", "items_above"}:
                 below = condition == "items_below"
                 bound = (1 if below else 1000) if threshold is None else int(threshold)

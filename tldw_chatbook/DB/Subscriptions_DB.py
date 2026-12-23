@@ -4747,7 +4747,8 @@ class SubscriptionsDB(BaseDB):
                 watchlist (same NOT EXISTS shape `get_new_items` uses).
             snapshot_max_item_id: Inclusive high-water of the committed results.
             is_flagged: Optional starred-state predicate.
-            search: Terms from the committed search.
+            search: Terms from the committed search. FTS or LIKE is chosen again
+                here, so matches can differ if the index changed since.
             since: Effective date floor.
             arrived_since: Receipt date floor.
 
@@ -4788,7 +4789,7 @@ class SubscriptionsDB(BaseDB):
         with self.transaction(immediate=True) as conn:
             return conn.execute(sql, (item_id,)).rowcount == 1
 
-    def restore_items_new(self, item_ids: List[int]) -> int:
+    def restore_items_new(self, item_ids: List[int]) -> List[int]:
         """Move the given ids back to ``new`` — but only ones still ``reviewed``.
 
         The undo half of `mark_all_read`. The ``status = 'reviewed'`` guard
@@ -4799,16 +4800,16 @@ class SubscriptionsDB(BaseDB):
             item_ids: The undo batch `mark_all_read` returned.
 
         Returns:
-            How many rows were actually restored.
+            The ids of the rows actually restored.
         """
         if not item_ids:
-            return 0
+            return []
         # Chunked (Qodo review, PR #1383): the IN-list binds one parameter
         # per id and `mark_all_read` batches are unbounded, so a single
         # statement could exceed SQLite's host-parameter limit. One
         # transaction still wraps every chunk, so a mid-batch failure
         # rolls the whole restore back.
-        restored = 0
+        restored: List[int] = []
         # IMMEDIATE (task-21233): reserves the write lock up front
         # (task-21100 policy; this writer can overlap the chunked
         # items_fts backfill's per-chunk commits).
@@ -4816,11 +4817,11 @@ class SubscriptionsDB(BaseDB):
             for offset in range(0, len(item_ids), self._RESTORE_ITEMS_CHUNK_SIZE):
                 chunk = item_ids[offset : offset + self._RESTORE_ITEMS_CHUNK_SIZE]
                 placeholders = ", ".join("?" for _ in chunk)
-                cursor = conn.execute(
-                    f"UPDATE subscription_items SET status = 'new' WHERE id IN ({placeholders}) AND status = 'reviewed'",
+                rows = conn.execute(
+                    f"UPDATE subscription_items SET status = 'new' WHERE id IN ({placeholders}) AND status = 'reviewed' RETURNING id",
                     tuple(chunk),
-                )
-                restored += cursor.rowcount
+                ).fetchall()
+                restored.extend(row[0] for row in rows)
         return restored
 
     # --- Briefings (spec #2 phase 1) ---

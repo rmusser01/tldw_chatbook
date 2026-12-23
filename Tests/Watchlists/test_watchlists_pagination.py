@@ -1506,7 +1506,7 @@ async def test_early_undo_targets_pending_search_instead_of_previous_batch():
         return [21]
 
     controller.mark_all_read.side_effect = delayed_mark
-    controller.restore_items_new.return_value = 1
+    controller.restore_items_new.return_value = [21]
     async with _open_screen(controller) as (screen, pilot):
         screen._items_search_query = "ice"
         assert await screen._replace_items_snapshot(reason="search")
@@ -1525,6 +1525,65 @@ async def test_early_undo_targets_pending_search_instead_of_previous_batch():
         )
         assert not screen._last_mark_all_read_batch
         assert "Restored 1" in screen._reader_batch_receipt
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "outcome", [[], RuntimeError("locked")], ids=["no match", "failed write"]
+)
+async def test_a_second_mark_read_that_writes_nothing_keeps_the_undo(outcome):
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [21], high_water=21, snapshot_count=1
+    )
+    controller.mark_all_read.side_effect = [outcome]
+    controller.restore_items_new.return_value = [1, 2, 3]
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="search")
+        screen._last_mark_all_read_batch = [1, 2, 3]
+        screen.action_mark_all_read()
+        await _wait_until(pilot, lambda: screen._reader_batch_state is None)
+        controller.mark_all_read.assert_awaited_once()
+        screen.action_undo_mark_all_read()
+        await _wait_until(pilot, lambda: not screen._last_mark_all_read_batch)
+        controller.restore_items_new.assert_awaited_once_with(
+            runtime_backend="local", item_ids=[1, 2, 3]
+        )
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+@pytest.mark.parametrize("section, toasts", [("runs", 0), ("rules", 1)])
+async def test_a_rules_failure_is_only_announced_on_rules(section, toasts):
+    controller = AsyncMock()
+    controller.list_alert_rules.side_effect = RuntimeError("locked")
+    async with _open_screen(controller) as (screen, _pilot):
+        screen.app_instance.notify = Mock()
+        screen.set_reactive(WatchlistsCollectionsScreen.active_section, section)
+        await screen._load_rules()
+        assert screen.app_instance.notify.call_count == toasts
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_partial_undo_repaints_restored_rows_when_the_reload_fails():
+    controller = AsyncMock()
+    page = _page([2, 1], high_water=2, snapshot_count=2)
+    for row in page.items:
+        row["status"] = "reviewed"
+    controller.list_reader_items_page.side_effect = [page, RuntimeError("locked")]
+    controller.restore_items_new.return_value = [1]
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial")
+        screen._last_mark_all_read_batch = [1, 2]
+        screen.action_undo_mark_all_read()
+        await _wait_until(pilot, lambda: screen._reader_batch_state is None)
+        assert "Restored 1 unread · 1 skipped" in screen._reader_batch_receipt
+        assert {row["item_id"]: row["status"] for row in screen._loaded_items} == {
+            1: "new",
+            2: "reviewed",
+        }
 
 
 @pytest.mark.bootstrap_profile

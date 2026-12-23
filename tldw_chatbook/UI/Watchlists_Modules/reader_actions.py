@@ -384,7 +384,6 @@ def mark_matching_read(screen: WatchlistsCollectionsScreen) -> None:
         return
     screen._reader_batch_state = "mark"
     screen._reader_undo_requested = False
-    screen._last_mark_all_read_batch = []
     batch_feedback(screen, "Marking matching unread · u to undo")
     screen.run_worker(
         mark_read_worker(screen, snapshot), exclusive=True, group="wl-mark-all-read"
@@ -472,11 +471,10 @@ async def _undo_worker(screen: WatchlistsCollectionsScreen) -> None:
             screen._notify_watchlists(screen._reader_batch_receipt, severity="error")
             return
         screen._last_mark_all_read_batch = []
-        skipped = len(batch) - restored
-        batch_feedback(screen, f"Restored {restored} unread · {skipped} skipped")
+        skipped = len(batch) - len(restored)
+        batch_feedback(screen, f"Restored {len(restored)} unread · {skipped} skipped")
         screen._notify_watchlists(screen._reader_batch_receipt)
-        # With skips the restored ids are unknown, so only the reload repaints.
-        await _refresh_after_batch(screen, [] if skipped else batch, "new")
+        await _refresh_after_batch(screen, restored, "new")
     finally:
         screen._reader_batch_state = None
 

@@ -2351,7 +2351,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         # goes last: a long one is what may be cut off, not the key hints.
         row = self.selected_source or {}
         title = row.get("title") or row.get("name")
-        named = f" · Row: {title}" if title else ""
+        named = f" · Row: {strip_control_characters(str(title))}" if title else ""
         if self._multi_selection.hidden_count:
             return f"{self._multi_selection.status_text}  {SOURCE_HINT}{named}"
         return f"{count} selected, 0 hidden  {SOURCE_HINT}{named}"

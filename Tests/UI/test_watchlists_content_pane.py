@@ -1393,7 +1393,8 @@ async def test_mark_unread_refuses_to_overwrite_an_item_ingested_by_the_real_ges
     So this drives `IngestRequested(screen.selected_entity)` exactly as the
     Inspector button does, then presses the real `#content-mark-unread-button`,
     and asserts the DB is untouched. The reader now patches its cached
-    item too, so explicitly replay an older detached view for the final action.
+    item on Ingest, so the stale half uses a second article that something
+    outside this screen ingests while it is open.
     """
     from textual.widgets import Button
 
@@ -1437,10 +1438,22 @@ async def test_mark_unread_refuses_to_overwrite_an_item_ingested_by_the_real_ges
                 break
             await pilot.pause(0.05)
         assert content_pane.item["status"] == "ingested"
-        # Reproduce a stale message without altering the committed Reader cache.
-        content_pane.item = dict(content_pane.item, status="reviewed")
-        await pilot.pause()
-        assert content_pane.item["status"] == "reviewed"
+
+        # The stale half: open another article, then ingest it behind the pane.
+        item = next(i for i in screen._loaded_items if i["item_id"] != raw_id)
+        raw_id = item["item_id"]
+        pane.select_item_by_id(str(item["id"]))
+        for _ in range(80):
+            shown = content_pane.item or {}
+            if shown.get("id") == item["id"] and shown.get("status") == "reviewed":
+                break
+            await pilot.pause(0.05)
+        assert db.get_item_status(raw_id) == "reviewed"
+        db.mark_item_status(raw_id, "ingested")
+        assert content_pane.item["id"] == item["id"]
+        assert content_pane.item["status"] == "reviewed", (
+            "the reader must still hold the stale status for this test to mean anything"
+        )
 
         # 3. Press the real button.
         from Tests.UI.full_app_destination_context import wait_for_selector

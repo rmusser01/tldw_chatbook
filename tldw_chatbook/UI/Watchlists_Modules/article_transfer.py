@@ -56,6 +56,13 @@ class ArticleExcerpt:
         )
         return cls(title, body, truncated)
 
+    def review_text(self) -> str:
+        """Say what would be copied, and that it is not the whole article."""
+        size = f"Copy {len(self.body)} characters including provenance?"
+        if self.truncated:
+            size += " Excerpt only: the full article is not copied."
+        return f"{size}\n{self.body[:300]}{'…' if len(self.body) > 300 else ''}"
+
     async def save(self, app: Any) -> str | None:
         """Create a new local note and return its exact identity when available."""
         # Indent every line as literal content in the Markdown note viewer.
@@ -121,13 +128,12 @@ async def _review_article_transfer(
         return
     if not reading():
         return
-    preview = excerpt.body[:300] + ("…" if len(excerpt.body) > 300 else "")
     accepted = await screen.app.push_screen_wait(
         ConfirmationDialog(
             title="Save a new local Library note"
             if save
             else "Stage in Console without sending",
-            message=f"Copy {len(excerpt.body)} characters including provenance?\n{preview}",
+            message=excerpt.review_text(),
             confirm_label="Save note" if save else "Stage excerpt",
             cancel_label="Cancel",
         )

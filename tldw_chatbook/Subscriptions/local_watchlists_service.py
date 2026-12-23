@@ -1139,7 +1139,7 @@ class LocalWatchlistsService:
         db = self._db()
         return await run_db_off_loop(db, db.restore_ignored_item, int(item_id))
 
-    async def restore_items_new(self, *, item_ids: list[Any]) -> int:
+    async def restore_items_new(self, *, item_ids: list[Any]) -> list[int]:
         """Move the given ids back to ``new`` — the undo half of `mark_all_read`.
 
         Only rows still ``reviewed`` are restored (`SubscriptionsDB`
@@ -1151,7 +1151,7 @@ class LocalWatchlistsService:
                 `mark_all_read` returned.
 
         Returns:
-            How many rows were actually restored.
+            The ids of the rows actually restored.
 
         Raises:
             ValueError: If any id is not an integer id.

@@ -174,4 +174,6 @@ async def confirm_source_delete(
         )
     )
     if confirmed and screen.runtime_backend == backend:
-        await screen._delete_source(source["id"])
+        # Own worker: a second Delete replaces this review, and must not cancel
+        # the receipt and reloads of a delete that has already been confirmed.
+        screen.run_worker(screen._delete_source(source["id"]), group="wc_delete_source")
