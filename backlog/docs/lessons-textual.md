@@ -706,6 +706,14 @@ Rule: inside `on_mount`, `is_mounted` is False; a compose must not rely on a lat
 hide what it composed, and before "repairing" a dead mount-time call, run the pinned suite —
 code has grown around its absence.
 
+Second incident (TASK-47108, 2026-12-17): `LlamaCppSnapshotManager.on_mount` called
+`request_refresh()`, dead under the same guard. The task asked for the refresh to run and its
+brief proposed reviving the call (`call_after_refresh`). A Pilot probe that logged every
+request's caller showed the owner window's first view activation already refreshed the manager
+once on opening Models; the revived call started a second refresh worker on every open (6 HTTP
+GETs instead of 3; their readiness probes take turns on the generation's refresh lock). The fix
+deleted it. Log who else makes the call before reviving a dead one.
+
 ## A cached widget reference cannot be validated by `is_mounted` — it lags detachment, and `_pruning` marks the corpse first
 
 **TASK-23025, 2026-08-28.** To get Library resize frames and focus changes off
