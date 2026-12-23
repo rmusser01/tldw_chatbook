@@ -524,30 +524,14 @@ def preparation_stop_available(screen: Any) -> bool:
     return owned_preparation_stop_available(runtime, session_id)
 
 
-def request_controller_stop(
-    screen: Any, controller: Any, session_id: str | None = None
-) -> bool:
+def request_controller_stop(screen: Any, controller: Any, session_id: str | None = None) -> bool:
     """Request Stop and report the result in the visible Console."""
-    preparing = preparation_stop_available(screen)
-    if session_id is not None:
-        from tldw_chatbook.Chat.console_pre_provider_stop import stop_for_user
+    from tldw_chatbook.Chat.console_pre_provider_stop import request_stop_outcome
 
-        stopped, nothing_to_stop = stop_for_user(controller, session_id)
-        if nothing_to_stop and not (stopped and preparing):
-            screen.app_instance.notify(
-                "No active Console run to stop.", severity="warning"
-            )
-        if not stopped:
-            return False
-        if preparing:
-            screen.app_instance.notify("Stopping send…", severity="information")
-        return True
-    if controller is None or not controller.stop_active_run():
-        screen.app_instance.notify("No active Console run to stop.", severity="warning")
-        return False
-    if preparing:
-        screen.app_instance.notify("Stopping send…", severity="information")
-    return True
+    stopped, notice = request_stop_outcome(controller, session_id, preparing=preparation_stop_available(screen))
+    if notice is not None:
+        screen.app_instance.notify(notice[0], severity=notice[1])
+    return stopped
 
 
 def stop_available(screen: Any) -> bool:

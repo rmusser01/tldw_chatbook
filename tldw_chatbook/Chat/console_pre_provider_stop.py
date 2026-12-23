@@ -649,3 +649,20 @@ def stop_for_user(controller: Any, session_id: str) -> tuple[bool, bool]:
     work = has_stoppable_work(controller, session_id)
     stopped = bool(controller.stop_active_run())
     return stopped, not (stopped and work)
+
+
+def request_stop_outcome(
+    controller: Any, session_id: str | None, *, preparing: bool
+) -> tuple[bool, tuple[str, str] | None]:
+    """Return ``(stopped, (message, severity) | None)`` for a Console Stop press."""
+    if session_id is None:
+        stopped = controller is not None and bool(controller.stop_active_run())
+        warn = not stopped
+    else:
+        stopped, nothing_to_stop = stop_for_user(controller, session_id)
+        warn = nothing_to_stop and not (stopped and preparing)
+    if warn:
+        return stopped, ("No active Console run to stop.", "warning")
+    if stopped and preparing:
+        return True, ("Stopping send…", "information")
+    return stopped, None
