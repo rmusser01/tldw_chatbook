@@ -516,12 +516,12 @@ class PersonasInspectorPane(VerticalScroll):
             enabled: Whether Console actions are currently available.
             reason: Optional user-facing reason shown when actions are blocked.
             provider_block_reason: Optional blocker naming why the provider a
-                Chat now/Send to Console draft handoff session would resolve
+                New chat/Add to draft handoff session would resolve
                 is not ready (task-440). Per-intent gating (task-523): when
                 set (and ``enabled`` is True) it replaces the "Ready to chat
                 in Console." copy with "New chat blocked: ..." and DISABLES
-                Chat now - which needs an immediate provider reply - while
-                Send to Console draft stays enabled: it only stages context,
+                New chat - which needs an immediate provider reply - while
+                Add to draft stays enabled: it only stages context,
                 so its send is deferred and the user can fix the provider
                 before sending. Ignored when ``enabled`` is False - the
                 selection/unsaved reason already owns the copy and both
@@ -1024,8 +1024,8 @@ class PersonasInspectorPane(VerticalScroll):
                     f"New chat and Add to draft blocked: {reason}"
                 )
         elif self._provider_block_reason:
-            # Per-intent (task-523): Send to Console draft stays available;
-            # only Chat now is blocked because it needs an immediate reply
+            # Per-intent (task-523): Add to draft stays available;
+            # only New chat is blocked because it needs an immediate reply
             # from the provider.
             readiness.update(f"New chat blocked: {self._provider_block_reason}")
         else:
@@ -1091,16 +1091,16 @@ class PersonasInspectorPane(VerticalScroll):
                 else "Assign a voice profile before including it."
             )
         )
-        # Send to Console draft: the selection gate only (staging context
+        # Add to draft: the selection gate only (staging context
         # defers the reply).
         actions = self._work_actions if self._work_actions is not None else self
         attach_btn = actions.query_one("#personas-attach-to-console", Button)
         attach_btn.display = console_applies
         attach_btn.disabled = not self._console_actions_enabled
         attach_btn.tooltip = attach_tooltip
-        # Chat now: selection AND a ready handoff provider (task-523) -- it
+        # New chat: selection AND a ready handoff provider (task-523) -- it
         # needs an immediate reply, so an unready provider disables it while
-        # Send to Console draft stays available.
+        # Add to draft stays available.
         start_btn = actions.query_one("#personas-start-chat", Button)
         start_btn.display = console_applies
         start_btn.disabled = (not self._console_actions_enabled) or bool(

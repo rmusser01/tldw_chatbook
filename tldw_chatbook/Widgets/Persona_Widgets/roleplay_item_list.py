@@ -229,19 +229,14 @@ class RoleplayItemList(OptionList):
         self._rows = {ids[index]: rows[index] for index in keep}
         self._prompts = {}
         self.set_options(
-            [
-                Option(self._content_for(option_id), id=option_id)
-                for option_id in self._rows
-            ]
+            [Option(self._content_for(row_id), id=row_id) for row_id in self._rows]
         )
         self._restore(
             cursor_id=cursor_id,
             cursor_index=anchor.cursor_index if anchor is not None else None,
             top_index=anchor.top_index if anchor is not None else 0,
         )
-        # A mode switch clears the old options while this list already owns
-        # focus. Textual's focus handler won't run again when the new rows
-        # arrive. Give Enter / Space a target without opening or marking it.
+        # Rows arriving under a focused list (a mode switch): Enter needs a target.
         if self.has_focus and self.option_count and self.highlighted is None:
             self.highlighted = 0
         self._apply_pending_active()

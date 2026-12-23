@@ -213,7 +213,8 @@ For Console's own attachment controls, see
    not fire you will see "skipped: probability roll — re-running may differ".
 4. **Turn one rule off without deleting it.** Highlight it, switch **Entry
    enabled** off, press **Update**; its row dims and ends in "off".
-5. **Attach it to a conversation.** Open **Attachments**, press **Link to chat…**, search, select the row, press **Attach**.
+5. **Attach it to a conversation.** Open **Attachments**, press **Link to
+   chat…**, search, select the row, press **Link**.
 6. **Back it up.** On **Settings** press **Save settings**, then **Export
    JSON**; the status line reports where the file went.
 

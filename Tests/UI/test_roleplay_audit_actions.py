@@ -55,3 +55,28 @@ async def test_invalid_card_save_returns_to_required_name(tmp_path):
             )
     finally:
         db.close_connection()
+
+
+async def test_leaving_an_editor_on_a_narrow_terminal_keeps_a_visible_focus(tmp_path):
+    """One pane shows at a time, so the hidden list cannot take the focus."""
+    db = CharactersRAGDB(tmp_path / "narrow.db", "roleplay-audit")
+    try:
+        db.add_character_card({"name": "Ada", "description": "Cartographer"})
+        async with roleplay_full_app(size=(68, 22), character_db=db) as pilot:
+            screen = pilot.app.screen
+            await pilot.press("ctrl+f", "a", "d", "a", "enter", "enter")
+            await settle(pilot)
+            screen.query_one("#personas-card-edit-character", Button).press()
+            await settle(pilot)
+            assert screen._edit_mode == "edit"
+            await pilot.press("escape")
+            await settle(pilot)
+            assert screen._edit_mode == "view"
+            focused = screen.focused
+            assert focused is not None and focused.region.area > 0, focused
+            assert focused.id == "personas-attach-to-console"
+            await pilot.press("escape")
+            await settle(pilot)
+            assert screen.focused is screen.query_one("#personas-library-rows")
+    finally:
+        db.close_connection()

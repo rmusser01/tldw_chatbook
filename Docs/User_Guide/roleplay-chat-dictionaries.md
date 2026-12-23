@@ -268,10 +268,10 @@ again to unmark. A click anywhere else on a row opens the item and never
 marks it.
 
 While marks exist, the list's bottom row is the **marks bar**:
-"✓ 3 marked · Export… · Delete… · Clear esc". Lore books and dictionaries
+"✓ 3 marked · Export… · Delete 3 marked · Clear esc". Lore books and dictionaries
 have no **Export…**. On a narrow list the bar drops words first, then whole
 buttons, **Clear** before **Export**; at its narrowest it shows only
-**Delete**, with the count in its tooltip.
+**Delete 3**.
 
 Marks are kept per kind. They survive searching, sorting, tags and
 switching to another kind and back. When a search or tag hides some of
@@ -282,22 +282,23 @@ Leaving Roleplay clears them all: marks are never saved.
 
 - **Export…** asks for a folder ("Export 3 items as JSON") and writes one
   JSON file per marked item.
-- **Delete…** opens the delete dialog below, naming the marked items.
+- **Delete 3 marked** opens the delete dialog below, naming the marked items.
 
-The Inspector's **Export JSON** and **Delete** act on the open item only,
-whatever is marked.
+The Inspector's **Export JSON** and **Delete open card** (or **Delete open
+item**) act on the open item only, whatever is marked.
 
 #### Deleting
 
 Every delete asks once, in the same dialog:
 
 - The Inspector's **Delete open card** or **Delete open item** asks
-  "Delete {name}? This cannot be undone here." (**Delete** / **Cancel**). Once confirmed, the delete finishes even
-  if you switch to another screen first; a character or persona still says
-  "Deleted.". If you quit the app mid-delete, no message is shown and the
-  item may or may not be gone (a delete the local database has already
-  started still completes), so check the list when you come back.
-- The marks bar's **Delete…** is titled "Delete 3 marked" and asks "Delete
+  "Delete {name}? This cannot be undone here." (**Delete** / **Cancel**).
+  Once confirmed, the delete finishes even if you switch to another screen
+  first; a character or persona still says "Deleted.". If you quit the app
+  mid-delete, no message is shown and the item may or may not be gone (a
+  delete the local database has already started still completes), so check
+  the list when you come back.
+- The marks bar's **Delete 3 marked** is titled "Delete 3 marked" and asks "Delete
   these 3 characters? This cannot be undone here.", then lists up to five
   names and "and N more". Its confirm button reads **Delete 3 marked**.
   Once confirmed, every marked item is deleted or reported (a failed delete
@@ -309,8 +310,8 @@ Every delete asks once, in the same dialog:
 button you pressed.
 
 A delete finishes when the list has reloaded. For the marks bar's
-**Delete…**, and for the Inspector's **Delete** of a character or
-persona, the "Deleted" message comes after that. A **Delete** pressed
+delete, and for the Inspector's delete of a character or persona, the
+"Deleted" message comes after that. Pressing either delete button
 before a delete of any kind finishes starts nothing, asks nothing (not
 even about unsaved edits) and says "A delete is still finishing.";
 press it again once the first one is done.

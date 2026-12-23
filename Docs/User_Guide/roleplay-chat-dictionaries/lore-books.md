@@ -182,7 +182,7 @@ A card copy by itself does not establish a chat link. See
 ### Attach a book to a conversation
 1. Open the **Attachments** tab and click **Link to chat…**.
 2. Find the conversation with "Search conversations…" and confirm with
-   **Attach**. The toast reads "Attached to conversation."
+   **Link**. The toast reads "Linked to chat."
 
 ### Import a SillyTavern world info file
 1. Click **Import…** on the rail's header row.

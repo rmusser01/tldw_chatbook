@@ -82,7 +82,7 @@ before assigning."** — save first, reopen the character, then pick a voice.
 You may also see **"Loading voice profiles…"** or, after profiles change
 underneath you, **"Voice profiles changed; reselect to retry."**
 
-### Try a test chat (Preview conversation)
+### Test chat (Preview conversation)
 
 In Characters and Personas modes the centre pane starts with a
 **Test chat (not saved)** toggle — "Test the selected character

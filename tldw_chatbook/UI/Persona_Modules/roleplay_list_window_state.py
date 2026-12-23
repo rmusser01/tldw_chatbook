@@ -367,7 +367,6 @@ _ELLIPSIS = "…"
 
 _SEPARATOR = "·"
 
-
 def ellipsize_cells(text: str, budget: int) -> str:
     """Cut ``text`` to ``budget`` terminal cells, ending in the resolved ellipsis.
 
@@ -396,7 +395,6 @@ def ellipsize_cells(text: str, budget: int) -> str:
     head = head.rstrip()
     return f"{head}{ellipsis}" if head else ""
 
-
 def _one_line(text: str) -> str:
     """``text`` with each whitespace run (newline, tab, spaces) as one space.
 
@@ -405,7 +403,6 @@ def _one_line(text: str) -> str:
     ``"home\\nevil"`` would paint ``Server: home`` without its ``read-only``.
     """
     return " ".join(text.split())
-
 
 # ===== Items list (frame slice B2a; spec section 1.5) =======================
 #

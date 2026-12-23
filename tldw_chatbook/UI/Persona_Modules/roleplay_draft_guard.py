@@ -60,11 +60,7 @@ AskPrompt = Callable[[ModalScreen[str | None]], Awaitable[str | None]]
 async def confirm_roleplay_quit(screen: PersonasScreen) -> bool:
     """Ask the Roleplay draft question for the app's quit flow.
 
-    Must run inside a worker; the app's quit flow is one. The flow first
-    waits for in-flight Roleplay work (a save, or a reaction generation), so
-    it never asks about a draft that is still changing. That wait can be long
-    and Ctrl+Q cannot be pressed again meanwhile, so it is announced rather
-    than silent.
+    Must run inside a worker; the app's quit flow is one.
 
     Args:
         screen: The Roleplay screen holding the drafts.
@@ -74,31 +70,36 @@ async def confirm_roleplay_quit(screen: PersonasScreen) -> bool:
         discarded); False to stay, including when a prompt vanished.
     """
 
-    waiting_for = screen._aggregate_roleplay_draft_snapshot().inflight_save_domains
-    if waiting_for:
-        screen.app.notify(
-            "Waiting for Roleplay work to finish before quitting: "
-            f"{', '.join(waiting_for)}."
-        )
-
     async def ask(prompt: ModalScreen[str | None]) -> str | None:
         return await await_quit_prompt(screen.app, prompt, no_answer=None)
 
-    return await confirm_roleplay_drafts(screen, ask)
+    return await confirm_roleplay_drafts(screen, ask, before="quitting")
 
 
-async def confirm_roleplay_drafts(screen: PersonasScreen, ask: AskPrompt) -> bool:
+async def confirm_roleplay_drafts(
+    screen: PersonasScreen, ask: AskPrompt, *, before: str = "continuing"
+) -> bool:
     """Run the aggregate Save / Discard / Stay veto over every Roleplay draft.
+
+    The flow first waits for in-flight Roleplay work (a save, or a reaction
+    generation), so it never asks about a draft that is still changing. That
+    wait can be long and repeating the action does nothing meanwhile, so it is
+    announced rather than silent.
 
     Args:
         screen: The Roleplay screen holding the drafts.
         ask: Awaits one prompt and returns its answer (``None`` is Stay).
+        before: What the wait is holding up, for its toast.
 
     Returns:
         True when the drafts are clean, saved or discarded; False to stay.
     """
     snapshot = screen._aggregate_roleplay_draft_snapshot()
     if snapshot.inflight_save_domains:
+        screen.app.notify(
+            f"Waiting for Roleplay work to finish before {before}: "
+            f"{', '.join(snapshot.inflight_save_domains)}."
+        )
         await _await_roleplay_save_owners(screen)
         snapshot = screen._aggregate_roleplay_draft_snapshot()
     if not roleplay_has_unsaved_work(snapshot):

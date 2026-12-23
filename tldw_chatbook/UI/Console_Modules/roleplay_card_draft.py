@@ -23,12 +23,15 @@ class RoleplayDraftReceipt:
     revision: int
     message: str
 
-    def matches(self, session: ConsoleChatSession) -> bool:
-        """Only display a receipt while the corresponding draft is current."""
-        return (
-            session.incarnation_id == self.incarnation_id
-            and session.draft_revision == self.revision
-        )
+    def above(self, notice: str, session: ConsoleChatSession | None) -> str:
+        """Put the receipt above ``notice`` while its draft is still current."""
+        if (
+            session is None
+            or session.incarnation_id != self.incarnation_id
+            or session.draft_revision != self.revision
+        ):
+            return notice
+        return "\n".join(filter(None, (self.message, notice)))
 
 
 def is_roleplay_card_draft(payload: ChatHandoffPayload) -> bool:
@@ -38,6 +41,24 @@ def is_roleplay_card_draft(payload: ChatHandoffPayload) -> bool:
         and payload.item_type in ("character-card", "persona-card")
         and (payload.metadata or {}).get("intent") == "attach"
     )
+
+
+def take_roleplay_card_draft(screen: ChatScreen, payload: ChatHandoffPayload) -> bool:
+    """Handle ``payload`` when it is an explicit Add to draft.
+
+    A card is not a deliverable Library citation, so it takes the editable
+    paste path and leaves any staged evidence alone.
+
+    Returns:
+        Whether the payload was one (and must not be staged as evidence).
+    """
+    if not is_roleplay_card_draft(payload):
+        return False
+    screen._roleplay_draft_receipt = add_roleplay_card_to_draft(screen, payload)
+    screen.run_worker(
+        screen._sync_native_console_chat_ui, exclusive=True, group="console-sync"
+    )
+    return True
 
 
 def add_roleplay_card_to_draft(

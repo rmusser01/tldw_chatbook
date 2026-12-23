@@ -690,13 +690,9 @@ def fake_dict_service(mock_app_instance):
 def stub_characters(monkeypatch):
     import tldw_chatbook.UI.CCP_Modules.ccp_character_handler as character_handler_module
 
+    monkeypatch.setattr(character_handler_module, "fetch_all_characters", lambda _db: [])
     monkeypatch.setattr(
-        character_handler_module, "fetch_all_characters", lambda _db: []
-    )
-    monkeypatch.setattr(
-        character_handler_module,
-        "fetch_character_by_id",
-        lambda _db, character_id: None,
+        character_handler_module, "fetch_character_by_id", lambda _db, character_id: None
     )
     patch_character_paging(monkeypatch)
 
@@ -1523,19 +1519,19 @@ class TestDictionaryNewDuplicate:
                 ),
                 None,
             )
-            assert (
-                copy_rec is not None
-            ), "Duplicate dictionary should exist despite strategy update failure"
+            assert copy_rec is not None, (
+                "Duplicate dictionary should exist despite strategy update failure"
+            )
 
             # Verify its strategy is still default (update failed, so strategy wasn't changed)
-            assert (
-                copy_rec["strategy"] == "sorted_evenly"
-            ), f"Strategy should remain default after failed update, but got {copy_rec['strategy']}"
+            assert copy_rec["strategy"] == "sorted_evenly", (
+                f"Strategy should remain default after failed update, but got {copy_rec['strategy']}"
+            )
 
             # Verify the screen selected the new copy (not orphaned)
-            assert (
-                screen.state.selected_entity_name == "Medical Abbrev (copy)"
-            ), f"Screen should have selected the copy despite update failure, but selected {screen.state.selected_entity_name}"
+            assert screen.state.selected_entity_name == "Medical Abbrev (copy)", (
+                f"Screen should have selected the copy despite update failure, but selected {screen.state.selected_entity_name}"
+            )
 
 
 class TestDictionaryToggleDelete:

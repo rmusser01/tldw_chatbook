@@ -407,7 +407,7 @@ async def test_a_vanished_roleplay_quit_prompt_means_stay(monkeypatch, vanishing
 
 
 def _waiting_notice(app) -> str | None:
-    """The quit flow's "waiting for Roleplay work" toast, if one was shown."""
+    """The "waiting for Roleplay work" toast, if one was shown."""
     for notification in app._notifications:
         if notification.message.startswith("Waiting for Roleplay work"):
             return notification.message
@@ -473,6 +473,44 @@ async def test_ctrl_q_during_roleplay_work_says_it_is_waiting_then_asks(
             assert await pilot.click("#roleplay-draft-stay")
             await _assert_stayed(pilot, app, screen, name, events)
             assert events == []
+        finally:
+            finish.set()
+            await operation
+
+
+async def test_opening_another_item_during_roleplay_work_says_it_is_waiting(
+    monkeypatch,
+):
+    """An item change waits for running Roleplay work out loud, then happens.
+
+    The wait can last a whole reaction generation and further clicks do
+    nothing meanwhile, so a silent wait reads as a dead list (TASK-33910.52).
+    """
+    events: list[object] = []
+    _Store(monkeypatch, events)
+    app = _build_test_app(configured_default="personas")
+    async with app.run_test(size=(160, 48)) as pilot:
+        screen, _name = await _roleplay_editor(app, pilot)
+        finish = asyncio.Event()
+        operation = asyncio.get_running_loop().create_task(finish.wait())
+        screen._visual_identity_operation_task = operation
+
+        async def open_item() -> None:
+            events.append("opened")
+
+        try:
+            await screen._run_guarded(open_item)
+            await _until(
+                pilot,
+                lambda: _waiting_notice(app) is not None,
+                "the item change to say what it is waiting for",
+                timeout=5.0,
+            )
+            assert "character visuals" in _waiting_notice(app)
+            assert "quitting" not in _waiting_notice(app)
+            assert events == []
+            finish.set()
+            await _until(pilot, lambda: events == ["opened"], "the item to open")
         finally:
             finish.set()
             await operation

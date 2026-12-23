@@ -268,6 +268,7 @@ from ...Chat.console_roleplay_identity import (
     normalize_chat_display_name,
     normalize_console_transcript_style,
     resolve_console_message_presentation,
+    session_identity_fields,
 )
 from ...Chat.prompt_history import PromptHistory
 from ...Backup_Recovery import raw_participants as raw
@@ -408,7 +409,6 @@ from ...Chat.console_display_state import (
     console_setup_blocked_reason,
     console_setup_blocker,
     console_staged_source_count,
-    resolve_assistant_identity_label,
 )
 from ...Chat.console_onboarding_state import (
     CONSOLE_SETUP_ENV_KEY_WORKBENCH_ACTION_PREFIX,
@@ -3125,19 +3125,12 @@ class ChatScreen(BaseAppScreen):
         from ..Console_Modules.model_switcher import open_model_picker
 
         current = store.session_settings(session_id)  # discovery above awaits
-        owner = next((s for s in store.sessions() if s.id == session_id), None)
         modal = modal_contract.ConsoleSettingsModal(
             open_response_rules=lambda: self._response_rules_ui.open_manager(
                 self._console_runtime().ensure_response_rules().scopes(session_id)[0]
             ),
             model_picker=partial(open_model_picker, self),
-            chat_title=owner.title if owner is not None else "",
-            assistant_identity=resolve_assistant_identity_label(
-                character=(current or settings).character_label,
-                assistant_kind=getattr(owner, "assistant_kind", None),
-                assistant_name=getattr(owner, "assistant_name", None),
-                assistant_id=getattr(owner, "assistant_id", None),
-            ),
+            **session_identity_fields(store.sessions(), session_id, current or settings),
             settings=current or settings,  # committed: unsaved-edits baseline
             origin=origin,
             initial_draft=initial_draft,
@@ -14037,11 +14030,8 @@ class ChatScreen(BaseAppScreen):
         except QueryError:
             return
         notice = console_setup_staged_receipt(self._pending_console_launch_context)
-        receipt = getattr(self, "_roleplay_draft_receipt", None)
-        if receipt and card_state.mode == "card":
-            session = self._session._active_native_console_session()
-            if session is not None and receipt.matches(session):
-                notice = "\n".join(filter(None, (receipt.message, notice)))
+        if (receipt := getattr(self, "_roleplay_draft_receipt", None)) is not None:
+            notice = receipt.above(notice, self._session._active_native_console_session())
         modal.sync_card_state(
             card_state,
             action_label=action_label,
@@ -16487,20 +16477,9 @@ class ChatScreen(BaseAppScreen):
         def _safe_text(value: Any, max_length: int = 500) -> str:
             return sanitize_string(str(value or ""), max_length=max_length).strip()
 
-        # A card is not a deliverable Library citation. Explicit Add to draft
-        # uses the existing editable paste path, without replacing staged evidence.
-        if payload.source == "personas":
-            from ..Console_Modules.roleplay_card_draft import (
-                add_roleplay_card_to_draft,
-                is_roleplay_card_draft,
-            )
-
-            if is_roleplay_card_draft(payload):
-                self._roleplay_draft_receipt = add_roleplay_card_to_draft(self, payload)
-                self.run_worker(
-                    self._sync_native_console_chat_ui, exclusive=True, group="console-sync"
-                )
-                return
+        from ..Console_Modules.roleplay_card_draft import take_roleplay_card_draft
+        if take_roleplay_card_draft(self, payload):  # an explicit Add to draft (ADR-404)
+            return
 
         # Handoff bodies can reach 80k characters; cap and sanitize at this
         # boundary before any of it lands in the staged payload.
