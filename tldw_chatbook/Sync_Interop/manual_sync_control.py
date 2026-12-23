@@ -333,7 +333,11 @@ class ManualSyncControlService:
             return None
 
         try:
-            return await asyncio.to_thread(read_page)
+            from tldw_chatbook.Backup_Recovery.participants import (
+                run_finite_local_worker,
+            )
+
+            return await asyncio.to_thread(run_finite_local_worker, read_page)
         except Exception:
             return None
 
@@ -647,8 +651,13 @@ class ManualSyncControlService:
             authenticated_principal_id=authenticated_principal_id,
             workspace_scope=workspace_scope,
         )
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
         preview = await asyncio.to_thread(
-            self.preview, **scope, require_database_notes=True
+            run_finite_local_worker,
+            self.preview,
+            **scope,
+            require_database_notes=True,
         )
         if (
             not preview.notes_reason
@@ -670,7 +679,7 @@ class ManualSyncControlService:
             return self._notes_blocked("source_unavailable", preview=preview)
         if info.get("reason"):
             return self._notes_blocked(_notes_reason(info["reason"]), preview=preview)
-        return await asyncio.to_thread(self.preview, **scope)
+        return await asyncio.to_thread(run_finite_local_worker, self.preview, **scope)
 
     @producer_call
     async def enable_chat(
@@ -687,7 +696,9 @@ class ManualSyncControlService:
                 expected_chat_target,
                 **({"include_attachments": True} if include_attachments else {}),
             )
-        preview = await asyncio.to_thread(self.preview, **scope)
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+        preview = await asyncio.to_thread(run_finite_local_worker, self.preview, **scope)
         if reason:
             return replace(
                 preview,
@@ -712,7 +723,13 @@ class ManualSyncControlService:
             status, message, progress = await self._exchange_chat(
                 scope, expected_chat_target, automatic=False
             )
-            preview = await asyncio.to_thread(self.preview, **scope)
+            from tldw_chatbook.Backup_Recovery.participants import (
+                run_finite_local_worker,
+            )
+
+            preview = await asyncio.to_thread(
+                run_finite_local_worker, self.preview, **scope
+            )
             return ManualSyncRunResult(status, message, progress, preview)
 
     async def _exchange_chat(
@@ -751,7 +768,13 @@ class ManualSyncControlService:
             progress = await self._exchange_media(
                 scope, expected_media_target, enabling=True
             )
-            preview = await asyncio.to_thread(self.preview, **scope)
+            from tldw_chatbook.Backup_Recovery.participants import (
+                run_finite_local_worker,
+            )
+
+            preview = await asyncio.to_thread(
+                run_finite_local_worker, self.preview, **scope
+            )
         # Selection changes the target. Compare with the committed selection,
         # not the pre-consent target or another account's successful preview.
         reason = progress.get("reason") or preview.media_reason
@@ -813,7 +836,9 @@ class ManualSyncControlService:
             progress = await self._exchange_media(
                 scope, expected_media_target, enabling=False
             )
-        preview = await asyncio.to_thread(self.preview, **scope)
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+        preview = await asyncio.to_thread(run_finite_local_worker, self.preview, **scope)
         status, message = self._media_summary(progress)
         return ManualSyncRunResult(status, message, progress, preview)
 
@@ -822,8 +847,15 @@ class ManualSyncControlService:
         self, *, enabled: bool, expected_media_target: tuple, **scope
     ) -> ManualSyncPreview:
         """Authorize or stop automatic transfers for one enrolled Media library."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
         return await asyncio.to_thread(
-            self._configure_automatic, "media", enabled, expected_media_target, scope
+            run_finite_local_worker,
+            self._configure_automatic,
+            "media",
+            enabled,
+            expected_media_target,
+            scope,
         )
 
     @producer_call
@@ -831,7 +863,10 @@ class ManualSyncControlService:
         self, *, enabled: bool, expected_notes_target: tuple, **scope
     ) -> ManualSyncPreview:
         """Change recurring Notes consent for the reviewed home."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
         return await asyncio.to_thread(
+            run_finite_local_worker,
             self._configure_automatic,
             "database_notes",
             enabled,
@@ -844,8 +879,15 @@ class ManualSyncControlService:
         self, *, enabled: bool, expected_chat_target: tuple, **scope
     ) -> ManualSyncPreview:
         """Change recurring Chat consent for the reviewed home and attachment scope."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
         return await asyncio.to_thread(
-            self._configure_automatic, "chat", enabled, expected_chat_target, scope
+            run_finite_local_worker,
+            self._configure_automatic,
+            "chat",
+            enabled,
+            expected_chat_target,
+            scope,
         )
 
     def _configure_automatic(
@@ -972,8 +1014,12 @@ class ManualSyncControlService:
         if self._media_run_lock.locked():
             return None
         async with self._media_run_lock:
+            from tldw_chatbook.Backup_Recovery.participants import (
+                run_finite_local_worker,
+            )
+
             selected = await asyncio.to_thread(
-                self._approved_automatic_preview, "media"
+                run_finite_local_worker, self._approved_automatic_preview, "media"
             )
             if selected is None:
                 return None
@@ -989,7 +1035,13 @@ class ManualSyncControlService:
         if self._chat_run_lock.locked():
             return None
         async with self._chat_run_lock:
-            selected = await asyncio.to_thread(self._approved_automatic_preview, "chat")
+            from tldw_chatbook.Backup_Recovery.participants import (
+                run_finite_local_worker,
+            )
+
+            selected = await asyncio.to_thread(
+                run_finite_local_worker, self._approved_automatic_preview, "chat"
+            )
             if selected is None:
                 return None
             scope, target, _ = selected
@@ -1003,8 +1055,14 @@ class ManualSyncControlService:
         if self._notes_run_lock.locked():
             return None
         async with self._notes_run_lock:
+            from tldw_chatbook.Backup_Recovery.participants import (
+                run_finite_local_worker,
+            )
+
             selected = await asyncio.to_thread(
-                self._approved_automatic_preview, "database_notes"
+                run_finite_local_worker,
+                self._approved_automatic_preview,
+                "database_notes",
             )
             if selected is None:
                 return None
@@ -1053,7 +1111,10 @@ class ManualSyncControlService:
             reason = "permission_denied"
         except Exception:
             reason = "source_unavailable"
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
         after = await asyncio.to_thread(
+            run_finite_local_worker,
             self.preview,
             **scope,
             require_database_notes=True,
@@ -1162,7 +1223,10 @@ class ManualSyncControlService:
             workspace_scope=workspace_scope,
         )
         notes_only = require_database_notes or expected_notes_target is not None
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
         preview = await asyncio.to_thread(
+            run_finite_local_worker,
             self.preview,
             **scope,
             domains=None if prepare_notes_organization_only else domains,
@@ -1265,7 +1329,9 @@ class ManualSyncControlService:
                 ),
             )
             if enrollment.get("status") != "ready":
-                preview = await asyncio.to_thread(self.preview, **scope)
+                preview = await asyncio.to_thread(
+                    run_finite_local_worker, self.preview, **scope
+                )
                 reviews = self._conflict_review_items(
                     profile=preview.profile,
                     domains=selected_domains,

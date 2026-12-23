@@ -70,7 +70,8 @@ _, LIVE_SCREEN_LINE_CEILING, LIVE_SCREEN_METHOD_CEILING = _SCREEN_SIZE_BUDGETS[
 #: 2026-12-12: raised with the row (TASK-35902, PR #4159): 24686/744 -> 24714/745.
 #: 2026-12-17: moved with the row after the rebase onto dev 4b2bd65944: 24714 -> 24690.
 #: Sync integration lowered the reviewed screen budget by another 20 lines.
-LIVE_RATCHET_ROW = ("ChatScreen", 24_670, 745)
+#: 2026-12-23, TASK-34100.16.1.5 rebase onto dev acb876154a: 24,670 -> 24,671 / 745.
+LIVE_RATCHET_ROW = ("ChatScreen", 24_671, 745)
 MAX_DELEGATE_LINES = 5
 
 MOVE_METHODS = frozenset(

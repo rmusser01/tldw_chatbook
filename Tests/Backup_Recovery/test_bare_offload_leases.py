@@ -242,6 +242,7 @@ async def test_console_character_picker_listing_retires(stores):
         ),
         app=SimpleNamespace(notify=lambda *args, **kwargs: None),
         _owns_console_screen_stack=lambda: False,
+        _console_may_open_dialog=lambda: False,
     )
 
     await ChatScreen._open_console_character_picker(screen)
@@ -283,7 +284,7 @@ async def test_console_save_image_persisted_read_retires(stores):
 
     await ConsoleMessageController._save_console_message_image(controller, "m1")
 
-    assert notices == [("No image data available for this message.",)]
+    assert notices == [("The complete attachment data is unavailable for this message.",)]
     _assert_drained("Console Save Image", db)
 
 

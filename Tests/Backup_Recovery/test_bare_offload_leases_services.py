@@ -510,7 +510,13 @@ async def test_library_character_repair_refresh_and_repair_retire(stores):
     token = object()
     # Unmounted: each worker returns right after its read, before any UI.
     dialog = SimpleNamespace(
-        controller=controller, context=context, _operation_token=token, is_mounted=False
+        controller=controller,
+        context=context,
+        _operation_token=token,
+        is_mounted=False,
+        is_running=False,
+        _pruning=False,
+        _closing=False,
     )
 
     await LibraryCharacterRepairDialog._refresh_owned(dialog, token)

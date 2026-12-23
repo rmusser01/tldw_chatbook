@@ -1784,6 +1784,12 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
         RETIRES_OWN_HANDLE, "opens a private read-only connection from the DB path and closes it (closing(conn)); never the app's store object (RAG_Search/simplified/rag_service.py _chacha_fts_rows)"),
     ("RAG_Search/simplified/rag_service.py", "RAGService._prompts_keyword_subleg", "self._prompts_fts_rows"): (
         RETIRES_OWN_HANDLE, "opens a private read-only connection from the DB path and closes it (closing(conn)); never the app's store object (RAG_Search/simplified/rag_service.py _prompts_fts_rows)"),
+    ("RAG_Search/simplified/rag_service.py", "RAGService._admitted_note_results", "self._readable_result_note_ids"): (
+        RETIRES_OWN_HANDLE, "opens a private read-only connection from the DB path and closes it (closing(conn)); never the app's store object (RAG_Search/simplified/rag_service.py _readable_result_note_ids)"),
+    ("Chat/console_change_review_read.py", "_MarkerRead.run", "self.read"): (
+        RETIRES_OWN_HANDLE, "closes its AgentRunsDB connection in its finally under core_closing (Chat/console_change_review_read.py _MarkerRead.read)"),
+    ("Chat/console_reasoning_store.py", "refresh_reasoning_prefill_for_admission", "read_saved_pin"): (
+        RETIRES_OWN_HANDLE, "reads under operation_owned_connection(persistence.db, read_only=True) (Chat/console_reasoning_store.py refresh_reasoning_prefill_for_admission.read_saved_pin)"),
     ("UI/Console_Modules/message.py", "ConsoleMessageController.save_console_selection_note", "save_local"): (
         RETIRES_OWN_HANDLE, "save_local writes under operation_owned_connection (UI/Console_Modules/message.py save_console_selection_note.save_local)"),
     ("UI/Console_Modules/session.py", "ConsoleSessionController._open_console_reaction_picker", "_visual_identity_options_for_db"): (
@@ -1906,8 +1912,18 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
         NO_STORE_HANDLE, "SSH probe; no app store (UI/Screens/settings_screen.py _probe_settings_workspace_ssh_binding)"),
     ("UI/Screens/watchlists_collections_screen.py", "WatchlistsCollectionsScreen._cast_script", "latest_row_id"): (
         OTHER_STORE_OUT_OF_SCOPE, "reads the Subscriptions DB's briefing_scripts, another finite-worker store; TASK-34100.16.1.5.5 wraps it (UI/Screens/watchlists_collections_screen.py _cast_script)"),
-    ("UI/Screens/watchlists_collections_screen.py", "WatchlistsCollectionsScreen._load_briefings", "self._read_watchlist_briefing_state"): (
-        OTHER_STORE_OUT_OF_SCOPE, "reads the Subscriptions DB, another finite-worker store, and leaves one worker lease (code review of r2); TASK-34100.16.1.5.5 wraps it (UI/Screens/watchlists_collections_screen.py _read_watchlist_briefing_state)"),
+    ("Chat/console_change_review_read.py", "_MarkerRead.run", "self.require_current"): (
+        NO_STORE_HANDLE, "in-memory currency check handed to run_preparation_read (Chat/console_change_review_read.py _MarkerRead.run)"),
+    ("Chat/console_reasoning_store.py", "refresh_reasoning_prefill_for_admission", "require_current"): (
+        NO_STORE_HANDLE, "in-memory currency check handed to run_preparation_read (Chat/console_reasoning_store.py refresh_reasoning_prefill_for_admission)"),
+    ("UI/Screens/research_workspace_screen.py", "ResearchWorkspaceScreen._apply_catalog_state", "self.overlay_store.load"): (
+        NO_STORE_HANDLE, "reads the device-only JSON overlay store, not ChaChaNotes or Media (Research_Workspace/overlay_store.py load)"),
+    ("Sync_Interop/server_sync_service.py", "ServerSyncService.bootstrap_notes_organization_profile", "enrollment_features"): (
+        OTHER_STORE_OUT_OF_SCOPE, "reads/writes SyncStateRepository, not ChaChaNotes or Media (Sync_Interop/notes_purge_sync.py enrollment_features)"),
+    ("Sync_Interop/server_sync_service.py", "ServerSyncService.run_v2_dry_run", "enrollment_features"): (
+        OTHER_STORE_OUT_OF_SCOPE, "reads/writes SyncStateRepository, not ChaChaNotes or Media (Sync_Interop/notes_purge_sync.py enrollment_features)"),
+    ("Sync_Interop/manual_media.py", "exchange", "source.check_transfer"): (
+        OTHER_STORE_OUT_OF_SCOPE, "checks SyncStateRepository profile state and server identity, not ChaChaNotes or Media (Sync_Interop/manual_media.py _MediaSource.check_transfer)"),
     ("Utils/db_status_manager.py", "DBStatusManager.update_db_sizes", "self._collect_db_sizes"): (
         NO_STORE_HANDLE, "stats the DB files on disk; opens no connection (Utils/db_status_manager.py _collect_db_sizes)"),
     # Review r2: found once the census read snapshot fields, values built from

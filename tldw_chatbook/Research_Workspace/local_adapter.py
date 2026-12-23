@@ -1232,11 +1232,16 @@ class LocalResearchWorkspaceAdapter:
         ref: QualifiedWorkspaceRef,
         ordered_source_ids: tuple[str, ...],
     ) -> tuple[ResearchSourceSummary, ...]:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
         self._require_local_ref(ref)
         require_capability(_LOCAL_CAPABILITIES, "reorder_sources")
         self._require_media_scope()
         await asyncio.to_thread(
-            self._service.reorder_workspace_sources, ref.workspace_id, ordered_source_ids
+            run_finite_local_worker,
+            self._service.reorder_workspace_sources,
+            ref.workspace_id,
+            ordered_source_ids,
         )
         return (await self.list_sources(ref)).items
 

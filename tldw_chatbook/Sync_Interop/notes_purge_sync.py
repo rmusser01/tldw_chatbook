@@ -567,6 +567,8 @@ class NotesPurgeSync:
         return {"state": "accepted", "purge_id": receipt["purge_id"]}
 
     async def _ack(self, client, store, scope, proof, check, *, replay=None) -> None:
+        from ..Backup_Recovery.participants import run_finite_local_worker
+
         for barrier in store.pending_acks() if replay is None else replay:
             check()
             identities = store.cleanup_ids(barrier["purge_id"])
@@ -579,7 +581,9 @@ class NotesPurgeSync:
             )
             for _, local_id in identities:
                 if local_id is not None:
-                    await asyncio.to_thread(self.cleanup_local, local_id)
+                    await asyncio.to_thread(
+                        run_finite_local_worker, self.cleanup_local, local_id
+                    )
                     check()
             await client.ack_notes_purge(
                 body={
@@ -668,9 +672,15 @@ class NotesPurgeSync:
 
 async def for_verified_library(service, db, *, check_unlinked=False):
     """Select a known native account or recover its independently witnessed enrollment."""
+    from ..Backup_Recovery.participants import run_finite_local_worker
+
     try:
         return await asyncio.to_thread(
-            for_library_database, service, db, check_unlinked=check_unlinked
+            run_finite_local_worker,
+            for_library_database,
+            service,
+            db,
+            check_unlinked=check_unlinked,
         )
     except _RestoredBindingMissing:
         pass
@@ -702,6 +712,7 @@ async def for_verified_library(service, db, *, check_unlinked=False):
             "The original home enrollment could not be verified for these restored Notes."
         )
     return await asyncio.to_thread(
+        run_finite_local_worker,
         for_library_database,
         service,
         db,

@@ -2087,8 +2087,12 @@ class TldwCli(
                 previous_server_id,
                 updated_state.active_server_id,
             )
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
         _wire_notes_sync_services(self)
-        await asyncio.to_thread(self._reattach_manual_database_notes)
+        await asyncio.to_thread(
+            run_finite_local_worker, self._reattach_manual_database_notes
+        )
         self.ensure_collections_capture_services()
         self._activate_collections_capture_authority()
 

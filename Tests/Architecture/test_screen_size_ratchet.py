@@ -430,7 +430,9 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     # measures 24654/744; this branch adds 36 lines and 1 method):
     # 24714 -> 24690, exact measurement.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24670, 745),
+    #: 2026-12-23, TASK-34100.16.1.5 rebase onto dev acb876154a (owner decision
+    #: 2026-10-04, expand limits): exact measurement 24,670 -> 24,671 / 745.
+    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24671, 745),
     #: Added 2026-09 by the Library decomposition plan (PR 0b): this row was
     #: missing for the entire month in which library_screen.py tripled from
     #: 15,819 to 46,109 lines while chat_screen.py shrank under its budget.
@@ -1816,7 +1818,6 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: names what its Enter does ("ask <model>" on the Search canvas in RAG
     #: Answer, "run search" elsewhere): 33650 -> 33658 lines, methods
     #: unchanged at 1318 (measured).
-<<<<<<< HEAD
     #: 2026-12-11, TASK-34000.32 L-22 (owner decision: expand limits, don't contort code): the "Open manager" delegator removed: 33658 -> 33654 lines, 1318 -> 1317 methods (measured).
     #: 2026-12-12, TASK-34000.32 L-19 (owner decision: expand limits, don't contort code): the Keywords… opener and chooser delegators: 33654 -> 33662 lines, 1317 -> 1319 methods (measured).
     #: 2026-12-12, TASK-34000.32 L-19 review fix round 1, coordinator ruling on I-1 (owner decision: expand limits, don't contort code): the Keywords… chooser joins the converged choice-strip registry (Escape closes it, footer "esc cancel"): 33662 -> 33676 lines, methods unchanged at 1319 (measured).

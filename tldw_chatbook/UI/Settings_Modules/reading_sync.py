@@ -286,9 +286,11 @@ async def open_reading_dialog(screen, purpose="bookmarks", *, retry_only=False):
             and capture_repo is None
         ):
             screen.app_instance.ensure_collections_capture_services()
-        action = await asyncio.to_thread(_capture, screen, purpose)
+        from ...Backup_Recovery.participants import run_finite_local_worker
+
+        action = await asyncio.to_thread(run_finite_local_worker, _capture, screen, purpose)
         if purpose == "review" or purpose.endswith("-review"):
-            rows = await asyncio.to_thread(_run, screen, action)
+            rows = await asyncio.to_thread(run_finite_local_worker, _run, screen, action)
             if screen.is_mounted:
                 await _review_dialog(screen, action, rows, subject=subject)
             return
@@ -563,10 +565,13 @@ async def _review_dialog(screen, action, rows, *, subject="Reading List"):
 
 
 async def run_reading_action(screen, action, decision=None):
+    from ...Backup_Recovery.participants import run_finite_local_worker
     from ...Sync_Interop.reading_control import ReadingUnavailable
 
     try:
-        message = await asyncio.to_thread(_run, screen, action, decision)
+        message = await asyncio.to_thread(
+            run_finite_local_worker, _run, screen, action, decision
+        )
     except ReadingUnavailable as exc:
         screen.app.notify(str(exc), severity="warning")
     except Exception:

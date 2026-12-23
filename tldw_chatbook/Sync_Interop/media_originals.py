@@ -288,8 +288,12 @@ async def _send(client, db, scope, ids, row, check, chunk_size):
         original = _original(record)
         # Copy the immutable SQLite blob in its owning worker. The transfer can
         # then seek freely without retaining a product read transaction across HTTP.
+        from ..Backup_Recovery.participants import run_finite_local_worker
+
         with TemporaryFile() as source:
-            await asyncio.to_thread(copy_verified_original, db, original, source)
+            await asyncio.to_thread(
+                run_finite_local_worker, copy_verified_original, db, original, source
+            )
             upload = await upload_blob(
                 client,
                 **ids,
@@ -319,7 +323,11 @@ async def _send(client, db, scope, ids, row, check, chunk_size):
     validate_head(answer)
     if answer["record"] != record:
         raise ValueError("The native Library receipt does not match the sent original")
-    await asyncio.to_thread(_acknowledge, db, scope, row, answer, check)
+    from ..Backup_Recovery.participants import run_finite_local_worker
+
+    await asyncio.to_thread(
+        run_finite_local_worker, _acknowledge, db, scope, row, answer, check
+    )
 
 
 def _acknowledge(db, scope, row, answer, check):
@@ -352,13 +360,17 @@ async def _capture(client, ids, entry, check):
 
 
 async def _receive(client, db, scope, ids, entry, check, chunk_size, decision=None):
+    from ..Backup_Recovery.participants import run_finite_local_worker
+
     record = entry["record"]
-    result = await asyncio.to_thread(_admission, db, scope, entry)
+    result = await asyncio.to_thread(
+        run_finite_local_worker, _admission, db, scope, entry
+    )
     if result != "ready" and decision is None:
         return result
     if record["state"] == "purged":
         return await asyncio.to_thread(
-            _install, db, scope, entry, None, check, decision
+            run_finite_local_worker, _install, db, scope, entry, None, check, decision
         )
     await _capture(client, ids, entry, check)
     original = record["original"]
@@ -376,7 +388,14 @@ async def _receive(client, db, scope, ids, entry, check, chunk_size, decision=No
         )
         check()
         return await asyncio.to_thread(
-            _install, db, scope, entry, destination, check, decision
+            run_finite_local_worker,
+            _install,
+            db,
+            scope,
+            entry,
+            destination,
+            check,
+            decision,
         )
 
 
@@ -487,14 +506,21 @@ def _review_local(db, scope, entry, check, decision):
 
 async def review_originals(client, db, scope, ids, check, decision=None):
     """Find a competing original without advancing the inventory or sending pending files."""
-    cursor = await asyncio.to_thread(_bind, db, scope, check)
+    from ..Backup_Recovery.participants import run_finite_local_worker
+
+    cursor = await asyncio.to_thread(run_finite_local_worker, _bind, db, scope, check)
     while True:
         cursor, more, items, _ = await _inventory_page(client, ids, cursor, check)
         for entry in items:
-            if await asyncio.to_thread(_admission, db, scope, entry) != "held":
+            if (
+                await asyncio.to_thread(
+                    run_finite_local_worker, _admission, db, scope, entry
+                )
+                != "held"
+            ):
                 continue
             review = await asyncio.to_thread(
-                _review_local, db, scope, entry, check, None
+                run_finite_local_worker, _review_local, db, scope, entry, check, None
             )
             if decision is None:
                 return review
@@ -502,7 +528,13 @@ async def review_originals(client, db, scope, ids, check, decision=None):
             if choice == "local":
                 await _capture(client, ids, entry, check)
                 return await asyncio.to_thread(
-                    _review_local, db, scope, entry, check, decision
+                    run_finite_local_worker,
+                    _review_local,
+                    db,
+                    scope,
+                    entry,
+                    check,
+                    decision,
                 )
             chunk_size = await _chunk_limit(client, ids, check)
             if (
@@ -527,13 +559,17 @@ async def sync_media_originals(
     check: Callable[[], None],
 ) -> dict[str, int]:
     """Run one manual exchange. A failed record keeps its local receipt and applied cursor."""
+    from ..Backup_Recovery.participants import run_finite_local_worker
+
     ids = dict(dataset_id=dataset_id, device_id=device_id)
     chunk_size = await _chunk_limit(client, ids, check)
-    cursor = await asyncio.to_thread(_bind, db, scope, check)
+    cursor = await asyncio.to_thread(run_finite_local_worker, _bind, db, scope, check)
     held = set()
     counts = dict(pushed=0, pulled=0, held=0, incomplete=0)
     position = 0
-    while rows := await asyncio.to_thread(_changes, db, position):
+    while rows := await asyncio.to_thread(
+        run_finite_local_worker, _changes, db, position
+    ):
         for row in rows:
             check()
             position = row["seq"]
@@ -567,6 +603,7 @@ async def sync_media_originals(
             elif result == "applied":
                 counts["pulled"] += 1
         await asyncio.to_thread(
+            run_finite_local_worker,
             _checkpoint,
             db,
             scope,
@@ -578,7 +615,9 @@ async def sync_media_originals(
         if not more:
             break
         cursor = next_cursor
-    counts["incomplete"] = await asyncio.to_thread(_incomplete_count, db)
+    counts["incomplete"] = await asyncio.to_thread(
+        run_finite_local_worker, _incomplete_count, db
+    )
     counts["held"] = len(held)
     return counts
 
