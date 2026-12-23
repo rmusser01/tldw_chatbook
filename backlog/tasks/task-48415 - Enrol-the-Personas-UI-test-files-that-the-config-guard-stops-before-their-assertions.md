@@ -65,6 +65,7 @@ In `character_editor_avatar` four sandboxed tests run after the marked ones in t
 **Hidden failures, not corrected**, all in `deferred_center_views`:
 - `test_inactive_editor_compose_cannot_stall_personas_navigation` asserts that no event-loop gap reaches 0.25 s while Personas opens. It failed in every run (load 90-220). TASK-48431 tracks it. Whether it is a product stall or machine load is not settled.
 - `test_first_paint_excludes_the_four_heavy_center_views` (heavy views are absent at first paint), `test_transient_mount_failure_remains_retryable` (a failed mount can be retried) and `test_concurrent_first_use_builds_and_mounts_one_view` (two first uses mount one view) each failed in some runs and passed in others, always as `WaitForScreenTimeout` before the assertion. Load is the likely cause but was not proven.
+- `test_transient_restore_mount_failure_keeps_pending_intent` (a failed view mount during restore keeps the pending restore) failed once with `NoMatches: No nodes match 'TraceCallRecoveryCallout'`, raised in Console's `provider_continuation_recovery.py` `sync_recovery` and re-raised when the test app exited. It passed in four other whole-file runs. Not analysed.
 
 No run of this file has been fully green yet, on any machine.
 
