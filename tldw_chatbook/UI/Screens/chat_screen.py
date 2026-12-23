@@ -10169,7 +10169,7 @@ class ChatScreen(BaseAppScreen):
             try:
                 current = store.session_draft(session_id)
                 addition = self._draft_addition(current, text)
-                store.set_session_draft(session_id, current + addition)
+                self._session.write_hidden_draft(session_id, current, current + addition)
                 return addition
             except KeyError:
                 logger.debug("Composer action: session gone before draft write.")
@@ -10247,7 +10247,10 @@ class ChatScreen(BaseAppScreen):
             if composer is not None:
                 composer.load_draft(new_draft)
             try:
-                store.set_session_draft(session_id, new_draft)
+                if composer is not None:
+                    store.set_session_draft(session_id, new_draft)
+                else:
+                    self._session.write_hidden_draft(session_id, current, new_draft)
             except KeyError:
                 logger.debug("Impersonate: session gone before draft save.")
             self._remember_console_impersonate(session_id, replacement)
@@ -16027,6 +16030,7 @@ class ChatScreen(BaseAppScreen):
                 store.set_session_draft(visible_session_id, composer.draft_text())
             except KeyError:
                 pass
+            self._session.bank_prompt_recalls(composer)
 
         image_state, _cache = self._ensure_console_image_view()
         live_ids = {
@@ -16315,7 +16319,7 @@ class ChatScreen(BaseAppScreen):
         dirty = text(composers[0].draft_text())
         snapshot = self._session._console_draft_switch_snapshot
         if snapshot is not None:
-            if type(snapshot) is not tuple or len(snapshot) != 3:
+            if type(snapshot) is not tuple or len(snapshot) != 4:
                 raise TypeError("unknown draft transition")
             dirty = text(snapshot[1]) or dirty
         # Enter retains a typed capture until its callback takes custody. The
@@ -18801,9 +18805,8 @@ class ChatScreen(BaseAppScreen):
         thing would ship to the LLM as plain chat text instead of
         generating anything.
 
-        The whole draft is replaced wholesale with the composed result --
-        same clear-then-paste idiom `_insert_prompt_text_into_composer`
-        uses for `replace=True` -- since the composed draft may reorder or
+        The whole draft is replaced wholesale with the composed result,
+        pasted over a select-all, since the composed draft may reorder or
         drop text relative to the original (e.g. replacing an existing
         leading `@style` token), so a plain in-place insert cannot express
         it.
@@ -18822,7 +18825,8 @@ class ChatScreen(BaseAppScreen):
         from ...Chat.console_generate_image import insert_style_token_into_draft
 
         new_draft = insert_style_token_into_draft(composer.draft_text(), style_id)
-        composer.clear_draft()
+        composer.select_all_draft()  # One undo step; a recall keeps its place.
+        composer._advance_draft_generation()  # Not a running command's to take.
         composer.insert_text_as_paste(new_draft)
         return True
 
@@ -23008,6 +23012,7 @@ class ChatScreen(BaseAppScreen):
         self._refresh_console_background_effects()
         if (composer := self._console_composer_or_none()) is not None:
             composer.refresh_raw_cli_authority()  # TASK-33622.9: Settings' arm
+            self._session.bank_prompt_recalls(None)  # Not rebuilt: nothing to adopt.
         # TASK-31520: re-arm what on_screen_suspend quiesced. mount() is
         # idempotency-guarded, so the first visit's mount+resume pair does
         # the wiring once. A run left active while the user was away needs

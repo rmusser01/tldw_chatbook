@@ -14,6 +14,7 @@ model:
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 from textual.widgets import Static
@@ -26,6 +27,9 @@ from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
 from tldw_chatbook.Chat.prompt_history import PromptHistory
+from tldw_chatbook.UI.Console_Modules.dictation import ConsoleDictationController
+from tldw_chatbook.UI.Console_Modules.session import ConsoleSessionController
+from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 
 pytestmark = pytest.mark.bootstrap_profile
@@ -506,3 +510,197 @@ async def test_a_draft_emptied_in_the_background_ends_its_recall():
     composer.load_draft("")
     composer.restore_undo_history(banked)
     assert composer._history_index == 0
+
+
+class _DraftStore:
+    """The part of the chat store that banking a recall reads and writes."""
+
+    def __init__(self, **drafts: str) -> None:
+        self.drafts = drafts
+        self.active_session_id = next(iter(drafts))
+        self.rows = [
+            SimpleNamespace(id=key, composer_recall=None, agent_handoff_state="")
+            for key in drafts
+        ]
+
+    def sessions(self):
+        return self.rows
+
+    def session_draft(self, session_id):
+        return self.drafts[session_id]
+
+    def set_session_draft(self, session_id, text, **_):
+        self.drafts[session_id] = text
+
+    def session_input_snapshot(self, session_id):
+        return SimpleNamespace(draft_revision=1)
+
+
+def _session_controller(store, visible, histories=None):
+    return SimpleNamespace(
+        _console_chat_store=store,
+        _console_undo_histories={} if histories is None else histories,
+        _console_visible_draft_session_id=visible,
+        _ensure_console_chat_store=lambda: store,
+        _active_native_console_session=lambda: next(
+            row for row in store.rows if row.id == store.active_session_id
+        ),
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sent", [False, True])
+@pytest.mark.parametrize("writer", ["dictation", "append"])
+async def test_a_hidden_draft_write_keeps_only_a_recall_that_still_applies(
+    sent, writer
+):
+    """A send accepted while hidden must not leave its old draft behind Down."""
+    composer = _composer_with_history("older prompt")
+    composer.load_draft("my unsent draft")
+    await composer._move_history(-1)
+    histories = {"a": composer.export_undo_history()}
+    before = "" if sent else "older prompt"
+    store = _DraftStore(b="", a=before)
+    controller = _session_controller(store, "b", histories)
+    if writer == "append":
+        ConsoleSessionController.write_hidden_draft(
+            controller, "a", before, before + " more words"
+        )
+    else:
+        controller._console_composer_or_none = lambda: composer
+        controller._dictation_insertion = (
+            ConsoleDictationController._dictation_insertion
+        )
+        ConsoleDictationController._insert_console_dictation(
+            controller, origin_session_id="a", transcript="more words"
+        )
+    written = store.drafts["a"]
+    assert written.endswith("more words")
+    assert ("a" in histories) is not sent
+    composer.load_draft(written)
+    composer.restore_undo_history(histories.get("a"))
+    await composer._move_history(1)
+    assert composer.draft_text() == (written if sent else "my unsent draft")
+
+
+@pytest.mark.asyncio
+async def test_text_put_in_place_of_a_recalled_command_ends_the_recall():
+    composer = _composer_with_history("newest prompt", "/prompt")
+    composer.load_draft("my unsent draft")
+    await composer._move_history(-1)
+    composer.clear_draft()
+    composer.insert_text_as_paste("resolved prompt body")
+    await composer._move_history(1)
+    assert composer.draft_text() == "resolved prompt body"
+
+
+@pytest.mark.asyncio
+async def test_a_rebuilt_console_does_not_bring_back_a_sent_draft():
+    """The Console was left, shown again and used, then its screen died."""
+    composer = _composer_with_history("older prompt")
+    store = _DraftStore(a="")
+    controller = _session_controller(store, "a")
+    composer.load_draft("first draft")
+    await composer._move_history(-1)
+    ConsoleSessionController.bank_prompt_recalls(controller, composer)
+    assert store.rows[0].composer_recall is not None
+    ConsoleSessionController.bank_prompt_recalls(controller, None)
+    store.drafts["a"] = "older prompt"  # Recalled again over a newer draft.
+    rebuilt = _composer_with_history("older prompt")
+    ConsoleSessionController.initialize_composer_draft(
+        _session_controller(store, None), rebuilt
+    )
+    await rebuilt._move_history(1)
+    assert rebuilt.draft_text() == "older prompt"
+
+
+@pytest.mark.asyncio
+async def test_keys_typed_while_leaving_do_not_cost_a_rebuilt_console_the_draft():
+    composer = _composer_with_history("older prompt")
+    composer.load_draft("my unsent draft")
+    await composer._move_history(-1)
+    composer.insert_text("typed for b")
+    histories = {"a": composer.export_undo_history()}
+    store = _DraftStore(a="older prompt", b="typed for b")
+    ConsoleSessionController.bank_prompt_recalls(
+        _session_controller(store, "b", histories), _composer_with_history()
+    )
+    rebuilt = _composer_with_history("older prompt")
+    ConsoleSessionController.initialize_composer_draft(
+        _session_controller(store, None), rebuilt
+    )
+    assert rebuilt.draft_text() == "older prompt"
+    assert [row.composer_recall for row in store.rows] == [None, None]
+    await rebuilt._move_history(1)
+    assert rebuilt.draft_text() == "my unsent draft"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["insert_text", "load_draft"])
+async def test_a_prompt_that_arrives_after_a_change_is_not_loaded_over_it(change):
+    """The first Up reads the file; a chat switch or typing can come first."""
+    composer = _composer_with_history("older prompt")
+    history = composer._prompt_history
+    read = history.get_entry
+
+    async def slow(index):
+        getattr(composer, change)("typed meanwhile")
+        return await read(index)
+
+    history.get_entry = slow
+    await composer._move_history(-1)
+    assert composer.draft_text() == "typed meanwhile"
+    assert composer._history_index == 0
+
+
+@pytest.mark.asyncio
+async def test_picking_an_image_style_is_one_undo_and_keeps_the_recall():
+    composer = _composer_with_history("/generate-image a dragon")
+    composer.load_draft("my unsent draft")
+    await composer._move_history(-1)
+    running = composer.capture_draft_for_send()
+    assert ChatScreen._insert_console_style_token_into_composer(
+        SimpleNamespace(query_one=lambda *_: composer), "style_anime"
+    )
+    assert not composer.commit_captured_draft(running)
+    assert "@style_anime" in composer.draft_text()
+    assert composer.undo()
+    assert composer.draft_text() == "/generate-image a dragon"
+    await composer._move_history(1)
+    assert composer.draft_text() == "my unsent draft"
+
+
+@pytest.mark.asyncio
+async def test_a_clear_that_can_be_undone_keeps_the_draft_behind_a_recall():
+    """Ctrl+U, and saving the shown draft to the shelf and clearing it."""
+    composer = _composer_with_history("older prompt")
+    composer.load_draft("my unsent draft")
+    await composer._move_history(-1)
+    composer.clear_draft(record_history=True)
+    await composer._move_history(1)
+    assert composer.draft_text() == "my unsent draft"
+
+
+@pytest.mark.asyncio
+async def test_text_appended_to_a_hidden_chat_keeps_its_recall():
+    composer = _composer_with_history("older prompt")
+    composer.load_draft("my unsent draft")
+    await composer._move_history(-1)
+    histories = {"a": composer.export_undo_history()}
+    store = _DraftStore(a="older prompt", b="")
+    controller = _session_controller(store, "b", histories)
+    controller.write_hidden_draft = lambda *args: (
+        ConsoleSessionController.write_hidden_draft(controller, *args)
+    )
+    screen = SimpleNamespace(
+        _ensure_console_chat_store=lambda: store,
+        _console_composer_or_none=lambda: composer,
+        _console_visible_draft_session_id="b",
+        _draft_addition=ChatScreen._draft_addition,
+        _session=controller,
+    )
+    assert "more words" in ChatScreen._append_to_console_draft(screen, "more words")
+    composer.load_draft(store.drafts["a"])
+    composer.restore_undo_history(histories.get("a"))
+    await composer._move_history(1)
+    assert composer.draft_text() == "my unsent draft"

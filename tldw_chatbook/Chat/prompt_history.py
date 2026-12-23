@@ -174,7 +174,6 @@ class PromptHistory:
         self.max_entries = max_entries
         self._entries: list[HistoryEntry] = []
         self._current: str | None = None
-        self._draft_revision = 0
         self._loaded: bool = False
         # Serializes append() so a whole-file cap rewrite can never
         # interleave with another append from a concurrent send.
@@ -233,12 +232,10 @@ class PromptHistory:
                 (index 0) pseudo-entry.
         """
         self._current = text
-        self._draft_revision += 1
 
     def clear_draft(self) -> None:
         """Drop the stashed draft (e.g. after a successful send)."""
         self._current = None
-        self._draft_revision += 1
 
     def clamp_index(self, index: int) -> int:
         """Clamp a history index into the valid range ``[-size, 0]``.
@@ -365,7 +362,6 @@ class PromptHistory:
             with await self._file_job() as job:
                 if self._entries and self._entries[-1]["input"] == text:
                     return False
-                draft_revision = self._draft_revision
                 entry = {"input": text, "timestamp": time.time()}
                 candidate = self._entries + [entry]
                 rewrite = len(candidate) > self.max_entries
@@ -378,8 +374,6 @@ class PromptHistory:
                 if outcome.error is None:
                     self._entries = candidate
                     self._revision += 1
-                    if self._draft_revision == draft_revision:
-                        self._current = None
                     self.persistence_error = None
                 else:
                     self.persistence_error = type(outcome.error).__name__
@@ -498,7 +492,6 @@ class TemporaryChatHistory(PromptHistory):
         Returns:
             True when recorded, False for skipped entries or a failed write.
         """
-        draft_revision = self._draft_revision
         if self._session.ephemeral:
             entries = self._visible_entries()
             if not text or (entries and entries[-1]["input"] == text):
@@ -508,8 +501,6 @@ class TemporaryChatHistory(PromptHistory):
             self._revision += 1
         elif not await self._saved.append(text):
             return False
-        if self._draft_revision == draft_revision:
-            self._current = None
         return True
 
     async def persistence_safe_point(self) -> bool:

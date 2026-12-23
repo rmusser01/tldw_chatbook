@@ -249,7 +249,7 @@ def test_console_transition_and_send_stashes_are_not_reconciled(location):
     composer.load_draft("visible draft" if location == "visible" else "")
     view = ChatScreen(SimpleNamespace(app_config={}))
     view.query = lambda kind: [composer]
-    snapshot = ("session", "transition draft", 1) if location == "transition" else None
+    snapshot = ("session", "transition draft", 1, 0) if location == "transition" else None
     stash = ConsoleDraftStash([], "send draft", False)
     view._session._console_draft_switch_snapshot = snapshot
     view._console_pending_send = (
@@ -306,7 +306,7 @@ def test_console_unknown_draft_shape_refuses_instead_of_clean(shape):
     view = ChatScreen(SimpleNamespace(app_config={}))
     view.query = lambda kind: composers
     if shape == "transition":
-        view._session._console_draft_switch_snapshot = ("session", "", 1, None)
+        view._session._console_draft_switch_snapshot = ("session", "", 1)
     stash = {
         "stash": SimpleNamespace(text="", segments=[]),
         "text": ConsoleDraftStash([], b"", False),

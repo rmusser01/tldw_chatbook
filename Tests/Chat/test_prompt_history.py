@@ -119,10 +119,11 @@ class TestAppendLoadRoundTrip:
         lines = history.path.read_text(encoding="utf-8").splitlines()
         assert len(lines) == 3
 
-    async def test_append_clears_stashed_draft(self, history):
+    async def test_append_keeps_a_draft_behind_a_recall(self, history):
+        """A queued prompt or another chat's send may be recorded meanwhile."""
         history.stash_draft("in progress")
         await history.append("sent")
-        assert history.current == ""
+        assert history.current == "in progress"
 
 
 class TestMaxEntriesCap:

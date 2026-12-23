@@ -228,7 +228,10 @@ from ..Navigation.pending_handoff_store import (
     HandoffChannel,
     PendingHandoffStore,
 )
-from ...Widgets.Console.console_composer_bar import ComposerDraftSnapshot
+from ...Widgets.Console.console_composer_bar import (
+    ComposerDraftSnapshot,
+    recall_only_history,
+)
 from ...Widgets.Console import (
     ConsoleComposerUndoHistory,
     ConsoleProjectInstructionStatusRow,
@@ -1129,7 +1132,7 @@ class ConsoleSessionController:
             tuple[str, str, int, ComposerDraftSnapshot] | None
         ) = None
         self._console_undo_histories: dict[str, ConsoleComposerUndoHistory] = {}
-        self._console_draft_switch_snapshot: tuple[str | None, str, int] | None = None
+        self._console_draft_switch_snapshot: tuple[str | None, str, int, int] | None = None
         self._closing_session_requests: set[str] = set()
         self._manual_reaction_overrides: dict[tuple[str, str, str], str] = {}
         self._reaction_preview_generation = 0
@@ -3163,7 +3166,7 @@ class ConsoleSessionController:
         session_id: str,
         *,
         activate_if: Callable[[], bool] | None = None,
-        click_record: tuple[str | None, str, int] | None = None,
+        click_record: tuple[str | None, str, int, int] | None = None,
     ) -> None:
         """Activate a native Console session through the shared activation sequence.
 
@@ -5487,11 +5490,14 @@ class ConsoleSessionController:
         if composer is None:
             self._console_draft_switch_snapshot = None
             return
-        composer.private_text_added = False
-        self._console_draft_switch_snapshot = (
+        self._console_draft_switch_snapshot = self._switch_record(composer)
+
+    def _switch_record(self, composer: Any) -> tuple[str | None, str, int, int]:
+        return (
             self._console_visible_draft_session_id,
             composer.draft_text(),
             composer.edit_serial,
+            composer.private_text_serial,
         )
 
     def _consume_visible_agent_handoff(self, store: Any, composer: Any) -> None:
@@ -5499,6 +5505,47 @@ class ConsoleSessionController:
         from .composer_run_controls import consume_visible_agent_handoff
 
         consume_visible_agent_handoff(self, store, composer)
+
+    def bank_prompt_recalls(self, composer: Any) -> None:
+        """Keep each chat's place in its prompt recall with the chat itself.
+
+        The banked histories go with this screen. The Console is rebuilt when
+        the runtime changes between local and server mode.
+
+        Args:
+            composer: The composer showing the visible draft, or None to drop
+                what was kept.
+        """
+        banked = {}
+        if composer is not None:
+            banked = dict(self._console_undo_histories)
+            banked[self._console_visible_draft_session_id] = (
+                composer.export_undo_history()
+            )
+        for session in self._ensure_console_chat_store().sessions():
+            history = banked.get(session.id)
+            shown = getattr(history[0], "current_text", "") if history else ""
+            session.composer_recall = recall_only_history(history, shown, shown)
+
+    def write_hidden_draft(self, session_id: str, before: str, after: str) -> None:
+        """Change the draft of a chat the composer is not showing.
+
+        Its banked undo history never saw the change, so only its place in a
+        prompt recall is kept.
+
+        Args:
+            session_id: The chat to write.
+            before: The draft as it was read.
+            after: The new draft.
+
+        Raises:
+            KeyError: The chat has closed.
+        """
+        self._ensure_console_chat_store().set_session_draft(session_id, after)
+        histories = self._console_undo_histories
+        kept = recall_only_history(histories.pop(session_id, None), before, after)
+        if kept is not None:
+            histories[session_id] = kept
 
     def initialize_composer_draft(self, composer: Any) -> None:
         """Bind the initial visible draft before the composer accepts edits."""
@@ -5511,6 +5558,10 @@ class ConsoleSessionController:
             revision = store.session_input_snapshot(session.id).draft_revision
         except KeyError:
             return
+        for row in store.sessions():
+            if (kept := getattr(row, "composer_recall", None)) is not None:
+                self._console_undo_histories[row.id] = kept
+                row.composer_recall = None
         composer.load_draft(draft)
         composer.restore_undo_history(self._console_undo_histories.get(session.id))
         self._console_visible_draft_session_id = session.id
@@ -5609,7 +5660,7 @@ class ConsoleSessionController:
                 composer.edit_serial != snap_serial
                 and live_text.startswith(snap_text)
                 # A Temporary Chat's own prompts stay with it (TASK-48345).
-                and not composer.private_text_added
+                and composer.private_text_serial == snapshot[3]
             ):
                 # User typed during the settle window: the old session keeps
                 # what it actually had at the keypress; the new typing rides
@@ -5731,7 +5782,7 @@ class ConsoleSessionController:
 
     def capture_session_tab_click(
         self, session_id: str
-    ) -> tuple[str | None, str, int] | None:
+    ) -> tuple[str | None, str, int, int] | None:
         """Record the composer as a session-tab click finds it.
 
         TASK-33622.7 / TASK-35640: the click's Pressed message reaches the
@@ -5746,20 +5797,15 @@ class ConsoleSessionController:
             session_id: The session whose tab was clicked.
 
         Returns:
-            ``(visible draft session, draft text, edit serial)``, or None when
-            there is no composer or the tab is already the active one.
+            ``(visible draft session, draft text, edit serial, private text
+            serial)``, or None when there is no composer or the tab is already
+            the active one.
         """
         composer = self._console_composer_or_none()
         store = self._ensure_console_chat_store()
         if composer is None or store.active_session_id == session_id:
             return None
-        if self._console_draft_switch_snapshot is None:  # Else a switch needs it.
-            composer.private_text_added = False
-        return (
-            self._console_visible_draft_session_id,
-            composer.draft_text(),
-            composer.edit_serial,
-        )
+        return self._switch_record(composer)
 
     def conversation_activation_window(self):
         """Mark a conversation-resume activation as in flight (TASK-35310).

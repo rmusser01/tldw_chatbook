@@ -370,6 +370,44 @@ ConsoleComposerUndoHistory = tuple[
 ]
 
 
+def banked_recall(
+    history: ConsoleComposerUndoHistory | None, draft: str
+) -> tuple[int, str] | None:
+    """Return a banked prompt recall if it still belongs to ``draft``.
+
+    Keys typed while leaving the chat may have moved on with the user, so the
+    draft may be the start of the banked text.
+    """
+    undo_entries = history[0] if history is not None else None
+    recall = getattr(undo_entries, "recall", (0, ""))
+    current = getattr(undo_entries, "current_text", None) or ""
+    if recall[0] and (draft == current or (draft and current.startswith(draft))):
+        return recall
+    return None
+
+
+def recall_only_history(
+    history: ConsoleComposerUndoHistory | None, draft: str, new_draft: str
+) -> ConsoleComposerUndoHistory | None:
+    """Return a history with nothing to undo that keeps a recall's place.
+
+    Args:
+        history: The chat's banked history.
+        draft: The chat's draft that the history was banked with.
+        new_draft: Its draft now, after a write the composer never saw.
+
+    Returns:
+        A history for ``ConsoleComposerBar.restore_undo_history``, or None
+        when no recall belongs to ``draft``.
+    """
+    recall = banked_recall(history, draft)
+    if recall is None:
+        return None
+    undo_entries = _HistoryStack([], current_text=new_draft)
+    undo_entries.recall = recall
+    return (undo_entries, [])
+
+
 @dataclass(frozen=True)
 class ComposerTransactionCheckpoint:
     """Opaque rollback state for one coordinated composer mutation."""
@@ -983,9 +1021,9 @@ class ConsoleComposerBar(Horizontal):
         #: Recall index: 0 is the live draft (stashed in the history while
         #: navigating), negatives walk backwards through stored entries.
         self._history_index: int = 0
-        #: Set when recall, ghost text or undo brings a Temporary Chat's text
-        #: into the draft; the session controller clears it as a switch begins.
-        self.private_text_added: bool = False
+        #: Counts recalls, ghost text and undos that may bring a Temporary
+        #: Chat's text into the draft; a chat switch compares it, like edits.
+        self.private_text_serial: int = 0
         # Process-memory-only input provenance. Text alone can never set either
         # bit; only the physical printable-key branch advances stage one into
         # the trusted exact ``! `` prefix.
@@ -4785,8 +4823,12 @@ class ConsoleComposerBar(Horizontal):
                 of those should be revertable with Ctrl+Z. The Ctrl+U and
                 focused, unselected Ctrl+C key handlers pass ``True`` because
                 an accidental full clear is exactly what undo exists for.
+                Such a clear also keeps the place in a prompt recall, so Down
+                still reaches the unsent draft; any other clear ends it.
         """
-        if record_history and self._has_any_draft_content():
+        if not record_history:
+            self._history_index = 0
+        elif self._has_any_draft_content():
             self._record_undo_snapshot(coalesce=False)
         self._clear_raw_cli_provenance()
         self._advance_draft_generation()
@@ -4822,9 +4864,8 @@ class ConsoleComposerBar(Horizontal):
         self._redo_stack = []
         self._coalescing_active = False
         # TASK-1364: an accepted send also ends any prompt-history
-        # navigation -- the next Up restarts from the live draft (and
-        # `PromptHistory.append` clears the stashed index-0 draft on its
-        # own successful write).
+        # navigation -- the next Up restarts from the live draft, stashing
+        # it again.
         self._history_index = 0
 
     # -- Undo/redo history (TASK-1281) ------------------------------------
@@ -4932,7 +4973,7 @@ class ConsoleComposerBar(Horizontal):
         token edge (0 or the full text length) it was nearer to, rather
         than restored verbatim into what is now the middle of a token.
         """
-        self.private_text_added = getattr(self._prompt_history, "temporary", False)
+        self.private_text_serial += getattr(self._prompt_history, "temporary", False)
         self._clear_raw_cli_provenance()
         self._clear_draft_selection()
         text_length = len(snapshot.text)
@@ -5067,15 +5108,10 @@ class ConsoleComposerBar(Horizontal):
             cursor_index=current_cursor if type(current_cursor) is int else -1,
             segments=current_segments if type(current_segments) is tuple else None,
         )
-        index, unsent = getattr(undo_entries, "recall", (0, ""))
-        # Only over the draft it was left on; keys typed while leaving moved on.
-        draft = self.draft_text()
-        resumed = index and (
-            draft == current.text or (draft and current.text.startswith(draft))
-        )
-        self._history_index = index if resumed else 0
-        if resumed and self._prompt_history is not None:
-            self._prompt_history.stash_draft(unsent)
+        recall = banked_recall(history, self.draft_text())
+        self._history_index = recall[0] if recall else 0
+        if recall and self._prompt_history is not None:
+            self._prompt_history.stash_draft(recall[1])
         if (
             current_segments is not None
             and current_text == self.draft_text()
@@ -5592,12 +5628,7 @@ class ConsoleComposerBar(Horizontal):
         preserve_raw_cli_prefix = self._begin_raw_cli_mutation()
         self._mark_manual_draft_edit()
         if self._draft_selection_all:
-            # TASK-1281: record before dispatching to `clear_draft` -- its
-            # own `record_history` default is False (most callers are
-            # programmatic), so a Backspace-over-a-full-selection must record
-            # its own entry here rather than rely on the callee.
-            self._record_undo_snapshot(coalesce=False)
-            self.clear_draft()
+            self.clear_draft(record_history=True)
             return
         # TASK-1281 review NEW-1: previously this branch shortcut through
         # `self.load_draft(self.draft_text()[:-1])` -- but `load_draft` now
@@ -5654,8 +5685,7 @@ class ConsoleComposerBar(Horizontal):
         preserve_raw_cli_prefix = self._begin_raw_cli_mutation()
         self._mark_manual_draft_edit()
         if self._draft_selection_all:
-            self._record_undo_snapshot(coalesce=False)
-            self.clear_draft()
+            self.clear_draft(record_history=True)
             return
         self._ensure_editable_segments()
         self._clamp_cursor()
@@ -5721,8 +5751,7 @@ class ConsoleComposerBar(Horizontal):
         preserve_raw_cli_prefix = self._begin_raw_cli_mutation()
         self._mark_manual_draft_edit()
         if self._draft_selection_all:
-            self._record_undo_snapshot(coalesce=False)
-            self.clear_draft()
+            self.clear_draft(record_history=True)
             return True
         self._ensure_editable_segments()
         self._clamp_cursor()
@@ -6131,7 +6160,7 @@ class ConsoleComposerBar(Horizontal):
             return False
         # The ghost is only offered with the caret at the end, so this
         # inserts exactly the suggested suffix as ordinary typed text.
-        self.private_text_added = self._prompt_history.temporary
+        self.private_text_serial += self._prompt_history.temporary
         self.insert_text(suffix)
         return True
 
@@ -6227,14 +6256,15 @@ class ConsoleComposerBar(Horizontal):
         new_index = history.clamp_index(self._history_index + direction)
         if new_index == self._history_index:
             return
+        shown = (history, self._draft_generation, self._user_edit_serial)
         try:
             entry = await history.get_entry(new_index)
         except IndexError:
             return
-        if history is not self._prompt_history:
-            return  # The chat changed; this prompt may be private to the last one.
+        if shown != (self._prompt_history, self._draft_generation, self._user_edit_serial):
+            return  # Another chat, whose text this prompt may not join, or an edit.
         self._history_index = new_index
-        self.private_text_added = history.temporary
+        self.private_text_serial += history.temporary
         # A scope swap, like a chat switch: wipes undo/redo, caret at the end.
         self.load_draft(entry["input"])
 

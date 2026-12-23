@@ -675,7 +675,9 @@ _BUDGETS: dict[str, int] = {
     # +4 on top, 22,432, exact.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # TASK-48053 shares receipt validation with the promotion owner.
-    "tldw_chatbook/Chat/console_chat_store.py": 22411,
+    # 2026-12-22, TASK-48345 (owner rule: raise by the change's own lines): a
+    # chat holds its private history and its place in a recall. 22412, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22412,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1984,9 +1986,10 @@ _BUDGETS: dict[str, int] = {
     # receipt says where the placeholders are): 7253 -> 7269 (+16), exact
     # measurement.
     # 2026-12-22, TASK-48345 (owner rule: raise by the change's own lines):
-    # 7269 -> 7286 (+17). The recall position and the draft behind it are banked
-    # per chat, and private recalled text is flagged for the chat switch.
-    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7286,
+    # 7269 -> 7316 (+47). The recall position and the draft behind it are banked
+    # per chat, also when dictation ends in a hidden chat, and private recalled
+    # text is counted for the chat switch.
+    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7316,
     # TASK-33628.1 moves tab-close loss projection/copy into shared loss_inventory.
     # PR3303, 2026-10-31: explicit user size waiver; exact integrated measurement.
     # PR3312 integration: explicit user size waiver; measured 2026-11-01.
@@ -2023,9 +2026,11 @@ _BUDGETS: dict[str, int] = {
     # exactly its row): "Save this chat" runs its promotion through
     # run_owned_db_call so the worker handle retires: 7012 + 6 = 7018.
     # 2026-12-22, TASK-48345 (owner rule: raise by the change's own lines):
-    # 6980 -> 6991 (+11). A Temporary Chat's recalled prompts are not carried
-    # into the chat a switch opens, and a failed open drops its draft snapshot.
-    "tldw_chatbook/UI/Console_Modules/session.py": 6991,
+    # 6980 -> 7037 (+57). A Temporary Chat's recalled prompts are not carried
+    # into the chat a switch opens, a failed open drops its draft snapshot, and
+    # each chat keeps its place in a recall for a rebuilt Console and when its
+    # hidden draft is written.
+    "tldw_chatbook/UI/Console_Modules/session.py": 7037,
     # 2026-12-19, TASK-47810: 6996 -> 6992, measured; the lost-claim refusal is
     # the Scheduling claim's own `refuse()`, not an upward import.
     "tldw_chatbook/DB/Subscriptions_DB.py": 6992,

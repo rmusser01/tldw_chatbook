@@ -1665,7 +1665,7 @@ class ConsolePromptsController:
                 severity="warning",
             )
             return "saved-kept-newer"
-        composer.clear_draft()
+        composer.clear_draft(record_history=True)  # Down still has the draft behind.
         if session_id is not None:
             store.set_session_draft(session_id, "")
         self._sync_console_command_popup()

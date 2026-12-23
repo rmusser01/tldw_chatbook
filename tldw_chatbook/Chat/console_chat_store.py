@@ -1634,6 +1634,8 @@ class ConsoleChatSession:
     ephemeral: bool = False
     #: A Temporary Chat's in-memory prompts (TASK-48345), made on first use.
     temporary_prompt_history: Any = field(default=None, repr=False, compare=False)
+    #: This chat's place in a prompt recall, for a rebuilt Console (memory only).
+    composer_recall: Any = field(default=None, repr=False, compare=False)
     #: Process-local proof that this session was atomically published from a
     #: validated fork snapshot. Ordinary temporary sessions must not inherit
     #: fork-only durable metadata conventions during promotion.
