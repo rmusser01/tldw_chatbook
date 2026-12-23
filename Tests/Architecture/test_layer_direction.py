@@ -405,3 +405,18 @@ def test_console_environment_state_imports_without_textual() -> None:
         capture_output=True, text=True, env=dict(os.environ), timeout=120,
     )
     assert result.returncode == 0, result.stderr[-2000:]
+
+
+def test_logs_service_imports_without_textual() -> None:
+    """TASK-48349 / ADR-385 Rule 5 Step 1: Logs host service must not load Textual."""
+    probe = (
+        "import sys\n"
+        "from tldw_chatbook.Utils.logs_service import LogsViewService\n"
+        "loaded = [m for m in sys.modules if m == 'textual' or m.startswith('textual.')]\n"
+        "assert not loaded, f'{len(loaded)} textual modules were imported'\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True, text=True, env=dict(os.environ), timeout=120,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]

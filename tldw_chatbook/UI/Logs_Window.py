@@ -6,12 +6,17 @@
 # them when asking for help. Layout rule: nothing ever occludes log
 # content; the copy actions live in their own bottom bar.
 #
+# Application logic (filtering, record buffer, counts, seeding/backfill
+# splicing, pause/pending counts, status/header projections, error-row
+# navigation, copy payloads, and batched config persistence) lives in
+# ``tldw_chatbook.Utils.logs_service.LogsViewService`` (ADR-385 Rule 5 Step 1).
+#
 # Imports
 import asyncio
-import contextlib
 import re
 from collections import Counter, deque
-from typing import TYPE_CHECKING, Iterable, NamedTuple
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 #
 # 3rd-Party Imports
@@ -23,82 +28,38 @@ from textual.timer import Timer
 from textual.widgets import Button, Input, RichLog, Static
 from rich.text import Text
 
+from ..Utils.logs_service import (
+    BACKFILL_CHUNK_RECORDS as _BACKFILL_CHUNK_RECORDS,
+    FILTER_DEBOUNCE_SECONDS,
+    LEVEL_FILTERS as _LEVEL_FILTERS,
+    LOGS_FILTER_SAVE_DEBOUNCE_SECONDS,
+    MAX_LOG_RECORDS,
+    MAX_RENDERED_LINES,
+    MOUNT_SEED_RECORDS as _MOUNT_SEED_RECORDS,
+    LogRecord,
+    LogsViewService,
+    LogsViewSnapshot,
+    build_buffer_readers,
+    display_message as _display_message,
+    passes_filter as _passes_filter,
+)
+
 if TYPE_CHECKING:
     from ..app import TldwCli
 
-#
-########################################################################################################################
-#
-# Constants & record type:
-
-#: Bounded record buffer mirroring app._log_records (kept in sync by the
-#: app's PersistentLogHandler via ``append_record``).
-MAX_LOG_RECORDS = 10000
-
-#: TASK-34966: newest records seeded synchronously at mount (paints within
-#: one refresh regardless of session uptime); the older backlog is rebuilt
-#: in worker chunks of this size with yields between them.
-_MOUNT_SEED_RECORDS = 1000
-_BACKFILL_CHUNK_RECORDS = 2000
-
-#: Debounce for the free-text filter `Input` -- mirrors the picker/filter
-#: family's 0.2 s shape (`console_prompt_picker_modal.py`). Every render
-#: pass rescans up to `MAX_LOG_RECORDS` buffered records, so it must not run
-#: on every keystroke (task-15476).
-FILTER_DEBOUNCE_SECONDS = 0.2
-
-#: Debounce for PERSISTING the saved-filter state (task-21124) -- distinct
-#: from `FILTER_DEBOUNCE_SECONDS`, which debounces re-RENDERING. A level-chip
-#: click used to fire two sequential synchronous `save_setting_to_cli_config`
-#: calls on the event loop -- two full config.toml read-rewrite-reload cycles
-#: (four fsyncs) per click, each holding the global config write lock. Chip
-#: clicks now mark the filter state dirty and (re)arm this timer; the actual
-#: write is ONE batched atomic mutation dispatched off the loop, and
-#: `on_unmount` force-flushes any pending state (mirrors the task-15470
-#: dictation-settings debounce shape, including its value).
-LOGS_FILTER_SAVE_DEBOUNCE_SECONDS = 0.6
-
-#: Cap the RichLog rendered slice: a filter matching thousands of buffered
-#: records must not clear+rewrite the widget with all of them on every
-#: render pass. The status line discloses when the cap trims output
-#: (task-15476, AC #2); the most RECENT matches are kept, mirroring the
-#: buffer's own oldest-evicted-first policy.
-MAX_RENDERED_LINES = 1000
-
-#: Level chips are THRESHOLDS, ordered by severity, matching the journalctl
-#: convention: each chip shows its level and above. "Info+" hides DEBUG/TRACE
-#: chatter; "Warnings+" and "Errors" surface what users come for (UX: the old
-#: partition semantics let "Info+" hide warnings/errors entirely).
-_LEVEL_FILTERS: tuple[tuple[str, str, frozenset[str]], ...] = (
-    ("all", "All", frozenset()),
-    ("info", "Info+", frozenset({"INFO", "WARNING", "ERROR", "CRITICAL"})),
-    ("warning", "Warnings+", frozenset({"WARNING", "ERROR", "CRITICAL"})),
-    ("error", "Errors", frozenset({"ERROR", "CRITICAL"})),
-)
-
-
-class LogRecord(NamedTuple):
-    """One structured log entry for filtering and re-rendering."""
-
-    level: str
-    name: str
-    message: str
-
-
-def _passes_filter(
-    record: LogRecord, level_chip: str, text: str, pattern: "re.Pattern | None" = None
-) -> bool:
-    """True when a record matches the active level chip and text/regex filter."""
-    for chip_id, _label, levels in _LEVEL_FILTERS:
-        if chip_id == level_chip:
-            if levels and record.level not in levels:
-                return False
-            break
-    if not text:
-        return True
-    if pattern is not None:
-        return bool(pattern.search(record.message))
-    return text.lower() in record.message.lower()
+__all__ = [
+    "FILTER_DEBOUNCE_SECONDS",
+    "LOGS_FILTER_SAVE_DEBOUNCE_SECONDS",
+    "MAX_LOG_RECORDS",
+    "MAX_RENDERED_LINES",
+    "LogRecord",
+    "LogsWindow",
+    "_BACKFILL_CHUNK_RECORDS",
+    "_LEVEL_FILTERS",
+    "_MOUNT_SEED_RECORDS",
+    "_display_message",
+    "_passes_filter",
+]
 
 
 def _styled_line(record: LogRecord) -> Text:
@@ -112,19 +73,26 @@ def _styled_line(record: LogRecord) -> Text:
     return Text(_display_message(record))
 
 
-def _display_message(record: LogRecord) -> str:
-    """Compact display form: short time, tail module segments, level, message.
-
-    The full prefixed line is preserved in the record (copy actions use it);
-    on screen, the message is the part that must survive the right edge.
-    """
-    parts = record.message.split(" - ", 3)
-    if len(parts) != 4:
-        return record.message
-    timestamp, name, level, message = parts
-    time_part = timestamp[11:19] if len(timestamp) >= 19 else timestamp
-    short_name = ".".join(name.split(".")[-2:])
-    return f"{time_part} {short_name} {level} {message}"
+def _resolve_logs_service(
+    app_instance: "TldwCli | None",
+    logs_service: LogsViewService | None,
+) -> LogsViewService:
+    """Prefer an explicit service, then ``app.services.platform.logs_service``, else local readers."""
+    if logs_service is not None:
+        return logs_service
+    if app_instance is not None:
+        try:
+            service = app_instance.services.platform.logs_service
+        except AttributeError:
+            service = None
+        if isinstance(service, LogsViewService):
+            return service
+        read_snapshot, read_all = build_buffer_readers(app_instance)
+        return LogsViewService(
+            read_buffer_snapshot=read_snapshot,
+            read_all_lines=read_all,
+        )
+    return LogsViewService()
 
 
 class LogsWindow(Container):
@@ -165,67 +133,132 @@ class LogsWindow(Container):
         ("y", "copy"),
     )
 
-    def __init__(self, app_instance: "TldwCli", **kwargs):
+    def __init__(
+        self,
+        app_instance: "TldwCli | None" = None,
+        *,
+        logs_service: LogsViewService | None = None,
+        on_report_bug: Callable[[], None] | None = None,
+        **kwargs,
+    ):
         """Create the Logs window.
 
         Args:
-            app_instance: The running TldwCli app; source of the buffered
-                log records this window mirrors.
+            app_instance: The running TldwCli app (or lightweight test double).
+            logs_service: Optional app-free :class:`LogsViewService` to drive.
+            on_report_bug: Optional callback invoked by the Report a bug button.
             **kwargs: Forwarded to ``Container`` (id, classes, …).
         """
         super().__init__(**kwargs)
         self.app_instance = app_instance
-        self._records: deque[LogRecord] = deque(maxlen=MAX_LOG_RECORDS)
-        # Per-level counts of the buffered records, maintained incrementally
-        # on append/evict so chip/header refreshes never rescan the buffer.
-        self._level_counts: Counter[str] = Counter()
-        # "Info+" is the front door: the level word and the message stay
-        # visible without the DEBUG firehose (users can still hit "All").
-        self._level_chip = "info"
-        self._paused = False
-        self._pending_while_paused = 0
-        self._rendered_count = 0
+        self._service: LogsViewService = _resolve_logs_service(
+            app_instance, logs_service
+        )
+        self._on_report_bug = on_report_bug
         self._loaded_from_app = False
-        #: Sequence of the last buffered record seeded by load_from_app.
-        self._seeded_through = 0
-        # task-15476: how many records the active filter actually matched
-        # (>= _rendered_count once MAX_RENDERED_LINES trims the render),
-        # the records actually written to the RichLog on the last render
-        # pass (n/N error-jump indexes against this, not the full matched
-        # set, since that's all that's really on screen to scroll to), and
-        # a one-entry cache so re-rendering with the same filter text does
-        # not recompile the same regex.
-        self._visible_total = 0
-        self._last_rendered: list[LogRecord] = []
-        self._compiled_pattern_cache: tuple[str, "re.Pattern | None"] | None = None
         self._filter_debounce_timer: Timer | None = None
-        # task-21124: debounce state for the saved-filter persist -- see
-        # `LOGS_FILTER_SAVE_DEBOUNCE_SECONDS`. `_persisted_filter_state` is
-        # the last state known to be on disk (seeded by `load_from_app`);
-        # comparing against it instead of a bare dirty flag means neither the
-        # mount-time restore nor a click-and-click-back sequence produces a
-        # write.
-        # TASK-21235: the SCHEDULING gate additionally arms a dirty flag
-        # (the task-15470 dictation shape) instead of comparing against the
-        # baseline. A change landing while a debounced write is in flight
-        # used to compare against the STALE baseline -- `_persisted_filter_
-        # state` only advances on write completion -- so a revert to the
-        # on-disk state was judged a no-op and swallowed until unmount
-        # repaired it. Dirty is cleared when the worker takes its snapshot
-        # (so a mid-flight edit re-dirties); the write sides still compare
-        # against the live baseline for the genuine no-op cases.
         self._filter_save_timer: Timer | None = None
         self._filter_persist_worker = None
-        self._filter_state_dirty: bool = False
-        self._persisted_filter_state: dict[str, str] | None = None
-        # Mirror of the filter Input's value, kept current by
-        # `_on_filter_text_changed` and the `load_from_app` restore. The
-        # persist snapshot reads THIS, never the DOM: during teardown the
-        # Input may already be unmounted, and a DOM query degrading to ""
-        # there made the unmount flush clobber the user's saved filter with
-        # an empty string (caught by test_saved_filter_roundtrip while
-        # building task-21124).
-        self._filter_text = ""
+
+    # ------------------------------------------------------------------
+    # Compatibility delegates to LogsViewService state
+    # ------------------------------------------------------------------
+    @property
+    def service(self) -> LogsViewService:
+        """The app-free host service backing this Logs window."""
+        return self._service
+
+    @property
+    def _records(self) -> deque[LogRecord]:
+        return self._service.records
+
+    @property
+    def _level_counts(self) -> Counter[str]:
+        return self._service.level_counts
+
+    @_level_counts.setter
+    def _level_counts(self, value: Counter[str]) -> None:
+        self._service.level_counts = value
+
+    @property
+    def _level_chip(self) -> str:
+        return self._service.level_chip
+
+    @_level_chip.setter
+    def _level_chip(self, value: str) -> None:
+        self._service.level_chip = value
+
+    @property
+    def _paused(self) -> bool:
+        return self._service.paused
+
+    @_paused.setter
+    def _paused(self, value: bool) -> None:
+        self._service.paused = value
+
+    @property
+    def _pending_while_paused(self) -> int:
+        return self._service.pending_while_paused
+
+    @_pending_while_paused.setter
+    def _pending_while_paused(self, value: int) -> None:
+        self._service.pending_while_paused = value
+
+    @property
+    def _rendered_count(self) -> int:
+        return self._service.rendered_count
+
+    @_rendered_count.setter
+    def _rendered_count(self, value: int) -> None:
+        self._service.rendered_count = value
+
+    @property
+    def _seeded_through(self) -> int:
+        return self._service.seeded_through
+
+    @_seeded_through.setter
+    def _seeded_through(self, value: int) -> None:
+        self._service.seeded_through = value
+
+    @property
+    def _visible_total(self) -> int:
+        return self._service.visible_total
+
+    @_visible_total.setter
+    def _visible_total(self, value: int) -> None:
+        self._service.visible_total = value
+
+    @property
+    def _last_rendered(self) -> list[LogRecord]:
+        return self._service.last_rendered
+
+    @_last_rendered.setter
+    def _last_rendered(self, value: list[LogRecord]) -> None:
+        self._service.last_rendered = value
+
+    @property
+    def _filter_text(self) -> str:
+        return self._service.filter_text
+
+    @_filter_text.setter
+    def _filter_text(self, value: str) -> None:
+        self._service.filter_text = value
+
+    @property
+    def _filter_state_dirty(self) -> bool:
+        return self._service.filter_state_dirty
+
+    @_filter_state_dirty.setter
+    def _filter_state_dirty(self, value: bool) -> None:
+        self._service.filter_state_dirty = value
+
+    @property
+    def _persisted_filter_state(self) -> dict[str, str] | None:
+        return self._service.persisted_filter_state
+
+    @_persisted_filter_state.setter
+    def _persisted_filter_state(self, value: dict[str, str] | None) -> None:
+        self._service.persisted_filter_state = value
 
     # ------------------------------------------------------------------
     # Composition
@@ -241,12 +274,8 @@ class LogsWindow(Container):
                 )
             yield Input(placeholder="Filter logs (regex ok)…", id="logs-filter-text")
             yield Button("Pause", id="logs-pause")
-        # TASK-19555: this text used to say, flatly, "copy the logs and share
-        # them when asking for help" -- an invitation to put an unfiltered
-        # session transcript on the clipboard. Credentials and the account
-        # name are now stripped at the sink, but file names, note titles and
-        # search terms are still in there, so the invitation says what it is
-        # inviting and points at the action the user can actually read first.
+        # TASK-19555: describe the approved credential/PII-only redaction policy
+        # and point at Copy visible logs so users share only what they review.
         yield Static(
             "No log entries yet.\n"
             "Something not working? Reproduce the problem, filter to the "
@@ -284,49 +313,29 @@ class LogsWindow(Container):
     # ------------------------------------------------------------------
     # Data intake
     # ------------------------------------------------------------------
+    def _current_filter_text(self) -> str:
+        """Read the live filter Input value, falling back to the service mirror."""
+        try:
+            text = self.query_one("#logs-filter-text", Input).value
+            self._service.set_filter_text(text)
+            return text
+        except Exception:  # noqa: BLE001 - teardown or unmounted input
+            return self._service.filter_text
+
     def load_from_app(self) -> None:
-        """Seed the local record buffer from the app's persistent records."""
+        """Seed the local record buffer from the host's persistent records."""
         if self._loaded_from_app:
             return
         self._loaded_from_app = True
-        # Restore the last-used filter and level chip (UX-077 saved filters).
-        try:
-            from ..config import get_cli_setting
-
-            saved_chip = get_cli_setting("logs", "last_level_chip", "all")
-            if saved_chip in {chip_id for chip_id, _l, _lv in _LEVEL_FILTERS}:
-                self._level_chip = saved_chip
-            saved_text = get_cli_setting("logs", "last_filter", "")
-            if saved_text:
-                self._filter_text = saved_text
-                self.query_one("#logs-filter-text", Input).value = saved_text
-            # Baseline for change detection (task-21124): what we just
-            # restored is, by definition, what is persisted -- so neither
-            # the restore itself nor an unmount without edits writes.
-            self._persisted_filter_state = self._filter_state_snapshot()
-        except Exception:  # noqa: BLE001 - config read must never block logs
-            pass
-        # Seed under the handler's lock and remember how far the buffer went,
-        # so a worker record's deferred live display is not added twice
-        # (LogsBufferHandler, Qodo #2904).
-        lock = getattr(self.app_instance, "_log_records_lock", None)
-        with lock if lock is not None else contextlib.nullcontext():
-            app_records: Iterable[tuple] = tuple(
-                getattr(self.app_instance, "_log_records", ()) or ()
-            )
-            self._seeded_through = getattr(self.app_instance, "_log_records_seq", 0)
-        # TASK-34966: seed only the newest slice synchronously so the mount
-        # paints within one refresh regardless of session uptime; the older
-        # backlog is rebuilt in worker chunks and spliced in front (the
-        # snapshot is immutable, so live appends during the backfill land
-        # after it and order is preserved).
-        backlog = app_records[:-_MOUNT_SEED_RECORDS]
-        tail = app_records[-_MOUNT_SEED_RECORDS:]
-        for entry in tail:
-            level, name, message = entry
-            self._records.append(LogRecord(level, name, message))
-        self._level_counts = Counter(record.level for record in self._records)
-        self._render_view()
+        self._service.reset_view_state()
+        restored = self._service.restore_saved_filter()
+        if restored["last_filter"]:
+            try:
+                self.query_one("#logs-filter-text", Input).value = restored["last_filter"]
+            except Exception:  # noqa: BLE001
+                pass
+        backlog, snapshot = self._service.seed_from_source()
+        self._apply_snapshot(snapshot)
         if backlog:
             self.run_worker(
                 self._backfill_records(backlog),
@@ -338,83 +347,39 @@ class LogsWindow(Container):
     async def _backfill_records(self, backlog: tuple[tuple, ...]) -> None:
         """Reconstruct older buffered records off the mount path (TASK-34966)."""
         pending: list[LogRecord] = []
-        for index in range(0, len(backlog), _BACKFILL_CHUNK_RECORDS):
+        chunk = self._service.backfill_chunk_records
+        for index in range(0, len(backlog), chunk):
             pending.extend(
                 LogRecord(level, name, message)
-                for level, name, message in backlog[
-                    index : index + _BACKFILL_CHUNK_RECORDS
-                ]
+                for level, name, message in backlog[index : index + chunk]
             )
             await asyncio.sleep(0)  # yield: keep the message pump responsive
         if not self.is_mounted:
             return
-        # Splice in front of everything seeded or appended live since; the
-        # deque's maxlen then evicts from the FRONT of the spliced backlog,
-        # which is the oldest data by construction.
-        combined = pending + list(self._records)
-        self._records.clear()
-        self._records.extend(combined)
-        self._level_counts = Counter(record.level for record in self._records)
-        self._render_view()
+        snapshot = self._service.prepend_backfill(
+            pending, filter_text=self._current_filter_text()
+        )
+        self._apply_snapshot(snapshot)
 
     def _filter_state_snapshot(self) -> dict[str, str]:
-        """Capture the persistable filter state on the event-loop thread.
-
-        Prefers the live Input (an un-dispatched `Input.Changed` may not
-        have reached the `_filter_text` mirror yet); falls back to the
-        mirror when the Input is already unmounted at teardown, where a
-        degrade-to-"" would clobber the user's saved filter (see
-        `_filter_text`).
-        """
+        """Capture the persistable filter state on the event-loop thread."""
         try:
-            self._filter_text = self.query_one("#logs-filter-text", Input).value
+            text: str | None = self.query_one("#logs-filter-text", Input).value
         except Exception:  # noqa: BLE001 - teardown: mirror keeps last value
-            pass
-        return {
-            "last_filter": self._filter_text,
-            "last_level_chip": self._level_chip,
-        }
+            text = None
+        return self._service.filter_state_snapshot(filter_text=text)
 
     def _write_filter_state(self, snapshot: dict[str, str]) -> None:
-        """Persist a pre-captured filter snapshot with ONE atomic write.
-
-        task-21124: replaces two sequential `save_setting_to_cli_config`
-        calls (two full config rewrites, four fsyncs) with one batched
-        mutation. Safe to call from a worker thread: touches only the
-        passed-in snapshot.
-        """
-        try:
-            from ..config import save_settings_to_cli_config
-
-            save_settings_to_cli_config({"logs": snapshot})
-            self._persisted_filter_state = snapshot
-        except Exception:  # noqa: BLE001 - config write must never break navigation
-            pass
+        """Persist a pre-captured filter snapshot with ONE atomic write."""
+        self._service.write_filter_state(snapshot)
 
     def save_filter_state(self) -> None:
-        """Persist the current filter text and level chip (UX-077), now.
-
-        Synchronous, immediate form -- the debounced path
-        (`_persist_filter_state`) is what UI event handlers use.
-        """
+        """Persist the current filter text and level chip (UX-077), now."""
         self._write_filter_state(self._filter_state_snapshot())
 
     def _persist_filter_state(self) -> None:
-        """Schedule a debounced, batched, off-loop filter-state save.
-
-        task-21124: the single gate chip clicks go through -- see
-        `LOGS_FILTER_SAVE_DEBOUNCE_SECONDS`.
-
-        TASK-21235: arming is UNCONDITIONAL (dirty flag, the task-15470
-        dictation shape). The old early-return compared the live state
-        against `_persisted_filter_state`, which is only advanced when a
-        debounced write COMPLETES -- so a change landing while a write was
-        in flight compared against a stale baseline, and a revert to the
-        on-disk state was swallowed as a no-op until unmount repaired it.
-        The write sides keep their own baseline comparison, so
-        click-away-and-back still produces no disk write.
-        """
-        self._filter_state_dirty = True
+        """Schedule a debounced, batched, off-loop filter-state save (TASK-21124/21235)."""
+        self._service.mark_filter_dirty()
         if self._filter_save_timer is not None:
             self._filter_save_timer.stop()
         self._filter_save_timer = self.set_timer(
@@ -432,37 +397,18 @@ class LogsWindow(Container):
         )
 
     async def _persist_filter_state_off_loop(self) -> None:
-        """Write the filter state on a worker thread, off the event loop.
-
-        Snapshots on the main thread before handing the write to
-        `to_thread`, so a further chip click cannot race the worker's read
-        (same shape as the task-15470 dictation persist). Clears
-        `_filter_state_dirty` at snapshot time, not write completion, so an
-        edit landing mid-write re-dirties and gets its own timer (the
-        dictation module's "edit 2 LOST" reasoning, adopted by TASK-21235).
-        """
-        snapshot = self._filter_state_snapshot()
-        if snapshot == self._persisted_filter_state:
-            # Genuinely back at the on-disk state (click away and back):
-            # nothing to write, and the pending dirty is satisfied.
-            self._filter_state_dirty = False
+        """Write the filter state on a worker thread, off the event loop."""
+        try:
+            text: str | None = self.query_one("#logs-filter-text", Input).value
+        except Exception:  # noqa: BLE001 - teardown: mirror keeps last value
+            text = None
+        snapshot = self._service.take_pending_persist_snapshot(filter_text=text)
+        if snapshot is None:
             return
-        self._filter_state_dirty = False
         await asyncio.to_thread(self._write_filter_state, snapshot)
 
     async def on_unmount(self) -> None:
-        """Flush any pending filter-state change when the screen is left.
-
-        Also picks up filter-TEXT edits, which (as before task-21124) are
-        persisted only at unmount -- but now only when the state actually
-        changed, where the old code rewrote the config file on every exit
-        from the Logs screen. If a debounced write is in flight, waits for
-        it rather than dispatching a second writer against the same file;
-        TASK-21235: the post-wait decision re-snapshots (the dirty flag
-        records any change the in-flight write's snapshot predates) -- the
-        same task-15470 shape the dictation module adopted for its
-        "edit 2 LOST" race.
-        """
+        """Flush any pending filter-state change when the screen is left."""
         if self._filter_save_timer is not None:
             self._filter_save_timer.stop()
             self._filter_save_timer = None
@@ -472,47 +418,29 @@ class LogsWindow(Container):
                 await worker.wait()
             except Exception:  # noqa: BLE001 - flush must never break teardown
                 pass
-        # Capture AFTER any wait: the mirror keeps the value current when
-        # the Input is already gone (see `_filter_state_snapshot`). The
-        # write gate stays the baseline comparison so filter-TEXT edits --
-        # which never arm the debounce (task-21124 kept them unmount-only)
-        # -- still persist here, and a genuine no-op teardown still writes
-        # nothing.
         snapshot = self._filter_state_snapshot()
-        if snapshot != self._persisted_filter_state:
+        if snapshot != self._service.persisted_filter_state:
             await asyncio.to_thread(self._write_filter_state, snapshot)
-        self._filter_state_dirty = False
+        self._service.filter_state_dirty = False
 
     def append_record(self, level: str, name: str, message: str) -> None:
-        """Receive one live log record from the app's logging handler.
-
-        Args:
-            level: Log level name (e.g. "INFO", "ERROR").
-            name: Name of the logger that emitted the record.
-            message: Fully formatted log line, prefix included.
-        """
-        record = LogRecord(level, name, message)
-        was_empty = not self._records
-        if len(self._records) == self._records.maxlen:
-            # The deque is full: appending evicts the oldest record, so its
-            # level count must leave with it.
-            self._level_counts[self._records[0].level] -= 1
-        self._records.append(record)
-        self._level_counts[record.level] += 1
-        if was_empty:
-            # Leaving the empty state: restore the log widget and re-render.
+        """Receive one live log record from the app's logging handler."""
+        outcome = self._service.append_record(
+            level, name, message, filter_text=self._current_filter_text()
+        )
+        if outcome.was_empty:
             self._render_view()
-        # The header chip must track errors even while the view is paused.
-        if record.level in ("ERROR", "CRITICAL"):
+            return
+        if outcome.is_error_level:
             self._update_header_chip()
-        if self._paused:
-            self._pending_while_paused += 1
+        if outcome.paused:
             self._update_status_line()
             self._update_filter_chips()
             return
-        if self._passes(record):
-            self.query_one("#app-log-display", RichLog).write(_styled_line(record))
-            self._rendered_count += 1
+        if outcome.matched_filter:
+            self.query_one("#app-log-display", RichLog).write(
+                _styled_line(outcome.record)
+            )
         self._update_status_line()
         self._update_filter_chips()
 
@@ -520,119 +448,61 @@ class LogsWindow(Container):
     # Filtering & rendering
     # ------------------------------------------------------------------
     def _passes(self, record: LogRecord) -> bool:
-        text = self.query_one("#logs-filter-text", Input).value
-        return _passes_filter(
-            record, self._level_chip, text, self._compile_pattern(text)
-        )
+        return self._service.passes(record, filter_text=self._current_filter_text())
 
     def _compile_pattern(self, text: str) -> "re.Pattern | None":
-        """Compile the filter text as a regex; invalid input falls back to
-        plain substring matching (None means: use substring).
-
-        Cached on ``text`` (task-15476, AC #2): the level-chip buttons and
-        the debounced text filter both re-render through this on every
-        settle, and re-compiling the same pattern each time is pure waste.
-        """
-        cached = self._compiled_pattern_cache
-        if cached is not None and cached[0] == text:
-            return cached[1]
-        if not text:
-            pattern = None
-        else:
-            try:
-                pattern = re.compile(text, re.IGNORECASE)
-            except re.error:
-                pattern = None
-        self._compiled_pattern_cache = (text, pattern)
-        return pattern
+        return self._service.compile_pattern(text)
 
     def _visible_records(self) -> list[LogRecord]:
-        text = self.query_one("#logs-filter-text", Input).value
-        pattern = self._compile_pattern(text)
-        return [
-            record
-            for record in self._records
-            if _passes_filter(record, self._level_chip, text, pattern)
-        ]
+        return self._service.visible_records(filter_text=self._current_filter_text())
 
     def _render_view(self) -> None:
-        """Re-render the log view from the record buffer.
+        """Re-render the log view from the service's capped projection."""
+        snapshot = self._service.compute_view_snapshot(
+            filter_text=self._current_filter_text()
+        )
+        self._apply_snapshot(snapshot)
 
-        Caps the rendered slice to the most recent `MAX_RENDERED_LINES`
-        filter matches (task-15476, AC #2): a filter matching thousands of
-        the buffered records must not clear+rewrite the RichLog with all of
-        them. `_update_status_line` discloses the truncation.
-        """
+    def _apply_snapshot(self, snapshot: LogsViewSnapshot) -> None:
+        """Paint a precomputed :class:`LogsViewSnapshot` into the mounted widgets."""
         log_widget = self.query_one("#app-log-display", RichLog)
         empty_state = self.query_one("#logs-empty-state", Static)
-        if not self._records:
-            self._rendered_count = 0
-            self._visible_total = 0
-            self._last_rendered = []
+        if snapshot.is_empty:
             empty_state.display = "block"
             log_widget.display = False
         else:
             empty_state.display = "none"
             log_widget.display = True
             log_widget.clear()
-            visible = self._visible_records()
-            capped = (
-                visible[-MAX_RENDERED_LINES:]
-                if len(visible) > MAX_RENDERED_LINES
-                else visible
-            )
-            for record in capped:
+            for record in snapshot.rendered:
                 log_widget.write(_styled_line(record))
-            self._rendered_count = len(capped)
-            self._visible_total = len(visible)
-            self._last_rendered = capped
             log_widget.scroll_end()
-        self._update_status_line()
-        self._update_filter_chips()
-        self._update_header_chip()
+        self._update_status_line(snapshot.status_line)
+        self._update_filter_chips(snapshot.chip_counts)
+        self._update_header_chip((snapshot.header_status, snapshot.header_label))
 
-    def _update_filter_chips(self) -> None:
-        """Refresh chip active states and per-level counts.
-
-        Counts come from the incrementally maintained ``_level_counts`` —
-        O(distinct levels) per refresh instead of rescanning up to
-        MAX_LOG_RECORDS buffered records on every appended line.
-        """
-        counts = {"all": len(self._records)}
-        for chip_id, _label, levels in _LEVEL_FILTERS:
-            if levels:
-                counts[chip_id] = sum(
-                    self._level_counts.get(level, 0) for level in levels
-                )
+    def _update_filter_chips(self, counts: dict[str, int] | None = None) -> None:
+        """Refresh chip active states and per-level counts."""
+        resolved = self._service.chip_counts() if counts is None else counts
         for chip_id, label, _levels in _LEVEL_FILTERS:
             chip = self.query_one(f"#logs-filter-{chip_id}", Button)
-            count = counts[chip_id]
+            count = resolved[chip_id]
             new_label = f"{label} ({count})" if count else label
             if str(chip.label) != new_label:
                 chip.label = new_label
                 # Textual 8.2.7 does not re-layout auto-width buttons on
                 # label change; without this the grown label clips.
                 chip.refresh(layout=True)
-            chip.set_class(chip_id == self._level_chip, "is-active")
+            chip.set_class(chip_id == self._service.level_chip, "is-active")
 
-    def _update_status_line(self) -> None:
+    def _update_status_line(self, status_text: str | None = None) -> None:
         """Honest accounting of what's shown, filtered, capped, and paused."""
-        total = len(self._records)
-        shown = self._rendered_count
-        parts = [f"Showing {shown} of {total} lines"]
-        if self._visible_total > shown:
-            # task-15476 AC #2: the filter matched more than the rendered
-            # cap -- say so, rather than silently showing a partial result.
-            parts.append(
-                f"(filter matched {self._visible_total}; showing most recent {shown})"
-            )
-        if total >= MAX_LOG_RECORDS:
-            parts.append(f"(buffer keeps last {MAX_LOG_RECORDS:,})")
-        if self._paused:
-            parts.append(f"— paused, {self._pending_while_paused} new")
-        self.query_one("#logs-status-line", Static).update(" ".join(parts))
+        text = self._service.status_line() if status_text is None else status_text
+        self.query_one("#logs-status-line", Static).update(text)
 
-    def _update_header_chip(self) -> None:
+    def _update_header_chip(
+        self, health: tuple[str, str] | None = None
+    ) -> None:
         """Reflect buffer health in the screen's destination header chip."""
         try:
             from .Workbench.workbench_state import WorkbenchHeaderState
@@ -643,16 +513,7 @@ class LogsWindow(Container):
             )
         except Exception:  # noqa: BLE001 - header not mounted / no screen
             return
-        errors = self._level_counts.get("ERROR", 0) + self._level_counts.get(
-            "CRITICAL", 0
-        )
-        if errors:
-            status, label = (
-                "error",
-                f"{errors} error{'s' if errors != 1 else ''} in buffer",
-            )
-        else:
-            status, label = "ready", "Listening"
+        status, label = self._service.header_health() if health is None else health
         header.sync_state(
             WorkbenchHeaderState(
                 title="Logs",
@@ -668,19 +529,14 @@ class LogsWindow(Container):
     @on(Button.Pressed, ".logs-filter-chip")
     def _on_filter_chip(self, event: Button.Pressed) -> None:
         chip_id = (event.button.id or "").replace("logs-filter-", "")
-        if chip_id and chip_id != self._level_chip:
-            self._level_chip = chip_id
+        if chip_id and self._service.set_level_chip(chip_id):
             self._render_view()
-            # task-21124: debounced, batched, off-loop -- never a
-            # synchronous double config rewrite on the click.
             self._persist_filter_state()
 
     @on(Input.Changed, "#logs-filter-text")
     def _on_filter_text_changed(self, event: Input.Changed) -> None:
-        """Debounced (task-15476): a render pass rescans up to
-        `MAX_LOG_RECORDS` buffered records and clears+rewrites the RichLog,
-        so it must not run on every keystroke."""
-        self._filter_text = event.value
+        """Debounced (task-15476) filter-text re-render."""
+        self._service.set_filter_text(event.value)
         if self._filter_debounce_timer is not None:
             self._filter_debounce_timer.stop()
         self._filter_debounce_timer = self.set_timer(
@@ -693,20 +549,19 @@ class LogsWindow(Container):
 
     @on(Button.Pressed, "#logs-pause")
     def _on_pause_toggle(self, event: Button.Pressed) -> None:
-        self._set_paused(not self._paused)
+        self._set_paused(not self._service.paused)
 
     def _set_paused(self, paused: bool) -> None:
         """Set the pause state and update the toggle button."""
-        self._paused = paused
+        is_paused = self._service.set_paused(paused)
         button = self.query_one("#logs-pause", Button)
-        new_label = "Resume" if paused else "Pause"
+        new_label = "Resume" if is_paused else "Pause"
         if str(button.label) != new_label:
             button.label = new_label
             # Auto-width buttons do not re-layout on label change (Textual
             # 8.2.7); force it so "Resume" is not clipped to "Pause"'s width.
             button.refresh(layout=True)
-        if not paused:
-            self._pending_while_paused = 0
+        if not is_paused:
             self._render_view()
         else:
             self._update_status_line()
@@ -714,52 +569,37 @@ class LogsWindow(Container):
     @on(Button.Pressed, "#report-bug-button")
     def _report_bug(self, event: Button.Pressed) -> None:
         event.stop()
-        self.app_instance.action_report_bug()
+        if self._on_report_bug is not None:
+            self._on_report_bug()
+        elif self.app_instance is not None:
+            self.app_instance.action_report_bug()
 
     @on(Button.Pressed, "#copy-visible-logs-button")
     def _on_copy_visible(self) -> None:
         """Copy the currently filtered/visible log lines to the clipboard."""
-        records = self._visible_records()
-        if not records:
-            self.app.notify(
-                "Nothing to copy — no log lines match the current filter.",
-                title="Clipboard",
-                severity="warning",
-                timeout=4,
-            )
-            return
-        self.app.copy_to_clipboard("\n".join(record.message for record in records))
+        payload = self._service.build_copy_visible(
+            filter_text=self._current_filter_text()
+        )
+        if payload.ok:
+            self.app.copy_to_clipboard(payload.text)
         self.app.notify(
-            f"Copied {len(records)} visible log lines. "
-            "Recognized credentials and PII are masked.",
+            payload.notice,
             title="Clipboard",
-            severity="information",
-            timeout=6,
+            severity=payload.severity,
+            timeout=payload.timeout,
         )
 
     @on(Button.Pressed, "#copy-logs-button")
     def _on_copy_all(self) -> None:
-        """Copy the redacted session log to the clipboard.
-
-        The bounded buffer contains the same credential/PII-redacted
-        diagnostic text used by the live view.
-        """
-        buffer = getattr(self.app_instance, "_log_buffer", None)
-        if not buffer:
-            self.app.notify(
-                "Log is empty, nothing to copy.",
-                title="Clipboard",
-                severity="warning",
-                timeout=4,
-            )
-            return
-        self.app.copy_to_clipboard("\n".join(buffer))
+        """Copy the redacted session log to the clipboard."""
+        payload = self._service.build_copy_all()
+        if payload.ok:
+            self.app.copy_to_clipboard(payload.text)
         self.app.notify(
-            f"Copied {len(buffer)} log entries. "
-            "Recognized credentials and PII are masked.",
+            payload.notice,
             title="Clipboard",
-            severity="information",
-            timeout=6,
+            severity=payload.severity,
+            timeout=payload.timeout,
         )
 
     # ------------------------------------------------------------------
@@ -771,17 +611,11 @@ class LogsWindow(Container):
 
     def action_toggle_pause(self) -> None:
         """Toggle pause/resume (p key)."""
-        self._set_paused(not self._paused)
+        self._set_paused(not self._service.paused)
 
     def action_level(self, chip_id: str) -> None:
-        """Switch the level filter chip (1-4 keys).
-
-        Args:
-            chip_id: One of the ``_LEVEL_FILTERS`` ids ("all", "info",
-                "warning", "error").
-        """
-        if chip_id != self._level_chip:
-            self._level_chip = chip_id
+        """Switch the level filter chip (1-4 keys)."""
+        if self._service.set_level_chip(chip_id):
             self._render_view()
 
     def action_copy_visible(self) -> None:
@@ -797,32 +631,17 @@ class LogsWindow(Container):
         self._jump_to_error(-1)
 
     def _error_row_indices(self) -> list[int]:
-        """Indices of error/critical records within the RENDERED view.
-
-        Indexed against `_last_rendered` (what `_render_view` actually
-        wrote to the RichLog), not the full filtered match set: when
-        `MAX_RENDERED_LINES` trims the render, an index computed from the
-        full match set could point past what the widget can `scroll_to`
-        (task-15476).
-        """
-        return [
-            index
-            for index, record in enumerate(self._last_rendered)
-            if record.level in ("ERROR", "CRITICAL")
-        ]
+        """Indices of error/critical records within the RENDERED view."""
+        return self._service.error_row_indices()
 
     def _jump_to_error(self, direction: int) -> None:
         """Scroll to the next/previous error line (n / N keys)."""
-        indices = self._error_row_indices()
-        if not indices:
-            self.app.notify("No errors in the current view.", severity="warning")
-            return
         log_widget = self.query_one("#app-log-display", RichLog)
         current = int(log_widget.scroll_offset.y) if log_widget.scroll_offset else 0
-        if direction > 0:
-            target = next((i for i in indices if i > current), indices[0])
-        else:
-            target = next((i for i in reversed(indices) if i < current), indices[-1])
+        target = self._service.jump_to_error(current, direction)
+        if target is None:
+            self.app.notify("No errors in the current view.", severity="warning")
+            return
         log_widget.scroll_to(y=target, animate=False)
 
 

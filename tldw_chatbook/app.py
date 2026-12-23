@@ -2280,7 +2280,7 @@ class TldwCli(
         from collections import deque
 
         from tldw_chatbook.Logging_Config import LogsBufferHandler
-        from tldw_chatbook.UI.Logs_Window import MAX_LOG_RECORDS
+        from tldw_chatbook.Utils.logs_service import MAX_LOG_RECORDS
 
         # The clipboard payload for "Copy all". Bounded (TASK-19555): an
         # unbounded session buffer is a memory leak and a disclosure surface,

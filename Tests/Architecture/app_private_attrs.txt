@@ -50,10 +50,6 @@ _llamacpp_connection_owner
 _llamacpp_diagnostics_claim
 _llamacpp_lab_draft
 _llm_server_lifecycle_lock
-_log_buffer
-_log_records
-_log_records_lock
-_log_records_seq
 _loop
 _mcp_local_config_saves
 _mcp_workbench_snapshot_cache

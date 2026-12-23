@@ -71,10 +71,10 @@ class LogsScreen(BaseAppScreen):
         except Exception as e:
             from loguru import logger
 
-            buffered = getattr(self.app_instance, "_log_records", None)
+            buffered = len(self.logs_window.service.records)
             logger.error(
                 "Logs screen failed to load buffered log records on mount "
-                f"(buffered_records={len(buffered) if buffered is not None else 'n/a'}): {e}"
+                f"(buffered_records={buffered}): {e}"
             )
 
     def on_unmount(self) -> None:

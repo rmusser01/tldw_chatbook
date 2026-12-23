@@ -4013,7 +4013,7 @@
     },
     {
       "call_count": 1,
-      "diagnostic_digest": "0ca00ffe261d79d538de",
+      "diagnostic_digest": "185d29cbac6dda279a3d",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Screens/logs_screen.py",
       "reason": "remaining Chatbook production diagnostic owner"

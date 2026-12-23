@@ -221,6 +221,7 @@ if TYPE_CHECKING:
     from .User_Governance_Interop.user_governance_scope_service import (
         UserGovernanceScopeService,
     )
+    from .Utils.logs_service import LogsViewService
     from .Video_Generation.video_store import VideoStore
     from .Voice_Assistant_Interop.server_voice_assistant_service import (
         ServerVoiceAssistantService,
@@ -541,6 +542,7 @@ class PlatformServices:
     model_catalog_disk_store: ModelCatalogDiskStore
     event_state_repository: EventStateRepository
     scheduling_service: SchedulingService
+    logs_service: LogsViewService
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -637,6 +639,17 @@ def _optional(app: Any, name: str) -> Any:
     passed in counts in ``app_lookup_census.tsv`` (composition output).
     """
     return getattr(app, name, None)
+
+
+def _build_logs_service(app: Any) -> LogsViewService:
+    """Build the app-free Logs host service over ``app``'s persistent log buffers."""
+    from .Utils.logs_service import LogsViewService, build_buffer_readers
+
+    read_buffer_snapshot, read_all_lines = build_buffer_readers(app)
+    return LogsViewService(
+        read_buffer_snapshot=read_buffer_snapshot,
+        read_all_lines=read_all_lines,
+    )
 
 
 def assemble_application_services(app: Any) -> ApplicationServices:
@@ -769,6 +782,7 @@ def assemble_application_services(app: Any) -> ApplicationServices:
             model_catalog_disk_store=app.model_catalog_disk_store,
             event_state_repository=app.event_state_repository,
             scheduling_service=app.scheduling_service,
+            logs_service=_build_logs_service(app),
         ),
         audio_services=ScopedServices(
             local=app.local_audio_services_service,
