@@ -457,6 +457,13 @@ def controller_app_sites(source: str) -> list[ast.AST]:
     def visit(scope: ast.AST, inherited: set[str]) -> None:
         nodes = _scope_nodes(scope)
         aliases = _scope_aliases(nodes, inherited)
+        if (
+            isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and scope.name.startswith("_controller_")
+            and scope.args.args
+            and scope.args.args[0].arg == "self"
+        ):
+            aliases = aliases | {"self"}
         for node in nodes:
             receiver = _app_receiver(node)
             if receiver is not None and _is_controller(receiver, aliases):
@@ -545,6 +552,7 @@ def test_console_chat_controller_has_no_app_attribute() -> None:
         "ctrl = object.__new__(ConsoleChatController)\nctrl.app = None",
         "ctrl = ConsoleChatController.__new__(ConsoleChatController)\nctrl.app = x",
         "item = rig[7]\nitem.app = x\ndef rig(tmp_path):\n    return _controller_rig(tmp_path)",
+        "def _controller_moved(self):\n    return self.app",
     ],
     ids=[
         "write",
@@ -565,6 +573,7 @@ def test_console_chat_controller_has_no_app_attribute() -> None:
         "object-new",
         "class-new",
         "rig-item-alias",
+        "moved-method-self",
     ],
 )
 def test_controller_app_scan_flags_each_shape(source: str) -> None:

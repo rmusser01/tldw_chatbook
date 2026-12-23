@@ -4521,7 +4521,7 @@ class ConsoleChatController:
         #: UI-thread callback that pushes/clears the pending-approval batch
         #: into the owning screen's task-resume state (``ChatScreen.
         #: _set_console_pending_approval``). Always invoked through
-        #: ``self.app.call_from_thread`` from ``request_mcp_approvals``.
+        #: ``self._host.call_from_thread`` from ``request_mcp_approvals``.
         self.set_pending_approval: Callable[[dict[str, Any] | None], None] | None = None
         #: ADR-332: UI-thread bridge that patches a mounted approval card's
         #: advisory summary line ``(round_id, text)``. Registered by the
@@ -4535,7 +4535,7 @@ class ConsoleChatController:
             Callable[[ConsolePendingDecisionProjection | None], Any] | None
         ) = None
         #: Task 9 (parked background approvals): UI-thread callback invoked
-        #: (via ``self.app.call_from_thread``) when ``request_mcp_approvals``
+        #: (via ``self._host.call_from_thread``) when ``request_mcp_approvals``
         #: raises a round for a NON-active session -- sets the fleet
         #: pending-approval badge and fires the one-per-card toast, WITHOUT
         #: touching ``set_pending_approval``'s mounted-card slot (that stays
@@ -4546,7 +4546,7 @@ class ConsoleChatController:
         #: other UI bridge slot here.
         self.park_pending_approval: Callable[[str], None] | None = None
         #: Task 10 (background completion toasts): UI-thread callback
-        #: invoked DIRECTLY (never via ``self.app.call_from_thread`` --
+        #: invoked DIRECTLY (never via ``self._host.call_from_thread`` --
         #: unlike the two bridges above, every terminal ``_set_run_state``
         #: call already runs on the main event-loop thread: worker-thread
         #: agent runs resume here only after ``await asyncio.to_thread(...)``
@@ -4680,7 +4680,7 @@ class ConsoleChatController:
         #: UI-thread callback that pushes/clears the pending skill-install
         #: confirm payload into the owning screen's task-resume state
         #: (`ConsoleSkillController._set_console_pending_skill_install`). Invoked through
-        #: self.app.call_from_thread from request_skill_install_confirm.
+        #: self._host.call_from_thread from request_skill_install_confirm.
         self.set_pending_skill_install: Callable[[dict | None], None] | None = None
         #: Optional test override for the confirm timeout.
         self.skill_install_confirm_timeout_seconds: Callable[[], float] | None = None
@@ -4706,7 +4706,7 @@ class ConsoleChatController:
         ]
         #: UI-thread callback that pushes/clears the pending skill-SCRIPT
         #: confirm payload into the owning screen's task-resume state.
-        #: Invoked through self.app.call_from_thread from
+        #: Invoked through self._host.call_from_thread from
         #: request_skill_script_confirm. Mirrors set_pending_skill_install,
         #: but the round-trip decision carries a "remember" flag too.
         self.set_pending_skill_script: Callable[[dict | None], None] | None = None
@@ -4781,7 +4781,7 @@ class ConsoleChatController:
         self._chat_creation_revoked_runs: set[str] = set()
         #: UI-thread callback that pushes/clears the pending chat-create
         #: confirm payload into the owning screen's state. Invoked through
-        #: self.app.call_from_thread from request_chat_create_confirm.
+        #: self._host.call_from_thread from request_chat_create_confirm.
         #: Mirrors set_pending_skill_script.
         self.set_pending_chat_create: Callable[[dict | None], None] | None = None
         #: Optional test override for the confirm timeout, mirroring
@@ -16360,10 +16360,10 @@ class ConsoleChatController:
     ) -> None:
         """Publish this run's MCP catalog counts for the inspector's "MCP" row.
 
-        ``setattr`` onto ``self.app`` -- the exact same object
-        ``ChatScreen._console_mcp_tool_count``/``_console_mcp_not_connected_
-        count`` ``getattr`` from (wired onto this controller as ``self.app``
-        by ``ChatScreen._ensure_console_chat_controller``). Every
+        Delegates through ``self._host.publish_mcp_inspector_counts`` onto
+        the host app -- the same object ``ChatScreen._console_mcp_tool_count``
+        and ``_console_mcp_not_connected_count`` read (wired onto this
+        controller's host by ``ConsoleRuntime.ensure_chat_controller``). Every
         ``_compose_mcp_provider`` return path calls this: ``(None, None)``
         is the row's documented "absent" contract (see
         ``console_display_state._mcp_inspector_row``) for the no-service /

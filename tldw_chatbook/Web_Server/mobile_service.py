@@ -3,10 +3,10 @@
 Binds the served mobile companion surface (Phase 1b) to the real Console
 engine inside the parent process: one lazily constructed
 ``ConsoleChatController`` + persisted ``ConsoleChatStore`` + real
-``ConsoleAgentBridge`` per service instance, with a duck-typed
-``HeadlessAppContext`` standing in for the Textual App the controller's
-agent/approval paths read (construction recipe: the 2026-10-15
-mobile-engine-binding spike, Docs/superpowers/spikes/).
+``ConsoleAgentBridge`` per service instance, with a direct
+``ConsoleControllerHost`` for controller services/callbacks and a minimal
+``HeadlessAppContext`` for the conversation-resume helpers (construction
+recipe: the 2026-10-15 mobile-engine-binding spike, Docs/superpowers/spikes/).
 
 No Textual anywhere on this module's own paths: ``call_from_thread`` is a
 direct invocation (there is no UI loop to marshal onto), the approval
@@ -1696,8 +1696,8 @@ class MobileChatService:
     def _on_pending_approval(self, payload: dict[str, Any] | None) -> None:
         """Capture callback for ``controller.set_pending_approval``.
 
-        Runs on the agent worker thread (delivered through
-        ``HeadlessAppContext.call_from_thread``); every mutation of
+        Runs on the agent worker thread (delivered through the host's
+        ``call_from_thread`` lambda); every mutation of
         loop-owned state is marshalled into the event loop.
         """
         loop = self._loop
