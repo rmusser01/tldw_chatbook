@@ -5649,7 +5649,7 @@ async def test_search_route_round_trips_to_the_library_rag_row(
                 and controls.id == "library-rag-query-controls"
                 and original_panel not in controls.ancestors
             ):
-                assert any(child.id == "library-rag-run-query" for child in widgets)
+                assert any(child.id == "library-rag-run-row" for child in widgets)
                 replacement_controls = controls
                 replacement_started.set()
                 await asyncio.wait_for(resume_finished.wait(), timeout=15)

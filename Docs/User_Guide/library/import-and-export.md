@@ -51,8 +51,9 @@ From another screen, press **Ctrl+P** and choose **Library: Import…** or
   the caret in it. On a fresh visit, two orientation
   lines sit below: "Import a file, a whole folder, or a URL. Supported:
   PDF documents, Word/Office documents, audio/video files, e-books,
-  images, plain text files, web pages." and "Imported items are
-  searchable in your Library and can be used as context in chat."
+  images, plain text files, web pages." and "Imports go to Media. For a
+  bookmark, use Quick Capture in Collections. Check analysis and semantic
+  search separately."
 - **Pre-check summary** — as soon as you enter a path the form shows
   "Checking…", then replaces it with a type breakdown ("1 PDF document,
   2 audio/video files"; a URL reads "1 web page"), a size estimate
@@ -193,6 +194,8 @@ From another screen, press **Ctrl+P** and choose **Library: Import…** or
   importing finish and are kept, and finished ones stay as they are. The
   button stays put while the batch runs, so it can be clicked mid-import,
   and the Import pane keeps your scroll position as the queue changes.
+  Once a job is done, a line under the rows reads "Saved in Media · check
+  analysis and semantic search readiness separately."
   The first import on a profile with no search model yet also downloads
   one — once, from Hugging Face. While it does, a line under the queue's
   "Latest run" line reads "Preparing search index — one-time model

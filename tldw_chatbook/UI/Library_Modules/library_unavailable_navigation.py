@@ -184,8 +184,8 @@ def clear_character_return(self) -> None:
     self._navigation_controller.character_route = None
     self._navigation_controller.character_candidate = None
     self._library_navigation_context_generation += 1
-    for control in self.query("#library-character-return, #library-return-results"):
-        control.display = False
+    self._evidence.set(None)
+    self.query("#library-character-return").set(display=False)
 
 
 def _library_character_admission_is_current(

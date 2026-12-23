@@ -13,10 +13,26 @@ from textual import on
 from textual.widgets import Button, Input
 
 from ...Library.library_rag_state import library_rag_enter_label
-from ...Library.library_shell_state import LIBRARY_ROW_BROWSE_SEARCH
+from ...Library.library_shell_state import (
+    LIBRARY_ROW_BROWSE_CONVERSATIONS,
+    LIBRARY_ROW_BROWSE_MEDIA,
+    LIBRARY_ROW_BROWSE_NOTES,
+    LIBRARY_ROW_BROWSE_PROMPTS,
+    LIBRARY_ROW_BROWSE_SEARCH,
+)
 
 if TYPE_CHECKING:
     from ..Screens.library_screen import LibraryScreen
+
+
+#: Where each ``_open_library_item_by_id`` source type lands.
+_SOURCE_ROWS = {
+    "conversations": LIBRARY_ROW_BROWSE_CONVERSATIONS,
+    "media": LIBRARY_ROW_BROWSE_MEDIA,
+    "notes": LIBRARY_ROW_BROWSE_NOTES,
+    "prompt": LIBRARY_ROW_BROWSE_PROMPTS,
+}
+_RETURN_ENTER_LABEL = "return to results"
 
 
 @dataclass(frozen=True)
@@ -122,7 +138,9 @@ class EvidenceReturns:
             return
         await screen._select_library_rail_row(LIBRARY_ROW_BROWSE_SEARCH)
         if screen._library_selected_row_id == LIBRARY_ROW_BROWSE_SEARCH:
-            screen.call_after_refresh(origin.restore, screen)
+            # Below 64 columns the switch focuses the query box, through the
+            # app's queue. Join that queue behind it so the card has the last word.
+            screen.call_after_refresh(screen.app.call_later, origin.restore, screen)
 
     async def open_source(
         self,
@@ -157,12 +175,38 @@ class EvidenceReturns:
         generation += int(source_type == "conversations")
         if (
             screen._library_navigation_context_generation == generation
-            and screen._library_selected_row_id != LIBRARY_ROW_BROWSE_SEARCH
+            and screen._library_selected_row_id == _SOURCE_ROWS.get(source_type)
             and not screen._library_screen_suspended
             and (authority[2] != "server" or authority[4] is not None)
         ):
             index, result_id = evidence
             self.set(EvidenceReturn(authority, result_id, index, scroll_y, generation))
+            # One rule for every source type: Enter goes back, Tab goes on in.
+            screen.call_after_refresh(self._focus_button)
+
+    def _focus_button(self) -> None:
+        screen = self.screen
+        if not self.is_current:
+            return
+        button = screen.query_one("#library-return-results", Button)
+        # The user's own key put focus here, as a click or Tab would: a repaint
+        # that lands later (a note's text arriving) must not move it on.
+        screen._library_input_focus = button
+        button.focus()
+
+    @staticmethod
+    def name_enter(
+        shortcuts: tuple[tuple[str, str], ...], enter_label: str
+    ) -> tuple[tuple[str, str], ...]:
+        """Add the focused control's Enter to a set that names no Enter itself.
+
+        The way back goes first: Media's own keys fill a 160-column footer, and
+        whatever comes after them is not painted.
+        """
+        chip = (("enter", enter_label),)
+        if enter_label == _RETURN_ENTER_LABEL:
+            return chip + shortcuts
+        return shortcuts + chip
 
     def footer(
         self,
@@ -202,6 +246,8 @@ def search_enter_label(screen: LibraryScreen, widget_id: str) -> str:
         if screen._library_selected_row_id == LIBRARY_ROW_BROWSE_SEARCH:
             return screen._library_rag_panel_state().query_state.enter_label
         return library_rag_enter_label("search")
+    if widget_id == "library-return-results":
+        return _RETURN_ENTER_LABEL
     if widget_id == "library-rag-jump":
         return "focus evidence"
     if widget_id == "library-rag-mode-toggle":

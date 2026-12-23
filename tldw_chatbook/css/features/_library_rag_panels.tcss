@@ -196,6 +196,19 @@
     background: $ds-surface-panel;
 }
 
+#library-rag-run-row {
+    height: auto;
+}
+
+/* The rest of Run's row; a long title ends in an ellipsis, not at the edge. */
+#library-rag-jump {
+    width: 1fr;
+    content-align-horizontal: left;
+    text-align: left;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
 #library-rag-run-query {
     width: $ds-size-18;
     min-width: $ds-size-16;

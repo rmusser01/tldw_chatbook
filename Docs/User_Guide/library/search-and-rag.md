@@ -42,9 +42,10 @@ Top to bottom on the main canvas:
   Library sources" in Search, "Ask a question about Library sources" in RAG
   Answer), and **Run** (reads
   "Searching…" while a search is in flight). A one-line status sits
-  underneath. Once results land, **"N matches · Go to …"** appears after
+  underneath. Once results land, **"N matches · Go to …"** appears beside
   Run; it moves focus to the first evidence card, which can sit below the
-  fold in a short terminal.
+  fold in a short terminal. From the rail, **F6** goes straight to that card,
+  or to the query box when there is no evidence yet; **F6** again goes back.
 - **"Sources"** — the scope block: a "Scope: …" summary line (reads "Scope:
   all available search types" when every available source is selected, otherwise the
   selected sources followed by what's off, e.g. "Scope: Notes, Conversations
@@ -584,14 +585,16 @@ indexes — if RAG Answer mode reports an empty index, go there to backfill.
 
 ## Common tasks
 
-1. **Search everything, fast** — type your words into the rail's "Search
-   Library…" box and press Enter. You land here with results.
+1. **Search notes, media, conversations and prompts, fast** — type your words
+   into the rail's "Search Library…" box and press Enter. You land here with
+   results.
 2. **Narrow the scope to media only** — under "Sources", click **Notes**,
    **Conversations**, and **Prompts** so they show ☐, leaving "☑ Media";
    run again.
 3. **Open an evidence hit** — press **Open** on its row; you jump straight
-   to that item's editor or viewer in Library. Press **Return to results**
-   to come back to the same card, then open the next one to compare. The
+   to that item's editor or viewer in Library. Focus lands on
+   **Return to results** at the top: press Enter to come back to the same card,
+   then open the next one to compare, or Tab to go on into the item. The
    button goes away once you choose another section or leave Library.
 4. **Send evidence to Console** — press **Select evidence** on the best
    row, then the inline **Use in Console** (or press `u`). Console opens

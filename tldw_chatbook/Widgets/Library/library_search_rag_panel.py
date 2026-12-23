@@ -443,8 +443,6 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
         jump.display = bool(state.results)
         if state.results:
             jump.label = _jump_label(state)
-            # A new label repaints but keeps the old width (TASK-34000.34 L-17).
-            jump.refresh(layout=True)
 
     def on_show(self) -> None:
         """Fetch the legacy-chunk report once the canvas is actually visible.
@@ -679,15 +677,19 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
             )
             for child in library_rag_query_status_children(self.state):
                 yield child
-            yield Button(
-                self.state.query_state.run_action.label,
-                id=self.state.query_state.run_action.widget_id,
-                disabled=not self.state.query_state.run_action.enabled,
-                tooltip=self.state.query_state.run_action.tooltip,
-            )
-            jump = Button(_jump_label(self.state), id="library-rag-jump", compact=True)
-            jump.display = bool(self.state.results)
-            yield jump
+            # One row, so the jump's coming and going moves nothing below it.
+            with Horizontal(id="library-rag-run-row"):
+                yield Button(
+                    self.state.query_state.run_action.label,
+                    id=self.state.query_state.run_action.widget_id,
+                    disabled=not self.state.query_state.run_action.enabled,
+                    tooltip=self.state.query_state.run_action.tooltip,
+                )
+                jump = Button(
+                    _jump_label(self.state), id="library-rag-jump", compact=True
+                )
+                jump.display = bool(self.state.results)
+                yield jump
 
         with Vertical(
             id="library-rag-source-scope",
@@ -795,9 +797,7 @@ def _jump_label(state: LibraryRagPanelState) -> str:
         return "Show evidence"
     count = len(state.results)
     noun = "match" if count == 1 else "matches"
-    # Row titles arrive markup-escaped, as the cards render them.
-    title = " ".join(state.results[0].title.split())
-    return f"{count} {noun} · Go to {title}"
+    return f"{count} {noun} · Go to {state.results[0].display_title}"
 
 
 def _scope_summary(state: LibraryRagPanelState) -> str:
@@ -1553,7 +1553,7 @@ def library_rag_result_row_children(
     )
     card_children: list[Widget] = [
         Static(
-            f"{index + 1}. {row.title}{score}",
+            f"{index + 1}. {row.display_title}{score}",
             id=f"library-rag-result-{index}",
             classes=(
                 "library-rag-result-row is-selected"

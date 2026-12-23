@@ -512,6 +512,7 @@ async def test_a_count_that_times_out_says_so_on_the_row() -> None:
         # On Windows a short asyncio deadline can wake just before the
         # monotonic threshold. Keep the actual cancellation and supply the
         # elapsed deadline to the screen without changing the loop's clock.
+        real_time = library_screen.time
         elapsed = 0.0
 
         async def hanging_list_page():
@@ -525,7 +526,16 @@ async def test_a_count_that_times_out_says_so_on_the_row() -> None:
         scope.read_unfiltered_first_page = hanging_list_page
         with (
             patch.object(library_screen, "LIBRARY_SOURCE_SNAPSHOT_TIMEOUT_SECONDS", 0.05),
-            patch.object(library_screen, "time", SimpleNamespace(monotonic=lambda: elapsed)),
+            patch.object(
+                library_screen,
+                "time",
+                SimpleNamespace(
+                    **{
+                        **vars(real_time),
+                        "monotonic": lambda: real_time.monotonic() + elapsed,
+                    }
+                ),
+            ),
         ):
             await screen._read_library_collections_count()
 

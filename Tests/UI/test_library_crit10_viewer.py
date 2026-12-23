@@ -42,6 +42,9 @@ from Tests.UI.test_library_shell import (
 )
 
 
+# The Library harness reads config (app_factory's `load_settings()`), which the
+# per-test profile redirect refuses; keep the collection-time profile, as
+# test_library_shell.py does (TASK-39141).
 pytestmark = pytest.mark.bootstrap_profile
 
 
@@ -58,7 +61,7 @@ def _media_host() -> LibraryProductionCSSHarness:
 
 
 @pytest.mark.asyncio
-async def test_a_focused_search_box_keeps_the_canvas_verbs_behind_one_named_key():
+async def test_a_focused_search_box_names_no_canvas_verb_it_would_swallow():
     host = _library_host()
     async with host.run_test(size=(235, 52)) as pilot:
         screen = _active_library_screen(host)

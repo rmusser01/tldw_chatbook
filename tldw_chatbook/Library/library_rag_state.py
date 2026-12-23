@@ -1813,6 +1813,7 @@ class LibraryRagResultRow:
     #: equality/repr: it is a pure function of the same source data `snippet`
     #: is built from, never independently meaningful.
     _snippet_plain: str = field(default="", repr=False, compare=False)
+    _title_plain: str = field(default="", repr=False, compare=False)
     # Display scrubbing must never turn an invalid identity into a record key.
     _source_id_sanitized: bool = field(default=False, repr=False, compare=False)
 
@@ -1831,12 +1832,16 @@ class LibraryRagResultRow:
         values = result if isinstance(result, Mapping) else {}
         source_id = _sanitize_display_text(values.get("source_id"), "", escape=False)
         chunk_id = _sanitize_display_text(values.get("chunk_id"), "", escape=False)
-        title = _sanitize_display_text(
-            values.get("document_title")
-            or values.get("title")
-            or values.get("source_title"),
-            "Untitled source",
+        title_plain = _unescape_and_rescrub(
+            _sanitize_display_text(
+                values.get("document_title")
+                or values.get("title")
+                or values.get("source_title"),
+                "Untitled source",
+                escape=False,
+            )
         )
+        title = escape_markup(title_plain)
         # Collapsed-but-unescaped first (mirrors `_sanitize_display_text`'s
         # own `escape=True` path one step at a time, see `_unescape_and_rescrub`)
         # so `snippet_plain` -- what `display_snippet` strips Markdown syntax
@@ -1898,8 +1903,19 @@ class LibraryRagResultRow:
                 escape=False,
             ),
             _snippet_plain=snippet_plain,
+            _title_plain=title_plain,
             _source_id_sanitized=str(values.get("source_id") or "") != source_id,
         )
+
+    @property
+    def display_title(self) -> str:
+        """The title as markup that a Textual surface renders literally.
+
+        ``title`` keeps Rich's own escaping for the Console handoff. Textual
+        parses more than that covers: "Plan [Draft]" lost its last word, and
+        "files in [/etc" raised ``MarkupError``.
+        """
+        return escape_every_bracket(self._title_plain) or self.title
 
     @property
     def citation_labels(self) -> tuple[str, ...]:
