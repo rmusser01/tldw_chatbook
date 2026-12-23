@@ -255,11 +255,11 @@ def execute_agent_chat_create(
         return merged
 
     def _abort_producer(error: BaseException) -> None:
-        app_ref = self.app
-        if saved_producer is None or saved_producer.ready or app_ref is None:
+        call_from_thread = self._host.call_from_thread
+        if saved_producer is None or saved_producer.ready or not callable(call_from_thread):
             return
         with contextlib.suppress(RuntimeError):
-            app_ref.call_from_thread(
+            call_from_thread(
                 self.store.abort_saved_creation, saved_producer, error
             )
 
@@ -292,8 +292,11 @@ def execute_agent_chat_create(
                 "error": "nothing to fork yet; use new_chat",
             }
         new_conv = str(host.uuid4())
-        saved_producer = self.app.call_from_thread(
-            self.store.reserve_saved_creation, new_conv
+        call_from_thread = self._host.call_from_thread
+        saved_producer = (
+            call_from_thread(self.store.reserve_saved_creation, new_conv)
+            if callable(call_from_thread)
+            else None
         )
         persistence.create_conversation(
             conversation_id=new_conv,
@@ -408,10 +411,10 @@ def execute_agent_chat_create(
         return True
 
     completion_allowed = self._chat_create_source_is_open(session_id)
-    app = self.app
-    if completion_allowed and app is not None:
+    call_from_thread = self._host.call_from_thread
+    if completion_allowed and callable(call_from_thread):
         try:
-            completion_allowed = app.call_from_thread(
+            completion_allowed = call_from_thread(
                 complete_if_source_open,
                 conversation_id=new_conv,
                 title=title,

@@ -165,9 +165,14 @@ async def test_mounted_console_creates_a_character_through_an_approved_save(
     app = _build_test_app(configured_default="chat")
     profile = tmp_path / "profile"
     profile.mkdir()
+    from Tests.UI.app_factory import swap_app_aliases
+
     db = CharactersRAGDB(profile / "chachanotes.sqlite", client_id="mounted-uat")
-    app.chachanotes_db = db
-    app.local_character_persona_service = build_persona_service(db)
+    swap_app_aliases(
+        app,
+        chachanotes_db=db,
+        local_character_persona_service=build_persona_service(db),
+    )
     app.chat_api_provider_value = "llama_cpp"
     app.chat_api_model_value = "active-conversation-conflict"
 

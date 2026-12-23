@@ -275,8 +275,10 @@ def capture_mcp_definition_maximum(app: Any) -> dict[str, str]:
 
 def _mcp_attachment_source(app, creator=None):
     """Read runtime attachment without invoking a property or constructing it."""
+    from .console_controller_host import read_static_console_runtime
+
     source = (
-        getattr_static(app, "console_runtime", None),
+        read_static_console_runtime(app),
         getattr_static(creator, "_hooks_v2_runtime", None),
         getattr_static(creator, "_original_mcp_capture_runtime", None),
     )
@@ -443,7 +445,9 @@ def capture_console_turn_configuration(
             _ordinary_metadata_sources,
         )
 
-        consent = getattr_static(app, "change_review_consent_service", None)
+        from .console_controller_host import read_static_consent_service
+
+        consent = read_static_consent_service(app)
         _change_review_capture_pending = (
             consent is not None and not _ordinary_metadata_sources(consent)[1]
         )

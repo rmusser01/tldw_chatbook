@@ -282,12 +282,12 @@ async def _replay_message(
         )
 
     async def replay():
-        from .console_configuration_preparation import publish_cold_skill_trust
-
         with manual_work_scope():
             # Continue, Retry and Resend capture like a send, which reads the
             # skill trust service; build it if discovery has not (TASK-47790).
-            await publish_cold_skill_trust(controller.app)
+            publish_trust = controller._host.publish_cold_skill_trust
+            if publish_trust is not None:
+                await publish_trust()
             rejection = controller._active_run_rejection(
                 session_id=session_id, queue_authorization=queue_authorization
             )
