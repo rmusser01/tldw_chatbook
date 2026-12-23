@@ -888,8 +888,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-12, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5 +126: each ChaChaNotes offload on the
     # Roleplay screen runs through run_finite_local_worker (rebased onto dev).
     # 2026-12-06, TASK-45600..45608: Roleplay UX audit Wave 3 integration
-    # (RP-01/02/05/09/11/12/14/17/22/27/28/29/31/32/35): rebased onto dev.
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17950,
+    # (RP-01/02/05/09/11/12/14/17/22/27/28/29/31/32/35): -> 17,769 (rebased
+    # onto dev dec03fe2b7, measured).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17769,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
