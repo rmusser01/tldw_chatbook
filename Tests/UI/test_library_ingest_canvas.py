@@ -3088,6 +3088,9 @@ async def test_queue_explains_completion_once_only_after_storage(status):
             assert not hints
             return
         assert len(hints) == 1
+        # It arrives mid-batch, so nothing above it may shift.
+        rows = pilot.app.query(".library-ingest-row")
+        assert hints.first().region.y > max(row.region.y for row in rows)
         painted = "\n".join(
             line.text for line in pilot.app.screen._compositor.render_strips()
         )

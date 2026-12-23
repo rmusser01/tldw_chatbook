@@ -7485,6 +7485,17 @@ async def test_f6_focuses_the_rail_search_box_from_the_landing():
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
 
+        # TASK-41716: the landing starts on the rail's Media row, so F6 leaves
+        # the rail for the hub first, then comes back to the search box.
+        await _wait_for_condition(
+            pilot,
+            lambda: screen.focused is not None
+            and screen.focused.id == f"library-row-{LIBRARY_ROW_BROWSE_MEDIA}",
+            message="the landing never focused the rail",
+        )
+        screen.action_focus_next_workbench_pane()
+        await pilot.pause()
+        assert screen.query_one("#library-canvas") in screen.focused.ancestors
         screen.action_focus_next_workbench_pane()
         await pilot.pause()
         assert screen.query_one("#library-search-input", Input).has_focus
