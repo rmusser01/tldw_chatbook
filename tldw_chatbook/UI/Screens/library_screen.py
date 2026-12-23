@@ -9697,8 +9697,8 @@ class LibraryScreen(BaseAppScreen):
         self._pending_library_entry_focus_row = None
         if pending_entry_focus_row:
             # task-32245: a pre-mount navigation context selected this row
-            # but could not arm its entry focus; the canvas exists now.
-            self._arm_library_row_entry_focus(pending_entry_focus_row)
+            # but could not arm its entry focus; ``is_mounted`` is False until we return.
+            self.call_after_refresh(self._arm_library_row_entry_focus, pending_entry_focus_row)
         elif not self._library_selected_row_id:
             # TASK-41716: compose auto-focused the nav bar's Home. Drop that,
             # so the resume that follows lands in Library instead.
@@ -21837,9 +21837,8 @@ class LibraryScreen(BaseAppScreen):
         # TASK-41504: a switch that leaves focus off the rail (a code-driven
         # press) enters Collections like the other lists, below; a rail click
         # or Enter keeps focus on its row (TASK-40328).
-        from_rail = self.focused is not None and self.focused.has_class(
-            "library-rail-row"
-        )
+        # That row, not any: a landing already sits on Media's (TASK-41716).
+        from_rail = getattr(self.focused, "id", None) == f"library-row-{row_id}"
         retained_reader_rows = {
             LIBRARY_ROW_BROWSE_MEDIA,
             LIBRARY_ROW_BROWSE_COLLECTIONS,

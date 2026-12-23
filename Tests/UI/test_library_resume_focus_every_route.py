@@ -544,7 +544,7 @@ async def test_every_route_entry_selector_resolves_on_its_route(
                 screen.set_focus(None)
                 landed = controller._land_route_entry()
                 landed_on = _focused_id(screen)
-                if not landed or landed_on != selector.lstrip("#"):
+                if not landed or f"#{landed_on}" not in selector.split(", "):
                     dead.append(f"{row or '(hub)'}: {selector} -> {landed_on!r}")
     finally:
         profile.close()
