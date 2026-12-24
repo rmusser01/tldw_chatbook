@@ -162,6 +162,8 @@ class EvidenceReturns:
         if authority != origin.authority or not self.is_current:
             self.set(None)
             screen.notify("Library changed. Start a new search.", severity="warning")
+            # The button that had focus is gone; back into the open item.
+            screen.action_focus_previous_workbench_pane()
             return
         await screen._select_library_rail_row(LIBRARY_ROW_BROWSE_SEARCH)
         if screen._library_selected_row_id == LIBRARY_ROW_BROWSE_SEARCH:
