@@ -143,11 +143,13 @@ class _RunLogs(_RawDeclaration):
             reserve(4096)
         script_output = default_script_output_root(config)
         configured = setting(config, "tools", "file_sandbox_root")
-        default_root = (
+        # Reviewed stores name their own folder; a user name cannot rebuild it.
+        data_dir = (
             stores["db.agent_runs"].path.parent.parent
             if stores is not None
             else user_data_dir(config)
-        ) / "tool_sandbox"
+        )
+        default_root = data_dir / "tool_sandbox"
         selected_root = lexical_path(configured) if configured else default_root
         roots = {selected_root}
         retained_roots = set()
@@ -366,9 +368,7 @@ class _RunLogs(_RawDeclaration):
         # creates before its first log (TASK-44900). Its rows are agent-run
         # bytes keyed by AgentRuns local_command rows; nothing else in the data
         # directory belongs to this owner.
-        local_commands = self._tree(
-            config, user_data_dir(config) / LOCAL_COMMAND_RUN_LOG_CONTAINER
-        )
+        local_commands = self._tree(config, data_dir / LOCAL_COMMAND_RUN_LOG_CONTAINER)
         if any(
             item.status in {"included", "included_directory"}
             for item in local_commands

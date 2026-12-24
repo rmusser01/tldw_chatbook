@@ -175,7 +175,10 @@ def test_existing_text_enrollment_survives_detached_upgrade_without_opting_in(tm
         assert sync.selected()
         sync.details_key = "details"
         assert not sync.selected()
-        assert sync.chat_db._get_db_version(sync.chat_db.get_connection()) == 100
+        assert (
+            sync.chat_db._get_db_version(sync.chat_db.get_connection())
+            == CharactersRAGDB._CURRENT_SCHEMA_VERSION
+        )
 
 
 def test_home_review_requires_exact_files_and_replaces_old_slots(tmp_path):
