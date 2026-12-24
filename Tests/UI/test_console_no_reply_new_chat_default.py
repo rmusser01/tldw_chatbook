@@ -23,6 +23,10 @@ import pytest
 from textual.widgets import Button, Static
 
 from Tests.private_profile import private_profile_test
+
+# Imported here, not in the test: its app modules read config as they load, and
+# that is refused once a test has its own TLDW_CONFIG_PATH.
+from Tests.UI.test_console_session_settings import ModalHarness
 from tldw_chatbook.Chat.console_session_settings import (
     CONSOLE_SEND_OUTCOMES,
     ConsoleSessionSettings,
@@ -44,7 +48,6 @@ async def test_chat_settings_make_default_takes_a_no_reply_model(
     outcome, refused
 ) -> None:
     """G06-CR2-01, through the mounted Chat settings modal."""
-    from Tests.UI.test_console_session_settings import ModalHarness
     from tldw_chatbook.Widgets.Console.console_settings_modal import (
         ConsoleSettingsModal,
     )
