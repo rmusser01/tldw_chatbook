@@ -286,9 +286,25 @@ Files and databases the restore created where the profile had none are removed
 again by later rollback (a database with its `-wal` and `-shm` files). The review
 refuses instead, and leaves the file, when such a file was replaced after the
 restore or sits beside a configuration file that another profile's configuration
-now shares. Two kinds of created data are not removed yet, so the review refuses
-when a restore created them: a Personal Context database, and Saved chatbook
-archives the restore added to an existing chatbooks folder.
+now shares. The review also refuses later rollback in three cases.
+
+- The restore created a Personal Context database.
+- The restore added Saved chatbook archives to an existing chatbooks folder.
+- The restore created a Watchlists article audio folder shared by multiple
+  profiles. That folder can block later rollback even if it is unchanged.
+
+A refused review leaves the current files in place.
+
+A complete backup also refuses when the `article_audio` folder in the profile's
+data directory holds a file that none of the selected profiles' saved articles use,
+because the file may belong to another profile. This can follow moving or renaming
+a configuration file, which hides that profile's saved listening. Include the other
+profile, or move the configuration file back. If no profile needs the audio, delete
+the file; Chatbook can prepare the article again.
+
+Audio that came back from a restore stays in `article_audio` when you delete its
+article or source, because Chatbook cannot prove that the restored file is its own.
+Delete the file yourself to remove that spoken copy of the article.
 
 ## Manage recovered media
 

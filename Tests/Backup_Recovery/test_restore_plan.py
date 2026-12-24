@@ -1926,7 +1926,7 @@ def test_installed_simple_selectors_are_validated_without_discovery(
     logical = "profile:p:" + owner_id
     payload = SimpleNamespace(logical_id=logical, owner_id=owner_id, root_id="root")
     root = SimpleNamespace(logical_id="root", synthetic=True)
-    doc = SimpleNamespace(files=(payload,), directories=(root,))
+    doc = SimpleNamespace(files=(payload,), directories=(root,), producer_inventory=())
     plan = RestorePlan(
         "digest",
         "isolated",

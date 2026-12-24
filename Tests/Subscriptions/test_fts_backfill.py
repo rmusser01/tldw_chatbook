@@ -335,9 +335,13 @@ def test_subscriptions_hot_writers_reserve_the_write_lock_up_front():
     """Structural backstop (the v47 ``HOT_MESSAGE_WRITERS`` idiom): every
     writer that can overlap the chunked backfill must take an IMMEDIATE
     transaction, so a reverted or new DEFERRED writer fails here by name."""
-    for name in SUBSCRIPTIONS_HOT_WRITERS:
+    # Removals reserve it through a helper, which is checked in its own right.
+    for name in (*SUBSCRIPTIONS_HOT_WRITERS, "destructive_transaction"):
         source = inspect.getsource(getattr(SubscriptionsDB, name))
-        assert "self.transaction(immediate=True)" in source, (
+        assert (
+            "self.transaction(immediate=True)" in source
+            or "self.destructive_transaction(" in source
+        ), (
             f"{name} must reserve the write lock up front (see "
             "SUBSCRIPTIONS_HOT_WRITERS)"
         )

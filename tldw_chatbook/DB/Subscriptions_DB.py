@@ -27,7 +27,7 @@ import sqlite3
 import threading
 import time
 import weakref
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -61,16 +61,20 @@ from tldw_chatbook.Backup_Recovery.participants import (
     core_getter,
     core_operation,
     core_transaction,
+    listening_mutation_context,
     register_core_connection,
 )
 
+from .subscriptions_listening import ListeningTransactionMixin
+from .subscriptions_schema import (
+    LISTENING_SCHEMA_VERSION,
+    has_listening,
+    migration,
+    statements,
+)
 from .private_sqlite import connect_private_sqlite
 from .base_db import BaseDB
-from .sql_validation import (
-    get_safe_order_by_clause,
-    split_migration_statements,
-    validate_identifier,
-)
+from .sql_validation import get_safe_order_by_clause, validate_identifier
 from ..config import get_cli_setting
 from ..Metrics.metrics_logger import log_counter, log_histogram
 from ..Utils.fts5_match_forms import quote_fts5_token
@@ -94,7 +98,7 @@ if TYPE_CHECKING:
     )
 
 
-_CURRENT_SCHEMA_VERSION = 4
+_CURRENT_SCHEMA_VERSION = LISTENING_SCHEMA_VERSION
 _AGENT_NAME_ORDER_PREFIX_CHARS = 96
 
 INTERRUPTED_RUN_ERROR = "Interrupted: the application stopped before this run finished."
@@ -475,10 +479,11 @@ _ITEM_ID_LOOKUP_CHUNK_SIZE = 500
     policy="db.base",
     read_only_policy="db.subscriptions.agent_read",
 )
-class SubscriptionsDB(BaseDB):
+class SubscriptionsDB(ListeningTransactionMixin, BaseDB):
     """Database operations for subscription management."""
 
     _CURRENT_SCHEMA_VERSION = _CURRENT_SCHEMA_VERSION
+    _listening_context = staticmethod(listening_mutation_context)
 
     _AGENT_READ_REQUIRED_COLUMNS = {
         "subscriptions": frozenset(
@@ -608,6 +613,7 @@ class SubscriptionsDB(BaseDB):
         client_id: str = "default",
         *,
         read_only: bool = False,
+        memory_listening_binding: Path | None = None,
     ):
         """
         Initialize the Subscriptions database.
@@ -617,6 +623,7 @@ class SubscriptionsDB(BaseDB):
             client_id: Client identifier for multi-client support
             read_only: Open an existing database without initializing schema
         """
+        self._bind_memory_listening(db_path, memory_listening_binding)
         self._local = threading.local()
         # Register before schema initialization touches self.conn. The registry
         # enables cross-thread exit checkpoints. SQLite handles cannot be weakly
@@ -675,6 +682,7 @@ class SubscriptionsDB(BaseDB):
             conn.create_function(
                 "unicode_casefold", 1, _sqlite_unicode_casefold, deterministic=True
             )
+            self._install_delete_guard(conn)
             conn.execute("PRAGMA foreign_keys = ON;")
             conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS};")
             if self._read_only:
@@ -740,8 +748,7 @@ class SubscriptionsDB(BaseDB):
         Each :memory: connection has a private database. Keep the constructing
         thread's connection open and use that thread for in-memory stores.
         """
-        with core_operation(self):
-            conn = self.conn
+        with self.transaction(immediate=True) as conn:
             has_version_table = conn.execute(
                 "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'schema_version'"
             ).fetchone()
@@ -751,12 +758,14 @@ class SubscriptionsDB(BaseDB):
                     for row in conn.execute("SELECT version FROM schema_version")
                 ]
                 # Reject future or invalid markers before any DDL or normalization.
-                recognized = bool(versions) and set(versions) <= {1, 2, 3, 4}
+                recognized = bool(versions) and set(versions) <= {1, 2, 3, 4, 5}
                 if not recognized:
                     raise SubscriptionError(
                         f"Unsupported subscriptions schema version {versions} in "
                         f"{self.db_path_str}; this build supports {_CURRENT_SCHEMA_VERSION}"
                     )
+                if max(versions) == _CURRENT_SCHEMA_VERSION and not has_listening(conn):
+                    raise SubscriptionError("Incomplete subscriptions listening schema")
                 if max(versions) == 1:
                     self._migrate_from_v1_to_v2()
                 if max(versions) < 3:
@@ -768,8 +777,7 @@ class SubscriptionsDB(BaseDB):
                             (_CURRENT_SCHEMA_VERSION,),
                         )
 
-            with self.transaction() as conn:
-                conn.executescript("""
+            for statement in statements("""
             PRAGMA foreign_keys = ON;
             
             -- Schema version tracking
@@ -1045,47 +1053,28 @@ class SubscriptionsDB(BaseDB):
             BEGIN
                 UPDATE subscription_templates SET updated_at = CURRENT_TIMESTAMP WHERE id = NEW.id;
             END;
-            """)
-            conn.executescript(SITE_CONFIGS_DDL)
+            """):
+                conn.execute(statement)
+            for statement in statements(SITE_CONFIGS_DDL):
+                conn.execute(statement)
             self._ensure_watchlists_schema(conn)
-
-            # Legacy stores may predate the watchlists table itself. Wait until
-            # its base columns exist, then add the clock and stamp it atomically.
-            if (
-                not has_version_table
-                or max(versions) < 4
-                or not conn.execute(
+            # An orphan-preserving rebuild above commits; take the writer back.
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+            stamp = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+            if stamp < _CURRENT_SCHEMA_VERSION:
+                # Legacy stores may predate the watchlists table itself. Its base
+                # columns exist by now, so add the Watchlist clock (v4), then the
+                # listening tables (v5), inside this same transaction.
+                has_clock = conn.execute(
                     "SELECT 1 FROM pragma_table_info('watchlists') "
                     "WHERE name = 'briefing_schedule_revision'"
                 ).fetchone()
-            ):
-                self._migrate_from_v3_to_v4()
-
-    def _migrate_from_v3_to_v4(self) -> None:
-        """Install one optional clock per Watchlist without rewriting legacy rows."""
-        migration = (
-            Path(__file__).parent
-            / "migrations"
-            / "subscriptions_v3_to_v4_briefing_clock.sql"
-        )
-        with self.transaction(immediate=True) as conn:
-            # Another opener may have completed the migration while we waited.
-            if conn.execute(
-                "SELECT 1 FROM pragma_table_info('watchlists') "
-                "WHERE name = 'briefing_schedule_revision'"
-            ).fetchone():
-                if (
-                    conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[
-                        0
-                    ]
-                    != 4
-                ):
+                if has_clock and stamp != 4:
                     raise SubscriptionError("Inconsistent briefing clock schema")
-                return
-            for statement in split_migration_statements(
-                migration.read_text(encoding="utf-8"), error_type=SubscriptionError
-            ):
-                conn.execute(statement)
+                for step in (4,) if has_clock else (3, 4):
+                    for statement in migration(step):
+                        conn.execute(statement)
 
     def _migrate_from_v1_to_v2(self) -> None:
         """Atomically rebuild durable briefing provenance and active claims."""
@@ -1171,15 +1160,8 @@ class SubscriptionsDB(BaseDB):
 
     def _migrate_from_v2_to_v3(self) -> None:
         """Persist conservative URL lineage before any restored source is fetched."""
-        migration = (
-            Path(__file__).parent
-            / "migrations"
-            / "subscriptions_v2_to_v3_url_provenance.sql"
-        )
         with self.transaction(immediate=True) as conn:
-            for statement in split_migration_statements(
-                migration.read_text(encoding="utf-8"), error_type=SubscriptionError
-            ):
+            for statement in migration(2):
                 conn.execute(statement)
 
     def _ensure_watchlists_schema(self, conn=None):
@@ -1247,9 +1229,17 @@ class SubscriptionsDB(BaseDB):
                 # so commit immediately before toggling it off, and again after
                 # the rebuild before toggling it back on. Read the pragma back
                 # rather than assuming the toggle took effect.
-                conn.commit()
-                cursor.execute("PRAGMA foreign_keys = OFF;")
-                if cursor.execute("PRAGMA foreign_keys").fetchone()[0] != 0:
+                preserve_orphans = (
+                    cursor.execute(
+                        "SELECT 1 FROM subscription_filters f WHERE subscription_id IS NOT NULL "
+                        "AND NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.id=f.subscription_id) LIMIT 1"
+                    ).fetchone()
+                    is not None
+                )
+                if preserve_orphans:
+                    conn.commit()
+                    cursor.execute("PRAGMA foreign_keys = OFF;")
+                if preserve_orphans and cursor.execute("PRAGMA foreign_keys").fetchone()[0] != 0:
                     raise RuntimeError(
                         "Could not disable foreign_keys enforcement for the "
                         "subscription_filters rebuild; refusing to risk a "
@@ -1299,7 +1289,8 @@ class SubscriptionsDB(BaseDB):
                         UPDATE subscription_filters SET updated_at = CURRENT_TIMESTAMP WHERE id = NEW.id;
                     END
                 """)
-                    conn.commit()
+                    if preserve_orphans:
+                        conn.commit()
                 except Exception:
                     # Roll back any partial rebuild so no pending transaction
                     # remains -- otherwise the PRAGMA restore below would be a
@@ -1764,7 +1755,8 @@ class SubscriptionsDB(BaseDB):
             END
         """)
 
-            conn.commit()
+            if not getattr(self._local, "transaction_depth", 0):
+                conn.commit()
 
     def backfill_items_fts(self, chunk_size: int = 500) -> int:
         """Index one chunk of items that are missing from the FTS table.
@@ -1919,6 +1911,7 @@ class SubscriptionsDB(BaseDB):
         cached = core_cached_connection(self, getattr(self._local, "conn", None))
         if cached is None:
             connection = self._get_connection()
+            self._remember_listening_image(connection)
             self._local.conn = connection
             with self._connections_lock:
                 self._connections[threading.get_ident()] = connection
@@ -2079,6 +2072,7 @@ class SubscriptionsDB(BaseDB):
             return
 
         self._local.transaction_depth = 1
+        self._local.transaction_resources = ExitStack()
         try:
             if immediate:
                 conn.execute("BEGIN IMMEDIATE")
@@ -2093,6 +2087,9 @@ class SubscriptionsDB(BaseDB):
             raise
         finally:
             self._local.transaction_depth = 0
+            self._local.listening_write = None
+            self._local.transaction_resources.close()
+            self._local.transaction_resources = None
 
     # --- Core Subscription Management ---
 
@@ -2566,14 +2563,14 @@ class SubscriptionsDB(BaseDB):
 
             return success
 
-    def delete_subscription(self, subscription_id: int) -> bool:
+    def delete_subscription(self, subscription_id: int, *, lease=None) -> bool:
         """Delete a subscription and all related data."""
         start_time = time.time()
 
         # IMMEDIATE (task-21233): reserves the write lock up front
         # (task-21100 policy; this writer can overlap the chunked
         # items_fts backfill's per-chunk commits).
-        with self.transaction(immediate=True) as conn:
+        with self.destructive_transaction(lease=lease) as conn:
             cursor = conn.cursor()
             cursor.execute("DELETE FROM subscriptions WHERE id = ?", (subscription_id,))
             success = cursor.rowcount > 0

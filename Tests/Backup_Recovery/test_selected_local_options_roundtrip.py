@@ -322,7 +322,7 @@ def test_diagnostic_staging_requires_exact_selected_parent(tmp_path, monkeypatch
         relative_path="custom.log.2",
     )
     root = SimpleNamespace(logical_id="root", synthetic=mode != "file_container")
-    doc = SimpleNamespace(files=(payload,), directories=(root,))
+    doc = SimpleNamespace(files=(payload,), directories=(root,), producer_inventory=())
     plan = SimpleNamespace(
         restore=((logical, parent / payload.relative_path),),
         destinations=(("root", parent),),

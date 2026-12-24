@@ -253,6 +253,7 @@ def test_subscription_native_catalog_retains_exact_embedded_stamps(
         _SUBSCRIPTIONS_CLOCK_SCHEMA,
         recovery_adapters,
     )
+    from tldw_chatbook.DB.subscriptions_schema import listening_objects
 
     path = tmp_path / "subscription.sqlite"
     _legacy_native76(path, subscriptions=True, dictionary=dictionary)
@@ -265,9 +266,10 @@ def test_subscription_native_catalog_retains_exact_embedded_stamps(
     # ADR-207 (cd65558bc9): the shared file's Subscriptions side migrates v2 to
     # v3, which restamps it and recreates its timestamp trigger with the same
     # text, so only the trigger's dump position moves. ADR-407 then adds the v4
-    # Watchlist clock columns in place (TASK-47812): the stamp ends at 4 and the
-    # watchlists DDL becomes the admitted clock DDL. The embedded ChaChaNotes
-    # stamp and every other line are unchanged, in order.
+    # Watchlist clock columns in place (TASK-47812), so the watchlists DDL becomes
+    # the admitted clock DDL. ADR-367's v5 only adds the listening objects and
+    # leaves the stamp at 5. The embedded ChaChaNotes stamp and every other line
+    # are unchanged, in order.
     trigger = next(
         line
         for line in before
@@ -281,14 +283,19 @@ def test_subscription_native_catalog_retains_exact_embedded_stamps(
         if line == watchlists
         else line.replace(
             'INSERT INTO "schema_version" VALUES(2);',
-            'INSERT INTO "schema_version" VALUES(4);',
+            'INSERT INTO "schema_version" VALUES(5);',
         )
         for line in before
         if line != trigger
     )
     after = _dump(path)
+    added = {sql + ";" for sql in listening_objects()}
+    assert added <= set(after)
     assert after.count(trigger) == 1
-    assert tuple(line for line in after if line != trigger) == stamped
+    assert (
+        tuple(line for line in after if line != trigger and line not in added)
+        == stamped
+    )
     with closing(sqlite3.connect(path)) as connection:
         connection.execute("UPDATE db_schema_version SET version=75")
         connection.commit()
