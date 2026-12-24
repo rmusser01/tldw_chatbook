@@ -6,6 +6,8 @@ from __future__ import annotations
 def begin_audio_shutdown(app):
     """Close future audio admission synchronously, including an unused lazy host."""
     app._audio_output_closed = True
+    if (listening := vars(app).get("article_listening_service")) is not None:
+        listening.begin_close()
     owner = vars(app).get("_audio_output")
     observation = owner.begin_shutdown() if owner is not None else None
     for release in tuple(vars(app).get("_retired_handoff_files", ())):
@@ -14,9 +16,7 @@ def begin_audio_shutdown(app):
         except Exception as error:
             from loguru import logger
 
-            logger.warning(
-                "Retired audio file cleanup failed type={}", type(error).__name__
-            )
+            logger.warning("Audio file cleanup failed type={}", type(error).__name__)
     return observation
 
 

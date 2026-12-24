@@ -236,8 +236,8 @@ async def test_mounted_chat_preserves_request_lifetime_only_for_its_own_prompt(r
         external.release()
         ticket = console._message.audio_intent = host.begin_intent()
         generation = console._message._console_speech_lifetime_generation
-        current = (
-            lambda: console._message._console_speech_lifetime_generation == generation
+        current = lambda: (
+            console._message._console_speech_lifetime_generation == generation
         )
         playing = asyncio.create_task(
             acquire_audio_output(app, ticket, "Console speech", run, current=current)
@@ -293,3 +293,48 @@ async def test_unrelated_cover_retires_mounted_handsfree_stream(request):
                 await asyncio.sleep(0.01)
         assert lease.revoked and stream.close.called and app.audio_output.owner is None
         assert console._hands_free._console_hands_free is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["refused", "stuck", "cancelled", "closed"])
+async def test_listening_closes_first_and_never_blocks_other_owners(
+    monkeypatch, outcome
+):
+    """Quitting stops the player, waits briefly, and still cleans up the rest."""
+    from types import SimpleNamespace
+    from tldw_chatbook import app_article_listening
+    from tldw_chatbook.Workspaces.project_index import runtime
+
+    steps, never = [], asyncio.Event()
+    problem = RuntimeError("player_retirement_unconfirmed")
+
+    async def close():
+        steps.append("listening")
+        if outcome == "refused":
+            raise problem
+        if outcome != "closed":
+            await never.wait()
+
+    async def others(app, owners):
+        steps.append("others")
+
+    monkeypatch.setattr(app_article_listening, "LISTENING_CLOSE_S", 0.2)
+    monkeypatch.setattr(runtime, "close_index_first", others)
+    listener = SimpleNamespace(close=close, abandon=lambda: steps.append("abandon"))
+    app = SimpleNamespace(article_listening_service=listener)
+    task = asyncio.create_task(app_article_listening.close_listening_first(app, None))
+    if outcome == "cancelled":
+        await asyncio.sleep(0.05)
+        task.cancel()
+    result = (await asyncio.gather(task, return_exceptions=True))[0]
+    never.set()
+    if outcome == "refused":
+        assert result is problem
+    elif outcome == "cancelled":
+        assert isinstance(result, asyncio.CancelledError)
+    else:
+        assert result is None
+    unfinished = outcome != "closed"
+    assert steps == ["listening", *(["abandon"] if unfinished else []), "others"]
+    # A second shutdown pass does not wait for the same close again.
+    assert (app.article_listening_service is None) is unfinished

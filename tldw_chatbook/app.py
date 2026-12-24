@@ -826,6 +826,7 @@ class TldwCli(
     """A Textual app for interacting with LLMs."""
 
     _runtime_policy_projection_snapshot: tuple[str, str | None] = ("local", None)
+    article_listening_service = None  # start_article_listening sets it
 
     def action_report_bug(self) -> None:
         """Open the bug report through its lazy app action."""
@@ -862,14 +863,11 @@ class TldwCli(
     def active_server_id(self) -> str | None:
         return self._runtime_policy_projection_snapshot[1]
 
-    def _publish_runtime_policy_projection(
-        self,
-        state: RuntimeSourceState,
-    ) -> None:
-        self._runtime_policy_projection_snapshot = (
-            state.active_source,
-            state.active_server_id,
-        )
+    def _publish_runtime_policy_projection(self, state: RuntimeSourceState) -> None:
+        self._runtime_policy_projection_snapshot = (state.active_source, state.active_server_id)
+        listening = vars(self).get("article_listening_service")
+        if listening is not None:
+            listening.policy_changed()
 
     # Product name shown in the terminal title (legacy "tldw CLI" retired).
     TITLE = "tldw chatbook"
@@ -4599,6 +4597,8 @@ class TldwCli(
         self._wire_guardian_scheduler_integration()
 
         self._schedule_deferred_startup_work()
+        from .app_article_listening import start_article_listening
+        start_article_listening(self)
         from .Backup_Recovery.profile_open import acknowledge_mounted
 
         self.call_after_refresh(acknowledge_mounted, self)

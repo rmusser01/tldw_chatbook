@@ -174,6 +174,7 @@ class ArticleAudioAssets:
         self.store = store
         self.root = profile_data_root / "article_audio"
         self.reservation = reservation
+        self.attached_session = None
         self.lease = lease
         self._commit_options = (
             {} if authorize_commit is None else {"authorize_commit": authorize_commit}
@@ -191,7 +192,7 @@ class ArticleAudioAssets:
         guard = (
             self.store.mutation_lease(related_paths=paths)
             if self.lease is None
-            else self.lease.borrow(
+            else self.lease.admit_assets(
                 self.store.database,
                 profile=self.store._authority().profile,
                 related_paths=paths,
@@ -349,7 +350,7 @@ class ArticleAudioAssets:
                     held.delete()
                     raise ArticleAudioError("article_audio_name_collision") from None
                 self._check_directory(directory)
-                self.store.complete_audio(
+                self.attached_session = self.store.complete_audio(
                     claim,
                     expected,
                     lease=lease,
@@ -439,6 +440,7 @@ class ArticleAudioAssets:
                     **({"replace_missing": True} if replace_missing else {}),
                     **self._commit_options,
                 )
+                self.attached_session = session
                 return audio, session.revision
         return None, expected_revision
 
@@ -514,8 +516,8 @@ class ArticleAudioAssets:
             with self._directory() as directory:
                 yield rows, lease, directory, _Census(directory)
 
-    def reconcile(self) -> ArticleAudioCleanup:
-        """Recover interrupted claims and missing artifacts under physical ownership."""
+    def reconcile(self, *, verify: bool = True) -> ArticleAudioCleanup:
+        """Recover interrupted claims, and re-hash finished audio when ``verify`` is set."""
         receipt = ArticleAudioCleanup()
         with self._inventory() as (rows, lease, directory, census):
             pending = [r["generation"] for r in rows if r["status"] == "pending"]
@@ -525,7 +527,7 @@ class ArticleAudioAssets:
             owned = {name for row in rows for name in _names(row["file_key"])}
             receipt.uncertain = len(census.names - owned)
             for row in rows:
-                if row["status"] == "ready":
+                if verify and row["status"] == "ready":
                     try:
                         self._read(directory, row, lease, census)
                     except ArticleAudioError as exc:

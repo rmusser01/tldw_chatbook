@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from sqlite3 import Connection
 from threading import local
+from typing import TYPE_CHECKING
 from uuid import uuid4
 from weakref import ref
 
@@ -16,6 +18,10 @@ class ListeningTransactionMixin:
     _local: local
     db_path_str: str
     is_memory_db: bool
+    if TYPE_CHECKING:
+
+        @property
+        def conn(self) -> Connection: ...
 
     def _bind_memory_listening(self, db_path, directory: Path | None) -> None:
         """Give an in-memory store its own lock name when a caller supplies a directory."""
@@ -123,6 +129,18 @@ class ListeningTransactionMixin:
                 self._local.listening_write = holder
                 yield conn
 
+    def has_saved_listening(self) -> bool:
+        """Whether any profile has a listening session or article audio here.
+
+        Clear leaves an ``empty`` row behind, which protects nothing.
+        """
+        return bool(
+            self.conn.execute(
+                "SELECT EXISTS(SELECT 1 FROM listening_session WHERE transport<>'empty') "
+                "OR EXISTS(SELECT 1 FROM article_audio)"
+            ).fetchone()[0]
+        )
+
     @contextmanager
     def destructive_transaction(self, *, lease=None):
         """Remove sources, taking listening custody only when saved listening exists."""
@@ -130,10 +148,7 @@ class ListeningTransactionMixin:
             # Holding SQLite's writer keeps another process from saving listening
             # state before this removal commits, so no lock file is needed here.
             with self.transaction(immediate=True) as conn:
-                if not conn.execute(
-                    "SELECT EXISTS(SELECT 1 FROM listening_session) "
-                    "OR EXISTS(SELECT 1 FROM article_audio)"
-                ).fetchone()[0]:
+                if not self.has_saved_listening():
                     yield conn
                     return
         with self.listening_transaction(lease=lease) as conn:

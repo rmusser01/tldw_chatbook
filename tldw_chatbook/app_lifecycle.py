@@ -722,7 +722,7 @@ class LifecycleMixin:
     async def _shutdown_app_owned_lifecycles(self, *, _index_closed=False) -> None:
         """Drain durable app-owned work before Textual closes screen state."""
         if not _index_closed:
-            from .Workspaces.project_index.runtime import close_index_first as first
+            from .app_article_listening import close_listening_first as first
             return await first(self, LifecycleMixin._shutdown_app_owned_lifecycles)
         import_owner = vars(self).get("_library_note_import_controller")
         if import_owner is not None:

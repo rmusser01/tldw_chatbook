@@ -568,6 +568,25 @@ def _require_reconstructible(provider: str, speed: float) -> None:
         raise ArticleSpeechError("article_speed_unavailable")
 
 
+def check_speakable(text: str, voice: FrozenVoice) -> list[str]:
+    """Return the pieces to synthesize, or refuse what no request could finish."""
+    _require_reconstructible(voice.provider, voice.speed)
+    _require_bounded(voice.provider)
+    chunks = article_chunks(text)
+    _check_length(sum(map(_speech_length, chunks)), voice.speed)
+    if _digest([text, asdict(voice)]) in _PAID_TOO_LONG:
+        raise ArticleSpeechError("article_audio_limit")
+    return chunks
+
+
+def storage_needed(chunks: list[str], voice: FrozenVoice) -> int:
+    """Estimate the bytes one saved WAV of these pieces takes."""
+    characters = sum(map(_speech_length, chunks))
+    seconds = characters / SPEECH_CHARACTERS_PER_SECOND / voice.speed
+    # As much room a second as the slowest voice the file limit allows.
+    return int(seconds * MAX_ARTICLE_AUDIO_BYTES / MAX_ARTICLE_SECONDS) + _WAV_OVERHEAD
+
+
 class ArticleListeningAudio:
     """Prepare one source-owned artifact at a time for this profile; never starts output."""
 
@@ -579,20 +598,28 @@ class ArticleListeningAudio:
         tts_service: TTSService | None,
         profile_service: TTSProfileService | None = None,
         readiness: Callable[[], Awaitable[str | None]] = controlled_wav_readiness,
+        lease=None,
+        progress=None,
+        speech_services=None,
     ) -> None:
         self.store = store
         self.root = profile_data_root
         self.tts = tts_service
         self.profiles = profile_service
         self.readiness = readiness
+        self.lease = lease
+        self.progress = progress
+        self.speech_services = speech_services
         self._task = None
         self._decision = None
         self._unretired = None
+        self.attached_session = None
 
-    def revoke(self) -> None:
+    def revoke(self) -> bool:
         """Revoke the active observer's permission immediately; workers retain custody."""
         if self._decision is not None:
-            self._decision.revoke()
+            return self._decision.revoke()
+        return True
 
     async def settle(self) -> None:
         """Wait for the current response, workers, and reservation cleanup to retire."""
@@ -603,7 +630,12 @@ class ArticleListeningAudio:
             raise ArticleSpeechError("article_retirement_unconfirmed")
 
     async def prepare(
-        self, entry_id: str, *, expected_revision: int, regenerate: bool = False
+        self,
+        entry_id: str,
+        *,
+        expected_revision: int,
+        regenerate: bool = False,
+        permission=None,
     ) -> ArticleAudio:
         """Verify retained audio first, otherwise synthesize the exact saved entry."""
         if self._unretired is not None:
@@ -611,9 +643,10 @@ class ArticleListeningAudio:
         if self._task is not None and not self._task.done():
             raise ArticleSpeechError("article_audio_busy")
         decision = _ArticleDecision()
+        self.attached_session = None
         self._decision = decision
         task = asyncio.create_task(
-            self._prepare(entry_id, expected_revision, regenerate, decision)
+            self._prepare(entry_id, expected_revision, regenerate, decision, permission)
         )
         self._task = task
         # An abandoned observer must never leave an unobserved exception.
@@ -633,12 +666,14 @@ class ArticleListeningAudio:
         if self._task is task:
             self._task = None
 
-    async def _prepare(self, entry_id, revision, regenerate, decision):
+    async def _prepare(self, entry_id, revision, regenerate, decision, permission=None):
         store = self.store
         authority = store._authority()
 
         def check():
             decision.check()
+            if permission is not None and not permission():
+                raise ArticleSpeechError("article_audio_retired")
             store._authority(authority)
 
         def current():
@@ -676,7 +711,11 @@ class ArticleListeningAudio:
                 # Source deletion shares this nonblocking native lease. Enter and
                 # retire it on one worker through the provider's lazy first read.
                 custody = ExitStack()
-                custody.enter_context(store.mutation_lease())
+                custody.enter_context(
+                    store.mutation_lease()
+                    if self.lease is None
+                    else self.lease.borrow(store.database, profile=authority.profile)
+                )
                 try:
                     store.verify_pending_audio(claim)
                     loop.call_soon_threadsafe(ready.set)
@@ -710,7 +749,10 @@ class ArticleListeningAudio:
         # This guard runs again inside the IMMEDIATE attachment transaction,
         # after validating the exact minted claim and before commit.
         assets = ArticleAudioAssets(
-            store, profile_data_root=self.root, authorize_commit=authorize_commit
+            store,
+            profile_data_root=self.root,
+            authorize_commit=authorize_commit,
+            lease=self.lease,
         )
         claim = None
         failure = "article_audio_unavailable"
@@ -755,37 +797,38 @@ class ArticleListeningAudio:
                 replace_missing=missing_attachment,
             )
             if artifact is not None:
+                self.attached_session = assets.attached_session
                 return artifact
-            _require_reconstructible(entry.voice.provider, entry.voice.speed)
-            _require_bounded(entry.voice.provider)
-            chunks = await asyncio.to_thread(article_chunks, entry.text)
-            characters = sum(map(_speech_length, chunks))
-            _check_length(characters, entry.voice.speed)
-            too_long = _digest([entry.text, asdict(entry.voice)])
-            if too_long in _PAID_TOO_LONG:
-                raise ArticleSpeechError("article_audio_limit")
+            chunks = await asyncio.to_thread(check_speakable, entry.text, entry.voice)
+            check()
             if reason := await self.readiness():
                 raise ArticleSpeechError(reason)
             if not conversion_available():
                 raise ArticleSpeechError("article_conversion_unavailable")
+            await asyncio.to_thread(
+                assets.require_storage, storage_needed(chunks, entry.voice)
+            )
+            check()
+            if self.speech_services is not None:
+                self.tts, self.profiles = await self.speech_services(entry.voice)
+                check()
             if self.tts is None:
                 raise ArticleSpeechError("article_audio_unavailable")
-            seconds = characters / SPEECH_CHARACTERS_PER_SECOND / entry.voice.speed
-            # As much room a second as the slowest voice the file limit allows.
-            size = int(seconds * MAX_ARTICLE_AUDIO_BYTES / MAX_ARTICLE_SECONDS)
-            await asyncio.to_thread(assets.require_storage, size + _WAV_OVERHEAD)
-            check()
             claim = await asyncio.to_thread(
                 store.reserve_audio,
                 entry_id,
                 expected_revision=revision,
                 regenerate=regenerate,
+                lease=self.lease,
             )
             if claim.image != image:
                 raise ListeningConflict("listening_database_changed")
             assembly = ArticleWavAssembly()
             spoken = 0
-            for chunk in chunks:
+            characters = sum(map(_speech_length, chunks))
+            if self.progress is not None:
+                self.progress(0, len(chunks))
+            for index, chunk in enumerate(chunks, 1):
                 args = await resolve_listening_voice(
                     entry.voice, tts_service=self.tts, profile_service=self.profiles
                 )
@@ -833,6 +876,8 @@ class ArticleListeningAudio:
                         audio_format=response.audio_format,
                         check=check,
                     )
+                    if self.progress is not None:
+                        self.progress(index, len(chunks))
                 finally:
                     try:
                         await response.aclose()
@@ -857,6 +902,7 @@ class ArticleListeningAudio:
                 profile_data_root=self.root,
                 reservation=claim,
                 authorize_commit=authorize_commit,
+                lease=self.lease,
             )
             artifact = await asyncio.to_thread(
                 producer.publish,
@@ -865,11 +911,12 @@ class ArticleListeningAudio:
                 generation=claim.generation,
             )
             claim = None
+            self.attached_session = producer.attached_session
             return artifact
         except (ArticleSpeechError, ListeningConflict, ArticleAudioError) as error:
             if claim is not None and str(error) == "article_audio_limit":
                 # Learned from paid speech; asking again would only pay again.
-                _PAID_TOO_LONG.add(too_long)
+                _PAID_TOO_LONG.add(_digest([entry.text, asdict(entry.voice)]))
             raise
         except ListeningBusy:
             raise ArticleSpeechError("listening_busy") from None
@@ -882,7 +929,12 @@ class ArticleListeningAudio:
         finally:
             if claim is not None:
                 try:
-                    await asyncio.to_thread(store.cancel_audio, claim)
+                    if self.lease is None:
+                        await asyncio.to_thread(store.cancel_audio, claim)
+                    else:
+                        await asyncio.to_thread(
+                            store.cancel_held_audio, claim, self.lease
+                        )
                 except (ListeningConflict, ListeningBusy, sqlite3.OperationalError):
                     # Only an unused pending row is left. The next reservation for
                     # this entry or reconcile() retires it; no file was published.

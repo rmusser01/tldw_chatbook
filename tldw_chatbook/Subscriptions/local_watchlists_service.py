@@ -10,7 +10,7 @@ import sqlite3
 import threading
 import time
 from datetime import datetime, timezone
-from functools import cached_property
+from functools import cached_property, partial
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence
 
 from loguru import logger
@@ -451,8 +451,10 @@ class LocalWatchlistsService:
         run_executor: Callable[[Mapping[str, Any]], Any] | None = None,
         filter_service: WatchlistFilterService | None = None,
         content_alert_service: WatchlistContentAlertService | None = None,
+        delete_source=None,
     ):
         self._db_factory = db_factory
+        self._delete_listening_source = delete_source
         self._db_instance: SubscriptionsDB | None = None
         # Guards `_db_instance` only -- see `_db` for why a lock is needed at
         # all. Plain `Lock`, not `RLock`: a factory that re-entered `_db()`
@@ -1264,7 +1266,12 @@ class LocalWatchlistsService:
 
     async def delete_source(self, source_id: Any) -> dict[str, Any]:
         db = self._db()
-        success = await run_db_off_loop(db, db.delete_subscription, int(source_id))
+        remove = partial(run_db_off_loop, db, db.delete_subscription, int(source_id))
+        success = await (
+            self._delete_listening_source(int(source_id), database=db, otherwise=remove)
+            if self._delete_listening_source
+            else remove()
+        )
         return {
             "success": success,
             "id": f"local:subscription:{source_id}",
