@@ -47,7 +47,7 @@ leave a scoped list and come back to it, and after the capture authority
 itself goes away. If the count cannot be read at all (it failed, or the
 read ran out of its deadline) the row reads **Collections (—)** and the
 rail's **Details** disclosure says so; opening the row loads the real
-number. At narrow rail widths the row abbreviates to **Captures (N)**.
+number. At narrow rail widths the row abbreviates to **Pages (N)**.
 
 Selecting the row mounts six scope sub-rows underneath it — **All
 Captures**, **Saved**, **Reading**, **Read**, **Archived**,
