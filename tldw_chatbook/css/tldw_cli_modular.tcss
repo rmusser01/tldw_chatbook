@@ -16852,26 +16852,6 @@ WatchlistPickerDialog {
     align: center middle;
 }
 
-#sources-create-form .source-address-field {
-    width: $ds-width-fill;
-    height: $ds-control-height;
-}
-
-.watchlists-compact #watchlists-detail-title,
-.watchlists-compact .editing-source #sources-toolbar,
-.watchlists-compact .editing-source #sources-table {
-    display: none;
-}
-
-.watchlists-compact #sources-create-form .source-address-field {
-    width: $ds-width-full;
-    height: $ds-control-height-compact;
-}
-
-#briefing-schedule-save {
-    min-width: $ds-size-28;
-}
-
 BriefingPresetModal {
     align: center middle;
 }

@@ -885,7 +885,7 @@ WatchlistPickerDialog {
     height: $ds-size-3;
 }
 
-#sources-create-form .source-address-field {
+#sources-create-form .sources-address-field {
     width: $ds-width-fill;
     height: $ds-control-height;
 }
@@ -898,8 +898,8 @@ WatchlistPickerDialog {
 }
 
 .watchlists-compact #watchlists-detail-title,
-.watchlists-compact .editing-source #sources-toolbar,
-.watchlists-compact .editing-source #sources-table {
+.watchlists-compact .sources-editing #sources-toolbar,
+.watchlists-compact .sources-editing #sources-table {
     display: none;
 }
 
@@ -914,7 +914,7 @@ WatchlistPickerDialog {
     height: $ds-size-2;
 }
 
-.watchlists-compact #sources-create-form .source-address-field {
+.watchlists-compact #sources-create-form .sources-address-field {
     width: $ds-width-full;
     height: $ds-control-height-compact;
 }
@@ -1378,7 +1378,7 @@ App.-wide-viewport #watchlists-schedule-dialog {
 }
 
 /* Reserve enough space when Save changes to Start or Turn off in place. */
-#briefing-schedule-save {
+#watchlists-schedule-dialog .watchlists-schedule-save {
     min-width: $ds-size-28;
 }
 

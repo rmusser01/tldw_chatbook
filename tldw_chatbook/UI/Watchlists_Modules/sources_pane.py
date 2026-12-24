@@ -800,7 +800,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                                 id=f"sources-create-{key}",
                                 value=value,
                             ),
-                            classes="source-address-field",
+                            classes="sources-address-field",
                         )
                 help_text = Static(self._address_help(), id="sources-create-url-help")
                 help_text.display = not self._invalid_url
@@ -1425,7 +1425,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         Args:
             is_open: The form's new visibility.
         """
-        self.set_class(is_open, "editing-source")
+        self.set_class(is_open, "sources-editing")
         if self.is_mounted:
             if is_open:
                 self._pending_create_focus = self._CREATE_FORM_FIELD_IDS[0]
@@ -1439,7 +1439,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             self.post_message(CreateFormVisibilityChanged(is_open))
 
     def on_mount(self) -> None:
-        self.set_class(self.show_create_form, "editing-source")
+        self.set_class(self.show_create_form, "sources-editing")
 
     def on_resize(self, event: events.Resize) -> None:
         if self.show_create_form:

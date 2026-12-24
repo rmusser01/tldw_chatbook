@@ -369,6 +369,7 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
                 yield Button(
                     "Save schedule",
                     id="briefing-schedule-save",
+                    classes="watchlists-schedule-save",
                     variant="primary",
                     disabled=True,
                 )
