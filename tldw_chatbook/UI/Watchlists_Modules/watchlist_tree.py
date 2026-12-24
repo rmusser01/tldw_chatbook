@@ -125,21 +125,25 @@ class TreeExpansionChanged(Message):
     local-snapshot apply), so a brand new `WatchlistTree` is constructed and
     pane-local expansion would silently collapse under the user.
 
+    Only what changed is sent: a tree built during Read recovery is blank, so
+    its other set says nothing about what the user left open (TASK-48491).
+
     Args:
-        expanded_root_kinds: Independently expanded aggregate roots.
-        expanded_watchlist_ids: Independently expanded watchlist nodes.
+        expanded_root_kinds: Expanded aggregate roots, or ``None`` if unchanged.
+        expanded_watchlist_ids: Expanded watchlists, or ``None`` if unchanged.
     """
 
     def __init__(
         self,
-        expanded_root_kinds: frozenset[AggregateRootKind],
-        expanded_watchlist_ids: frozenset[int],
+        expanded_root_kinds: frozenset[AggregateRootKind] | None = None,
+        expanded_watchlist_ids: frozenset[int] | None = None,
     ) -> None:
-        self.expanded_root_kinds = expanded_root_kinds
-        self.expanded_watchlist_ids = expanded_watchlist_ids
-        # Compatibility name for the existing screen mirror while its state
-        # is migrated in the next TDD slice.
-        self.expanded = expanded_watchlist_ids
+        #: The changed sets by reactive name, as in `WatchlistTree.user_view`.
+        self.changed: dict[str, Any] = {}
+        if expanded_root_kinds is not None:
+            self.changed["expanded_root_kinds"] = expanded_root_kinds
+        if expanded_watchlist_ids is not None:
+            self.changed["expanded"] = expanded_watchlist_ids
         super().__init__()
 
 
@@ -861,7 +865,7 @@ class WatchlistTree(Vertical):
         """
         if self.is_mounted:
             self.user_view["expanded"] = expanded
-            self.post_message(TreeExpansionChanged(self.expanded_root_kinds, expanded))
+            self.post_message(TreeExpansionChanged(expanded_watchlist_ids=expanded))
 
     def watch_expanded_root_kinds(
         self, expanded_root_kinds: frozenset[AggregateRootKind]
@@ -873,7 +877,7 @@ class WatchlistTree(Vertical):
         """
         if self.is_mounted:
             self.user_view["expanded_root_kinds"] = expanded_root_kinds
-            self.post_message(TreeExpansionChanged(expanded_root_kinds, self.expanded))
+            self.post_message(TreeExpansionChanged(expanded_root_kinds))
 
     def watch_active_tag(self, tag: str | None) -> None:
         """Tell the owning screen the tag filter, for the same reason.

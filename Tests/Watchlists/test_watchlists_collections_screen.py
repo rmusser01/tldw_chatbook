@@ -52,8 +52,10 @@ from tldw_chatbook.UI.Watchlists_Modules.sources_pane import (
 )
 from tldw_chatbook.UI.Watchlists_Modules.region_layout import Region
 from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import (
+    TreeExpansionChanged,
     TreeScope,
     TreeScopeChanged,
+    TreeTagFilterChanged,
     WatchlistTree,
 )
 from tldw_chatbook.UI.Watchlists_Modules.watchlists_workbench import (
@@ -4046,6 +4048,60 @@ async def test_a_recovery_rail_stays_blank_but_the_unheard_change_is_kept():
 
         assert during.expanded == frozenset()
         assert after.expanded == frozenset({1})
+
+
+@pytest.mark.asyncio
+async def test_opening_a_root_on_the_recovery_rail_keeps_the_open_watchlists():
+    """The recovery tree has no open watchlists, but the user closed none."""
+    app = _build_test_app()
+    app.watchlist_bundle_service.create("Morning AI Brief", tags=["ai"])
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        await pilot.pause(0.2)
+        screen = host.screen_stack[-1]
+        workbench = screen.query_one(WatchlistsWorkbench)
+        assert screen.active_section == "items"
+        screen.query_one("#wl-tree", WatchlistTree).expanded = frozenset({1})
+        await pilot.pause()
+        assert screen._tree_expanded_watchlist_ids == frozenset({1})
+
+        screen._read_recovery_active = True
+        await workbench.refresh_region_content(Region.LEFT_RAIL)
+        blank = screen.query_one("#wl-tree", WatchlistTree)
+        assert blank.expanded == frozenset()
+        blank.expanded_root_kinds = frozenset({"unread"})
+        await pilot.pause()
+        assert screen._tree_expanded_root_kinds == frozenset({"unread"})
+
+        screen._read_recovery_active = False
+        await workbench.refresh_region_content(Region.LEFT_RAIL)
+        rebuilt = screen.query_one("#wl-tree", WatchlistTree)
+
+        assert rebuilt.expanded == frozenset({1})
+        assert rebuilt.expanded_root_kinds == frozenset({"unread"})
+
+
+@pytest.mark.asyncio
+async def test_a_late_message_from_a_replaced_tree_does_not_undo_the_mounted_one():
+    """What the user did on the mounted tree is newer than a replaced tree's news."""
+    app = _build_test_app()
+    app.watchlist_bundle_service.create("Morning AI Brief", tags=["ai"])
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        await pilot.pause(0.2)
+        screen = host.screen_stack[-1]
+        tree = screen.query_one("#wl-tree", WatchlistTree)
+        tree.expanded = frozenset({1})
+        tree.active_tag = "ai"
+        await pilot.pause()
+
+        screen.handle_tree_expansion_changed(
+            TreeExpansionChanged(frozenset(), frozenset())
+        )
+        screen.handle_tree_tag_filter_changed(TreeTagFilterChanged(None))
+
+        assert screen._tree_expanded_watchlist_ids == frozenset({1})
+        assert screen._tree_active_tag == "ai"
 
 
 @pytest.mark.asyncio
