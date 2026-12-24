@@ -43,6 +43,7 @@ def _isolated_shutdown_state(monkeypatch):
     """A fresh module state per test, and a hard exit that never really exits."""
     real_signal = signal.signal  # a test may patch it past this fixture's end
     previous = {sig: signal.getsignal(sig) for sig in _SIGNALS}
+    before = threading.enumerate()
     monkeypatch.setattr(app_shutdown, "_STATE", app_shutdown._ShutdownState())
     exits: list[int] = []
     monkeypatch.setattr(app_shutdown, "_hard_exit", exits.append)
@@ -54,6 +55,10 @@ def _isolated_shutdown_state(monkeypatch):
     app_shutdown.disarm_exit_watchdog()
     for sig, handler in previous.items():
         real_signal(sig, handler)
+    for thread in threading.enumerate():
+        if thread.name == "tldw-exit-watchdog" and thread not in before:
+            thread.join(30)  # stood down, but the next test may still count it
+            assert not thread.is_alive(), "this test left a watchdog running"
 
 
 # --- the CPython rule the removed code was built on top of -----------------
