@@ -344,6 +344,15 @@ def test_automatic_claims_keep_manual_reserve_without_double_count(handoff_store
         controller.begin_shutdown()
 
 
+def _call_from_thread(callback, *args, **kwargs):
+    """Run a UI hand-off inline, awaiting it as Textual's ``call_from_thread`` does."""
+    import asyncio
+    import inspect
+
+    result = callback(*args, **kwargs)
+    return asyncio.run(result) if inspect.isawaitable(result) else result
+
+
 @pytest.fixture
 def creation_controller(handoff_store):
     from dataclasses import replace
@@ -369,7 +378,7 @@ def creation_controller(handoff_store):
     )
     app = SimpleNamespace(
         app_config={},
-        call_from_thread=lambda callback, *args, **kwargs: callback(*args, **kwargs),
+        call_from_thread=_call_from_thread,
     )
     runtime = SimpleNamespace(_app=app)
     runtime._resolve_new_console_assistant = lambda workspace, settings: (
@@ -3936,6 +3945,7 @@ async def test_created_chat_progress_writer_wait_keeps_native_loop_responsive(
     creation_controller, monkeypatch, mode
 ):
     import asyncio
+    import inspect
     import threading
 
     from tldw_chatbook.Agents.fleet_messages import MessageStore
@@ -3965,7 +3975,8 @@ async def test_created_chat_progress_writer_wait_keeps_native_loop_responsive(
 
     def marshal(callback, *args, **kwargs):
         async def invoke():
-            return callback(*args, **kwargs)
+            result = callback(*args, **kwargs)
+            return await result if inspect.isawaitable(result) else result
 
         return asyncio.run_coroutine_threadsafe(invoke(), loop).result()
 
