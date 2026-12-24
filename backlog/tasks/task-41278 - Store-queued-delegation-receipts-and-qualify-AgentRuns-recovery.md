@@ -1,7 +1,7 @@
 ---
 id: TASK-41278
 title: Store queued delegation receipts and qualify AgentRuns recovery
-status: In Progress
+status: Done
 created_date: 2026-12-11 20:22
 assignee:
 - '@codex'
@@ -21,9 +21,9 @@ Give each accepted queued delegation one recoverable run and allowance. Preserve
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A queued entry is accepted once and conflicting ownership cannot authorize execution.
-- [ ] #2 Confirmed terminal state and its settlement proof commit together in the original run store.
-- [ ] #3 Backup and Restore validate fresh and upgraded databases while preserving AgentRuns history.
+- [x] #1 A queued entry is accepted once and conflicting ownership cannot authorize execution.
+- [x] #2 Confirmed terminal state and its settlement proof commit together in the original run store.
+- [x] #3 Backup and Restore validate fresh and upgraded databases while preserving AgentRuns history.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -42,6 +42,13 @@ Reason: The queued acceptance receipt extends the existing run and recovery stor
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+`DB/queued_run_storage.py` commits the acceptance receipt, the run and its allowance in one transaction, for saved and in-memory stores. AgentRuns schema 32 adds the receipt fields and an index on the queue entry (`agent_runs_v31_to_v32_queued_delegation.sql`). The backup and restore catalogs know the new schema.
+
+- **Accepted once.** `Tests/DB/test_queued_agent_delegation.py` covers duplicate entries, changed ownership and restart lookups, which never authorize a launch.
+- **Settlement.** The same file covers the exact receipt, the first result being kept, and commit failures.
+- **Backup and Restore.** `Tests/Backup_Recovery/test_agent_runs_recovery_schema.py` covers fresh and upgraded databases, kept history and a cancelled migration. The full backup, restore and second backup in `test_workflow_recovery_schema.py` passed on 2026-12-23 with its time limits lifted. On a loaded machine it hits them, on unmodified dev too.
+
+ADR: backlog/decisions/137-queued-console-agent-delegation.md
 
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
