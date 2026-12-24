@@ -53,6 +53,8 @@ UAT_SIZE = (235, 52)
 
 def _watchlists_host():
     app = _build_test_app()
+    # An empty library shows the briefing invitation instead of the article list.
+    app.watchlist_bundle_service.create("Morning Brief")
     return _visual_destination_harness(app, "watchlists_collections")
 
 
