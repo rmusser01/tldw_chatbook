@@ -24,6 +24,8 @@ Restoring or rolling back a backup that carries a CalDAV credential moves the ca
 - [x] #2 Staging a replacement under a held maintenance session remaps a CalDAV credential the same way.
 - [x] #3 Both work with an empty leftover WAL, and the copy they share handles a calendar database larger than 16 MiB.
 - [x] #4 A staged copy that is linked, not private, or outside the held staging folder is still refused.
+- [x] #5 The rollback still refuses a leftover WAL that could undo the remap, and does not follow a linked one.
+- [x] #6 The recovery guide says which keyring entry to put back, and what leftover SQLite files beside the calendar do to Finish recovery.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -47,7 +49,7 @@ Reason: The rewrite joins the existing capture-scope contract; no change to stor
 
 **Fix.** `_copy_staged_credential_file` in `storage_admission.py` sits next to the staged read and write helpers and applies the same path, link, owner and mode checks to the source before and after the copy. It streams with the copy that staging already uses, so the 16 MiB text limit does not apply. Without a held scope it returns False and the ordinary admitted path runs as before.
 
-**Order.** This lands after TASK-48342. Without its guard, a working remap lets a restored WAL replay over the remapped row and point the account at the old slot. Its `empty` test case now runs the real remap to `rolled_back` instead of stopping at a stub.
+**Order.** This lands after TASK-48342. Without its guard, a working remap lets a restored WAL replay over the remapped row and point the account at the old slot. Its test cases for an empty WAL now run the real remap to `rolled_back` instead of stopping at a stub, and a calendar without a WAL is covered too.
 
 **Also, from the reviews of both changes.** The WAL guard uses one no-follow stat, and the recovery guide names the keyring entry to put back.
 

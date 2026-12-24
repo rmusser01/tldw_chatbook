@@ -261,13 +261,16 @@ since, or access to it declined. The app shows only a general recovery message.
 
 1. Unlock the keyring, allow Chatbook to read it, and try again.
 2. If it still refuses, choose **Finish recovery** if it is offered. The recovery copy
-   of your previous data is kept.
+   of your previous data is kept. First look beside the installed Calendar database,
+   `tldw_chatbook_calendar.db`, for files with the same name plus `-wal`, `-shm` or
+   `-journal`, and move all of them to another folder. While one of them is there,
+   **Finish recovery** cannot complete: it undoes the restore instead, or refuses if
+   it cannot do that either.
 3. **Finish recovery** can refuse too if the backup being restored includes the same
-   CalDAV password, or while a `-wal`, `-shm` or `-journal` file lies beside the
-   installed Calendar database. For the password, put the old keyring entry back and
-   try again. Its service is `tldw_chatbook.calendar.caldav` and its account starts
-   with `caldav:`. Restore its whole content exactly as it was when Replace started,
-   because it holds more than the password.
+   CalDAV password. Put the old keyring entry back and try again. Its service is
+   `tldw_chatbook.calendar.caldav` and its account starts with `caldav:`. Its whole
+   content must be exactly as it was when Replace started. That is more than the
+   password, so this needs a saved copy of the entry.
 
 Recovery copies remain until explicit deletion. Deleting a copy removes that
 later-rollback option; the UI asks for acknowledgement and protects copies needed
