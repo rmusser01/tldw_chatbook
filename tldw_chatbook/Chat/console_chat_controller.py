@@ -85,6 +85,7 @@ from tldw_chatbook.Chat.console_chat_models import (
     CONSOLE_CAP_REFUSAL_TITLE_LIMIT,
     CONSOLE_DEFAULT_MAX_PARALLEL_RUNS,
     CONSOLE_DISPATCH_DISCARDED_COPY,
+    CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY,
     CONSOLE_DISPATCH_NOT_HELD_REASON,
     CONSOLE_SESSION_CLOSE_RECOVERY_REFUSAL,
     CONSOLE_GLOBAL_WORKSPACE_ID,
@@ -250,6 +251,7 @@ from tldw_chatbook.DB.assistant_generation_state import (
 )
 from tldw_chatbook.Chat.console_dispatch_checkpoint import (
     ConsoleDispatchCheckpointState,
+    ConsoleDispatchOwnerExistsError,
     ConsoleDispatchResultStatus,
     ConsoleDispatchTransition,
     ConsoleDispatchWriteResult,
@@ -7128,6 +7130,8 @@ class ConsoleChatController:
         ).is_send_allowed and not self._chat_start.is_prepared(session_id):
             return "A run is already running in this tab."
         if self.store.dispatch_recovery_blocks_submission(session_id):
+            if self.store.dispatch_recovery_held_elsewhere(session_id):
+                return CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY  # TASK-33621.195
             return (
                 "Finish or discard the pending response before sending another message."
             )
@@ -8526,24 +8530,25 @@ class ConsoleChatController:
                 preparation, "Accepted send cancellation could not be saved."
             )
         self.store.mark_dispatch_recovery_needed(
-            preparation.session_id,
-            continuation.commit.assistant_message_id,
+            preparation.session_id, continuation.commit.assistant_message_id
         )
         claimed = self.store.claim_dispatch_recovery_action(
-            preparation.session_id,
-            ConsoleDispatchRecoveryActionId.DISCARD,
+            preparation.session_id, ConsoleDispatchRecoveryActionId.DISCARD
         )
-        if claimed is None or not self.store.settle_dispatch_recovery(
-            preparation.session_id,
-            assistant_message_id=continuation.commit.assistant_message_id,
-            terminal_state="discarded",
-            content=CONSOLE_DISPATCH_DISCARDED_COPY,
-        ):
-            if claimed is not None:
+        settled = False
+        try:
+            settled = claimed is not None and self.store.settle_dispatch_recovery(
+                preparation.session_id,
+                assistant_message_id=continuation.commit.assistant_message_id,
+                terminal_state="discarded",
+                content=CONSOLE_DISPATCH_DISCARDED_COPY,
+            )
+        finally:
+            if claimed is not None and not settled:
                 self.store.release_dispatch_recovery_action(
-                    preparation.session_id,
-                    continuation.commit.assistant_message_id,
+                    preparation.session_id, continuation.commit.assistant_message_id
                 )
+        if not settled:
             return self._prepared_action_refusal(
                 preparation, "Accepted send cancellation could not be saved."
             )
@@ -10282,7 +10287,9 @@ class ConsoleChatController:
             return ConsoleSubmitResult(
                 False,
                 False,
-                "Finish or discard the pending response before sending another "
+                CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY
+                if self.store.dispatch_recovery_held_elsewhere(target_id)
+                else "Finish or discard the pending response before sending another "
                 "message.",
                 session_id=target_id,
                 origin=origin,
@@ -13349,6 +13356,12 @@ class ConsoleChatController:
             )
             if current_commit is None:
                 raise RuntimeError("Durable acceptance is unavailable.")
+            from .console_dispatch_repository import acquire_dispatch_lock
+
+            # TASK-33621.195: held since the turn committed (re-entrant here) and
+            # across a drained re-run, until the reply settles or goes to recovery.
+            if not acquire_dispatch_lock(self.store, current_commit.assistant_message_id):
+                raise RuntimeError("Another window is writing this reply.")
             repository = getattr(
                 self.store.persistence, "console_dispatch_repository", None
             )
@@ -14588,77 +14601,80 @@ class ConsoleChatController:
             return ConsoleSubmitResult(
                 False,
                 False,
-                "That response recovery action is unavailable.",
+                CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY
+                if self.store.dispatch_recovery_held_elsewhere(session_id)
+                else "That response recovery action is unavailable.",
             )
+        settled = False
         try:
-            if self._recovery_has_live_postcommit_continuation(session_id, claimed):
-                preparation_id = claimed.preparation_id
-                if preparation_id is None:  # pragma: no cover - authenticated above
-                    raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_NOT_HELD_REASON)
-                prerequisite_result = await self.resume_durable_postcommit(
-                    preparation_id,
-                    continue_to_provider=False,
-                )
-                fingerprint = self.store.durable_acceptance_fingerprint_for(
-                    preparation_id
-                )
-                effects = (
-                    self.store.durable_postcommit_effects_for(
+            try:
+                if self._recovery_has_live_postcommit_continuation(session_id, claimed):
+                    preparation_id = claimed.preparation_id
+                    if preparation_id is None:  # pragma: no cover - authenticated above
+                        raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_NOT_HELD_REASON)
+                    prerequisite_result = await self.resume_durable_postcommit(
                         preparation_id,
-                        fingerprint=fingerprint,
+                        continue_to_provider=False,
                     )
-                    if fingerprint is not None
-                    else None
+                    fingerprint = self.store.durable_acceptance_fingerprint_for(
+                        preparation_id
+                    )
+                    effects = (
+                        self.store.durable_postcommit_effects_for(
+                            preparation_id,
+                            fingerprint=fingerprint,
+                        )
+                        if fingerprint is not None
+                        else None
+                    )
+                    if (
+                        effects is None
+                        or "preparation_publication" not in effects.completed
+                    ):
+                        return ConsoleSubmitResult(
+                            False,
+                            False,
+                            prerequisite_result.visible_copy
+                            or "Accepted turn is retained for recovery.",
+                        )
+                    reclaimed = self.store.claim_dispatch_recovery_action(
+                        session_id,
+                        ConsoleDispatchRecoveryActionId.DISCARD,
+                    )
+                    if (
+                        reclaimed is None
+                        or reclaimed.assistant_message_id != claimed.assistant_message_id
+                        or reclaimed.preparation_id != claimed.preparation_id
+                    ):
+                        raise _DispatchRecoveryRefusal(
+                            "Committed turn continuation changed."
+                        )
+                    claimed = reclaimed
+            except _DispatchRecoveryRefusal as exc:
+                return ConsoleSubmitResult(False, False, str(exc))
+            if not self.store.settle_dispatch_recovery(
+                session_id,
+                assistant_message_id=claimed.assistant_message_id,
+                terminal_state="discarded",
+                content=CONSOLE_DISPATCH_DISCARDED_COPY,
+            ):
+                visible_copy = "Response recovery changed. Reload and try again."
+                self._set_run_state(
+                    ConsoleRunState(ConsoleRunStatus.BLOCKED, visible_copy),
+                    session_id=session_id,
                 )
-                if (
-                    effects is None
-                    or "preparation_publication" not in effects.completed
-                ):
-                    return ConsoleSubmitResult(
-                        False,
-                        False,
-                        prerequisite_result.visible_copy
-                        or "Accepted turn is retained for recovery.",
-                    )
-                reclaimed = self.store.claim_dispatch_recovery_action(
+                return ConsoleSubmitResult(
+                    False,
+                    False,
+                    visible_copy,
+                )
+            settled = True
+        finally:
+            if not settled:
+                self.store.release_dispatch_recovery_action(
                     session_id,
-                    ConsoleDispatchRecoveryActionId.DISCARD,
+                    claimed.assistant_message_id,
                 )
-                if (
-                    reclaimed is None
-                    or reclaimed.assistant_message_id != claimed.assistant_message_id
-                    or reclaimed.preparation_id != claimed.preparation_id
-                ):
-                    raise _DispatchRecoveryRefusal(
-                        "Committed turn continuation changed."
-                    )
-                claimed = reclaimed
-        except _DispatchRecoveryRefusal as exc:
-            self.store.release_dispatch_recovery_action(
-                session_id,
-                claimed.assistant_message_id,
-            )
-            return ConsoleSubmitResult(False, False, str(exc))
-        if not self.store.settle_dispatch_recovery(
-            session_id,
-            assistant_message_id=claimed.assistant_message_id,
-            terminal_state="discarded",
-            content=CONSOLE_DISPATCH_DISCARDED_COPY,
-        ):
-            self.store.release_dispatch_recovery_action(
-                session_id,
-                claimed.assistant_message_id,
-            )
-            visible_copy = "Response recovery changed. Reload and try again."
-            self._set_run_state(
-                ConsoleRunState(ConsoleRunStatus.BLOCKED, visible_copy),
-                session_id=session_id,
-            )
-            return ConsoleSubmitResult(
-                False,
-                False,
-                visible_copy,
-            )
         native_context = self._reasoning_prefill_retry_contexts.pop(
             claimed.assistant_message_id, None
         )
@@ -19312,12 +19328,17 @@ class ConsoleChatController:
                 for note in skill_notes
             )
             taken = take_original_attempts(self, (message_id,))  # TASK-42560
-            new_message = self.store.create_sibling(
-                message_id,
-                role=ConsoleMessageRole.ASSISTANT,
-                content="",
-                persist=self.store.persistence is not None,
-            )
+            try:
+                new_message = self.store.create_sibling(
+                    message_id,
+                    role=ConsoleMessageRole.ASSISTANT,
+                    content="",
+                    persist=self.store.persistence is not None,
+                )
+            except ValueError as exc:  # TASK-33621.195: another window's reply
+                from .console_pending_reply_checkpoint import refuse_pending_branch
+
+                return refuse_pending_branch(self, session_id, taken, exc, note_ids=notes)
             existing_message_ids = {
                 row.id for row in self.store.all_messages_for_session(session_id)
             }
@@ -19349,25 +19370,28 @@ class ConsoleChatController:
         except KeyError:
             persisted_sibling = None
         if persisted_sibling is not None and persisted_sibling.status == "failed":
+            from .console_dispatch_repository import branch_move_refused
+
             active_messages = self.store.messages_for_session(session_id)
             failure_row = active_messages[-1] if active_messages else None
-            if (
+            if not (
                 failure_row is not None
                 and failure_row.role is ConsoleMessageRole.SYSTEM
                 and failure_row.id not in existing_message_ids
             ):
-                # Provider failure rows are transcript-only. Re-home the row
-                # from beneath the failed sibling onto the restored original
-                # branch so the failure remains visible without keeping the
-                # failed replacement in model history.
-                self.store.delete_message(failure_row.id)
-            self.store.set_active_leaf(session_id, message_id)
-            if (
-                failure_row is not None
-                and failure_row.role is ConsoleMessageRole.SYSTEM
-                and failure_row.id not in existing_message_ids
+                failure_row = None
+            # Provider failure rows are transcript-only. Re-home the row
+            # from beneath the failed sibling onto the restored original
+            # branch so the failure remains visible without keeping the
+            # failed replacement in model history. TASK-33621.195: a dispatch
+            # checkpoint's guards refuse these moves; the failed sibling then
+            # stays, with its reason beneath it, as an Edit & resend's does.
+            if failure_row is None or not branch_move_refused(
+                self.store.delete_message, failure_row.id
             ):
-                self._append_failure_system_row(session_id, failure_row.content)
+                branch_move_refused(self.store.set_active_leaf, session_id, message_id)
+                if failure_row is not None:
+                    self._append_failure_system_row(session_id, failure_row.content)
         replacement_event_id = (
             f"message:{persisted_sibling.persisted_message_id}"
             if persisted_sibling is not None
@@ -20485,13 +20509,18 @@ class ConsoleChatController:
             active_path = self.store.active_path_message_ids(session_id)
             anchor_index = active_path.index(message_id)
             taken = take_original_attempts(self, active_path[anchor_index:])  # TASK-42560
-            edited_message = self.store.create_sibling(
-                message_id,
-                role=ConsoleMessageRole.USER,
-                content=clean_content,
-                persist=self.store.persistence is not None,
-                attachments=anchor_attachments,
-            )
+            try:
+                edited_message = self.store.create_sibling(
+                    message_id,
+                    role=ConsoleMessageRole.USER,
+                    content=clean_content,
+                    persist=self.store.persistence is not None,
+                    attachments=anchor_attachments,
+                )
+            except ValueError as exc:  # TASK-33621.195: another window's reply
+                from .console_pending_reply_checkpoint import refuse_pending_branch
+
+                return refuse_pending_branch(self, session_id, taken, exc, note_ids=notes)
             synthetic_id = ancestors[-1].id
             provider_messages, trace_source = (
                 [
@@ -24940,6 +24969,7 @@ class ConsoleChatController:
         compaction_ask_bypassed: bool = False,
         wake_authorization: AgentWakeAuthorization | None = None,
         chat_start_authorization: AgentChatStartAuthorization | None = None,
+        _pending_ref: list[Any] | None = None,
     ) -> ConsoleSubmitResult:
         try:
             owner_id = self.store.session_id_for_message(assistant_message_id)
@@ -25006,6 +25036,7 @@ class ConsoleChatController:
             ),
             None,
         ) if wake_authorization is None else None
+        pending = None  # TASK-33621.195: a reply row saved here, and its checkpoint
         if current_user is None and wake_authorization is not None:
             # The attempt's write was the reply row's only pre-provider save.
             try:
@@ -25052,7 +25083,16 @@ class ConsoleChatController:
                     ),
                     attempt_id=attempt_id,
                 )
-                await self.prompt_mixin_service().accept_attempt(
+                if assistant_row.persisted_message_id is None:
+                    # TASK-33621.195: this saves the reply row; give it an owner.
+                    from .console_pending_reply_checkpoint import PendingReply
+                    pending = PendingReply(
+                        self, owner_id, assistant_message_id, preparation_id,
+                        route=route, prefill=prefill, turn_context=turn_context,
+                        prefill_from_one_shot=prefill_from_one_shot, attempt_id=attempt_id,
+                        skill_bindings=skill_bindings, sent_messages=provider_messages,
+                    )
+                saved = await self.prompt_mixin_service().accept_attempt(
                     owner_id,
                     batch,
                     observed_revision=mixin_observation_revision,
@@ -25061,7 +25101,12 @@ class ConsoleChatController:
                         ConsoleRequestRoute.EDIT,
                         ConsoleRequestRoute.CONTINUE,
                     },
+                    **({} if pending is None else pending.accept_kwargs()),
                 )
+                if pending is not None:
+                    before_provider_dispatch = pending.adopt(saved, before_provider_dispatch)
+                    if _pending_ref is not None:
+                        _pending_ref.append(pending)
             except MixinSnapshotUnavailableError:  # TASK-41137: a close is not a save failure.
                 if self._disposed or owner_id in self._session_close_generations or not any(
                     s.id == owner_id for s in self.store.sessions()
@@ -25072,6 +25117,10 @@ class ConsoleChatController:
                     assistant_message_id=assistant_message_id,
                     visible_copy="Mix-in attempt could not be saved; response was not sent.",
                 )
+            except ConsoleDispatchOwnerExistsError:  # TASK-33621.195: another window's reply
+                from .console_pending_reply_checkpoint import refuse_held_elsewhere
+
+                return refuse_held_elsewhere(self, owner_id, assistant_message_id)
         # Cost-ticker PR3: record this send's payload-fingerprint baseline at
         # the single dispatch choke point covering BOTH the direct-provider
         # and agent paths (they branch further down). Two boundaries are
@@ -25462,6 +25511,10 @@ class ConsoleChatController:
                     skill_bindings,
                 ),
             )
+        except ConsoleDispatchSettlementError:
+            if pending is None or pending.checkpoint is None:
+                raise
+            return pending.settlement_failed()  # TASK-33621.195
         except asyncio.CancelledError:
             cancel_event = self._active_cancel_events.get(owner_id)
             recovery = self.store.dispatch_recovery_for_session(owner_id)
@@ -25505,6 +25558,8 @@ class ConsoleChatController:
                 return await PreProviderSetupStop(
                     self, assistant_message_id, cancel_event
                 ).settle(owner_id)
+            if pending is not None:
+                pending.cancelled()  # TASK-33621.195: unsettled, so to recovery
             raise
         finally:
             self._trace_last_provider_activity = time.monotonic()

@@ -789,6 +789,12 @@ async def stream_assistant_response(
         )
     if native is not None:
         self._reasoning_prefill_retry_contexts[assistant_message_id] = turn_context
+    from .console_chat_store import ConsoleDispatchSettlementError
+    from .console_trace_errors import TraceCallPersistenceError
+    from .console_trace_provenance import TraceProvenancePersistenceError
+
+    pending_ref: list[Any] = []  # TASK-33621.195: a reply row the inner saved
+    keep_pending_in_flight = False
     try:
         with scope:
             result = await self._stream_assistant_response_inner(
@@ -828,6 +834,7 @@ async def stream_assistant_response(
                 mixin_replaces_attempt_id=mixin_replaces_attempt_id,
                 mixin_observation_revision=mixin_observation_revision,
                 compaction_ask_bypassed=compaction_ask_bypassed,
+                _pending_ref=pending_ref,
             )
             try:
                 message_status = self.store.get_message(assistant_message_id).status
@@ -842,7 +849,16 @@ async def stream_assistant_response(
     except asyncio.CancelledError:
         native_outcome = "stopped"
         raise
+    except ConsoleDispatchSettlementError:
+        if pending_ref and pending_ref[0].checkpoint is not None:
+            return pending_ref[0].settlement_failed()
+        raise
+    except (TraceProvenancePersistenceError, TraceCallPersistenceError):
+        keep_pending_in_flight = propagate_trace_call_persistence_errors
+        raise
     finally:
+        if pending_ref and not keep_pending_in_flight:
+            pending_ref[0].cancelled()
         if native is not None:
             recovery = self.store.dispatch_recovery_for_session(turn_context.session_id)
             if (
@@ -874,3 +890,6 @@ async def stream_assistant_response(
                 pass
         if citation_repair_session is not None:
             citation_repair_session.clear_governed_state()
+        from .console_dispatch_repository import release_unowned_dispatch_locks
+
+        release_unowned_dispatch_locks(self.store)  # TASK-33621.195

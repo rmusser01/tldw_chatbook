@@ -82,6 +82,14 @@ class ConsoleDispatchCheckpointValidationError(ValueError):
     """A checkpoint value violated its strict bounded storage contract."""
 
 
+class ConsoleDispatchOwnerExistsError(RuntimeError):
+    """A pending reply's checkpoint found another owner in the conversation.
+
+    TASK-33621.195: usually another Console window's reply; the save refuses
+    it as the branch guard refuses a Regenerate or Edit & resend.
+    """
+
+
 class ConsoleDispatchCheckpointState(str, Enum):
     """States owned by the device-local operational checkpoint."""
 
@@ -244,6 +252,23 @@ class ConsoleDispatchCheckpoint:
     #: "Send once without Library" in a temporary chat, whose checkpoint lives
     #: in memory only. A saved turn's ``library_preparation`` record says it.
     library_bypassed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ConsolePendingReplyCheckpoint:
+    """The checkpoint a pre-provider reply row is saved with (TASK-33621.195).
+
+    Regenerate, Edit & resend and Continue save an empty ``accepted`` reply row
+    before the provider is called. This is its device-local recovery owner,
+    written in the same transaction: the turn's frozen Library authority and
+    destination, and whether Retry can rebuild its request.
+    """
+
+    preparation_id: str
+    attempt_id: str
+    frozen_authority: ConsoleTurnLibraryAuthority
+    resolved_destination: ConsoleResolvedDestination
+    reconstructability: ConsoleDispatchReconstructability
 
 
 @dataclass(frozen=True, slots=True)

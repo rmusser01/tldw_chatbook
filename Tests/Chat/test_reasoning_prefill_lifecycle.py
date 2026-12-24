@@ -566,6 +566,7 @@ async def test_closing_session_clears_only_its_native_owners():
 async def test_cold_recovery_never_reconstructs_seed_from_current_pin(
     tmp_path, monkeypatch, capture_on
 ):
+    from types import SimpleNamespace
     from uuid import uuid4
 
     from Tests.Chat.test_console_dispatch_recovery import (
@@ -573,6 +574,7 @@ async def test_cold_recovery_never_reconstructs_seed_from_current_pin(
         _database,
         _restored_store,
     )
+    from Tests.Chat.test_console_pending_reply_checkpoint import crash_copy
     from Tests.Chat.test_console_trace_first_send_atomicity import _force_capture_on
     from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 
@@ -596,6 +598,7 @@ async def test_cold_recovery_never_reconstructs_seed_from_current_pin(
         _force_capture_on(monkeypatch)
     state = store.reasoning_prefill_state(session_id)
     state.set_next(PrefillValue(text="Memory only"))
+    copies = []
     task = asyncio.create_task(controller.submit_draft("Hello", session_id=session_id))
     started = asyncio.create_task(gateway.started[0].wait())
     try:
@@ -608,7 +611,14 @@ async def test_cold_recovery_never_reconstructs_seed_from_current_pin(
         if capture_on:
             prep = store.preparation_for_session(session_id)
             assert prep.capture_mode.value == "capture_on"
-        cold_store, cold_session = _restored_store(db, conversation_id)
+        # A cold relaunch opens what the killed window left: its file, in a
+        # directory no window locks. The live window here still holds the
+        # reply's lock, which would refuse with "still being written"
+        # (TASK-33621.195).
+        cold_store, cold_session = _restored_store(
+            crash_copy(SimpleNamespace(db=db), tmp_path, "cold", copies),
+            conversation_id,
+        )
         cold_store.reasoning_prefill_state(cold_session).set_pinned(
             PrefillValue(text="Changed pin")
         )
@@ -630,6 +640,8 @@ async def test_cold_recovery_never_reconstructs_seed_from_current_pin(
         gateway.release[0].set()
         await asyncio.gather(task, started, return_exceptions=True)
         db.close_connection()
+        for copy in copies:
+            copy.close_connection()
 
 
 @pytest.mark.asyncio

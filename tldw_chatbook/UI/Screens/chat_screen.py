@@ -147,7 +147,7 @@ from ..Console_Modules.review_selection import (
     run_console_turn_undo,
     prepare_console_turn_undo,
 )
-from ..Console_Modules.dispatch_recovery import ConsoleDispatchRecoveryRegion
+from ..Console_Modules import dispatch_recovery
 from ..Console_Modules.left_rail import (
     CONSOLE_DISCARD_DEFAULT_RETRY_ID,
     CONSOLE_DISMISS_DEFAULT_REFRESH_ID,
@@ -10702,6 +10702,7 @@ class ChatScreen(BaseAppScreen):
             or getattr(self, "_console_sync_maintenance_paused", False)
         ):
             return
+        dispatch_recovery.poll_dispatch_liveness(self)  # TASK-33621.195
         # TASK-34956: cheap pre-gate BEFORE the ~8ms derivation-scope
         # build. Same signals the snapshot gate relies on -- status()
         # reports a credential's time-based expiry with no revision bump,
@@ -15211,7 +15212,7 @@ class ChatScreen(BaseAppScreen):
                 recovery = store.dispatch_recovery_for_presentation(
                     store.active_session_id
                 )
-            yield ConsoleDispatchRecoveryRegion(
+            yield dispatch_recovery.ConsoleDispatchRecoveryRegion(
                 recovery,
                 session_id=(store.active_session_id if store is not None else ""),
                 id="console-dispatch-recovery",
@@ -21585,15 +21586,12 @@ class ChatScreen(BaseAppScreen):
                 try:
                     recovery_region = self.query_one(
                         "#console-dispatch-recovery",
-                        ConsoleDispatchRecoveryRegion,
+                        dispatch_recovery.ConsoleDispatchRecoveryRegion,
                     )
                 except QueryError:
                     pass
                 else:
-                    recovery_region.sync_recovery(
-                        active_id,
-                        controller.store.dispatch_recovery_for_presentation(active_id),
-                    )
+                    recovery_region.sync_from_store(controller.store, active_id)
         # task-3401.5: an in-flight video generation shows the same Stop
         # affordance (it sets the adapter's cooperative cancel event).
         store_for_videogen = self._console_chat_store
@@ -21653,6 +21651,8 @@ class ChatScreen(BaseAppScreen):
             can_save_chatbook=can_save_chatbook,
             send_blocked=send_blocked,
             dispatch_recovery_blocked=dispatch_recovery_blocked,
+            dispatch_recovery_held_elsewhere=dispatch_recovery_blocked
+            and controller.store.dispatch_recovery_held_elsewhere(active_id),
             setup_blocked_reason=send_blocker,
             attachment_block=attachment_block,
             queue_blocked_reason=held_reason

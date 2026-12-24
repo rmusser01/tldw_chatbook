@@ -324,10 +324,13 @@ def presented_owner(
         The not-sent presentation when this exact turn was refused before
         dispatch; with Send without compacting beside its Retry while the
         card a threshold stop restored still offers it (disabled, like the
-        Retry, while a press of that card is in flight); otherwise
-        ``recovery`` unchanged.
+        Retry, while a press of that card is in flight); otherwise, and
+        always while another window is writing the reply, ``recovery``
+        unchanged.
     """
-    if recovery is None:
+    if recovery is None or getattr(recovery, "held_elsewhere", False):
+        # TASK-33621.195: another window is writing it; that is its one
+        # reason, so it gets neither the not-sent presentation nor an offer.
         return recovery
     message_id = recovery.assistant_message_id
     if message_id in _NOTED:
@@ -388,7 +391,13 @@ def current_offer(
         rebuilds the request exactly; the same object when that is what it
         already offers.
     """
-    if recovery.in_flight or recovery.checkpoint is None:
+    if (
+        recovery.in_flight
+        or recovery.checkpoint is None
+        # TASK-33621.195: another window is writing this reply. Its card
+        # disables every action with that one reason until the writer lets go.
+        or getattr(recovery, "held_elsewhere", False)
+    ):
         return recovery
     if resumes_exactly(store, recovery):
         held = store.holds_accepted_request(recovery.preparation_id)
@@ -476,6 +485,11 @@ def claim_offered_action(
     )
     if claimed is not None:
         return claimed, ""
+    from tldw_chatbook.Chat.console_dispatch_repository import dispatch_claim_refusal
+
+    held = dispatch_claim_refusal(store, session_id)  # TASK-33621.195: lock taken
+    if held is not None:
+        return None, held
     if action is not None and action.disabled_reason:
         return None, action.disabled_reason
     return None, "That response recovery action is unavailable."
