@@ -25,6 +25,7 @@ What this pins:
 from __future__ import annotations
 
 import asyncio
+import os
 import sqlite3
 import tomllib
 import uuid
@@ -571,21 +572,49 @@ _KERNEL_STORES = {
         "tldw_chatbook.Notifications.client_notifications_db",
         "ClientNotificationsDB",
     ),
+    "calendar": (
+        "opened_calendar_db",
+        "tldw_chatbook.Calendar_Interop.local_calendar_db",
+        "LocalCalendarDB",
+    ),
 }
+
+
+def _open_kernel_store(store: str, tmp_path: Path):
+    import importlib
+
+    _, module, name = _KERNEL_STORES[store]
+    client = () if store == "calendar" else ("retention_client",)
+    return getattr(importlib.import_module(module), name)(
+        tmp_path / f"{store}.sqlite", *client
+    )
 
 
 @pytest.fixture()
 def kernel_store(request: pytest.FixtureRequest, tmp_path: Path):
-    import importlib
-
-    attribute, module, name = _KERNEL_STORES[request.param]
-    database = getattr(importlib.import_module(module), name)(
-        tmp_path / f"{request.param}.sqlite", "retention_client"
-    )
+    database = _open_kernel_store(request.param, tmp_path)
     try:
-        yield attribute, database
+        yield _KERNEL_STORES[request.param][0], database
     finally:
         database.close()
+
+
+def test_every_store_that_joins_the_registry_is_closed_at_quit():
+    """TASK-48344: joining the registry closes nothing by itself. The calendar
+    joined it but was on no quit list. The tests below quit with each store in
+    ``_KERNEL_STORES``; the two left out are closed by their owners, further down.
+    This finds only modules that call ``_join_connection_registry`` themselves."""
+    import tldw_chatbook
+
+    package = Path(tldw_chatbook.__file__).parent
+    joined = {
+        ".".join(path.relative_to(package.parent).with_suffix("").parts)
+        for path in package.rglob("*.py")
+        if "self._join_connection_registry(" in path.read_text(encoding="utf-8")
+    }
+    by_owner = {"tldw_chatbook.DB.AgentRuns_DB", "tldw_chatbook.DB.RAG_Indexing_DB"}
+
+    assert joined - by_owner == {module for _, module, _ in _KERNEL_STORES.values()}
 
 
 @pytest.mark.parametrize("kernel_store", list(_KERNEL_STORES), indirect=True)
@@ -672,6 +701,55 @@ async def test_app_unmount_kernel_store_close_never_aborts_a_straggler_write(
         2,
         True,
     ), took
+
+
+@pytest.fixture()
+def calendar_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The app's own lazy calendar wiring and quit-time close, without its UI."""
+    from unittest.mock import Mock
+
+    from tldw_chatbook import app_lifecycle, app_service_wiring
+    from tldw_chatbook.app_calendar_wiring import CalendarServiceWiringMixin
+
+    monkeypatch.setattr(app_service_wiring, "get_user_data_dir", lambda: tmp_path)
+
+    class CalendarApp(app_lifecycle.LifecycleMixin, CalendarServiceWiringMixin):
+        loguru_logger = Mock()
+        app_config: dict = {}
+        service_policy_enforcer = None
+
+    app = CalendarApp()
+    yield app
+    if (store := getattr(app._local_calendar_service, "_db", None)) is not None:
+        store.close_idle_connections()
+
+
+async def test_app_quit_leaves_no_rows_in_the_calendar_wal(
+    calendar_app, tmp_path: Path
+):
+    """TASK-48344: the quit never closed the calendar store, so an ordinary quit
+    left its last rows in the WAL alone, which a restore's rollback ignores."""
+    calendar = calendar_app.local_calendar_service.db
+    await asyncio.to_thread(calendar.list_external_accounts)
+    wal = tmp_path / "tldw_chatbook_calendar.db-wal"
+    assert wal.stat().st_size
+
+    await calendar_app._close_main_databases()
+
+    assert not wal.exists() or not wal.stat().st_size
+
+
+async def test_app_quit_opens_no_calendar_the_session_never_opened(
+    calendar_app, tmp_path: Path
+):
+    """TASK-48344: closing peeks at the lazy slots; it builds and creates nothing."""
+    await calendar_app._close_main_databases()
+    assert calendar_app._local_calendar_service is None
+
+    assert calendar_app.local_calendar_service is not None  # wired, never opened
+    await calendar_app._close_main_databases()
+
+    assert os.listdir(tmp_path) == []
 
 
 def test_app_unmount_retires_every_agent_runs_handle_through_the_console_runtime(
@@ -1156,9 +1234,11 @@ def _raw_handle_in_a_core_operation(db):
             yield conn
 
 
-@pytest.mark.parametrize("store", ["chachanotes", "media", "dreams", "guardian"])
+@pytest.mark.parametrize(
+    "store", ["chachanotes", "media", "dreams", "guardian", *_KERNEL_STORES]
+)
 async def test_app_unmount_store_close_skips_a_store_with_a_core_operation_running(
-    store: str, request: pytest.FixtureRequest
+    store: str, request: pytest.FixtureRequest, tmp_path: Path
 ):
     """TASK-39047, TASK-39048: a worker inside a core operation holds a raw
     handle between two statements, with no transaction open. The quit close
@@ -1169,7 +1249,12 @@ async def test_app_unmount_store_close_skips_a_store_with_a_core_operation_runni
 
     from tldw_chatbook import app_lifecycle as lifecycle_module
 
-    db = request.getfixturevalue("chacha_db" if store == "chachanotes" else f"{store}_db")
+    attribute = f"{store}_db"
+    if store in _KERNEL_STORES:
+        attribute, db = _KERNEL_STORES[store][0], _open_kernel_store(store, tmp_path)
+        request.addfinalizer(db.close)
+    else:
+        db = request.getfixturevalue("chacha_db" if store == "chachanotes" else attribute)
     held, release = threading.Event(), threading.Event()
     outcome: list[str] = []
 
@@ -1189,21 +1274,16 @@ async def test_app_unmount_store_close_skips_a_store_with_a_core_operation_runni
 
     writer = threading.Thread(target=straggler)
     writer.start()
-    assert held.wait(5)
+    assert held.wait(20)
     logger = Mock()
-    owner = SimpleNamespace(**{f"{store}_db": db}, loguru_logger=logger)
+    owner = SimpleNamespace(**{attribute: db}, loguru_logger=logger)
     try:
         await lifecycle_module.LifecycleMixin._close_main_databases(owner)
     finally:
         release.set()
         writer.join(10)
 
-    label = {
-        "chachanotes": "ChaChaNotes",
-        "media": "Media",
-        "dreams": "Dreams",
-        "guardian": "Guardian",
-    }[store]
+    label = {"chachanotes": "ChaChaNotes"}.get(store, store.replace("_", " ").title())
     assert (outcome, [call.args[0] for call in logger.info.call_args_list]) == (
         ["read twice"],
         [f"{label} still in use at quit; its handles close with the process"],

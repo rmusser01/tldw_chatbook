@@ -137,6 +137,14 @@ class CalendarServiceWiringMixin:
         return self._server_calendar_service
 
     @property
+    def opened_calendar_db(self) -> Any:
+        """The local Calendar store once opened, else ``None``; opens nothing.
+
+        For the quit-time close (TASK-48344), which must not create the file.
+        """
+        return getattr(self._local_calendar_service, "_db", None)
+
+    @property
     def local_calendar_service(self) -> Any:
         """The local Calendar service, built lazily with its trio (ADR-097)."""
         if self._local_calendar_service is None:
