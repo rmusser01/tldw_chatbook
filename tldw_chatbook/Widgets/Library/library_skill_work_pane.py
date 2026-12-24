@@ -183,6 +183,15 @@ class LibrarySkillWorkPane(LibrarySkillsListCanvas):
                 classes="destination-section",
                 markup=False,
             )
+            back_row = Horizontal(classes="ds-toolbar")
+            back_row.add_class("h-auto")
+            with back_row:
+                yield Button(
+                    "‹ Back",
+                    id="library-skill-builtin-back",
+                    classes="library-canvas-action",
+                    compact=True,
+                )
             actions = Horizontal(classes="ds-toolbar")
             actions.add_class("h-auto")
             with actions:
