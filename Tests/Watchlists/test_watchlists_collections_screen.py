@@ -3946,6 +3946,27 @@ async def test_a_tree_reload_keeps_the_rail_view_and_focus_on_its_entry():
         assert screen.focused is tree().query_one(node, Button)
 
 
+async def _settled_rail_screen(host, pilot):
+    """The screen, once its start-up load has rebuilt the rail and it is mounted.
+
+    A tree does not record or report changes until it is mounted. A user cannot
+    act before that but a test can: after a fixed pause, a slow machine may
+    still be mounting it.
+    """
+    screen = host.screen_stack[-1]
+
+    def settled() -> bool:
+        trees = screen.query("#wl-tree").results(WatchlistTree)
+        return (
+            bool(screen._tree_watchlists)
+            and not screen._surface_refresh_draining
+            and any(tree.is_mounted for tree in trees)
+        )
+
+    assert await _wait_until(pilot, settled), "the rail did not settle"
+    return screen
+
+
 @pytest.mark.asyncio
 async def test_rail_rebuild_keeps_tree_changes_the_screen_has_not_heard_yet():
     """The tree changes at once; the screen hears of it one message later.
@@ -3958,8 +3979,7 @@ async def test_rail_rebuild_keeps_tree_changes_the_screen_has_not_heard_yet():
     app.watchlist_bundle_service.create("Morning AI Brief", tags=["ai"])
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
-        await pilot.pause(0.2)
-        screen = host.screen_stack[-1]
+        screen = await _settled_rail_screen(host, pilot)
         workbench = screen.query_one(WatchlistsWorkbench)
         views: list[tuple] = []
 
@@ -3977,7 +3997,7 @@ async def test_rail_rebuild_keeps_tree_changes_the_screen_has_not_heard_yet():
                 )
 
         screen.call_next(change_then_rebuild_twice)
-        await pilot.pause(0.2)
+        assert await _wait_until(pilot, lambda: len(views) == 2)
 
         assert views == [(frozenset({1}), frozenset({"all"}), "ai")] * 2
 
@@ -3994,8 +4014,7 @@ async def test_rail_rebuild_prefers_the_screen_over_a_tree_nobody_changed():
     app.watchlist_bundle_service.create("Morning AI Brief", tags=["ai"])
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
-        await pilot.pause(0.2)
-        screen = host.screen_stack[-1]
+        screen = await _settled_rail_screen(host, pilot)
         screen._tree_expanded_watchlist_ids = frozenset({1})
         screen._tree_expanded_root_kinds = frozenset({"all"})
         screen._tree_active_tag = "ai"
@@ -4014,8 +4033,7 @@ async def test_a_recovery_rail_stays_blank_but_the_unheard_change_is_kept():
     app.watchlist_bundle_service.create("Morning AI Brief", tags=["ai"])
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
-        await pilot.pause(0.2)
-        screen = host.screen_stack[-1]
+        screen = await _settled_rail_screen(host, pilot)
         assert screen.active_section == "items"
         screen.query_one("#wl-tree", WatchlistTree).expanded = frozenset({1})
 

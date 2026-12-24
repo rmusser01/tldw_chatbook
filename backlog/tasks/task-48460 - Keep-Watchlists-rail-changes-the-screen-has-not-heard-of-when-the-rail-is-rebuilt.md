@@ -46,6 +46,8 @@ Always seeding from the mounted tree was rejected: a tree built during Read reco
 
 Reproduced on dev 9d1b9c7283 on 2026-12-23 for all three values. The new tests are in `Tests/Watchlists/test_watchlists_collections_screen.py`. `Tests/UI/test_watchlists_destination_shell.py` lacks the shared-profile marker on dev, so it was run with the marker added locally: three tree tests fail there with and without this change, and `test_a_background_tree_reload_updates_the_first_run_copy_in_place` fails now and then on both.
 
+CI on 2026-12-24 failed `test_a_recovery_rail_stays_blank_but_the_unheard_change_is_kept` once. The fault was in the test: its fixed 0.2 s pause could end while the start-up reload's new rail was still mounting, and a tree does not record or report changes until it is mounted. Forcing that order reproduced the same failure. The three tests now wait for the settled rail. A click cannot hit this, because the tree handles it only after mounting.
+
 Known and unchanged: `TreeExpansionChanged` carries both expansion sets, so opening a root on the blank recovery rail still clears the remembered watchlist expansion.
 
 Files: `watchlist_tree.py`, `watchlists_collections_screen.py` (one line shorter).
