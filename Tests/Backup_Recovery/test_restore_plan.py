@@ -859,10 +859,12 @@ def test_shipped76_archive_stages_installed_schema_without_changing_source(
     from contextlib import closing
 
     from Tests.Backup_Recovery.test_chachanotes_native76_compatibility import (
-        _assert_legacy_queue_quarantine,
         _checkpoint_state,
         _owner,
         _shipped76,
+    )
+    from Tests.DB.test_chachanotes_v77_agent_chat_starts_migration import (
+        _assert_legacy_queue_quarantine,
     )
     from tldw_chatbook.Backup_Recovery import sqlite_validation as validation
     from tldw_chatbook.Backup_Recovery.restore_plan import plan_restore
@@ -909,6 +911,10 @@ def test_shipped76_archive_stages_installed_schema_without_changing_source(
     for row in after:
         assert {row.pop(column) for column in added} == {None}, added
     assert after == before
+    # Likewise messages (attachment_display_name in 15616628ee).
+    added = set(restored_messages[0]) - set(messages[0])
+    for row in restored_messages:
+        assert {row.pop(column) for column in added} <= {None}, added
     assert restored_messages == messages
     assert all(index in restored_indexes for index in indexes)
     with closing(sqlite3.connect(path)) as connection:

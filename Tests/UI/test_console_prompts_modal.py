@@ -109,7 +109,9 @@ def _detail(
     identifier: str = "prompt-1",
     version: int = 4,
 ) -> dict[str, Any]:
-    if definition is None:
+    # A legacy record has no definition; one that carries an authored definition
+    # opens read-only (148efd3b32).
+    if definition is None and prompt_format != "legacy":
         definition = _definition(
             "block_recipe" if artifact_type == "recipe" else "block_prompt"
         )

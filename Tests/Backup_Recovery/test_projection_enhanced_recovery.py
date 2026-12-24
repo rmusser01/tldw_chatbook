@@ -68,6 +68,13 @@ startup = storage._startups.pop((os.getpid(),str(root)),None)
 if startup is not None: startup.close()
 authority = admission_authority(root)
 authority.register('profile',(selector.parent,data))
+if route=='fresh':
+ from tldw_chatbook.Backup_Recovery.control_records import bind_profile
+ reader_directory=base/'reader';reader_directory.mkdir(mode=0o700)
+ reader_config=reader_directory/'config.toml'
+ reader_config.write_text(selector.read_text());reader_config.chmod(0o600)
+ authority.register('reader',(reader_directory,))
+ bind_profile(root,reader_config,('profile','reader'),root/'admission')
 control = base/'operation';control.mkdir(mode=0o700)
 register_pending(root,'restore',('profile',),control,(selector,))
 with authority.maintenance(('profile',),3) as session:
@@ -119,7 +126,13 @@ del service.embeddings.create_embeddings_async
 assert asyncio.run(service.search('source',search_type='semantic',include_citations=False,score_threshold=-1))
 print('durable enhanced reopen')
 """
- result=subprocess.run([sys.executable,'-c',child,str(media.db_path)],capture_output=True,text=True,timeout=25)
+ command=[sys.executable,'-c',child,str(media.db_path)]
+ # This synthetic activation has no committed restore journal, so a new app
+ # cannot start under that selector. A separately launched owner must still
+ # reopen the same on-disk projection from its durable proof.
+ refused=subprocess.run(command,capture_output=True,text=True,timeout=120)
+ assert refused.returncode!=0 and 'replacement_identity_unverified' in refused.stderr,refused.stderr[-5000:]
+ result=subprocess.run(command,env={**os.environ,'TLDW_CONFIG_PATH':str(reader_config)},capture_output=True,text=True,timeout=120)
  assert result.returncode==0,result.stderr[-5000:]
  assert 'durable enhanced reopen' in result.stdout
 elif route == 'changed': media.execute_query('UPDATE Media SET content=?,version=version+1',('Changed contents retaining equal IDs and timestamps.',))
@@ -174,6 +187,8 @@ print('retired and reopened')
 '''
 
 
+# Above the limits in ``_run``; the light CI lane allows 180 s otherwise.
+@pytest.mark.timeout(600)
 @pytest.mark.parametrize(
     "route",
     [
@@ -196,4 +211,6 @@ print('retired and reopened')
     ],
 )
 def test_actual_enhanced_factory_recovery(tmp_path, route):
-    _run(tmp_path, route, "enhanced", script=_SCRIPT)
+    # ``fresh`` starts two more processes, each with its own 120 s limit.
+    timeout = 90 if route == "fresh" else 45
+    _run(tmp_path, route, "enhanced", script=_SCRIPT, timeout=timeout)

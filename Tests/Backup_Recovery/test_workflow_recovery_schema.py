@@ -155,20 +155,18 @@ def test_settled_removed_payload_tombstones_remain_valid_archive(tmp_path):
     assert validate_candidate(owner(), path, Event(), migrate=False) == ()
 
 
+# Three children of at most 600 s each.
+@pytest.mark.timeout(1800)
 def test_complete_backup_restore_and_rebackup_preserve_private_workflow_results(
     tmp_path,
 ):
     """Use the existing real complete-profile route with an actual workflow payload."""
-    import os
-    import subprocess
-    import sys
-    from pathlib import Path
-
     from Tests.Backup_Recovery.test_home_citation_retirement import _run
     from Tests.Backup_Recovery.test_temporary_media_capture import (
         _PUBLIC,
         _REOPEN,
         _RESTORE,
+        _run_restored,
     )
 
     setup = """
@@ -219,31 +217,11 @@ def test_complete_backup_restore_and_rebackup_preserve_private_workflow_results(
     )
     original = tmp_path / "original"
     original.mkdir()
-    _run(original, "temporary", "complete", script=public)
+    _run(original, "temporary", "complete", script=public, timeout=150)
     restored = tmp_path / "restored"
     restored.mkdir()
-    _run(restored, str(original / "home"), "isolated", script=restore)
-    environment = os.environ.copy()
-    environment.update(
-        HOME=str(restored / "home"),
-        USERPROFILE=str(restored / "home"),
-        XDG_CONFIG_HOME=str(restored / "config"),
-        XDG_DATA_HOME=str(restored / "data"),
-        TLDW_CONFIG_PATH=str(restored / "config" / "config.toml"),
-        TLDW_TEST_MODE="1",
-        TLDW_DISABLE_CONFIG_WATCH="1",
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", reopen],
-        cwd=Path(__file__).resolve().parents[2],
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=45,
-        check=False,
-    )
-    (tmp_path / "workflow-rebackup.log").write_text(result.stdout + result.stderr)
-    assert result.returncode == 0, result.stderr[-6000:] + result.stdout[-1000:]
+    _run(restored, str(original / "home"), "isolated", script=restore, timeout=150)
+    _run_restored(restored, reopen)
     assert (restored / "home" / "second.tldw-backup.zip").is_file()
 
 

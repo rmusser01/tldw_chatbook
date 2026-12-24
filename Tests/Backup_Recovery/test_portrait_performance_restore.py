@@ -1,5 +1,7 @@
 """Actual full-profile F9 capture, isolated restore and fresh installed app open."""
 
+import pytest
+
 from Tests.Backup_Recovery.native_package import (
     native_package as native_package,  # noqa: PLC0414 -- installed shared fixture
 )
@@ -57,7 +59,7 @@ _CHECK = r"""
    from tldw_chatbook.UI.Persona_Modules import portrait_regions
    images=QualificationImages();images.install()
    async def ready(predicate):
-    async with asyncio.timeout(20):
+    async with asyncio.timeout(60):
      while not predicate():await asyncio.sleep(.02)
    app.post_message(NavigateToScreen('ccp'));await ready(lambda:isinstance(app.screen,PersonasScreen))
    personas=app.screen
@@ -130,7 +132,7 @@ _CHECK = r"""
    from tldw_chatbook.Widgets.Console.console_character_picker_modal import ConsoleCharacterChoice
    from tldw_chatbook.Audio.speech_presentation import SpeechPresentation,SpeechPresentationOwner
    app.post_message(NavigateToScreen('chat'))
-   async with asyncio.timeout(20):
+   async with asyncio.timeout(60):
     while not isinstance(app.screen,ChatScreen):await asyncio.sleep(.02)
    await pilot.pause()
    chat=app.screen
@@ -146,6 +148,8 @@ _CHECK = r"""
 """
 
 
+# Includes the wheel build, which took 410 s at load 100.
+@pytest.mark.timeout(2400)
 def test_native_full_profile_preserves_six_frames_on_fresh_open(
     tmp_path, native_package
 ):

@@ -7,7 +7,10 @@ from threading import Event
 import pytest
 
 from Tests.Backup_Recovery.test_restore_plan import sealed
-from tldw_chatbook.Backup_Recovery.restore_plan import plan_restore
+from tldw_chatbook.Backup_Recovery.restore_plan import (
+    plan_restore,
+    required_rollback_dependencies,
+)
 from tldw_chatbook.Backup_Recovery.staging import stage_restore
 
 
@@ -143,11 +146,19 @@ def test_existing_synthetic_parent_keeps_required_missing_local_container(tmp_pa
         "local",
         (),
     )
+    destinations = {"root": destination, "child-root": destination / "a" / "skills"}
+    plan = plan_restore(
+        archive, mode="replace", destinations=destinations, target=target
+    )
+    # The preserved folder of the replaced file belongs in the safety copy; the
+    # restore screen selects it and reviews the restore again before staging.
+    assert required_rollback_dependencies(plan) == ("root",)
     plan = plan_restore(
         archive,
         mode="replace",
-        destinations={"root": destination, "child-root": destination / "a" / "skills"},
+        destinations=destinations,
         target=target,
+        safety_scope=("root",),
     )
     assert destination / "a" in dict(plan.containers).values()
     stage = stage_restore(archive, plan, tmp_path / "work", Event())

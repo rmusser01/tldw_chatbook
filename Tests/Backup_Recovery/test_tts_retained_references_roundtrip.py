@@ -8,6 +8,8 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
 from Tests.Backup_Recovery.test_complete_roundtrip import (
     _CHILD_ENVIRONMENT_KEYS,
     _isolated_environment,
@@ -107,7 +109,8 @@ from tldw_chatbook.Backup_Recovery.archive_writer import write_archive
 from tldw_chatbook.Backup_Recovery.runtime_maintenance import monitor_app
 from tldw_chatbook.Backup_Recovery import storage_admission
 async def main():
- app=TldwCli();monitoring=asyncio.create_task(monitor_app(app));cancel=threading.Event();watchdog=asyncio.get_running_loop().call_later(50,cancel.set)
+ # Inside the child's cap (_run_profile_child): a loaded capture is slow, not hung (TASK-41116).
+ app=TldwCli();monitoring=asyncio.create_task(monitor_app(app));cancel=threading.Event();watchdog=asyncio.get_running_loop().call_later(300 if sys.platform=='win32' else 540,cancel.set)
  try:
   seed=json.loads((fixture/'blob-seed.json').read_text());database=Path(seed['database'])
   assert selector.read_bytes().hex()==seed['config_hex']
@@ -257,6 +260,8 @@ from tldw_chatbook.TTS.backends.chatterbox_voice_manager import ChatterboxVoiceM
 async def main():
  app=TldwCli()
  try:
+  # This fixture explicitly selects a Research path; initialize its lazy store.
+  assert app.local_research_service.list_sessions()==[]
   source=fixture/'loose-source.wav'
   with wave.open(str(source),'wb') as output:
    output.setnchannels(1);output.setsampwidth(2);output.setframerate(8000);output.writeframes(b'\x29\x00'*800)
@@ -293,7 +298,8 @@ from tldw_chatbook.Backup_Recovery.archive_writer import write_archive
 from tldw_chatbook.Backup_Recovery.runtime_maintenance import monitor_app
 from tldw_chatbook.Backup_Recovery import storage_admission
 async def main():
- app=TldwCli();monitoring=asyncio.create_task(monitor_app(app));cancel=threading.Event();watchdog=asyncio.get_running_loop().call_later(50,cancel.set)
+ # Inside the child's cap (_run_profile_child): a loaded capture is slow, not hung (TASK-41116).
+ app=TldwCli();monitoring=asyncio.create_task(monitor_app(app));cancel=threading.Event();watchdog=asyncio.get_running_loop().call_later(300 if sys.platform=='win32' else 540,cancel.set)
  try:
   seed=json.loads((fixture/'voice-seed.json').read_text());source_root=Path(seed['root']);assert tree(source_root)==seed['tree']
   assert selector.read_bytes().hex()==seed['config_hex']
@@ -463,6 +469,8 @@ def _environment(root: Path, *, with_voice_root: bool) -> dict[str, str]:
     return environment
 
 
+# Each child fails on a hang by itself; the sum of slow children is no defect.
+@pytest.mark.timeout(1500)
 def test_canonical_tts_reference_blob_restores_with_fresh_native_getters(tmp_path):
     root = tmp_path.resolve()
     environment = _environment(root, with_voice_root=False)
@@ -476,6 +484,8 @@ def test_canonical_tts_reference_blob_restores_with_fresh_native_getters(tmp_pat
     assert evidence["blocked_network_attempts"] == 0
 
 
+# Each child fails on a hang by itself; the sum of slow children is no defect.
+@pytest.mark.timeout(1500)
 def test_deferred_loose_voice_retains_catalog_and_wav_without_binding(tmp_path):
     root = tmp_path.resolve()
     environment = _environment(root, with_voice_root=True)

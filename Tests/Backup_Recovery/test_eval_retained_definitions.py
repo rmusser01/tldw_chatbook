@@ -1,10 +1,6 @@
 """Completed local generations retain inactive eval sources across rebackup."""
 
 import json
-import os
-import subprocess
-import sys
-from pathlib import Path
 from textwrap import indent
 from threading import Event
 
@@ -16,13 +12,10 @@ from Tests.Backup_Recovery.test_temporary_media_capture import (
     _PUBLIC,
     _REOPEN,
     _RESTORE,
+    _run_restored,
 )
 
 helper_resource_root = recovery_fixtures.helper_resource_root
-
-# Windows startup/setup already uses over 30s of the 45s parent budget.
-# Keep the separate 30s capture watchdog while allowing cold startup.
-_FULL_APP_CHILD_TIMEOUT = 90 if os.name == "nt" else 45
 
 
 def _replace(source, old, new):
@@ -115,6 +108,9 @@ if owned_temp is not None:
 )
 
 
+# Below the 20 minutes of the Eval recovery job. A slow runner can still reach the job
+# limit first, because the other files of that job need up to 10 minutes.
+@pytest.mark.timeout(900)
 def test_complete_rebackup_retains_eval_after_source_and_candidate_removal(tmp_path):
     original = tmp_path / "original"
     original.mkdir()
@@ -123,33 +119,18 @@ def test_complete_rebackup_retains_eval_after_source_and_candidate_removal(tmp_p
         "temporary",
         "complete",
         script=_RETAIN_PUBLIC,
-        timeout=_FULL_APP_CHILD_TIMEOUT,
+        timeout=150,
     )
     restored = tmp_path / "restored"
     restored.mkdir()
-    _run(restored, str(original / "home"), "isolated", script=_RETAIN_RESTORE)
-    environment = os.environ.copy()
-    environment.update(
-        HOME=str(restored / "home"),
-        USERPROFILE=str(restored / "home"),
-        XDG_CONFIG_HOME=str(restored / "config"),
-        XDG_DATA_HOME=str(restored / "data"),
-        TLDW_CONFIG_PATH=str(restored / "config" / "config.toml"),
-        TLDW_TEST_MODE="1",
-        TLDW_DISABLE_CONFIG_WATCH="1",
+    _run(
+        restored,
+        str(original / "home"),
+        "isolated",
+        script=_RETAIN_RESTORE,
+        timeout=150,
     )
-    result = subprocess.run(
-        [sys.executable, "-c", _RETAIN_REOPEN],
-        cwd=Path(__file__).resolve().parents[2],
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=_FULL_APP_CHILD_TIMEOUT,
-    )
-    (tmp_path / "reopen.log").write_text(result.stdout + result.stderr)
-    assert result.returncode == 0, result.stderr[-6000:] + result.stdout[-1000:]
-    assert "retired and reopened" in result.stdout
+    _run_restored(restored, _RETAIN_REOPEN)
 
 
 @pytest.fixture(scope="module")

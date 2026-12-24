@@ -104,10 +104,12 @@ def _read_captured_media(scope, path, limit, cancel):
         if before.st_mode & 0o077 or before.st_size > limit:
             raise ValueError("temporary_capture_member_limit")
         _check(cancel)
-        payload = stream.read(limit + 1)
+        # Not ``limit``: Python allocates the whole buffer first, and Linux
+        # refuses the 256 GiB of ArchiveLimits.member_bytes.
+        payload = stream.read(before.st_size + 1)
         _check(cancel)
         if (
-            len(payload) > limit
+            len(payload) != before.st_size
             or _identity(before) != _identity(os.fstat(stream.fileno()))
             or _identity(before) != _identity(os.stat(path, follow_symlinks=False))
         ):

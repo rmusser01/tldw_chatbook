@@ -39,10 +39,10 @@ if route.startswith('graph'):
  item=adapters['db.chachanotes.primary'].discover(config)[0]
  assert ('profile:unused:notes.file_notes' in item.dependencies)==(route=='graph_referenced'),item
  item=adapters['db.library_collections'].discover(config)[0]
- expected=('profile:unused:config',)+(('profile:unused:db.chachanotes.primary',) if route=='graph_referenced' else ())
- assert item.dependencies==expected,item
+ # ADR-380: memberships are kept as references and survive without their targets.
+ assert item.dependencies==('profile:unused:config',),item
  if route=='graph_referenced':
-  assert adapters[item.owner].validate_dependencies(item,item.path,{})==('dependency_unavailable',)
+  assert adapters[item.owner].validate_dependencies(item,item.path,{})==()
 elif route.startswith('video'):
  from tldw_chatbook.Video_Generation.video_store import VideoStore
  from tldw_chatbook.Backup_Recovery.config_adapter import recovery_adapters
@@ -193,15 +193,19 @@ print('retired and reopened')
 
 
 # TASK-40306: a fixed 20 s cancel failed loaded runs that were only slow (about
-# 22 s alone). The child's cancel now fires 15 s before this hang budget, so a
-# real hang still unwinds the capture and its cleanup before the parent kills it.
-_FRESH_TIMEOUT = 240
+# 22 s alone). ``_run`` kills the child after this long without CPU use, or after
+# four times as long in all. The child's cancel fires 60 s before that, so a slow
+# capture still unwinds with its cleanup (TASK-48417).
+_FRESH_TIMEOUT = 150
 
 
+@pytest.mark.timeout(900)
 def test_fresh_app_complete_public_capture_preserves_real_bytes_and_resumes(
     tmp_path, monkeypatch
 ):
-    monkeypatch.setenv("FRESH_CAPTURE_DEADLINE", str(time.time() + _FRESH_TIMEOUT - 15))
+    monkeypatch.setenv(
+        "FRESH_CAPTURE_DEADLINE", str(time.time() + 4 * _FRESH_TIMEOUT - 60)
+    )
     _run(tmp_path, "fresh", "complete", script=_FRESH, timeout=_FRESH_TIMEOUT)
 
 

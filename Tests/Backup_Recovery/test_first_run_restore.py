@@ -1,5 +1,7 @@
 """A real first-launch Welcome screen can restore an installed native archive."""
 
+import pytest
+
 from Tests.Backup_Recovery.native_package import (
     native_package as native_package,  # noqa: PLC0414
 )
@@ -88,7 +90,8 @@ async def main():
    plan=screen._restore_plan
    note_path=next(path for logical_id,path in plan.restore if 'db.chachanotes.primary' in logical_id)
    screen.query_one('#backup-start-restore',Button).focus();await pilot.press('enter')
-   async with asyncio.timeout(90):
+   # A whole restore: a loaded machine is slow, not hung (TASK-41116).
+   async with asyncio.timeout(540):
     while True:
      state=app.recovery_service.current()
      if state and state['kind']=='restore' and state['state']!='running':break
@@ -109,6 +112,8 @@ print('retired and reopened')
 """
 
 
+# Includes the wheel build, which took 410 s at load 100.
+@pytest.mark.timeout(2400)
 def test_first_launch_welcome_restores_isolated_native_profile(
     tmp_path, native_package
 ):

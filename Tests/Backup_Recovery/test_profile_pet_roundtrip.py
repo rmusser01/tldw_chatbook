@@ -87,7 +87,8 @@ from tldw_chatbook.Backup_Recovery import storage_admission
 from tldw_chatbook.Backup_Recovery.archive_writer import write_archive
 async def main():
  app=TldwCli();monitoring=asyncio.create_task(monitor_app(app))
- cancel=threading.Event();watchdog=asyncio.get_running_loop().call_later(50,cancel.set)
+ # Inside the child's cap (_run_profile_child): a loaded capture is slow, not hung (TASK-41116).
+ cancel=threading.Event();watchdog=asyncio.get_running_loop().call_later(300 if sys.platform=='win32' else 540,cancel.set)
  try:
   labels=('alpha','beta')
   before={label:json.loads((fixture/(label+'-pets.json')).read_text()) for label in labels}
@@ -209,7 +210,8 @@ print('FRESH_PROFILE_PETS_READ',selected_profile)
 _LEGACY = {"name": "Old shared pet", "happiness": 55, "hunger": 40, "energy": 60, "health": 88, "age": 9}
 
 
-@pytest.mark.timeout(1800 if os.name == "nt" else 900)
+# Each child fails on a hang by itself; the sum of slow children is no defect.
+@pytest.mark.timeout(1800 if os.name == "nt" else 1500)
 def test_each_profile_keeps_its_own_pets_through_backup_and_isolated_restore(tmp_path):
     """TASK-42000 AC#1, AC#3 (isolated restore) and AC#4."""
     root = tmp_path.resolve()

@@ -39,6 +39,9 @@ import logging
 async def main():
  app=TldwCli()
  try:
+  # This fixture explicitly selects a Research path; initialize its lazy store
+  # so the capture has the required file.
+  assert app.local_research_service.list_sessions()==[]
   root=get_user_data_dir();service=ModelArtifactService(managed_artifact_root(root))
   dependency=ArtifactRef('support','revision','fp32');primary=ArtifactRef('primary','revision','fp32')
   bodies=(b'dependency model bytes',b'primary model bytes',b'unselected model bytes')
@@ -76,7 +79,8 @@ from tldw_chatbook.Backup_Recovery.archive_writer import write_archive
 from tldw_chatbook.Backup_Recovery.runtime_maintenance import monitor_app
 from tldw_chatbook.Backup_Recovery import storage_admission
 async def main():
- app=TldwCli();monitoring=asyncio.create_task(monitor_app(app));cancel=threading.Event();watchdog=asyncio.get_running_loop().call_later(50,cancel.set)
+ # Inside the child's cap (_run_profile_child): a loaded capture is slow, not hung (TASK-41116).
+ app=TldwCli();monitoring=asyncio.create_task(monitor_app(app));cancel=threading.Event();watchdog=asyncio.get_running_loop().call_later(300 if sys.platform=='win32' else 540,cancel.set)
  try:
   seed=json.loads((fixture/'seed.json').read_text());source_root=Path(seed['user_root']);external=Path(seed['external'])
   default=preview_capture((selector,),options={'staging_parent':fixture})
@@ -198,6 +202,8 @@ asyncio.run(main())
 )
 
 
+# Each child fails on a hang by itself; the sum of slow children is no defect.
+@pytest.mark.timeout(1500)
 def test_selected_local_options_restore_with_passive_native_reads(tmp_path):
     root = tmp_path.resolve()
     for name in ("home", "xdg-config", "xdg-data", "cache", "tmp", "profile"):

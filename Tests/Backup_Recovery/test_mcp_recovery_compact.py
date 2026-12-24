@@ -85,8 +85,8 @@ async def run():
     visible_actions()
     if body.scroll_y==before:break
    assert body.scroll_y==body.max_scroll_y, 'keyboard traversal did not reach the bottom'
-   from rich.text import Text
-   assert compact(Text.from_markup(dialog.message).plain) in compact('\n'.join(rows[i] for i in sorted(rows)))
+   # The dialog renders its message literally (TASK-46190), so '[bold]' is painted too.
+   assert compact(dialog.message) in compact('\n'.join(rows[i] for i in sorted(rows)))
    await pilot.press('escape')
   await wait_for(pilot,lambda:app.screen is not dialog)
   assert not activation.allowed(witness['generation'],'mcp.local')
