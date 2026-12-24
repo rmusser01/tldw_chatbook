@@ -319,6 +319,12 @@ def _file_out_of_folder(root):
     (root / "moved").rename(root / "foo")
 
 
+def _rename_waits_for_another(root):
+    (root / "a" / "1").rename(root / "0")
+    (root / "a").rmdir()
+    (root / "x").rename(root / "a")
+
+
 def _other_file_into_folder(root):
     (root / "foo").unlink()
     (root / "foo").mkdir()
@@ -349,6 +355,10 @@ def test_undoing_a_rename_into_its_own_folder_keeps_the_users_file(tmp_path):
         ({"foo/a.txt": _BODY}, _file_out_of_folder),
         ({"foo/a.txt": _BODY, "foo/b.txt": "b\n"}, _file_out_of_folder),
         ({"foo": "before\n", "x.py": _BODY}, _other_file_into_folder),
+        (
+            {"a/1": _BODY, "x": "another file altogether\n" * 9},
+            _rename_waits_for_another,
+        ),
     ],
 )
 def test_undoing_the_whole_turn_still_reverses_a_file_folder_swap(
@@ -417,6 +427,57 @@ def test_undoing_a_nested_rename_never_deletes_through_a_symlinked_folder(tmp_pa
     assert not outcome.ok and "link" in outcome.error
     assert (root / "bar" / "main.sh").read_text() == _BODY
     assert (root / "foo").is_symlink()
+
+
+def test_a_rename_refused_over_a_linked_folder_changes_nothing(tmp_path):
+    def change(root):
+        (root / "made").mkdir()
+        (root / "x.txt").rename(root / "made" / "y.txt")
+
+    root, revert, paths = _swap_turn(tmp_path, {"x.txt": _BODY}, change)
+    (root / "made").rename(root / "mine")
+    (root / "made").symlink_to(root / "mine", target_is_directory=True)
+
+    [outcome] = revert(*paths)
+
+    assert not outcome.ok and "link" in outcome.error
+    assert not (root / "x.txt").exists()
+    assert (root / "mine" / "y.txt").exists()
+
+
+def test_file_names_are_never_read_as_git_patterns(tmp_path):
+    before = {":x": "colon\n", "a*b.txt": "star\n", "acb.txt": "other\n"}
+
+    def change(root):
+        for name in before:
+            (root / name).write_text("agent\n")
+
+    root, revert, paths = _swap_turn(tmp_path, before, change)
+    assert sorted(paths) == sorted(before)
+
+    outcomes = revert(":x", "a*b.txt")
+
+    assert all(o.ok for o in outcomes), outcomes
+    assert {name: (root / name).read_text() for name in before} == {
+        **before,
+        "acb.txt": "agent\n",
+    }
+
+
+def test_a_diff_never_includes_a_file_whose_name_matches_as_a_pattern(tmp_path):
+    root = tmp_path / "diff"
+    root.mkdir()
+    names = ("a*b.txt", "acb.txt")
+    repo = ShadowRepoService(data_dir=tmp_path / "diff-appdata").repo_for_root(root)
+    shas = []
+    for text in ("before\n", "after\n"):
+        for name in names:
+            (root / name).write_text(text)
+        shas.append(repo.snapshot(text.strip()))
+
+    diff = repo.diff_text(*shas, "a*b.txt")
+
+    assert "a*b.txt" in diff and "acb.txt" not in diff
 
 
 @pytest.mark.parametrize("partial", ["file", "empty folder"])

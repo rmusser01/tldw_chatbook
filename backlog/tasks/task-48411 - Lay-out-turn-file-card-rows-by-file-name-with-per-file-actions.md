@@ -75,3 +75,11 @@ the row (Copy path, Undo this file) instead of a floating menu.
 Verified on a branch from dev 3be33fae3c, 2026-12-23: the card was rendered in the
 real Console screen under the test harness with real git changes, and the open button
 showed the chosen file in Change Review. It was not driven in a live terminal session.
+
+Review fixes after rebasing onto dev 45427609ce, 2026-12-24: the row tooltip escapes
+the path, so `app/[id]/page.tsx` shows whole. Undo All goes round again for a rename
+that another rename was blocking. A rename refused over a linked folder no longer
+brings the old file back first. The shadow repo passes file names to git literally, so
+`:x` can be restored and the diff of `a*b.txt` no longer includes `acb.txt`. The
+per-file undo button is disabled while an undo runs, and messages shared by both undos
+say "Undo" instead of "Undo All".

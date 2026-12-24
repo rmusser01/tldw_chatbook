@@ -1401,7 +1401,7 @@ It asks the same way and follows the same rules, but touches only that file,
 and its row is then marked **undone**. A later **Undo All** skips files that
 are already undone.
 
-An undo never deletes a file that isn't named in the confirmation. If the turn
+An undo never deletes a file that isn't part of the turn's changes. If the turn
 turned a file into a folder, or a folder into a file, undoing just the old file
 is refused while the new one is in the way; **Undo All** reverses both.
 

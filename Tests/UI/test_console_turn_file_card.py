@@ -11,6 +11,7 @@ from threading import Event
 import pytest
 from textual import on
 from textual.app import App, ComposeResult
+from textual.content import Content
 from textual.widgets import Button
 
 from Tests.agent_runs_owner import owned_agent_runs_db
@@ -1017,6 +1018,29 @@ async def test_narrow_card_elides_a_long_path_but_tooltip_keeps_it_whole():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["app/[id]/page.tsx", "src/a[/]b.py"])
+async def test_row_tooltip_shows_brackets_in_a_path_literally(path):
+    class _BracketProvider(_FakeProvider):
+        def changed_files(self, row):
+            from tldw_chatbook.Workspaces.change_tracking import ChangedFile
+
+            return [ChangedFile(path=path, status="M", adds=1, dels=1)]
+
+    provider = _BracketProvider()
+
+    class _BracketHost(App):
+        def compose(self) -> ComposeResult:
+            yield ConsoleTurnFileCard(
+                MARKER, "run-1", lambda: provider, id="card-under-test"
+            )
+
+    async with _BracketHost().run_test(size=(120, 40)) as pilot:
+        card = await _settled_card(pilot)
+        row = card.query_one(".console-turn-file-row", Button)
+        assert Content.from_markup(row.tooltip).plain == path
+
+
+@pytest.mark.asyncio
 async def test_settled_card_handles_already_undone_card_and_asserts_on_timeout():
     """Issue #4043: _settled_card succeeds on Undone cards and fails clearly on timeout."""
     import json
@@ -1211,6 +1235,7 @@ async def test_undoing_one_file_marks_only_that_row():
 
         [event] = app.undo_requests
         assert (event.path, event.snapshot_id) == ("src/app/panel.py", 7)
+        assert card.query_one(".console-turn-file-undo-btn", Button).disabled
 
         card.finish_undo_all(success=True)
         await pilot.pause()
@@ -1237,6 +1262,7 @@ async def test_cancelled_file_undo_leaves_the_row_and_undo_all_alone():
         await pilot.pause()
         assert "undone" not in str(card.query(".console-turn-file-row")[0].render())
         assert not card.query_one(".console-turn-file-undo-all-btn", Button).disabled
+        assert not card.query_one(".console-turn-file-undo-btn", Button).disabled
 
 
 @pytest.mark.asyncio

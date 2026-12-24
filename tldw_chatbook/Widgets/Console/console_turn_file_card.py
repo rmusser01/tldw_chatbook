@@ -30,7 +30,7 @@ from tldw_chatbook.Chat.console_display_state import (
     split_unified_diff,
     turn_file_entries,
 )
-from tldw_chatbook.Utils.input_validation import validate_text_input
+from tldw_chatbook.Utils.input_validation import escape_markup, validate_text_input
 from tldw_chatbook.Widgets.glyph_fallback import resolve_glyph
 
 _CHEVRON_CLOSED = "▸"
@@ -499,7 +499,7 @@ class ConsoleTurnFileCard(Vertical):
                 # The row's own label is shortened to the card's width
                 # (spec §5) -- the tooltip always carries the FULL path so
                 # nothing is lost.
-                row.tooltip = entry.label
+                row.tooltip = escape_markup(entry.label)
                 diff_body = VerticalScroll(classes="console-turn-file-diff")
                 diff_body.display = False
                 line = Horizontal(
@@ -564,7 +564,7 @@ class ConsoleTurnFileCard(Vertical):
             "Undo this file",
             classes="console-turn-file-undo-btn",
             compact=True,
-            disabled=idx in self._reverted,
+            disabled=self._undo_in_flight or idx in self._reverted,
         )
         for button in (copy_btn, undo_btn):
             button.entry_index = idx
@@ -722,12 +722,6 @@ class ConsoleTurnFileCard(Vertical):
     def _sync_undone_rows(self) -> None:
         """Project the undone entries onto the rows and their actions."""
         self._undo_complete = len(self._reverted) == len(self._entries)
-        for button in self.query(".console-turn-file-undo-btn"):
-            if button.entry_index in self._reverted:
-                if button.has_focus:
-                    # Disabling the focused button would drop the keyboard.
-                    button.parent.more_button.focus()
-                button.disabled = True
         self._refresh_row_labels()
 
     async def _reload_undone(self) -> None:
@@ -754,7 +748,14 @@ class ConsoleTurnFileCard(Vertical):
             logger.opt(exception=True).warning("Turn file card undo state read failed.")
 
     def _sync_undo_button(self) -> None:
-        """Project card undo state onto the mounted header button."""
+        """Project card undo state onto the mounted undo buttons."""
+        for button in self.query(".console-turn-file-undo-btn"):
+            button.disabled = (
+                self._undo_in_flight or button.entry_index in self._reverted
+            )
+            if button.disabled and button.has_focus:
+                # A disabled button would keep the keyboard from the card.
+                button.parent.more_button.focus()
         buttons = list(self.query(".console-turn-file-undo-all-btn"))
         if not buttons:
             return

@@ -1126,7 +1126,7 @@ class ShadowRepo:
         Returns:
             Unified diff text (rename-aware), empty for no change.
         """
-        proc = self._run("diff", "-M", base, end, "--", path)
+        proc = self._run("diff", "-M", base, end, "--", f":(literal){path}")
         return str(proc.stdout)
 
     def file_bytes(self, commit: str, path: str) -> bytes | None:
@@ -1213,4 +1213,8 @@ class ShadowRepo:
             if not paths:
                 return
             with self._locked():
-                self._run("checkout", commit, "--", *paths)
+                # Literal: git reads ``*``, ``[`` or a leading ``:`` in a name
+                # as a pattern that can match other files.
+                self._run(
+                    "checkout", commit, "--", *(f":(literal){path}" for path in paths)
+                )

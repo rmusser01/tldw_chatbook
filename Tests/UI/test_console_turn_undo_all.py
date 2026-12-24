@@ -285,7 +285,7 @@ def test_undo_all_refusals_name_a_missing_root_and_a_late_run_as_folders(tmp_pat
     with pytest.raises(unavailable) as raised:
         _prepare(rootless)
     assert str(raised.value) == (
-        "Undo All is unavailable because a change snapshot has no folder."
+        "Undo is unavailable because a change snapshot has no folder."
     )
 
     root = tmp_path / "workspace"

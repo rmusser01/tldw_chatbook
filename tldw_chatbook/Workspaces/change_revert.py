@@ -73,6 +73,10 @@ class RevertPreflight:
     disk_state: dict[str, str] = field(default_factory=dict)
 
 
+class _InTheWayError(OSError):
+    """A restore was refused, before it changed anything, over what blocks it."""
+
+
 def _unsafe_reason(path: str) -> str | None:
     """Lexical traversal guard for caller-supplied paths.
 
@@ -216,43 +220,60 @@ def revert_paths(
     attempted = False
     # Created files go first, then renamed ones: where a file and a folder
     # swapped places, the new one has to leave before the old can come back.
-    for path in sorted(paths, key=_order):
-        unsafe = _unsafe_reason(path)
-        if unsafe is not None:
-            outcomes.append(RevertOutcome(path=path, ok=False, error=unsafe))
-            continue
-        change = changed.get(path)
-        if change is None:
-            outcomes.append(
-                RevertOutcome(
-                    path=path,
-                    ok=False,
-                    error="not part of this turn's changes",
+    # One rename can block another, so go round again for the files still in
+    # the way for as long as a pass gets further.
+    queue = sorted(paths, key=_order)
+    while queue:
+        blocked: list[RevertOutcome] = []
+        for path in queue:
+            unsafe = _unsafe_reason(path)
+            if unsafe is not None:
+                outcomes.append(RevertOutcome(path=path, ok=False, error=unsafe))
+                continue
+            change = changed.get(path)
+            if change is None:
+                outcomes.append(
+                    RevertOutcome(
+                        path=path,
+                        ok=False,
+                        error="not part of this turn's changes",
+                    )
                 )
-            )
-            continue
-        try:
-            attempted = True
-            if native is not None:
-                native.required_proven = False
-            if change.status == "A":
-                _guarded_uncreate(repo, root, baseline, path)
-            elif change.status == "R" and change.old_path:
-                old, new = Path(change.old_path), Path(path)
-                if new in old.parents or old in new.parents:
-                    _restore_nested_rename(repo, root, baseline, change.old_path, path)
-                else:
-                    _guarded_restore(repo, root, baseline, change.old_path)
+                continue
+            try:
+                attempted = True
+                if native is not None:
+                    native.required_proven = False
+                if change.status == "A":
                     _guarded_uncreate(repo, root, baseline, path)
-            else:
-                # M, D, and the verbatim rare letters all restore from B.
-                _guarded_restore(repo, root, baseline, path)
-            outcomes.append(RevertOutcome(path=path, ok=True))
-            reverted.append(path)
-        except Exception as exc:  # Native partial effects require snapshot.
-            if native is None and not isinstance(exc, (ChangeTrackingError, OSError)):
-                raise
-            outcomes.append(RevertOutcome(path=path, ok=False, error=str(exc)[:300]))
+                elif change.status == "R" and change.old_path:
+                    old, new = Path(change.old_path), Path(path)
+                    if new in old.parents or old in new.parents:
+                        _restore_nested_rename(
+                            repo, root, baseline, change.old_path, path
+                        )
+                    else:
+                        _refuse_linked_folders(root, path)
+                        _guarded_restore(repo, root, baseline, change.old_path)
+                        _guarded_uncreate(repo, root, baseline, path)
+                else:
+                    # M, D, and the verbatim rare letters all restore from B.
+                    _guarded_restore(repo, root, baseline, path)
+                outcomes.append(RevertOutcome(path=path, ok=True))
+                reverted.append(path)
+            except Exception as exc:  # Native partial effects require snapshot.
+                if native is None and not isinstance(
+                    exc, (ChangeTrackingError, OSError)
+                ):
+                    raise
+                refused = RevertOutcome(path=path, ok=False, error=str(exc)[:300])
+                (blocked if isinstance(exc, _InTheWayError) else outcomes).append(
+                    refused
+                )
+        if len(blocked) == len(queue):
+            outcomes += blocked
+            break
+        queue = [outcome.path for outcome in blocked]
 
     outcomes.sort(key=lambda outcome: list(paths).index(outcome.path))
 
@@ -298,7 +319,7 @@ def _require_clear(root: Path, path: str, leaving: str | None = None) -> None:
             not count as being in the way.
 
     Raises:
-        OSError: Another file or a folder with files in it is in the way.
+        _InTheWayError: Another file or a folder with files in it is in the way.
     """
     target = root / path
     ignored = None if leaving is None else root / leaving
@@ -307,13 +328,13 @@ def _require_clear(root: Path, path: str, leaving: str | None = None) -> None:
             p != ignored and (p.is_symlink() or not p.is_dir())
             for p in target.rglob("*")
         ):
-            raise OSError(f"a folder with files in it is now at {path}")
+            raise _InTheWayError(f"a folder with files in it is now at {path}")
     for parent in list(Path(path).parents)[:-1]:
         blocker = root / parent
         if blocker == ignored:
             continue
         if blocker.is_symlink() or (blocker.exists() and not blocker.is_dir()):
-            raise OSError(f"{parent.as_posix()} is no longer a folder")
+            raise _InTheWayError(f"{parent.as_posix()} is no longer a folder")
 
 
 def _guarded_restore(repo, root: Path, baseline: str, path: str) -> None:
