@@ -124,7 +124,14 @@ async def test_pending_decision_is_reachable_while_reading_history(size):
             )
         )
         try:
-            await until(lambda: app.controller._interrupt_host.pending_total() == 1)
+            await until(
+                lambda: (
+                    app.controller._interrupt_host.head_round_payload(
+                        "approval", app.target.id
+                    )
+                    is not None
+                )
+            )
             modal.refresh_projection()
             await pilot.pause()
             assert body.scroll_y == 0
