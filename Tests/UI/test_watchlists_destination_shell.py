@@ -1007,11 +1007,15 @@ async def test_notification_selection_survives_screen_recompose():
     screen.apply_navigation_context({"section": "notifications"})
 
     async with host.run_test(size=(180, 50)) as pilot:
+        pane = None
         for _ in range(20):
             await pilot.pause()
+            if not screen.query("#watchlists-notifications-pane"):
+                continue
             pane = screen.query_one("#watchlists-notifications-pane", NotificationsPane)
             if pane.notifications:
                 break
+        assert pane is not None, "the notifications pane never mounted"
         pane.select_notification_by_id("7")
         await pilot.pause()
         original_pane = pane
@@ -1019,10 +1023,15 @@ async def test_notification_selection_survives_screen_recompose():
         screen.refresh(recompose=True)
         for _ in range(20):
             await pilot.pause()
+            if not screen.query(
+                "#watchlists-notifications-pane #notifications-dismiss-button"
+            ):
+                continue
             pane = screen.query_one("#watchlists-notifications-pane", NotificationsPane)
             if pane is not original_pane:
                 break
 
+        assert pane is not original_pane, "the recompose never produced a new pane"
         assert pane.selected_notification == row
         assert screen.selected_entity["id"] == 7
         assert not pane.query_one("#notifications-mark-read-button", Button).disabled
@@ -1043,12 +1052,16 @@ async def test_watchlists_notifications_section_reads_real_client_inbox():
     host = WatchlistsContextHarness(screen)
 
     async with host.run_test(size=(180, 50)) as pilot:
+        pane = None
         for _ in range(20):
             await pilot.pause()
+            if not screen.query("#watchlists-notifications-pane"):
+                continue
             pane = screen.query_one("#watchlists-notifications-pane", NotificationsPane)
-            if pane.notifications:
+            if pane.notifications and screen.query("#notifications-local-ownership"):
                 break
 
+        assert pane is not None, "the notifications pane never mounted"
         assert [row["id"] for row in pane.notifications] == [inserted["id"]]
         assert pane.notifications[0]["title"] == "[b]Research complete[/b]"
         assert screen.query_one("#watchlists-backend-select", Select).disabled is True
@@ -1762,8 +1775,10 @@ async def test_saving_a_rule_edit_does_not_leave_a_phantom_form_open():
             await asyncio.sleep(0.02)
             await pilot.pause()
             settled_rules_pane = screen.query_one("#watchlists-rules-pane", RulesPane)
-            if not settled_rules_pane.show_rule_form and not screen.query(
-                "#rules-create-name"
+            if (
+                not settled_rules_pane.show_rule_form
+                and not screen.query("#rules-create-name")
+                and settled_rules_pane.query("#rules-table")
             ):
                 break
 
@@ -3750,7 +3765,8 @@ async def test_a_background_tree_reload_repaints_the_artifacts_scope_note():
         screen.active_section = "artifacts"
         for _ in range(1000):
             await pilot.pause(0.01)
-            if screen.query("#artifacts-scope-note"):
+            notes = screen.query("#artifacts-scope-note")
+            if notes and "Mroning AI Brief" in str(notes.first(Static).renderable):
                 break
 
         note = screen.query_one("#artifacts-scope-note", Static)
@@ -3933,7 +3949,7 @@ async def test_loader_results_landing_before_textual_flips_is_mounted_still_pain
         screen._request_surface_refresh(screen._SURFACE_HEADER)
         for _ in range(300):
             await pilot.pause(0.01)
-            if screen.query("#wc-loading-state"):
+            if screen.query("#wc-loading-state") and screen.query("#overview-loading"):
                 break
         assert screen.query("#wc-loading-state"), "precondition: rewound to loading"
         overview = screen.query_one("#watchlists-overview-pane", OverviewPane)
@@ -3965,8 +3981,8 @@ async def test_loader_results_landing_before_textual_flips_is_mounted_still_pain
 
             for _ in range(300):
                 await pilot.pause(0.01)
-                if screen.query("#wc-empty-state") and not screen.query(
-                    "#overview-loading"
+                if screen.query("#wc-empty-state") and screen.query(
+                    "#overview-first-run"
                 ):
                     break
 
@@ -4145,7 +4161,7 @@ async def test_section_loader_results_landing_in_the_mount_window_still_paint():
         screen.post_message(
             TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=watchlist["id"]))
         )
-        await pilot.pause()
+        await _wait_for_scope(pilot, screen, "watchlist")
         screen.active_section = "artifacts"
         artifacts = None
         for _ in range(300):
@@ -4205,7 +4221,9 @@ async def test_a_deep_linked_run_seeds_the_inspector_from_the_mount_window():
     async with host.run_test(size=(180, 50)) as pilot:
         for _ in range(300):
             await pilot.pause(0.01)
-            if screen.query("#watchlists-runs-pane"):
+            if screen.query("#watchlists-runs-pane") and screen.query(
+                "#watchlists-entity-inspector"
+            ):
                 break
         inspector = screen.query_one("#watchlists-entity-inspector", InspectorPane)
 
