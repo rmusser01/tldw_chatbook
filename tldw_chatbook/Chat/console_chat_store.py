@@ -7262,10 +7262,6 @@ class ConsoleChatStore(
             self._confirm_initial_reasoning_prefill_pin(
                 session_id, commit.reasoning_prefill_revision
             )
-        with self._preparation_lock:
-            reservation = self._first_identity_reservations.get(session_id)
-            if reservation is not None and reservation[1] == commit.identity:
-                self._first_identity_reservations.pop(session_id, None)
         session = self._session_or_raise(session_id)
         repository = getattr(
             self.persistence, "console_library_policy_repository", None
@@ -7347,6 +7343,7 @@ class ConsoleChatStore(
                 commit.identity.conversation_id,
                 session.library_policy_holder,
             )
+        # Retires the first-send reservation; openers waiting on it need it until here.
         self._finish_first_saved_owner(session, commit.identity)
 
     async def reconcile_durable_turn_settings(
