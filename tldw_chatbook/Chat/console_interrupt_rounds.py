@@ -3613,9 +3613,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
         requesting_kind = "unknown"
         requesting_parent: str | None = None
         requesting_task = ""
-        agent_db = getattr(
-            self.read_controller__agent_bridge(), "runs_db", None
-        ) or getattr(self.read_controller__agent_bridge(), "agent_runs_db", None)
+        agent_db = getattr(self.read_controller__agent_bridge(), "runs_db", None)
         get_run = getattr(agent_db, "get_run", None)
         if true_run_id and callable(get_run):
             try:

@@ -21,6 +21,7 @@ from Tests.Chat.test_console_skill_script_confirm import _FakeApp
 from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.Chat.console_agent_bridge import (
+    ConsoleAgentBridge,
     build_chat_create_tool_closures,
 )
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
@@ -538,6 +539,34 @@ def _routed_session(controller):
     )
 
 
+@pytest.fixture
+def preset_runs(real_db_controller, tmp_path):
+    """Attach a real bridge and return its run store, the owner of presets.
+
+    TASK-48443: these tests used a stand-in carrying ``agent_runs_db``, a name
+    the real bridge never had, so they passed while every preset was "unknown".
+    """
+    controller, _db = real_db_controller
+    runs = owned_agent_runs_db(tmp_path / "preset-runs.sqlite", client_id="presets")
+    controller._agent_bridge = ConsoleAgentBridge(
+        agent_runs_db=runs, store=controller.store, provider_gateway=object()
+    )
+    try:
+        yield runs
+    finally:
+        runs.close()
+
+
+def _add_preset(runs, name, **fields):
+    from tldw_chatbook.Agents.agent_models import AgentDefinition
+
+    runs.create_agent_definition(
+        AgentDefinition(
+            **{"name": name, "description": "d", "instructions": "i", **fields}
+        )
+    )
+
+
 def _prepared_execute(controller, payload):
     """Exercise actual preparation and an exact controller approval round."""
     from types import SimpleNamespace
@@ -556,17 +585,28 @@ def _prepared_execute(controller, payload):
         )
     controller._active_cancel_events[session.id] = Event()
     controller._active_assistant_message_ids[session.id] = "source-message"
-    bridge = controller._agent_bridge or SimpleNamespace()
-    bridge.live_primary_run_id = lambda conversation: "source-run"
-    bridge.runs_db = SimpleNamespace(
-        get_run=lambda run_id: {
-            "id": run_id,
-            "conversation_id": session.persisted_conversation_id,
-            "agent_kind": "primary",
-            "status": "running",
-        }
-    )
-    controller._agent_bridge = bridge
+    source_run = "source-run"
+    if isinstance(controller._agent_bridge, ConsoleAgentBridge):
+        source_run = controller._agent_bridge.runs_db.create_run(
+            conversation_id=session.persisted_conversation_id,
+            agent_kind="primary",
+            assistant_message_id="source-message",
+        )
+        controller._agent_bridge._live_primary_runs[
+            session.persisted_conversation_id
+        ] = source_run
+    else:
+        controller._agent_bridge = SimpleNamespace(
+            live_primary_run_id=lambda conversation: source_run,
+            runs_db=SimpleNamespace(
+                get_run=lambda run_id: {
+                    "id": run_id,
+                    "conversation_id": session.persisted_conversation_id,
+                    "agent_kind": "primary",
+                    "status": "running",
+                }
+            ),
+        )
     update_app(controller, app_config=_FAKE_APP_CONFIG)
     runtime = SimpleNamespace(_app=bound_app(controller))
     runtime._resolve_new_console_assistant = lambda workspace, settings: (
@@ -584,12 +624,12 @@ def _prepared_execute(controller, payload):
             controller.resolve_pending_chat_create(True, False, pending["request_id"])
 
     controller.set_pending_chat_create = approve
-    with use_run_id("source-run"):
+    with use_run_id(source_run):
         try:
             prepared = controller.prepare_agent_chat_create(
                 {
                     **payload,
-                    "source_run_id": "source-run",
+                    "source_run_id": source_run,
                     "source_message_id": "source-message",
                 }
             )
@@ -692,61 +732,69 @@ def test_execute_routing_override_builds_settings(real_db_controller, monkeypatc
     assert settings.model == "m2"
 
 
-def test_execute_routing_unknown_and_unrouted_preset(real_db_controller, monkeypatch):
+@pytest.mark.parametrize("tool", ["new_chat", "fork_chat"])
+@pytest.mark.parametrize(
+    "preset, kind",
+    [
+        ("ghost", "unknown_preset"),
+        ("off", "unknown_preset"),
+        ("cloudy", "preset_unrouted"),
+    ],
+)
+def test_execute_routing_refuses_unusable_preset_and_creates_nothing(
+    real_db_controller, preset_runs, monkeypatch, tool, preset, kind
+):
+    controller, db = real_db_controller
+    _routing(monkeypatch, enabled=False, allowlist=())
+    _app_config(monkeypatch)
+    session = _routed_session(controller)
+    session.persisted_conversation_id = controller.store.persistence.create_conversation(
+        conversation_title="S"
+    )
+    _add_preset(preset_runs, "cloudy")
+    _add_preset(preset_runs, "off", provider="llama_cpp", model="m1", enabled=False)
+
+    def chats():
+        with db.transaction() as cursor:
+            cursor.execute("SELECT id FROM conversations ORDER BY id")
+            stored = [row[0] for row in cursor.fetchall()]
+        return stored, [s.id for s in controller.store.sessions()]
+
+    before = chats()
+    payload = {"tool": tool, "session_id": session.id, "preset": preset}
+    execute = (
+        controller.execute_agent_chat_create
+        if tool == "fork_chat"
+        else lambda request: _prepared_execute(controller, request)
+    )
+    outcome = execute(payload)
+    assert not outcome["ok"] and outcome["kind"] == kind
+    assert chats() == before
+
+
+def test_preset_lookup_without_a_bridge_is_not_an_unknown_preset(
+    real_db_controller, monkeypatch
+):
+    controller, _db = real_db_controller
+    _routing(monkeypatch, enabled=False, allowlist=())
+    _app_config(monkeypatch)
+    session = _routed_session(controller)
+    controller._agent_bridge = None
+    with pytest.raises(RuntimeError, match="agent run store is unavailable"):
+        controller.execute_agent_chat_create(
+            {"tool": "fork_chat", "session_id": session.id, "preset": "localy"}
+        )
+
+
+def test_execute_routing_preset_rides_definition(
+    real_db_controller, preset_runs, monkeypatch
+):
     controller, db = real_db_controller
     _routing(monkeypatch, enabled=False, allowlist=())
     _app_config(monkeypatch)
     session = _routed_session(controller)
 
-    class _Bridge:
-        class agent_runs_db:
-            @staticmethod
-            def list_agent_definitions(enabled_only=True):
-                return [
-                    {"name": "cloudy", "description": "d", "instructions": "", "tool_allowlist": [], "model": "", "enabled": 1},
-                    {"name": "localy", "description": "d", "instructions": "", "tool_allowlist": [], "provider": "llama_cpp", "model": "m1", "enabled": 1},
-                ]
-
-    controller._agent_bridge = _Bridge()
-    out1 = _prepared_execute(
-        controller,
-        {
-            "tool": "new_chat",
-            "session_id": session.id,
-            "title": "N",
-            "opening_prompt": "",
-            "instructions": "",
-            "preset": "ghost",
-        },
-    )
-    assert not out1["ok"] and out1["kind"] == "unknown_preset"
-    out2 = _prepared_execute(
-        controller,
-        {
-            "tool": "new_chat",
-            "session_id": session.id,
-            "title": "N",
-            "opening_prompt": "",
-            "instructions": "",
-            "preset": "cloudy",
-        },
-    )
-    assert not out2["ok"] and out2["kind"] == "preset_unrouted"
-
-
-def test_execute_routing_preset_rides_definition(real_db_controller, monkeypatch):
-    controller, db = real_db_controller
-    _routing(monkeypatch, enabled=False, allowlist=())
-    _app_config(monkeypatch)
-    session = _routed_session(controller)
-
-    class _Bridge:
-        class agent_runs_db:
-            @staticmethod
-            def list_agent_definitions(enabled_only=True):
-                return [{"name": "localy", "description": "d", "instructions": "", "tool_allowlist": [], "provider": "llama_cpp", "model": "m1", "enabled": 1}]
-
-    controller._agent_bridge = _Bridge()
+    _add_preset(preset_runs, "localy", provider="llama_cpp", model="m1")
     conv = controller.store.persistence.create_conversation(conversation_title="R")
     session.persisted_conversation_id = conv
     db.add_message({"conversation_id": conv, "sender": "user", "content": "hi"})
@@ -758,6 +806,47 @@ def test_execute_routing_preset_rides_definition(real_db_controller, monkeypatch
     assert outcome["ok"], outcome
     settings = completed[0]["settings"]
     assert settings.provider == "llama_cpp" and settings.model == "m1"
+
+
+def test_fork_preset_params_win_over_config(
+    real_db_controller, preset_runs, monkeypatch
+):
+    """A fork keeps the preset's own values over a saved provider default."""
+    from tldw_chatbook import config
+    from tldw_chatbook.Chat.console_generation_settings_metadata import (
+        parse_console_generation_settings,
+    )
+
+    controller, db = real_db_controller
+    _routing(monkeypatch, enabled=False, allowlist=())
+    configured = {
+        **_FAKE_APP_CONFIG,
+        "chat_defaults": {"temperature": 0.9},
+        "console": {"provider_defaults": {"llama_cpp": {"temperature": 0.8}}},
+    }
+    monkeypatch.setattr(config, "load_settings", lambda: configured)
+    _add_preset(
+        preset_runs,
+        "tuned",
+        provider="llama_cpp",
+        model="m1",
+        params=(("max_tokens", 123), ("temperature", 0.2), ("top_p", 0.4)),
+    )
+    session = _routed_session(controller)
+    conv = controller.store.persistence.create_conversation(conversation_title="R")
+    session.persisted_conversation_id = conv
+    db.add_message({"conversation_id": conv, "sender": "user", "content": "hi"})
+    completed = []
+    controller.complete_agent_chat_create = lambda **kw: completed.append(kw)
+    outcome = controller.execute_agent_chat_create(
+        {"tool": "fork_chat", "session_id": session.id, "preset": "tuned"}
+    )
+    assert outcome["ok"], outcome
+    row = db.get_conversation_by_id(outcome["conversation_id"])
+    durable = parse_console_generation_settings(row["metadata"]).snapshot
+    for settings in (completed[0]["settings"], durable):
+        assert settings.temperature == 0.2
+        assert settings.top_p == 0.4 and settings.max_tokens == 123
 
 
 def test_execute_routing_snapshot_is_durable(real_db_controller, monkeypatch):
@@ -1245,9 +1334,8 @@ def test_prepared_new_chat_model_only_uses_destination_provider(
 
 
 def test_prepared_new_chat_preset_params_win_over_config_and_keep_destination_identity(
-    real_db_controller, monkeypatch
+    real_db_controller, preset_runs, monkeypatch
 ):
-    from types import SimpleNamespace
     from tldw_chatbook import config
 
     controller, db = real_db_controller
@@ -1258,21 +1346,13 @@ def test_prepared_new_chat_preset_params_win_over_config_and_keep_destination_id
         "console": {"provider_defaults": {"llama_cpp": {"temperature": 0.8}}},
     }
     monkeypatch.setattr(config, "load_settings", lambda: configured)
-    controller._agent_bridge = SimpleNamespace(
-        agent_runs_db=SimpleNamespace(
-            list_agent_definitions=lambda enabled_only: [
-                {
-                    "name": "tuned",
-                    "description": "d",
-                    "instructions": "preset persona must not ride",
-                    "tool_allowlist": [],
-                    "provider": "llama_cpp",
-                    "model": "m1",
-                    "enabled": 1,
-                    "params": {"temperature": 0.2, "top_p": 0.4, "max_tokens": 123},
-                }
-            ]
-        )
+    _add_preset(
+        preset_runs,
+        "tuned",
+        instructions="preset persona must not ride",
+        provider="llama_cpp",
+        model="m1",
+        params=(("max_tokens", 123), ("temperature", 0.2), ("top_p", 0.4)),
     )
     source = _routed_session(controller)
     result = _prepared_execute(
@@ -1328,7 +1408,6 @@ def child_new_chat_rig(real_db_controller, tmp_path):
     )
     controller._agent_bridge = SimpleNamespace(
         runs_db=runs,
-        agent_runs_db=runs,
         live_primary_run_id=lambda conversation: parent,
     )
     controller._active_cancel_events[source.id] = Event()

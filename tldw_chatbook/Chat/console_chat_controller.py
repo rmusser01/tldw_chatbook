@@ -17216,6 +17216,12 @@ class ConsoleChatController:
         except Exception:
             return False
 
+    def _enabled_agent_preset_row(self, name: str) -> dict[str, Any] | None:
+        """Return the enabled agent preset called ``name``, if there is one."""
+        from . import console_chat_create
+
+        return console_chat_create.enabled_agent_preset_row(self, name)
+
     def _resolve_new_chat_routing(self, settings, public):
         """Apply gated generation routing to the fresh destination snapshot."""
         provider, model, preset = (
@@ -17235,11 +17241,7 @@ class ConsoleChatController:
 
         definition = None
         if preset:
-            database = getattr(self._agent_bridge, "agent_runs_db", None)
-            rows = (
-                database.list_agent_definitions(enabled_only=True) if database else []
-            )
-            row = next((row for row in rows if row.get("name") == preset), None)
+            row = self._enabled_agent_preset_row(preset)
             if row is None:
                 raise RoutingError(
                     "unknown_preset",
@@ -17271,10 +17273,9 @@ class ConsoleChatController:
             config,
             provider=target.provider,
             model=target.model or None,
-            extra_sources=((dict(target.params),) if target.params else ()),
         )
-        # The resolver has already applied preset > configured sampling layers.
-        # Reapply that resolved result after the builder's lower-priority extras.
+        # The resolver has already applied preset > configured sampling layers,
+        # so its result goes on top of the builder's own defaults.
         routed = replace(routed, **dict(target.params))
         return replace(
             routed,

@@ -7,6 +7,20 @@ import contextlib
 from . import console_chat_controller as host
 
 
+def enabled_agent_preset_row(self, name: str) -> dict[str, host.Any] | None:
+    """Return the enabled agent preset called ``name``, if there is one."""
+    from tldw_chatbook.DB.base_db import operation_owned_connection
+
+    # A missing store must not look like a missing preset.
+    bridge = self._agent_bridge
+    if bridge is None:
+        raise RuntimeError("the agent run store is unavailable")
+    database = bridge.runs_db
+    with operation_owned_connection(database):
+        rows = database.list_agent_definitions(enabled_only=True)
+    return next((row for row in rows if row["name"] == name), None)
+
+
 def execute_agent_chat_create(
     self, payload: dict[str, host.Any]
 ) -> dict[str, host.Any]:
@@ -143,15 +157,7 @@ def execute_agent_chat_create(
         routing_cfg = _load_routing()
         preset_def = None
         if req_preset:
-            agent_db = getattr(self._agent_bridge, "agent_runs_db", None)
-            rows = (
-                agent_db.list_agent_definitions(enabled_only=True)
-                if agent_db is not None
-                else []
-            )
-            match = next(
-                (r for r in rows if str(r.get("name") or "") == req_preset), None
-            )
+            match = self._enabled_agent_preset_row(req_preset)
             if match is None:
                 return {
                     "ok": False,
@@ -185,18 +191,14 @@ def execute_agent_chat_create(
         except _RoutingError as exc:
             return {"ok": False, "kind": str(exc.code), "error": str(exc)}
         # Qodo round finding 2: the resolver's merged params (preset
-        # params above registry-entry params above defaults) ride the
-        # ADR-344 extra_sources seam so a routed chat keeps the
-        # preset/endpoint tuning, not just provider/model.
-        routed_settings = _build_settings(
-            app_config,
-            provider=target.provider,
-            model=target.model or None,
-            extra_sources=(
-                (dict(getattr(target, "params", None) or ()),)
-                if getattr(target, "params", None)
-                else ()
+        # params above registry-entry params above defaults) go on top of
+        # the builder's defaults, as in new_chat, so a routed chat keeps
+        # the preset/endpoint tuning, not just provider/model.
+        routed_settings = _dc_replace(
+            _build_settings(
+                app_config, provider=target.provider, model=target.model or None
             ),
+            **dict(target.params),
         )
 
     source_conv: str | None = None
