@@ -31,6 +31,8 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleRunStatus,
 )
 from tldw_chatbook.Chat.console_project_instructions import ProjectInstructionControlState
+from tldw_chatbook.Chat.console_remote_commands import ConsoleRemoteCommands
+from tldw_chatbook.Chat.console_remote_models import ConsoleHostIdentity, ConsoleTarget
 from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparationState
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
@@ -50,14 +52,19 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
         "temporary-dispatch",
         "postwrite",
         "prewrite",
+        "remote-hook",
+        "remote-native-postcommit",
     ],
 )
 async def test_accepted_setup_stop_retires_exact_owner(monkeypatch, tmp_path, window):
+    # A phone's Stop, sent while the desktop shows a different chat.
+    remote = window.startswith("remote-")
+    window = window.removeprefix("remote-")
     assert config_module.save_setting_to_cli_config(
         "console", "exchange_capture", False
     )
     async with _received_console_case(
-        monkeypatch, f"accepted-stop-{window}", durable=True
+        monkeypatch, f"accepted-stop-{'phone-' * remote}{window}", durable=True
     ) as case:
         _allow_second_turns(case.host)
         case.probe.release.set()
@@ -235,11 +242,11 @@ async def test_accepted_setup_stop_retires_exact_owner(monkeypatch, tmp_path, wi
                 for row in case.runtime._turn_custody.values()
             )
 
-        composer.load_draft("Stop this accepted turn")
+        # Prompt history skips a repeat of its last entry, and cases share it.
+        prompt = f"Stop this accepted turn ({'phone ' * remote}{window})"
+        composer.load_draft(prompt)
         composer.focus()
-        assert await _until(
-            lambda: store.session_draft(session_id) == "Stop this accepted turn", 5
-        )
+        assert await _until(lambda: store.session_draft(session_id) == prompt, 5)
         _send(case, "enter")
         try:
             # Windows native storage admission has measured up to 48.296s.
@@ -263,6 +270,9 @@ async def test_accepted_setup_stop_retires_exact_owner(monkeypatch, tmp_path, wi
             assert case.provider_calls == []
             if window in {"hook", "hook-lifecycle", "memory"}:
                 assert session_id not in controller._active_stream_tasks
+            if remote:
+                other = store.create_session(session_id="desktop-chat", ephemeral=True)
+                assert store.active_session_id == other.id
             if not temporary:
                 with sqlite3.connect(config_module.get_chachanotes_db_path()) as db:
                     accepted_version = db.execute(
@@ -292,7 +302,20 @@ async def test_accepted_setup_stop_retires_exact_owner(monkeypatch, tmp_path, wi
                 chain_task = chain_tasks[0]
                 assert chain_task in controller._maintenance_background
                 assert not chain_task.done()
-            if window in {
+            if remote:
+                host = ConsoleHostIdentity(server_epoch="epoch", console_id="console")
+                target = ConsoleTarget(
+                    **host.model_dump(),
+                    session_id=session_id,
+                    incarnation_id=case.session.incarnation_id,
+                    turn_id=controller._current_control_turn_id(session_id),
+                )
+                assert target.turn_id is not None
+                answer = await ConsoleRemoteCommands(case.runtime, host).execute(
+                    "stop", target, {}, "phone-stop"
+                )
+                assert answer["state"] == "accepted", answer
+            elif window in {
                 "hook",
                 "hook-lifecycle",
                 "memory",
@@ -412,6 +435,12 @@ async def test_accepted_setup_stop_retires_exact_owner(monkeypatch, tmp_path, wi
                         ).fetchone()[0]
                         == 0
                     )
+            if remote:
+                assert store.active_session_id == other.id
+                assert (
+                    controller.run_state_for(other.id).status is ConsoleRunStatus.IDLE
+                )
+                return
             if window in {"hook-lifecycle", "project-instructions"}:
                 # The synthetic hook and project fixtures also fail a plain
                 # Send. The other arms verify follow-up Send on this tab.
