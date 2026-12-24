@@ -1,3 +1,4 @@
+import asyncio
 import shutil
 
 import pytest
@@ -949,6 +950,12 @@ async def test_create_auto_includes_or_validates_unadded_folder_path(request, tm
             modal.query_one("#workspace-create-error", Static).renderable
         )
         assert len(registry.list_workspaces()) == 0
+
+        # Textual ignores repeat clicks until the button's active effect ends.
+        confirm = modal.query_one("#workspace-create-confirm", Button)
+        async with asyncio.timeout(5):
+            while confirm.has_class("-active"):
+                await pilot.pause(0.02)
 
         # Valid un-added path is automatically bound when clicking Create.
         modal.query_one("#workspace-create-folder-path", Input).value = str(project)

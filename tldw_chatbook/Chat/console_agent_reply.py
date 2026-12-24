@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from importlib import import_module
+
 from . import console_chat_controller as host
 from .console_ordinary_tree import run_ordinary_preparation as prepare
 
@@ -693,9 +695,8 @@ async def _run_agent_reply(
             review_owner=getattr(self, "_code_review", None),
             wake_authorization=wake_authorization,
         ):
-            from .console_review_delivery import compose_turn_review_provider
-
-            code_review_provider = await compose_turn_review_provider(
+            delivery = await host.asyncio.to_thread(import_module, ".console_review_delivery", __package__)
+            code_review_provider = await delivery.compose_turn_review_provider(
                 self,
                 session_id=session_id,
                 message=trusted_profile_user_message,

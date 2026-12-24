@@ -383,8 +383,11 @@ async def main():
         from tldw_chatbook.Chat import console_first_send_modules as warm
 
         omitted = json.loads(sys.argv[2])
-        assert set(omitted) <= set(warm.FIRST_SEND_MODULES)
+        assert set(omitted) <= set(warm.FIRST_SEND_MODULES + warm.SEND_PREPARATION_MODULES)
         warm.FIRST_SEND_MODULES = tuple(m for m in warm.FIRST_SEND_MODULES if m not in omitted)
+        warm.SEND_PREPARATION_MODULES = tuple(
+            m for m in warm.SEND_PREPARATION_MODULES if m not in omitted
+        )
         completed = []
         finish = app._finish_first_send_warmup
 
@@ -401,7 +404,14 @@ async def main():
             m for m, module in sys.modules.copy().items()
             if m.startswith("tldw_chatbook") and module is not None
         )
-        print("STARTUP_JSON:" + json.dumps({"ready": ready, "after": after}))
+        await asyncio.to_thread(warm.prepare_send_imports, "llama_cpp")
+        prepared = sorted(
+            m for m, module in sys.modules.copy().items()
+            if m.startswith("tldw_chatbook") and module is not None
+        )
+        print("STARTUP_JSON:" + json.dumps({
+            "ready": ready, "after": after, "prepared": prepared,
+        }))
 
 asyncio.run(main())
 """
@@ -751,7 +761,7 @@ def test_ssh_warmup_requires_a_saved_binding(monkeypatch, binding):
     monkeypatch.setattr(
         server, "prime_local_manifest_source", lambda: steps.append("prime")
     )
-    monkeypatch.setattr(warm, "seconds_since_user_input", lambda: float("inf"))
+    monkeypatch.setattr(warm, "seconds_since_navigation_input", lambda: float("inf"))
     monkeypatch.setattr(warm.importlib, "import_module", steps.append)
     warm.preimport_first_send_modules(app, app._finish_first_send_warmup)
     assert ("tldw_chatbook.Tools.remote_workspace_transport" in steps) is bool(binding)
@@ -784,7 +794,7 @@ def test_warmup_retires_the_workspace_read(request, monkeypatch):
         return present
 
     monkeypatch.setattr(db, "has_runtime_binding", check)
-    monkeypatch.setattr(warm, "seconds_since_user_input", lambda: float("inf"))
+    monkeypatch.setattr(warm, "seconds_since_navigation_input", lambda: float("inf"))
 
     def collect_steps():
         return list(warm._warmup_modules(app))
@@ -837,7 +847,7 @@ def test_real_import_completion_queues_one_ui_request_without_boot_freezes(
     monkeypatch.setattr(
         warm, "FIRST_SEND_MODULES", ("_real_first_send_step", "_missing_optional_step")
     )
-    monkeypatch.setattr(warm, "seconds_since_user_input", lambda: float("inf"))
+    monkeypatch.setattr(warm, "seconds_since_navigation_input", lambda: float("inf"))
     freezes = []
     # Both the old imported alias and the shared helper would expose an
     # accidental direct freeze. Real reclamation is tested in fresh children.
@@ -901,7 +911,7 @@ def test_the_warm_up_stops_on_quit_and_swallows_a_failed_import(monkeypatch):
 
     monkeypatch.setattr(warm.importlib, "import_module", fake_import)
     monkeypatch.setattr(warm, "freeze_long_lived_heap", frozen.append, raising=False)
-    monkeypatch.setattr(warm, "seconds_since_user_input", lambda: float("inf"))
+    monkeypatch.setattr(warm, "seconds_since_navigation_input", lambda: float("inf"))
     app = _PassApp(stop_after=3)
     warm.preimport_first_send_modules(app, app._finish_first_send_warmup)
 
@@ -926,7 +936,7 @@ def test_the_warm_up_parks_before_every_import_and_paces_each_gap(monkeypatch):
     app = _PassApp()
     clock = iter(float(n) * 0.1 for n in range(10_000))
     monkeypatch.setattr(warm.time, "monotonic", lambda: next(clock))
-    monkeypatch.setattr(warm, "seconds_since_user_input", lambda: float("inf"))
+    monkeypatch.setattr(warm, "seconds_since_navigation_input", lambda: float("inf"))
     monkeypatch.setattr(
         warm.importlib,
         "import_module",
@@ -966,7 +976,7 @@ def test_the_warm_up_parks_before_every_import_and_paces_each_gap(monkeypatch):
 
 
 def test_the_warm_up_waits_out_recent_input_then_parks_again(monkeypatch):
-    """No step starts within the input-quiet time of any input (TASK-33620.15.18).
+    """No step starts within the input-quiet time of navigation input (TASK-33620.15.18).
 
     A navigation takes the app's lock only when its click reaches the
     handler. Live (fix head d9320f721e, 160x45, idle host), the pass's park
@@ -976,7 +986,7 @@ def test_the_warm_up_waits_out_recent_input_then_parks_again(monkeypatch):
     window a click drew Library's first frame a paired median +9 ms later
     than without the warm-up (10 launches), keys +0.3 ms.
 
-    So before each step the warm-up waits until no input has arrived for
+    So before each step the warm-up waits until no navigation input has arrived for
     ``INPUT_QUIET_SECONDS``, then parks again for a navigation that started
     meanwhile. Negative control: with no recent input it waits for nothing.
     """
@@ -986,7 +996,7 @@ def test_the_warm_up_waits_out_recent_input_then_parks_again(monkeypatch):
     app = _PassApp()
     ages = iter([0.04, 0.12, float("inf")])  # a click 40 ms ago, then quiet
     monkeypatch.setattr(
-        warm, "seconds_since_user_input", lambda: next(ages, float("inf"))
+        warm, "seconds_since_navigation_input", lambda: next(ages, float("inf"))
     )
 
     class Clock:
@@ -1025,6 +1035,28 @@ def test_the_warm_up_waits_out_recent_input_then_parks_again(monkeypatch):
     assert app.events[6:8] == [("pause", 0.0), ("import", warm.FIRST_SEND_MODULES[1])]
 
 
+def test_steady_typing_allows_the_manifest_and_completion_handoff(monkeypatch):
+    """The daemon must return even if printable keys never stop."""
+    from tldw_chatbook.Chat import console_first_send_modules as warm
+    from tldw_chatbook.MCP import server
+    from tldw_chatbook.Utils import ui_responsiveness
+
+    app = _PassApp()
+    steps = []
+    monkeypatch.setattr(warm, "seconds_since_navigation_input", lambda: float("inf"))
+    monkeypatch.setattr(ui_responsiveness, "seconds_since_user_input", lambda: 0.0)
+    monkeypatch.setattr(warm.importlib, "import_module", steps.append)
+    monkeypatch.setattr(
+        server, "prime_local_manifest_source", lambda: steps.append("manifest")
+    )
+    monkeypatch.setattr(
+        warm.time, "sleep", lambda _: pytest.fail("waited on steady typing")
+    )
+    warm._warm_first_send(app, app._finish_first_send_warmup)
+    assert steps == [*warm.FIRST_SEND_MODULES, "manifest"]
+    assert app.events[-1][0] == "callback"
+
+
 def test_quit_stops_the_warm_up_while_it_waits_out_input(monkeypatch):
     """Quitting ends the input wait at once, whatever the user does (TASK-33620.15.18).
 
@@ -1039,7 +1071,7 @@ def test_quit_stops_the_warm_up_while_it_waits_out_input(monkeypatch):
     app = _PassApp(stop_after=3)
     imported: list[str] = []
     frozen: list[str] = []
-    monkeypatch.setattr(warm, "seconds_since_user_input", lambda: 0.0)
+    monkeypatch.setattr(warm, "seconds_since_navigation_input", lambda: 0.0)
 
     class Clock:
         @staticmethod
@@ -1202,9 +1234,15 @@ def test_send_guard_requires_the_reply_steps_transitive_warm_closure(
         _warm_at_ui_ready(startup_outcome),
         _covered_by_the_warm_up(startup_outcome),
     )
+    # Remove one dependency at each boundary in the same fresh process.
+    # The ordinary tool preview was cold on the UI loop in the PTY trace.
+    preview = "tldw_chatbook.Chat.console_tool_surface_preview"
+    assert preview not in startup_outcome["after"]
+    assert preview in startup_outcome["prepared"]
     omitted = _mounted_pass_outcome(
-        tmp_path, ("tldw_chatbook.Chat.console_agent_reply",)
+        tmp_path, ("tldw_chatbook.Chat.console_agent_reply", preview)
     )
+    assert preview not in omitted["prepared"]
     assert (
         _not_warmed(
             record, _warm_at_ui_ready(omitted), _covered_by_the_warm_up(omitted)
@@ -1347,7 +1385,9 @@ def test_cold_send_load_recorder_observes_module_scope_external_dependencies(
 
 
 @pytest.mark.asyncio
-async def test_a_harness_send_imports_nothing_lazy_beyond_the_list(startup_outcome):
+async def test_a_harness_send_imports_nothing_lazy_beyond_the_list(
+    startup_outcome, monkeypatch
+):
     """Each function-local send import is resident after stock startup and warming.
 
     The mounted harness's send (llama.cpp, a held gateway, no agent tools)
@@ -1367,9 +1407,18 @@ async def test_a_harness_send_imports_nothing_lazy_beyond_the_list(startup_outco
         until,
     )
 
+    from tldw_chatbook.Chat import console_first_send_modules as warm
+
     ready = _warm_at_ui_ready(startup_outcome)
     covered = _covered_by_the_warm_up(startup_outcome)
+    preparation_threads = []
+    prepare = warm.prepare_send_imports
 
+    def record_preparation(provider):
+        preparation_threads.append(threading.get_ident())
+        prepare(provider)
+
+    monkeypatch.setattr(warm, "prepare_send_imports", record_preparation)
     host, gateway, _timeline = build()
     async with host.run_test(size=(160, 45)) as pilot:
         with eager_tasks():
@@ -1388,6 +1437,8 @@ async def test_a_harness_send_imports_nothing_lazy_beyond_the_list(startup_outco
                 seen.clear()
                 press(host, "enter", "\r")
                 await until(gateway.validation_started.is_set)
+                assert preparation_threads
+                assert threading.get_ident() not in preparation_threads
                 gateway.validation_release.set()
                 await until(lambda: gateway.stream_calls == 1)
 
@@ -1549,3 +1600,26 @@ async def test_an_automatic_library_send_loads_only_the_two_library_modules_lazi
         "an Automatic send's UI-loop imports are no longer exactly the two "
         f"Library modules left lazy on 2026-10-31: {lazy}"
     )
+
+
+def test_manual_preparation_covers_live_first_send_imports(startup_outcome):
+    """Check both warm boundaries against the live PTY record (TASK-33620.15.56)."""
+    resident = set(startup_outcome["after"])
+    assert {
+        "tldw_chatbook.Agents.archive_recovery_tool_provider",
+        "tldw_chatbook.Agents.first_request_schemas",
+        "tldw_chatbook.Agents.first_request_window",
+        "tldw_chatbook.Agents.legacy_hook_ownership",
+        "tldw_chatbook.Backup_Recovery.dictionary_source_job",
+        "tldw_chatbook.Chat.console_change_review_read",
+        "tldw_chatbook.Chat.console_token_rate",
+        "tldw_chatbook.RAG_Search.simplified.active_config",
+    } <= resident
+    assert {
+        "tldw_chatbook.Chat.console_gateway_reasoning",
+        "tldw_chatbook.Chat.console_compaction_native_prefill",
+        "tldw_chatbook.Chat.console_tool_surface_preview",
+        "tldw_chatbook.RAG_Search.scope_evidence",
+        "tldw_chatbook.Chat.console_external_file_search",
+        "tldw_chatbook.LLM_Management.llamacpp_connection",
+    } <= set(startup_outcome["prepared"])

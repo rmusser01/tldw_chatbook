@@ -1,7 +1,7 @@
 ---
 id: TASK-47146
 title: Defer unused Console first-send warmup imports
-status: In Progress
+status: Done
 assignee: ['@codex']
 created_date: '2026-12-16 13:34'
 labels: [console, performance]
@@ -97,4 +97,5 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 - Perf Guard exposed a stale voice benchmark split. Adapted the ownership and benchmark changes from #4307 (a6170cca8a). Reproduced a false retry conflict with independent note links and frozen uploads. Preserve those records and reject undo and research detail owners. Verified 33 references, 1,000 and 100,000 observations, and zero scans. 485 checks passed with one existing strict xfail retained per TASK-42659.
 - #4321 consolidates the remaining changes from #4304–#4307. Native file transfers use scoped SDK operations. The companion remains isolated. Preserved original names and bytes, exact replica inventory coverage and unrelated voice ownership controls.
 - All 25 HTTP/blob checks and 20 focused inventory, Library and voice cases passed. The upload index and identity tests reproduced dispatch before validation. Local review confirmed both fixes. ADR check covered by the existing Sync boundaries, with the SDK migration documented in Docs/Architecture/server-sync.md.
+- #4321 merged at 6c94ae77cb. Of 456 broader checks, 455 passed together and the remaining repository SQL scan passed alone in 425 seconds under contention. The final three local census runs and CI consistently showed 187 ordinary and 193 SSH modules within 203.
 <!-- SECTION:NOTES:END -->

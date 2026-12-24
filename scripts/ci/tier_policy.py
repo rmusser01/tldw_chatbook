@@ -57,6 +57,25 @@ CONSOLE_MESSAGE_DOM_ID_GUARD = "Tests/Architecture/test_console_message_dom_id_d
 #: it and the last key catches the rest. The contract checks that each module
 #: lands on a key listing it; Tests/CI/test_tiered_ci.py checks the key order.
 CTRL_S_BINDING_CONTRACT = "Tests/Architecture/test_ctrl_s_binding_contract.py"
+FIRST_SEND_GUARDS = {
+    "Tests/Chat/test_console_first_send_review_imports.py": (
+        "tldw_chatbook/Chat/console_agent_",
+        "tldw_chatbook/Chat/console_code_review",
+        "tldw_chatbook/Chat/console_review_",
+        "tldw_chatbook/Agents/code_review",
+        "tldw_chatbook/Agents/agent_lesson_promotion.py",
+        "tldw_chatbook/Chat/console_received_dispatch.py",
+        "tldw_chatbook/Chat/console_first_send_modules.py",
+    ),
+    "Tests/Performance/test_first_send_warmup_gc_overlap.py": (
+        "tldw_chatbook/Utils/ui_responsiveness.py",
+        "tldw_chatbook/Utils/text_selection_crash_guard.py",
+        "tldw_chatbook/Chat/console_first_send_modules.py",
+        "tldw_chatbook/UI/Console_Modules/transcript.py",
+        "tldw_chatbook/Widgets/Console/console_transcript.py",
+        "tldw_chatbook/app_idle_warmup.py",
+    ),
+}
 SUBSYSTEM_TESTS = {
     "tldw_chatbook/Chat/": [
         "Tests/Chat/test_chat_functions.py::test_chat_api_handler_matrix_strips_or_preserves_ephemeral_marker",
@@ -885,6 +904,9 @@ def select_changes(
         # importers still load (TASK-43230; it used to go broad).
         if subsystem and Path(path).suffix in {".py", ".tcss"}:
             targets.update(SUBSYSTEM_TESTS[subsystem])
+            targets.update(
+                guard for guard, inputs in FIRST_SEND_GUARDS.items() if path.startswith(inputs)
+            )
         if status != "D":
             targets.update(HARNESS_SUITES.get(path, ()))
         first = None

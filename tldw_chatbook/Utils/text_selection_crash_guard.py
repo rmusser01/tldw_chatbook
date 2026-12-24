@@ -468,6 +468,16 @@ class ThreadWorkerContextGuard:
 _USER_INPUT = (events.InputEvent, events.Paste)
 
 
+def _stamp_input(event: Message) -> None:
+    # Hover and ordinary typing cannot take a shell navigation shortcut.
+    # They still postpone heap maintenance, including at warm-up completion.
+    may_navigate = not (
+        isinstance(event, events.MouseMove)
+        or (isinstance(event, events.Key) and event.is_printable)
+    )
+    note_user_input(may_navigate=may_navigate)
+
+
 class UserInputTap:
     """App mixin: stamp each user input for the idle heap re-freeze (TASK-33620.15.3).
 
@@ -480,12 +490,12 @@ class UserInputTap:
 
     def post_message(self, message: Message) -> bool:
         if isinstance(message, _USER_INPUT):
-            note_user_input()
+            _stamp_input(message)
         return super().post_message(message)  # type: ignore[misc]
 
     async def on_event(self, event: events.Event) -> None:
         if isinstance(event, _USER_INPUT):
-            note_user_input()
+            _stamp_input(event)
         await super().on_event(event)  # type: ignore[misc]
 
 

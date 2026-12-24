@@ -410,6 +410,12 @@ async def _run_received_intent_bound(runtime, record, source):
                 from .console_runtime import _prepare_legacy_hook_import
 
                 _prepare_legacy_hook_import(runtime)
+                # The first native preparation read already owns a worker.
+                # Resolve the manual send's cold dependencies there before
+                # provider admission, without another task or provider call.
+                from .console_first_send_modules import prepare_send_imports
+
+                prepare_send_imports(intent.selection.provider_selection.provider)
             return read
         return owner.snapshot()
 

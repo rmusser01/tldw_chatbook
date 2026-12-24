@@ -1583,7 +1583,7 @@ def test_light_runner_deals_every_file_to_exactly_one_shard(monkeypatch):
         for index in range(total):
             calls = []
 
-            def fake_run(argv):
+            def fake_run(argv, calls=calls):
                 calls.append(argv)
                 return subprocess.CompletedProcess(argv, 0)
 
@@ -4211,3 +4211,31 @@ def test_pr_is_behind_base_fails_safe_on_errors(monkeypatch):
 
     monkeypatch.setattr(policy.urllib.request, "urlopen", _boom)
     assert policy._pr_is_behind_base("rmusser01/tldw_chatbook", "dev", "b" * 40, "tok") == (False, None)
+
+
+def test_first_send_guards_cover_light_changes_and_full_admission():
+    workflow = (ROOT / ".github/workflows/derived-artifacts.yml").read_text()
+    step = workflow.split("Run the admission-sensitive 2 Console P0 regression tests", 1)[1]
+    cases = {
+        "Tests/Chat/test_console_first_send_review_imports.py": (
+            "Chat/console_agent_reply.py",
+            "Chat/console_review_delivery.py",
+            "Agents/agent_lesson_promotion.py",
+            "Chat/console_received_dispatch.py",
+            "Chat/console_first_send_modules.py",
+        ),
+        "Tests/Performance/test_first_send_warmup_gc_overlap.py": (
+            "Utils/ui_responsiveness.py",
+            "Utils/text_selection_crash_guard.py",
+            "Chat/console_first_send_modules.py",
+            "UI/Console_Modules/transcript.py",
+            "Widgets/Console/console_transcript.py",
+            "app_idle_warmup.py",
+        ),
+    }
+    for guard, inputs in cases.items():
+        assert guard in step.split("--timeout=300", 1)[0]
+        for source in inputs:
+            path = "tldw_chatbook/" + source
+            assert (ROOT / path).is_file(), path
+            assert guard in policy.select_changes([("M", path)], ROOT)["targets"]

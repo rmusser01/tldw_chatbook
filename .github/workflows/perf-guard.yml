@@ -187,15 +187,15 @@ jobs:
       # tab-publication controls compile ChatScreen's own method bodies; the
       # voice latency gate runs on a synthetic clock; the locator inventory
       # pins the voice-pair reconciler's schema census. About 4 s together.
-      # The completed-pair history node is a strict xfail until TASK-36510:
-      # eight message-locator columns have no leading index, so promotion
-      # scans them. Its XPASS fails this step, so the fix removes the marker.
+      # TASK-36510 checks every locator before ANALYZE. TASK-38712 uses
+      # the same thresholds on thread CPU for shared runners and reports
+      # wall timings too. Release verification still gates on wall time.
       # The compact-setup gates run in the last step (TASK-36511.3).
       - name: Run Console tab-publication and voice gates
         run: |
           pytest Tests/Performance/test_console_tab_sync_source_ownership.py \
             Tests/Performance/test_speculative_voice_latency.py \
-            -v --timeout=300
+            -v -rP --show-capture=stdout --timeout=300
 
       # TASK-36390: typing must not snapshot the transcript (TASK-24300) or
       # cost more in a long chat. Both are call counts, not wall clock.

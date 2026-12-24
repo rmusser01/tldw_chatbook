@@ -1,7 +1,7 @@
 ---
 id: TASK-41533
 title: "Local and CI disagree on the first-send warm-up module census since PR #3446"
-status: In Progress
+status: Done
 assignee:
 - '@claude'
 created_date: 2026-11-17 05:39
@@ -27,7 +27,7 @@ Reported by the coordinator at the filing review (round 15). Since PR #3446 (mer
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 The reason local and CI differ is named (environment, import order, snapshot, or step coverage)
-- [ ] #2 The snapshot and the census agree in both local and CI runs, on 3 of 3 runs each
+- [x] #2 The snapshot and the census agree in both local and CI runs, on 3 of 3 runs each
 - [x] #3 If the lazy import is intended to stay, the pinned budget or allowlist records `scope_evidence` with its reason
 - [x] #4 `import tldw_chatbook.app` is back under its ratchet (688), with the commit that added each new module named and each met by a deferral or an equal shed, not a raise (coordinator scope, 2026-11-18)
 <!-- AC:END -->
@@ -124,3 +124,7 @@ None of these can leave without a behaviour change. That leaves the one live mod
 **Files (this branch, after the rebase).** `tldw_chatbook/Chat/console_first_send_modules.py` (the served-mode sheds), `Tests/UI/test_console_first_send_import_cycles.py`, `Tests/Performance/test_screen_preimport_payload_budget.py` (budget comment), `Tests/Performance/boot_budget_snapshots/first_send_warmup.json`, `Tests/Performance/boot_budget_snapshots/boot_import_modules.txt`, `backlog/decisions/097-boot-budget-ratchets.md` (ledger row). The lesson is in `backlog/docs/lessons-testing-evidence.md` ("Local fails, CI passes" was never checked against CI's log for the same tree), already on the base.
 
 **Rebase onto dev 8be7babc14 (2026-11-19, round-16 coordinator).** #3533 (395d2e8b91, 59365c0a36) landed the same served-mode shed on dev and also unlisted `Guardian.settings`, which startup already holds. On that dev the warm-up census reads 90/94: #3533 removed four, `served_relay_publisher` and `Guardian.settings` with their `Web_Server` and `Guardian` packages. On this branch rebased onto it, it also reads 90, so the real sheds above are now dev's. The branch keeps its `textual_serve` unlisting, the `TIMING_DEPENDENT_AT_READY` pin and the lane moves. The limit is lowered 94 -> 90, not 92, under the same tightening convention, and the drop after #3571 becomes 90 -> 89. Review r16cs-rb re-measured the live warm-up after this rebase: 78 in 3 of 3 runs on this branch and on plain 8be7babc14, with identical module sets apart from the third-party `textual_serve`, and both collision members still loaded. #3533 changed only the census list, by a module startup already holds and the same served-mode shed, so it does not touch the collision the owner's "Accept until #3571" ruling covers. Boot budget step at the rebased tip and at plain 8be7babc14: both read `first-send-warmup: 90`. The rebased tip passed 34 of 34, and dev passed 33 of 33. #3533's a60478ec65 also fixed the CSS ratchet that failed alongside this guard before.
+
+### Follow-up verification after #4250
+
+Three fresh local interpreters matched the full ordinary module set and ordered list in the snapshot from 2d7e6beec3. All three measured 187 ordinary and 193 including SSH. Perf Guard runs 50651372496, 50663830935 and 50866162985 each printed the same 187/203 and 193/203. The earlier 90-module baseline predates the expanded warm-up. No limit changed.
