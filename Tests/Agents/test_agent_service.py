@@ -1976,7 +1976,8 @@ def test_a_child_whose_replies_are_only_a_cut_off_call_fails_its_spawn(
 ):
     """TASK-48402 review round 11: such a reply was cut to no text and ended the
     child done, so the parent got an empty successful result. It is an empty
-    reply now: the child ends stuck, and its spawn fails as any stuck child's."""
+    reply now: the child ends stuck, and its spawn fails as any stuck child's.
+    Round 12: the failure says why, as the Console row does."""
     cut_off = '```tool_call\n{"name": "calculator", "argu'
     service, _ = make_service(
         db, [fence(SPAWN_TOOL_NAME, {"task": "t"}), cut_off, cut_off, "done"]
@@ -1997,8 +1998,54 @@ def test_a_child_whose_replies_are_only_a_cut_off_call_fails_its_spawn(
     assert child["status"] == RUN_STUCK
     assert (result["tool_outcome"], result["result"]) == (
         "failed",
-        "ERROR: sub-agent stuck: ",
+        f"ERROR: sub-agent stuck: {_CHILD_CUT_OFF_REASON}",
     )
+
+
+#: TASK-48402 review round 12: what a parent hears from such a child.
+_CHILD_CUT_OFF_REASON = (
+    "2 replies in a row from provider 'llama_cpp' model 'm' stopped partway "
+    "through a tool call, usually because they hit the model's output limit. "
+    "Stopping rather than retrying again. Ask for smaller steps, or raise Max "
+    "tokens in Chat settings ▸ Model and generation (Ctrl+O)"
+)
+
+
+def test_a_fleet_child_whose_replies_are_only_a_cut_off_call_reports_why(db):
+    """TASK-48402 review round 12: under the fleet, wait_agents showed only
+    'sub-agent stuck' for a child that stopped with no answer."""
+    cut_off = '```tool_call\n{"name": "calculator", "argu'
+    chat = FleetChat(
+        [
+            fence(SPAWN_TOOL_NAME, {"task": "t"}),
+            fence(WAIT_AGENTS_TOOL_NAME, {}),
+            "done",
+        ],
+        {"t": [cut_off, cut_off]},
+    )
+    service = _service_with(db, chat)
+    config = AgentConfig(
+        model="m",
+        system_prompt="s",
+        allowed_tools=(SPAWN_TOOL_NAME,),
+        budget=RunBudget(max_steps=16),
+    )
+    _, outcome = service.run_turn(
+        conversation_id="c",
+        messages=[{"role": "user", "content": "q"}],
+        config=config,
+        api_endpoint="llama_cpp",
+    )
+
+    assert outcome.status == RUN_DONE
+    runs = db.list_runs("c", include_superseded=False)
+    parent = next(r for r in runs if r["agent_kind"] == "primary")
+    (waited,) = [
+        s["result"]
+        for s in parent["steps"]
+        if s["kind"] == "tool_result" and s["tool_name"] == WAIT_AGENTS_TOOL_NAME
+    ]
+    assert waited.endswith(f" — stuck\nsub-agent stuck: {_CHILD_CUT_OFF_REASON}")
 
 
 def test_subagent_result_is_capped_under_the_fleet(db):

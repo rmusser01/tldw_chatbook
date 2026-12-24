@@ -522,10 +522,52 @@ async def test_a_reply_that_is_only_a_cut_off_call_is_asked_again(
 async def test_replies_that_are_only_a_cut_off_call_end_as_empty_replies_do(
     tmp_path: Path, continuation: bool
 ) -> None:
-    """TASK-48402 review round 11: two such replies end the run as two empty
-    replies do, never on a blank completed bubble."""
+    """TASK-48402 review round 11: on a request with tools, as here, two such
+    replies end the run as two empty replies do, never on a blank completed
+    bubble. (Round 12 gives them their own reason; the next test pins it. With
+    no tools, an empty reply is answered by the gateway's fallback copy:
+    test_agent_runtime's no-tools test.)"""
     cut = await _settle(tmp_path / "cut", [_CUT_OFF, _CUT_OFF], continuation)
     empty = await _settle(tmp_path / "empty", ["", ""], continuation)
 
     assert cut == empty
     assert cut[1] is ConsoleRunStatus.FAILED and cut[3][2].strip()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("replies", "reason"),
+    [
+        (
+            [_CUT_OFF, _CUT_OFF],
+            "2 replies in a row from provider 'moonshot' model 'kimi-k3' stopped "
+            "partway through a tool call, usually because they hit the model's "
+            "output limit. Stopping rather than retrying again. Ask for smaller "
+            "steps, or raise Max tokens in Chat settings ▸ Model and generation "
+            "(Ctrl+O)",
+        ),
+        (
+            ["", ""],
+            "2 consecutive empty responses from provider 'moonshot' model "
+            "'kimi-k3' — stopping rather than retrying a deterministic fault",
+        ),
+    ],
+    ids=["cut-off", "empty"],
+)
+async def test_the_stuck_row_says_why_the_replies_were_empty(
+    tmp_path: Path, replies, reason: str
+) -> None:
+    """TASK-48402 review round 12: two replies cut off inside a call were
+    reported in the Console as empty responses, with no next step."""
+    gateway = _ScriptedReplyGateway(replies, continuation=True)
+    _db, store, controller, _ = _reasoning_controller(tmp_path, gateway)
+    await controller.submit_draft("go", session_id="session-1")
+
+    row = f"Agent run stuck: {reason}."
+    assert controller.run_state_for("session-1").visible_copy == row
+    system = [
+        m.content
+        for m in store.messages_for_session("session-1")
+        if m.role is ConsoleMessageRole.SYSTEM
+    ]
+    assert system == [row]

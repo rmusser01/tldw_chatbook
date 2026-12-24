@@ -1445,6 +1445,14 @@ class RunOutcome:
         default=False, repr=False, compare=False, kw_only=True
     )
 
+    @property
+    def stuck_reason(self) -> str:
+        """A stuck run's last error summary, or '' (TASK-48402 review round 12)."""
+        if self.status != RUN_STUCK:
+            return ""
+        errors = (s.summary for s in reversed(self.steps) if s.kind == STEP_ERROR)
+        return next((summary for summary in errors if summary), "")
+
 
 class ContextBudgetExceeded(RuntimeError):
     """A run's next request was refused by its context budget check.

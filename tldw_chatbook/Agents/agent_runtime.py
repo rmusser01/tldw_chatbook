@@ -1191,6 +1191,8 @@ class LoopState:
     #: text or a tool call, so two empties separated by real content are two
     #: blips rather than a deterministic fault.
     consecutive_empty_turns: int = 0
+    #: TASK-48402 review round 12: how many of that streak were cut-off calls.
+    consecutive_cut_off_turns: int = 0
     consecutive_denials: int = 0
     model_turns: int = 0
     tool_activity_proposed: bool = False
@@ -3069,6 +3071,33 @@ def _without_cut_off_call(turn: ModelTurn) -> ModelTurn:
     )
 
 
+def _empty_streak_summary(state: LoopState, model: str) -> str:
+    """Why a run stopped on empty turns (TASK-48402 review round 12).
+
+    A cut-off call usually means the reply hit the output limit; a stream cut
+    looks the same without a finish reason, so it is still retried once.
+    """
+    count, cut = state.consecutive_empty_turns, state.consecutive_cut_off_turns
+    source = f"provider '{state.active_provider}' model '{model}'"
+    if not cut:
+        return (
+            f"{count} consecutive empty responses from {source} — stopping "
+            "rather than retrying a deterministic fault"
+        )
+    from tldw_chatbook.Chat.console_context_budget_copy import MAX_TOKENS_SETTING
+
+    why = (
+        "stopped partway through a tool call, usually because they hit the "
+        "model's output limit"
+        if cut == count
+        else "were empty or stopped partway through a tool call"
+    )
+    return (
+        f"{count} replies in a row from {source} {why}. Stopping rather than "
+        f"retrying again. Ask for smaller steps, or raise {MAX_TOKENS_SETTING}"
+    )
+
+
 def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
     """A turn without tool calls: late Stop, empty-turn guard, final continuation."""
     if state.calls:
@@ -3099,18 +3128,13 @@ def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
     # for. Skipping persistence here also keeps blank model steps out
     # of the transcript and the run log.
     if not str(turn.text or "").strip():
+        cut_off = bool(str(raw_text or "").strip())
+        if not state.consecutive_empty_turns:  # a new streak
+            state.consecutive_cut_off_turns = 0
         state.consecutive_empty_turns += 1
+        state.consecutive_cut_off_turns += cut_off
         if state.consecutive_empty_turns >= EMPTY_TURN_LIMIT:
-            state.add(
-                STEP_ERROR,
-                summary=(
-                    f"{state.consecutive_empty_turns} consecutive empty "
-                    f"responses from provider "
-                    f"'{state.active_provider}' model "
-                    f"'{config.model}' — stopping rather than "
-                    f"retrying a deterministic fault"
-                ),
-            )
+            state.add(STEP_ERROR, summary=_empty_streak_summary(state, config.model))
             return _loop_outcome(state, RUN_STUCK)
         source = f"'{state.active_provider}' model '{config.model}'"
         _trace(
@@ -3118,7 +3142,7 @@ def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
             STEP_MODEL_ERROR,
             summary=(
                 f"Reply from {source} ended inside an unfinished tool call"
-                if str(raw_text or "").strip()
+                if cut_off
                 else f"Empty response from {source}"
             )
             + f"; retrying ({state.consecutive_empty_turns} of {EMPTY_TURN_LIMIT})",

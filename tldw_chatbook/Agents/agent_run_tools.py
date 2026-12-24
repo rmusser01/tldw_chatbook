@@ -783,9 +783,10 @@ class AgentRunTools:
                 )
                 return review_claim.receipt
             if child_outcome.status != RUN_DONE:
+                why = "\n\n".join(filter(None, (child_outcome.stuck_reason, text)))
                 return ToolResult(
                     ok=False,
-                    error=f"sub-agent {child_outcome.status}: {text}",
+                    error=f"sub-agent {child_outcome.status}: {why}",
                     dispatch_state="settled",
                 )
             return ToolResult(ok=True, content=text, dispatch_state="settled")

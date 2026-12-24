@@ -163,7 +163,11 @@ assistant content.". On llama.cpp an empty reply
 has no such copy and is asked again; two in a row end the run with "Agent run
 stuck: 2 consecutive empty responses …", followed by the kept text. A reply
 that is only a tool call cut off partway is handled the same way, on any
-provider. A message
+provider, but two in a row end with "Agent run stuck: 2 replies in a row …
+stopped partway through a tool call, usually because they hit the model's
+output limit …". Ask for smaller steps (one file at a time, say), or raise Max
+tokens in Chat settings ▸ Model and generation (Ctrl+O). The first such reply
+is asked again, since a dropped connection can look the same. A message
 you send while the run is going, or a redirect, starts fresh: the kept text
 is dropped. If the model calls one again without answering in text, even after
 an empty reply, the run stops with "Agent stopped: the model called <tools> on
