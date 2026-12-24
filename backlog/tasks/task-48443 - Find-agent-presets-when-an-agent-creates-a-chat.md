@@ -1,7 +1,7 @@
 ---
 id: TASK-48443
 title: Find agent presets when an agent creates a chat
-status: In Progress
+status: Done
 created_date: 2026-12-24 00:28
 assignee:
 - '@claude'
@@ -13,6 +13,12 @@ priority: medium
 references:
 - tldw_chatbook/Chat/console_chat_controller.py
 - tldw_chatbook/Chat/console_interrupt_rounds.py
+modified_files:
+- tldw_chatbook/Chat/console_chat_controller.py
+- tldw_chatbook/Chat/console_interrupt_rounds.py
+- Tests/Chat/test_console_chat_create_integration.py
+- Tests/Chat/test_console_chat_create_confirm.py
+updated_date: 2026-12-24 02:44
 ---
 
 ## Description
@@ -23,11 +29,11 @@ When a Console agent used fork_chat or new_chat with an agent preset, every pres
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 fork_chat with an enabled, routed preset creates a chat that uses the provider and model of the preset
-- [ ] #2 new_chat with an enabled, routed preset creates a chat that uses the provider, model and generation parameters of the preset
-- [ ] #3 An unknown preset and a preset without a provider or model are still refused with unknown_preset and preset_unrouted, and nothing is created
-- [ ] #4 The approval card still names the requesting agent run and its kind
-- [ ] #5 The preset tests run against a real bridge and a real run store, and no stand-in bridge carries the old name
+- [x] #1 fork_chat with an enabled, routed preset creates a chat that uses the provider and model of the preset
+- [x] #2 new_chat with an enabled, routed preset creates a chat that uses the provider, model and generation parameters of the preset
+- [x] #3 An unknown preset and a preset without a provider or model are still refused with unknown_preset and preset_unrouted, and nothing is created
+- [x] #4 The approval card still names the requesting agent run and its kind
+- [x] #5 The preset tests run against a real bridge and a real run store, and no stand-in bridge carries the old name
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -42,7 +48,14 @@ When a Console agent used fork_chat or new_chat with an agent preset, every pres
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+Agent presets are found again when an agent calls fork_chat or new_chat.
 
+- Both preset lookups now go through one method, ConsoleChatController._enabled_agent_preset_row, which reads the existing ConsoleAgentBridge.runs_db property. It runs inside operation_owned_connection, because the lookup happens on a worker thread and would otherwise leave a SQLite handle open there.
+- The approval card lookup in console_interrupt_rounds.py already worked, because it tried runs_db first. Its dead agent_runs_db fallback is removed.
+- The preset tests now use a real ConsoleAgentBridge and AgentRunsDB. Four of them failed before the fix. The remaining stand-in bridges in the confirm tests use the real name, runs_db.
+- The User Guide already described the restored behaviour, so it is unchanged.
+
+Verification (2026-12-23, branch cut from dev 9c38840516): chat-creation integration tests 119 passed; confirm and connection-ownership tests 36 passed; preflight, ruff, mypy and the size limits passed. In Tests/Architecture, 1344 passed and 2 timed out on a heavily loaded machine; both passed when re-run, on this branch and on dev. In test_console_chat_start.py, 167 passed and 4 failed with OriginalSourceChanged (both cases of test_native_start_child_and_wake_share_original_allowance and of test_native_configured_v2_initialization_and_stop_proposal); the same 4 fail on dev without this change. The full test suite was not run.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
