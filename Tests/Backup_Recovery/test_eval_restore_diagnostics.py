@@ -10,10 +10,7 @@ import pytest
 
 from Tests import network_guard
 from Tests.Backup_Recovery import thread_diagnostics
-from Tests.Backup_Recovery.test_eval_retained_definitions import (
-    _FULL_APP_CHILD_TIMEOUT,
-    _RETAIN_RESTORE,
-)
+from Tests.Backup_Recovery.test_eval_retained_definitions import _RETAIN_RESTORE
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
 from Tests.Backup_Recovery.test_temporary_media_capture import _PUBLIC
 
@@ -122,5 +119,5 @@ def stop_monitor():
         "temporary",
         "complete",
         script=script,
-        timeout=_FULL_APP_CHILD_TIMEOUT,
+        timeout=150,
     )
