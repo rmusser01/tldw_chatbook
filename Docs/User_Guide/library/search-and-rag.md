@@ -596,7 +596,8 @@ indexes — if RAG Answer mode reports an empty index, go there to backfill.
    **Return to results** at the top: press Enter to come back to the same card,
    then open the next one to compare, or Shift+Tab to go on into the item.
    **F6** stops on the button too, so you can get back to it from inside the
-   item. It goes away once you choose another section or leave Library.
+   item. It goes away once you open another item from the list, choose
+   another section or leave Library.
 4. **Send evidence to Console** — press **Select evidence** on the best
    row, then the inline **Use in Console** (or press `u`). Console opens
    with "Review evidence in Console" staged.

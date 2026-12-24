@@ -4,6 +4,7 @@ import asyncio
 import time
 
 import pytest
+from textual import events
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input
 
@@ -185,6 +186,77 @@ async def test_return_refuses_a_changed_authority(request):
             for note in host._notifications
         )
         assert search.log == ["search"]
+
+
+@private_profile_test
+@pytest.mark.asyncio
+async def test_a_slow_refusal_leaves_focus_where_the_user_went(request, monkeypatch):
+    """Reading the authority can take seconds, and a click still moves focus.
+
+    Keys wait behind the return on the screen's own queue, and so would
+    ``pilot.press``; the events are posted instead.
+    """
+    app, _ = _two_hit_app()
+    host = LibraryGlobalKeyProductionCSSHarness(app)
+    async with host.run_test(size=(160, 50)) as pilot:
+        screen = await _search(host, pilot)
+        await _open(screen, pilot, 0)
+        app.notes_user_id = "someone_else"
+        asked, answer = asyncio.Event(), asyncio.Event()
+        resolve = screen._resolve_library_onboarding_admission_key
+
+        async def slow_resolve():
+            asked.set()
+            await asyncio.wait_for(answer.wait(), 30)
+            return await resolve()
+
+        monkeypatch.setattr(
+            screen, "_resolve_library_onboarding_admission_key", slow_resolve
+        )
+        clicked = screen.query_one("#library-media-filter")
+        try:
+            host.post_message(events.Key("enter", None))
+            await asyncio.wait_for(asked.wait(), 20)
+            x, y = (int(at) for at in clicked.region.center)
+            host.post_message(
+                events.MouseDown(None, x, y, 0, 0, 1, False, False, False, x, y)
+            )
+            for _ in range(250):
+                if screen.focused is clicked:
+                    break
+                await asyncio.sleep(0.02)
+            assert screen.focused is clicked, screen.focused
+        finally:
+            answer.set()
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._evidence.origin is None,
+            message="the stale return was not dropped",
+        )
+        for _ in range(15):
+            await pilot.pause(0.02)
+        assert screen.focused is clicked, screen.focused
+
+
+@private_profile_test
+@pytest.mark.asyncio
+async def test_exporting_the_list_ends_the_return(request):
+    """Export is another section, reached without a rail press."""
+    app, _ = _two_hit_app()
+    host = LibraryGlobalKeyProductionCSSHarness(app)
+    async with host.run_test(size=(200, 50)) as pilot:
+        screen = await _search(host, pilot)
+        await _open(screen, pilot, 0)
+        await _wait_for_selector(screen, pilot, "#library-media-export")
+        screen.query_one("#library-media-export", Button).press()
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._library_selected_row_id == "ingest-export",
+            message="Export never opened",
+        )
+        await pilot.pause()
+        assert screen._evidence.origin is None
+        assert not screen.query_one("#library-return-results").display
 
 
 _KINDS = ("note", "conversation", "media", "prompt")
