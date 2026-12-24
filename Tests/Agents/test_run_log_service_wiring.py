@@ -312,6 +312,52 @@ def test_denial_breaker_persists_one_safe_error_in_sqlite_and_segment_log(wired)
     assert private not in error_records[0].content
 
 
+_CUT_OFF_REPLY = (
+    "I'll write the file now.\n```tool_call\n"
+    '{"name": "calculator", "arguments": {"expression": "1+'
+)
+_CUT_OFF_SUMMARY = (
+    "The reply from provider 'openai' model 'm' stopped partway through a tool "
+    "call, usually at its output limit, so the call did not run"
+)
+
+
+@pytest.mark.parametrize(
+    ("replies", "logged"),
+    [
+        ([_CUT_OFF_REPLY], [("error", RUN_STUCK, _CUT_OFF_SUMMARY)]),
+        # Unchanged: an empty-reply stop has written no error since before
+        # TASK-48402; TASK-48664 owns that gap.
+        (["", ""], []),
+    ],
+    ids=["cut-off", "empty"],
+)
+def test_a_cut_off_stop_logs_its_reason_and_not_its_fragment(wired, replies, logged):
+    """TASK-48402 review round 15: a reply cut off inside a call stopped the run
+    but wrote nothing to the run log, so "View full log" and search_run_log
+    showed nothing for it. The cut turn itself stays out of the log."""
+    db, registry, root = wired
+    service = AgentService(db, registry, chat_call=scripted_chat(replies))
+    run_id, outcome = service.run_turn(
+        conversation_id="conv-cut-off",
+        messages=[{"role": "user", "content": "write it"}],
+        config=AgentConfig(
+            model="m",
+            system_prompt="s",
+            provider="openai",
+            allowed_tools=("calculator",),
+            budget=RunBudget(),
+        ),
+        api_endpoint="openai",
+    )
+
+    records = read_all(root)
+    assert outcome.status == RUN_STUCK
+    assert [(r.type, r.status, r.content) for r in records] == logged
+    assert all(r.run_id == run_id for r in records)
+    assert not any("write the file" in r.content or "1+" in r.content for r in records)
+
+
 def test_real_model_output_is_private_at_log_and_terminal_db_boundaries(wired):
     db, registry, root = wired
     private = (
