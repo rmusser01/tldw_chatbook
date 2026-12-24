@@ -25,7 +25,7 @@ Found while fixing TASK-48591.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 A live hook review and a live agent chat-creation confirm are each announced once, with the generic approval wording and no hook or chat content
+- [x] #1 A live hook review and a live agent chat-creation confirm are each announced once, with generic wording that points to a place that can show it, and no hook or chat content
 - [x] #2 Neither is announced once it has been settled
 - [x] #3 A second review of the same turn is announced again
 - [x] #4 Questions and the other approval kinds are announced as before
@@ -46,7 +46,7 @@ Found while fixing TASK-48591.
 `BuddySpeechCoordinator._capture` now goes through one list of decision sources: the interrupt host's maps plus the controller's chat-creation maps, each with its own lock. A round is identified by `round_id`, `request_id` or `_decision_id`, together with its `generation`. Production uses the turn id as the hook-review id, so without the generation a second review of the same turn would have counted as already announced.
 
 - Liveness now uses `_round_state_live`, so a round marked `settled` also stops being announced. Before, only `revoked` and the event were checked.
-- The wording is unchanged: every kind except a question says "Approval is needed. Open the Buddy or Console to review the request."
-- Tests arm both rounds through `request_initial_hook_review` and `request_chat_create_confirm`; both failed with nothing spoken before the change. The TTS handler is a fake; no audio was played and the app was not run.
+- These two say "Approval is needed. Open Console to review the request.", because the Buddy window has no card for either (code review, Opus). The other approvals still say "Open the Buddy or Console".
+- One parametrized test arms a real round of all seven kinds through the runtime or controller. The two new kinds failed with nothing spoken before the change. The TTS handler is a fake; no audio was played and the app was not run.
 - Local Buddy run (3 processes, machine load 135-165): 457 passed, 10 failed, all ten on a wait or per-test deadline. Rerun alone with the change, seven passed. The other three (`test_saved_buddy_bulk_reads_allow_loop_progress_and_recheck_owner[False-tree]` and both timed-out journeys in `test_buddy_management_journey.py`) failed the same way on a copy without the change.
 <!-- SECTION:NOTES:END -->

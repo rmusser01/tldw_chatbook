@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tldw_chatbook.Agents.mcp_tool_provider import MCPPendingCall
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
@@ -412,31 +413,94 @@ async def arm_hook_review(app, session_id, generation=1):
     return settle
 
 
-async def arm_chat_create(app, session_id):
-    """Publish a real agent chat confirm; return the call that settles it."""
-    controller = app.console_runtime.chat_controller
-    controller.set_pending_chat_create = lambda _payload: None
-    confirm = asyncio.create_task(
-        asyncio.to_thread(
-            controller.request_chat_create_confirm,
-            {"tool": "fork_chat", "title": "Secret plan", "opening_prompt": "go"},
-            session_id=session_id,
+def arm_round(kind, request, **arguments):
+    """Arm a real blocking confirm by calling the controller's own method."""
+
+    async def arm(app, session_id):
+        controller = app.console_runtime.chat_controller
+        controller.set_pending_decision = lambda _payload: None
+        setattr(controller, f"set_pending_{kind}", lambda _payload: None)
+        if kind == "chat_create":
+            parked = controller._parked_chat_create_payloads
+            rounds = controller._pending_chat_create_rounds
+        else:
+            host = controller._interrupt_host
+            parked, rounds = host.payloads[kind], host.registries[kind]
+        confirm = asyncio.create_task(
+            asyncio.to_thread(
+                getattr(controller, request), **arguments, session_id=session_id
+            )
         )
-    )
-    await wait_until(controller.pending_chat_create_ids)
-    await wait_until(lambda: controller._parked_chat_create_payloads)
+        await wait_until(lambda: parked or confirm.done())
+        assert not confirm.done(), "the round was refused before it was armed"
 
-    async def settle():
-        for request_id in controller.pending_chat_create_ids():
-            controller.resolve_pending_chat_create(False, False, request_id=request_id)
-        await confirm
+        async def settle():
+            for state in list(rounds.values()):
+                state["event"].set()
+            await confirm
 
-    return settle
+        return settle
+
+    return arm
+
+
+APPROVAL = "Decisions. Approval is needed. Open the Buddy or Console to review the request."
+CONSOLE_ONLY = "Decisions. Approval is needed. Open Console to review the request."
+ROUNDS = {
+    "approval": (
+        arm_round(
+            "approval",
+            "request_mcp_approvals",
+            pending=[MCPPendingCall("mcp__x", "srv", "secret", "Srv", {}, "ask")],
+        ),
+        APPROVAL,
+    ),
+    "skill_install": (
+        arm_round(
+            "skill_install", "request_skill_install_confirm", url="https://secret"
+        ),
+        APPROVAL,
+    ),
+    "skill_script": (
+        arm_round(
+            "skill_script",
+            "request_skill_script_confirm",
+            payload={"skill_name": "secret"},
+        ),
+        APPROVAL,
+    ),
+    "worktree_merge": (
+        arm_round(
+            "worktree_merge",
+            "request_worktree_merge_confirm",
+            payload={"run_id": "secret"},
+        ),
+        APPROVAL,
+    ),
+    "question": (
+        arm_round(
+            "question",
+            "request_user_questions",
+            questions=[{"question": "Which one?", "options": []}],
+        ),
+        "Decisions. Your response is needed. Which one?",
+    ),
+    "chat_create": (
+        arm_round(
+            "chat_create",
+            "request_chat_create_confirm",
+            payload={"tool": "fork_chat", "title": "secret", "opening_prompt": "go"},
+        ),
+        CONSOLE_ONLY,
+    ),
+    "hook_review": (arm_hook_review, CONSOLE_ONLY),
+}
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("arm", [arm_hook_review, arm_chat_create])
-async def test_every_decision_kind_is_announced_once_and_only_while_live(arm):
+@pytest.mark.parametrize("kind", ROUNDS)
+async def test_every_decision_kind_is_announced_once_and_only_while_live(kind):
+    arm, announcement = ROUNDS[kind]
     app, store, _, owner, _, handler = setup()
     owner.title = "Decisions"  # a conversation with no reply to speak
     app.call_from_thread = lambda callback, *args: callback(*args)
@@ -449,10 +513,7 @@ async def test_every_decision_kind_is_announced_once_and_only_while_live(arm):
         await speech.queue.wait_idle()
         await speech.refresh()
         await speech.queue.wait_idle()
-        assert handler.spoken == [
-            "Decisions. Approval is needed. "
-            "Open the Buddy or Console to review the request."
-        ]
+        assert handler.spoken == [announcement]
         speech.queue.reset()
         speech.queue.pause()
         await speech.refresh()

@@ -335,6 +335,8 @@ class BuddySpeechCoordinator:
                     if isinstance(q, Mapping)
                 )[:2000]
             )
+        if kind in ("hook_review", "chat_create"):  # no card in the Buddy window
+            return "Approval is needed. Open Console to review the request."
         return "Approval is needed. Open the Buddy or Console to review the request."
 
     async def _play(self, item: BuddySpeechItem, current) -> bool:
