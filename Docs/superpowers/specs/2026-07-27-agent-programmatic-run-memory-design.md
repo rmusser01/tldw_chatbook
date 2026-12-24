@@ -169,6 +169,13 @@ can never abort a run.
 
 ### 3.3 Location
 
+> **Amended 2026-12-19 by [ADR-417](../../../backlog/decisions/417-agent-run-logs-stay-out-of-bound-folders.md) (TASK-47900).**
+> The log is no longer written into a bound workspace folder. It always lives
+> under the run's app-owned sandbox root (`<user data>/tool_sandbox/.agent-runs/`,
+> or the Console chat's scratch space). Logs an older version left in a folder
+> stay there and readers still find them. The text below records the original
+> design.
+
 ```
 <workspace>/agent-runs/            undotted — dotted dirs are excluded by _is_hidden_within
   .gitignore                       contains "*"; created only if absent

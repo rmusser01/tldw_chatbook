@@ -24,6 +24,7 @@ from loguru import logger
 from tldw_chatbook.Tools.remote_root_types import LocalRoot, RemoteRoot
 
 if TYPE_CHECKING:
+    from tldw_chatbook.Utils.sensitive_paths import SensitiveExclusion
     from tldw_chatbook.Workspaces.models import WorkspaceRuntimeBinding
 
 _RUN_WORKSPACE_ID: ContextVar[str | None] = ContextVar(
@@ -868,6 +869,45 @@ def allowed_file_roots(
         )
         return (sandbox_root,)
     return tuple(roots)
+
+
+def run_log_exclusion_paths(root: Path) -> tuple[Path, ...]:
+    """The exact run-log trees at the top of ``root`` (ADR-417).
+
+    ``root/agent-runs`` and ``root/.agent-runs`` (plus the configured name);
+    no tree scan (ADR-174). An older version logged tool results there, and
+    no file tool may read them. A name whose entry is a link is skipped: the
+    writer never logs through one, and excluding its target could hide the
+    root or a sibling folder (containment refuses an escaping link anyway).
+    """
+    from tldw_chatbook.Agents.run_log import run_log_dir_names
+
+    try:
+        base = Path(root).resolve(strict=False)
+    except (OSError, RuntimeError, ValueError):
+        logger.warning("Run-log exclusions could not be resolved for a root")
+        return ()
+    paths: list[Path] = []
+    for name in run_log_dir_names():
+        try:
+            if not (base / name).is_symlink():
+                paths.append(base / name)
+        except (OSError, ValueError):
+            logger.warning("Run-log exclusions could not be resolved for a root")
+    return tuple(paths)
+
+
+def run_log_exclusions() -> tuple[SensitiveExclusion, ...]:
+    """The run-log trees as root-relative ``subtree`` exclusions (ADR-417).
+
+    For readers that match relative paths rather than resolved ones: Git
+    review sources and the project index. A link at one of these names in
+    the working tree must not un-hide committed or already-indexed logs.
+    """
+    from tldw_chatbook.Agents.run_log import run_log_dir_names
+    from tldw_chatbook.Utils.sensitive_paths import SensitiveExclusion
+
+    return tuple(SensitiveExclusion("subtree", name) for name in run_log_dir_names())
 
 
 def current_folder_binding_exclusions(

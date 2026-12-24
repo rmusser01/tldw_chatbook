@@ -589,6 +589,12 @@ _LAZY_SAVED_HISTORY = (
 import threading
 from tldw_chatbook.Agents import agent_service as agents, run_log, run_log_search
 from tldw_chatbook.Backup_Recovery.admission import AdmissionTimeout
+# history_missing: also a run with no log, so the search runs the real
+# old-folder step (TASK-47900). With this non-Console writer it must find no
+# folders without opening the app's Workspace registry, so profile
+# maintenance still drains afterwards.
+missing_run = route == 'history_missing'
+if missing_run: route = 'history'
 history = (data if route == 'history' else base)/'saved-history'
 history.mkdir()
 history_selector = history/'other.toml'
@@ -601,6 +607,9 @@ prior = run_log.RunLogWriter(root=history)
 prior.bind(older)
 prior.append(run_id=older, kind='primary', type='model', content='HISTORY_MARKER')
 prior.close()
+if missing_run:
+    lost = db.create_run(conversation_id='conversation', agent_kind='primary')
+    db.set_status(lost, 'done', result='done')
 history_control = base/'history-operation'
 history_control.mkdir(mode=0o700)
 if route != 'history':
@@ -680,7 +689,8 @@ try:
             else:
                 found = captured['search']({'scope':'conversation','contains':'HISTORY_MARKER'})
                 assert found.ok and 'HISTORY_MARKER' in found.content, (found, observed)
-                assert observed.count('probe') == 1 and observed.count('load') == 2, observed
+                assert observed.count('probe') == 1 + missing_run and observed.count('load') == 2, observed
+                assert ('could not be located' in found.content) is missing_run, found
                 assert len(selections) == 1, 'canonical reader reselected an unadmitted root'
         finally:
             sys.setprofile(None)
@@ -694,12 +704,14 @@ print('retired and reopened')
 )
 
 
-@pytest.mark.parametrize("route", ["history", "history_denied", "writer_denied"])
+@pytest.mark.parametrize(
+    "route", ["history", "history_missing", "history_denied", "writer_denied"]
+)
 def test_saved_history_is_admitted_at_its_real_read_boundary(tmp_path, route):
     _run(
         tmp_path,
         route,
-        "approved" if route == "history" else "ordinary",
+        "approved" if route in ("history", "history_missing") else "ordinary",
         script=_LAZY_SAVED_HISTORY,
     )
 

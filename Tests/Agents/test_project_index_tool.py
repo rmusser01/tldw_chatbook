@@ -237,6 +237,108 @@ async def test_old_run_floor_filters_before_top_k_after_removal_and_refresh(
         await rig.close()
 
 
+def _configure_log_dir_name(monkeypatch, name):
+    from tldw_chatbook.Agents import run_log
+
+    real = run_log._setting
+    monkeypatch.setattr(
+        run_log,
+        "_setting",
+        lambda key, default: name if key == "run_log_dir_name" else real(key, default),
+    )
+
+
+def _plant_run_log(rig, dir_name):
+    (rig.root / dir_name / "old-run").mkdir(parents=True)
+    (rig.root / dir_name / "old-run" / "logs.0001.txt").write_text(
+        "marker RUN_LOG_SECRET", encoding="utf-8"
+    )
+    (rig.root / "visible.txt").write_text("marker visible", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "dir_name", ["agent-runs", ".agent-runs", "custom-logs", ".custom-logs"]
+)
+@private_profile_test
+async def test_search_never_returns_a_run_log_tree_at_the_root(
+    tmp_path, request, monkeypatch, dir_name
+):
+    """Review of TASK-47900: an old run-log tree at the top of the folder,
+    under the default or the configured name, never reaches fs_search_index,
+    with no user exclusion configured."""
+    _configure_log_dir_name(monkeypatch, "custom-logs")
+    rig = Rig(tmp_path)
+    try:
+        _plant_run_log(rig, dir_name)
+        rig.enable()
+        rig.refresh()
+        rig.settle()
+        result = invoke(provider(rig))
+        assert result.ok, result.error
+        payload = json.loads(result.content)
+        assert [hit["relative_path"] for hit in payload["hits"]] == ["visible.txt"]
+        assert "RUN_LOG_SECRET" not in result.content
+    finally:
+        await rig.close()
+
+
+@private_profile_test
+async def test_a_run_log_name_changed_mid_build_does_not_stop_the_job(
+    tmp_path, request, monkeypatch
+):
+    """Review of TASK-47900: the index takes the run-log names once per job.
+    A config change while a build runs must not make the job's exclusion
+    check fail and stop it; the new name applies from the next job."""
+    from tldw_chatbook.Agents import run_log
+    from tldw_chatbook.Workspaces.project_index.scanner import ProjectScanner
+
+    class ConfigChangesMidBuild(ProjectScanner):
+        def scan(self, *args, **kwargs):
+            monkeypatch.setattr(
+                run_log, "run_log_dir_names", lambda: ("agent-runs", "renamed")
+            )
+            return super().scan(*args, **kwargs)
+
+    rig = Rig(tmp_path, scanner=ConfigChangesMidBuild())
+    try:
+        for index in range(3):
+            (rig.root / f"file{index}.txt").write_text("marker", encoding="utf-8")
+        rig.enable()
+        job_id = rig.refresh()
+        rig.settle()
+        assert rig.service._runs[job_id].state == "Ready"
+    finally:
+        await rig.close()
+
+
+@pytest.mark.parametrize("dir_name", ["agent-runs", ".agent-runs"])
+@private_profile_test
+async def test_local_files_search_drops_a_run_log_indexed_before_the_change(
+    tmp_path, request, monkeypatch, dir_name
+):
+    """Review of TASK-47900: an index built before the run-log exclusion may
+    hold an old log. A Local Files search (and the answer_files check that
+    revalidates its hits) must not return it once the exclusion applies."""
+    from tldw_chatbook.Agents import run_log
+
+    rig = Rig(tmp_path)
+    try:
+        _plant_run_log(rig, dir_name)
+        with monkeypatch.context() as before:
+            before.setattr(run_log, "run_log_dir_names", lambda: ())
+            rig.enable()
+            rig.refresh()
+            rig.settle()
+            indexed = rig.service.search_binding(rig.key, "marker")
+            assert len(indexed.result.hits) == 2, "the old log was indexed"
+        found = rig.service.search_binding(rig.key, "marker")
+        assert [hit.relative_path for hit in found.result.hits] == ["visible.txt"]
+        stale = [h for h in indexed.result.hits if h.relative_path != "visible.txt"]
+        assert rig.service.validate_binding_hits(indexed, tuple(stale)) is None
+    finally:
+        await rig.close()
+
+
 @pytest.mark.parametrize(
     "args",
     [

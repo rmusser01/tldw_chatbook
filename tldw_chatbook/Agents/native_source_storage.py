@@ -199,7 +199,7 @@ class _AgentSources:
         if self.writer is not None:
             self._check_writer(self.writer)
 
-    def _allowed_roots(self):
+    def _allowed_roots(self, write=True):
         from tldw_chatbook.Tools.workspace_file_roots import (
             allowed_file_roots,
             run_workspace,
@@ -219,10 +219,27 @@ class _AgentSources:
             binding_authority=bindings,
         ):
             return allowed_file_roots(
-                write=True,
+                write=write,
                 sandbox_root=self.scratch.root,
                 _selection=(self.registry, workspace_id),
             )
+
+    def legacy_log_roots(self):
+        """This chat's admitted folders, where logs went before TASK-47900.
+
+        Read roots of this chat's own Workspace authority, through its own
+        registry: never the app's active Workspace (ADR-417). The registry
+        handle this opens is retired when the lookup ends, so a backup's
+        pause still drains (TASK-46524).
+        """
+        self.check_memory()
+        db = self.databases[2]
+        with (
+            operation_owned_connection(db, read_only=True)
+            if db is not None
+            else ExitStack()
+        ):
+            return tuple(self._allowed_roots(write=False)[1:])
 
     def prepare(self):
         self.check_memory()
@@ -230,7 +247,7 @@ class _AgentSources:
             raise OriginalSourceChanged("original agent scratch source unavailable")
         with self.activate(), self.scratch_manager.lease(self.scratch):
             roots = self._allowed_roots()
-            self.root = roots[1] if len(roots) > 1 else roots[0]
+            self.root = roots[0]  # the chat's scratch, never a bound folder (ADR-417)
             self.root_identity = capture_directory_chain(self.root)
             extra = [("agents.history", self.root)]
             if self.permission_path is not None:

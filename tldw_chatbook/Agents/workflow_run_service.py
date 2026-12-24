@@ -74,11 +74,12 @@ def _admitted_path(authorization, relative):
 
     if not authorization.binding.guard(False):
         raise ValueError("evidence_binding_changed")
+    root = local_root_path(authorization.binding.root, site="workflow evidence")
     path = resolve_workspace_path(
         relative,
-        local_root_path(authorization.binding.root, site="workflow evidence"),
+        root,
         intent="read",
-        context=_path_context(authorization.binding),
+        context=_path_context(authorization.binding, root),
     )
     if not _covered(
         path, False, authorization.footprint.reads + authorization.footprint.writes
@@ -93,7 +94,7 @@ def _bound_path(binding, root, path):
     from .workflow_task_scope import _path_context
 
     return resolve_workspace_path(
-        path, Path(root), intent="read", context=_path_context(binding)
+        path, Path(root), intent="read", context=_path_context(binding, Path(root))
     )
 
 
@@ -1794,7 +1795,7 @@ class WorkflowRunService:
             root,
             paths,
             validate_path=lambda path: resolve_workspace_path(
-                path, root, intent="read", context=_path_context(live)
+                path, root, intent="read", context=_path_context(live, root)
             ),
         )
 

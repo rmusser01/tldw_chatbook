@@ -38,6 +38,8 @@ import asyncio
 import json
 from pathlib import Path
 
+import pytest
+
 from tldw_chatbook.Agents.agent_models import (
     RUN_DONE,
     SPAWN_TOOL_NAME,
@@ -106,10 +108,12 @@ def _workspace_seams(monkeypatch, sandbox: Path, workspace: Path) -> None:
     monkeypatch.setattr(file_tools, "allowed_file_roots", fake_roots)
 
 
-def test_explicit_console_resolution_preserves_writable_workspace_preference(
+def test_explicit_console_resolution_keeps_the_log_in_the_chat_scratch(
     tmp_path,
     monkeypatch,
 ):
+    """TASK-47900 (ADR-417): this used to pin the writable workspace folder
+    as the Console's log root; the log now stays in the chat's scratch."""
     from tldw_chatbook.Tools import workspace_file_roots as ws_roots
 
     scratch = tmp_path / "chat"
@@ -131,7 +135,7 @@ def test_explicit_console_resolution_preserves_writable_workspace_preference(
         workspace_id="ws-a",
     )
 
-    assert resolved == workspace
+    assert resolved == scratch
     assert observed == {
         "write": True,
         "sandbox_root": scratch.resolve(),
@@ -227,6 +231,220 @@ def test_bound_workspace_folder_log_is_hidden_from_grep_and_glob(tmp_path, monke
         f"glob_files must not be able to enumerate the run log's files "
         f"through a genuinely bound workspace folder; got {leaked_paths!r}"
     )
+
+
+#: Default and configured run-log names, undotted and dotted (ADR-417).
+_RUN_LOG_DIRS = ["agent-runs", ".agent-runs", "custom-logs", ".custom-logs"]
+
+
+def _configure_log_dir_name(monkeypatch, name="custom-logs"):
+    real = run_log_module._setting
+    monkeypatch.setattr(
+        run_log_module,
+        "_setting",
+        lambda key, default: name if key == "run_log_dir_name" else real(key, default),
+    )
+
+
+def _plant_run_log_tree(folder: Path, dir_name: str) -> tuple[str, Path]:
+    secret = f"RUN_LOG_SECRET_{dir_name.strip('.').replace('-', '_')}"
+    _plant_legacy_record(folder / dir_name / "old-run", "old-run", secret)
+    (folder / "visible.txt").write_text("VISIBLE_CONTROL_3e1a\n", encoding="utf-8")
+    # Positive control: only the top-level tree is excluded, never a deeper
+    # folder that happens to share the name.
+    nested = folder / "src" / dir_name / "notes.txt"
+    nested.parent.mkdir(parents=True)
+    nested.write_text("VISIBLE_CONTROL_nested\n", encoding="utf-8")
+    return secret, folder / dir_name / "old-run" / "logs.0001.txt"
+
+
+@pytest.mark.parametrize("dir_name", _RUN_LOG_DIRS)
+def test_builtin_file_tools_cannot_read_a_run_log_tree_in_a_bound_folder(
+    tmp_path, monkeypatch, dir_name
+):
+    """Review of TASK-47900: an old run-log tree left at the top of a bound
+    folder (no longer renamed there) is unreadable to read_file,
+    list_directory, grep_files and glob_files through exact-path binding
+    exclusions, dotted or not, default or configured name. The run-log
+    reader still finds the same log."""
+    import tldw_chatbook.Tools.file_operation_tools as fot
+    import tldw_chatbook.Tools.workspace_file_roots as wfr
+    from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
+    from tldw_chatbook.Tools.file_operation_tools import (
+        ListDirectoryTool,
+        ReadFileTool,
+    )
+    from tldw_chatbook.Workspaces import LocalWorkspaceRegistryService
+
+    if "custom" in dir_name:  # the reader looks under the configured name
+        _configure_log_dir_name(monkeypatch)
+    registry = LocalWorkspaceRegistryService(
+        WorkspaceDB(tmp_path / "ws.sqlite", client_id="t")
+    )
+    registry.ensure_default_workspace()
+    registry.create_workspace(workspace_id="ws-a", name="A")
+    folder, sandbox = tmp_path / "project", tmp_path / "sandbox"
+    folder.mkdir()
+    sandbox.mkdir()
+    registry.add_folder_binding("ws-a", folder)
+    monkeypatch.setattr(wfr, "_registry_factory", lambda: registry)
+    monkeypatch.setattr(fot, "_resolve_sandbox_config", lambda: str(sandbox))
+    secret, log_file = _plant_run_log_tree(folder, dir_name)
+
+    with wfr.run_workspace("ws-a"):
+        read = asyncio.run(ReadFileTool().execute(file_path=str(log_file)))
+        listing = asyncio.run(
+            ListDirectoryTool().execute(
+                directory_path=str(folder), recursive=True, include_hidden=True
+            )
+        )
+        found = _grep("RUN_LOG_SECRET|VISIBLE_CONTROL")
+        globbed = _glob("**/*")
+
+    assert read.get("error") and secret not in json.dumps(read)
+    names = [entry["path"] for entry in listing["entries"]]
+    assert "visible.txt" in names
+    assert not [n for n in names if n.split("/")[0] == dir_name]
+    assert f"src/{dir_name}/notes.txt" in names
+    # grep and glob skip every dotted component anyway (ADR-300 is fs_* only).
+    nested = [] if dir_name.startswith(".") else ["VISIBLE_CONTROL_nested"]
+    assert sorted(m["line"] for m in found) == ["VISIBLE_CONTROL_3e1a", *nested]
+    assert any(m.endswith("visible.txt") for m in globbed)
+    assert bool(nested) == any(
+        m.endswith(f"src/{dir_name}/notes.txt") for m in globbed
+    )
+    assert not [m for m in globbed if "old-run" in m]
+    log_dir = run_log_module.resolve_existing_log_dir(
+        "old-run", root=sandbox, extra_roots=(folder,)
+    )
+    assert log_dir == log_file.parent, "the run-log reader must still find it"
+    assert secret in json.dumps([r.content for r in load_records(log_dir)])
+
+
+@pytest.mark.parametrize("dir_name", _RUN_LOG_DIRS)
+def test_fs_tools_cannot_read_a_run_log_tree_in_their_root(
+    tmp_path, monkeypatch, dir_name
+):
+    """Review of TASK-47900: fs_read, fs_list, fs_grep and fs_glob allow
+    hidden paths (ADR-300), so the executor itself excludes the run-log
+    trees at the top of every local root: a bound folder or the chat's
+    scratch, where the Console now logs."""
+    from Tests.Agents.test_local_tool_provider import make_provider
+    from tldw_chatbook.Agents import local_tool_provider
+
+    _configure_log_dir_name(monkeypatch)
+    monkeypatch.setattr(local_tool_provider, "get_cli_setting", lambda *a, **k: False)
+    secret, _log_file = _plant_run_log_tree(tmp_path, dir_name)
+    provider = make_provider(root=tmp_path, use_default_executor=True)
+
+    read = provider.invoke(
+        "local:fs_read", {"path": f"{dir_name}/old-run/logs.0001.txt"}
+    )
+    listing = provider.invoke("local:fs_list", {"path": "."})
+    found = provider.invoke(
+        "local:fs_grep",
+        {"pattern": "RUN_LOG_SECRET|VISIBLE_CONTROL", "mode": "content"},
+    )
+    globbed = provider.invoke("local:fs_glob", {"pattern": "**/*"})
+
+    assert not read.ok and secret not in (read.content or "") + (read.error or "")
+    assert listing.ok and "visible.txt" in listing.content
+    assert dir_name not in listing.content
+    assert found.ok and "VISIBLE_CONTROL_3e1a" in found.content
+    assert "VISIBLE_CONTROL_nested" in found.content
+    assert secret not in found.content
+    assert globbed.ok and "visible.txt" in globbed.content
+    assert f"src/{dir_name}/notes.txt" in globbed.content
+    assert "old-run" not in globbed.content
+
+
+@pytest.mark.parametrize("dir_name", ["agent-runs", ".agent-runs"])
+def test_preflights_refuse_a_run_log_target_before_any_approval_card(
+    tmp_path, monkeypatch, dir_name
+):
+    """Review of TASK-47900: the local and workflow preflights refuse a
+    run-log target exactly as the executor does, so no approval card is
+    shown for a call that would then be refused."""
+    from Tests.Agents.test_local_tool_provider import make_provider
+    from tldw_chatbook.Agents import local_tool_provider
+    from tldw_chatbook.Agents.workflow_task_scope import _path_context
+    from tldw_chatbook.Tools.local_tool_impls import (
+        LocalToolError,
+        resolve_workspace_path,
+    )
+
+    monkeypatch.setattr(local_tool_provider, "get_cli_setting", lambda *a, **k: False)
+    _secret, log_file = _plant_run_log_tree(tmp_path, dir_name)
+    target = log_file.relative_to(tmp_path).as_posix()
+    provider = make_provider(root=tmp_path, use_default_executor=True)
+
+    with pytest.raises(LocalToolError):
+        provider.path_targets("local:fs_read", {"path": target})
+    assert provider.path_targets("local:fs_read", {"path": "visible.txt"})
+    binding = type("Binding", (), {"exclusions_provider": None})
+    with pytest.raises(LocalToolError):
+        resolve_workspace_path(
+            target, tmp_path, intent="read", context=_path_context(binding, tmp_path)
+        )
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [
+        ("logs", {"logs", ".logs"}),
+        (".logs", {".logs"}),
+        ("..logs", {"..logs"}),
+        ("...", {"..."}),
+    ],
+)
+def test_run_log_names_are_the_default_pair_and_the_configured_name(
+    monkeypatch, configured, expected
+):
+    """Review of TASK-47900: the default pair always, the configured name
+    exactly as written, and its dotted form only when it is undotted, the
+    one case an older version wrote it undotted. ``bind()`` keeps a name
+    that already starts with a dot, so ``..logs`` is written as ``..logs``."""
+    _configure_log_dir_name(monkeypatch, configured)
+    names = set(run_log_module.run_log_dir_names())
+    assert names == {"agent-runs", ".agent-runs", *expected}
+
+
+def test_a_dotted_configured_name_leaves_the_undotted_folder_visible(
+    tmp_path, monkeypatch
+):
+    """Review of TASK-47900: with ``run_log_dir_name = ".logs"`` no version
+    ever wrote ``logs/``, so a user's own ``logs/`` stays readable while
+    ``.logs/`` is refused."""
+    from Tests.Agents.test_local_tool_provider import make_provider
+    from tldw_chatbook.Agents import local_tool_provider
+
+    _configure_log_dir_name(monkeypatch, ".logs")
+    monkeypatch.setattr(local_tool_provider, "get_cli_setting", lambda *a, **k: False)
+    secret, _log_file = _plant_run_log_tree(tmp_path, ".logs")
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "app.log").write_text("USER_LOG_LINE\n", encoding="utf-8")
+    provider = make_provider(root=tmp_path, use_default_executor=True)
+
+    own = provider.invoke("local:fs_read", {"path": "logs/app.log"})
+    old = provider.invoke("local:fs_read", {"path": ".logs/old-run/logs.0001.txt"})
+
+    assert own.ok and "USER_LOG_LINE" in own.content
+    assert not old.ok and secret not in (old.content or "") + (old.error or "")
+
+
+@pytest.mark.parametrize("link", ["loop", "root", "sibling"])
+def test_a_run_log_name_that_is_a_link_is_never_excluded(tmp_path, link):
+    """Review of TASK-47900: the writer never logs through a link, so a
+    link at a run-log name is skipped. A loop must not drop the other names,
+    and a link to the root or a sibling must not hide that target."""
+    from tldw_chatbook.Tools.workspace_file_roots import run_log_exclusion_paths
+
+    root = tmp_path.resolve()
+    (root / "src").mkdir()
+    target = {"loop": root / "agent-runs", "root": root, "sibling": root / "src"}
+    (root / "agent-runs").symlink_to(target[link], target_is_directory=True)
+
+    assert run_log_exclusion_paths(root) == (root / ".agent-runs",)
 
 
 def test_spawned_subagent_cannot_read_parents_log_via_grep_files_in_bound_workspace(
@@ -420,8 +638,11 @@ def test_legacy_undotted_log_directory_is_migrated_and_hidden_on_bind(
     sandbox = tmp_path / "sandbox"
     workspace = tmp_path / "genuine-workspace"
     _workspace_seams(monkeypatch, sandbox, workspace)
+    # TASK-47900 (ADR-417): bind() writes only under the app-owned sandbox
+    # root now and never touches a bound folder, so the migration is pinned
+    # at the root it actually runs on.
 
-    legacy_root = workspace / "agent-runs"
+    legacy_root = sandbox / "agent-runs"
     secret = "LEGACY_SECRET_API_KEY=sk-live-legacy111"
     _plant_legacy_record(legacy_root / "legacy-run-1", "legacy-run-1", secret)
 
@@ -431,7 +652,7 @@ def test_legacy_undotted_log_directory_is_migrated_and_hidden_on_bind(
 
     # The undotted tree is gone -- moved, not copied and not left behind.
     assert not legacy_root.exists()
-    migrated_dir = workspace / ".agent-runs" / "legacy-run-1"
+    migrated_dir = sandbox / ".agent-runs" / "legacy-run-1"
     assert migrated_dir.is_dir()
 
     # (a) still readable through the app's own reader.
@@ -469,9 +690,12 @@ def test_legacy_and_dotted_log_directories_both_merge_without_clobbering(
     sandbox = tmp_path / "sandbox"
     workspace = tmp_path / "genuine-workspace"
     _workspace_seams(monkeypatch, sandbox, workspace)
+    # TASK-47900 (ADR-417): bind() writes only under the app-owned sandbox
+    # root now and never touches a bound folder, so the migration is pinned
+    # at the root it actually runs on.
 
-    legacy_root = workspace / "agent-runs"
-    dotted_root = workspace / ".agent-runs"
+    legacy_root = sandbox / "agent-runs"
+    dotted_root = sandbox / ".agent-runs"
     secret = "LEGACY_SECRET_API_KEY=sk-live-legacy222"
     _plant_legacy_record(legacy_root / "legacy-run-2", "legacy-run-2", secret)
     _plant_legacy_record(
@@ -522,9 +746,12 @@ def test_legacy_migration_skips_a_colliding_run_id_without_overwriting(
     sandbox = tmp_path / "sandbox"
     workspace = tmp_path / "genuine-workspace"
     _workspace_seams(monkeypatch, sandbox, workspace)
+    # TASK-47900 (ADR-417): bind() writes only under the app-owned sandbox
+    # root now and never touches a bound folder, so the migration is pinned
+    # at the root it actually runs on.
 
-    legacy_root = workspace / "agent-runs"
-    dotted_root = workspace / ".agent-runs"
+    legacy_root = sandbox / "agent-runs"
+    dotted_root = sandbox / ".agent-runs"
     _plant_legacy_record(legacy_root / "same-id", "same-id", "LEGACY_COLLIDING_CONTENT")
     _plant_legacy_record(dotted_root / "same-id", "same-id", "DOTTED_ORIGINAL_CONTENT")
 

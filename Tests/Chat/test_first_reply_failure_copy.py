@@ -380,18 +380,29 @@ def test_agent_service_persists_the_whole_404_fix_in_its_error_step(
     assert db.get_run(run_id)["status"] == RUN_ERROR
 
 
-def test_an_agent_failure_reason_that_ends_a_sentence_gets_no_second_period() -> None:
+@pytest.mark.parametrize("with_help", [False, True])
+def test_an_agent_failure_reason_that_ends_a_sentence_gets_no_second_period(
+    with_help,
+) -> None:
     """Live (slow llama.cpp, 2026-10-03): 'Agent run failed: no first token
     after 90 s -- ... or try a smaller model..' -- the wrapper added a period
-    to a reason that already ended with one."""
+    to a reason that already ended with one.
+
+    TASK-47902 appended a help label to the stall copy, so that copy no
+    longer ends with a period; the bare reason keeps the guard testable."""
     from types import SimpleNamespace
 
     from tldw_chatbook.Agents.agent_models import RUN_ERROR, STEP_ERROR
+    from tldw_chatbook.Chat import provider_failures
     from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_help_links import STALL_HELP
 
-    reason = describe_stream_failure(
-        StreamStallError(90, provider="llama_cpp", first_token=True)
+    describe = (
+        describe_stream_failure
+        if with_help
+        else provider_failures._describe_stream_failure
     )
+    reason = describe(StreamStallError(90, provider="llama_cpp", first_token=True))
     outcome = SimpleNamespace(
         status=RUN_ERROR,
         steps=[SimpleNamespace(kind=STEP_ERROR, summary=reason)],
@@ -400,7 +411,8 @@ def test_an_agent_failure_reason_that_ends_a_sentence_gets_no_second_period() ->
 
     copy = ConsoleChatController._agent_failure_visible_copy(outcome)
 
-    assert copy.endswith("try a smaller model."), copy
+    ending = f"try a smaller model. {STALL_HELP}." if with_help else "smaller model."
+    assert copy.endswith(ending), copy
     assert not copy.endswith("..")
 
 

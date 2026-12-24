@@ -27786,6 +27786,7 @@ class ConsoleChatController:
         ..." copy -- TASK-1231/F3 AC4) is surfaced when available.
         """
         from tldw_chatbook.Agents.agent_models import RUN_ERROR, RUN_STUCK, STEP_ERROR
+        from tldw_chatbook.Chat.console_help_links import AGENT_STOPPED_HELP as HELP
 
         reason = ""
         for step in reversed(getattr(outcome, "steps", None) or []):
@@ -27807,10 +27808,8 @@ class ConsoleChatController:
                 # user-facing sentence -- prefixing "Agent run stuck: "
                 # here would double the lead-in ("Agent run stuck: Agent
                 # stopped: ...").
-                return reason + suffix
-            return (
-                f"Agent run stuck: {reason or 'budget or loop limit reached'}.{suffix}"
-            )
+                return f"{reason} {HELP}{suffix}"  # TASK-47902: link before the summary
+            return f"Agent run stuck: {reason or 'budget or loop limit reached'}. {HELP}{suffix}"
         if outcome.status == RUN_ERROR and getattr(outcome, "console_copy", None):
             # TASK-33621.11 AC#4: the gateway's sentence is the whole row.
             return outcome.console_copy

@@ -48,6 +48,7 @@ from tldw_chatbook.Tools.patch_tool_impls import (
     parse_patch_targets,
 )
 from tldw_chatbook.Tools.remote_root_types import RemoteRoot, local_root_path
+from tldw_chatbook.Tools.workspace_file_roots import run_log_exclusions
 from tldw_chatbook.Utils.sensitive_paths import (
     SensitiveExclusion,
     sensitive_exclusions_under,
@@ -103,7 +104,9 @@ class ReviewSourceAuthority:
                 if self.admitted.authority_scope
                 else nullcontext()
             ):
-                exclusions = list(sensitive_exclusions_under(root))
+                # ADR-417: run-log trees committed before the move never
+                # reach a capture or a reviewer query.
+                exclusions = [*sensitive_exclusions_under(root), *run_log_exclusions()]
                 if self.admitted.exclusions_provider:
                     for path in map(Path, self.admitted.exclusions_provider()):
                         # A resolved exclusion outside the root (an escaping

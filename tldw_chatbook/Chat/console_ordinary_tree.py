@@ -535,7 +535,7 @@ def _capture_maximum(tree, *, hook_read=None):
         reads.append(scope)
         writes.append(scope)
     # The run log's per-run `.<dir>/<run_id>` directory under `tree.source.root`
-    # (the first writable binding, else scratch) is private storage, outside
+    # (the chat's scratch, never a binding: ADR-417) is private storage, outside
     # the footprint conflict (owner decision 2026-11-14, ADR-285): only tools
     # declare project writes.
     if tree.reference is not None:
@@ -686,9 +686,9 @@ def _capture_maximum(tree, *, hook_read=None):
             ):
                 writes.append(scope)
     if tree.source is not None and tree.source.root is not None:
-        # The run log's root is picked from every binding; a goal may have
-        # dropped it above. Keep it declared, as a read (its per-run directory
-        # is private storage).
+        # Keep the run log's root declared, as a read (its per-run directory
+        # is private storage). It is the chat's scratch since ADR-417; before,
+        # it was a binding a goal may have dropped above.
         scope = WorktreeScope(tree.source.root, True, tree.source.root_identity)
         if scope not in reads:
             reads.append(scope)

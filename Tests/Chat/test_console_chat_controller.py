@@ -4417,7 +4417,8 @@ def test_stuck_visible_copy_without_a_summary_is_unchanged():
 
     copy = ConsoleChatController._agent_failure_visible_copy(outcome)
 
-    assert copy == "Agent run stuck: step budget exhausted."
+    from tldw_chatbook.Chat.console_help_links import AGENT_STOPPED_HELP  # TASK-47902
+    assert copy == f"Agent run stuck: step budget exhausted. {AGENT_STOPPED_HELP}"
 
 
 def test_agent_failure_visible_copy_avoids_double_lead_in_for_loop_guard():
@@ -4436,7 +4437,8 @@ def test_agent_failure_visible_copy_avoids_double_lead_in_for_loop_guard():
         steps=[SimpleNamespace(kind=STEP_ERROR, summary=loop_guard_summary)],
     )
     copy = ConsoleChatController._agent_failure_visible_copy(outcome)
-    assert copy == loop_guard_summary
+    from tldw_chatbook.Chat.console_help_links import AGENT_STOPPED_HELP  # TASK-47902
+    assert copy == f"{loop_guard_summary} {AGENT_STOPPED_HELP}"
     assert not copy.startswith("Agent run stuck: Agent stopped")
 
 
@@ -4450,7 +4452,8 @@ def test_agent_failure_visible_copy_keeps_prefix_for_budget_reasons():
         steps=[SimpleNamespace(kind=STEP_ERROR, summary="step budget exhausted")],
     )
     copy = ConsoleChatController._agent_failure_visible_copy(outcome)
-    assert copy == "Agent run stuck: step budget exhausted."
+    from tldw_chatbook.Chat.console_help_links import AGENT_STOPPED_HELP  # TASK-47902
+    assert copy == f"Agent run stuck: step budget exhausted. {AGENT_STOPPED_HELP}"
 
 
 # -----------------------------------------------------------------------------

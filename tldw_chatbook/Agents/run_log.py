@@ -312,10 +312,12 @@ def resolve_log_root(
 ) -> Path | None:
     """Return the directory the log tree is created under, or ``None``.
 
-    Prefers the run's first read-write workspace folder root so the log is
-    a user-visible artifact; falls back to the tool sandbox root when no
-    such folder is bound. Any failure resolves to ``None`` (logging off)
-    rather than to a wider or unvalidated location.
+    Always the app-owned tool sandbox root, never a bound workspace folder
+    (TASK-47900, ADR-417): a writable folder is the user's project, and the
+    log used to land there as ``.agent-runs/``. Logs written there before
+    the move stay put; ``legacy_log_roots`` lets readers find them. Any
+    failure resolves to ``None`` (logging off) rather than to a wider or
+    unvalidated location.
 
     TASK-1270: this used to also report, via a thread-local side channel,
     whether the call resolved via the sandbox fallback -- ``bind()`` read
@@ -359,19 +361,60 @@ def resolve_log_root(
         return None
     if not roots:
         return None
-    # allowed_file_roots returns (sandbox, *workspace_folders); prefer a
-    # bound workspace folder, fall back to the sandbox. Which branch fires
-    # no longer affects the log directory's NAME (TASK-1270) -- only which
-    # root it is created under.
-    for candidate in roots[1:]:
-        return candidate
+    # allowed_file_roots returns (sandbox, *workspace_folders): the sandbox.
     return roots[0]
+
+
+def run_log_dir_names() -> tuple[str, ...]:
+    """Every name a run-log tree may have at the top of a root (ADR-417).
+
+    The default pair (``agent-runs`` from older versions, ``.agent-runs``
+    since TASK-1270) and the configured name exactly as written, which
+    ``bind()`` keeps when it already starts with a dot (``..logs``). An
+    undotted configured name also gets its dotted form, the one ``bind()``
+    writes; a dotted one never gets an undotted form, since no version wrote
+    there and hiding it would hide a user's own ``logs/``. The file tools
+    exclude ``<root>/<name>`` for each, as exact paths; the run-log readers
+    never go through that exclusion.
+    """
+    configured = _coerce_dir_name(
+        _setting("run_log_dir_name", DEFAULT_DIR_NAME), DEFAULT_DIR_NAME
+    )
+    names = [DEFAULT_DIR_NAME, f".{DEFAULT_DIR_NAME}", configured]
+    if not configured.startswith("."):
+        names.append(f".{configured}")
+    return tuple(dict.fromkeys(names))
+
+
+def legacy_log_roots(writer: object = None) -> tuple[Path, ...]:
+    """Return this chat's folders that may hold logs written before TASK-47900.
+
+    Only a Console chat's own admitted folders, read through its writer's
+    original source (read roots: a folder made read-only since still holds
+    its old logs). Any other writer, and any failure, resolves to ``()`` --
+    never the app's active Workspace (ADR-417).
+
+    Args:
+        writer: The current run's writer.
+    """
+    try:
+        from .native_source_storage import console_writer_source
+
+        source = console_writer_source(writer) if writer is not None else None
+        return source.legacy_log_roots() if source is not None else ()
+    except Exception as exc:  # noqa: BLE001 -- old logs are best-effort
+        logger.debug(
+            "run log: legacy roots unavailable category={}",
+            exc.__class__.__name__,
+        )
+        return ()
 
 
 def resolve_existing_log_dir(
     run_id: str,
     *,
     root: Path | None = None,
+    extra_roots: tuple[Path, ...] = (),
 ) -> Path | None:
     """Locate an already-written run log directory for ``run_id``, if any.
 
@@ -411,6 +454,9 @@ def resolve_existing_log_dir(
             value).
         root: Optional explicit confinement root. When supplied, global
             Workspace and sandbox discovery is never consulted.
+        extra_roots: Roots to search after ``root``: the current writer's
+            own root, and a chat's folders holding logs written there before
+            TASK-47900 (ADR-417).
 
     Returns:
         The run's log directory when it exists and holds at least one
@@ -427,13 +473,14 @@ def resolve_existing_log_dir(
         return None
     configured = _setting("run_log_dir_name", DEFAULT_DIR_NAME)
     dir_name = _coerce_dir_name(configured, DEFAULT_DIR_NAME)
-    for candidate_dir_name in (dir_name, f".{dir_name}"):
-        run_dir = resolved_root / candidate_dir_name / safe_run_id
-        try:
-            if run_dir.is_dir() and any(run_dir.glob("logs.*.txt")):
-                return run_dir
-        except OSError:
-            continue
+    for base in (resolved_root, *extra_roots):
+        for candidate_dir_name in (dir_name, f".{dir_name}"):
+            run_dir = Path(base) / candidate_dir_name / safe_run_id
+            try:
+                if run_dir.is_dir() and any(run_dir.glob("logs.*.txt")):
+                    return run_dir
+            except OSError:
+                continue
     return None
 
 

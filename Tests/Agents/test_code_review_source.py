@@ -1648,3 +1648,40 @@ def test_listings_are_memoized_per_pass_and_fresh_for_drift(source_case, monkeyp
     # One listing per directory for capture, and a fresh one for drift.
     assert calls[root] == 2
     assert calls[root / "pkg"] == 2
+
+
+@pytest.mark.parametrize("dir_name", ["agent-runs", ".agent-runs"])
+def test_committed_run_log_tree_never_reaches_a_reviewer(source_case, dir_name):
+    """Review of TASK-47900: a run-log tree committed before the move (a
+    ``git add -A`` before July 2026) is withheld from capture and from every
+    reviewer source query, though no user exclusion names it."""
+    c = source_case
+    log = f"{dir_name}/old-run/logs.0001.txt"
+    (c.root / log).parent.mkdir(parents=True)
+    (c.root / log).write_text("RUN_LOG_SECRET\n")
+    (c.root / "helpers.py").write_text("new helper\n")
+    head = _commit_paths(c.root, "logs", log, "helpers.py")
+    manifest = c.capture(
+        c.committed_target.model_copy(
+            update={"base_commit": c.head, "head_commit": head}
+        )
+    )
+    assert "RUN_LOG_SECRET" not in repr(manifest)
+    assert dir_name not in repr(manifest)
+    reasons = [gap.reason for gap in manifest.gaps]
+    assert "excluded_source: 1 changed file(s) withheld" in reasons
+    with c.bound(manifest):
+        names = query_review_source(
+            manifest.review_id,
+            ListSourceQuery(op="list", relative_dir=".", side="head"),
+        )
+        hits = query_review_source(
+            manifest.review_id,
+            SearchSourceQuery(
+                op="search", text="RUN_LOG_SECRET", relative_dir=".", side="head"
+            ),
+        )
+        with pytest.raises(ReviewRefused, match="source_path_unavailable"):
+            c.resolve(manifest, log, "head")
+    assert dir_name not in names.model_dump_json()
+    assert not hits.records

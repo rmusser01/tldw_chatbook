@@ -117,7 +117,9 @@ def context_overflow_alert_copy(
     """
 
     window = _window_phrase(window_tokens, estimated=window_estimated)
-    hint = _estimate_hint(window_estimated)
+    from tldw_chatbook.Chat.console_help_links import CONTEXT_HELP
+
+    hint = f"{_estimate_hint(window_estimated)} {CONTEXT_HELP}"  # TASK-47902
     if cause is ContextOverflowCause.NO_INPUT_CAPACITY:
         return (
             f"Your message was not sent: {model}'s {window} is used up by the "

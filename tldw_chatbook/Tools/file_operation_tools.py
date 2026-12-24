@@ -34,6 +34,7 @@ from .workspace_file_roots import (
     current_folder_binding_exclusions,
     current_run_sandbox_root,
     run_file_sandbox,
+    run_log_exclusion_paths,
     run_workspace,
 )
 
@@ -145,13 +146,20 @@ def _exclusion_aware_context() -> SensitivePathContext:
     check this module makes refuses them with the denylist's OWN refusal
     (identical message text; there is no second code path and no second
     wording). No workspace bound, no exclusions configured, or the exclusion
-    lookup itself failing: the base context, unchanged.
+    lookup itself failing: the base context plus the run-log trees at the
+    top of each root (ADR-417).
     """
     base = resolve_sensitive_context()
+    # ADR-417: the run-log trees at the top of every root these tools reach.
+    logs = tuple(
+        path
+        for root in allowed_file_roots(write=False, sandbox_root=_tool_sandbox_root())
+        for path in run_log_exclusion_paths(root)
+    )
     try:
-        extra = current_folder_binding_exclusions()
-    except Exception:  # exclusion lookup failure falls back to the base denylist
-        return base
+        extra = (*current_folder_binding_exclusions(), *logs)
+    except Exception:  # exclusion lookup failure: base denylist plus run logs
+        extra = logs
     if not extra:
         return base
     return merge_sensitive_context(

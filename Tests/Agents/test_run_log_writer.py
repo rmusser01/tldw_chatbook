@@ -452,8 +452,11 @@ def test_legitimate_explicit_args_still_work():
     assert writer._max_record_bytes == 50
 
 
-def test_real_resolve_log_root_prefers_workspace_over_sandbox(monkeypatch):
-    """Test real resolve_log_root() calls and prefers workspace folder over sandbox root."""
+def test_real_resolve_log_root_never_picks_a_bound_workspace_folder(monkeypatch):
+    """TASK-47900: a bound, writable folder is the user's project, not a log
+    location. The real resolve_log_root() returns the app-owned sandbox root
+    even when a workspace folder is bound (this test used to pin the
+    opposite: ``..._prefers_workspace_over_sandbox``)."""
     tmp_sandbox = Path("/tmp/sandbox")
     tmp_workspace = Path("/tmp/workspace")
 
@@ -461,7 +464,6 @@ def test_real_resolve_log_root_prefers_workspace_over_sandbox(monkeypatch):
         return tmp_sandbox
 
     def mock_allowed_file_roots(write=False, sandbox_root=None):
-        # Return (sandbox, workspace) tuple; resolve_log_root should prefer workspace
         return [tmp_sandbox, tmp_workspace]
 
     # Stub the underlying imports that resolve_log_root uses
@@ -473,7 +475,42 @@ def test_real_resolve_log_root_prefers_workspace_over_sandbox(monkeypatch):
 
     # Call the REAL resolve_log_root() with stubbed seams
     result = run_log_module.resolve_log_root()
-    assert result == tmp_workspace  # Prefers workspace over sandbox
+    assert result == tmp_sandbox
+
+
+def test_bind_with_a_writable_folder_bound_leaves_the_folder_untouched(
+    tmp_path, monkeypatch
+):
+    """TASK-47900: the live walkthrough found ``.agent-runs/`` created inside
+    the user's project once the folder became writable. Drive the REAL
+    resolve_log_root()/bind() with a writable folder bound, and assert the
+    log lands under the app-owned sandbox while the folder gets nothing."""
+    import tldw_chatbook.Tools.file_operation_tools as file_tools
+    import tldw_chatbook.Tools.workspace_file_roots as ws_roots
+
+    sandbox, folder = tmp_path / "sandbox", tmp_path / "pacman-project"
+    sandbox.mkdir()
+    folder.mkdir()
+    monkeypatch.setattr(file_tools, "_tool_sandbox_root", lambda: sandbox)
+    monkeypatch.setattr(
+        ws_roots,
+        "allowed_file_roots",
+        lambda write=False, sandbox_root=None: (sandbox_root, folder),
+    )
+
+    # Logs an older version left in the folder stay exactly where they are.
+    for old in (".agent-runs/old-run", "agent-runs/older-run"):
+        (folder / old).mkdir(parents=True)
+        (folder / old / "logs.0001.txt").write_text("old", encoding="utf-8")
+    before = sorted(path.relative_to(folder) for path in folder.rglob("*"))
+
+    writer = RunLogWriter()
+    writer.bind("run-abc")
+    writer.append(run_id="run-abc", kind="primary", type="model", content="hi")
+
+    assert writer.is_active is True
+    assert writer.log_dir == sandbox / ".agent-runs" / "run-abc"
+    assert sorted(path.relative_to(folder) for path in folder.rglob("*")) == before
 
 
 def test_real_resolve_log_root_falls_back_to_sandbox_when_no_workspace(monkeypatch):
@@ -668,7 +705,8 @@ def test_workspace_folder_resolving_inside_the_sandbox_still_gets_dotted_name(
     writer.bind("run-abc")
 
     assert writer.is_active is True
-    assert writer.log_dir == workspace_folder / ".agent-runs" / "run-abc"
+    # TASK-47900 (ADR-417): the log is under the sandbox, never the folder.
+    assert writer.log_dir == sandbox_root / ".agent-runs" / "run-abc"
     # The undotted name must never have been created at all.
     assert not (workspace_folder / "agent-runs").exists()
 
@@ -761,10 +799,8 @@ def test_workspace_folder_outside_the_sandbox_also_gets_dotted_and_hidden(
     writer.bind("run-abc")
 
     assert writer.is_active is True
-    assert writer.log_dir == workspace_folder / ".agent-runs" / "run-abc", (
-        f"a genuine, non-nested bound workspace folder must now get the "
-        f"DOTTED name too; got parent {writer.log_dir.parent.name!r}"
-    )
+    # TASK-47900 (ADR-417): the log is under the sandbox, never the folder.
+    assert writer.log_dir == sandbox_root / ".agent-runs" / "run-abc"
     assert not (workspace_folder / "agent-runs").exists(), (
         "the undotted name must never have been created at all"
     )

@@ -922,11 +922,11 @@ async def test_retained_source_stack_leaves_handles_to_their_operation_owner():
 async def test_goal_turn_keeps_a_read_scope_on_the_run_log_root(
     ordinary_host, monkeypatch
 ):
-    """The run log's root comes from every binding; a goal may name another.
+    """The run log's root stays declared when a goal names one binding.
 
-    The goal's filter drops the run-log root's own binding scope, so the
-    capture keeps a read scope for it (never a write: the per-run run-log
-    directory is private storage).
+    TASK-47900 (ADR-417): the run log lives in the chat's scratch, never in a
+    binding, so the goal's filter drops the other binding entirely and the
+    capture still declares the run-log root as a read.
     """
     from tldw_chatbook.Agents import automatic_work_runtime
     from tldw_chatbook.Chat import console_ordinary_tree as ordinary
@@ -971,7 +971,7 @@ async def test_goal_turn_keeps_a_read_scope_on_the_run_log_root(
     result = await h.controller.submit_draft("goal chat", session_id=chat.id)
     assert result.accepted, result.visible_copy
     source_root, footprint = seen[0]
-    assert source_root == log_root, "the run log did not pick the first binding"
+    assert source_root not in (log_root, goal_root), "the run log picked a folder"
     reads = {scope.path for scope in footprint.reads}
-    assert {log_root, goal_root} <= reads
-    assert log_root not in {scope.path for scope in footprint.writes}
+    assert {source_root, goal_root} <= reads
+    assert log_root not in reads | {scope.path for scope in footprint.writes}

@@ -183,8 +183,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 20,
-      "diagnostic_digest": "1261e61eb6d88fea5332",
+      "call_count": 21,
+      "diagnostic_digest": "1ba0a02714ac5cca4dbd",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Agents/run_log.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -3214,8 +3214,8 @@
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
-      "call_count": 9,
-      "diagnostic_digest": "ff72e345f0152ead161c",
+      "call_count": 11,
+      "diagnostic_digest": "3999bc0c60a48c0fbdbd",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Tools/workspace_file_roots.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
