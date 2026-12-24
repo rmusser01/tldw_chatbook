@@ -74,6 +74,6 @@ Four app faults are fixed. The first one is in a module function that only tests
 - The geometry test passes from a short pytest folder. The allowance is still tight for long paths (TASK-48534).
 - `test_research_quick_note_sync.py` was already fixed by PR 4356.
 - `test_mobile_served_console_browser.py` refuses Linux's shared `/tmp`, so most of the file fails on Linux in every tier. The PR tier does not install Playwright either (TASK-48752).
-- The slow rollback, lineage and geometry tests were run with `--timeout=3400`: 11 to 30 minutes each on this overloaded Mac. The default 300 s is not enough there.
+- The slow rollback, lineage and geometry tests were run with `--timeout=3400`: 11 to 30 minutes each on this overloaded Mac. The default 300 s is not enough there. The 600 s limits override that option, so held preview (2427 s) and safety source (3012 s) would now stop on such a machine.
 - `test_full_discovered_target_...` was not on the list and also fails on `dev` (TASK-48535).
 <!-- SECTION:NOTES:END -->
