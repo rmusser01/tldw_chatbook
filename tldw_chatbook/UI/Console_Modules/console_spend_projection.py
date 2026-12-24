@@ -1610,7 +1610,7 @@ class ConsoleContextReadSnapshot:
         self.key = None
         self.value = None
         self.at = 0.0
-        self.published_at = None
+        self.unpublished = False
         self.max_age = max_age
         self.schedule = schedule
         self.refresh = refresh
@@ -1790,6 +1790,7 @@ class ConsoleContextReadSnapshot:
                 return False
         self.key, self.value = now, value
         self.at = float("-inf") if repainted else time.monotonic()
+        self.unpublished = True
         return True
 
     def inputs(self, controller: Any, session_id: str) -> tuple:
@@ -1837,10 +1838,10 @@ class ConsoleContextReadSnapshot:
         if (
             not published
             or previous == (self.key, self.value)
-            or self.at == self.published_at
+            or not self.unpublished
         ):
             return
-        self.published_at = self.at
+        self.unpublished = False
         if self.publish:
             self.publish()  # TASK-33620.15.4: the next run tick, while one runs.
         elif self.refresh is not None:
