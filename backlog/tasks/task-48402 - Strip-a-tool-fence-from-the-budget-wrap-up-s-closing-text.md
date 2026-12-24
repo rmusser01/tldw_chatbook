@@ -9,7 +9,7 @@ labels:
 priority: medium
 assignee:
 - '@claude'
-updated_date: 2026-12-24 02:09
+updated_date: 2026-12-24 18:30
 ---
 
 ## Description
@@ -27,6 +27,8 @@ When a run's budget runs out, the loop asks the model once more, with no tools, 
 - [x] #5 A turn or wrap-up reply carrying thousands of fences is cut in linear time and never fails the run
 - [x] #6 On a streaming provider, a wrap-up reply cut off inside a fence reaches the Console bubble as the text before the fence, and the summary is not dropped from view
 - [x] #7 No run outcome ends with a dangling tool fence in its final text or bubble, on streaming or non-streaming providers
+- [x] #8 A reply cut off partway through a tool call ends the run at once with that reason, and keeps any prose before it
+- [x] #9 The stuck row's advice names the limit that capped the reply: Max tokens for a Console run, and also the policy's per-call cap for a goal, workflow or fleet-wake run; a sub-agent's parent is told what it can do, with no UI path
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -117,6 +119,38 @@ Implemented: a budget-exhausted run's closing text never shows a tool-call fence
 - Wording (reviewer, on commit 5): the round-11 note said a run of cut-off replies with no kept answer ends 'as two empty replies end'. That is false on the no-tools path, where an empty reply gets the gateway's copy and ends done; corrected above, and the round-11 Console test's docstring now says it runs with tools.
 - Mutations, each red: the old copy always (7 tests); the mixed case worded as cut-off (2); the streak restart dropped (1); the inline reason dropped (1); the fleet reason dropped (1).
 - Pin: agent_runtime.py 4,357 -> 4,381 (+24), dated. User Guide (console/agent-runs-and-tools.md): the round-11 sentence now gives the row and what to do (smaller steps, or raise Max tokens), and says the first such reply is asked again.
+**Review round 13 (2026-12-24).**
+- Live run (coordinator, sandboxed TUI at 6025666675; fake OpenAI-compatible server, Custom provider, 3 tools, streaming). Every reply was prose plus a write_file call that finish_reason "length" had cut off. The run made one call and ended done on "I'll write the Pacman game now.". No file was written and nothing said why. Rounds 9-12 handled a reply that is only a cut-off call. Prose before the call took round 10's strip-and-finish path, so the commonest shape still ended as an answer.
+- Ruling (coordinator, UX): a cut-off reply is never a finished answer. _phase_settle_text_turn now stops a reply whose text ends inside an unfinished call at once: RUN_STUCK with RunTerminationReason.REPLY_CUT_OFF, decided before anything about the turn is recorded. That means no model step and no history row, and on kimi k3/k2.6 or DeepSeek no FinalContinuation. Such a reply is not retried. The prose before the call is the run's final text; a reply with none ends on an earlier kept answer, as an empty reply does. A newer kept answer still replaces an older one.
+- **Round 12's once-retry is reversed after the live run.** A retry sends the same long request into the same limit, so it only doubled the wait and the cost before the same stop. Round 12 kept it for a dropped stream, but a dropped stream raises in the transport rather than ending cleanly inside a fence.
+- Removed, being unreachable: round 10's _without_cut_off_call (a cut-off never reaches the done path, so its history-row and checkpoint rewrites have nothing to do); round 12's consecutive_cut_off_turns counter and _empty_streak_summary with its mixed-streak copy (a cut-off ends the run, so it can neither start nor join an empty streak; an empty turn followed by a cut-off stops on the cut-off copy). The empty-turn guard, its once-retry, its diagnostic and its stuck copy are byte-identical to f5866b1b4e (compared by extract).
+- Unchanged on purpose, each pinned:
+  - the late Stop still wins (RUN_CANCELLED on the prose);
+  - a redirect keeps its cut partial;
+  - the budget wrap-up still strips the fence and ends on its summary (AC #4) and is not a second stop path, since the wrap-up reply never goes through settle;
+  - a reply that also holds a whole call is a tool turn, so the call runs and the model is asked again.
+- Reviewer round 13 on 6025666675 (1 Major, 2 Minor, 2 Nit), ruled by the coordinator:
+  - Major: round 12 imported Chat.console_context_budget_copy into agent_runtime, which fails Tests/Architecture/test_agents_chat_boundary.py::test_agents_and_llm_calls_import_no_new_console_module; commit 6's evidence never ran that file. The runtime's summary is now neutral and model-readable, "The reply from provider '<p>' model '<m>' stopped partway through a tool call, usually at its output limit, so the call did not run", with no UI path. The runtime imports nothing from Chat.console_*. The whole Architecture directory ran serially for this commit.
+  - Minor (children): a child's max_tokens comes from its own stack (agent_routing.resolve_child_params), so the Chat-settings advice was false for it. RunOutcome.stuck_reason, which is what a parent model hears, now adds "; split the task into smaller sub-tasks" for a cut-off, with no UI path. This corrects round 12's note "Console agent runs send that value on every model call": that holds only for the primary.
+  - Minor (automatic work): goal, workflow and fleet-wake calls are capped at the lower of Max tokens and the policy's per-call cap (8,192 by default). The Console row is built by the new Chat/console_reply_cut_off.py, which _agent_failure_visible_copy calls with the run's resolution and which uses the run's structural marker, not its text.
+    - A Console run gets "… probably because it hit the reply limit (Max tokens), so the call did not run. Ask for smaller steps, or raise Max tokens in Chat settings ▸ Model and generation (Ctrl+O)".
+    - Automatic work names both caps and says to raise the lower one. Goal and workflow runs get Settings (F4) ▸ Console Behavior ▸ Goal runs / Workflow runs ▸ "Maximum output tokens per call" (labels from settings_goal_policy / settings_workflow_policy). Fleet wakes get [agents] max_autowake_output_tokens, since no Settings field exists for it.
+    - The policy is the chain root's (policy_kind(), so a goal's child chat gets the goal's), and the attempt kind's if the ledger read fails.
+  - Nit: a child's reason dropped the doubled lead-in ("sub-agent stuck: Agent stopped: …") and the two tails only the user can act on (the emergency stop's "Send again once the stop is cleared." and the denial breaker's "Review the denial reasons or rephrase, then retry.").
+  - Nit: the row names the provider as the status bar does (provider_display_name of the resolution's provider, "vLLM · fake-model"; the live run showed the raw execution key 'custom-openai-api' before this), and names the limit once.
+- Decisions:
+  - "(now N)" is left out. The controller sees only the setting (resolution.max_tokens), and the gateway can narrow what it sends (the automatic cap, capacity clamps), so it cannot name the value actually sent.
+  - The row says "probably because": with no finish reason the runtime cannot be sure the limit cut the reply (a content filter can stop it mid-call too).
+  - The row builder is a staticmethod with no app config, so an ADR-343 registry endpoint (custom-ep:<slug>) is named by its id rather than its display name; built-in providers read as on the status bar. Plumbing the config in was left for a report of it.
+  - Under the fleet, wait_agents shows a stuck child's result over its error, so a child that kept text read as finished. The result now leads with "sub-agent stuck: <reason>". This holds for every stuck child.
+- Evidence (2026-12-24; logs in the session scratchpad, a1impl_r13_*):
+  - New and changed tests (64): 43 red and 21 green at 6025666675 (head-copied tests, base source; the 21 green are guard pins: the budget wrap-up x10, the streamed wrap-up x2, the late Stop x3, kept_answer_never_keeps, the budget-tail control and four [empty] controls). All 64 pass on this commit.
+  - Mutations, each red: M1 retry cut-offs once (30F+2E); M2 done on the prose (22F); M3 no dedupe (5F); M4 fleet result hides the reason (1F); M5 prose not kept (19F); M6 runtime imports the Console copy for its advice (the boundary test red); M7 automatic work given the Console advice (5F); M8 a child given the UI advice (4F); M9 doubled lead-in (3F); M10 user-only tails sent to the parent (2F); M11 the raw provider key in the row (12F).
+  - Live (sandboxed TUI, fresh scratch home, fake OpenAI-compatible server, Custom provider, 3 tools, streaming, the coordinator's reply shape): one request (max_tokens 4096). The bubble is marked Failed and shows "I'll write the Pacman game now." once. The System row reads "Agent run stuck: The reply from Custom OpenAI-compatible · fake-model stopped partway through a tool call, probably because it hit the reply limit (Max tokens), so the call did not run. Ask for smaller steps, or raise Max tokens in Chat settings ▸ Model and generation (Ctrl+O)." No write under the real profile directories.
+  - Tests/Architecture, whole directory, serially: 1634 passed, 9 failed, 5 skipped; test_agents_chat_boundary.py and the size ratchet pass. The 9 fail with the same messages at 6025666675's source and none is in a file this commit touches: the app string-lookup census (Chat, Event_Handlers, UI, private names), the services bundle, the chat_screen projection, layer direction (LLM_Management -> Event_Handlers), the server_sync client scan and the legacy-downloader view.
+  - The six touched test files: 802 passed, 1 failed, the known base red test_builtin_child_binds_its_own_native_continuation_under_custom_parent.
+  - ruff --select F, ruff_gate.py, check_markup_interpolation.py and preflight pass. No changed file gains a ruff-format hunk (console_reply_cut_off.py has none).
+  - Pins: agent_runtime.py 4381 -> 4356 (-25); console_chat_controller.py 29248 -> 29250 (+2: the fix adds 5 lines, 3 of them in the row's headroom), both dated. agent_native_execution.py (+3) and the test files are unpinned.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

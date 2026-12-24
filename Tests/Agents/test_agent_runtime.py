@@ -6,6 +6,7 @@ import json
 import time
 from collections import deque
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -25,6 +26,7 @@ from tldw_chatbook.Agents.agent_models import (
     AgentConfig,
     ModelTurn,
     RunBudget,
+    RunTerminationReason,
     ToolCall,
     ToolCatalogEntry,
     ToolLoadSelection,
@@ -1894,62 +1896,87 @@ def test_a_streamed_wrap_up_shows_its_summary_without_the_fence(wrap):
 #: Round 10: a reply that ends inside a call it never finished.
 _DANGLING = [_CUT_OFF, _PADDED_CUT_OFF, _UNCLOSED_THEN_PROSE]
 _DANGLING_IDS = ["cut-off", "padded-cut-off", "unclosed-then-prose"]
+_ONLY_CUT_OFF = _CUT_OFF.removeprefix("So far: 43.\n")
+_NEVER_ASKED = ModelTurn(text="never asked")
+_LOCAL = AgentConfig(
+    model="m", system_prompt="s", provider="llama_cpp", allowed_tools=("calculator",)
+)
+#: Round 13: why a cut-off reply stops a run, for the model and the run log;
+#: the Console's row adds its own advice (test_console_continuation_review_fixes).
+_CUT_OFF_REASON = (
+    "The reply from provider 'llama_cpp' model 'm' stopped partway through a "
+    "tool call, usually at its output limit, so the call did not run"
+)
+
+
+def _errors(out):
+    return [s.summary for s in out.steps if s.kind == "error"]
 
 
 @pytest.mark.parametrize("native", [False, True], ids=["fenced", "native"])
 @pytest.mark.parametrize("reply", _DANGLING, ids=_DANGLING_IDS)
-def test_a_reply_ending_in_a_cut_off_call_ends_without_it(reply, native):
-    """TASK-48402 review round 10: the stream gate kept the fragment out of the
-    bubble, but the run's final text and its history still ended on it."""
+def test_a_reply_ending_in_a_cut_off_call_stops_the_run_at_once(reply, native):
+    """TASK-48402 review round 13. Live, a reply of prose and a write_file call
+    cut off by the output limit ended done on the prose: no file, no reason.
+    It now stops stuck on that reason, keeps the prose, is not asked again,
+    and leaves no assistant turn the model would read as finished.
+    (Round 10 ended it done without the call.)"""
     message = {"role": "assistant", "content": reply} if native else None
-    out = run([ModelTurn(text=reply, assistant_message=message)])
+    turns = [ModelTurn(text=reply, assistant_message=message), _NEVER_ASKED]
+    out = run(turns, config=_LOCAL)
 
-    assert out.status == RUN_DONE and out.final_text == "So far: 43."
-    assert out.final_messages[-1] == {"role": "assistant", "content": "So far: 43."}
+    assert (out.status, out.final_text) == (RUN_STUCK, "So far: 43.")
+    assert _errors(out) == [_CUT_OFF_REASON]
+    assert out.termination_reason is RunTerminationReason.REPLY_CUT_OFF
+    assert out.final_messages == [{"role": "user", "content": "hi"}]
+    assert "model" not in [s.kind for s in out.steps]
 
 
-_ONLY_CUT_OFF = _CUT_OFF.removeprefix("So far: 43.\n")
+def test_a_reply_that_is_only_a_cut_off_call_stops_at_once():
+    """Round 13: such a reply is no longer asked again as an empty turn (round
+    11 did), since a second try repeats the same long reply."""
+    out = run([ModelTurn(text=_ONLY_CUT_OFF), _NEVER_ASKED], config=_LOCAL)
+
+    assert (out.status, out.final_text, _errors(out)) == (
+        RUN_STUCK,
+        "",
+        [_CUT_OFF_REASON],
+    )
 
 
 @pytest.mark.parametrize(
-    "then", [_ONLY_CUT_OFF, "So far: 43."], ids=["again", "answer"]
+    ("reply", "kept"),
+    [
+        (_ONLY_CUT_OFF, "The answer is 42."),
+        (_CUT_OFF, "So far: 43."),
+        ("", "The answer is 42."),
+    ],
+    ids=["cut-off", "prose-and-cut-off", "empty"],
 )
-def test_a_reply_that_is_only_a_cut_off_call_is_an_empty_turn(then):
-    """Round 11 (reviewer): with the call cut away nothing is left, so the
-    reply is an empty turn, re-asked once and then stuck as an empty reply
-    reaching the loop is.
-    Round 10 ended it done with no text, after a blank model step and a blank
-    history row."""
-    out = run([ModelTurn(text=_ONLY_CUT_OFF), ModelTurn(text=then)])
-    empty = run([ModelTurn(text=""), ModelTurn(text=then.replace(_ONLY_CUT_OFF, ""))])
-
-    assert out.status == (RUN_STUCK if then == _ONLY_CUT_OFF else RUN_DONE)
-    assert (out.status, out.final_text) == (empty.status, empty.final_text)
-    assert out.final_messages == empty.final_messages
-    # Round 12: the stuck summary says why (test_empty_response pins it).
-    assert [(s.kind, s.kind == "error" or s.summary) for s in out.steps] == [
-        (s.kind, s.kind == "error" or s.summary) for s in empty.steps
-    ]
-    assert all(s.summary for s in out.steps if s.kind == "model")
-
-
-@pytest.mark.parametrize("reply", [_ONLY_CUT_OFF, ""], ids=["cut-off", "empty"])
-def test_a_kept_answer_survives_replies_that_are_only_a_cut_off_call(reply):
+def test_a_kept_answer_survives_a_cut_off_reply_without_prose(reply, kept):
     """Round 11 (reviewer): an empty reply after a kept answer ends stuck on it
-    (TASK-47849); a reply that was only a cut-off call ended done with none."""
+    (TASK-47849). Round 13: so does a reply that is only a cut-off call, at
+    once; one with prose before the call ends on that prose, the newer answer,
+    as a later kept answer replaces an earlier one."""
     text = "The answer is 42.\n" + fence("calculator", {"expression": "0+1"})
     turns = [ModelTurn(text=text, offered_tool_names=_NONE_OFFERED)]
     turns += [ModelTurn(text=reply, offered_tool_names=_NONE_OFFERED)] * 2
-    out = run(turns)
+    out = run(turns + [_NEVER_ASKED], config=_LOCAL)
 
-    assert out.status == RUN_STUCK and out.final_text == "The answer is 42."
+    assert out.status == RUN_STUCK and out.final_text == kept
+    assert _errors(out) == [
+        _CUT_OFF_REASON
+        if reply
+        else "2 consecutive empty responses from provider 'llama_cpp' model 'm' "
+        "— stopping rather than retrying a deterministic fault"
+    ]
 
 
-def test_on_a_request_with_no_tools_two_cut_off_replies_say_why():
+def test_on_a_request_with_no_tools_a_cut_off_reply_says_why():
     """TASK-48402 review round 12. With no tools offered, the gateway answers an
     empty reply with its fallback copy, so the run ends done after one call.
-    A reply cut off inside a call reaches the run as text, so two of them are
-    asked again and end stuck on the cut-off reason, after any kept answer."""
+    A reply cut off inside a call reaches the run as text and (round 13) stops
+    it at once on the cut-off reason, after any kept answer."""
     from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
     from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
 
@@ -1965,25 +1992,17 @@ def test_on_a_request_with_no_tools_two_cut_off_replies_say_why():
 
     cut = ModelTurn(text=_ONLY_CUT_OFF, offered_tool_names=_NONE_OFFERED)
     kept = "The answer is 42.\n" + fence("calculator", {"expression": "0+1"})
-    local = AgentConfig(
-        model="m",
-        system_prompt="s",
-        provider="llama_cpp",
-        allowed_tools=("calculator",),
-    )
     turns = [ModelTurn(text=kept, offered_tool_names=_NONE_OFFERED), cut, cut]
-    out = run(turns, config=local)
-    (reason,) = [s.summary for s in out.steps if s.kind == "error"]
+    out = run(turns, config=_LOCAL)
 
     assert out.status == RUN_STUCK and out.final_text == "The answer is 42."
-    assert reason == (
-        "2 replies in a row from provider 'llama_cpp' model 'm' stopped partway "
-        "through a tool call, usually because they hit the model's output "
-        "limit. Stopping rather than retrying again. Ask for smaller steps, or "
-        "raise Max tokens in Chat settings ▸ Model and generation (Ctrl+O)"
-    )
-    assert ConsoleChatController._agent_failure_visible_copy(out) == (
-        f"Agent run stuck: {reason}.\n\nThe answer is 42."
+    assert _errors(out) == [_CUT_OFF_REASON]
+    resolution = SimpleNamespace(provider="llama_cpp", model="m")
+    assert ConsoleChatController._agent_failure_visible_copy(out, resolution) == (
+        "Agent run stuck: The reply from llama.cpp · m stopped partway through a "
+        "tool call, probably because it hit the reply limit (Max tokens), so the "
+        "call did not run. Ask for smaller steps, or raise Max tokens in Chat "
+        "settings ▸ Model and generation (Ctrl+O).\n\nThe answer is 42."
     )
 
 
@@ -1998,7 +2017,8 @@ def test_a_stop_after_a_cut_off_reply_ends_without_the_call(reply):
 
 def test_a_kept_answer_never_keeps_a_cut_off_call():
     """Round 10: the answer kept beside an unoffered call was taken with a
-    call cut off after it, and the run ended on the fragment."""
+    call cut off after it, and the run ended on the fragment. Round 13: a reply
+    that also holds a whole call is a tool turn, so the run goes on."""
     text = "The answer is 42.\n" + fence("calculator", {"expression": "0+1"})
     fallback = ModelTurn(
         text=_FALLBACK, offered_tool_names=_NONE_OFFERED, synthetic_text=True

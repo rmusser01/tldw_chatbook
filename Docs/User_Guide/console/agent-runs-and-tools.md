@@ -162,12 +162,19 @@ sends nothing, the run ends on that text rather than on "Provider returned no
 assistant content.". On llama.cpp an empty reply
 has no such copy and is asked again; two in a row end the run with "Agent run
 stuck: 2 consecutive empty responses …", followed by the kept text. A reply
-that is only a tool call cut off partway is handled the same way, on any
-provider, but two in a row end with "Agent run stuck: 2 replies in a row …
-stopped partway through a tool call, usually because they hit the model's
-output limit …". Ask for smaller steps (one file at a time, say), or raise Max
-tokens in Chat settings ▸ Model and generation (Ctrl+O). The first such reply
-is asked again, since a dropped connection can look the same. A message
+that stops partway through a tool call, on any provider and with or without
+tools, ends the run at once with "Agent run stuck: The reply from <provider>
+· <model> stopped partway through a tool call, probably because it hit the
+reply limit (Max tokens), so the call did not run …". It is not asked again,
+since a second try runs into the same limit. Text the reply wrote before the
+call stays shown, but is not sent to the model with your next message; a
+reply with none ends on the kept text. Ask for smaller steps (one file at a
+time, say), or raise Max tokens in Chat settings ▸ Model and generation
+(Ctrl+O). In a goal or workflow run each reply is also capped by Maximum
+output tokens per call (Settings (F4) ▸ Console Behavior ▸ Goal runs or
+Workflow runs), so the row names both limits: raise the lower one. A
+sub-agent stopped this way tells the agent that started it to split the task
+into smaller sub-tasks. A message
 you send while the run is going, or a redirect, starts fresh: the kept text
 is dropped. If the model calls one again without answering in text, even after
 an empty reply, the run stops with "Agent stopped: the model called <tools> on

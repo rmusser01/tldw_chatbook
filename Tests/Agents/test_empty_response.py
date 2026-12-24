@@ -15,6 +15,8 @@ normal shape of a model deciding to call a tool.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from tldw_chatbook.Agents.agent_models import (
@@ -102,40 +104,44 @@ def test_whitespace_only_counts_as_empty(blank):
 
 
 @pytest.mark.parametrize(
-    ("reply", "said"),
-    [(_CUT_OFF_ONLY, "ended inside an unfinished tool call"), ("", "Empty response")],
+    ("reply", "retries"),
+    [
+        (_CUT_OFF_ONLY, []),
+        ("", ["Empty response from 'openai' model 'gpt-x'; retrying (1 of 2)"]),
+    ],
     ids=["cut-off", "empty"],
 )
-def test_the_retry_diagnostic_says_why_the_reply_was_empty(reply, said):
-    """TASK-48402 review round 11: a reply that was only a cut-off call is
-    retried as empty, and its diagnostic says it ended inside a call."""
+def test_only_an_empty_reply_is_asked_again(reply, retries):
+    """TASK-48402 review round 13 reverses round 11: a reply that is only a
+    cut-off call is not retried as empty, since a second try repeats the same
+    long reply. An empty reply keeps its retry and its diagnostic."""
     traces = []
     outcome, remaining = _run(
         [ModelTurn(text=reply), ModelTurn(text="Tokyo.")], traces=traces
     )
 
-    assert outcome.status == RUN_DONE and outcome.final_text == "Tokyo."
-    assert not remaining
-    (retry,) = [t.summary for t in traces if t.kind == STEP_MODEL_ERROR]
-    assert said in retry and "'openai' model 'gpt-x'" in retry
+    assert outcome.status == (RUN_STUCK if not retries else RUN_DONE)
+    assert len(remaining) == (0 if retries else 1)
+    assert [t.summary for t in traces if t.kind == STEP_MODEL_ERROR] == retries
 
 
-#: TASK-48402 review round 12: the stuck copy says why the replies were empty.
+#: TASK-48402 review round 12: the stuck copy says why the run stopped.
 _EMPTY_COPY = (
     "2 consecutive empty responses from provider 'openai' model 'gpt-x' — "
     "stopping rather than retrying a deterministic fault"
 )
+#: Round 13: one cut-off reply is enough to stop. The summary is for the model
+#: and the run log; the Console row names the provider as the status bar does
+#: and adds the advice.
 _CUT_OFF_COPY = (
-    "2 replies in a row from provider 'openai' model 'gpt-x' stopped partway "
-    "through a tool call, usually because they hit the model's output limit. "
-    "Stopping rather than retrying again. Ask for smaller steps, or raise Max "
-    "tokens in Chat settings ▸ Model and generation (Ctrl+O)"
+    "The reply from provider 'openai' model 'gpt-x' stopped partway through a "
+    "tool call, usually at its output limit, so the call did not run"
 )
-_MIXED_COPY = (
-    "2 replies in a row from provider 'openai' model 'gpt-x' were empty or "
-    "stopped partway through a tool call. Stopping rather than retrying again. "
-    "Ask for smaller steps, or raise Max tokens in Chat settings ▸ Model and "
-    "generation (Ctrl+O)"
+_CUT_OFF_ROW = (
+    "Agent run stuck: The reply from OpenAI · gpt-x stopped partway through a "
+    "tool call, probably because it hit the reply limit (Max tokens), so the "
+    "call did not run. Ask for smaller steps, or raise Max tokens in Chat "
+    "settings ▸ Model and generation (Ctrl+O)."
 )
 _CALL = ModelTurn(
     text="", tool_calls=(ToolCall(name="calculator", args={}, call_id="c1"),)
@@ -143,36 +149,43 @@ _CALL = ModelTurn(
 
 
 @pytest.mark.parametrize(
-    ("replies", "copy"),
+    ("replies", "copy", "asked"),
     [
-        ([_CUT_OFF_ONLY, _CUT_OFF_ONLY], _CUT_OFF_COPY),
-        ([_CUT_OFF_ONLY, ""], _MIXED_COPY),
-        (["", _CUT_OFF_ONLY], _MIXED_COPY),
-        (["", ""], _EMPTY_COPY),
+        ([_CUT_OFF_ONLY, ""], _CUT_OFF_COPY, 1),
+        (["", _CUT_OFF_ONLY], _CUT_OFF_COPY, 2),
+        (["", ""], _EMPTY_COPY, 2),
     ],
-    ids=["cut-off", "cut-off-then-empty", "empty-then-cut-off", "empty"],
+    ids=["cut-off", "empty-then-cut-off", "empty"],
 )
-def test_the_stuck_copy_says_why_the_replies_were_empty(replies, copy):
-    """TASK-48402 review round 12: two replies cut off inside a call were
-    reported as empty, which is false and names no next step. Empty replies
-    keep their copy byte for byte."""
+def test_the_stuck_copy_says_why_the_run_stopped(replies, copy, asked):
+    """TASK-48402 review round 12: replies cut off inside a call were reported
+    as empty, which is false and names no next step. Round 13: one such reply
+    stops the run, after an empty one too. Empty replies keep their copy byte
+    for byte."""
     from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 
-    outcome, _ = _run([ModelTurn(text=reply) for reply in replies])
+    script = [ModelTurn(text=reply) for reply in replies] + [ModelTurn(text="x")]
+    outcome, remaining = _run(script)
 
-    assert outcome.status == RUN_STUCK
+    assert outcome.status == RUN_STUCK and len(script) - len(remaining) == asked
     assert [s.summary for s in outcome.steps if s.kind == "error"] == [copy]
-    row = ConsoleChatController._agent_failure_visible_copy(outcome)
-    assert row == f"Agent run stuck: {copy}."
+    resolution = SimpleNamespace(provider="openai", model="gpt-x")
+    row = ConsoleChatController._agent_failure_visible_copy(outcome, resolution)
+    assert row == (f"Agent run stuck: {copy}." if copy == _EMPTY_COPY else _CUT_OFF_ROW)
     assert ".." not in row and "stuck: Agent" not in row
 
 
-def test_a_cut_off_reply_before_a_call_does_not_colour_a_later_streak():
-    """Round 12: the streak's cut-off count starts again with the streak."""
-    turns = [ModelTurn(text=_CUT_OFF_ONLY), _CALL, ModelTurn(text="")]
-    outcome, _ = _run(turns + [ModelTurn(text="")])
+def test_after_a_tool_round_a_cut_off_reply_still_stops_at_once():
+    """Round 13: an empty reply and a tool round before it change nothing."""
+    cut = ModelTurn(text="So far: 43.\n" + _CUT_OFF_ONLY)
+    outcome, remaining = _run([ModelTurn(text=""), _CALL, cut, ModelTurn(text="x")])
 
-    assert [s.summary for s in outcome.steps if s.kind == "error"] == [_EMPTY_COPY]
+    assert (outcome.status, outcome.final_text, len(remaining)) == (
+        RUN_STUCK,
+        "So far: 43.",
+        1,
+    )
+    assert [s.summary for s in outcome.steps if s.kind == "error"] == [_CUT_OFF_COPY]
 
 
 def test_a_tool_call_with_no_text_is_not_empty():
@@ -326,8 +339,10 @@ def test_an_empty_turn_never_persists_a_final_continuation(text):
     assert persisted == [], (
         f"an empty turn persisted a continuation: {persisted}"
     )
-    assert outcome.status == RUN_DONE
-    assert outcome.final_text == "Recovered."
+    # Round 13: a cut-off reply is not asked again, so nothing recovers it.
+    assert (outcome.status, outcome.final_text) == (
+        (RUN_DONE, "Recovered.") if not text else (RUN_STUCK, "")
+    )
 
 
 def test_a_reply_budget_spent_thinking_stops_at_once():

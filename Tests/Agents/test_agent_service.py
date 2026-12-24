@@ -1971,16 +1971,40 @@ def test_subagent_result_is_capped(db, inline_spawns):
     assert len(capped["result"]) < 300
 
 
-def test_a_child_whose_replies_are_only_a_cut_off_call_fails_its_spawn(
-    db, inline_spawns
+#: TASK-48402 review round 13: a child's reply cut off inside a call, alone
+#: or after prose, and what its parent hears.
+_CHILD_CUT_OFF = '```tool_call\n{"name": "calculator", "argu'
+_CHILD_PROSE = "I'll write the file now."
+#: A child's reply limit is its own stack's, not Chat settings', so its parent
+#: model hears what it can do, and no UI path (reviewer, round 13).
+_CHILD_CUT_OFF_REASON = (
+    "The reply from provider 'llama_cpp' model 'm' stopped partway through a "
+    "tool call, usually at its output limit, so the call did not run; split "
+    "the task into smaller sub-tasks"
+)
+_CHILD_REPLIES = pytest.mark.parametrize(
+    ("reply", "why"),
+    [
+        (_CHILD_CUT_OFF, _CHILD_CUT_OFF_REASON),
+        (
+            f"{_CHILD_PROSE}\n{_CHILD_CUT_OFF}",
+            f"{_CHILD_CUT_OFF_REASON}\n\n{_CHILD_PROSE}",
+        ),
+    ],
+    ids=["cut-off", "prose-and-cut-off"],
+)
+
+
+@_CHILD_REPLIES
+def test_a_child_whose_reply_is_cut_off_inside_a_call_fails_its_spawn(
+    db, inline_spawns, reply, why
 ):
     """TASK-48402 review round 11: such a reply was cut to no text and ended the
-    child done, so the parent got an empty successful result. It is an empty
-    reply now: the child ends stuck, and its spawn fails as any stuck child's.
-    Round 12: the failure says why, as the Console row does."""
-    cut_off = '```tool_call\n{"name": "calculator", "argu'
+    child done, so the parent got an empty successful result. Round 12: the
+    failure says why, as the Console row does. Round 13: one such reply stops
+    the child, and prose before the call follows the reason."""
     service, _ = make_service(
-        db, [fence(SPAWN_TOOL_NAME, {"task": "t"}), cut_off, cut_off, "done"]
+        db, [fence(SPAWN_TOOL_NAME, {"task": "t"}), reply, "done"]
     )
     config = AgentConfig(model="m", system_prompt="s", allowed_tools=(SPAWN_TOOL_NAME,))
     _, outcome = service.run_turn(
@@ -1998,30 +2022,23 @@ def test_a_child_whose_replies_are_only_a_cut_off_call_fails_its_spawn(
     assert child["status"] == RUN_STUCK
     assert (result["tool_outcome"], result["result"]) == (
         "failed",
-        f"ERROR: sub-agent stuck: {_CHILD_CUT_OFF_REASON}",
+        f"ERROR: sub-agent stuck: {why}",
     )
+    assert "Ctrl+O" not in result["result"]
 
 
-#: TASK-48402 review round 12: what a parent hears from such a child.
-_CHILD_CUT_OFF_REASON = (
-    "2 replies in a row from provider 'llama_cpp' model 'm' stopped partway "
-    "through a tool call, usually because they hit the model's output limit. "
-    "Stopping rather than retrying again. Ask for smaller steps, or raise Max "
-    "tokens in Chat settings ▸ Model and generation (Ctrl+O)"
-)
-
-
-def test_a_fleet_child_whose_replies_are_only_a_cut_off_call_reports_why(db):
+@_CHILD_REPLIES
+def test_a_fleet_child_whose_reply_is_cut_off_inside_a_call_reports_why(db, reply, why):
     """TASK-48402 review round 12: under the fleet, wait_agents showed only
-    'sub-agent stuck' for a child that stopped with no answer."""
-    cut_off = '```tool_call\n{"name": "calculator", "argu'
+    'sub-agent stuck' for a child that stopped with no answer. Round 13: a
+    child that kept prose showed the prose alone, as if it had finished."""
     chat = FleetChat(
         [
             fence(SPAWN_TOOL_NAME, {"task": "t"}),
             fence(WAIT_AGENTS_TOOL_NAME, {}),
             "done",
         ],
-        {"t": [cut_off, cut_off]},
+        {"t": [reply]},  # a second turn would go unasked
     )
     service = _service_with(db, chat)
     config = AgentConfig(
@@ -2045,7 +2062,74 @@ def test_a_fleet_child_whose_replies_are_only_a_cut_off_call_reports_why(db):
         for s in parent["steps"]
         if s["kind"] == "tool_result" and s["tool_name"] == WAIT_AGENTS_TOOL_NAME
     ]
-    assert waited.endswith(f" — stuck\nsub-agent stuck: {_CHILD_CUT_OFF_REASON}")
+    assert waited.endswith(f" — stuck\nsub-agent stuck: {why}")
+    assert "Ctrl+O" not in waited and "Chat settings" not in waited
+
+
+_CHILD_LOOP_REASON = (
+    "sub-agent stuck: it kept calling calculator with the same arguments "
+    "(3 times) without making progress."
+)
+
+
+def test_a_looping_child_s_reason_has_one_lead_in(db, inline_spawns):
+    """TASK-48402 review round 13 (Nit): the loop guard's own "Agent stopped: "
+    followed "sub-agent stuck: " in the spawn's result."""
+    loop = fence("calculator", {"expression": "1+1"})
+    service, _ = make_service(
+        db, [fence(SPAWN_TOOL_NAME, {"task": "t"}), loop, loop, loop, "done"]
+    )
+    config = AgentConfig(
+        model="m", system_prompt="s", allowed_tools=(SPAWN_TOOL_NAME, "calculator")
+    )
+    _, outcome = service.run_turn(
+        conversation_id="c",
+        messages=[{"role": "user", "content": "q"}],
+        config=config,
+        api_endpoint="llama_cpp",
+    )
+
+    assert outcome.status == RUN_DONE and outcome.final_text == "done"
+    parent = next(
+        r
+        for r in db.list_runs("c", include_superseded=False)
+        if r["agent_kind"] == "primary"
+    )
+    (result,) = [
+        s["result"]
+        for s in parent["steps"]
+        if s["kind"] == "tool_result" and s["tool_name"] == SPAWN_TOOL_NAME
+    ]
+    assert result == f"ERROR: {_CHILD_LOOP_REASON}"
+
+
+@pytest.mark.parametrize(
+    ("summary", "heard"),
+    [
+        (
+            "Agent stopped: the emergency stop held its tool calls 2 turns in a "
+            "row, so the run ended without running them. Send again once the "
+            "stop is cleared.",
+            "the emergency stop held its tool calls 2 turns in a row, so the run "
+            "ended without running them.",
+        ),
+        (
+            "Agent stopped: 3 consecutive tool calls were denied. Review the "
+            "denial reasons or rephrase, then retry.",
+            "3 consecutive tool calls were denied.",
+        ),
+        ("model-turn budget exhausted", "model-turn budget exhausted"),
+    ],
+    ids=["emergency-stop", "denials", "budget"],
+)
+def test_a_parent_model_is_not_sent_advice_for_the_user(summary, heard):
+    """Round 13 (Nit): a stuck child's reason drops the Console's lead-in and
+    the closing advice only the user can act on."""
+    from tldw_chatbook.Agents.agent_models import AgentStep, RunOutcome
+
+    outcome = RunOutcome(RUN_STUCK, [AgentStep(index=0, kind="error", summary=summary)])
+
+    assert outcome.stuck_reason == heard
 
 
 def test_subagent_result_is_capped_under_the_fleet(db):

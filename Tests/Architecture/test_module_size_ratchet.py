@@ -626,7 +626,10 @@ _BUDGETS: dict[str, int] = {
     # staged until then; both steps live in console_store_first_persistence: 28,995, exact.
     # 2026-12-27 (TASK-49401): the rest of a failed queued or agent-started turn's
     # closing moved to console_native_commit: 28,945, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28945,
+    # 2026-12-25, TASK-48402 review round 13 (owner rule 2026-10-04: raise by the
+    # change's own lines), rebased 2026-12-28 onto dev 51c7766b23 (28,945): the run's
+    # resolution reaching the stuck row's cut-off advice adds 2: 28,947, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28947,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -2523,7 +2526,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-23, TASK-48402 review round 12 (same rule): 4357 -> 4381 (+24),
     # exact. A run stopped on cut-off calls says so, and names the output
     # limit and Max tokens, instead of calling the replies empty.
-    "tldw_chatbook/Agents/agent_runtime.py": 4381,
+    # 2026-12-24, TASK-48402 review round 13: 4381 -> 4356 (-25), exact. A
+    # reply cut off inside a call stops the run at once, so the round 10-12
+    # cut-and-retry code and its streak copy went; the advice moved to the
+    # Console (Chat/console_reply_cut_off.py).
+    "tldw_chatbook/Agents/agent_runtime.py": 4356,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.
