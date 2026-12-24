@@ -148,6 +148,27 @@ def _verify_caldav_archive_identity(
         raise ValueError("rollback_credential_scope_changed")
 
 
+def _has_replayable_wal(target: Path, artifacts) -> bool:
+    """Whether SQLite could replay a WAL over the original put back at target.
+
+    SQLite replays any valid WAL it finds beside a database, even one written
+    for another file or already checkpointed, so only an empty WAL is harmless.
+
+    Args:
+        target: The live path of the original database.
+        artifacts: The prepared artifacts. A file replacement retains the WAL
+            as its own artifact, under a name unrelated to the database's.
+
+    Returns:
+        True when a non-empty WAL is retained for ``target`` or lies beside it.
+    """
+    live = Path(str(target) + "-wal")
+    return (live.exists() and live.stat().st_size > 0) or any(
+        Path(item.target) == live and item.previous is not None and item.previous.size
+        for item in artifacts
+    )
+
+
 def _reference_mapping(material, prepared, plan, records):
     from .archive_reader import verify_sealed
 
@@ -202,7 +223,11 @@ def _reference_mapping(material, prepared, plan, records):
             # Raw file SHA-256 comparison is skipped for SQLite calendar.local
             # because live SQLite bytes can legitimately differ after a WAL
             # checkpoint or backup copy. Verify that the active account row's
-            # identity fields match the sealed archive copy instead.
+            # identity fields match the sealed archive copy instead. That read,
+            # and the remapped copy made from this file, ignore the WAL, which
+            # SQLite would then replay over the remapped rows (TASK-48342).
+            if _has_replayable_wal(original.path, prepared.artifacts):
+                raise ValueError("credential_sidecar_unprocessed")
             _verify_caldav_archive_identity(
                 Path(material.root) / payload.payload, leaf, record["username"]
             )

@@ -254,6 +254,18 @@ actions. The permitted action depends on the operation's durable state. Abort is
 available for an untouched replacement; once publication starts, recovery must
 finish or roll back at a safe boundary. Keep the rollback password available.
 
+**Roll back interrupted replacement** refuses when Chatbook cannot read back the CalDAV
+password it saved for the previous Calendar, and that calendar still has a non-empty
+`-wal` file, for example after a crash. The password may have been changed or removed
+since, or access to it declined. The app shows only a general recovery message.
+
+1. Unlock the system password store, allow Chatbook to read it, and try again.
+2. If it still refuses, choose **Finish recovery** if it is offered. The recovery copy
+   of your previous data is kept.
+3. **Finish recovery** also refuses if the backup being restored includes the same
+   CalDAV password. Recovery can then continue only after the old password entry is
+   put back.
+
 Recovery copies remain until explicit deletion. Deleting a copy removes that
 later-rollback option; the UI asks for acknowledgement and protects copies needed
 by active recovery. There is no automatic retention cleanup in this version.
