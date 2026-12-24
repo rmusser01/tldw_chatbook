@@ -1700,6 +1700,10 @@ MINIMUM_FILES = 3342
 # receipt & handoff UI pins added to scripts/ui_pr_gate_census.txt; 3338 + 6.
 # Batch merge 2026-12-23: this PR joined after the PRs above (its own floor read 3,344); the floor is the measured entry count.
 MINIMUM_FILES = 3348
+# TASK-45708 (rebased onto dev 542503f972, 2026-12-21): eight Feature Map proof
+# unit node ids (runtime invariants and CLI isolation); 3338 + 8.
+# Batch merge 2026-12-23: this PR joined after the PRs above (its own floor read 3,346); the floor is the measured entry count.
+MINIMUM_FILES = 3356
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

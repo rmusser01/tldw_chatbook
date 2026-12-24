@@ -30,94 +30,29 @@ stripped (``Docs/User_Guide/_template.md``, step 4).
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import os
-import re
 import shutil
-import socket
 import sys
 import tempfile
 import time
 import traceback
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-IMAGES = REPO_ROOT / "Docs" / "User_Guide" / "images"
-SIZE = (235, 52)
-_DROPPED_VARS = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "SSH_AUTH_SOCK"}
-_CREDENTIAL_VAR = re.compile(r"(KEY|_TOKEN|_SECRET|_PASSWORD|_USERNAME)$")
-_REMOTE_FONT = re.compile(
-    r',\s*url\("https://cdnjs\.cloudflare\.com/[^"]+"\) format\("woff2?"\)'
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from scripts.feature_map_runtime import (
+    DEFAULT_SIZE as SIZE,
+    REPO_ROOT,
+    isolate_profile as _isolate,
+    screen_named as _screen_named,
+    strip_remote_fonts as strip_remote_fonts,
+    wait_until as _wait,
+    write_guide_svg,
 )
 
-
-def strip_remote_fonts(svg: str) -> str:
-    """Drop the cdnjs ``@font-face`` sources; ``local(...)`` stays."""
-    return _REMOTE_FONT.sub("", svg)
-
-
-def write_guide_svg(path: Path, svg: str) -> None:
-    """Write a User Guide screenshot without remote font sources."""
-    path.write_text(strip_remote_fonts(svg), encoding="utf-8")
-
-
-def _isolate(profile: Path) -> None:
-    """Point this process at ``profile`` before tldw_chatbook is imported."""
-    from Tests import real_profile_guard
-
-    real_profile_guard.install()
-    home = profile / "home"
-    config = profile / "config" / "config.toml"
-    for directory in (home, profile / "data", config.parent):
-        directory.mkdir(mode=0o700, parents=True)
-    # Drop the proxies (httpx trusts *_PROXY by default) and every inherited
-    # variable named like a credential: *KEY (FAL_KEY, OPENAI_API_KEY),
-    # *_TOKEN, *_SECRET, *_PASSWORD, *_USERNAME and the ssh agent socket.
-    for name in list(os.environ):
-        if name.upper() in _DROPPED_VARS or _CREDENTIAL_VAR.search(name.upper()):
-            del os.environ[name]
-    os.environ.update(
-        HOME=str(home),
-        USERPROFILE=str(home),
-        XDG_CONFIG_HOME=str(config.parent),
-        XDG_DATA_HOME=str(profile / "data"),
-        XDG_CACHE_HOME=str(profile / "cache"),
-        TLDW_CONFIG_PATH=str(config),
-        PYTHON_KEYRING_BACKEND="keyring.backends.null.Keyring",
-        HF_HUB_OFFLINE="1",
-    )
-    config.write_text(
-        "[general]\n"
-        'users_name = "guide"\n'
-        'default_tab = "chat"\n\n'
-        "[splash_screen]\nenabled = false\n\n"
-        "[first_run]\nsetup_completed = true\n\n"
-        '[library.rail_state]\nlifecycle = "expanded"\n',
-        encoding="utf-8",
-    )
-
-    real_connect = socket.socket.connect
-
-    def loopback_only(sock: socket.socket, address) -> None:
-        if sock.family in (socket.AF_INET, socket.AF_INET6):
-            if not ipaddress.ip_address(address[0]).is_loopback:
-                raise ConnectionRefusedError(f"capture refuses {address[0]}")
-        return real_connect(sock, address)
-
-    socket.socket.connect = loopback_only
-
-
-async def _wait(pilot, ready, what: str) -> None:
-    deadline = time.monotonic() + 30
-    while not ready():
-        if time.monotonic() > deadline:
-            raise TimeoutError(f"capture never reached: {what}")
-        await pilot.pause(0.05)
-    await pilot.pause()
-
-
-def _screen_named(app, name: str) -> bool:
-    return type(app.screen).__name__ == name and app.screen.is_mounted
+IMAGES = REPO_ROOT / "Docs" / "User_Guide" / "images"
 
 
 async def _open_library_row(app, pilot, row: str):
@@ -189,10 +124,11 @@ async def _file_notes(app, pilot) -> Path:
     )
     screen.query_one("#library-notes-source-files", Button).press()
     await _wait(
-        pilot, lambda: bool(screen.query("#file-notes-choose-root")), "Choose folder"
+        pilot, lambda: bool(screen.query("#file-notes-empty-choose")), "Choose folder"
     )
     workspace = screen.query_one(LibraryFileNotesWorkspace)
-    workspace.query_one("#file-notes-choose-root", Button).focus()
+    # Before a folder is linked, the empty state's button is the visible one.
+    workspace.query_one("#file-notes-empty-choose", Button).focus()
     await pilot.press("enter")
     await _wait(
         pilot,
@@ -420,7 +356,7 @@ def main(argv: list[str]) -> int:
     status = 0
     try:
         print(f"wrote {asyncio.run(run()).relative_to(REPO_ROOT)}")
-    except BaseException:
+    except BaseException:  # noqa: BLE001
         traceback.print_exc()
         status = 1
     shutil.rmtree(profile, ignore_errors=True)
