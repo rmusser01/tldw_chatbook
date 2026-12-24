@@ -1,7 +1,10 @@
 """Real staged SQLite validation under installed recovery policies."""
 
 import importlib
+import shutil
 import sqlite3
+import struct
+import time
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from threading import Event
@@ -24,6 +27,7 @@ from tldw_chatbook.Backup_Recovery import sqlite_validation as validation
 from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate
 from tldw_chatbook.DB.private_sqlite import open_recovery_validation
 from tldw_chatbook.DB.recovery_core import core_adapters
+from tldw_chatbook.DB.recovery_sqlite import _validate_sqlite
 from tldw_chatbook.Research_Interop.recovery import recovery_adapters
 
 
@@ -731,9 +735,255 @@ def test_migration_never_reopens_candidate_unrestricted(tmp_path, monkeypatch):
         opened[0][2].execute("SELECT 1")
 
 
+def watchlists_candidate(tmp_path, version, articles):
+    from Tests.DB.fixtures.subscriptions_v3 import remove_clock_columns
+    from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
+
+    path = tmp_path / "subscriptions.db"
+    SubscriptionsDB(path).close()
+    with closing(sqlite3.connect(path)) as db:
+        db.execute(
+            "INSERT INTO subscriptions(id,name,type,source) "
+            "VALUES (1,'Feed','rss','https://example.invalid/feed')"
+        )
+        db.executemany(
+            "INSERT INTO subscription_items(subscription_id,url,title,content_hash) "
+            "VALUES (1,?,?,?)",
+            (
+                (f"https://example.invalid/{n}", f"Article {n}", f"{n:064x}")
+                for n in range(articles)
+            ),
+        )
+        if version == 3:
+            remove_clock_columns(db)
+            db.execute("UPDATE schema_version SET version=3")
+        db.commit()
+    return operational_adapter("subscriptions"), path
+
+
+def record_progress(monkeypatch):
+    """Return a list that grows by one for every progress interval validated."""
+    progress = validation._Restrictions.progress
+    ticks = []
+
+    def recorded(self):
+        ticks.append(None)
+        return progress(self)
+
+    monkeypatch.setattr(validation._Restrictions, "progress", recorded)
+    return ticks
+
+
+@pytest.mark.parametrize(
+    ("version", "articles"),
+    # A restore's scan costs about 110 steps per article, so the old fixed
+    # budget of 5,000,000 refused a current file above about 45,400 articles,
+    # and one needing an upgrade (three scans) above about 15,100.
+    [(4, 52_000), (3, 18_000)],
+)
+def test_large_watchlists_backup_validates_and_restores(
+    tmp_path, monkeypatch, version, articles
+):
+    from tldw_chatbook.Backup_Recovery.models import StorageItem
+
+    owner, path = watchlists_candidate(tmp_path, version, articles)
+    # What a backup runs on the copy it has just captured.
+    with closing(sqlite3.connect(path)) as db:
+        assert (
+            _validate_sqlite(
+                db,
+                owner.versions,
+                owner.schemas,
+                version_query="SELECT MAX(version) FROM schema_version",
+            )
+            == ()
+        )
+    # What a restore runs on its staged copy.
+    ticks = record_progress(monkeypatch)
+    assert validate_candidate(owner, path, Event(), migrate=True) == ()
+    # Otherwise the old fixed budget would have accepted this file as well.
+    assert len(ticks) * validation._PROGRESS_INTERVAL > validation._STEP_BUDGET
+    owner.relocate_restore(
+        StorageItem(
+            owner.owner_id, f"profile:kept:{owner.owner_id}", path, "included", ()
+        ),
+        path,
+        {},
+    )
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT MAX(version) FROM schema_version").fetchone() == (4,)
+        assert db.execute("SELECT COUNT(*) FROM subscription_items").fetchone() == (
+            articles,
+        )
+
+
+def test_step_allowance_follows_candidate_size_and_still_stops_a_runaway(tmp_path):
+    allowed = {}
+    for rows in (600, 6000):
+        path = tmp_path / f"{rows}.db"
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE item(value TEXT)")
+            db.executemany("INSERT INTO item VALUES (?)", [("x" * 100,)] * rows)
+            db.commit()
+        with closing(sqlite3.connect(path, isolation_level=None)) as db:
+            restrictions = validation._restrict_connection(db)
+            assert restrictions.step_limit == (
+                validation._STEP_BUDGET
+                + validation._STEPS_PER_BYTE * path.stat().st_size
+            )
+            with pytest.raises(sqlite3.OperationalError, match="interrupted"):
+                db.execute(
+                    "SELECT COUNT(*) FROM item a, item b, item c "
+                    "WHERE a.rowid + b.rowid + c.rowid < 0"
+                ).fetchone()
+            assert restrictions.expired()
+            # Stopped by the step limit, one progress call after reaching it.
+            assert restrictions.steps == pytest.approx(
+                restrictions.step_limit, abs=2 * validation._PROGRESS_INTERVAL
+            )
+            allowed[rows] = restrictions.step_limit
+    assert allowed[600] < allowed[6000]
+
+
+def test_each_upgrade_check_has_its_own_step_allowance(tmp_path, monkeypatch):
+    owner, path = watchlists_candidate(tmp_path, 3, 1_500)
+    second = tmp_path / "second.db"
+    shutil.copy(path, second)
+    ticks, costs, check = record_progress(monkeypatch), [], validation._check
+
+    def measured(*args, **kwargs):
+        before = len(ticks)
+        try:
+            return check(*args, **kwargs)
+        finally:
+            costs.append(len(ticks) - before)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(validation, "_check", measured)
+        assert validate_candidate(owner, path, Event(), migrate=True) == ()
+    # Enough for the most expensive check, too little for all of them together.
+    budget = max(costs) * 3 // 2
+    assert sum(costs) > budget
+    monkeypatch.setattr(validation, "_STEPS_PER_BYTE", 0)
+    monkeypatch.setattr(
+        validation, "_STEP_BUDGET", budget * validation._PROGRESS_INTERVAL
+    )
+    assert validate_candidate(owner, second, Event(), migrate=True) == ()
+
+
+def test_forged_wal_size_cannot_raise_the_limits(tmp_path):
+    owner, path = research_candidate(tmp_path)
+    claimed = 0x7FFFFFF0
+    main = bytearray(path.read_bytes())
+    page_size = int.from_bytes(main[16:18], "big")
+    main[18:20] = b"\x02\x02"  # The header's journal mode: WAL.
+    path.write_bytes(main)
+    page = main[:page_size]
+    page[28:32] = claimed.to_bytes(4, "big")
+
+    def checksum(data, first=0, second=0):
+        words = struct.unpack(f"<{len(data) // 4}I", data)
+        for one, two in zip(words[::2], words[1::2]):
+            first = (first + one + second) & 0xFFFFFFFF
+            second = (second + two + first) & 0xFFFFFFFF
+        return first, second
+
+    # One committed frame that replaces page 1 and claims a huge database.
+    header = struct.pack(">6I", 0x377F0682, 3007000, page_size, 0, 0, 0)
+    seed = checksum(header)
+    frame = struct.pack(">2I", 1, claimed)
+    signed = checksum(frame + page, *seed)
+    wal = path.with_name(path.name + "-wal")
+    wal.write_bytes(
+        header
+        + struct.pack(">2I", *seed)
+        + frame
+        + struct.pack(">4I", 0, 0, *signed)
+        + page
+    )
+    stored = path.stat().st_size + wal.stat().st_size
+    assert validate_candidate(owner, path, Event(), migrate=True) == (
+        "sqlite_sidecar_unsupported",
+    )
+
+    with open_recovery_validation(
+        owner.owner_id, path, writable=True, with_restrictions=True
+    ) as (db, restrictions):
+        # SQLite itself believes the forged size.
+        assert db.execute("PRAGMA page_count").fetchone() == (claimed,)
+        assert restrictions.step_limit <= (
+            validation._STEP_BUDGET + validation._STEPS_PER_BYTE * stored
+        )
+        assert restrictions.deadline - time.thread_time() <= (
+            validation._SECONDS + validation._SECONDS_PER_BYTE * stored
+        )
+
+
+def test_candidate_journal_cannot_delete_another_file_or_be_replayed(tmp_path):
+    owner, path = research_candidate(tmp_path)
+    victim = tmp_path / "elsewhere.txt"
+    victim.write_text("kept")
+    content = path.read_bytes()
+    page_size = int.from_bytes(content[16:18], "big")
+    magic = bytes.fromhex("d9d505f920a163d7")
+    # A hot journal that asks for a far larger file and names a super-journal,
+    # which SQLite deletes when it replays the journal.
+    header = struct.pack(">8s5I", magic, 0, 0, 20_000, 512, page_size)
+    name = str(victim).encode()
+    path.with_name(path.name + "-journal").write_bytes(
+        header.ljust(512, b"\0")
+        + struct.pack(">I", 0)
+        + name
+        + struct.pack(">2I", len(name), sum(name))
+        + magic
+    )
+
+    assert validate_candidate(owner, path, Event(), migrate=True) == (
+        "sqlite_sidecar_unsupported",
+    )
+    with (
+        pytest.raises(ValueError, match="sqlite_sidecar_unsupported"),
+        open_recovery_validation(owner.owner_id, path, writable=True),
+    ):
+        pass
+    assert victim.read_text() == "kept"
+    assert path.read_bytes() == content
+
+
+def test_readers_of_one_staged_chachanotes_file_validate_after_a_plain_read(tmp_path):
+    """Staging validates the primary, then each owner that shares its file."""
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+    from tldw_chatbook.Study_Interop.recovery import recovery_adapters as study
+
+    path = tmp_path / "ChaChaNotes.db"
+    CharactersRAGDB(path, "recovery-fixture").close()
+    primary = next(
+        item for item in core_adapters() if item.owner_id == "db.chachanotes.primary"
+    )
+    assert validate_candidate(primary, path, Event(), migrate=True) == ()
+    assert primary.validate(path) == ()
+    # A plain read of a WAL-mode database leaves an empty WAL behind.
+    assert path.with_name(path.name + "-wal").stat().st_size == 0
+    for reader in study():
+        assert validate_candidate(reader, path, Event(), migrate=True) == ()
+
+
+def test_time_limit_counts_processor_time_not_waiting(monkeypatch):
+    monkeypatch.setattr(validation, "_SECONDS", 0.2)
+    with closing(sqlite3.connect(":memory:")) as db:
+        restrictions = validation._Restrictions(db)
+        time.sleep(0.4)  # A loaded machine: wall time passes, no work is done.
+        assert not restrictions.expired()
+        spent = time.thread_time() + 0.4
+        while time.thread_time() < spent:
+            pass
+        assert restrictions.expired()
+
+
 def test_sql_progress_budget_interrupts(tmp_path, monkeypatch):
     owner, path = research_candidate(tmp_path)
     monkeypatch.setattr(validation, "_STEP_BUDGET", 0)
+    monkeypatch.setattr(validation, "_STEPS_PER_BYTE", 0)
     monkeypatch.setattr(validation, "_PROGRESS_INTERVAL", 1)
     assert validate_candidate(owner, path, Event(), migrate=True) == (
         "sqlite_resource_limit",
