@@ -5208,7 +5208,14 @@ async def test_briefings_help_separates_feed_checks_from_scheduled_text() -> Non
         await pilot.pause()
 
         body = str(host.screen.query_one("#workbench-help-body", Static).content)
-        assert "Next check" in body
+        assert "Generate once" in body and "Choose a schedule" in body
+        assert "Open Settings" in body and "Ctrl+5" in body
+        assert "Next check" in body and "Check now" in body
+        assert "No new items" in body and "Schedule anyway" in body
+        assert "08:00" in body and "America/Los_Angeles" in body
+        assert "immediately" in body and "manual" in body.lower()
+        assert "Ctrl+7 → Manage briefings" in body and "Edit schedule" in body
+        assert "Pause feed checks" in body and "100×42" in body
         assert "Daily at a local time" in body and "time zone" in body
         assert "Rolling interval" in body and "Every 24 hours" in body
         assert "app is open" in body

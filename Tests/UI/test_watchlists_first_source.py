@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from textual.widgets import Input, Select
+from textual.widgets import Button, Input, Select
 
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.full_app_destination_context import full_app_destination_context
@@ -171,7 +171,7 @@ async def test_filled_labels_and_invalid_address_recovery_leave_schedule_unchang
             "Type",
             "Watchlist",
             "Tags",
-            "Check this feed every",
+            "Feed checks",
             "briefing",
             "RSS",
             "Atom",
@@ -214,8 +214,14 @@ async def test_inline_name_conflict_and_backend_roundtrip_keep_the_original_choi
         destination.value = original
         url = screen.query_one("#sources-create-url", Input)
         url.value = "https://example.org/feed"
+        screen.query_one("#sources-create-name", Input).value = "Finance"
+        screen.query_one("#sources-create-tags", Input).value = "daily, finance"
+        screen.query_one("#sources-create-type", Select).value = "atom"
+        screen.query_one("#sources-create-frequency", Select).value = 86400
         await pilot.pause()
+        assert destination.value == screen._source_create_draft_destination == original
         assert await pilot.click("#sources-create-new-watchlist")
+        await _until(pilot, lambda: app.screen is not screen)
         # Another writer claims the name after the dialog's duplicate check
         # snapshot. The write must neither suffix it nor pick their list.
         conflict = bundle.create("Daily")["id"]
@@ -227,6 +233,7 @@ async def test_inline_name_conflict_and_backend_roundtrip_keep_the_original_choi
         assert len(bundle.list_watchlists()) == 2
 
         assert await pilot.click("#sources-create-new-watchlist")
+        await _until(pilot, lambda: app.screen is not screen)
         screen.runtime_backend = "server"
         screen.runtime_backend = "local"
         await pilot.press(*"Evening", "enter")
@@ -237,10 +244,14 @@ async def test_inline_name_conflict_and_backend_roundtrip_keep_the_original_choi
         assert not bundle.list_sources(conflict)
         assert destination.value == original
         assert url.value == "https://example.org/feed"
-        assert await pilot.click("#sources-create-cancel")
-        await _until(pilot, lambda: screen.active_section == "items")
+        assert screen.query_one("#sources-create-tags", Input).value == "daily, finance"
+        assert screen.query_one("#sources-create-type", Select).value == "atom"
+        assert screen.query_one("#sources-create-frequency", Select).value == 86400
+        assert await pilot.click("#sources-create-submit")
+        await _until(pilot, lambda: bundle.list_sources(original))
+        assert len(bundle.list_sources(original)) == 1
         assert len(bundle.list_watchlists()) == 2
-        assert not bundle.list_sources(original)
+        assert not bundle.list_sources(conflict)
 
 
 @pytest.mark.parametrize("denied", [False, True])
@@ -281,9 +292,103 @@ async def test_initial_read_timeout_can_recover_setup_without_mutation(
         assert (
             "Retry loading" in screen._compositor.render_strips()[action.region.y].text
         )
-        action.focus()
+        assert action.has_focus
         await pilot.press("enter")
         await _until(pilot, lambda: screen.query("#wc-setup-briefing"))
+        await pilot.pause()
+        assert screen.query_one("#wc-setup-briefing").has_focus
         assert len(calls) > reads_before_retry and set(calls) == {"local"}
         assert not screen.query("#wc-service-error")
         assert db.conn.total_changes == before
+
+
+async def test_delayed_naming_request_cannot_retarget_the_next_form(monkeypatch):
+    from tldw_chatbook.UI.Watchlists_Modules.sources_pane import SourcesPane
+
+    app = _build_test_app()
+    bundle = app.watchlist_bundle_service
+    original = bundle.create("Original")["id"]
+    host = full_app_destination_context(app, "watchlists_collections")
+    async with host.run_test(size=(160, 42)) as pilot:
+        screen = host.context_screen
+        await _until(pilot, lambda: screen._tree_watchlists)
+        screen.action_new_source()
+        await _until(
+            pilot, lambda: getattr(app.focused, "id", None) == "sources-create-name"
+        )
+        pane = screen.query_one(SourcesPane)
+        destination = pane.query_one("#sources-create-watchlist", Select)
+        destination.value = original
+        await pilot.pause()
+        flows = []
+        monkeypatch.setattr(screen, "_start_tree_write", flows.append)
+
+        async def stale_name(**kwargs):
+            return "Late choice"
+
+        monkeypatch.setattr(screen, "_prompt_watchlist_name", stale_name)
+        pane.query_one("#sources-create-new-watchlist", Button).press()
+        await _until(pilot, lambda: flows)
+        screen.runtime_backend = "server"
+        screen.runtime_backend = "local"
+        await flows[0]()
+        await pilot.pause()
+        assert bundle.get_watchlist_by_name_ci("Late choice") is None
+        assert destination.value == original
+
+
+async def test_destination_committed_before_cancel_does_not_retarget_reopened_form(
+    monkeypatch,
+):
+    from tldw_chatbook.UI.Watchlists_Modules import source_creation
+
+    app = _build_test_app()
+    service = app.watchlist_bundle_service
+    original = service.create("Original")["id"]
+    host = full_app_destination_context(app, "watchlists_collections")
+    inserted, resume = asyncio.Event(), asyncio.Event()
+    real_read = source_creation.run_db_off_loop
+
+    async def hold_result(db, operation, *args, **kwargs):
+        result = await real_read(db, operation, *args, **kwargs)
+        if operation == service.create_with_sources:
+            inserted.set()
+            await resume.wait()
+        return result
+
+    async def name(**kwargs):
+        return "Already saved"
+
+    async with host.run_test(size=(160, 42)) as pilot:
+        screen = host.context_screen
+        await _until(pilot, lambda: screen._tree_watchlists)
+        monkeypatch.setattr(source_creation, "run_db_off_loop", hold_result)
+        monkeypatch.setattr(screen, "_prompt_watchlist_name", name)
+        screen.action_new_source()
+        await _until(
+            pilot, lambda: getattr(app.focused, "id", None) == "sources-create-name"
+        )
+        screen.query_one("#sources-create-new-watchlist", Button).press()
+        await _until(pilot, inserted.is_set)
+        try:
+            screen.query_one("#sources-create-cancel", Button).press()
+            await _until(pilot, lambda: screen.active_section == "items")
+            screen.action_new_source()
+            await _until(
+                pilot, lambda: getattr(app.focused, "id", None) == "sources-create-name"
+            )
+            screen.query_one("#sources-create-watchlist", Select).value = original
+            screen.query_one(
+                "#sources-create-url", Input
+            ).value = "https://example.org/new"
+            await pilot.pause()
+        finally:
+            resume.set()
+        await _until(pilot, lambda: not screen._tree_write_active)
+        saved = service.get_watchlist_by_name_ci("Already saved")
+        assert saved and not service.list_sources(saved["id"])
+        assert screen.query_one("#sources-create-watchlist", Select).value == original
+        assert (
+            screen.query_one("#sources-create-url", Input).value
+            == "https://example.org/new"
+        )

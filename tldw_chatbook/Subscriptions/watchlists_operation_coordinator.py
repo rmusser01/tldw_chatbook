@@ -155,16 +155,15 @@ class WatchlistsOperationCoordinator:
         *,
         review: BriefingReview | None = None,
     ) -> dict[str, Any]:
-        """Accept one briefing and schedule only the durable claim winner."""
+        """Preserve _claim_acquired so followers can distinguish their own run."""
         self._assert_accepting()
         receipt = await accept_briefing(
             self._briefing_db, int(watchlist_id), preset_id=preset_id
         )
         briefing_id = int(receipt["id"])
         canonical_id = f"local:briefing:{briefing_id}"
-        claim_acquired = bool(receipt.pop("_claim_acquired"))
         owner = self._tasks.get(canonical_id)
-        if claim_acquired:
+        if receipt["_claim_acquired"]:
             self._briefing_terminal_errors[canonical_id] = _BRIEFING_FAILURE
             self._start(
                 canonical_id,
@@ -191,9 +190,11 @@ class WatchlistsOperationCoordinator:
         loop = self._loop
         if loop is None or loop.is_closed():
             raise RuntimeError("Watchlists operation coordinator is unavailable")
-        return asyncio.run_coroutine_threadsafe(
+        receipt = asyncio.run_coroutine_threadsafe(
             self.accept_briefing(watchlist_id, preset_id), loop
         ).result()
+        receipt.pop("_claim_acquired")
+        return receipt
 
     async def reconcile_startup(self, boundary: Any) -> dict[str, int]:
         """Terminalize active receipts proven to predate this process."""

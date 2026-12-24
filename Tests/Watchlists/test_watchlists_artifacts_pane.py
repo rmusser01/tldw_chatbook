@@ -380,6 +380,8 @@ async def _press_cast(screen, pilot, app, briefing_id, *, timeout_s: float = 20.
     notes_before = getattr(app.notify, "call_count", 0)
 
     pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
+    pane.query_one("#artifacts-optional-audio").collapsed = False
+    await pilot.pause()
     pane.query_one("#artifacts-cast-button", Button).press()
 
     deadline = time.monotonic() + timeout_s
@@ -2152,7 +2154,19 @@ async def test_switching_watchlists_mid_write_does_not_let_the_stale_write_clobb
 async def _open_schedule_draft(screen, pilot, host, *, stop=False):
     button_id = "#artifacts-input-off" if stop else "#artifacts-edit-schedule"
     screen.query_one(button_id, Button).press()
-    await pilot.pause()
+    return await _wait_for_schedule_draft(screen, pilot, host)
+
+
+async def _wait_for_schedule_draft(screen, pilot, host):
+    # The first Select can appear before its sibling time and zone controls.
+    # Wait for the last button and the review initialized by on_mount.
+    async with asyncio.timeout(10):
+        while (
+            host.screen is screen
+            or not host.screen.query("#briefing-schedule-save")
+            or not host.screen.query_one("#briefing-schedule-title", Static).content
+        ):
+            await pilot.pause(0.02)
     await _settle_workers(host)
     await pilot.pause()
     assert host.screen is not screen
@@ -2180,7 +2194,7 @@ async def test_open_schedule_reads_the_stored_interval_and_names_its_units(secon
     )
     async with _open_artifacts(app, wid) as (screen, pilot, host):
         pane = screen.query_one(ArtifactsPane)
-        expected = "12 hours" if seconds == 43_200 else "3600 seconds"
+        expected = "12 hours" if seconds == 43_200 else "1 hour"
         assert f"scheduled every {expected} while the app is open" in pane.scope_label
         assert "on request" not in pane.scope_label
         dialog = await _open_schedule_draft(screen, pilot, host)
@@ -3662,6 +3676,8 @@ async def _select_briefing_and_script(
     await _settle_workers(host)
     await pilot.pause()
     pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
+    pane.query_one("#artifacts-optional-audio").collapsed = False
+    await pilot.pause()
     pane.select_script_by_id(str(script_id))
     await pilot.pause()
     await _settle_workers(host)
@@ -6748,6 +6764,7 @@ async def test_provider_recovery_returns_to_the_local_briefing_without_running(
         assert host.seen_routes[-1] == "settings"
         assert host.seen_contexts[-1] == {
             "category": "providers-models",
+            "field": "api_key",
             "provider": "anthropic",
             "model": "briefing-model",
         }

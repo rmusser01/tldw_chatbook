@@ -1,5 +1,17 @@
 # Lessons: what counts as evidence a change works
 
+## Focus can survive while the text under it disappears (TASK-47950.16, 2026-12-19)
+
+**Incident.** At 80×24 the Watchlists URL field held `bad` and had focus, but its outline covered the text. The compositor also listed Open latest as visible when the button had scrolled under the header. Inspecting the painted cells found both failures.
+
+**What to do.** After keyboard navigation or a live resize, wait for animation to finish. Check the focused control's own region in the composited rows for its actual value or label. Check the surrounding frame separately for consequences and validation. A matching word elsewhere in the frame can belong to a different control.
+
+## A modal's first control can precede the rest of its form (TASK-47950.10, 2026-12-19)
+
+**Incident.** In the Watchlists schedule-only journey, waiting for idle workers sometimes returned before the button press launched the review. Waiting for the first Select instead let the daily test edit the time before the Input existed. The resulting teardown interrupted a zone Select mount and reported a second, misleading missing overlay.
+
+**What to do.** Wait for a signal produced after the form initializes. The shared schedule helper checks the final button and the populated review title before editing. For a list replacement, wait for the surviving choice to reappear as well as checking that the deleted choice is gone.
+
 ## On macOS a `flock` on a file blocks SQLite's own `fcntl` locks on it, even in the same process (TASK-47530, 2026-12-17)
 
 **Incident.** TASK-47530's brief proposed holding each TTS backup temp file with `flock` while it may be referenced, and stated that `flock` and `fcntl` locks are independent on Linux and macOS. A probe before any code was written showed that this is true on Linux only. On macOS 26.5 (APFS, Python 3.12.11, SQLite 3.49.1), an `fcntl` exclusive lock and a `flock` exclusive lock on one file refused each other within a single process, in both orders. With the process holding `flock(LOCK_EX)` on a database file, SQLite's own `INSERT` failed with "database is locked". A per-file hold would have broken every TTS backup on macOS. On Linux (Docker, kernel 7.0) the two locks were independent, and closing an unrelated descriptor on the file dropped the `fcntl` lock but kept the `flock`. The sweep locks the backup's folder descriptor instead, which SQLite never locks.

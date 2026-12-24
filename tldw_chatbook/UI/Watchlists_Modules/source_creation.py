@@ -15,13 +15,58 @@ if TYPE_CHECKING:
     from ..Screens.watchlists_collections_screen import WatchlistsCollectionsScreen
 
 
-async def name_destination(screen: WatchlistsCollectionsScreen) -> None:
+async def validate_destination(screen: WatchlistsCollectionsScreen, wid: int) -> bool:
+    """Recheck a named destination before accepting and clearing a feed draft."""
+    service = screen._watchlist_bundle_service()
+    generation = screen._source_form_generation
+    if service is None or screen._tree_write_disabled_reason():
+        return False
+
+    def exists() -> bool:
+        with service.db.transaction() as conn:
+            return (
+                conn.execute("SELECT 1 FROM watchlists WHERE id = ?", (wid,)).fetchone()
+                is not None
+            )
+
+    try:
+        available = await run_db_off_loop(service.db, exists)
+    except (sqlite3.Error, SubscriptionError):
+        screen._notify_watchlists(
+            "Could not verify the Watchlist. Try again.", severity="warning"
+        )
+        return False
+    if (
+        generation != screen._source_form_generation
+        or screen._watchlist_bundle_service() is not service
+        or not screen._dom_is_live
+        or screen.runtime_backend != "local"
+        or screen.active_section != "sources"
+    ):
+        return False
+    if not available:
+        screen._load_tree_data()
+        screen._notify_watchlists(
+            "Watchlist unavailable. Choose a destination before saving.",
+            severity="warning",
+        )
+        return False
+    return True
+
+
+async def name_destination(
+    screen: WatchlistsCollectionsScreen, generation: int
+) -> None:
     """Create a separate, durable list and aim only the initiating draft at it."""
     service = screen._watchlist_bundle_service()
     if reason := screen._tree_write_disabled_reason():
         screen._notify_watchlists(reason, severity="warning")
         return
-    generation = screen._source_form_generation
+    if (
+        generation != screen._source_form_generation
+        or not screen._source_create_form_open
+    ):
+        return
     previous_choice = screen._source_create_draft_destination
     name = await screen._prompt_watchlist_name(
         dialog_title="New Watchlist for this feed", submit_label="Save Watchlist"

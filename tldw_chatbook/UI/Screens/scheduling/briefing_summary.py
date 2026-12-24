@@ -55,14 +55,18 @@ class BriefingSummary(HorizontalGroup):
     _total = 0
     _pending: Worker[None] | None = None
 
-    def __init__(self, scheduler_loop: Callable[[], Any]) -> None:
+    def __init__(
+        self, scheduler_loop: Callable[[], Any], on_availability: Callable[[bool], None]
+    ) -> None:
         """Take the workbench's scheduler-loop accessor (TASK-47810).
 
         Args:
             scheduler_loop: Returns the app's scheduler loop, or None.
+            on_availability: Let the queue adapt its empty prompt to saved schedules.
         """
         super().__init__()
         self._scheduler_loop = scheduler_loop
+        self._on_availability = on_availability
 
     def _subscriptions_db(self) -> SubscriptionsDB | None:
         """The app's Watchlist store, read live at each use."""
@@ -112,6 +116,7 @@ class BriefingSummary(HorizontalGroup):
         manage = self.query_one("#scheduling-manage-briefings", Button)
         if db is None:
             self.display = False
+            self._on_availability(False)
             return
         try:
             total, choices, enabled = await asyncio.to_thread(_read_page, db, offset)
@@ -124,11 +129,12 @@ class BriefingSummary(HorizontalGroup):
             logger.warning(
                 "Could not read saved briefing schedules ({})", type(exc).__name__
             )
-            if not chooser.is_attached:
+            if not chooser.is_attached or db is not self._subscriptions_db():
                 return
             self._close_chooser()
             self._write(summary, "Local Watchlist briefings unavailable")
             manage.disabled = True
+            self._on_availability(False)
             return
         if not self.is_mounted or db is not self._subscriptions_db():
             return
@@ -142,6 +148,7 @@ class BriefingSummary(HorizontalGroup):
             status = " · Scheduling disabled"
         self._write(summary, f"Local Watchlist briefings · {total} saved{status}")
         manage.disabled = False
+        self._on_availability(bool(total))
         if choosing and choices:
             self._show_chooser()
 

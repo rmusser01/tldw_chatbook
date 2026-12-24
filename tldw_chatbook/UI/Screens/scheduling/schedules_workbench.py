@@ -459,14 +459,8 @@ class SchedulesWorkbench(BaseAppScreen):
     ):
         super().__init__(app_instance, screen_name, **kwargs)
         self._scheduling_service = getattr(app_instance, "scheduling_service", None)
-        # redesign PR-2, Task 2: `self._tasks`/`self._visible_tasks` stay
-        # reminder-only (never watchlist/briefing `ScheduledTask`
-        # projections -- spec S2 locked decision 2, Task 1's report) so
-        # EVERY existing reminder action (`_selected_task`, mark/toggle/
-        # edit/delete, the timezone/marks-legend helpers below) keeps
-        # reading them unchanged. `self._all_rows`/`self._visible_rows`
-        # are the NEW unified source of truth the DataTable itself
-        # renders from (reminders + automation definitions, spans owners).
+        # Row lists combine tasks and definitions across owners. Keep reminder
+        # actions on task lists. Watchlist projections belong outside the queue.
         self._tasks: list[ReminderTask] = []
         self._visible_tasks: list[ReminderTask] = []
         self._all_rows: list[UnifiedRow] = []
@@ -477,6 +471,7 @@ class SchedulesWorkbench(BaseAppScreen):
         # row that has a `server_id`, so a transferred definition's
         # pre-transfer results have no key to resolve through without it.
         self._queue_local_definitions: list[dict[str, Any]] = []
+        self._has_briefings = False
         # redesign PR-2, Task 2 review round 2: any definition mutation
         # (create/edit save, run-now, transfer begin/cancel) sets this; a
         # reminder-only refresh (`refresh_definitions=False`) upgrades to
@@ -635,15 +630,8 @@ class SchedulesWorkbench(BaseAppScreen):
         yield DestinationHeader(
             WorkbenchHeaderState(
                 title="Schedules",
-                # task-31710 AC#2: named what the Queue actually lists
-                # (scheduled tasks + recurring questions) -- watchlists and
-                # workflows never appear here (watchlist/briefing
-                # projections are explicitly out of scope, RowKind is
-                # `Literal["reminder", "definition"]`), so the old wording
-                # described a different screen. "scheduled task", not
-                # "reminder": task-23106's locked noun for this primitive
-                # in this module (`Tests/UI/test_schedules_terminology.py`
-                # is the standing AST guard for it).
+                # Name the two queue types (TASK-31710, TASK-23106). Briefings
+                # have their own read-only summary even with an empty queue.
                 subtitle="When scheduled tasks fire and recurring questions run.",
                 status="loading",
                 status_label="Checking sync status…",
@@ -669,7 +657,9 @@ class SchedulesWorkbench(BaseAppScreen):
             # TASK-26025: scheduler liveness -- a stale heartbeat reads
             # distinctly from an empty queue and a never-started loop.
             yield Static("", id="scheduling-liveness")
-            yield BriefingSummary(self._scheduler_loop)
+            yield BriefingSummary(
+                self._scheduler_loop, self._briefing_availability_changed
+            )
             with Horizontal(id="scheduling-workbench"):
                 with Vertical(id="scheduling-list-pane"):
                     # redesign PR-2, Task 3: the rail header --
@@ -1456,6 +1446,14 @@ class SchedulesWorkbench(BaseAppScreen):
             return local_items
         return local_items + server_items
 
+    def _briefing_availability_changed(self, available: bool) -> None:
+        """The independent reads may finish in either order, including on resume."""
+        if self._has_briefings == available:
+            return
+        self._has_briefings = available
+        if self._definitions_loaded and not self._all_rows:
+            self._render_table()
+
     def _render_table(self, now: datetime | None = None, *, tick: bool = False) -> None:
         """Rebuild the unified queue rows from `self._all_rows` + the
         current chip + filter text (redesign PR-2, Task 2).
@@ -1555,6 +1553,14 @@ class SchedulesWorkbench(BaseAppScreen):
             )
         table.scroll_x = saved_scroll_x
         self._update_pane_notice()
+        if not tick:
+            prefer_manage = self._has_briefings and not self._all_rows
+            manage = self.query_one_optional("#scheduling-manage-briefings", Button)
+            if manage is not None:
+                manage.variant = "primary" if prefer_manage else "default"
+                self.query_one("#scheduling-new-task", Button).variant = (
+                    "default" if prefer_manage else "primary"
+                )
 
         if self._visible_rows:
             target_index = 0
@@ -1577,15 +1583,7 @@ class SchedulesWorkbench(BaseAppScreen):
                 table.move_cursor(row=target_index)
             self._update_detail_for_index(target_index, from_tick=tick)
         else:
-            self._selected_row_id = None
-            self._selected_task_id = None
-            self.query_one("#scheduling-task-detail", TaskDetail).set_task(
-                None, queue_empty=not self._tasks
-            )
-            self.query_one("#scheduling-task-inspector", TaskInspector).set_task(None)
-            self.query_one(
-                "#scheduling-queue-definition-detail", DefinitionDetail
-            ).set_definition(None)
+            self._update_detail_for_index(-1)
             self._show_queue_detail_pane("reminder")
             if self._all_rows and (self._filter_text.strip() or self._chip != "all"):
                 # Everything filtered out: say so instead of "select a task".
@@ -2047,7 +2045,9 @@ class SchedulesWorkbench(BaseAppScreen):
             self._selected_row_id = None
             self._selected_task_id = None
             self.query_one("#scheduling-task-detail", TaskDetail).set_task(
-                None, queue_empty=not self._tasks
+                None,
+                queue_empty=not self._all_rows,
+                saved_briefings=self._has_briefings,
             )
             self.query_one("#scheduling-task-inspector", TaskInspector).set_task(None)
             self.query_one(

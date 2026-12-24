@@ -576,16 +576,8 @@ async def test_the_destination_offers_nothing_when_membership_cannot_be_written(
 
 
 @pytest.mark.asyncio
-async def test_a_destination_that_vanished_before_submit_is_reported_as_news():
-    """Review wave, M3, driven through the real FK.
-
-    `watchlist_sources` carries a FOREIGN KEY on both columns and
-    `SubscriptionsDB` sets `PRAGMA foreign_keys = ON`, so deleting the chosen
-    watchlist between form-open and submit makes `add_source` raise and the
-    source lands in Unassigned. That is true and it is also NOT what the user
-    asked for, so it cannot arrive at the same severity as a create that went
-    to plan.
-    """
+async def test_a_destination_that_vanished_before_submit_requires_reselection():
+    """A delete that has not reached the rail must not silently file an orphan."""
     app = _build_test_app()
     ids = _seed_watchlists(app, "Doomed")
     notices: list[tuple[str, str]] = []
@@ -605,25 +597,22 @@ async def test_a_destination_that_vanished_before_submit_is_reported_as_news():
         # Gone from under the form, without touching the form.
         app.watchlist_bundle_service.delete(ids["Doomed"])
 
-        await _submit(pane, screen, pilot, "Orphan", "https://orphan.test/rss")
+        pane.query_one("#sources-create-name", Input).value = "Orphan"
+        pane.query_one("#sources-create-url", Input).value = "https://orphan.test/rss"
+        await pilot.pause()
+        pane.query_one("#sources-create-submit", Button).press()
         for _ in range(200):
             await pilot.pause(0.02)
             if notices:
                 break
-
-        assert notices, "the create produced no confirmation at all"
-        message, severity = notices[-1]
-        assert "Unassigned" in message, (
-            f"the toast must name where the source really is: {message!r}"
+        assert notices and "choose" in notices[-1][0].lower()
+        assert pane.show_create_form
+        assert not app.watchlist_bundle_service.list_unassigned_source_rows()
+        assert pane.query_one("#sources-create-name", Input).value == "Orphan"
+        assert (
+            pane.query_one("#sources-create-url", Input).value
+            == "https://orphan.test/rss"
         )
-        assert severity == "warning", (
-            "a destination the user chose and did not get is news, not "
-            f"routine; got severity {severity!r}"
-        )
-        assert [
-            row["name"]
-            for row in app.watchlist_bundle_service.list_unassigned_source_rows()
-        ] == ["Orphan"]
 
 
 # --- the watchlist set changes while a form is alive -------------------------
@@ -674,10 +663,12 @@ async def test_deleting_the_destination_watchlist_under_an_open_form_degrades():
             "the pane failed to rebuild after its destination watchlist was "
             "deleted -- compose() raised"
         )
-        assert "Unassigned" in _destination_label(live_pane), (
-            "a form aimed at a deleted watchlist must fall back to Unassigned;"
-            f" it shows {_destination_label(live_pane)!r}"
-        )
+        assert "Choose" in _destination_label(live_pane)
+        assert live_pane.query_one("#sources-create-submit", Button).disabled
+        destination = live_pane.query_one("#sources-create-watchlist", Select)
+        destination.value = SourcesPane.UNASSIGNED_DESTINATION
+        await pilot.pause()
+        assert not live_pane.query_one("#sources-create-submit", Button).disabled
         assert (
             live_pane.query_one("#sources-create-name", Input).value == "Half typed"
         ), "the degrade must not cost the user the rest of their draft"
@@ -732,3 +723,38 @@ async def test_a_watchlist_created_mid_session_reaches_the_next_form():
             "Later",
             "Reading",
         ]
+
+
+@pytest.mark.asyncio
+async def test_url_edited_during_destination_validation_is_retained(monkeypatch):
+    import asyncio
+
+    app = _build_test_app()
+    wid = _seed_watchlists(app, "Morning")["Morning"]
+    host = _production_host(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = await _mounted_with_css(host, pilot)
+        screen._apply_tree_scope(TreeScope(kind="watchlist", watchlist_id=wid))
+        await pilot.pause()
+        pane = await _open_create_form(host, pilot, screen)
+        url = pane.query_one("#sources-create-url", Input)
+        pane.query_one("#sources-create-name", Input).value = "News"
+        url.value = "https://example.org/old"
+        await pilot.pause()
+        started, resume = asyncio.Event(), asyncio.Event()
+
+        async def validate(target):
+            assert target == wid
+            started.set()
+            await resume.wait()
+            return True
+
+        monkeypatch.setattr(pane, "validate_destination", validate)
+        pane.query_one("#sources-create-submit", Button).press()
+        await asyncio.wait_for(started.wait(), timeout=5)
+        url.value = "https://example.org/new"
+        resume.set()
+        await pilot.pause()
+        assert pane.show_create_form and url.is_attached
+        assert url.value == "https://example.org/new"
+        assert not app.watchlist_bundle_service.list_sources(wid)

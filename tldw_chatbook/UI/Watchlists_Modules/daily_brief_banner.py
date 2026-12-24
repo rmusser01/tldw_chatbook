@@ -27,15 +27,15 @@ class DailyBriefBanner(Horizontal):
 
     def compose(self) -> ComposeResult:
         yield Static(
-            "Set up a recurring daily brief · Uses model quota",
+            "Daily model calls may cost money",
             id="watchlists-daily-report-banner-text",
             markup=False,
         )
         yield Button(
-            "Use example feeds…",
+            "Use live example feeds…",
             compact=True,
             id="watchlists-daily-report-demo",
-            tooltip="Review feeds, recurring checks and costs before you start.",
+            tooltip="Review real RSS feeds, hourly checks and daily model costs.",
         )
         yield Button(
             "Dismiss",
@@ -138,5 +138,10 @@ class DailyBriefBanner(Horizontal):
                 button = self.query_one_optional(
                     "#watchlists-daily-report-demo", Button
                 )
-                if button is not None:
+                if button is not None and button.disabled:
                     button.disabled = False
+                    # Disabling the focused action moves focus to Dismiss.
+                    # Keep a retry on Enter safe without taking focus back
+                    # from someone who moved on while the service ran.
+                    if self._current() and self.display and self.has_focus_within:
+                        button.focus()

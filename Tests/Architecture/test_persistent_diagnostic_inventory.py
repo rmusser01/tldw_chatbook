@@ -367,6 +367,12 @@ REVIEWED_METADATA_ONLY_DIAGNOSTICS = {
     "tldw_chatbook/UI/Screens/video_player_screen.py": {
         "component=modal_player": ("phase", "type(exc).__name__"),
     },
+    "tldw_chatbook/UI/Watchlists_Modules/briefing_choices.py": {
+        "Could not read briefing choices": ("type(exc).__name__",),
+    },
+    "tldw_chatbook/UI/Watchlists_Modules/watchlist_tree.py": {
+        "Could not read Watchlist timing": ("type(exc).__name__",),
+    },
     "tldw_chatbook/Video_Generation/adapter_registry.py": {},
     "tldw_chatbook/Video_Generation/adapters/minimax_video_adapter.py": {
         # TASK-33621.50: four fixed-label cancel outcomes.

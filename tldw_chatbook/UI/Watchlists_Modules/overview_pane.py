@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from textual.containers import Grid, Vertical
 from textual.reactive import reactive
-from textual.widgets import DataTable, Static
+from textual.widgets import Button, DataTable, Static
 
 from ...Widgets.recompose_capture_guard import RecomposeCaptureGuard
 from .watchlists_backend_controller import WatchlistsBackendController
@@ -14,6 +14,7 @@ class OverviewPane(RecomposeCaptureGuard, Vertical):
     """Dashboard cards and recent failed runs for watchlists."""
 
     data = reactive(dict, recompose=True)
+    runtime_backend = reactive("local", recompose=True)
     #: TASK-998. How many watchlists exist, so the first-run panel can tell a
     #: user who has already made one that their remaining step is a source.
     #: Screen-seeded like every other reactive on these panes -- the pane has
@@ -55,7 +56,7 @@ class OverviewPane(RecomposeCaptureGuard, Vertical):
             value = self._LATEST_RUN_STATUS_CARD_TEXT[value]
         return f"{label}\n{value}"
 
-    #: The three answers this region can give about a profile (TASK-1020).
+    #: Both the Inspector and Overview rely on the same profile state.
     #: `LOADING` is the one that was missing: `data` starts as `{}` and is
     #: filled by a worker, and on the server backend that worker is a network
     #: call. Collapsing "not loaded yet" into either resolved answer is wrong
@@ -64,12 +65,13 @@ class OverviewPane(RecomposeCaptureGuard, Vertical):
     #: the first-run guidance a brand-new user needs for as long as the
     #: request takes.
     LOADING = "loading"
+    UNAVAILABLE = "unavailable"
     EMPTY = "empty"
     POPULATED = "populated"
 
     @staticmethod
     def profile_state(data: dict) -> str:
-        """Which of the three states `data` describes.
+        """Which of the profile states `data` describes.
 
         The single definition of that question (Qodo #3 on PR #1017, extended
         by TASK-1020). It lived here and, copied, on
@@ -78,17 +80,14 @@ class OverviewPane(RecomposeCaptureGuard, Vertical):
         to happen, and the two disagreeing is exactly the confusing state
         TASK-998 set out to remove.
 
-        `total_sources` being PRESENT is what separates loading from the two
-        resolved answers -- an absent key means "not loaded yet", which is not
-        the same answer as "loaded, and empty". `_refresh_overview_data`'s
-        failure branch publishes `total_sources: 0`, so a failed or timed-out
-        load resolves to `EMPTY` rather than sticking on `LOADING` forever.
+        A missing count means loading. A failed lookup can publish zero
+        counts without establishing that the profile is empty.
 
         Args:
             data: The overview payload, as published to `overview_data`.
 
         Returns:
-            One of `LOADING`, `EMPTY`, `POPULATED`.
+            One of `LOADING`, `UNAVAILABLE`, `EMPTY`, `POPULATED`.
         """
         if "total_sources" not in data:
             return OverviewPane.LOADING
@@ -100,15 +99,15 @@ class OverviewPane(RecomposeCaptureGuard, Vertical):
                 data.get("failed_runs"),
             )
         )
-        return OverviewPane.POPULATED if has_anything else OverviewPane.EMPTY
+        if has_anything:
+            return OverviewPane.POPULATED
+        if data.get("latest_run_status") in OverviewPane._LATEST_RUN_STATUS_CARD_TEXT:
+            return OverviewPane.UNAVAILABLE
+        return OverviewPane.EMPTY
 
     @staticmethod
     def profile_is_empty(data: dict) -> bool:
         """Whether `data` says this profile has nothing in Watchlists yet.
-
-        Kept as the narrow "is this first run" question now that
-        `profile_state` answers the wider one; both resolved answers are
-        unchanged, and an unloaded payload is still not empty.
 
         Args:
             data: The overview payload, as published to `overview_data`.
@@ -126,29 +125,34 @@ class OverviewPane(RecomposeCaptureGuard, Vertical):
         who already has one to "create a watchlist" is the same dead end this
         task exists to remove, one step further along.
         """
-        guide = (
-            "Read → Set up a daily briefing, or open Briefings (6). "
-            "Check now fetches feeds. Review inputs and the model before you generate one saved summary. "
-            "This leaves scheduling unchanged.\n\n"
-        )
-        if self.watchlist_count:
-            return guide + (
-                "Your watchlists have no sources yet. Open Sources above and "
-                "press New source to add a feed, or Import OPML to bring a set "
-                "of feeds over from another reader.\n\n"
-                "Runs, items, rules and notifications fill in once a source "
-                "has been checked."
+        if self.runtime_backend == "server":
+            return (
+                "No feeds on this server. Open Sources to manage server feeds. "
+                "For a personal briefing, open Briefings (6) and choose "
+                "Switch to Local for setup. Server feeds stay on the server."
             )
-        return guide + (
-            "A watchlist is a folder of feeds. Watchlists checks them on a "
-            "schedule and collects whatever is new.\n\n"
-            "1. Press New in the rail on the left to create a watchlist.\n"
-            "2. Open Sources above and press New source to add a feed to it, "
-            "or Import OPML to bring a set of feeds over from another reader."
-            "\n\n"
-            "Runs, items, rules and notifications fill in once a source has "
-            "been checked."
+        if self.watchlist_count:
+            start = (
+                "Your watchlists have no sources yet. Select your Watchlist and open "
+                "Briefings (6) → Set up a daily briefing → Add feed."
+            )
+        else:
+            start = (
+                "A watchlist is a folder of feeds. In Read, choose Set up a daily briefing. "
+                "Name your Watchlist and choose Add feed."
+            )
+        guide = (
+            "Check now fetches stories. Review the model, then Generate once or "
+            "Choose a schedule. Writing may use paid quota. No new items means no new text.\n"
+            "Sources → Next check tracks feed checks separately. See Briefings (6) → F1 for timing."
         )
+        sources = (
+            "For reading only, use Sources → New source or Import OPML."
+            if self.watchlist_count
+            else "For reading only, use New in the rail, then Sources → New source or Import OPML.\n"
+            "Live examples use real feeds and can incur recurring costs."
+        )
+        return f"{start}\n{guide}\n{sources}"
 
     def compose(self):
         # TASK-998. Seven bordered cards reading "-" and an empty failed-runs
@@ -177,6 +181,21 @@ class OverviewPane(RecomposeCaptureGuard, Vertical):
             )
             return
 
+        if state == self.UNAVAILABLE:
+            disconnected = (
+                self.data["latest_run_status"]
+                == WatchlistsBackendController.NOT_CONFIGURED_STATUS
+            )
+            yield Static(
+                "Watchlists is not connected. Check the selected backend in Settings."
+                if disconnected
+                else "Could not load Watchlists activity.",
+                id="overview-unavailable",
+                classes="watchlists-loading-state",
+            )
+            if not disconnected:
+                yield Button("Retry overview", id="overview-retry", compact=True)
+            return
         if state == self.EMPTY:
             with Vertical(id="overview-first-run"):
                 yield Static(

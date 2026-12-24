@@ -262,6 +262,8 @@ async def test_article_empty_state_explains_which_emptiness_it_is():
     app = _ArticleHarness()
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(ArticleListPane)
+        assert "No stories here yet" in (_empty_state_text(pane) or "")
+        assert "No matching items" not in (_empty_state_text(pane) or "")
         pane.items = [_item(1, status="reviewed")]
         await pilot.pause()
 

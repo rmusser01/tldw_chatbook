@@ -1,4 +1,4 @@
-"""The Overview region has three states, not two — TASK-1020.
+"""Loading and successful Overview reads — TASK-1020.
 
 `OverviewPane.profile_is_empty` returned `False` while `overview_data` was
 missing `total_sources`, so first-run guidance could not appear until the
@@ -11,7 +11,7 @@ deliberately not fixed there: `overview_data` starts `{}`, every key reads
 falsy, and **every** user — including one with hundreds of sources — would get
 a flash of first-run copy on every visit.
 
-The region has three states: *loading*, *empty*, *populated*. While the
+A successful read goes from loading to empty or populated. While the
 request is in flight it shows neither the cards nor the first-run copy, and
 the Inspector's own first-run text follows the same predicate so the two
 regions cannot disagree.
@@ -44,11 +44,6 @@ class SlowWatchlistsScopeService:
 
     def __init__(self) -> None:
         self.release = asyncio.Event()
-        self.watch_items: tuple = ()
-
-    async def list_watch_items(self, **kwargs):
-        await self.release.wait()
-        return list(self.watch_items)
 
     async def get_overview_data(self, **kwargs):
         await self.release.wait()
@@ -156,9 +151,9 @@ async def test_the_inspector_follows_the_same_three_states():
     """AC#4: the two regions answer one question, so they cannot disagree."""
     app = _build_test_app()
     service = SlowWatchlistsScopeService()
-    app.watchlist_scope_service = service
-
     host = DestinationHarness(app, "watchlists_collections")
+    # Delay only the overview lookup. Read still needs its real paging API.
+    host.context_screen._controller.get_overview_data = service.get_overview_data
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.3)
         screen = _active_destination_screen(host)
