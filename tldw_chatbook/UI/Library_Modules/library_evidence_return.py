@@ -89,7 +89,7 @@ class _ReturnButton(Button):
             "Return to results",
             id="library-return-results",
             compact=True,
-            tooltip="Go back to the search result you opened this from.",
+            tooltip="Go back to the search result you opened.",
         )
         self._owner = owner
         # The same button survives a fast round trip, and a previous press's

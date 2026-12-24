@@ -1099,7 +1099,7 @@ class LibraryScreen(BaseAppScreen):
             show=False,
             priority=True,
         ),
-        ("u", "library_rag_use_in_console", "Use Library context in Console"),
+        ("u", "library_rag_use_in_console", "Stage evidence in Console"),
         ("ctrl+n", "library_notes_new", "New note"),
         ("/", "library_notes_focus_filter", "Find notes"),
         # task-32607 AC#5 (critique #4 idea 10): two keys the list footer can

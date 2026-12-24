@@ -17,6 +17,7 @@ from Tests.UI.test_library_shell import (
     _wait_for_selector,
 )
 from tldw_chatbook.Library.library_rag_state import LibraryRagPanelState
+from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
 from tldw_chatbook.Widgets.Library.library_search_rag_panel import (
     _jump_label,
     _scope_note,
@@ -126,9 +127,15 @@ async def test_word_search_keeps_hit_visible_after_resize(
         await pilot.press("enter")
         await pilot.pause()
         assert screen.focused.has_class("library-rag-result-card")
-        hints = screen._library_footer_shortcuts_for_current_state()
-        assert ("o", "open evidence") in hints
-        assert ("u", "stage evidence in Console") in hints
+        footer = screen.query_one(AppFooterStatus)
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                "u stage evidence in Console | enter select evidence | o open evidence"
+                in footer.shortcut_text
+            ),
+            message=lambda: f"Card keys missing from footer: {footer.shortcut_text}",
+        )
         screen.query_one("#library-rag-mode-toggle").focus()
         await pilot.press("enter")
         await _wait_for_condition(

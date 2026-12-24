@@ -162,7 +162,7 @@ async def test_production_routes_own_and_preserve_contextual_footer_hints():
                     raise AssertionError("Library contextual footer did not update.")
                 # TASK-46125: before a search runs there is no evidence, so the
                 # `u`/`enter`/`o` hints stay out; test_library_search_orientation
-                # pins their return.
+                # pins their return on a focused card.
                 # F-012: `/ focus search` closes the set -- it works on every
                 # canvas, including this one.
                 # task-4023 AC#4 (RC-10): the set now covers F6 itself, so
@@ -231,6 +231,12 @@ def test_library_shortcuts_advertise_the_evidence_card_keys():
         ("/", "focus search"),
         ("F6", "next pane"),
     )
+    # F1 lists the binding itself while the footer withholds `u`: one name.
+    assert (
+        "u",
+        "library_rag_use_in_console",
+        "Stage evidence in Console",
+    ) in LibraryScreen.BINDINGS
     # task-2237 (R2): the landing set advertises the full keyboard story --
     # the hub next-action accelerators and the pane-cycle key, not just `/`.
     assert LibraryScreen.LIBRARY_LANDING_SHORTCUTS == (
