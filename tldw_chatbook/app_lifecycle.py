@@ -19,10 +19,7 @@ from loguru import logger
 from loguru import logger as loguru_logger
 from textual import work
 from textual.message_pump import active_message_pump
-from textual.worker import (
-    Worker,
-    WorkerState,
-)
+from textual.worker import Worker, WorkerState
 from textual.worker import (
     WorkerCancelled as WorkerCancelled,  # noqa: PLC0414 -- retained late shutdown patch point.
 )
@@ -34,6 +31,7 @@ from tldw_chatbook.app_keep_alive import (
     retire_dead_pump,
 )
 from tldw_chatbook.app_service_wiring import TldwCli  # class proxy (see its docstring)
+from tldw_chatbook.app_services import shutdown_writing_helper_runtime
 from tldw_chatbook.app_shutdown import (
     _drain_app_unmount_services,
     begin_audio_shutdown,
@@ -254,6 +252,7 @@ class LifecycleMixin:
         import_owner = vars(self).get("_library_note_import_controller")
         if import_owner is not None:
             import_owner.close_admission()
+        await shutdown_writing_helper_runtime(self)
 
         # TASK-22215: stop admitting staggered boot workers before cancelling
         # the live ones, so a completion arriving mid-teardown cannot start a
@@ -2112,6 +2111,7 @@ class LifecycleMixin:
         if import_owner is not None:
             import_owner.close_admission()
         try:
+            await shutdown_writing_helper_runtime(self)
             await self._cleanup_audio_for_quit()
             media_timer = getattr(self, "_media_cleanup_timer", None)
             if media_timer is not None:
