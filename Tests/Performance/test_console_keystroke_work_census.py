@@ -42,6 +42,9 @@ import pytest
 
 from Tests.private_profile import private_profile_test
 from Tests.UI.console_controller_stubs import context_spend_for_test
+from tldw_chatbook.UI.Console_Modules.view_workers import (
+    _GROUPS as CONSOLE_FINITE_WORKER_GROUPS,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -108,27 +111,22 @@ async def _settle(
             return
 
 
-#: Worker groups through which a cold projection read publishes. Each ends in a
-#: full Console sync, and a full sync snapshots the transcript.
-_PUBLICATION_GROUPS = frozenset(
-    {
-        "console-sync",
-        "console-readiness-config",
-        "console-readiness-publication",
-        "console-context-presentation",
-        "console-context-publication",
-    }
-)
-
-
-async def _settle_publications(pilot: Any, screen: Any, timeout: float = 60.0) -> None:
-    """Wait until no cold projection read or the full sync it publishes is running.
+async def _settle_console_workers(
+    pilot: Any, screen: Any, timeout: float = 60.0
+) -> None:
+    """Wait until no worker in the Console's finite groups, or a full sync, is running.
 
     TASK-36390: the fixture's own cold reads finish on workers. On a loaded
     machine a fixed settle window could end before one of them published a
     full sync. That sync then ran inside the typing burst and took three
     transcript snapshots in the 400-message run. It is setup work, not
     keystroke work.
+
+    TASK-48230: waiting on only those publication groups let a character-scope
+    read that setup had started run into the burst on a starved runner. It ran
+    on an executor thread with no ChaChaNotes connection yet, so typing was
+    billed its helper spawn ("helper_spawns: 1 > ceiling 0"). The wait now
+    covers every group the Console itself counts as finite work.
     """
     deadline = asyncio.get_running_loop().time() + timeout
     quiet = 0
@@ -138,7 +136,7 @@ async def _settle_publications(pilot: Any, screen: Any, timeout: float = 60.0) -
         busy = sorted(
             worker.group
             for worker in pilot.app.workers
-            if worker.group in _PUBLICATION_GROUPS and not worker.is_finished
+            if worker.group in CONSOLE_FINITE_WORKER_GROUPS and not worker.is_finished
         )
         if screen._console_sync_in_progress:
             busy.append("sync_in_progress")
@@ -146,7 +144,7 @@ async def _settle_publications(pilot: Any, screen: Any, timeout: float = 60.0) -
             busy.append("control_bar_sync_scheduled")
         quiet = 0 if busy else quiet + 1
         assert quiet or asyncio.get_running_loop().time() < deadline, (
-            f"Console publications never settled before typing: {busy}"
+            f"Console workers never settled: {busy}"
         )
 
 
@@ -206,6 +204,11 @@ _GC_PASS_FAILURES: list[str] = []
 _APP_PACKAGE = str(Path(__file__).resolve().parents[2] / "tldw_chatbook") + os.sep
 
 
+#: TASK-48230: six frames showed only the DB layer, never the code that asked
+#: for the connection; twelve reach it.
+_CALLER_FRAMES = 12
+
+
 def _caller(unit: str) -> str:
     """One line per unit: the unit, the thread and the innermost app frames.
 
@@ -213,14 +216,14 @@ def _caller(unit: str) -> str:
         unit: The storage unit being billed.
 
     Returns:
-        ``"<unit> on <thread>: file:line fn <- ..."`` for the last six
-        ``tldw_chatbook`` frames, innermost first.
+        ``"<unit> on <thread>: file:line fn <- ..."`` for the last
+        ``_CALLER_FRAMES`` ``tldw_chatbook`` frames, innermost first.
     """
     frames = [
         frame
         for frame in traceback.extract_stack()[:-3]
         if frame.filename.startswith(_APP_PACKAGE)
-    ][-6:]
+    ][-_CALLER_FRAMES:]
     where = " <- ".join(
         f"{frame.filename[len(_APP_PACKAGE) :]}:{frame.lineno} {frame.name}"
         for frame in reversed(frames)
@@ -711,6 +714,7 @@ async def _census(
 
         monkeypatch.setattr(app.media_db, "get_deletion_candidates", counted_candidates)
     async with app.run_test(size=(170, 48)) as pilot:
+
         def startup_has_settled() -> bool:
             startup = app._initial_screen_setup_task
             pending = getattr(app.screen, "console_pending_startup_work", None)
@@ -802,7 +806,12 @@ async def _census(
         # which restores the cadence and bills the actual callback once.
         screen._console_draft_spend_refresh.delay_seconds = 3600.0
 
-        await _settle_publications(pilot, screen)
+        # TASK-48230: keep this after the credential poll stops. A tick whose
+        # readiness snapshot moved runs the settings-summary and control-bar
+        # syncs, which can re-ask the covered TTL re-reads; if the settle ran
+        # first, such a tick before the stop could start work that lands in
+        # the burst.
+        await _settle_console_workers(pilot, screen)
         assert full_syncs_seen[0] > 0, "no full sync seen: the counted seam moved"
         _TYPING_BURST_CALLERS.clear()
         counting["burst"] = True
@@ -822,7 +831,7 @@ async def _census(
                 spend_refresh.delay_seconds = 0.2
                 spend_refresh.stop()
                 spend_refresh.refresh()
-                await _settle_publications(pilot, screen)
+                await _settle_console_workers(pilot, screen)
             finally:
                 counting["on"] = False
             pause = {f"pause:{key}": value for key, value in counts.items()}
