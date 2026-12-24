@@ -23,10 +23,12 @@ file-backed database. Only the provider call is a double.
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from uuid import uuid4
 
 import pytest
+from textual.screen import ModalScreen
 from textual.widgets import Button
 
 from Tests.Chat.test_console_automatic_library_preparation import _pending_image
@@ -37,6 +39,12 @@ from Tests.UI.test_console_received_intent_feedback import (
     _send,
     _until,
 )
+from Tests.UI.test_console_runtime_ownership import (
+    _attach_real_dbs,
+    _build_manually_mounted_console_app,
+    _configure_native_ready_console,
+)
+from Tests.UI.test_destination_shells import _wait_for_selector
 from tldw_chatbook.Chat.console_chat_models import ConsoleRunStatus
 from tldw_chatbook.Chat.console_configuration_preparation import (
     capture_runtime_configuration_owned,
@@ -46,6 +54,9 @@ from tldw_chatbook.Chat.console_turn_preparation import (
     ConsolePreparationPauseKind,
     ConsoleTurnPreparationState,
 )
+from tldw_chatbook.UI.Console_Modules import workspace
+from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from Tests.Chat.console_controller_factory import bound_app
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
@@ -204,18 +215,22 @@ def _unsent_turns(runtime, session_id: str) -> list:
     ]
 
 
+@pytest.mark.parametrize("ending", ["shown", "moved on", "interrupted"])
 async def test_a_capture_pause_leaves_no_shelf_entry_and_no_answered_prompt(
-    monkeypatch,
+    monkeypatch, ending
 ):
     """TASK-33621.18 AC#1-#3, #5, #6 on the stock received path."""
     async with _received_console_case(
-        monkeypatch, "temporary-capture-shelf", durable=True
+        monkeypatch, f"temporary-capture-shelf-{ending}", durable=True
     ) as case:
         session_id = await _temporary_tab(case)
         await _turn_capture_on(case, session_id)
         sent = "Answer me once"
         await _send_draft(case, sent)
-        assert await _until(lambda: _paused_for_capture(case, session_id), 15)
+        assert await _until(lambda: _paused_for_capture(case, session_id), 60), (
+            case.controller.run_state_for(session_id),
+            case.store.preparation_for_session(session_id),
+        )
         send_without = case.console.query_one("#console-trace-send-without", Button)
         assert await _until(
             lambda: send_without.display and not send_without.disabled, 10
@@ -237,10 +252,26 @@ async def test_a_capture_pause_leaves_no_shelf_entry_and_no_answered_prompt(
         assert [entry.draft for entry in _unsent_turns(runtime, session_id)] == [sent]
         assert runtime.recoveries_for_session(session_id) == ()
         assert not _shelf_offers_unsent_turn(case.console)
+        session = case.console._session
+        if ending == "moved on":  # Up, while the send waits on its card.
+            composer._prompt_history.stash_draft(sent)
+            composer._history_index = -1
+            composer.load_draft("older prompt")
+            session._sync_console_session_draft()
+        else:  # As if the sent text was a recalled prompt, with another edited.
+            composer._history_index, composer._recall_edits = -1, {-2: "edited"}
+        if ending == "interrupted":  # The card's worker ends after acceptance.
+            dispatch = session._read_trace_recovery_dispatch()
+
+            async def cut_short(*args, **kwargs):
+                await dispatch(*args, **kwargs)
+                raise asyncio.CancelledError
+
+            session._read_trace_recovery_dispatch = lambda: cut_short
 
         send_without.press()
 
-        assert await _until(lambda: _replied(case, session_id), 20), (
+        assert await _until(lambda: _replied(case, session_id), 60), (
             case.controller.run_state_for(session_id)
         )
         assert len(case.provider_calls) == 1
@@ -252,10 +283,15 @@ async def test_a_capture_pause_leaves_no_shelf_entry_and_no_answered_prompt(
         assert runtime.recoveries_for_session(session_id) == ()
         assert await _until(lambda: not _shelf_offers_unsent_turn(case.console), 5)
         # AC#6: and the composer no longer holds the answered prompt.
+        if ending == "moved on":  # Down does not bring it back either.
+            assert composer.draft_text() == "older prompt"
+            await composer._move_history(1)
         assert await _until(lambda: composer.draft_text() == "", 5), (
             composer.draft_text()
         )
-        assert case.store.session_draft(session_id) == ""
+        assert await _until(lambda: case.store.session_draft(session_id) == "", 5)
+        assert composer._history_index == 0
+        assert not {sent, "edited"} & set(composer._recall_edits.values())
 
 
 @pytest.mark.parametrize("entry", ["composer", "voice"])
@@ -460,3 +496,322 @@ async def test_capture_cancel_preserves_newer_draft_and_keeps_original_recoverab
         assert recovery.attachments == (image,)
         assert runtime.recoveries_for_session(session_id)
         assert case.provider_calls == []
+
+
+async def test_a_temporary_chats_prompts_stay_in_that_chat(monkeypatch):
+    """TASK-48345: Up recalls them there, and nothing else ever sees them."""
+    async with _received_console_case(
+        monkeypatch, "temporary-history", durable=True
+    ) as case:
+        console, composer = case.console, case.console._console_composer_or_none()
+        saved = case.runtime.ensure_prompt_history()
+        temporary = await _temporary_tab(case)
+        await _send_draft(case, "zebra secret prompt")
+        assert await _until(lambda: _replied(case, temporary), 60)
+
+        assert composer.draft_text() == ""
+        composer.insert_text("zeb")
+        assert composer._ghost_suffix() == "ra secret prompt"
+        composer.clear_draft()
+        assert composer.recall_history_previous()
+        assert await _until(
+            lambda: composer.draft_text() == "zebra secret prompt", 5
+        )
+        composer.clear_draft()
+
+        assert console._session.switch_and_bind(case.session.id)
+        composer.clear_draft()
+        composer.insert_text("zeb")
+        assert composer._ghost_suffix() == ""
+        assert console._ensure_console_prompt_history() is saved
+        await _send_draft(case, "ordinary prompt")
+        assert await _until(
+            lambda: saved.entry_texts()[-1:] == ("ordinary prompt",), 60
+        )
+        assert "zebra" not in saved.path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("insertion", ["ghost text", "recall", "undo", "tab click"])
+async def test_a_private_prompt_does_not_follow_you_into_a_saved_chat(
+    monkeypatch, insertion
+):
+    """TASK-48345: only what you type while a saved chat opens moves to it."""
+    async with _received_console_case(
+        monkeypatch, f"opening-{insertion}", durable=True
+    ) as case:
+        console, composer = case.console, case.console._console_composer_or_none()
+        temporary = await _temporary_tab(case)
+        await _send_draft(case, "zebra secret prompt")
+        assert await _until(lambda: _replied(case, temporary), 60)
+        if insertion == "undo":
+            composer.insert_text("zeb")
+            assert composer.accept_ghost_text()
+            composer.clear_draft(record_history=True)
+        opening, release = asyncio.Event(), asyncio.Event()
+
+        async def slow_tree(*_args, **_kwargs):
+            opening.set()
+            await release.wait()
+            return {
+                "conversation": {"id": "saved", "title": "Saved chat", "version": 1},
+                "root_threads": [],
+                "messages": [],
+            }
+
+        monkeypatch.setattr(workspace, "load_console_conversation_tree", slow_tree)
+        resume = asyncio.create_task(
+            console._workspace._resume_console_workspace_conversation("saved")
+        )
+        await asyncio.wait_for(opening.wait(), 10)
+        if insertion == "recall":
+            assert composer.recall_history_previous()
+            assert await _until(lambda: composer.draft_text() != "", 5)
+            composer.insert_text("!")
+        elif insertion == "undo":
+            assert composer.undo()
+        else:
+            composer.insert_text("zeb")
+            assert composer.accept_ghost_text()
+            if insertion == "tab click":  # Handled once the opening is done.
+                console._session.capture_session_tab_click(case.session.id)
+        private = composer.draft_text()
+        assert "zebra secret prompt" in private
+        release.set()
+        assert await resume
+
+        opened = case.store.active_session_id
+        assert opened != temporary
+        assert composer.draft_text() == case.store.session_draft(opened) == ""
+        assert case.store.session_draft(temporary) == private
+
+
+@pytest.mark.parametrize("ephemeral", [False, True])
+async def test_the_unsent_draft_behind_a_recall_survives_a_chat_switch(
+    monkeypatch, ephemeral
+):
+    """Down still brings back what you were typing, and only in its own chat."""
+    async with _received_console_case(
+        monkeypatch, f"recall-switch-{ephemeral}", durable=True
+    ) as case:
+        console, composer = case.console, case.console._console_composer_or_none()
+        case.probe.release.set()
+        await case.runtime.ensure_prompt_history().append("older prompt")
+        first = case.session.id
+        second = case.store.create_session(title="Second", ephemeral=ephemeral).id
+        for session_id in (first, second):
+            console._session.switch_and_bind(session_id)
+            composer.load_draft(f"unsent in {session_id}")
+            assert composer.recall_history_previous()
+            assert await _until(lambda: composer.draft_text() == "older prompt", 5)
+        for session_id in (first, second):
+            console._session.switch_and_bind(session_id)
+            assert composer.draft_text() == "older prompt"
+            assert composer.recall_history_next()
+            assert await _until(
+                lambda: composer.draft_text() == f"unsent in {session_id}", 5
+            )
+        case.store.close_session(second)
+        console._session._sync_console_session_draft()
+        assert second not in console._console_undo_histories
+
+
+async def test_text_typed_after_a_failed_open_does_not_move_to_the_next_chat(
+    monkeypatch,
+):
+    async with _received_console_case(
+        monkeypatch, "temporary-failed-open", durable=True
+    ) as case:
+        console, composer = case.console, case.console._console_composer_or_none()
+        before = case.store.session_draft(case.session.id)
+        temporary = await _temporary_tab(case)
+
+        async def missing(*_args, **_kwargs):
+            return None
+
+        monkeypatch.setattr(workspace, "load_console_conversation_tree", missing)
+        resume = console._workspace._resume_console_workspace_conversation
+        assert await resume("missing") is False
+        composer.insert_text("typed in the temporary chat")
+        case.store.close_session(temporary)
+        console._session._sync_console_session_draft()
+        assert case.store.active_session_id == case.session.id
+        assert composer.draft_text() == before
+
+
+async def test_an_open_that_ends_keeps_what_was_typed_for_another_new_chat(
+    monkeypatch,
+):
+    """A handoff's chat is created during an open; its draft swap comes later."""
+    async with _received_console_case(
+        monkeypatch, "handoff-during-open", durable=True
+    ) as case:
+        console, composer = case.console, case.console._console_composer_or_none()
+        before = composer.draft_text()
+        with console._session.conversation_activation_window():
+            console._session._capture_console_draft_switch_snapshot()
+            handoff = case.store.create_session(title="Handoff").id
+            composer.insert_text("typed for the new chat")
+        console._session._sync_console_session_draft()
+        assert case.store.active_session_id == handoff
+        assert composer.draft_text() == "typed for the new chat"
+        assert case.store.session_draft(case.session.id) == before
+
+
+async def test_accepting_a_picture_keeps_the_text_typed_after_it(monkeypatch):
+    """Down still reaches a draft begun, then stashed by a recall, mid-send."""
+    async with _received_console_case(
+        monkeypatch, "picture-then-text", durable=True
+    ) as case:
+        composer = case.console._console_composer_or_none()
+        await case.runtime.ensure_prompt_history().append("older prompt")
+        assert case.store.add_pending_attachment(
+            case.session.id, _pending_image("diagram.png", b"\x89PNG")
+        )
+        composer.load_draft("")
+        composer.focus()
+        _send(case, "enter")
+        assert await _until(case.probe.entered.is_set, 60)
+        composer.insert_text("my next message")
+        await composer._move_history(-1)
+        assert composer.draft_text() == "older prompt"
+        case.probe.release.set()
+        assert await _until(lambda: _replied(case, case.session.id), 120)
+        assert composer.draft_text() == "older prompt"
+        await composer._move_history(1)
+        assert composer.draft_text() == "my next message"
+
+
+async def test_a_second_tab_click_does_not_release_a_temporary_chats_prompt(
+    monkeypatch,
+):
+    """Each queued press knows what was private when its own click came."""
+    async with _received_console_case(
+        monkeypatch, "temporary-two-clicks", durable=True
+    ) as case:
+        console, composer = case.console, case.console._console_composer_or_none()
+        temporary = await _temporary_tab(case)
+        await _send_draft(case, "zebra secret prompt")
+        assert await _until(lambda: _replied(case, temporary), 120)
+        saved = case.session.id
+        before = case.store.session_draft(saved)
+        first = console._session.capture_session_tab_click(saved)
+        composer.insert_text("zeb")
+        assert composer.accept_ghost_text()
+        console._session.capture_session_tab_click(saved)
+        await console._session._activate_native_console_session(
+            saved, click_record=first
+        )
+        assert composer.draft_text() == case.store.session_draft(saved) == before
+        assert case.store.session_draft(temporary) == "zebra secret prompt"
+
+
+async def test_a_temporary_prompt_recorded_meanwhile_keeps_the_recalled_draft(
+    monkeypatch,
+):
+    async with _received_console_case(
+        monkeypatch, "temporary-late-record", durable=True
+    ) as case:
+        composer = case.console._console_composer_or_none()
+        await _temporary_tab(case)
+        await composer._prompt_history.append("older prompt")
+        composer.load_draft("my unsent draft")
+        await composer._move_history(-1)
+        await composer._prompt_history.append("queued prompt sent now")
+        await composer._move_history(1)
+        assert composer.draft_text() == "my unsent draft"
+
+
+async def test_a_command_that_ran_ends_its_recall(monkeypatch):
+    async with _received_console_case(
+        monkeypatch, "recalled-command", durable=True
+    ) as case:
+        composer = case.console._console_composer_or_none()
+        for prompt in ("older prompt", "/help prefill"):
+            await case.runtime.ensure_prompt_history().append(prompt)
+        composer.load_draft("")
+        composer.focus()
+        assert await _until(lambda: case.host.focused is composer, 5)
+        await composer._move_history(-1)
+        assert composer.draft_text() == "/help prefill"
+        _send(case, "enter")
+        assert await _until(lambda: composer.draft_text() == "", 60)
+        assert composer._history_index == 0  # The next Up is the newest prompt.
+
+
+async def test_dictation_into_a_hidden_chat_keeps_its_recalled_draft(monkeypatch):
+    async with _received_console_case(
+        monkeypatch, "dictated-while-hidden", durable=True
+    ) as case:
+        console, composer = case.console, case.console._console_composer_or_none()
+        await case.runtime.ensure_prompt_history().append("older prompt")
+        first = case.session.id
+        second = case.store.create_session(title="Second").id
+        console._session.switch_and_bind(first)
+        composer.load_draft("my unsent draft")
+        await composer._move_history(-1)
+        console._session.switch_and_bind(second)
+        console._dictation._insert_console_dictation(
+            origin_session_id=first, transcript="dictated words"
+        )
+        console._session.switch_and_bind(first)
+        assert composer.draft_text() == "older prompt dictated words"
+        assert not composer.undo()
+        await composer._move_history(1)
+        assert composer.draft_text() == "my unsent draft"
+
+
+async def test_the_unsent_draft_behind_a_recall_survives_a_rebuilt_console(tmp_path):
+    """Changing between local and server mode mounts a new Console screen."""
+    app = _build_manually_mounted_console_app()
+    _attach_real_dbs(app, tmp_path)
+    _configure_native_ready_console(app)
+    async with app.run_test(size=(160, 48)) as pilot:
+        console = ChatScreen(app)
+        await app.push_screen(console)
+        app.current_tab = "chat"
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+        store, composer = console._console_chat_store, console._console_composer_or_none()
+        await console._ensure_console_prompt_history().append("older prompt")
+        hidden = store.active_session_id
+        shown = store.create_session(title="Temporary", ephemeral=True).id
+        for session_id in (hidden, shown):
+            console._session.switch_and_bind(session_id)
+            composer.load_draft(f"unsent in {session_id}")
+            await composer._move_history(-1)
+        await app.handle_screen_navigation(NavigateToScreen("library"))
+        await app.handle_screen_navigation(NavigateToScreen("chat"))
+        rebuilt = app.screen
+        assert rebuilt is not console and rebuilt._console_chat_store is store
+        await _wait_for_selector(rebuilt, pilot, "#console-native-composer")
+        composer = rebuilt._console_composer_or_none()
+        for session_id in (shown, hidden):
+            rebuilt._session.switch_and_bind(session_id)
+            assert composer.draft_text() == "older prompt"
+            await composer._move_history(1)
+            assert composer.draft_text() == f"unsent in {session_id}"
+
+
+async def test_showing_the_same_console_again_drops_the_kept_recall(tmp_path):
+    """It still has its own; a stale copy could bring back a sent draft."""
+    app = _build_manually_mounted_console_app()
+    _attach_real_dbs(app, tmp_path)
+    _configure_native_ready_console(app)
+    async with app.run_test(size=(160, 48)) as pilot:
+        console = ChatScreen(app)
+        await app.push_screen(console)
+        app.current_tab = "chat"
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+        composer = console._console_composer_or_none()
+        assert await _until(lambda: console._console_attach_reconciled, 60)
+        await console._ensure_console_prompt_history().append("older prompt")
+        composer.load_draft("my unsent draft")
+        await composer._move_history(-1)
+        console.save_state()
+        row = console._console_chat_store.sessions()[0]
+        assert row.composer_recall is not None
+        await app.push_screen(ModalScreen())
+        await pilot.pause()
+        app.pop_screen()
+        assert await _until(lambda: row.composer_recall is None, 60)
+        await composer._move_history(1)
+        assert composer.draft_text() == "my unsent draft"

@@ -125,7 +125,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-09, TASK-33621.79 (PR #3610 rebased onto dev): 1631 -> 1632 (+1).
     # 2026-12-23 batch merge (PR #3610 joined after the rows above): 1,634 and 1,632 were each
     # raised from 1,631; the merged file measures 1,634 (sum of both changes 1,635).
-    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1634,
+    # 2026-12-22, TASK-48345 (owner rule: raise by the change's own lines):
+    # 1631 -> 1632 (+1). An accepted send ends prompt recall.
+    # 2026-12-23 batch merge (PR #4342 joined after the rows above): 1,634 and 1,632 were each
+    # raised from 1,631; the merged file measures 1,635 (sum of both changes 1,635).
+    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1635,
     # 2026-11-05, rebased onto dev 29592ecc9b: 1314 -> 1330 (polish-1b's
     # own +16; same owner decision: expand limits, don't contort code).
     # 2026-11-06, rebased onto dev 2684e5453f: 1314 -> 1330 (polish-1b's
@@ -725,6 +729,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-15, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5: the roleplay projection write and the agent handoff draft write run through run_finite_local_worker.
     # 2026-12-23 batch merge (PR #4240 joined after the rows above): 22,475 and 22,417 were each
     # raised from 22,411; the merged file measures 22,479 (sum of both changes 22,481).
+    # 2026-12-22, TASK-48345 (owner rule: raise by the change's own lines): a
+    # chat holds its private history and its place in a recall. 22412, exact.
+    # 2026-12-23 batch merge (PR #4342 joined after the rows above): 22,479 and 22,412 were each
+    # raised from 22,411; the merged file measures 22,479 (sum of both changes 22,480).
     "tldw_chatbook/Chat/console_chat_store.py": 22479,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
@@ -2070,7 +2078,13 @@ _BUDGETS: dict[str, int] = {
     # raise by the change's own lines): dev measures 7,269; the other-window
     # send-blocked copy adds 13: 7,282, exact.
     # 2026-12-21, PR #3839 rebased onto dev e5e4419746 (same rule): 7,269 measured, +13: 7,282.
-    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7282,
+    # 2026-12-22, TASK-48345 (owner rule: raise by the change's own lines):
+    # 7269 -> 7358 (+89). The recall position and the draft behind it are banked
+    # per chat, also when dictation ends in a hidden chat, and private recalled
+    # text is counted for the chat switch. Text typed during a recall is kept.
+    # 2026-12-23 batch merge (PR #4342 joined after the rows above): 7,282 and 7,358 were each
+    # raised from 7,269; the merged file measures 7,369 (sum of both changes 7,371).
+    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7369,
     # TASK-33628.1 moves tab-close loss projection/copy into shared loss_inventory.
     # PR3303, 2026-10-31: explicit user size waiver; exact integrated measurement.
     # PR3312 integration: explicit user size waiver; measured 2026-11-01.
@@ -2106,7 +2120,14 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-43744 review (same owner rule; dev 6b4da075a2 measures
     # exactly its row): "Save this chat" runs its promotion through
     # run_owned_db_call so the worker handle retires: 7012 + 6 = 7018.
-    "tldw_chatbook/UI/Console_Modules/session.py": 6984,
+    # 2026-12-22, TASK-48345 (owner rule: raise by the change's own lines):
+    # 6980 -> 7059 (+79). A Temporary Chat's recalled prompts are not carried
+    # into the chat a switch opens, a failed open drops its draft snapshot, and
+    # each chat keeps its place in a recall for a rebuilt Console and when its
+    # hidden draft is written.
+    # 2026-12-23 batch merge (PR #4342 joined after the rows above): 6,984 and 7,059 were each
+    # raised from 6,980; the merged file measures 7,069 (sum of both changes 7,063).
+    "tldw_chatbook/UI/Console_Modules/session.py": 7069,
     # 2026-12-19, TASK-47810: 6996 -> 6992, measured; the lost-claim refusal is
     # the Scheduling claim's own `refuse()`, not an upward import.
     "tldw_chatbook/DB/Subscriptions_DB.py": 6992,

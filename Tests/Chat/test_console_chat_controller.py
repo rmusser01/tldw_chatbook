@@ -7626,14 +7626,25 @@ async def test_baseline_ignores_dispatch_time_substitution_and_stays_comparable(
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def saved_chat_store(tmp_path):
+    """A store with one saved chat; a Temporary Chat's prompts never reach disk."""
+    db = CharactersRAGDB(tmp_path / "prompt-history.db", "prompt-history")
+    store = ConsoleChatStore(persistence=ChatPersistenceService(db))
+    store.create_session()
+    yield store
+    db.close_connection()
+
+
 @pytest.mark.asyncio
-async def test_accepted_send_records_cleaned_draft_to_prompt_history(tmp_path):
+async def test_accepted_send_records_cleaned_draft_to_prompt_history(
+    tmp_path, saved_chat_store
+):
     """AC4: an accepted send lands in the shared JSONL history exactly once."""
     from tldw_chatbook.Chat.prompt_history import PromptHistory
 
     history_path = tmp_path / "prompt_history.jsonl"
-    store = ConsoleChatStore()
-    controller = ConsoleChatController(store=store, provider_gateway=StreamingGateway())
+    controller = ConsoleChatController(store=saved_chat_store, provider_gateway=StreamingGateway())
     controller.prompt_history = PromptHistory(history_path)
 
     result = await controller.submit_draft("record this prompt")
@@ -7657,6 +7668,7 @@ async def test_blocked_send_records_nothing_to_prompt_history(tmp_path):
 
     history_path = tmp_path / "prompt_history.jsonl"
     store = ConsoleChatStore()
+    store.create_session(ephemeral=False)  # A Temporary Chat records nothing here.
     controller = ConsoleChatController(store=store, provider_gateway=BlockedGateway())
     controller.prompt_history = PromptHistory(history_path)
 
@@ -7672,12 +7684,31 @@ async def test_empty_and_whitespace_drafts_record_nothing(tmp_path):
     from tldw_chatbook.Chat.prompt_history import PromptHistory
 
     store = ConsoleChatStore()
+    store.create_session(ephemeral=False)  # A Temporary Chat records nothing here.
     controller = ConsoleChatController(store=store, provider_gateway=StreamingGateway())
     controller.prompt_history = PromptHistory(tmp_path / "prompt_history.jsonl")
 
-    await controller._record_prompt_history("")
-    await controller._record_prompt_history("   \n  ")
+    session_id = store.ensure_session().id
+    await controller._record_prompt_history("", session_id)
+    await controller._record_prompt_history("   \n  ", session_id)
     assert controller.prompt_history.size == 0
+
+
+@pytest.mark.asyncio
+async def test_accepted_send_survives_a_failing_history_lookup(monkeypatch):
+    """Finding the chat's history is as best-effort as writing to it."""
+
+    def broken_lookup(*_args):
+        raise RuntimeError("history unavailable")
+
+    monkeypatch.setattr(
+        "tldw_chatbook.Chat.console_chat_controller.chat_prompt_history", broken_lookup
+    )
+    controller = ConsoleChatController(
+        store=ConsoleChatStore(), provider_gateway=StreamingGateway()
+    )
+    result = await controller.submit_draft("accepted anyway")
+    assert result.accepted
 
 
 @pytest.mark.asyncio
@@ -9960,7 +9991,7 @@ async def test_unattributed_fleet_tokens_is_zero_for_an_unwatched_session():
 
 
 @pytest.mark.asyncio
-async def test_accepted_send_survives_prompt_history_maintenance_refusal():
+async def test_accepted_send_survives_prompt_history_maintenance_refusal(saved_chat_store):
     from tldw_chatbook.Chat import prompt_history
     from tldw_chatbook.Backup_Recovery import raw_participants as raw
 
@@ -9972,7 +10003,9 @@ async def test_accepted_send_survives_prompt_history_maintenance_refusal():
     history = prompt_history.PromptHistory(selected)
     participant = raw._raw_participant(history)
     participant.close_admission()
-    controller = ConsoleChatController(store=ConsoleChatStore(), provider_gateway=StreamingGateway())
+    controller = ConsoleChatController(
+        store=saved_chat_store, provider_gateway=StreamingGateway()
+    )
     controller.prompt_history = history
     try:
         result = await controller.submit_draft("accepted despite history refusal")

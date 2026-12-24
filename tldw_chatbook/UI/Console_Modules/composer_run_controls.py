@@ -1627,6 +1627,7 @@ def _project_console_saved_input(
         composer.spend_captured_draft(composer.capture_draft_for_send())
         self._session._console_undo_histories.pop(session_id, None)
         self._project_console_received_input(session_id)
+        composer.clear_history()  # An accepted send ends recall (TASK-1364).
     self._project_console_received_input(
         session_id,
         _captured_stash=_captured_stash,

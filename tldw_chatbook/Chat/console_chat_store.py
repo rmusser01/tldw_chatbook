@@ -1628,14 +1628,15 @@ class ConsoleChatSession:
         default_factory=ProjectInstructionControlState.legacy_disabled
     )
     #: Temporary conversation (spec 2026-07-31): this session is never written
-    #: to local storage. Enforced in exactly one place --
-    #: ``persist_session_if_needed`` refuses to mint a
-    #: ``persisted_conversation_id`` -- so every durable write downstream
-    #: no-ops along the branch it already takes with no persistence adapter.
-    #: A write site that forgets about this flag therefore fails toward NOT
-    #: writing, which is the whole reason the guard lives at the id and not
-    #: at the 43 sites that consult ``self.persistence``.
+    #: to local storage. ``persist_session_if_needed`` refuses to mint a
+    #: ``persisted_conversation_id``, so every write that needs one no-ops,
+    #: even at a site that forgets this flag. A file written without that id
+    #: needs its own guard: see ``temporary_prompt_history`` below.
     ephemeral: bool = False
+    #: A Temporary Chat's in-memory prompts (TASK-48345), made on first use.
+    temporary_prompt_history: Any = field(default=None, repr=False, compare=False)
+    #: This chat's place in a prompt recall, for a rebuilt Console (memory only).
+    composer_recall: Any = field(default=None, repr=False, compare=False)
     #: Process-local proof that this session was atomically published from a
     #: validated fork snapshot. Ordinary temporary sessions must not inherit
     #: fork-only durable metadata conventions during promotion.

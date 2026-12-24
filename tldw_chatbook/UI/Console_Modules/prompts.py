@@ -60,8 +60,8 @@ by a pre-existing test that monkeypatches or calls that exact name:
 - `_open_console_prompts_modal` -- `_handle_console_composer_menu_choice`'s
   `ACTION_PROMPTS` branch, and `test_console_composer_menu.py` replaces the
   screen attribute wholesale.
-- `_ensure_console_prompt_history` -- `_ensure_console_chat_controller` and
-  the composer's `set_prompt_history` mount wiring, plus
+- `_ensure_console_prompt_history` -- the composer's `set_prompt_history`
+  mount and chat-switch wiring, command recording, plus
   `test_console_composer_history.py`.
 - `_console_command_insert_prompt` / `_console_command_apply_system` -- the
   `/prompt` and `/system` rows of the command-handler dict, which
@@ -119,7 +119,7 @@ from ...Chat.console_provider_endpoints import (
     normalize_generic_endpoint_for_compare,
     safe_endpoint_display,
 )
-from ...Chat.prompt_history import PromptHistory
+from ...Chat.prompt_history import PromptHistory, chat_prompt_history
 from ...Constants import (
     LIBRARY_NAV_CONTEXT_MODE,
     LIBRARY_NAV_CONTEXT_OPEN_SOURCE_ID,
@@ -1470,12 +1470,6 @@ class ConsolePromptsController:
         )
         self._sync_console_command_popup_fn = sync_console_command_popup
 
-        # This cluster's own state, moved verbatim from `ChatScreen.__init__`.
-        # Nothing outside this cluster ever read the attribute directly (only
-        # `_ensure_console_prompt_history()`), so `ChatScreen` keeps no proxy
-        # property for it -- unlike the message/dictation clusters.
-        self._console_prompt_history: Any | None = None
-
     # -- Framework services (live-read via `@property`) --------------------
 
     @property
@@ -1586,26 +1580,18 @@ class ConsolePromptsController:
 
     # -- Moved bodies -------------------------------------------------------
 
-    def _ensure_console_prompt_history(self) -> PromptHistory:
-        """Return the shared JSONL prompt-history store (TASK-1364).
+    def _ensure_console_prompt_history(self) -> PromptHistory | None:
+        """Return the open chat's prompt history (TASK-1364, TASK-48345).
 
-        One instance feeds both the composer (ghost text, Up/Down recall)
-        and the controller (recording accepted sends). Creation is lazy and
-        IO-free -- the store self-loads on first awaited use, and the
-        composer kicks a background `load()` on mount so ghost text works on
-        the first keystroke. `console_prompt_history_factory` on the app is
-        the test seam, mirroring `console_provider_gateway_factory`.
+        The app-owned store shared by every saved chat, or a Temporary Chat's
+        own in-memory one. The composer (ghost text, Up/Down recall) and
+        command recording read it; the controller resolves its own by chat.
         """
-        history = getattr(self, "_console_prompt_history", None)
-        if history is None:
-            factory = getattr(self.app_instance, "console_prompt_history_factory", None)
-            history = (
-                factory()
-                if callable(factory)
-                else PromptHistory()  # default path resolved off the loop (TASK-39166)
-            )
-            self._console_prompt_history = history
-        return history
+        saved = self._screen._console_runtime().ensure_prompt_history()
+        store = self._screen._console_chat_store
+        if store is None:
+            return saved
+        return chat_prompt_history(saved, store, store.active_session_id)
 
     def _restore_console_composer_focus(
         self, _result: ConsolePromptsResult | None = None
@@ -1679,7 +1665,7 @@ class ConsolePromptsController:
                 severity="warning",
             )
             return "saved-kept-newer"
-        composer.clear_draft()
+        composer.clear_draft(record_history=True)  # Down still has the draft behind.
         if session_id is not None:
             store.set_session_draft(session_id, "")
         self._sync_console_command_popup()

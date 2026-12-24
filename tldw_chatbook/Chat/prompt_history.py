@@ -19,12 +19,13 @@ in memory, and append rewrites the file with the tail once the cap is exceeded.
 from __future__ import annotations
 
 import asyncio
+import heapq
 import json
 import os
 import sys
 import time
 from pathlib import Path
-from typing import TypedDict
+from typing import TYPE_CHECKING, TypedDict
 
 from loguru import logger
 
@@ -32,6 +33,9 @@ from ..Backup_Recovery import raw_participants as raw
 from ..Backup_Recovery.async_file_participants import FileJob
 from ..Backup_Recovery import profile_paths
 from ..Backup_Recovery.profile_paths import lexical_path
+
+if TYPE_CHECKING:
+    from .console_chat_store import ConsoleChatSession, ConsoleChatStore
 
 DEFAULT_MAX_ENTRIES = 1000
 
@@ -170,7 +174,6 @@ class PromptHistory:
         self.max_entries = max_entries
         self._entries: list[HistoryEntry] = []
         self._current: str | None = None
-        self._draft_revision = 0
         self._loaded: bool = False
         # Serializes append() so a whole-file cap rewrite can never
         # interleave with another append from a concurrent send.
@@ -183,10 +186,13 @@ class PromptHistory:
         # memo is the consumer that motivated it.
         self._revision: int = 0
 
+    #: Whether this is one Temporary Chat's history rather than the saved one.
+    temporary: bool = False
+
     @property
     def size(self) -> int:
         """Number of stored entries (excludes the live draft pseudo-entry)."""
-        return len(self._entries)
+        return len(self._visible_entries())
 
     @property
     def revision(self) -> int:
@@ -204,6 +210,10 @@ class PromptHistory:
         """The stashed live-draft text, or an empty string when not stashed."""
         return self._current or ""
 
+    def _visible_entries(self) -> list[HistoryEntry]:
+        """Return every entry recall and suggestions may offer, oldest first."""
+        return self._entries
+
     def entry_texts(self) -> tuple[str, ...]:
         """Return the stored entry texts as an immutable snapshot.
 
@@ -212,7 +222,7 @@ class PromptHistory:
         ranking consumes this on the UI path, keyed on ``revision`` for
         cheap invalidation — it must never trigger or await a load.
         """
-        return tuple(entry["input"] for entry in self._entries)
+        return tuple(entry["input"] for entry in self._visible_entries())
 
     def stash_draft(self, text: str) -> None:
         """Stash in-progress text so history recall never loses it.
@@ -222,12 +232,10 @@ class PromptHistory:
                 (index 0) pseudo-entry.
         """
         self._current = text
-        self._draft_revision += 1
 
     def clear_draft(self) -> None:
         """Drop the stashed draft (e.g. after a successful send)."""
         self._current = None
-        self._draft_revision += 1
 
     def clamp_index(self, index: int) -> int:
         """Clamp a history index into the valid range ``[-size, 0]``.
@@ -354,7 +362,6 @@ class PromptHistory:
             with await self._file_job() as job:
                 if self._entries and self._entries[-1]["input"] == text:
                     return False
-                draft_revision = self._draft_revision
                 entry = {"input": text, "timestamp": time.time()}
                 candidate = self._entries + [entry]
                 rewrite = len(candidate) > self.max_entries
@@ -367,8 +374,6 @@ class PromptHistory:
                 if outcome.error is None:
                     self._entries = candidate
                     self._revision += 1
-                    if self._draft_revision == draft_revision:
-                        self._current = None
                     self.persistence_error = None
                 else:
                     self.persistence_error = type(outcome.error).__name__
@@ -409,7 +414,7 @@ class PromptHistory:
         if index == 0:
             return {"input": self.current, "timestamp": time.time()}
         try:
-            return self._entries[index]
+            return self._visible_entries()[index]
         except IndexError:
             raise IndexError(f"No history entry at index {index}") from None
 
@@ -427,8 +432,105 @@ class PromptHistory:
         """
         if not prefix:
             return None
-        for entry in reversed(self._entries):
+        for entry in reversed(self._visible_entries()):
             text = entry["input"]
             if text.startswith(prefix) and text != prefix:
                 return text
         return None
+
+
+class TemporaryChatHistory(PromptHistory):
+    """One Temporary Chat's prompts, in memory, over the saved history.
+
+    Nothing typed in a Temporary Chat may reach disk, so its prompts are kept
+    here and never enter a file job. Recall and suggestions in that chat also
+    offer the saved history; no other chat reads this object. Saving the chat
+    sends its later prompts to the saved history, while the ones typed before
+    that stay in memory. The chat's session owns the object, so closing the
+    chat drops it.
+    """
+
+    temporary = True
+
+    def __init__(self, saved: PromptHistory, session: ConsoleChatSession) -> None:
+        """Start an empty history for ``session``.
+
+        Args:
+            saved: The file-backed history shared by every saved chat.
+            session: The Temporary Chat whose prompts this holds.
+        """
+        super().__init__(max_entries=saved.max_entries)
+        self._saved = saved
+        self._session = session
+        self._merged: tuple[int, list[HistoryEntry]] | None = None
+
+    @property
+    def revision(self) -> int:
+        """Counter that advances when this chat's or the saved entries change."""
+        return self._saved.revision + self._revision
+
+    def _visible_entries(self) -> list[HistoryEntry]:
+        revision = self.revision
+        if self._merged is None or self._merged[0] != revision:
+            entries = heapq.merge(
+                self._saved._entries, self._entries, key=lambda entry: entry["timestamp"]
+            )
+            self._merged = (revision, list(entries))
+        return self._merged[1]
+
+    async def load(self) -> None:
+        """Load the saved history; this chat's own prompts are already here."""
+        await self._saved.load()
+        self._loaded = self._saved._loaded
+
+    async def append(self, text: str) -> bool:
+        """Record a prompt in memory, or on disk once the chat has been saved.
+
+        Args:
+            text: Prompt text to record.
+
+        Returns:
+            True when recorded, False for skipped entries or a failed write.
+        """
+        if self._session.ephemeral:
+            entries = self._visible_entries()
+            if not text or (entries and entries[-1]["input"] == text):
+                return False
+            entry: HistoryEntry = {"input": text, "timestamp": time.time()}
+            self._entries = (self._entries + [entry])[-self.max_entries :]
+            self._revision += 1
+        elif not await self._saved.append(text):
+            return False
+        return True
+
+    async def persistence_safe_point(self) -> bool:
+        """Report on the saved history, the only part with anything to persist."""
+        return await self._saved.persistence_safe_point()
+
+
+def chat_prompt_history(
+    saved: PromptHistory | None, store: ConsoleChatStore, session_id: str | None
+) -> PromptHistory | None:
+    """Return the prompt history one chat reads from and records to.
+
+    Args:
+        saved: The file-backed history shared by every saved chat, if any.
+        store: The store that owns the chat.
+        session_id: The chat, or None when no chat is open.
+
+    Returns:
+        ``saved`` for a saved chat or no chat, and a Temporary Chat's own
+        history for that chat. None when there is no history, or when the chat
+        has closed: whether it was temporary is no longer known, so its prompt
+        is recorded nowhere.
+    """
+    if saved is None or session_id is None:
+        return saved
+    session = next((row for row in store.sessions() if row.id == session_id), None)
+    if session is None:
+        return None
+    if session.temporary_prompt_history is None:
+        if not session.ephemeral:
+            return saved
+        session.temporary_prompt_history = TemporaryChatHistory(saved, session)
+    return session.temporary_prompt_history
