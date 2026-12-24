@@ -270,13 +270,16 @@ since, or access to it declined. The app shows only a general recovery message.
    content must be exactly as it was when Replace started. That is more than the
    password, so this needs a saved copy of the entry.
 4. If **Finish recovery** still refuses, open **Recovery copies** again. If the **Pending
-   recovery** entry is gone, the restore was undone and your previous data is back. If it
-   is still there, keep all files as they are and ask for help on the
-   [issue tracker](https://github.com/rmusser01/tldw_chatbook/issues). The cause may be a
-   file beside the Calendar database, `tldw_chatbook_calendar.db`, with the same name
-   plus `-wal`, `-shm` or `-journal`. Beside a restored database such a file can make
-   **Finish recovery** refuse or undo the restore. Do not move it yourself: at the wrong
-   moment, moving it or putting it back can block recovery or change your Calendar.
+   recovery** entry is gone, recovery has ended, normally by undoing the restore and
+   bringing your previous data back. Then look beside the Calendar database,
+   `tldw_chatbook_calendar.db`, for files with the same name plus `-wal`, `-shm` or
+   `-journal`. If one is there, ask for help on the
+   [issue tracker](https://github.com/rmusser01/tldw_chatbook/issues) before you open
+   Chatbook again.
+5. If the entry is still there, keep all files as they are and ask for help in the same
+   place. One of those files beside a restored database can make **Finish recovery** refuse
+   or undo the restore. Do not move it yourself: at the wrong moment, moving it or putting
+   it back can block recovery or change your Calendar.
 
 Recovery copies remain until explicit deletion. Deleting a copy removes that
 later-rollback option; the UI asks for acknowledgement and protects copies needed
