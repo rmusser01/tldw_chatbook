@@ -4,7 +4,7 @@
 
 ```text
 ADR required: yes
-ADR path: backlog/decisions/418-calendar-extended-views-and-occurrence-exceptions.md
+ADR path: backlog/decisions/431-calendar-extended-views-and-occurrence-exceptions.md
 Reason: Establishes local EXDATE + detached-item / RRULE-split occurrence-exception persistence on SCHEMA_VERSION=2, explicit server capability gating without altering get_capabilities, client-side Month/Day/Free-busy views over get_agenda, and CalendarScreen's two-row 80x24 header & lazy extended-views boundary (amends ADR-386).
 ```
 
@@ -29,7 +29,7 @@ Reason: Establishes local EXDATE + detached-item / RRULE-split occurrence-except
 |---|---|
 | **Task 1** | Modify `tldw_chatbook/Calendar_Interop/recurrence.py`, `tldw_chatbook/Calendar_Interop/local_calendar_db.py`, `tldw_chatbook/Calendar_Interop/local_calendar_service.py`, `tldw_chatbook/Calendar_Interop/calendar_scope_service.py`; Create `Tests/Calendar/test_calendar_occurrence_exceptions.py` |
 | **Task 2** | Modify `tldw_chatbook/UI/Calendar/calendar_models.py`, `tldw_chatbook/UI/Calendar/calendar_modals.py`, `Tests/UI/test_calendar_modals_and_sync.py`; Create `Tests/UI/test_calendar_extended_views_models.py` |
-| **Task 3** | Create `tldw_chatbook/UI/Calendar/calendar_extended_views.py`, `Tests/UI/test_calendar_extended_views_ui.py`; Modify `tldw_chatbook/UI/Calendar/calendar_screen.py`, `tldw_chatbook/UI/Calendar/calendar_screen_view.py`, `tldw_chatbook/UI/Calendar/calendar_screen_ops.py`, `tldw_chatbook/UI/Calendar/calendar_screen_runtime.py`, `tldw_chatbook/css/features/_calendar.tcss`, rebuilt CSS outputs (`screen_feature_calendar.tcss`, `tldw_cli_modular.tcss`), `backlog/decisions/418-calendar-extended-views-and-occurrence-exceptions.md`, `backlog/tasks/task-47974 - Calendar Month Day Free-busy views and occurrence exception editor.md` |
+| **Task 3** | Create `tldw_chatbook/UI/Calendar/calendar_extended_views.py`, `Tests/UI/test_calendar_extended_views_ui.py`; Modify `tldw_chatbook/UI/Calendar/calendar_screen.py`, `tldw_chatbook/UI/Calendar/calendar_screen_view.py`, `tldw_chatbook/UI/Calendar/calendar_screen_ops.py`, `tldw_chatbook/UI/Calendar/calendar_screen_runtime.py`, `tldw_chatbook/css/features/_calendar.tcss`, rebuilt CSS outputs (`screen_feature_calendar.tcss`, `tldw_cli_modular.tcss`), `backlog/decisions/431-calendar-extended-views-and-occurrence-exceptions.md`, `backlog/tasks/task-47974 - Calendar Month Day Free-busy views and occurrence exception editor.md` |
 
 ---
 
@@ -227,7 +227,7 @@ Expected: All PASS. Commit Task 2 with explicit `git add`.
 - Modify: `tldw_chatbook/UI/Calendar/calendar_screen_runtime.py`
 - Modify: `tldw_chatbook/css/features/_calendar.tcss` (and rebuild CSS outputs via `python tldw_chatbook/css/build_css.py`)
 - Create: `Tests/UI/test_calendar_extended_views_ui.py`
-- Modify: `backlog/decisions/418-calendar-extended-views-and-occurrence-exceptions.md`
+- Modify: `backlog/decisions/431-calendar-extended-views-and-occurrence-exceptions.md`
 - Modify: `backlog/tasks/task-47974 - Calendar Month Day Free-busy views and occurrence exception editor.md`
 
 - [ ] **Step 1: Write failing end-to-end TUI Pilot tests in `Tests/UI/test_calendar_extended_views_ui.py`**
@@ -333,7 +333,7 @@ Implement:
   .venv/bin/python tldw_chatbook/css/build_css.py
   ```
 
-- [ ] **Step 6: Run targeted tests, guardrails, lint & typecheck, then finalize ADR-418 & `TASK-47974` (Green)**
+- [ ] **Step 6: Run targeted tests, guardrails, lint & typecheck, then finalize ADR-431 & `TASK-47974` (Green)**
 
 Run targeted pytest suites:
 ```bash
@@ -362,7 +362,7 @@ PATH="$PWD/.venv/bin:$PATH" .venv/bin/python scripts/mypy_gate.py
 ```
 
 Update:
-- `backlog/decisions/418-calendar-extended-views-and-occurrence-exceptions.md`: mark `Status: Accepted 2026-12-22 (implemented)`.
-- `backlog/tasks/task-47974 - Calendar Month Day Free-busy views and occurrence exception editor.md`: check off ACs `#1`–`#4`, set `status: Done`, add ADR-418 + spec + plan references and concise implementation notes.
+- `backlog/decisions/431-calendar-extended-views-and-occurrence-exceptions.md`: mark `Status: Accepted 2026-12-22 (implemented)`.
+- `backlog/tasks/task-47974 - Calendar Month Day Free-busy views and occurrence exception editor.md`: check off ACs `#1`–`#4`, set `status: Done`, add ADR-431 + spec + plan references and concise implementation notes.
 
 Commit Task 3 with explicit `git add`.

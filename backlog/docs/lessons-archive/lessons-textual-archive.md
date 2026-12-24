@@ -152,6 +152,27 @@ test and passed a bounded wait for durable state, idle modal and enabled current
 control. Keep the original selection, revision and CAS assertions; a committed
 row alone does not establish readiness for the next action.
 
+**TASK-47241, 2026-12-13: the third state with no layout is held updates.** The
+ADR-385 spike hid the application behind a held `App.batch_update()` before its
+first show, and Console's Conversations section burned a core: 25,643 to 27,820
+passes in 3 s on the real left rail, 1,631 in ten 20 ms idle turns in a bare
+harness. Under a hold, `Screen._on_idle` still runs after-refresh callbacks but
+lays nothing out, and the section's retry was `call_after_refresh` on the top
+screen, the one branch the covered-screen fixes left alone. Two more traps met
+on the way:
+- Textual lays nothing out when the hold ends. In a bare harness the screen
+  still had `_layout_required` 0.5 s after release; before the fix the spin
+  itself had woken it. A test cannot show this with `pilot.pause()`, which
+  calls `screen._on_timer_update()` and forces the layout; wait with
+  `asyncio.sleep` (20 ms or more on Windows, whose loop runs shorter timers at once).
+- The same retry spins with updates flowing when a layout comes but cannot
+  reach the wanted height: vertical padding, a border or a `max-height` on the
+  viewport gave 2,657 to 3,333 passes in 0.4 s. No product rule does that today.
+
+A retry that needs new geometry must be woken by a layout
+(`screen_layout_refresh_signal`), and checked against every state in which none
+comes: covered screen, held updates, and geometry no layout can produce.
+
 ---
 
 ## `run_worker` does not forward positional arguments to the callable
@@ -717,10 +738,11 @@ restore, resolving its owner through the cache, scrolled the doomed old list
 ("notes list scroll fell 12 -> 0"). Mechanism, from Textual 8.2.8 source:
 `App._prune` marks the whole pruned subtree `_pruning = True` and posts
 `Prune()` *synchronously*, but the actual detach (`_unregister` →
-`_detach`, which nulls `_parent`) and the `_is_mounted = False` flip happen
-later when the message is processed — so there is a window where the corpse
-still answers `is_mounted` as True while `query_one` (which walks the live
-tree) already resolves the replacement. Validation that matches what a query
+`_detach`, which nulls `_parent`) happens later when the message is processed
+— so there is a window where the corpse is still attached while `query_one`
+(which walks the live tree) already resolves the replacement. (Corrected by
+TASK-47110: there is no `_is_mounted = False` flip at all; `is_mounted` stays
+True for good, see "`is_mounted` never goes False" below.) Validation that matches what a query
 would return is: `not widget._pruning and widget.is_mounted` **and** the
 `_parent` chain walks back to the caching screen (a handful of attribute
 hops — still ~zero cost next to a DOM walk). With that check the cache is
@@ -2228,6 +2250,19 @@ unit tests that shipped with the fixes.
   and was swallowed by the `except` under it. (There are ~40 more
   `is_mounted`-as-liveness reads in `FirstRunSetupWizard.py` alone; they were
   left alone as out of that PR's scope, but they are the same class.)
+  **`is_attached` misses the removal window, though** (TASK-47110, 2026-12-14):
+  it stays True from `remove()` until the node detaches, after its children
+  have left. Five workers that resumed in that window queried dropped
+  children past `is_mounted`/`is_attached`/currency-token guards (MCP
+  recovery review, audio.cpp lifecycle, Studio TTS save, project index card,
+  first-run provider check). Ask "is this widget leaving or gone" with
+  `widget._pruning or widget._closing`: set at removal, never reset (only
+  `App._register` clears them on a re-mount), so they cover the window and
+  everything after it. Corollary: a widget's own `post_message` returns False
+  once `_closing` is set (a `_pruning` widget whose queue is still open, such
+  as one inside a removed ancestor that has not reached it yet, can still
+  post), so a result a leaving widget must still report goes to the parent it
+  had when the work started.
 - **Removing a node cancels that node's workers** (`Widget._on_unmount` →
   `WorkerManager.cancel_node`), and the cancellation lands ON the await — so a
   worker's post-await DOM code never runs on the dismiss path at all. The

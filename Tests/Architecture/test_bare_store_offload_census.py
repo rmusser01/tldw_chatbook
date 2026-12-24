@@ -1752,6 +1752,8 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
         RETIRES_OWN_HANDLE, "worker_databases() closes each Library source DB handle this read opened (Backup_Recovery/local_content_lifetime.py worker_databases)"),
     ("Chat/chat_conversation_scope_service.py", "ChatConversationScopeService.list_conversations", "list_and_close"): (
         RETIRES_OWN_HANDLE, "list_and_close closes the conversation DB's connection in its finally (Chat/chat_conversation_scope_service.py list_and_close)"),
+    ("Chat/console_launch_wake.py", "deliver_launch_wakes", "_read_pending_launch_conversations"): (
+        RETIRES_OWN_HANDLE, "the launch read opens a private read-only agent_runs.db connection and closes it (Chat/console_launch_wake.py _read_pending_launch_conversations)"),
     ("Chat/console_conversation_hydration.py", "prepare_console_session_data", "read"): (
         RETIRES_OWN_HANDLE, "the hydration read closes every database it read in its finally (Chat/console_conversation_hydration.py prepare_console_session_data.read)"),
     ("Chat/console_library_policy_coordinator.py", "ConsoleLibraryPolicyCoordinator._run_repository_call", "owned_call"): (
@@ -1815,7 +1817,7 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
     ("app_ingest_queue.py", "LibraryIngestQueueMixin._run_library_ingest_queue", "@work(exclusive=True, thread=True, group='library_ingest_queue')"): (
         RETIRES_OWN_HANDLE, "the ingest writer closes its media connection in its finally (app_ingest_queue.py _run_library_ingest_queue)"),
     # Not user-reachable: the app's quit path.
-    ("app_lifecycle.py", "LifecycleMixin._close_main_databases", "db.close_idle_connections"): (
+    ("app_lifecycle.py", "LifecycleMixin._close_main_databases", "close_idle"): (
         NOT_USER_REACHABLE, "quit path: _close_main_databases runs while the app shuts down (app_lifecycle.py _close_main_databases)"),
     ("app_lifecycle.py", "LifecycleMixin.on_unmount", "monitor.close"): (
         NOT_USER_REACHABLE, "quit path: on_unmount closes the monitor while the app shuts down (app_lifecycle.py on_unmount)"),
@@ -1824,6 +1826,8 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
     # No ChaChaNotes or Media handle: census false positives, kept visible.
     ("Dreams/cycle_service.py", "run_cycle", "discovery.guard_invocation(deps.perform_search, invocation_allowed)"): (
         NO_STORE_HANDLE, "a web search handed to the discovery forwarder (Dreams/discovery.py run_queries)"),
+    ("UI/Console_Modules/retrieval.py", "ConsoleRetrievalController.refresh_active_world_books_summary", "get_cli_setting"): (
+        NO_STORE_HANDLE, "a config read, not ChaChaNotes or Media (UI/Console_Modules/retrieval.py refresh_active_world_books_summary)"),
     ("Library/library_local_rag_search_service.py", "LibraryLocalRagSearchService._semantic_index_is_empty", "get_stats"): (
         NO_STORE_HANDLE, "vector store collection stats, not ChaChaNotes or Media (Library/library_local_rag_search_service.py _semantic_index_is_empty)"),
     ("RAG_Search/semantic_availability.py", "semantic_index_is_empty", "get_stats"): (

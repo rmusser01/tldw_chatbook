@@ -1,5 +1,29 @@
 # Lessons: what counts as evidence a change works
 
+## Focus can survive while the text under it disappears (TASK-47950.16, 2026-12-19)
+
+**Incident.** At 80×24 the Watchlists URL field held `bad` and had focus, but its outline covered the text. The compositor also listed Open latest as visible when the button had scrolled under the header. Inspecting the painted cells found both failures.
+
+**What to do.** After keyboard navigation or a live resize, wait for animation to finish. Check the focused control's own region in the composited rows for its actual value or label. Check the surrounding frame separately for consequences and validation. A matching word elsewhere in the frame can belong to a different control.
+
+## A modal's first control can precede the rest of its form (TASK-47950.10, 2026-12-19)
+
+**Incident.** In the Watchlists schedule-only journey, waiting for idle workers sometimes returned before the button press launched the review. Waiting for the first Select instead let the daily test edit the time before the Input existed. The resulting teardown interrupted a zone Select mount and reported a second, misleading missing overlay.
+
+**What to do.** Wait for a signal produced after the form initializes. The shared schedule helper checks the final button and the populated review title before editing. For a list replacement, wait for the surviving choice to reappear as well as checking that the deleted choice is gone.
+
+## Shorten the fleet join timeout only after admission (TASK-659.2, 2026-12-13)
+
+**Incident.** The worker-capacity probe passed alone but sometimes failed before the child reached its provider. The recorded tool result said `native child admission cleanup pending`. The probe's 10 ms shutdown timeout also applied to child admission.
+
+**Practice.** Have the parent wait for the provider's entry event before shortening `FLEET_JOIN_TIMEOUT_SECONDS`. This lets the probe exercise cancellation while the worker still holds its slot.
+
+## Check idle storage when adding a Console timer (TASK-659.1, 2026-12-13)
+
+**Incident.** The access summary passed its keyboard and streaming tests while a strict permission read every half second added 15–18 storage admissions per measured idle tick. The read ran off the UI thread, so the layout checks missed the extra work.
+
+**Practice.** Run both variants of `test_console_storage_units_stay_within_their_ratchets` after adding a periodic observer. For this display, reusing an unchanged permission snapshot brought idle admissions back to zero. A separate test changes the kill switch and corrupts the file to verify that the display refreshes.
+
 ## On macOS a `flock` on a file blocks SQLite's own `fcntl` locks on it, even in the same process (TASK-47530, 2026-12-17)
 
 **Incident.** TASK-47530's brief proposed holding each TTS backup temp file with `flock` while it may be referenced, and stated that `flock` and `fcntl` locks are independent on Linux and macOS. A probe before any code was written showed that this is true on Linux only. On macOS 26.5 (APFS, Python 3.12.11, SQLite 3.49.1), an `fcntl` exclusive lock and a `flock` exclusive lock on one file refused each other within a single process, in both orders. With the process holding `flock(LOCK_EX)` on a database file, SQLite's own `INSERT` failed with "database is locked". A per-file hold would have broken every TTS backup on macOS. On Linux (Docker, kernel 7.0) the two locks were independent, and closing an unrelated descriptor on the file dropped the `fcntl` lock but kept the `flock`. The sweep locks the backup's folder descriptor instead, which SQLite never locks.
@@ -1104,6 +1128,37 @@ Three traps cost a run each while finding it:
 **Incident.** The first audio-output coordinator passed ten isolated tests on the default asyncio factory. Review reproduced lost physical ownership with the eager factory used by Textual: `create_task` ran an old owner's retirement before the assignment storing that task. The callback acknowledged release and dispatched a playlist start; the outer assignment then installed the old completed task over the new state. A following console start skipped the playlist's refusing retirement callback. The public-API probe showed only the old callback had run while a new lease was granted.
 
 **What to do.** Publish pending custody before allowing callbacks to execute. The fix makes retirement await an Event until its exact task is recorded. An eager-loop regression now requires the playlist callback to run, refuse replacement and retain blocked ownership. Exercise the actual application task factory for reentrant async ownership code; ordinary pytest scheduling alone does not establish publication order. See `TTS/audio_output_ownership.py` and `Tests/TTS/test_audio_output_ownership.py`, fix `cd66a8aa10`.
+## Keep focus on the rail while releasing a delayed Library snapshot (TASK-40971, 2026-11-17)
+
+The saved Library landing showed the right counts after its rail rebuilt,
+but the user who had focused Search was sent to the shell's navigation
+overflow button. The mounted test held the existing snapshot until Search
+had focus, then let it complete. It checks both the settled count and the
+identity of the focused input. Check focus during background updates
+before treating a correct final frame as proof of continuity.
+
+After dev added in-place updates for graduated rails, the same test
+preserved Search but stranded its queued focus callback. Exercise both
+the stable update and a callback waiting for replacement controls.
+
+## Verify the return path when skipping Library evidence reads (TASK-40970, 2026-11-17)
+
+An early attempt to skip onboarding after saved graduation also skipped the
+landing refresh. A mounted test covered Library, let an import fail, then
+returned to Library. The source counts were current, but the landing never
+showed **Review**. The early return now follows the existing landing refresh.
+Test changes that arrive while a screen is covered, even when they leave
+the source snapshot unchanged.
+
+## Attribute Library paint delays below the reconcile callback (TASK-40969, 2026-11-17)
+
+The first populated Library frame waited on a 701 ms reconciliation. The
+native rail recompose overlapped that interval. Direct timings inside the
+callback found 41 workspace membership reads taking 676 ms on the UI
+thread, while the canvas update took under 1 ms. The grouped read reduced
+the visible-page lookup to one call. All three paired PTY runs painted the
+populated frame earlier. Time the database and presentation calls inside
+overlapping callbacks before deciding which work to remove.
 
 ## A process-wide `os.close` spy also counts another thread's closes, so a profile change moved a "pin count" (TASK-39114, 2026-11-10)
 
@@ -1354,6 +1409,23 @@ The fixed test still failed open. It kept the string literals bound to the name 
 **What to do.** When you add an adapter family to a parametrized wire-level test, ask which branch the fixture's exact bytes take in that adapter, not only whether the test passes. Mutate each branch you rely on, one at a time, and keep at least one case per branch red under its mutation.
 
 **Second incident, same task (review follow-up).** The review asked to narrow the retry from every hosted-engine protocol error to streams that end with nothing usable. A first cut keyed on the end-of-stream errors turned the loopback whole-JSON case red: that body has no final line break, so the SSE decoder fails it as incomplete and the hosted stream reports it as "Hosted Chat stream read failed.", the same message as a dropped connection. Whether a whole JSON answer looks "ended" or "failed" depended on one trailing byte (a probe printing each shape's exception settled it, and a real llama-server answer, which also has no final newline, took that path live). The fix gave the incomplete-body case its own type at the decoder (`HostedSSEIncompleteError`) instead of matching messages. Before narrowing an exception classifier, print what each real input shape actually raises; do not infer it from the message you expect.
+
+**Advisor follow-up (TASK-38934).** With `ignore_stream=True`, the legacy
+Custom adapter used the whole JSON reply in one POST. The named endpoint
+`custom-ep:box` made two POSTs for the same confirmation and reported usage
+only once. For a one-call approval, assert the loopback server's request count
+before allowing a retry. Side Chat now stops the advisor at
+`before_fallback_dispatch` and reviews the non-streaming retry separately.
+
+**Live check, same task.** The first real consultation answered two questions:
+the one asked, and an earlier one the main chat had already answered. The
+snapshot dropped every completed reply because the store adds a
+`terminal_receipt_id` when a saved reply completes or fails. All the snapshot tests passed,
+since they used hand-built rows with no metadata. When a filter reads message
+metadata, build at least one test row by finishing it through
+`ConsoleChatStore` with real persistence. Then reload the conversation: the
+first fix checked only `status`, and a reload turns a failed row's status into
+`complete`. Only `assistant_generation_state` still says it failed.
 
 ## A slash command typed with real keys needs a second Enter, and /help leaves its text behind as a draft (TASK-33628.16, 2026-11-06)
 
@@ -26595,6 +26667,15 @@ Run on its own at load average 34, the resize loop ended 9.3 s after mount. In a
 - To prove a close, capture the native handle beforehand and assert that the handle raises afterwards. Reusing the repository proves nothing.
 - Do not let the pool's scheduling decide the test. An idle default pool often hands the open and the close the same thread. Once the test stopped loading the pool, it passed with the fix reverted. Install a default executor that gives every call a new thread (`_ThreadPerCallExecutor` in `Tests/UI/test_library_file_notes_workspace.py`); then the leak fails every run.
 
+**Ordinary Quit follow-up (TASK-41606).** The real PTY process exited
+normally on every baseline run while the app still held seven SQLite
+descriptors at `App.run()` return. Both omitted startup handles belonged
+to the main thread. The candidate traces link each original handle to
+its native close during unmount and count leases and descriptors before
+interpreter cleanup. Subscriptions also runs its own exit checkpoint.
+Read at app return to distinguish the app's retirement from the
+interpreter's later cleanup.
+
 ## A Pilot test that times out on every OS can be a busy app, not a hang, and pytest-timeout can report it as passed (TASK-38703, 2026-11-03)
 
 **Incident.** From 2026-11-02 the GGUF source evidence job failed on ubuntu, macOS and Windows. Its keyboard tests hit `--timeout=60`, and the recompose test missed its settle. No stack showed a hang. The macOS job printed a pytest-timeout dump and then `1 passed, 1 warning in 240.78s` (run 41595165317): the timeout's `Failed` was raised inside a `WeakSet` callback and swallowed as an unraisable warning. Locally the same nodes "passed" in 114 s and 193 s, against 20-33 s on the last green run. Every `pilot.pause()` and `pilot.press()` awaits `wait_for_idle`, which waits up to 1 s while the process burns CPU on any thread. An idle Console under the pushed LLM screen was refreshing about 15 times a second, so most of the test's pauses cost a full second instead of milliseconds. The loop was a single-slot tokenizer cache that two callers keyed with "OpenAI" and "openai". A bisection that timed one node, rather than reading pass or fail, found the introducing commit in 17 probes. The first instrumented run was fast (24 s, not 228 s): a plugin that imported and patched the modules in `pytest_sessionstart` changed what `tokenizer_display` captured at import, and the loop disappeared. The same patches applied in `pytest_runtest_call` reproduced it.
@@ -28266,3 +28347,25 @@ The same change reached a detached-recovery limit that a small upload could neve
 ### Read the created message ID from the home response
 
 During TASK-1602.16.12 the recurring Research test reported a missing message after downloading its attachments. Both native databases held the same new message and the same PNG. The test looked up the ID it had submitted. The ordinary server Chat create route allocates a server ID even when an ID is supplied, while versioned history requests have separate identity rules. The [timed exchange test](../../Tests/Sync_Interop/test_automatic_research_live.py) now reads the ID from the creation response before checking the Chatbook row and its original bytes.
+
+## Bind the stored SQLite sort key when seeking across pages (TASK-41799.1)
+
+**Incident.** Notes backfill rebound a converted date as a Python datetime.
+SQLite compared the rebound timestamp with the stored date-only string and
+repeated the same page. The bounded regression repeated `note-4` instead of
+advancing through the tie. The first combined targeted run timed out.
+
+**What to do.** Select the raw sort key as its own expression and keep the
+converted column for the index entry. Exercise the converter and a dense
+timestamp tie. Bound iteration in the regression so a repeated cursor fails
+with the offending IDs.
+
+## Readable credential-filter versions can share a trace policy (TASK-41805)
+
+**Incident.** The project-context replacement test expected a refusal when
+the old trace used credentials-v1 and the context used credentials-v2.
+Both the frozen original and the optimized trace accepted the pair under
+`trace_policies_agree`.
+
+**Practice.** For this boundary, exercise an unsupported version for the
+refusal and keep an accepted mixed-version case to pin compatibility.

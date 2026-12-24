@@ -12,7 +12,7 @@ dependencies: []
 priority: low
 references:
   - backlog/decisions/386-calendar-local-server-interop-and-screen.md
-  - backlog/decisions/418-calendar-extended-views-and-occurrence-exceptions.md
+  - backlog/decisions/431-calendar-extended-views-and-occurrence-exceptions.md
   - Docs/superpowers/specs/2026-12-08-calendar-feature-design.md
   - Docs/superpowers/specs/2026-12-22-calendar-extended-views-design.md
   - Docs/superpowers/plans/2026-12-22-calendar-extended-views.md
@@ -38,7 +38,7 @@ Both `tldw_server#3019` and Chatbook Calendar v1 shipped Agenda and Week views a
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Implemented per ADR-418 (`backlog/decisions/418-calendar-extended-views-and-occurrence-exceptions.md`), design spec (`Docs/superpowers/specs/2026-12-22-calendar-extended-views-design.md`), and implementation plan (`Docs/superpowers/plans/2026-12-22-calendar-extended-views.md`):
+Implemented per ADR-431 (`backlog/decisions/431-calendar-extended-views-and-occurrence-exceptions.md`), design spec (`Docs/superpowers/specs/2026-12-22-calendar-extended-views-design.md`), and implementation plan (`Docs/superpowers/plans/2026-12-22-calendar-extended-views.md`):
 
 - **Recurrence & Local Storage (`Calendar_Interop/`):** Added `LocalRecurrenceRule.to_rrule()`, `count_rule_occurrences_before()`, `split_rrule_at()`, and `partition_temporal_list()` in `recurrence.py`; atomic `create_item_in_tx()` and `touch_item_updated_at_in_tx()` in `local_calendar_db.py` (preserving `SCHEMA_VERSION == 2`); transactional `cancel_occurrence()`, `edit_occurrence_single()`, and `edit_occurrence_following()` in `local_calendar_service.py`; and `supports_occurrence_exceptions()`, `occurrence_exception_capability()`, and scope exception routing in `calendar_scope_service.py` (without altering `get_capabilities(mode="server")`).
 - **View Models & Modals (`UI/Calendar/`):** Added multi-day and DST-safe `month_grid_bounds()`, `shift_month()`, `build_month_grid()`, `build_day_schedule()`, and `build_free_busy_week()` in `calendar_models.py` (zero Textual imports); added `CalendarOccurrenceScopeModal` and `CalendarItemModal(..., edit_scope=..., capability_notice=...)` in `calendar_modals.py`.

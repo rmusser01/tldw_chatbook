@@ -432,7 +432,9 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     #: 2026-12-23, TASK-34100.16.1.5 rebase onto dev acb876154a (owner decision
     #: 2026-10-04, expand limits): exact measurement 24,670 -> 24,671 / 745.
-    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24671, 745),
+    #: 2026-12-23 batch merge of the armed PRs: PR #4240 pinned 24,671 on dev
+    #: acb876154a; with the other merged PRs the file measures 24,670 / 745.
+    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24670, 745),
     #: Added 2026-09 by the Library decomposition plan (PR 0b): this row was
     #: missing for the entire month in which library_screen.py tripled from
     #: 15,819 to 46,109 lines while chat_screen.py shrank under its budget.

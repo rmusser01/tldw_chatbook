@@ -1,7 +1,7 @@
 # Calendar Extended Views (Month, Day, Free-Busy) & Occurrence Exception Editor Design
 
 **Task:** `TASK-47974`
-**ADR:** [ADR-418](../../../backlog/decisions/418-calendar-extended-views-and-occurrence-exceptions.md) (amends [ADR-386](../../../backlog/decisions/386-calendar-local-server-interop-and-screen.md))
+**ADR:** [ADR-431](../../../backlog/decisions/431-calendar-extended-views-and-occurrence-exceptions.md) (amends [ADR-386](../../../backlog/decisions/386-calendar-local-server-interop-and-screen.md))
 **Date:** 2026-12-22
 **Branch / Worktree:** `feat/calendar-views-exceptions` (`.worktrees/calendar-views-exceptions`)
 

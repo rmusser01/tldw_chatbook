@@ -1,7 +1,7 @@
 """Lazily-imported Month, Day, and Free-busy Textual view widgets for CalendarScreen.
 
 Kept separate from ``calendar_screen.py`` so startup/background pre-import
-payload remains untouched (ADR-097, ADR-418). Uses zero repeating timers and
+payload remains untouched (ADR-097, ADR-431). Uses zero repeating timers and
 sets ``markup=False`` on all user-sourced text widgets.
 """
 

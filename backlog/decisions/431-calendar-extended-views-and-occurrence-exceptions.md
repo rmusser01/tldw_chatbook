@@ -1,7 +1,8 @@
-# ADR-418: Calendar Extended Views (Month, Day, Free-Busy) and Occurrence Exceptions
+# ADR-431: Calendar Extended Views (Month, Day, Free-Busy) and Occurrence Exceptions
 
 Status: Accepted 2026-12-22 (implemented)
 Date: 2026-12-22
+Renumbered: From ADR-418 to ADR-431 on 2026-12-23, when PR #4337 and PR #4207 were merged together. ADR-418 stays with the older Kanban decision (dated 2026-12-08), per the 2026-10-25 owner rule.
 Task: `TASK-47974`
 Spec: [Calendar Extended Views and Occurrence Exceptions Design](../../Docs/superpowers/specs/2026-12-22-calendar-extended-views-design.md)
 Plan: [Calendar Extended Views and Occurrence Exceptions Plan](../../Docs/superpowers/plans/2026-12-22-calendar-extended-views.md)
