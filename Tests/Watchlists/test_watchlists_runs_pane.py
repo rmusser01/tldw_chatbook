@@ -284,8 +284,7 @@ async def test_local_rerun_uses_source_id_and_inert_name():
         pane = app.query_one(RunsPane)
         pane.runs = [
             {
-                "id": "run-1",
-                "source_id": "source-1",
+                **_RETRYABLE_FAILED_RUN,
                 "source_title": "[not markup]",
                 "watchlist_names": ["Morning read", "Security"],
             }
@@ -314,7 +313,9 @@ async def test_server_rerun_uses_job_id_and_display_name(source_title, expected_
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(RunsPane)
         pane.runtime_backend = "server"
-        pane.runs = [{"id": "run-1", "job_id": "job-7", "source_title": source_title}]
+        pane.runs = [
+            {**_RETRYABLE_FAILED_RUN, "job_id": "job-7", "source_title": source_title}
+        ]
         pane.select_run_by_id("run-1")
         await pilot.pause()
 
@@ -350,13 +351,54 @@ async def test_runs_pane_disables_rerun_without_backend_target(runtime_backend, 
 
 
 # Re-run is offered only for a failed run whose failure is retryable
-# (5ef7f5ccd5), so the busy-state tests start from one that qualifies.
+# (5ef7f5ccd5), so the Re-run tests start from one that qualifies.
 _RETRYABLE_FAILED_RUN = {
     "id": "run-1",
     "source_id": "source-1",
     "status": "failed",
     "stats": {"failure_category": "connection_failure"},
 }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "failure_category", "can_cancel", "can_rerun"),
+    [
+        ("running", None, True, False),
+        ("completed", None, False, False),
+        ("failed", "connection_failure", False, True),
+        ("failed", "invalid_feed", False, False),
+    ],
+)
+async def test_new_rows_keep_the_selected_runs_action_buttons(
+    status: str, failure_category: str | None, can_cancel: bool, can_rerun: bool
+) -> None:
+    """Assigning `runs` rebuilds the toolbar, which must keep the same rule."""
+    run = {
+        "id": "run-1",
+        "source_id": "source-1",
+        "status": status,
+        "stats": {"failure_category": failure_category} if failure_category else {},
+    }
+    app = RunsPaneHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        pane = app.query_one(RunsPane)
+        pane.runs = [run]
+        await pilot.pause()
+        pane.select_run_by_id("run-1")
+        await pilot.pause()
+        old_cancel = pane.query_one("#runs-cancel-button", Button)
+        old_rerun = pane.query_one("#runs-rerun-button", Button)
+        assert old_cancel.disabled is not can_cancel
+        assert old_rerun.disabled is not can_rerun
+
+        pane.runs = [{**run, "id": "run-2"}, run]
+        await pilot.pause()
+
+        cancel = pane.query_one("#runs-cancel-button", Button)
+        rerun = pane.query_one("#runs-rerun-button", Button)
+        assert cancel is not old_cancel, "the pane did not redraw"
+        assert (cancel.disabled, rerun.disabled) == (not can_cancel, not can_rerun)
 
 
 @pytest.mark.asyncio
