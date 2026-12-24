@@ -595,6 +595,7 @@ def _seed_three_items(db):
 
 async def _mount_items_screen(pilot, host, expected_count: int = 3):
     """Shared setup: switch to Items, wait for the seeded items to load."""
+    from Tests.UI.full_app_destination_context import wait_for_selector
     from tldw_chatbook.UI.Watchlists_Modules.article_list import ArticleListPane
 
     await pilot.pause(0.2)
@@ -602,6 +603,7 @@ async def _mount_items_screen(pilot, host, expected_count: int = 3):
     screen.active_section = "items"
     await pilot.pause(0.3)
 
+    await wait_for_selector(screen, pilot, "#watchlists-items-pane", timeout=4.0)
     pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
     for _ in range(40):
         await pilot.pause()
@@ -1132,7 +1134,10 @@ async def test_the_open_item_survives_a_same_page_rebuild():
         open_item = pane.displayed_items()[0]
 
         pane.select_and_reveal(open_item)
-        await pilot.pause(0.5)
+        for _ in range(200):
+            await pilot.pause(0.02)
+            if str(open_item.get("status")).lower() == "reviewed":
+                break
         assert str(open_item.get("status")).lower() == "reviewed", (
             "opening the item must have marked it read -- the precondition"
         )
@@ -1485,6 +1490,7 @@ async def test_mark_unread_still_works_on_an_item_that_is_merely_read():
 
     from Tests.UI.test_destination_shells import DestinationHarness
     from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.full_app_destination_context import wait_for_selector
 
     app = _build_test_app()
     db = app.local_watchlists_service._db()
@@ -1507,6 +1513,10 @@ async def test_mark_unread_still_works_on_an_item_that_is_merely_read():
             row["id"] for row in db.get_new_items(status="reviewed", limit=10)
         }
 
+        # The reader builds on its own schedule; the DB write can land first.
+        await wait_for_selector(
+            screen, pilot, "#content-mark-unread-button", timeout=4.0
+        )
         screen.query_one("#content-mark-unread-button", Button).press()
         for _ in range(40):
             await pilot.pause(0.05)
@@ -1538,6 +1548,7 @@ async def test_mark_unread_fails_closed_when_the_status_cannot_be_confirmed():
 
     from Tests.UI.test_destination_shells import DestinationHarness
     from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.full_app_destination_context import wait_for_selector
 
     app = _build_test_app()
     db = app.local_watchlists_service._db()
@@ -1565,6 +1576,9 @@ async def test_mark_unread_fails_closed_when_the_status_cannot_be_confirmed():
 
         screen._controller.get_item_status = _unavailable
 
+        await wait_for_selector(
+            screen, pilot, "#content-mark-unread-button", timeout=4.0
+        )
         screen.query_one("#content-mark-unread-button", Button).press()
         await pilot.pause(0.8)
 
@@ -2087,6 +2101,7 @@ def _seed_change_item_with_snapshots(db, *, snapshot_rows):
 
 async def _select_first_item_with_inspector(pilot, screen, pane):
     """Open the right rail and select the first loaded item."""
+    from Tests.UI.full_app_destination_context import wait_for_selector
     from tldw_chatbook.UI.Watchlists_Modules.inspector_pane import InspectorPane
 
     if not screen.query("#watchlists-entity-inspector"):
@@ -2094,7 +2109,8 @@ async def _select_first_item_with_inspector(pilot, screen, pane):
         await pilot.pause(0.2)
     item = screen._loaded_items[0]
     pane.select_item_by_id(str(item["id"]))
-    await pilot.pause(0.3)
+    # The inspector rebuilds for the change item, so wait for its buttons.
+    await wait_for_selector(screen, pilot, "#inspector-full-page-button", timeout=4.0)
     return screen.query_one("#watchlists-entity-inspector", InspectorPane)
 
 
@@ -2133,8 +2149,12 @@ async def test_full_page_button_opens_the_newest_snapshot_in_a_modal():
         modal = None
         for _ in range(60):
             await pilot.pause(0.05)
-            if isinstance(host.screen_stack[-1], SnapshotViewModal):
-                modal = host.screen_stack[-1]
+            top = host.screen_stack[-1]
+            # The modal joins the stack a moment before its contents mount.
+            if isinstance(top, SnapshotViewModal) and all(
+                top.query(part) for part in ("#svm-body", "#svm-close")
+            ):
+                modal = top
                 break
         assert modal is not None, "the full-page button must push the snapshot modal"
 
@@ -2187,8 +2207,12 @@ async def test_previous_snapshot_button_opens_the_second_newest_snapshot():
         modal = None
         for _ in range(60):
             await pilot.pause(0.05)
-            if isinstance(host.screen_stack[-1], SnapshotViewModal):
-                modal = host.screen_stack[-1]
+            top = host.screen_stack[-1]
+            # The modal joins the stack a moment before its contents mount.
+            if isinstance(top, SnapshotViewModal) and all(
+                top.query(part) for part in ("#svm-body", "#svm-close")
+            ):
+                modal = top
                 break
         assert modal is not None, "the previous-snapshot button must push the modal"
 
@@ -2298,7 +2322,7 @@ async def test_snapshot_modal_renders_remote_markup_as_literal_text():
         assert modal is not None
 
         for _ in range(100):
-            if modal.query("#svm-body"):
+            if modal.query("#svm-body") and modal.query("#svm-close"):
                 break
             await pilot.pause(0.05)
         renderable = modal.query_one("#svm-body", Static).renderable
