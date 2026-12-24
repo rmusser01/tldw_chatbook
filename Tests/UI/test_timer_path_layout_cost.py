@@ -28,7 +28,6 @@ Two kinds of assertion per site:
 from __future__ import annotations
 
 import time
-from pathlib import Path
 from typing import Any, Callable, Sequence
 
 import pytest
@@ -38,7 +37,7 @@ from textual.geometry import Size
 from textual.widget import Widget
 from textual.widgets import Static
 
-from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
+from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from tldw_chatbook.Persona_Buddy.controller import PersonaBuddySnapshot
 from tldw_chatbook.Persona_Buddy.preferences import PersonaBuddyPreferences
 from tldw_chatbook.Widgets.Chat_Widgets.chat_question_card import ChatQuestionCard
@@ -234,7 +233,7 @@ class _SplashHost(ConsolidatedCSSApp):
     mounting unstyled. Geometry conclusions need the whole stack.
     """
 
-    CSS_PATH = BUNDLED_STYLESHEET
+    CSS_PATH = [str(path) for path in APP_STYLESHEETS]
 
     def __init__(self, card: str) -> None:
         super().__init__()
@@ -378,7 +377,7 @@ class _StubBuddyController:
 
 
 class _BuddyHost(ConsolidatedCSSApp):
-    CSS_PATH = BUNDLED_STYLESHEET
+    CSS_PATH = [str(path) for path in APP_STYLESHEETS]
 
     def compose(self) -> ComposeResult:
         yield PersonaBuddyWidget(
@@ -475,7 +474,7 @@ class _QuestionCardHost(ConsolidatedCSSApp):
     """The bundled stack, so the card's own compiled rules are the ones
     that decide ``#question-title``'s geometry."""
 
-    CSS_PATH = BUNDLED_STYLESHEET
+    CSS_PATH = [str(path) for path in APP_STYLESHEETS]
 
     def compose(self) -> ComposeResult:
         yield ChatQuestionCard()
@@ -534,10 +533,7 @@ class _HomeHeaderHost(ConsolidatedCSSApp):
     sheet (a screen-owned split in ``build_css.py``), so it is loaded here as
     the Home route loads it."""
 
-    CSS_PATH = [
-        BUNDLED_STYLESHEET,
-        BUNDLED_STYLESHEET.parent / "screen_feature_home.tcss",
-    ]
+    CSS_PATH = [str(path) for path in APP_STYLESHEETS]
 
     def compose(self) -> ComposeResult:
         yield Static("", id="home-header-line")

@@ -157,13 +157,13 @@ LIGHT_FILE_CAP = 20
 # TASK-47841 (owner 2026-12-19: split the smoke job rather than raise its 40
 # minutes): one dev-light runner per this many files, Tests/CI counting as one.
 # PR #4274's 25 files took about an hour run one by one, Tests/CI's 6 minutes
-# and about 2.2 a file after it, so 8 files (about 21 minutes) fit with room to
-# spare. 2026-12-23, 7 -> 8: PR #4220 and PR #4240 each added a file every
-# product PR runs; each fit under 7 alone, together they gave every small PR a
-# second runner.
+# and about 2.2 a file after it, so 9 files (about 24 minutes) fit with room to
+# spare. 2026-12-23, 7 -> 9: PR #4220 and PR #4240 each added a file every
+# product PR runs. A UI, Widgets or Notes PR already selected 7, so it now
+# selects 9 before its own tests, and at 7 would always take a second runner.
 # ponytail: a file count, not recorded seconds; deal by UI_DURATIONS if a shard
 # nears the cap.
-LIGHT_SHARD_FILES = 8
+LIGHT_SHARD_FILES = 9
 # Application code that creates, alters or versions its own SQLite schema
 # (uppercase DDL and PRAGMA, as this codebase writes them; case-sensitive to
 # skip prose, and PRAGMA-only so a Python name `user_version` does not count).

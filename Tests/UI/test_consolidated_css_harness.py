@@ -305,6 +305,9 @@ _SPLIT_SHEET_OWNERS = {
     # APP_STYLESHEETS (Tests/UI/roleplay_frame_harness.py), which the
     # `sheet in pin` check already accepts.
     "screen_feature_roleplay.tcss": (),
+    # Loaded by the route table too, so no screen name exempts a harness.
+    "screen_feature_home.tcss": (),
+    "screen_feature_kanban.tcss": (),
 }
 
 _SELECTOR_TOKEN_RE = re.compile(r"[#.]([A-Za-z][\w-]*)")

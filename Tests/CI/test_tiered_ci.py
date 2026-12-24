@@ -1565,12 +1565,12 @@ def test_light_job_is_a_matrix_the_preflight_sizes():
 
 @pytest.mark.parametrize(
     ("files", "shards"),
-    [(0, [1]), (7, [1]), (8, [1, 2]), (15, [1, 2]), (16, [1, 2, 3]), (27, [1, 2, 3, 4])],
+    [(0, [1]), (8, [1]), (9, [1, 2]), (17, [1, 2]), (18, [1, 2, 3]), (27, [1, 2, 3, 4])],
 )
-def test_light_shards_hold_eight_files_each_tests_ci_included(files, shards):
+def test_light_shards_hold_nine_files_each_tests_ci_included(files, shards):
     """TASK-47841: a shard per LIGHT_SHARD_FILES files, so a small PR keeps one runner."""
     targets = [f"Tests/test_{n}.py" for n in range(files)]
-    assert policy.LIGHT_SHARD_FILES == 8
+    assert policy.LIGHT_SHARD_FILES == 9
     assert policy.light_shards(targets) == shards
     # Node ids of one file are one file, as run_light.py runs them.
     nodes = [f"{target}::test_{n}" for target in targets for n in range(3)]
@@ -3191,7 +3191,14 @@ def test_ui_detection_fails_safe(lane_repo, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "path,ui", [("tldw_chatbook/css/core/_variables.tcss", True), ("Docs/x.md", False)]
+    "path,ui",
+    [
+        ("tldw_chatbook/css/core/_variables.tcss", True),
+        # UI, Widgets and Notes changes select the most files of the small PRs
+        # that must keep one runner.
+        ("tldw_chatbook/UI/__init__.py", True),
+        ("Docs/x.md", False),
+    ],
 )
 def test_main_writes_the_ui_output_for_a_light_dev_pr(path, ui, tmp_path, monkeypatch):
     event_path = tmp_path / "event.json"

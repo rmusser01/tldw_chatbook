@@ -32,7 +32,7 @@ The light job runs each selected file in its own pytest process, one after
 another (Tests/CI and the `PARALLEL_SUITES` files on four xdist workers),
 within 40 minutes. Since TASK-47841 (owner decision 2026-12-19: split
 the job rather than raise that limit) it is a matrix: preflight writes
-`light_shards`, one shard per `LIGHT_SHARD_FILES` (8) files with `Tests/CI`
+`light_shards`, one shard per `LIGHT_SHARD_FILES` (9) files with `Tests/CI`
 counted as one, and each shard runs every Nth file of the selection
 (`scripts/ci/run_light.py`), `Tests/CI` in the first. Most selections keep one
 runner. PR #4274's 25 files, about an hour one by one, had been cancelled at
