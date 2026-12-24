@@ -280,3 +280,19 @@ keyboard Enter, now notes). The pattern is that the non-exclusive-worker
 A side question may start from the composer or a transcript selection. Capture a bounded snapshot of visible conversational text on the active branch at opening. Keep instructions, internal reasoning, tool payloads, attachments and live configuration out of this snapshot. Restrict disclosure to the authorized provider destination and the selected model's capacity. Compare an observed parent destination by its exact provider and effective endpoint, including its path, using a credential-free fingerprint held in live state. Show the user when history is omitted. A side request runs independently of the primary turn, uses no tools, and rechecks the same request owner before a provider fallback.
 
 The user may explicitly create a Note from an answer or append the answer to the originating chat's unsent draft. Partial answers stay identifiable. These actions reuse the existing Notes and composer owners, recheck the destination, and claim no parent-message provenance for generated side text. A queued note handoff carries that check until the destination screen takes ownership. We chose explicit retention over persistent side transcripts so that dismissal remains disposable.
+
+## Amendment — one-off advisor consultations (TASK-38934)
+
+An explicit question can use a configured provider and model for one consultation.
+Side Chat owns this choice. The main chat keeps its model and the consultation
+has no tools or agent delegation. The gateway resolves the chosen identity and
+prepares the bounded request once. Before sending, the user can inspect the
+destination and the parent messages that survived disclosure and capacity
+checks. Refuse a missing or substituted choice and recheck ownership on dispatch.
+An unreadable stream may already have incurred a charge. Require a fresh
+review for a non-streaming retry instead of automatically generating twice.
+
+Report each consultation's own provider usage and catalog estimate, identifying
+missing usage or pricing. Keep this receipt in the disposable side chat. Reusing
+the same request and retention path avoids a second conversation store or
+granting the advisor the agent permissions described by ADR-344 and ADR-281.

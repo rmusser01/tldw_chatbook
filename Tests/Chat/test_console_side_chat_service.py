@@ -16,12 +16,18 @@ import httpx
 import pytest
 
 from tldw_chatbook.Provider_Contract import ChatProviderError
+from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
+from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleChatMessage,
     ConsoleMessageRole,
     ConsoleProviderSelection,
     ConsoleVariantSet,
     ConsoleWorkspaceContext,
+)
+from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+from tldw_chatbook.Chat.console_conversation_hydration import (
+    console_messages_from_conversation_tree,
 )
 from tldw_chatbook.Chat.console_library_destination import resolve_console_destination
 from tldw_chatbook.Chat.console_provider_gateway import (
@@ -34,6 +40,7 @@ from tldw_chatbook.Chat.console_side_chat import (
     DEFAULT_CONSOLE_SIDECHAT_PROMPT_TEMPLATE,
     SIDE_CHAT_BUFFER_CAP,
     SIDE_CHAT_SYSTEM_PROMPT,
+    AdvisorChoice,
     ConsoleSideChatService,
     SideChatOutcome,
     SideChatContextNotice,
@@ -41,6 +48,7 @@ from tldw_chatbook.Chat.console_side_chat import (
     cap_reply_buffer,
     render_prompt,
 )
+from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.config import (
     DEFAULT_CONSOLE_SIDECHAT_PROMPT_TEMPLATE as CONFIG_DEFAULT_TEMPLATE,
 )
@@ -513,6 +521,7 @@ def test_capture_copies_only_visible_dialogue_and_current_variant():
         _row("user", "machine input", metadata=MessageMetadata(origin="hook")),
         _row("user", "@secret\n<file:secret>\nprivate body\n</file:secret>"),
         _row("user", "attachment", image_data=b"secret"),
+        _row("user", "never sent", status="failed"),
         _row("assistant", "quarantined", generation_projection_quarantined=True),
         _row("assistant", "<think>private inline reasoning</think>\nvisible reply"),
         user,
@@ -529,6 +538,84 @@ def test_capture_copies_only_visible_dialogue_and_current_variant():
     assert snap.omitted
     assert "shortened" in snap.summary
     assert "visible answer" not in repr(snap)
+
+
+def test_saved_replies_reach_the_snapshot_but_failed_rows_do_not(tmp_path):
+    """Finished replies carry a terminal receipt, so rows come from the real store."""
+    db = CharactersRAGDB(tmp_path / "chat.db", "side-chat-test")
+    try:
+        store = ConsoleChatStore(persistence=ChatPersistenceService(db))
+        session_id = store.ensure_session().id
+
+        def turn(question, answer, finish):
+            user, reply = (
+                store.append_message(
+                    session_id, role=role, content=content, persist=True
+                )
+                for role, content in (
+                    (ConsoleMessageRole.USER, question),
+                    (ConsoleMessageRole.ASSISTANT, ""),
+                )
+            )
+            store.append_stream_chunk(reply.id, answer)
+            return finish(reply.id)
+
+        done = turn("first", "finished answer", store.mark_message_complete)
+        stopped = turn("second", "stopped answer", store.mark_message_stopped)
+        failed = turn("third", "failed answer", store.mark_message_failed)
+        store.append_message(
+            session_id,
+            role=ConsoleMessageRole.USER,
+            content="(no speech detected)",
+            persist=True,
+            metadata=MessageMetadata(transcript_status="empty"),
+        )
+        assert done.metadata.terminal_receipt_id, "the live omission needs a receipt"
+        assert (stopped.status, failed.status) == ("stopped", "failed")
+
+        # Reloading turns the failed row's status into "complete".
+        reopened = ConsoleChatStore(persistence=ChatPersistenceService(db))
+        conversation_id = store.ensure_session().persisted_conversation_id
+        tree = ChatConversationService(db).get_conversation_tree(conversation_id)
+        restored = reopened.restore_persisted_session(
+            title="Reopened",
+            workspace_id=None,
+            persisted_conversation_id=conversation_id,
+            all_nodes=console_messages_from_conversation_tree(tree, db=db),
+        )
+        live, reloaded = (
+            capture_side_chat_snapshot(
+                owner.iter_read_only_messages_newest_first(owner_id),
+                workspace_id="test",
+            )
+            for owner, owner_id in ((store, session_id), (reopened, restored.id))
+        )
+    finally:
+        db.close_connection()
+    assert live.messages == (
+        ("user", "first"),
+        ("assistant", "finished answer"),
+        ("user", "second"),
+        ("assistant", "stopped answer"),
+        ("user", "third"),
+    )
+    assert reloaded.messages == live.messages
+    assert live.omitted and reloaded.omitted
+
+
+def test_partial_reply_is_included_while_it_streams():
+    snap = _capture(
+        [
+            _row("user", "question"),
+            _row(
+                "assistant",
+                "so far",
+                status="streaming",
+                assistant_generation_state="streaming",
+            ),
+        ]
+    )
+    assert snap.messages == (("user", "question"), ("assistant", "so far"))
 
 
 def test_capture_stops_scanning_and_bounds_text():
@@ -607,6 +694,40 @@ async def test_side_model_budget_drops_older_history_and_dispatches_exact_snapsh
     assert isinstance(items[0], SideChatContextNotice)
     assert "2 parent messages included" in items[0].summary
     assert "omitted to fit the model" in items[0].summary
+
+
+@pytest.mark.asyncio
+async def test_advisor_reviews_only_surviving_parent_messages_and_refuses_substitution():
+    gateway = WindowedGateway(window_tokens=1024)
+    service = ConsoleSideChatService(
+        gateway,
+        advisor_config=lambda: {"providers": {"OpenAI": ["side-model", "other"]}},
+    )
+    snapshot = _capture(
+        [
+            _row("user", "old " * 2800),
+            _row("assistant", "old answer"),
+            _row("user", "latest user"),
+            _row("assistant", "latest answer"),
+        ]
+    )
+    reviews = []
+
+    async def decline(summary, history):
+        reviews.append((summary, history))
+        return False
+
+    kwargs = default_run_kwargs(snapshot=snapshot, review_advisor=decline)
+    refused = await collect(service, advisor=AdvisorChoice("openai", "other"), **kwargs)
+    assert refused[-1].status == "provider_error"
+    assert not reviews and not gateway.stream_calls
+    cancelled = await collect(
+        service, advisor=AdvisorChoice("openai", "side-model"), **kwargs
+    )
+    assert cancelled[-1].status == "cancelled"
+    assert len(reviews) == 1 and "omitted to fit" in reviews[0][0]
+    assert reviews[0][1] == (("user", "latest user"), ("assistant", "latest answer"))
+    assert not gateway.stream_calls
 
 
 @pytest.mark.asyncio

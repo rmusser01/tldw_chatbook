@@ -894,7 +894,10 @@ def open_side_question(
 
     retention = SideChatRetention(screen)
     modal = ConsoleSideChatModal(
-        service=ConsoleSideChatService(screen._ensure_console_provider_gateway()),
+        service=ConsoleSideChatService(
+            screen._ensure_console_provider_gateway(),
+            advisor_config=screen._provider_readiness_app_config,
+        ),
         provider_selection=provider,
         sidechat_model=sidechat_model,
         quote=quote,

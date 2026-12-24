@@ -1367,6 +1367,23 @@ The fixed test still failed open. It kept the string literals bound to the name 
 
 **Second incident, same task (review follow-up).** The review asked to narrow the retry from every hosted-engine protocol error to streams that end with nothing usable. A first cut keyed on the end-of-stream errors turned the loopback whole-JSON case red: that body has no final line break, so the SSE decoder fails it as incomplete and the hosted stream reports it as "Hosted Chat stream read failed.", the same message as a dropped connection. Whether a whole JSON answer looks "ended" or "failed" depended on one trailing byte (a probe printing each shape's exception settled it, and a real llama-server answer, which also has no final newline, took that path live). The fix gave the incomplete-body case its own type at the decoder (`HostedSSEIncompleteError`) instead of matching messages. Before narrowing an exception classifier, print what each real input shape actually raises; do not infer it from the message you expect.
 
+**Advisor follow-up (TASK-38934).** With `ignore_stream=True`, the legacy
+Custom adapter used the whole JSON reply in one POST. The named endpoint
+`custom-ep:box` made two POSTs for the same confirmation and reported usage
+only once. For a one-call approval, assert the loopback server's request count
+before allowing a retry. Side Chat now stops the advisor at
+`before_fallback_dispatch` and reviews the non-streaming retry separately.
+
+**Live check, same task.** The first real consultation answered two questions:
+the one asked, and an earlier one the main chat had already answered. The
+snapshot dropped every completed reply because the store adds a
+`terminal_receipt_id` when a saved reply completes or fails. All the snapshot tests passed,
+since they used hand-built rows with no metadata. When a filter reads message
+metadata, build at least one test row by finishing it through
+`ConsoleChatStore` with real persistence. Then reload the conversation: the
+first fix checked only `status`, and a reload turns a failed row's status into
+`complete`. Only `assistant_generation_state` still says it failed.
+
 ## A slash command typed with real keys needs a second Enter, and /help leaves its text behind as a draft (TASK-33628.16, 2026-11-06)
 
 **Incident.** The first probe for TASK-33628.16 typed `/help` into a mounted Console and pressed Enter once. It then waited 20 s for the help row, and the row never came. Typing a bare command name opens the command popup, and that Enter only completed the draft to `/help `. A second Enter ran the command. After it ran, the composer still held `/help `, both in Pilot and in the live app. So every "a /help row alone is not loss" check would have seen the close and quit dialogs ask about "Unsent drafts: 1" and measured the leftover draft, not the row. The draft was the only reason the dialog was still there. `/prefill pin` with no text needs one Enter, because its arguments close the popup, and it keeps its draft on purpose after the error.
