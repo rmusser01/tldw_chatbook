@@ -56,7 +56,11 @@ def setup():
     app.console_runtime = ConsoleRuntime(app)
     app.console_runtime.set_chat_store(store)
     app.console_runtime.set_chat_controller(
-        ConsoleChatController(store=store, provider_gateway=SimpleNamespace())
+        ConsoleChatController(
+            store=store,
+            provider_gateway=SimpleNamespace(),
+            hook_permissions_accessor=app.console_runtime.ensure_hook_permissions,
+        )
     )
 
     async def ensure():
@@ -383,6 +387,99 @@ async def test_workspace_questions_precede_named_results_and_never_acknowledge(
         ]
         assert receipts == [receipt] and not event.is_set()
         assert store.active_session_id == other.id
+    finally:
+        await speech.aclose()
+
+
+async def arm_hook_review(app, session_id, generation=1):
+    """Publish a real initial hook review; return the call that settles it."""
+    runtime = app.console_runtime
+    host = runtime.chat_controller._interrupt_host
+    review = asyncio.create_task(
+        runtime.request_initial_hook_review(
+            session_id,
+            "review",
+            generation,
+            runtime.ensure_hook_permissions().snapshot(),
+        )
+    )
+    await wait_until(lambda: "review" in host.registries["hook_review"])
+
+    async def settle():
+        host.cancel_hook_reviews(session_id)
+        await review
+
+    return settle
+
+
+async def arm_chat_create(app, session_id):
+    """Publish a real agent chat confirm; return the call that settles it."""
+    controller = app.console_runtime.chat_controller
+    controller.set_pending_chat_create = lambda _payload: None
+    confirm = asyncio.create_task(
+        asyncio.to_thread(
+            controller.request_chat_create_confirm,
+            {"tool": "fork_chat", "title": "Secret plan", "opening_prompt": "go"},
+            session_id=session_id,
+        )
+    )
+    await wait_until(controller.pending_chat_create_ids)
+    await wait_until(lambda: controller._parked_chat_create_payloads)
+
+    async def settle():
+        for request_id in controller.pending_chat_create_ids():
+            controller.resolve_pending_chat_create(False, False, request_id=request_id)
+        await confirm
+
+    return settle
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("arm", [arm_hook_review, arm_chat_create])
+async def test_every_decision_kind_is_announced_once_and_only_while_live(arm):
+    app, store, _, owner, _, handler = setup()
+    owner.title = "Decisions"  # a conversation with no reply to speak
+    app.call_from_thread = lambda callback, *args: callback(*args)
+    store.confirm_auto_speak_destination(owner.id, DESTINATION)
+    settle = await arm(app, owner.id)
+    speech = BuddySpeechCoordinator(app)
+    speech.configure(BuddyBinding.for_session(owner), True)
+    try:
+        await speech.refresh()
+        await speech.queue.wait_idle()
+        await speech.refresh()
+        await speech.queue.wait_idle()
+        assert handler.spoken == [
+            "Decisions. Approval is needed. "
+            "Open the Buddy or Console to review the request."
+        ]
+        speech.queue.reset()
+        speech.queue.pause()
+        await speech.refresh()
+        assert speech.queue.state.queued == 1
+        await settle()
+        speech.queue.resume()
+        await speech.queue.wait_idle()
+        assert len(handler.spoken) == 1, "a settled decision was announced"
+    finally:
+        await settle()
+        await speech.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_second_review_of_the_same_turn_is_announced_again():
+    app, store, _, owner, _, handler = setup()
+    app.call_from_thread = lambda callback, *args: callback(*args)
+    store.confirm_auto_speak_destination(owner.id, DESTINATION)
+    speech = BuddySpeechCoordinator(app)
+    speech.configure(BuddyBinding.for_session(owner), True)
+    try:
+        for generation in (1, 2):  # production reuses the turn id
+            settle = await arm_hook_review(app, owner.id, generation)
+            await speech.refresh()
+            await speech.queue.wait_idle()
+            await settle()
+            assert len(handler.spoken) == generation
     finally:
         await speech.aclose()
 

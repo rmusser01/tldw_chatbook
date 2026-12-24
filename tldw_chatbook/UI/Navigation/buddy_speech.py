@@ -258,36 +258,53 @@ class BuddySpeechCoordinator:
                 )
             )
             return
+        from tldw_chatbook.Chat.console_audio_notifications import _round_state_live
+
         host = controller._interrupt_host
-        for kind in host.payloads:
-            payload = host.head_round_payload(kind, session.id)
+        sources = [
+            (kind, host.payloads[kind], host.registries[kind], host.lock)
+            for kind in host.payloads
+        ]
+        # Chat-creation confirms keep their own maps, outside the host's.
+        sources.append(
+            (
+                "chat_create",
+                controller._parked_chat_create_payloads,
+                controller._pending_chat_create_rounds,
+                controller._pending_chat_create_lock,
+            )
+        )
+        for kind, parked, rounds, lock in sources:
+            payload = controller._head_round_payload(parked, session.id)
             if not payload:
                 continue
-            round_id = payload.get("round_id") or payload.get("request_id")
-            if not round_id:
+            round_key = self._round_key(payload)
+            if not round_key[0]:
                 continue
             text = self._decision_text(kind, payload)
 
-            def current(kind=kind, round_id=round_id, text=text) -> bool:
-                with host.lock:
-                    state = host.registries[kind].get(round_id)
-                    live = bool(
-                        state
-                        and not state.get("revoked")
-                        and not state["event"].is_set()
-                    )
-                head = host.head_round_payload(kind, session.id)
+            def current(
+                kind=kind,
+                parked=parked,
+                rounds=rounds,
+                lock=lock,
+                round_key=round_key,
+                text=text,
+            ) -> bool:
+                with lock:
+                    live = _round_state_live(rounds.get(round_key[0]))
+                head = controller._head_round_payload(parked, session.id)
                 return bool(
                     live
                     and owner_current()
                     and head
-                    and (head.get("round_id") or head.get("request_id")) == round_id
+                    and self._round_key(head) == round_key
                     and self._decision_text(kind, head) == text
                 )
 
             self.queue.enqueue(
                 BuddySpeechItem(
-                    f"decision:{kind}:{round_id}",
+                    f"decision:{kind}:{round_key[0]}:{round_key[1]}",
                     title,
                     text,
                     True,
@@ -295,6 +312,16 @@ class BuddySpeechCoordinator:
                     identity,
                 )
             )
+
+    @staticmethod
+    def _round_key(payload: Mapping) -> tuple[Any, Any]:
+        """Identify a round; a re-review reuses its id under a new generation."""
+        return (
+            payload.get("round_id")
+            or payload.get("request_id")
+            or payload.get("_decision_id"),
+            payload.get("generation", 0),
+        )
 
     @staticmethod
     def _decision_text(kind: str, payload: Mapping) -> str:
