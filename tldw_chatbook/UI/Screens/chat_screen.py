@@ -931,6 +931,7 @@ CONSOLE_FOCUS_PANE_FOR_WIDGET = {
     "console-workbench-header": "console-native-composer",
     "console-control-bar": "console-native-composer",
     "console-attachment-block": "console-native-composer",
+    "console-dispatch-recovery": "console-native-composer",
     "console-status-chips": "console-transcript-surface",
     "console-transcript-region": "console-transcript-surface",
     "console-context-rail-handle": "console-left-rail",
