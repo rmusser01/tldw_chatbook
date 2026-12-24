@@ -1823,6 +1823,13 @@ App.-wide-viewport #watchlists-schedule-dialog {
 .wl-show-items .watchlists-region-items {
     display: block;
 }
+/* Before the first feed there is no list, so its pane shows the introduction. */
+.watchlists-first-read.wl-show-items .watchlists-region-items {
+    display: none;
+}
+.watchlists-first-read.wl-show-items .watchlists-region-content {
+    display: block;
+}
 .wl-single .watchlists-read-mode .watchlists-region-items,
 .wl-single .watchlists-region-left_rail,
 .wl-single .watchlists-region-right_rail {

@@ -6901,7 +6901,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 notify("Failed to create source.", severity="error")
         else:
             if check:
-                check_created(self, created)
+                check_created(self, created, None if degraded else watchlist_id)
         # Reload every view derived from the source list, not just the two
         # that happened to be here (TASK-1040). `_refresh_local_wc_snapshot`
         # feeds the staging line and `_refresh_overview_data` the cards, but
@@ -7613,9 +7613,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 self._dom_is_live
                 and self.active_section == "artifacts"
                 and runtime_backend == "local"
-                and inputs
-                and inputs.watchlist_id == self._briefing_watchlist_id()
-                and any(sid == source_id for sid, _ in inputs.check_targets)
+                and (
+                    inputs is None  # still loading: that read may predate this check
+                    or inputs.watchlist_id == self._briefing_watchlist_id()
+                    and any(sid == source_id for sid, _ in inputs.check_targets)
+                )
             ):
                 self._request_briefings_refresh()
 
