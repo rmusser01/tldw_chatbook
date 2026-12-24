@@ -59,6 +59,12 @@ def _prob_pct(value: Any) -> int:
         return 100
 
 
+HISTORY_UNWRITTEN = (
+    "The dictionary history file could not be written. Dictionaries are saved, but "
+    "recent revisions are lost when the app closes unless a later change can write it."
+)
+
+
 class DictionaryEntryAddRequested(Message):
     def __init__(self, payload: dict) -> None:
         super().__init__()
@@ -413,6 +419,13 @@ class PersonasDictionaryDetailWidget(Vertical):
             with TabPane("Stats", id="personas-dict-tab-stats"):
                 yield Static("", id="personas-dict-stats-body", markup=False)
             with TabPane("Versions", id="personas-dict-tab-versions"):
+                unwritten = Static(
+                    HISTORY_UNWRITTEN,
+                    id="personas-dict-versions-unwritten",
+                    markup=False,
+                )
+                unwritten.display = False
+                yield unwritten
                 yield DataTable(id="personas-dict-versions-table", cursor_type="row")
                 with Horizontal(classes="personas-dict-form-row personas-work-form-row"):
                     yield Button(
@@ -653,11 +666,12 @@ class PersonasDictionaryDetailWidget(Vertical):
             )
         self.query_one("#personas-dict-stats-body", Static).update("\n".join(lines))
 
-    def load_versions(self, summaries: list[dict]) -> None:
+    def load_versions(self, summaries: list[dict], unwritten: bool = False) -> None:
         """Render version summaries (newest first, as the service returns them).
 
         Args:
             summaries: list_versions()["versions"] records (no snapshots).
+            unwritten: Whether the history file is missing recent revisions.
         """
         table = self.query_one("#personas-dict-versions-table", DataTable)
         table.clear()
@@ -671,6 +685,10 @@ class PersonasDictionaryDetailWidget(Vertical):
             )
         self.query_one("#personas-dict-version-snapshot", Static).update("")
         self._sync_version_action_buttons()
+        note = self.query_one("#personas-dict-versions-unwritten", Static)
+        if unwritten and not note.display:
+            self.notify(HISTORY_UNWRITTEN, severity="warning", markup=False)
+        note.display = bool(unwritten)
 
     def show_version_snapshot(self, record: dict) -> None:
         """Render a get_version() record as a summary line block.
