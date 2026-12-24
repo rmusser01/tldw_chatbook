@@ -10,6 +10,8 @@ from typing import Any
 from tldw_chatbook.Persona_Buddy.interaction import BuddyBinding
 from tldw_chatbook.Persona_Buddy.speech import BuddySpeechItem, BuddySpeechQueue
 
+_POLL_UNAVAILABLE = "Buddy speech is unavailable. Review the conversation in Console."
+
 
 @dataclass(frozen=True, slots=True)
 class _SpeechIdentity:
@@ -82,8 +84,11 @@ class BuddySpeechCoordinator:
                     break
                 try:
                     await self.refresh()
+                    # A workspace's first poll raises while saved results load.
+                    if self.notice == _POLL_UNAVAILABLE:
+                        self.notice = ""
                 except Exception:  # noqa: BLE001 - preserve execution, expose no private errors
-                    self.notice = "Buddy speech is unavailable. Review the conversation in Console."
+                    self.notice = _POLL_UNAVAILABLE
                 await asyncio.sleep(1.0)
         finally:
             self._poller = None
@@ -127,7 +132,7 @@ class BuddySpeechCoordinator:
         runtime = getattr(self.app, "console_runtime", None)
         store = getattr(runtime, "chat_store", None)
         controller = getattr(runtime, "chat_controller", None)
-        if store is None or controller is None or not runtime.alive:
+        if store is None or controller is None or runtime._disposed:
             return
         candidates: list[tuple[Any, str | None, str | None]] = []
         if binding.kind == "workspace":
