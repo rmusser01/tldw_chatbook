@@ -92,6 +92,10 @@ class _ReturnButton(Button):
         self.active_effect_duration = 0
         self.display = owner.is_current
 
+    def on_focus(self) -> None:
+        """Hold focus however it came: F6 sets no mark, and a repaint moved it."""
+        self._owner.screen._library_input_focus = self
+
     @on(Button.Pressed)
     def _go_back(self, event: Button.Pressed) -> None:
         event.stop()

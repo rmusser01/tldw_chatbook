@@ -164,7 +164,7 @@ current organization workflow.
 
 ### Local Prompt collections
 
-On a saved Prompt, **More actions → Collections** opens the manager and reveals
+On a saved Prompt, **More actions → Prompt collections** opens the manager and reveals
 **Info** when entered from Basic. Advanced and Info keep their current view.
 **Done** and **Cancel** return to the visible **Manage collections** control.
 In the membership manager, Done stages the selected set; **Apply memberships**
@@ -436,8 +436,8 @@ of the pane is the lifecycle one (**Save changes** / **Discard changes** /
 **More actions**); Use in Console is not in it.
 
 **More actions** expands inline for a saved, clean item. It contains Export…,
-Copy Markdown, Duplicate, Collections, History, and Delete. Press **Escape** to
-close it and return focus to More actions.
+Copy Markdown, Duplicate, Prompt collections, History, and Delete. Press
+**Escape** to close it and return focus to More actions.
 
 - **Use in Console** opens the shared variable/System authorization dialog
   when needed, appends the selected User text to the Console composer, and can

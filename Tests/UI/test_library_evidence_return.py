@@ -301,7 +301,8 @@ async def test_o_then_enter_round_trips_with_keys_alone(request, tmp_path, kind,
 
 @private_profile_test
 @pytest.mark.asyncio
-async def test_keys_go_from_the_return_into_the_item_and_back(request, tmp_path):
+@pytest.mark.parametrize("size", [(160, 50), (60, 24)])
+async def test_keys_go_from_the_return_into_the_item_and_back(request, tmp_path, size):
     """Shift+Tab reads on, F6 comes back, and Tab still walks everything."""
     app, _, db = _one_hit_per_type_app(tmp_path)
     request.addfinalizer(db.close_connection)
@@ -318,6 +319,8 @@ async def test_keys_go_from_the_return_into_the_item_and_back(request, tmp_path)
 
     async with host.run_test(size=(160, 50)) as pilot:
         screen = await _search(host, pilot)
+        await pilot.resize_terminal(*size)
+        await pilot.pause()
         for index, kind in enumerate(_KINDS):
             button = await _open(screen, pilot, index)
             pane = f"#{_ITEM_PANES[kind]}"
@@ -346,6 +349,11 @@ async def test_keys_go_from_the_return_into_the_item_and_back(request, tmp_path)
             await press_until(
                 pilot, "f6", lambda: screen.focused is button, f"{kind}: F6 never back"
             )
+            if kind == "note":  # a title's autosave repaints the note like this
+                _sync_library_canvas(screen, "notes")
+                for _ in range(10):
+                    await pilot.pause(0.02)
+                assert screen.focused is button, screen.focused
             await pilot.press("tab")
             await _wait_for_condition(
                 pilot,
