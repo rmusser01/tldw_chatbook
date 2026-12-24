@@ -7764,7 +7764,7 @@ class ConsoleProviderGateway:
                 emitted = False
                 for item in response:
                     item_content = _content_from_provider_item(
-                        item, signals=signals, allow_sse_transport=True
+                        item, signals=signals, drop_sse_frames=True
                     )
                     if isinstance(item_content, str):
                         if item_content:
@@ -8335,19 +8335,19 @@ def _content_from_provider_item(
     item: Any,
     *,
     signals: "_ProviderStreamSignals | None" = None,
-    allow_sse_transport: bool = False,
+    drop_sse_frames: bool = False,
 ) -> str | object:
     if isinstance(item, str):
         if item.startswith("data:"):
             return _content_from_sse_data(item, signals=signals)
-        if allow_sse_transport and _is_sse_transport_frame(item):
+        if drop_sse_frames and _is_sse_transport_frame(item):
             return _EMPTY_RESPONSE
         return item
     if isinstance(item, bytes):
         decoded = item.decode("utf-8", errors="replace")
         if decoded.startswith("data:"):
             return _content_from_sse_data(decoded, signals=signals)
-        if allow_sse_transport and _is_sse_transport_frame(decoded):
+        if drop_sse_frames and _is_sse_transport_frame(decoded):
             return _EMPTY_RESPONSE
         return decoded
     if isinstance(item, Mapping):

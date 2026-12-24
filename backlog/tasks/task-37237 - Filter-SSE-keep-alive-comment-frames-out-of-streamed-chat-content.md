@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@dsh'
 created_date: '2026-10-30 08:30'
-updated_date: '2026-10-30 08:30'
+updated_date: '2026-12-24 22:42'
 labels:
   - console
   - streaming
@@ -29,6 +29,7 @@ that transport noise into the transcript as assistant content, spamming
 - [x] #2 The shared local OpenAI-compatible relay (llama.cpp/vllm/ollama/mlx/ooba/tabby/aphrodite/custom-openai) drops non-`data:` lines.
 - [x] #3 The Console gateway content sink drops SSE transport frames (comments and `event:`/`id:`/`retry:` fields) defensively, even if a relay regresses; a comment-only stream degrades to the no-content fallback copy, never to spam.
 - [x] #4 Regression tests reproduce the spam on unpatched HEAD (red) and pass with the fix (green).
+- [x] #5 An OpenAI stream answer that arrives as one bare JSON body (an endpoint that ignored `stream: true`: a completion, a tool call or an error) still reaches the Console as its content, tool calls or error, and any other non-SSE line the relay drops is logged.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -52,8 +53,8 @@ Reason: routine bug fix in stream-frame filtering; no storage, permission, provi
   3. `Chat/console_provider_gateway.py` `_content_from_provider_item` returned any non-`data:` string/bytes item *verbatim as assistant content*, which rendered the comment text into the Console transcript.
 - **Fix**: the `chat_with_openai` relay now forwards only `data:` lines, and the gateway sink gained `_is_sse_transport_frame` (SSE `:` comments plus `event:`/`id:`/`retry:` control fields → `_EMPTY_RESPONSE`) as defence in depth — covering every relay, including any future one that regresses. All hosted providers were already safe via the strict `SSERecordDecoder`, which ignores comment frames by spec.
 - **Also caught while testing**: `event: ping`-style control lines leaked through the sink exactly like comments; both are covered.
-- **Evidence**: `Tests/Chat/test_console_keepalive_comment_filtering.py` (4 tests) fails 4/4 on unpatched HEAD in a clean worktree and passes 4/4 with the fix. The 28 failures in the touched suites (`test_local_reasoning_gateway.py`, `test_streaming_stop_closes_transport.py`, 2 gateway tests) reproduce identically on clean HEAD — machine backup-recovery state (`RecoveryRequired`), pre-existing and unrelated.
-- **Notable**: a pre-existing stash (`stash@{0}`, branch `fix/library-stt-url-scheme-collapse`) contains an earlier partial fix for this same bug (local module only, `:`-comments only). It was never applied and is insufficient (misses the `chat_with_openai` relay, `event:` lines, and the sink); left untouched for its owner.
+- **Unframed replies (review r1, 2026-12-24)**: dropping every non-`data:` line also dropped an endpoint's bare JSON body. Before, the gateway showed such a completion as text and the tool tee read its tool calls. With the bare drop, a completion, a tool call and an error all read "Provider returned no assistant content.". The relay now frames a line that starts with `{` as a `data:` record, so the existing decoder shows the answer, reads the calls or raises "Provider stream error.". Any other dropped line that is not an SSE comment or control field is logged at debug level through `safe_llm_error_detail`.
+- **Evidence**: `Tests/Chat/test_console_keepalive_comment_filtering.py` has 7 tests. On dev e8c95f5b4e, 5 fail: the openai relay, the gateway sink, the comment-only fallback, the unframed JSON reply and the dropped-line log. The other 2 pass and are meant to: one pins dev's local relay, the other guards that plain tokens are kept. With the fix, all 7 pass.
 - **Manual UAT helper**: `scripts/mock_keepalive_sse_server.py` (stdlib-only, default port 8799) serves an OpenAI-compatible `/v1/chat/completions` that injects `: keep-alive` comments and `event: ping` frames between every token chunk (50 + 25 frames vs 28 data records per reply). Verified live end-to-end: the real `chat_api_call("openai", streaming=True)` chain against this server relays 29 items with 0 transport frames leaked, and `normalize_provider_response` renders only the clean reply.
 - **Modified files**: `tldw_chatbook/LLM_Calls/LLM_API_Calls.py`, `tldw_chatbook/Chat/console_provider_gateway.py`, `Tests/Chat/test_console_keepalive_comment_filtering.py` (new), `scripts/mock_keepalive_sse_server.py` (new).
 <!-- SECTION:NOTES:END -->

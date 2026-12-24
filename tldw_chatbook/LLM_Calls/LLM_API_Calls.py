@@ -896,10 +896,22 @@ def chat_with_openai(
                             else str(raw_line)
                         )
                         if not line.startswith("data:"):
-                            # Yield empty on SSE comments/control lines so
-                            # consumer Stop stays responsive on heartbeats.
-                            yield ""
-                            continue
+                            if not line.lstrip().startswith("{"):
+                                # SSE comment, control field or separator:
+                                # nothing to show ("" lets a tools run's Stop
+                                # see the heartbeat). Log anything else.
+                                if line.strip() and not line.startswith(
+                                    (":", "event:", "id:", "retry:")
+                                ):
+                                    logger.debug(
+                                        "OpenAI stream: dropped unexpected line "
+                                        f"'{safe_llm_error_detail(line[:200])}'"
+                                    )
+                                yield ""
+                                continue
+                            # An endpoint that ignored stream=true sent its
+                            # whole reply (or error) as one bare JSON body.
+                            line = f"data: {line.strip()}"
                         if '"usage"' in line:
                             usage_candidate = _openai_stream_line_usage(line)
                             if usage_candidate is not None:

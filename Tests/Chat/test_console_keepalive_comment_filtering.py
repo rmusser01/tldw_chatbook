@@ -144,6 +144,103 @@ def test_openai_stream_relay_drops_keepalive_comment_frames(mock_post):
     assert "" in items
 
 
+_BARE_COMPLETION = json.dumps(
+    {
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": "Hello there"},
+                "finish_reason": "stop",
+            }
+        ]
+    }
+)
+_BARE_TOOL_CALL = json.dumps(
+    {
+        "choices": [
+            {
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {"name": "get_time", "arguments": "{}"},
+                        }
+                    ],
+                },
+            }
+        ]
+    }
+)
+_BARE_ERROR = json.dumps({"error": {"message": "Rate limit exceeded", "code": 429}})
+
+
+def _openai_stream(mock_post, lines):
+    mock_post.return_value = _streaming_ok_response(lines)
+    return chat_api_call(
+        "openai",
+        messages_payload=[{"role": "user", "content": "hi"}],
+        api_key="sk-test",
+        model="gpt-4o",
+        streaming=True,
+    )
+
+
+@patch("requests.Session.post")
+@pytest.mark.usefixtures("hermetic_provider_config")
+def test_openai_stream_relay_keeps_an_unframed_json_reply(mock_post):
+    """An endpoint that ignores ``stream: true`` answers with one bare JSON body.
+
+    Dropping every non-``data:`` line would turn its answer, its tool calls
+    and its error into "no assistant content"; the relay frames it instead.
+    """
+    from tldw_chatbook.Chat.console_provider_gateway import (
+        _ToolCallAccumulator,
+        _tee_tool_calls,
+    )
+
+    reply = _openai_stream(mock_post, [": keep-alive", _BARE_COMPLETION])
+    assert list(ConsoleProviderGateway.normalize_provider_response(reply)) == [
+        "Hello there"
+    ]
+
+    calls = _ToolCallAccumulator()
+    tool_reply = _tee_tool_calls(_openai_stream(mock_post, [_BARE_TOOL_CALL]), calls)
+    list(
+        ConsoleProviderGateway.normalize_provider_response(
+            tool_reply, suppress_fallback_copy=True
+        )
+    )
+    assert [call["function"]["name"] for call in calls.calls()] == ["get_time"]
+
+    with pytest.raises(RuntimeError, match="Provider stream error"):
+        list(
+            ConsoleProviderGateway.normalize_provider_response(
+                _openai_stream(mock_post, ['data: {"choices": [{"delta": {"content": "Hi"}}]}', _BARE_ERROR])
+            )
+        )
+
+
+@patch("requests.Session.post")
+@pytest.mark.usefixtures("hermetic_provider_config")
+def test_openai_stream_relay_logs_an_unexpected_line_it_drops(mock_post):
+    from loguru import logger
+
+    seen: list[str] = []
+    sink = logger.add(lambda message: seen.append(str(message)), level="DEBUG")
+    try:
+        items = list(_openai_stream(mock_post, [": keep-alive", "upstream hiccup", "data: [DONE]"]))
+    finally:
+        logger.remove(sink)
+
+    assert not any("hiccup" in item or "keep-alive" in item for item in items), items
+    assert any("upstream hiccup" in line for line in seen), seen
+    assert not any("keep-alive" in line for line in seen), seen
+
+
 @pytest.mark.usefixtures("hermetic_provider_config")
 def test_local_openai_compatible_stream_relay_drops_keepalive_comment_frames():
     """Every local provider (llama.cpp/vllm/ollama/... ) shares this relay."""

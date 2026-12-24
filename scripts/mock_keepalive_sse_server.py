@@ -7,9 +7,10 @@ behavior deterministically so the fix can be verified live in the Console:
 
     python scripts/mock_keepalive_sse_server.py [port]   # default 8799
 
-Then point any OpenAI-compatible provider at it, e.g. custom-openai-api with
-API URL ``http://127.0.0.1:8799/v1/chat/completions``, model
-``keepalive-mock-1``, streaming ON. Expected with the fix: the reply streams
+Then point the ``openai`` provider at it with a custom base URL
+(``[api_settings.openai] api_base_url = "http://127.0.0.1:8799/v1"``), model
+``keepalive-mock-1``, streaming ON; on dev that is the path that spammed (the
+local providers' relay and the hosted presets already filter comments). Expected with the fix: the reply streams
 clean and no "keep-alive" text appears in the transcript. Before the fix this
 exact server spams ": keep-alive" between every token chunk.
 

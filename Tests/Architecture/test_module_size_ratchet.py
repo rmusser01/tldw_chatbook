@@ -2521,9 +2521,7 @@ _BUDGETS: dict[str, int] = {
     # #3763 removed one line here: 5,239 -> 5,238, exact.
     # 2026-12-05, dev ratchet catch-up (PR #3973, rebased onto dev
     # 93a831b28e): 5,238 -> 5,244, dev's exact measurement.
-    # 2026-12-07, PR #3326 / TASK-37237 (filter SSE keep-alive comment frames),
-    # rebased onto dev 2026-12-24: 5,244 -> 5,246 (+2), dev's row plus this change.
-    "tldw_chatbook/LLM_Calls/LLM_API_Calls.py": 5246,
+    "tldw_chatbook/LLM_Calls/LLM_API_Calls.py": 5244,
     # 2026-11-05, rebased onto dev 29592ecc9b: 5167 -> 5220 (polish-1b's
     # own +53; same owner decision: expand limits, don't contort code).
     # 2026-11-06, rebased onto dev 2684e5453f: 5167 -> 5220 (polish-1b's
