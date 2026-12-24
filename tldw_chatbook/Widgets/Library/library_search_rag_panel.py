@@ -11,7 +11,7 @@ from tldw_chatbook.Utils.input_validation import escape_markup
 
 from textual import events, on
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Horizontal, HorizontalGroup, Vertical, VerticalScroll
 from textual.css.query import NoMatches
 from textual.errors import NoWidget
 from textual.geometry import Size
@@ -678,7 +678,7 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
             for child in library_rag_query_status_children(self.state):
                 yield child
             # One row, so the jump's coming and going moves nothing below it.
-            with Horizontal(id="library-rag-run-row"):
+            with HorizontalGroup(id="library-rag-run-row"):
                 yield Button(
                     self.state.query_state.run_action.label,
                     id=self.state.query_state.run_action.widget_id,
@@ -686,7 +686,10 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
                     tooltip=self.state.query_state.run_action.tooltip,
                 )
                 jump = Button(
-                    _jump_label(self.state), id="library-rag-jump", compact=True
+                    _jump_label(self.state),
+                    id="library-rag-jump",
+                    classes="w-fill",
+                    compact=True,
                 )
                 jump.display = bool(self.state.results)
                 yield jump
