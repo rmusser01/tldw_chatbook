@@ -9183,7 +9183,7 @@ class LibraryScreen(BaseAppScreen):
             resolve_library_workbench_focus_targets,
         )
 
-        return resolve_library_workbench_focus_targets(self)
+        return self._evidence.f6_stops(resolve_library_workbench_focus_targets(self))
 
     def refresh_notes_sync_runtime(self) -> None:
         """Project the app-owned runtime after detached startup settles."""

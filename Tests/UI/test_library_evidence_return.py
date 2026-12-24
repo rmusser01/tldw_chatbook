@@ -287,8 +287,7 @@ async def test_o_then_enter_round_trips_with_keys_alone(request, tmp_path, kind,
         await _wait_for_condition(
             pilot,
             lambda: (
-                getattr(screen.focused, "id", "")
-                == f"library-rag-result-card-{index}"
+                getattr(screen.focused, "id", "") == f"library-rag-result-card-{index}"
             ),
             message=f"the {kind} card never got focus back",
         )
@@ -302,11 +301,21 @@ async def test_o_then_enter_round_trips_with_keys_alone(request, tmp_path, kind,
 
 @private_profile_test
 @pytest.mark.asyncio
-async def test_tab_from_the_return_goes_into_the_opened_item(request, tmp_path):
-    """Reading on is one key, not a walk through the header and the rail."""
+async def test_keys_go_from_the_return_into_the_item_and_back(request, tmp_path):
+    """Shift+Tab reads on, F6 comes back, and Tab still walks everything."""
     app, _, db = _one_hit_per_type_app(tmp_path)
     request.addfinalizer(db.close_connection)
     host = LibraryGlobalKeyProductionCSSHarness(app)
+
+    async def press_until(pilot, key, reached, message):
+        for _ in range(6):  # rail, item list, item, then the way back
+            await pilot.press(key)
+            for _ in range(5):
+                await pilot.pause(0.02)
+            if reached():
+                return
+        raise AssertionError(f"{message}: {screen.focused}")
+
     async with host.run_test(size=(160, 50)) as pilot:
         screen = await _search(host, pilot)
         for index, kind in enumerate(_KINDS):
@@ -321,16 +330,36 @@ async def test_tab_from_the_return_goes_into_the_opened_item(request, tmp_path):
             )
             for _ in range(10):
                 await pilot.pause(0.02)
+
+            def in_item(pane=pane):
+                return (
+                    screen.focused is not None
+                    and screen.query_one(pane) in screen.focused.ancestors_with_self
+                )
+
+            await pilot.press("shift+tab")
+            await _wait_for_condition(
+                pilot,
+                in_item,
+                message=lambda kind=kind: f"{kind}: Shift+Tab went to {screen.focused}",
+            )
+            await press_until(
+                pilot, "f6", lambda: screen.focused is button, f"{kind}: F6 never back"
+            )
             await pilot.press("tab")
             await _wait_for_condition(
                 pilot,
-                lambda pane=pane: (
-                    screen.focused is not None
-                    and screen.query_one(pane) in screen.focused.ancestors_with_self
-                ),
-                message=lambda kind=kind: f"{kind}: Tab went to {screen.focused}",
+                lambda: screen.focused is not button,
+                message=f"{kind}: Tab stayed on the way back",
             )
-            button.press()
+            assert not in_item(), f"{kind}: Tab skipped the page to {screen.focused}"
+            await press_until(
+                pilot,
+                "shift+f6",
+                lambda: screen.focused is button,
+                f"{kind}: Shift+F6 never back",
+            )
+            await pilot.press("enter")
             await _wait_for_condition(
                 pilot,
                 lambda index=index: (
