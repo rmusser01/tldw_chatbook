@@ -64,7 +64,7 @@ class OptionField:
             for ``select`` fields -- what the user reads while the raw
             token is what persists and travels to the pipeline. Every
             select option must be covered (meta-tested); labels state the
-            consequence where one exists ("Auto (faster-whisper)") and
+            consequence where one exists ("Auto (your default engine)") and
             stay comma-free because the collapsed panel titles comma-join
             them. Resolve through :func:`select_option_label`, never by
             indexing this tuple directly.
@@ -638,6 +638,7 @@ _TYPE_GROUPS: dict[str, TypeGroupCapabilities] = {
         required_features=("audio_processing",),
         optional_features=(
             "faster_whisper",
+            "parakeet_mlx",
             "parakeet_onnx",
             "transcribe_cpp",
             "yt_dlp",
@@ -651,16 +652,18 @@ _TYPE_GROUPS: dict[str, TypeGroupCapabilities] = {
                 default="default",
                 options=(
                     "default",
+                    "parakeet-mlx",
                     "parakeet-onnx",
                     "faster-whisper",
                     "transcribe-cpp",
                 ),
-                # (task-3305, MI-09) "default" is not a provider: the batch
-                # router sends it to faster-whisper on this surface
-                # (task-3301 verified the ingest call site never opens the
-                # Parakeet promotion gate) -- say so at the control.
+                # (task-3305, MI-09) "default" is not a provider: it follows
+                # ``transcription.default_provider`` when that names a
+                # Parakeet engine, else faster-whisper. The line beside Start
+                # names the engine it resolves to.
                 option_labels=(
-                    ("default", "Auto (faster-whisper)"),
+                    ("default", "Auto (your default engine)"),
+                    ("parakeet-mlx", "Parakeet MLX (Apple Silicon)"),
                     ("parakeet-onnx", "Parakeet (ONNX)"),
                     ("faster-whisper", "Faster Whisper"),
                     ("transcribe-cpp", "transcribe.cpp (GGUF)"),
@@ -819,6 +822,15 @@ _TYPE_GROUPS: dict[str, TypeGroupCapabilities] = {
                 type="checkbox",
                 default=False,
                 depends_on="audio_processing",
+                # With Auto, ticking it routes the import to faster-whisper.
+                enabled_when="transcription_provider",
+                enabled_when_values=(
+                    "default",
+                    "parakeet-onnx",
+                    "faster-whisper",
+                    "transcribe-cpp",
+                ),
+                disabled_reason="Parakeet MLX has no VAD filter",
             ),
             OptionField(
                 # (task-3306) ``process_audio_files(start_time=...)`` /
@@ -1509,7 +1521,7 @@ def selected_stt_warnings(
 
     The preflight inventories all supported backends so switching the form
     can reuse that snapshot. Alternatives are not cumulative requirements.
-    Auto retains the existing faster-whisper route (ADR-025); this projection
+    Callers resolve Auto to its engine first (ADR-025); this projection
     never selects a replacement provider or probes native runtimes.
 
     Args:
@@ -1528,6 +1540,7 @@ def selected_stt_warnings(
     features = {
         "default": "faster_whisper",
         "faster-whisper": "faster_whisper",
+        "parakeet-mlx": "parakeet_mlx",
         "parakeet-onnx": "parakeet_onnx",
         "transcribe-cpp": "transcribe_cpp",
     }

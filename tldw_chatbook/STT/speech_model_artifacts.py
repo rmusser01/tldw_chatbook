@@ -384,6 +384,37 @@ def active_managed_speech_dir(
     return None
 
 
+def local_parakeet_mlx_dir(model: str) -> Path | None:
+    """Return a complete local copy of a Parakeet MLX model, if there is one.
+
+    Never downloads and never contacts the hub.
+
+    Args:
+        model: Repository name or local folder.
+
+    Returns:
+        The folder itself, its managed install, or its Hugging Face cache
+        snapshot; ``None`` when no copy holds both the config and the weights.
+    """
+
+    files = ("config.json", "model.safetensors")
+    if all((Path(model) / name).is_file() for name in files):
+        return Path(model)
+    managed = active_managed_speech_dir(PARAKEET_MLX_PROVIDER, model)
+    if managed is not None:
+        return managed
+    try:
+        from huggingface_hub import try_to_load_from_cache
+
+        cached = [try_to_load_from_cache(model, name) for name in files]
+    except (ImportError, ValueError):
+        # No hub library, or not a repository name (a folder without the files).
+        return None
+    if all(isinstance(path, str) for path in cached):
+        return Path(cached[0]).parent
+    return None
+
+
 #: Shown when an installed pin's files cannot be leased right now. Once a pin
 #: is installed its loads never fall back to a library download (2026-11-30).
 MANAGED_SPEECH_MODEL_BUSY = (

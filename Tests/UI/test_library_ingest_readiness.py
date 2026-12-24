@@ -606,3 +606,120 @@ def test_server_auto_submission_keeps_server_owned_model_selection():
     screen._do_submit_ingest("clip.mp4")
     assert queued[0]["ingest_options"] == snapshot
     assert not checks
+
+
+@pytest.mark.parametrize("provider", ["default", "parakeet-mlx"])
+def test_import_queues_the_configured_parakeet_mlx_engine_and_model(
+    monkeypatch, provider
+):
+    """A chosen Parakeet engine reaches the job; later config edits do not."""
+    from tldw_chatbook.Library.library_ingest_jobs import LibraryIngestJobRegistry
+    from tldw_chatbook import app_ingest_queue
+    from tldw_chatbook.UI.Screens import library_screen as module
+
+    shown = "mlx-community/parakeet-tdt-0.6b-v3"
+    config = {
+        "transcription.default_provider": "parakeet-mlx",
+        "transcription.parakeet_model": shown,
+    }
+    monkeypatch.setattr(
+        module, "get_cli_setting", lambda key, *rest: config.get(key, rest[-1])
+    )
+    monkeypatch.setattr(
+        "tldw_chatbook.config.get_cli_setting",
+        lambda key, default=None: config.get(key, default),
+    )
+    payload = module._read_library_ingest_options_from_config()
+    screen, queued, _checks, _ = _screen()
+    # The gated Whisper field keeps its value; it must never reach Parakeet.
+    snapshot = {
+        "audio_video": {
+            "transcription_provider": provider,
+            "transcription_model": "base",
+        }
+    }
+    screen._build_ingest_options_snapshot = lambda: snapshot
+    screen._transcription_default_model = "base"
+    screen._transcription_auto = payload["transcription_auto"]
+    config["transcription.default_provider"] = "faster-whisper"
+    config["transcription.parakeet_model"] = "mlx-community/other"
+
+    screen._do_submit_ingest("clip.mp4", _readiness_checked=True)
+
+    job = LibraryIngestJobRegistry().submit(
+        source_path="clip.mp4",
+        detected_type="video",
+        chunk_enabled=False,
+        perform_analysis=False,
+        ingest_options=queued[0]["ingest_options"],
+    )
+    actual = app_ingest_queue.LibraryIngestQueueMixin._ingest_job_options(
+        SimpleNamespace(media_db=None), job
+    )
+    assert actual["transcription_provider"] == "parakeet-mlx"
+    assert actual["transcription_model"] == shown
+    assert snapshot["audio_video"]["transcription_provider"] == provider
+
+
+@pytest.mark.parametrize("ready", [True, False])
+def test_a_job_queued_as_auto_uses_the_configured_engine_if_ready(monkeypatch, ready):
+    from tldw_chatbook.Library import transcription_readiness as readiness
+    from tldw_chatbook.Library.library_ingest_jobs import LibraryIngestJobRegistry
+    from tldw_chatbook import app_ingest_queue
+
+    def check(model):
+        if not ready:
+            raise readiness.TranscriptionReadinessError("model_missing", "not there")
+
+    monkeypatch.setattr(readiness, "check_parakeet_mlx", check)
+
+    config = {"transcription.default_provider": "parakeet-mlx"}
+    for target in ("tldw_chatbook.config", "tldw_chatbook.app_ingest_queue"):
+        monkeypatch.setattr(
+            f"{target}.get_cli_setting",
+            lambda key, default=None: config.get(key, default),
+        )
+    job = LibraryIngestJobRegistry().submit(
+        source_path="clip.mp4",
+        detected_type="video",
+        chunk_enabled=False,
+        perform_analysis=False,
+        ingest_options={"audio_video": {}},
+    )
+    actual = app_ingest_queue.LibraryIngestQueueMixin._ingest_job_options(
+        SimpleNamespace(media_db=None), job
+    )
+    if not ready:
+        assert actual["transcription_provider"] == "faster-whisper"
+        return
+    assert actual["transcription_provider"] == "parakeet-mlx"
+    assert actual["transcription_model"] == "mlx-community/parakeet-tdt-0.6b-v2"
+
+
+def test_unroutable_audio_options_do_not_break_a_text_import():
+    from tldw_chatbook.Library.transcription_readiness import freeze_audio_options
+
+    options = {"language": 7}
+    assert freeze_audio_options(SimpleNamespace(), options) == options
+
+
+@pytest.mark.parametrize("group", ["audio_video", "pdf"])
+def test_an_audio_pre_check_learns_whether_the_configured_engine_is_ready(
+    monkeypatch, group
+):
+    from tldw_chatbook.Library import transcription_readiness as readiness
+
+    def missing(model):
+        raise readiness.TranscriptionReadinessError("model_missing", "not there")
+
+    monkeypatch.setattr(readiness, "check_parakeet_mlx", missing)
+    report = SimpleNamespace(type_groups={group: ["a"]})
+    screen = SimpleNamespace(
+        _transcription_auto={
+            "default_provider": "parakeet-mlx",
+            "parakeet_mlx_model": "m",
+        }
+    )
+    assert readiness.note_auto_readiness(screen, report) is report
+    ready = screen._transcription_auto.get("parakeet_mlx_ready")
+    assert ready is (False if group == "audio_video" else None)

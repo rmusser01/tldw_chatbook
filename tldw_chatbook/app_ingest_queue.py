@@ -80,6 +80,7 @@ from tldw_chatbook.Library.web_clip_request import (
     clip_failure_reason,
     is_web_clip_source,
 )
+from tldw_chatbook.Library.transcription_readiness import faster_whisper_retry_options, freeze_queued_options
 from tldw_chatbook.Local_Ingestion import FileIngestionError
 from tldw_chatbook.Local_Ingestion.ingest_parse_progress import (
     INGEST_PARSE_PROGRESS_FLUSH_SECONDS,
@@ -1524,9 +1525,9 @@ class LibraryIngestQueueMixin:
             return None
         if transcription_provider is not None:
             replacement_options = deepcopy(source.ingest_options)
-            replacement_options.setdefault("audio_video", {})[
-                "transcription_provider"
-            ] = transcription_provider
+            replacement_options["audio_video"] = faster_whisper_retry_options(
+                replacement_options.get("audio_video") or {}
+            )
         requeued = self.library_ingest_jobs.requeue(
             job_id,
             ingest_options=replacement_options,
@@ -2414,9 +2415,9 @@ class LibraryIngestQueueMixin:
                 # (task 10) Skipped under a resolved template (a builder
                 # default, not a user choice).
                 options["chunk_options"]["method"] = "words"
-            provider = flat_opts.get("transcription_provider")
-            if provider is None:
-                provider = "default"
+            # Submitters other than the Library form do not freeze Auto.
+            flat_opts = freeze_queued_options(flat_opts)
+            provider = flat_opts["transcription_provider"]
             target_language = flat_opts.get("translation_target_language")
             if target_language is None:
                 target_language = flat_opts.get("target_language")
@@ -2430,11 +2431,7 @@ class LibraryIngestQueueMixin:
                 # failed the WHOLE batch at dispatch). The normalized
                 # provider is passed so the gate sees the same value the
                 # route resolution below will use.
-                and field_gate_open(
-                    "audio_video",
-                    "translate_to_english",
-                    {**flat_opts, "transcription_provider": provider},
-                )
+                and field_gate_open("audio_video", "translate_to_english", flat_opts)
             ):
                 # (task-3303) The panel's translate toggle. An explicit
                 # target (retry overrides, older snapshots) stays
@@ -2445,6 +2442,7 @@ class LibraryIngestQueueMixin:
                 language=flat_opts.get("language"),
                 target_language=target_language,
                 precision=flat_opts.get("transcription_precision"),
+                parakeet_mlx_model=flat_opts.get("parakeet_mlx_model"),
             )
             options["transcription_provider"] = route.provider
             selected_model_dir = (

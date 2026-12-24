@@ -352,7 +352,8 @@ from ...Local_Ingestion.parakeet_v2_artifact import (
     run_parakeet_v2_preflight,
     run_parakeet_v2_provision,
 )
-from ...Local_Ingestion.stt_batch_routing import resolve_batch_stt_route
+from ...Library.transcription_readiness import configured_auto_transcription, freeze_audio_options, note_auto_readiness
+from ...Local_Ingestion.stt_batch_routing import resolve_batch_stt_route, whisper_model_or_base
 from ...Notes.note_folder_models import (
     FOLDER_CONFLICT_COPY,
     FolderCapabilityError,
@@ -621,9 +622,10 @@ def _read_library_ingest_options_from_config() -> dict[str, Any]:
         "transcribe_cpp_configured": bool(
             get_cli_setting("transcription.transcribe_cpp", "model_path", None)
         ),
-        "transcription_default_model": (
-            get_cli_setting("transcription.default_model", "base") or "base"
+        "transcription_default_model": whisper_model_or_base(
+            get_cli_setting("transcription.default_model", "base")
         ),
+        "transcription_auto": configured_auto_transcription(),
         "generic_form_fields": generic_form_fields,
         "type_options": type_options,
     }
@@ -3915,6 +3917,7 @@ class LibraryScreen(BaseAppScreen):
         self._library_notes_filter_row_handoff: tuple[str, bool] | None = None
         self._transcribe_cpp_configured = False
         self._transcription_default_model = "base"
+        self._transcription_auto: dict[str, Any] = {}
         # One provisional external-root scope exists only while its captured
         # submission is being verified or awaiting VAD consent.
         self._library_external_submit_generation: int = 0
@@ -20242,6 +20245,7 @@ class LibraryScreen(BaseAppScreen):
             transcription_default_model=getattr(
                 self, "_transcription_default_model", "base"
             ),
+            transcription_auto=getattr(self, "_transcription_auto", {}),
             clear_finished_armed=self._ingest_state.clear_finished_armed,
             recent_ledger=tuple(self._ingest_state.recent_ledger),
             expanded_details=self._ingest_state.expanded_details,
@@ -28020,7 +28024,7 @@ class LibraryScreen(BaseAppScreen):
                 scan_limit=scan_limit,
                 probe_url=None if allow_probe else False,
             )
-            result = self._annotate_preflight_duplicates(result)
+            result = self._annotate_preflight_duplicates(note_auto_readiness(self, result))
         except Exception as exc:
             logger.opt(exception=True).debug(
                 f"Library ingest pre-flight failed for path: {path}"
@@ -28186,18 +28190,10 @@ class LibraryScreen(BaseAppScreen):
                 active_duplicate_consent, confirmed_consent,
             )
             return
-        if captured_backend == "local" and audio_options.get(
-            "transcription_provider"
-        ) in (None, "default"):
-            # Freeze Auto to the displayed model; queued jobs must not reread a
-            # newer config default. Copy only the submission, leaving the form intact.
-            model = getattr(self, "_transcription_default_model", "base") or "base"
-            audio_options = dict(
-                audio_options,
-                transcription_provider="faster-whisper",
-                transcription_model=model,
-                model=model,
-            )
+        if captured_backend == "local":
+            # Freeze the displayed engine; queued jobs must not reread newer config.
+            # Copy only the submission, leaving the form intact.
+            audio_options = freeze_audio_options(self, audio_options)
             submit_kwargs["ingest_options"] = dict(snapshot, audio_video=audio_options)
         external_directory = str(
             audio_options.get("transcription_model_dir") or ""
@@ -28277,7 +28273,7 @@ class LibraryScreen(BaseAppScreen):
                 scan_limit = 1000
             report = analyze_path(source, scan_limit=scan_limit, probe_url=False)
             if "audio_video" in report.type_groups:
-                options = snapshot.get("audio_video", {})
+                options = freeze_audio_options(self, snapshot.get("audio_video", {}))
                 if options.get("transcription_provider") == "parakeet-onnx":
                     service = self.app_instance._ensure_parakeet_source_service()
                 check_transcription_readiness(
@@ -28348,7 +28344,7 @@ class LibraryScreen(BaseAppScreen):
             return
         self._set_library_external_status(error or "", busy=False)
         if error:
-            self.app_instance.notify(error, severity="error")
+            self.app_instance.notify(error, severity="error", markup=False)
             return
         self._do_submit_ingest(
             source,
@@ -28921,6 +28917,7 @@ class LibraryScreen(BaseAppScreen):
         self._transcription_default_model = cached.get(
             "transcription_default_model", "base"
         )
+        self._transcription_auto = cached.get("transcription_auto", {})
         for name, value in cached["generic_form_fields"].items():
             setattr(form, name, value)
         for group, stored in cached["type_options"].items():
