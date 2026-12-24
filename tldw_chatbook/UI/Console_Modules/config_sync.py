@@ -343,12 +343,19 @@ async def prepare_console_presentation_sync(screen: Any) -> bool:
 def _note_full_presentation_refusal(screen: Any, key: tuple | None) -> None:
     from .console_spend_projection import _same_readiness_key
 
-    # A switched chat or model starts its own replay schedule.
+    # A switched chat or model starts its own replay schedule. So does a lock
+    # another thread held at that instant (TASK-48721): a send's own threads
+    # refused a few FULLs in a row, and the doubled waits left "Waiting for
+    # reply" on screen for seconds while the reply streamed.
+    projection = getattr(screen, "_console_readiness_config_projection", None)
+    contended = getattr(projection, "contended", False)
+    if contended:
+        projection.contended = False
     previous = getattr(screen, "_console_warm_refused_key", None)
     refusals = getattr(screen, "_console_warm_refusals", 0)
     screen._console_warm_refused_key = key
     screen._console_warm_refusals = (
-        refusals + 1 if _same_readiness_key(key, previous) else 1
+        refusals + 1 if not contended and _same_readiness_key(key, previous) else 1
     )
 
 

@@ -532,17 +532,20 @@ async def test_moving_a_folder_into_a_collapsed_folder_shows_the_destinations_no
         # One choice, one mutation: nothing else was asked for.
         assert len(outcomes) == 1, outcomes
 
-        def destination_lists_its_notes() -> bool:
-            painted = _painted_list(host, screen)
-            return "▾ Study" in painted and all(
-                title in painted for title in STUDY_NOTES
+        def destination_lists_its_contents() -> bool:
+            # TASK-48721: after the move, Study's folders and its notes reload in
+            # two workers, and either can paint first ("Loading folders…" holds
+            # the other's place), so wait for both.
+            _, study, below = _painted_list(host, screen).partition("▾ Study")
+            return bool(study) and all(
+                row in below for row in ("Projects", *STUDY_NOTES)
             )
 
         await _wait(
             pilot,
-            destination_lists_its_notes,
+            destination_lists_its_contents,
             lambda: (
-                "Study's own notes under ▾ Study after the move: "
+                "Projects and Study's own notes under ▾ Study after the move: "
                 f"{_painted_list(host, screen)}"
             ),
         )

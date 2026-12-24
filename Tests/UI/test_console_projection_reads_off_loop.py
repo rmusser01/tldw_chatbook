@@ -1030,7 +1030,7 @@ class _CorePushScreen:
         return []
 
 
-def _hold_config_file_lock():
+def _hold_config_file_lock(limit=10):
     """Hold the config file lock on another thread; returns its release."""
     from tldw_chatbook import config
 
@@ -1039,7 +1039,7 @@ def _hold_config_file_lock():
     def hold():
         with config._config_file_lock():
             held.set()
-            release.wait(10)
+            release.wait(limit)
 
     holder = threading.Thread(target=hold)
     holder.start()
@@ -1915,6 +1915,71 @@ async def test_a_refused_full_sync_backs_off_and_renders_once_the_refusal_clears
             await until(lambda: len(armed) > seen, timeout=30)
             assert armed[seen][1] == pytest.approx(0.2), armed[seen:]
             refusing[0] = False
+
+
+@pytest.mark.asyncio
+@private_profile_test
+@pytest.mark.parametrize("busy", ["config_read", "display_check"])
+async def test_a_busy_lock_never_grows_the_refusal_backoff(request, monkeypatch, busy):
+    """TASK-48721: a lock another thread holds is not a lasting refusal.
+
+    A send's own threads take the config and storage locks many times a second.
+    A FULL that met one counted as another consecutive refusal, so a few in a
+    row waited 0.4, 0.8, 1.6, then 3.2 s. The run poll's ticks do not cut that
+    wait, so the status line kept "Waiting for reply" while the reply streamed.
+    """
+    from tldw_chatbook.Backup_Recovery import storage_admission as storage
+
+    host, gateway, _timeline = build()
+    async with host.run_test(size=(160, 45)) as pilot:
+        with eager_tasks():
+            console, _composer = await ready_console(host, pilot, gateway)
+            await pilot.pause(1.0)
+            refusing, _warms, _armed, fulls, _during, delays = _refused_warm_up(
+                monkeypatch, console
+            )
+            refusing[0] = False  # Only the held lock refuses here.
+            with monkeypatch.context() as contention:
+                if busy == "config_read":
+                    release = _hold_config_file_lock(limit=120)
+                else:
+                    real_status = spend._checked_display_status
+
+                    def status(projection):
+                        held, done = threading.Event(), threading.Event()
+
+                        def hold():
+                            with storage._lock:
+                                held.set()
+                                done.wait(30)
+
+                        holder = threading.Thread(target=hold)
+                        holder.start()
+                        assert held.wait(30)
+                        try:
+                            return real_status(projection)
+                        finally:
+                            done.set()
+                            holder.join(30)
+
+                    contention.setattr(spend, "_checked_display_status", status)
+
+                    def release():
+                        pass
+
+                try:
+                    console.run_worker(
+                        console._sync_native_console_chat_ui(),
+                        exclusive=True,
+                        group="console-sync",
+                    )
+                    await until(lambda: len(delays) >= 4, timeout=60)
+                finally:
+                    release()
+            assert delays[:4] == [True] * 4, (
+                f"a busy lock backed the whole-sync replay off: {delays[:4]}"
+            )
+            await until(lambda: bool(fulls) and fulls[-1][1] is True, timeout=30)
 
 
 @pytest.mark.asyncio
