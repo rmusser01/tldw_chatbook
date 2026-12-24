@@ -6,6 +6,7 @@ from typing import get_args
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Agents.workflow_support import make_workflow_request, plan_data
 from Tests.DB.test_workflow_attempts import (
     workflow_fixture as workflow_fixture,  # noqa: PLC0414
@@ -169,10 +170,9 @@ def test_decision_and_all_result_reservations_share_capacity(
 
 @pytest.mark.parametrize("status", get_args(WorkflowStatus))
 def test_only_terminal_workflows_allow_another_launch_in_the_chat(tmp_path, status):
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
     request = make_workflow_request(tmp_path)
-    with closing(AgentRunsDB(tmp_path / "lifecycle.db")) as db:
+    with closing(owned_agent_runs_db(tmp_path / "lifecycle.db")) as db:
         first = db.workflow_runs.create(request, launch_id="first")
         if status == "removed":
             first = db.workflow_runs.set_status(
@@ -215,16 +215,15 @@ def test_concurrent_new_launches_serialize_the_same_chat_predicate(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
     path = tmp_path / "concurrent.db"
-    with closing(AgentRunsDB(path)):
+    with closing(owned_agent_runs_db(path)):
         pass
     entered = Barrier(2)
     request = make_workflow_request(tmp_path)
 
     def create(launch):
-        with closing(AgentRunsDB(path)) as db:
+        with closing(owned_agent_runs_db(path)) as db:
             entered.wait(5)
             try:
                 return "created", db.workflow_runs.create(request, launch_id=launch).id
@@ -236,7 +235,7 @@ def test_concurrent_new_launches_serialize_the_same_chat_predicate(tmp_path):
         outcomes = list(workers.map(create, ("one", "two")))
     assert sorted(kind for kind, _ in outcomes) == ["created", "refused"]
     assert outcomes[0][1] == outcomes[1][1]
-    with closing(AgentRunsDB(path)) as db:
+    with closing(owned_agent_runs_db(path)) as db:
         rows = _rows(db)
         assert len(rows["workflow_runs"]) == len(rows["automatic_work_chains"]) == 1
         assert not rows["automatic_wake_attempts"]

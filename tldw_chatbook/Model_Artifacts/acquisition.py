@@ -42,6 +42,7 @@ from .fetch import (
     FetchValidators,
     stream_fetch,
 )
+from .descriptors import _validate_url
 from .leases import ArtifactLeaseTimeoutError, ArtifactOperationLease, LeaseMode
 from .maintenance import acquisition_call, staged_read
 from .service import (
@@ -55,7 +56,6 @@ from .service import (
     ArtifactRef,
     ArtifactStateError,
     ProvenanceClass,
-    _validate_url,
     closure_fingerprint,
 )
 

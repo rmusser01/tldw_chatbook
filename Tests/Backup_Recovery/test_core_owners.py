@@ -136,7 +136,7 @@ def test_schema_policy_matches_installed_store(core_store):
     assert policy.versions == (
         (owner._CURRENT_SCHEMA_VERSION, 4, 5, 6)
         if name == "prompts"
-        else tuple(range(100, 74, -1))
+        else tuple(range(101, 74, -1))
         if name == "chachanotes"
         else (10, 9)
         if name == "media"
@@ -148,7 +148,7 @@ def test_schema_policy_matches_installed_store(core_store):
     )
     assert policy.schema_sql[0] == (owner._CURRENT_SCHEMA_VERSION, actual)
     assert len(policy.schema_sql) == (
-        162
+        170
         if name == "chachanotes"
         else 2
         if name == "media"
@@ -170,6 +170,7 @@ def test_schema_policy_matches_installed_store(core_store):
             CHACHANOTES_REGIONS_V83_TO_V84_SQL,
             CHACHANOTES_RULES_V80_TO_V81_SQL,
             CHACHANOTES_SARGABLE_V78_TO_V79_SQL,
+            CHACHANOTES_V86_SCHEMAS,
             CHACHANOTES_V87_SCHEMAS,
             CHACHANOTES_V88_SCHEMAS,
             CHACHANOTES_V89_SCHEMAS,
@@ -179,6 +180,8 @@ def test_schema_policy_matches_installed_store(core_store):
             CHACHANOTES_V98_SCHEMAS,
             CHACHANOTES_V99_SCHEMAS,
             CHACHANOTES_V100_SCHEMAS,
+            CHACHANOTES_V101_SCHEMAS,
+            CHACHANOTES_MOBILE_V100_TO_V101_SQL,
             CHACHANOTES_CHECKPOINT_SCHEMAS,
             with_note_graph,
             without_note_graph,
@@ -194,7 +197,7 @@ def test_schema_policy_matches_installed_store(core_store):
         base = tuple((stamp, catalog) for stamp, catalog in policy.schema_sql if without_note_graph(catalog) == catalog)
         graphs = tuple((stamp, with_note_graph(catalog)) for stamp, catalog in base if stamp >= 90)
         assert policy.schema_sql == base + graphs
-        assert base[-62:] == tuple(
+        assert base[-66:] == tuple(
             (87, schema) for schema in CHACHANOTES_V87_SCHEMAS
         ) + tuple((88, schema) for schema in CHACHANOTES_V88_SCHEMAS) + tuple(
             (89, schema) for schema in CHACHANOTES_V89_SCHEMAS
@@ -207,7 +210,9 @@ def test_schema_policy_matches_installed_store(core_store):
         ) + tuple((98, schema) for schema in CHACHANOTES_V98_SCHEMAS) + tuple(
             (99, schema) for schema in CHACHANOTES_V99_SCHEMAS
         ) + tuple(
-            (100, schema) for schema in CHACHANOTES_V100_SCHEMAS[2:]
+            (100, schema) for schema in CHACHANOTES_V100_SCHEMAS
+        ) + tuple(
+            (101, schema) for schema in CHACHANOTES_V101_SCHEMAS[2:]
         )
         assert policy.migration_steps == (
             (76, 77, CHACHANOTES_NATIVE_V76_TO_V77_SQL),
@@ -225,6 +230,7 @@ def test_schema_policy_matches_installed_store(core_store):
             (88, 89, CHACHANOTES_DROP_RESPONSE_REVISION_V88_TO_V89_SQL),
             (89, 90, CHACHANOTES_TRACE_CALL_RUN_INDEX_V89_TO_V90_SQL),
             (90, 91, CHACHANOTES_SEQUENCE_LINEAGE_V90_TO_V91_SQL),
+            (100, 101, CHACHANOTES_MOBILE_V100_TO_V101_SQL),
         )
     elif name == "media":
         from tldw_chatbook.DB.recovery_core_schema import MEDIA_FILES_V9_TO_V10_SQL
@@ -988,6 +994,8 @@ def test_factory_discovery_and_schema_policy_are_runtime_independent(tmp_path):
             "tldw_chatbook.DB.workspace_sync_migration",
             "tldw_chatbook.DB.recovery_core",
             "tldw_chatbook.DB.recovery_core_schema",
+            "tldw_chatbook.DB.mobile_import_authority",
+            "tldw_chatbook.DB.private_sqlite_values",
             "tldw_chatbook.DB.recovery_goal_schema",
             "tldw_chatbook.DB.recovery_operations",
             "tldw_chatbook.DB.recovery_review_boundary_schema",
@@ -1020,6 +1028,7 @@ assert not home.exists()
         [
             sys.executable,
             "-I",
+            "-B",
             "-c",
             program,
             str(Path(__file__).resolve().parents[2]),

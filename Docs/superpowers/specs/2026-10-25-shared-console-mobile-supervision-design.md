@@ -1,10 +1,11 @@
 # Shared Console ownership and mobile agent supervision
 
 Date: 2026-10-25
-Status: Reviewed and accepted 2026-10-25; review corrections verified; implementation has not started
+Status: Accepted and implemented in PR #3345; software/browser UAT verified (physical phone/VPN and native-Console phase 2 remain out of scope).
 Task: [TASK-39433](../../../backlog/tasks/task-39433%20-%20Design-shared-Console-ownership-and-mobile-agent-supervision.md)
 Decision: [ADR-244](../../../backlog/decisions/244-shared-console-ownership-and-mobile-supervision.md)
 Implementation plan: [Shared Console mobile supervision](../plans/2026-10-25-shared-console-mobile-supervision-implementation.md)
+Delivery evidence: [Task11 qualification packet](../qa/2026-10-25-shared-console-mobile-supervision/README.md). Automated/emulated checks and physical phone/VPN qualification are recorded separately; this status does not claim release completion.
 
 ```text
 ADR required: yes

@@ -28270,3 +28270,13 @@ The same change reached a detached-recovery limit that a small upload could neve
 ### Read the created message ID from the home response
 
 During TASK-1602.16.12 the recurring Research test reported a missing message after downloading its attachments. Both native databases held the same new message and the same PNG. The test looked up the ID it had submitted. The ordinary server Chat create route allocates a server ID even when an ID is supplied, while versioned history requests have separate identity rules. The [timed exchange test](../../Tests/Sync_Interop/test_automatic_research_live.py) now reads the ID from the creation response before checking the Chatbook row and its original bytes.
+
+## Let the first scheduled sync poll finish before measuring typing
+
+Both storage checks on PR #3345 counted one SQLite helper during a 24-key
+burst. The six recorded frames ended at the database connection. A longer
+stack showed the Notes deletion poll opening the library on a worker, even
+on an unlinked profile. Moving the timer into the burst reproduced both
+failures locally. Wait for the real first poll to finish before seeding
+the transcript. Its activity flag is absent before the first poll, so a
+missing flag cannot establish completion.

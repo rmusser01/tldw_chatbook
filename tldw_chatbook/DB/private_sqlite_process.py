@@ -26,6 +26,7 @@ from tldw_chatbook.DB.private_sqlite_protocol import (
     PrepareResult,
     ProtocolError,
     SEQUENCE_FIELD,
+    VERSION,
     SHARED_OPERATION,
     encode_frame,
     is_tts_authority_refusal,
@@ -360,12 +361,13 @@ class HelperLease:
         try:
             frame = encode_frame(
                 {
-                    "version": 1,
+                    "version": VERSION,
                     "operation": operation,
                     "path": request.path,
                     "writable": request.writable,
                     "create_if_missing": request.create_if_missing,
                     "preserve_source_mode": request.preserve_source_mode,
+                    "require_private_mode": request.require_private_mode,
                 }
             )
         except ProtocolError:
@@ -537,7 +539,7 @@ class HelperLease:
             raise HelperPreDispatchTimeoutError() from None
         budget = OperationDeadline(time.monotonic() + remaining)
         return self._exchange(
-            encode_frame({"version": 1, "operation": operation}), operation, budget
+            encode_frame({"version": VERSION, "operation": operation}), operation, budget
         )
 
     def retain_terminal_owner(self) -> None:
@@ -645,7 +647,7 @@ class HelperLease:
                 if not self._failed:
                     try:
                         self._exchange(
-                            encode_frame({"version": 1, "operation": "close"}),
+                            encode_frame({"version": VERSION, "operation": "close"}),
                             "close",
                             normal,
                         )
@@ -853,7 +855,7 @@ def _settle(child: subprocess.Popen, *, orderly: bool) -> bool:
             try:
                 _round_trip(
                     child,
-                    encode_frame({"version": 1, "operation": "close"}),
+                    encode_frame({"version": VERSION, "operation": "close"}),
                     "close",
                     OperationDeadline(orderly_deadline),
                 )
@@ -1008,12 +1010,13 @@ class SharedPrepareHelper:
         if type(request) is not PrepareRequest:
             raise HelperProtocolError()
         payload = {
-            "version": 1,
+            "version": VERSION,
             "operation": "prepare",
             "path": request.path,
             "writable": request.writable,
             "create_if_missing": request.create_if_missing,
             "preserve_source_mode": request.preserve_source_mode,
+            "require_private_mode": request.require_private_mode,
         }
         try:
             # Include the widest sequence value so adding SEQUENCE_FIELD below
@@ -1110,7 +1113,7 @@ class SharedPrepareHelper:
             os.set_blocking(child.stdout.fileno(), False)
             opened = _round_trip(
                 child,
-                encode_frame({"version": 1, "operation": SHARED_OPERATION}),
+                encode_frame({"version": VERSION, "operation": SHARED_OPERATION}),
                 SHARED_OPERATION,
                 budget,
             )

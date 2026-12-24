@@ -69,7 +69,6 @@ from .UI.Navigation.shell_destinations import (
     iter_navigation_palette_commands,
     resolve_shell_route,
 )
-from .UI.Workbench.help import WorkbenchHelpPanel, WorkbenchHelpState
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     # Quoted-annotation-only names (the runtime imports stay lazy inside the
@@ -1086,6 +1085,7 @@ class DeveloperProvider(Provider):
     def show_keybindings(self) -> None:
         """Show a generated keybindings panel built from the app's BINDINGS."""
         try:
+            from .UI.Workbench.help import WorkbenchHelpPanel, WorkbenchHelpState
             state = WorkbenchHelpState(
                 route_id="keybindings",
                 title="App Keybindings",

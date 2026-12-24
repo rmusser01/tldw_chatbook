@@ -6707,35 +6707,53 @@ async def test_a_submission_we_cannot_track_fails_instead_of_queueing_forever(
 async def test_selected_identical_files_have_independent_library_records(
     tmp_path: Path,
 ) -> None:
-    """Shared original bytes must not collapse separately selected local files."""
+    """ADR-378 keeps distinct selected originals while sharing the stored bytes."""
     from tldw_chatbook.DB.media_originals import open_original, original_for
+    from tldw_chatbook.Media.local_media_reading_service import LocalMediaReadingService
 
     db = _make_db(tmp_path)
     app = _IngestRunnerHarness(db)
     body = "identical body " * 20
-    ids = set()
+    names = ("report.txt", "copy_of_report.txt")
+    ids = []
     async with app.run_test() as pilot:
-        for name in ("report.txt", "copy_of_report.txt"):
-            source = _write_text_file(tmp_path, name, body)
-            job = app.submit_library_ingest_job(source_path=str(source))
-            done = await _wait_for_job_state(
-                app, pilot, job.job_id, IngestJobState.DONE
-            )
+        for name in names:
+            selected = _write_text_file(tmp_path, name, body)
+            job = app.submit_library_ingest_job(source_path=str(selected))
+            done = await _wait_for_job_state(app, pilot, job.job_id, IngestJobState.DONE)
             assert done.media_id is not None
             assert done.progress["message"].startswith("Imported ")
-            ids.add(done.media_id)
-            row = db.get_media_by_id(done.media_id)
-            original = original_for(db, row["uuid"])
-            assert original is not None and original.filename == name
-            with open_original(db, original) as stream:
-                assert stream.read() == body.encode()
-        assert len(ids) == 2
+            ids.append(done.media_id)
         await _wait_for_runner_idle(app, pilot)
+
+    assert ids[0] != ids[1]
+    reader = LocalMediaReadingService(db)
+    for item_id, name in zip(ids, names, strict=True):
+        row = db.get_media_by_id(item_id)
+        stored = original_for(db, row["uuid"])
+        assert stored is not None and stored.filename == name
+        with open_original(db, stored) as stream:
+            assert stream.read() == body.encode()
+        original = reader.download_media_file(item_id)
+        assert original["filename"] == name
+        assert original["content"] == body.encode()
+    assert db.execute_query("SELECT count(*) FROM media_original_blobs").fetchone()[0] == 1
+
+
+@pytest.fixture
+def content_only_ingest(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Exercise the queue's content-only branch without acquiring originals.
+    # The selected-file branch is tested separately above.
+    monkeypatch.setattr(
+        "tldw_chatbook.app_ingest_queue.selected_original_for_job",
+        lambda origin, source: None,
+    )
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("content_only_ingest")
 async def test_parsed_only_duplicate_content_at_different_path_resolves_existing_media_id(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     """(task-2013) Byte-identical content at a DIFFERENT path takes the DB's
     duplicate-skip path (``add_media_with_keywords`` returns ``media_id=None``)
@@ -6743,11 +6761,6 @@ async def test_parsed_only_duplicate_content_at_different_path_resolves_existing
     resolve the EXISTING item's id -- so the row keeps "Open in Library" --
     and must say it was a duplicate instead of impersonating a fresh ingest.
     """
-    # Exercise the parsed-only path. Explicit local originals have separate identities.
-    monkeypatch.setattr(
-        "tldw_chatbook.app_ingest_queue.selected_original_for_job",
-        lambda origin, source: None,
-    )
     db = _make_db(tmp_path)
     body = "identical body " * 20
     first = _write_text_file(tmp_path, "report.txt", body)
@@ -6777,8 +6790,9 @@ async def test_parsed_only_duplicate_content_at_different_path_resolves_existing
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("content_only_ingest")
 async def test_parsed_only_duplicate_hash_lookup_db_error_keeps_job_done_without_media_id(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     """(task-2013, review follow-up) A ``DatabaseError`` from the hash-fallback
     lookup must not fail the job (the media row exists -- the DB deduped
@@ -6786,11 +6800,6 @@ async def test_parsed_only_duplicate_hash_lookup_db_error_keeps_job_done_without
     DONE, unlinked, still labelled a duplicate."""
     from tldw_chatbook.DB.Client_Media_DB_v2 import DatabaseError
 
-    # Exercise the parsed-only path. Explicit local originals have separate identities.
-    monkeypatch.setattr(
-        "tldw_chatbook.app_ingest_queue.selected_original_for_job",
-        lambda origin, source: None,
-    )
     db = _make_db(tmp_path)
     body = "identical body " * 20
     first = _write_text_file(tmp_path, "report.txt", body)
@@ -6801,7 +6810,10 @@ async def test_parsed_only_duplicate_hash_lookup_db_error_keeps_job_done_without
         first_job = app.submit_library_ingest_job(source_path=str(first))
         await _wait_for_job_state(app, pilot, first_job.job_id, IngestJobState.DONE)
 
+        lookups = []
+
         def _boom(_content_hash, **_kwargs):
+            lookups.append(_content_hash)
             raise DatabaseError("simulated lookup failure")
 
         db.get_media_by_hash = _boom
@@ -6810,6 +6822,7 @@ async def test_parsed_only_duplicate_hash_lookup_db_error_keeps_job_done_without
         second_done = await _wait_for_job_state(
             app, pilot, second_job.job_id, IngestJobState.DONE
         )
+        assert len(lookups) == 1
         assert second_done.media_id is None
         assert second_done.progress["message"].startswith("Already in Library")
 

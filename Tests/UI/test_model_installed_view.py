@@ -2702,9 +2702,12 @@ async def test_real_import_lease_timeout_offers_busy_retry_without_publication(
         async with app.run_test(size=(80, 24)) as pilot:
             view._begin_import(source)
             await _wait_until(pilot, lambda: not view._import_active)
+            # Retry mounts in the header before the nested inventory row
+            # finishes composing its own import action.
             await _wait_until(
                 pilot,
-                lambda: len(view.query("#installed-gguf-import-retry")) == 1,
+                lambda: len(view.query("#installed-gguf-import-retry")) == 1
+                and len(view.query(_MODEL_IMPORT_SELECTOR)) == 1,
             )
 
             expected = "The managed model store is busy. Retry shortly."

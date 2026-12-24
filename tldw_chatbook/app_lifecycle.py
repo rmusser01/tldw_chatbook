@@ -34,11 +34,6 @@ from tldw_chatbook.app_keep_alive import (
     retire_dead_pump,
 )
 from tldw_chatbook.app_service_wiring import TldwCli  # class proxy (see its docstring)
-from tldw_chatbook.app_shutdown import (
-    _drain_app_unmount_services,
-    begin_audio_shutdown,
-    observe_audio_shutdown,
-)
 from tldw_chatbook.Chat.console_runtime import dispose_console_runtime
 from tldw_chatbook.config import (
     get_cli_config_path,
@@ -50,10 +45,7 @@ from tldw_chatbook.DB.base_db import SqliteRetirementIncomplete
 from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.UI.Navigation.shell_destinations import get_shell_destination
-from tldw_chatbook.Utils.app_shutdown import (
-    arm_exit_watchdog,
-    unregister_running_app,
-)
+from tldw_chatbook.Utils.app_shutdown import arm_exit_watchdog, unregister_running_app
 from tldw_chatbook.Utils.persistent_diagnostics import persist_event
 from tldw_chatbook.Widgets.confirmation_dialog import (
     ConfirmationDialog,
@@ -247,6 +239,8 @@ class LifecycleMixin:
         return cancellation
 
     async def on_shutdown_request(self) -> None:  # Use the imported ShutdownRequest
+        from .app_shutdown import begin_audio_shutdown
+
         logging.info("--- App Shutdown Requested ---")
 
         self._shutting_down = True
@@ -833,6 +827,7 @@ class LifecycleMixin:
 
     async def _shutdown(self) -> None:
         """Fence mount admission and settle durable work before Textual closes screens."""
+        from .app_shutdown import begin_audio_shutdown
         from .app_startup import _release_console_tool_cost_loads
 
         self._exit = True
@@ -1078,6 +1073,8 @@ class LifecycleMixin:
 
     async def on_unmount(self) -> None:
         """Clean up logging resources on application exit."""
+        from .app_shutdown import _drain_app_unmount_services, begin_audio_shutdown
+
         begin_audio_shutdown(self)
 
         from .Backup_Recovery.storage_admission import unpin_profile_roots
@@ -1214,8 +1211,7 @@ class LifecycleMixin:
         # Stop all background services and threads
         await _drain_app_unmount_services(self, speech_cleanup_cancellation)
 
-        # Original cleanup code
-        if self._rich_log_handler:  # Ensure it's removed if it exists
+        if self._rich_log_handler:
             logging.getLogger().removeHandler(self._rich_log_handler)
             logging.info("RichLogHandler removed.")
 
@@ -1528,19 +1524,10 @@ class LifecycleMixin:
             if not db_path or str(db_path) == ":memory:":
                 return
             from tldw_chatbook.Workspaces.change_retention import (
-                run_retention_for_app,
+                run_retention_with_app_owner,
             )
 
-            def retained_cleanup():
-                from tldw_chatbook.Backup_Recovery.activation import execution_scope
-
-                with execution_scope(
-                    ("db.agent_runs",), Path(db_path).parent / "agent_runs.db"
-                ) as allowed:
-                    if allowed:
-                        run_retention_for_app(db_path)
-
-            await asyncio.to_thread(retained_cleanup)
+            await asyncio.to_thread(run_retention_with_app_owner, self, db_path)
         except Exception:  # noqa: BLE001 -- retention must never surface to the UI
             self.loguru_logger.opt(exception=True).warning(
                 "Change-review retention pass failed"
@@ -1975,6 +1962,8 @@ class LifecycleMixin:
                     except Exception:
                         pass
                     return
+            from .app_shutdown import begin_audio_shutdown
+
             self._shutting_down = True
             begin_audio_shutdown(self)
             from .UI.Console_Modules import view_workers
@@ -2146,6 +2135,8 @@ class LifecycleMixin:
 
     async def _cleanup_audio_for_quit(self) -> None:
         """Stop and release app-owned audio before the final exit."""
+        from .app_shutdown import observe_audio_shutdown
+
         await observe_audio_shutdown(self, 0.5)
 
     @staticmethod

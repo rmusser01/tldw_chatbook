@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-14  
 **Task:** [TASK-45706](../../../backlog/tasks/task-45706%20-%20Add-ratcheted-static-type-checking-gate-to-CI.md)  
-**ADR:** [ADR-414](../../../backlog/decisions/414-static-typecheck-gate.md) (`backlog/decisions/414-static-typecheck-gate.md`)  
+**ADR:** [ADR-429](../../../backlog/decisions/429-static-typecheck-gate.md) (`backlog/decisions/429-static-typecheck-gate.md`)
 **Status:** Proposed for review
 
 ---
@@ -34,7 +34,7 @@
 Update `[tool.mypy]` in `pyproject.toml`:
 
 ```toml
-# Typecheck gate (TASK-45706, ADR-414): syntax/uncoded errors must stay at zero;
+# Typecheck gate (TASK-45706, ADR-429): syntax/uncoded errors must stay at zero;
 # remaining errors in gated layers are ratcheted per file via
 # Tests/lint/mypy_baseline.tsv. CI pins mypy==2.3.0 (see .github/workflows/lint.yml).
 [tool.mypy]
@@ -95,7 +95,7 @@ exclude = [
    - Any hard-zero error ALWAYS fails both normal checks and `--update-baseline`, and is rejected if hand-edited into `mypy_baseline.tsv`.
    - Baseline file `Tests/lint/mypy_baseline.tsv`:
      ```text
-     # mypy per-file ratchet baseline (TASK-45706; ADR-414 backlog/decisions/414-static-typecheck-gate.md)
+     # mypy per-file ratchet baseline (TASK-45706; ADR-429 backlog/decisions/429-static-typecheck-gate.md)
      # generated with: mypy 2.3.0
      # platform: linux; python_version: 3.12; no_site_packages: true
      # format: <posix_rel_path>\t<error_code>\t<count>

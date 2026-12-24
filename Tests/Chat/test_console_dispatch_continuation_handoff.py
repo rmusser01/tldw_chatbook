@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Chat.test_console_dispatch_recovery import (
     _acceptance,
     _database,
@@ -61,7 +62,6 @@ from tldw_chatbook.Chat.thinking_blocks import (
     ThinkingEnvelope,
     dump_thinking_blocks_json,
 )
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.Sync_Interop.chat_outbox_producer import (
     ChatSyncV2OutboxProducer,
 )
@@ -513,7 +513,7 @@ def test_agent_service_wires_the_exact_dispatch_owner_into_handoff(
 
     monkeypatch.setattr(agent_service_module, "run_agent_loop", exercise_real_callback)
     service = AgentService(
-        db=AgentRunsDB(tmp_path / "agent-runs.sqlite", client_id="task16"),
+        db=owned_agent_runs_db(tmp_path / "agent-runs.sqlite", client_id="task16"),
         registry=ToolCatalogRegistry(),
         chat_call=lambda **_kwargs: pytest.fail("provider must be driven by loop"),
         persist_provider_continuation=partial(
@@ -1089,7 +1089,7 @@ async def test_custom_selected_identity_survives_actual_console_handoff(
         gateway = Gateway(config_provider=dict, environ={})
     chat = CharactersRAGDB(str(tmp_path / "chat.db"), client_id="identity")
     store = ConsoleChatStore(persistence=ChatPersistenceService(chat))
-    runs = AgentRunsDB(tmp_path / "runs.db", client_id="identity")
+    runs = owned_agent_runs_db(tmp_path / "runs.db", client_id="identity")
     bridge = ConsoleAgentBridge(
         agent_runs_db=runs, store=store, provider_gateway=gateway
     )
@@ -1320,7 +1320,7 @@ async def test_custom_selected_identity_survives_actual_console_handoff(
     store, restored_id = _restored_store(chat, conversation_id)
     session = store._session_or_raise(restored_id)
     assert _checkpoint_count(chat) == 0
-    runs = AgentRunsDB(tmp_path / "runs-reopened.db", client_id="identity-reopened")
+    runs = owned_agent_runs_db(tmp_path / "runs-reopened.db", client_id="identity-reopened")
     gateway = Gateway(config_provider=dict, environ={})
     bridge = ConsoleAgentBridge(
         agent_runs_db=runs, store=store, provider_gateway=gateway
@@ -1602,7 +1602,7 @@ async def test_normal_console_multiple_native_rounds(
         trace_shadow_sink=shadows.append,
     )
     store = ConsoleChatStore(persistence=ChatPersistenceService(chat))
-    runs = AgentRunsDB(tmp_path / "runs.db", client_id="diagnosis")
+    runs = owned_agent_runs_db(tmp_path / "runs.db", client_id="diagnosis")
     bridge = ConsoleAgentBridge(
         agent_runs_db=runs, store=store, provider_gateway=gateway
     )

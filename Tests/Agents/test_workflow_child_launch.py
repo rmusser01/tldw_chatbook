@@ -4,6 +4,7 @@ import time
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Agents.test_workflow_task_scope import (
     task_host as task_host,  # noqa: PLC0414
 )
@@ -11,14 +12,13 @@ from tldw_chatbook.Agents.agent_service import AgentService, WorkflowChildWait
 from tldw_chatbook.Agents.execution_capacity import RuntimeCapacity
 from tldw_chatbook.Agents.fleet_coordinator import FleetCoordinator
 from tldw_chatbook.Agents.tool_catalog import BuiltinToolProvider, ToolCatalogRegistry
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
 pytestmark = pytest.mark.bootstrap_profile
 
 
 @pytest.fixture
 def service(tmp_path):
-    db = AgentRunsDB(tmp_path / "runs.db", client_id="test")
+    db = owned_agent_runs_db(tmp_path / "runs.db", client_id="test")
     registry = ToolCatalogRegistry()
     registry.register_provider(BuiltinToolProvider())
     service = AgentService(

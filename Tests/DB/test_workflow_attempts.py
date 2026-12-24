@@ -4,6 +4,7 @@ from contextlib import closing
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.DB.test_workflow_runs import planned
 
 pytestmark = pytest.mark.bootstrap_profile
@@ -12,13 +13,12 @@ pytestmark = pytest.mark.bootstrap_profile
 @pytest.fixture(name="workflow")
 def workflow_fixture(tmp_path, monkeypatch):
     from tldw_chatbook.Agents import automatic_work_runtime, run_log
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.DB.automatic_work import AutomaticWorkLedger
 
     setting = lambda key, default: True if key == "workflow_runs_enabled" else default
     monkeypatch.setattr(run_log, "_setting", setting)
     monkeypatch.setattr(automatic_work_runtime, "_setting", setting)
-    with closing(AgentRunsDB(tmp_path / "attempts.db")) as db:
+    with closing(owned_agent_runs_db(tmp_path / "attempts.db")) as db:
         clock = [1000.0, 0.0]
         db.automatic_work = AutomaticWorkLedger(
             db, wall_clock=lambda: clock[0], monotonic_clock=lambda: clock[1]

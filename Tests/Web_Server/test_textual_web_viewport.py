@@ -127,10 +127,9 @@ def test_textual_serve_resize_patch_forces_full_terminal_repaint():
     assert patched != upstream
 
 
-def test_textual_serve_resize_patch_keeps_upstream_gpu_renderers():
-    """task-33130: nulling the addons forced xterm's DOM renderer, which
-    turned every forced repaint into a full-screen DOM rebuild (~44k added
-    nodes measured for one click). Upstream's WebGL/Canvas renderers stay."""
+def test_textual_serve_resize_patch_keeps_canvas_without_transient_webgl():
+    """Keep the actual Canvas renderer (TASK-33130) without paying for
+    a discarded WebGL context on each desktop handoff."""
     upstream = (
         "before this.webglAddon=new p.WebglAddon,this.terminal.loadAddon(this.webglAddon),"
         "this.canvasAddon=new m.CanvasAddon,this.terminal.loadAddon(this.canvasAddon),"
@@ -142,10 +141,18 @@ def test_textual_serve_resize_patch_keeps_upstream_gpu_renderers():
 
     patched = serve.patch_textual_serve_viewport_js(upstream)
 
-    assert "new p.WebglAddon" in patched
-    assert "new m.CanvasAddon" in patched
+    assert "new p.WebglAddon" not in patched
+    assert "this.terminal.loadAddon(this.webglAddon)" not in patched
+    assert patched.count(
+        "this.canvasAddon=new m.CanvasAddon,this.terminal.loadAddon(this.canvasAddon),"
+    ) == 1
     assert "this.webglAddon=null" not in patched
     assert "this.canvasAddon=null" not in patched
+    assert serve.patch_textual_serve_viewport_js(patched) == patched
+    ambiguous = upstream + serve._TEXTUAL_SERVE_CANVAS_RENDERERS
+    assert serve.patch_textual_serve_viewport_js(ambiguous) == ambiguous
+    changed = upstream + ";this.webglAddon.dispose()"
+    assert serve.patch_textual_serve_viewport_js(changed) == changed
 
 
 def test_textual_serve_resize_patch_gates_send_size_on_grid_changes():

@@ -4056,7 +4056,30 @@ async def test_console_navigation_resume_retains_collapsed_composer():
         assert composer.collapsed is True
 
 
-def test_resume_wiring_injects_agent_markers_from_agent_runs_db(tmp_path):
+@pytest.fixture
+async def resume_marker_screen(tmp_path):
+    """Seed the same sibling database and execution owner the screen will use."""
+    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+
+    screen = ChatScreen(_build_test_app())
+    screen.app_instance.chachanotes_db = SimpleNamespace(
+        db_path=str(tmp_path / "chacha.db")
+    )
+    runtime = screen._console_runtime()
+    path = tmp_path / "agent_runs.db"
+    try:
+        runs = AgentRunsDB(
+            path, client_id="t", execution_owner=runtime.ensure_execution_owner(path)
+        )
+        try:
+            yield screen, runs
+        finally:
+            runs.close()
+    finally:
+        await runtime.dispose()
+
+
+def test_resume_wiring_injects_agent_markers_from_agent_runs_db(resume_marker_screen):
     """Plan-B final-review Medium-1: the ChatScreen-level wiring
     (`_inject_resume_agent_markers`) must re-derive TOOL markers from the
     real sibling `AgentRunsDB` the same way `_ensure_console_agent_bridge`
@@ -4068,13 +4091,8 @@ def test_resume_wiring_injects_agent_markers_from_agent_runs_db(tmp_path):
     id-anchored placement path -- not the ordinal fallback that would
     coincidentally land the block in the same place for a single-run,
     single-reply conversation."""
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
-    screen = ChatScreen(_build_test_app())
-    screen.app_instance.chachanotes_db = SimpleNamespace(
-        db_path=str(tmp_path / "chacha.db")
-    )
-    runs_db = AgentRunsDB(tmp_path / "agent_runs.db", client_id="t")
+    screen, runs_db = resume_marker_screen
     primary_id = runs_db.create_run(
         conversation_id="conv-x",
         agent_kind="primary",

@@ -45,6 +45,7 @@ import uuid
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from os import stat_result
 from pathlib import Path
 import threading
 import logging
@@ -66,6 +67,8 @@ from typing import (
 )
 
 if TYPE_CHECKING:
+    from typing import NotRequired, TypedDict
+
     from tldw_chatbook.DB.learning_repository import LearningRepository
     from tldw_chatbook.Character_Chat.portrait_compositing import (
         PortraitCompositionRecipe,
@@ -84,6 +87,16 @@ if TYPE_CHECKING:
         ArtifactSummary,
         ReadDirection,
     )
+
+    class _ConnectionOptions(TypedDict):
+        read_only: bool
+        must_exist: bool
+        detect_types: int
+        check_same_thread: bool
+        timeout: float
+        operation_deadline: NotRequired[float]
+        factory: type[sqlite3.Connection]
+
 from loguru import logger
 
 from tldw_chatbook.DB import declare_store
@@ -122,6 +135,7 @@ from tldw_chatbook.Backup_Recovery.participants import (
     core_operation,
     register_core_connection,
 )
+from .mobile_preview_lineage import _existing_preview_target, _reject_preview_connection
 from .private_sqlite import backup_connection_to_private, connect_private_sqlite
 from .private_sqlite_process import HelperTimeoutError
 from .base_db import (
@@ -723,6 +737,7 @@ class ConsoleLibraryMigrationSeed:
     "db.chachanotes.primary",
     closer="close_connection",
     finite_closer="retire_finite_worker_connection",
+    read_only_policy="db.chachanotes.read",
 )
 class CharactersRAGDB:
     """
@@ -750,7 +765,7 @@ class CharactersRAGDB:
         db_path_str (str): String representation of the database path for SQLite connection.
     """
 
-    _CURRENT_SCHEMA_VERSION = 100  # ADR-400: passive Research Chat history.
+    _CURRENT_SCHEMA_VERSION = 101  # ADR-244: mobile consolidation receipts after Research Chat.
     _SCHEMA_NAME = "rag_char_chat_schema"  # Used for the db_schema_version table
     _ALLOWED_CONVERSATION_STATES = ("in-progress", "resolved", "backlog", "non-viable")
     _DEFAULT_CONVERSATION_STATE = "in-progress"
@@ -2835,6 +2850,8 @@ DELETE FROM keywords
         client_id: str,
         check_integrity_on_startup: bool = False,
         console_library_migration_seed: ConsoleLibraryMigrationSeed | None = None,
+        *,
+        _read_only: bool = False,
     ):
         """
         Initializes the CharactersRAGDB instance.
@@ -2866,6 +2883,7 @@ DELETE FROM keywords
                                   a critical error.
             SchemaError: If schema migration or versioning issues occur.
         """
+        self._read_only = _read_only
         if isinstance(db_path, Path):
             self.is_memory_db = False
             self.db_path = lexical_path(db_path)
@@ -2900,7 +2918,24 @@ DELETE FROM keywords
         self._sync_schema_version = 0
         try:
             self._opening_schema = True
-            self._initialize_schema()
+            if self._read_only:
+                if self.is_memory_db:
+                    raise ValueError("Read-only inspection requires an existing file.")
+                from .chachanotes_history import installed_history
+
+                with self.transaction() as cursor:
+                    version = self._get_db_version(cursor.connection)
+                    if version != self._CURRENT_SCHEMA_VERSION:
+                        raise SchemaError("Existing database schema is incompatible.")
+                    history = installed_history(cursor.connection, version)
+                    if history in ("checkpoint", "merged"):
+                        self._sync_schema_version = version
+            else:
+                target = _existing_preview_target(self.db_path_str)
+                if target is not None:
+                    with core_operation(self):
+                        _reject_incompatible_preview_target(*target)
+                self._initialize_schema()
             self._opening_schema = False
             if getattr(self, "_enable_wal_after_schema", False):
                 self.get_connection().execute("PRAGMA journal_mode=WAL").fetchall()
@@ -2947,8 +2982,13 @@ DELETE FROM keywords
                 f"Unexpected database initialization error: {exc}"
             ) from exc
 
+    @classmethod
+    def open_read_only(cls, db_path: Path) -> "CharactersRAGDB":
+        """Read an existing current store without creating or migrating it."""
+        return cls(db_path, client_id="canonical-reader", _read_only=True)
+
     def _install_replica_connection_guards(self, conn: sqlite3.Connection) -> None:
-        if self._sync_schema_version >= 96:
+        if self._sync_schema_version >= 96 and not self._read_only:
             from .chachanotes_chat_capture import install_chat_capture
 
             install_chat_capture(self, conn)
@@ -3070,21 +3110,28 @@ DELETE FROM keywords
 
             if not conn:
                 try:
-                    conn = connect_private_sqlite(
-                        "db.chachanotes.primary",
-                        self.db_path_str,
+                    connect_options: _ConnectionOptions = dict(
+                        read_only=self._read_only,
+                        must_exist=self._read_only,
                         detect_types=sqlite3.PARSE_DECLTYPES | sqlite3.PARSE_COLNAMES,
                         check_same_thread=False,  # Required for threading.local approach
                         timeout=15
                         if operation_deadline is None
                         else max(0.0, operation_deadline - time.monotonic()),
-                        **(
-                            {"operation_deadline": operation_deadline}
-                            if operation_deadline is not None
-                            else {}
-                        ),
                         factory=_QuiescentSQLiteConnection,
                     )
+                    if operation_deadline is not None:
+                        connect_options["operation_deadline"] = operation_deadline
+                    if self._read_only:
+                        conn = connect_private_sqlite(
+                            "db.chachanotes.read", self.db_path_str, **connect_options
+                        )
+                    else:
+                        conn = connect_private_sqlite(
+                            "db.chachanotes.primary",
+                            self.db_path_str,
+                            **connect_options,
+                        )
                     opened_here = True
                     if not isinstance(conn, _QuiescentSQLiteConnection):
                         raise RuntimeError("quiescent_connection_factory")
@@ -3109,7 +3156,7 @@ DELETE FROM keywords
                         conn.set_progress_handler(
                             lambda: int(time.monotonic() >= operation_deadline), 100
                         )
-                    if not self.is_memory_db:
+                    if not self.is_memory_db and not self._read_only:
                         # Finish the statement: an active journal_mode PRAGMA is
                         # a writer that refuses every later COMMIT on this
                         # connection if anything retains its cursor.
@@ -8214,33 +8261,10 @@ DELETE FROM keywords
 
     def _migrate_from_v84_to_v85(self, conn: sqlite3.Connection) -> None:
         """Add local archive chronology while retaining shared sync events."""
-        self._require_migration_entry_version(conn, 84, "V84→V85")
-        migration_path = (
-            Path(__file__).parent
-            / "migrations"
-            / "chachanotes_v84_to_v85_archive_chronology.sql"
-        )
-        try:
-            with self.transaction(immediate=True) as cursor:
-                self._execute_migration_statements(
-                    cursor, migration_path.read_text(encoding="utf-8"), "V84→V85"
-                )
-                updated = cursor.execute(
-                    "UPDATE db_schema_version SET version = 85 "
-                    "WHERE schema_name = ? AND version = 84",
-                    (self._SCHEMA_NAME,),
-                )
-                if updated.rowcount != 1:
-                    raise SchemaError(
-                        "Archive chronology migration version update failed"
-                    )
-            if self._get_db_version(conn) != 85:
-                raise SchemaError("Archive chronology migration version check failed")
-        except (OSError, sqlite3.Error, CharactersRAGDBError, SchemaError) as exc:
-            raise SchemaError(
-                f"Migration from V84 to V85 failed for '{self._SCHEMA_NAME}': "
-                f"{type(exc).__name__}"
-            ) from exc
+        from . import chachanotes_recent_migrations
+
+        path = Path(__file__).parent / "migrations" / "chachanotes_v84_to_v85_archive_chronology.sql"
+        return chachanotes_recent_migrations._migrate_from_v84_to_v85(self, conn, path)
 
     def _migrate_from_v74_to_v75(self, conn: sqlite3.Connection) -> None:
         """Retain machine continuation dedup independently of checkpoints."""
@@ -8306,83 +8330,19 @@ DELETE FROM keywords
 
     def _migrate_from_v83_to_v84(self, conn: sqlite3.Connection) -> None:
         """Install independent source-bound regions and optional applied provenance."""
-        self._require_migration_entry_version(conn, 83, "V83→V84")
-        path = (
-            Path(__file__).parent
-            / "migrations"
-            / "chachanotes_v83_to_v84_portrait_regions.sql"
-        )
-        try:
-            with self.transaction() as cursor:
-                self._execute_migration_statements(
-                    cursor, path.read_text(encoding="utf-8"), "V83→V84"
-                )
-                changed = cursor.execute(
-                    "UPDATE db_schema_version SET version=84 WHERE schema_name=? AND version=83",
-                    (self._SCHEMA_NAME,),
-                )
-                if changed.rowcount != 1:
-                    raise SchemaError("V83→V84 version update failed")
-        except (OSError, sqlite3.Error, CharactersRAGDBError) as exc:
-            raise SchemaError(f"Migration V83→V84 failed: {type(exc).__name__}") from exc
+        self._run_sql_step(conn, 83, Path(__file__).parent / "migrations" / "chachanotes_v83_to_v84_portrait_regions.sql")
 
 
     def _migrate_from_v82_to_v83(self, conn: sqlite3.Connection) -> None:
         """Install source-bound local portrait sets without sync triggers."""
-        self._require_migration_entry_version(conn, 82, "V82→V83")
-        path = (
-            Path(__file__).parent
-            / "migrations"
-            / "chachanotes_v82_to_v83_portrait_performance.sql"
-        )
-        try:
-            with self.transaction() as cursor:
-                self._execute_migration_statements(
-                    cursor, path.read_text(encoding="utf-8"), "V82→V83"
-                )
-                changed = cursor.execute(
-                    "UPDATE db_schema_version SET version=83 WHERE schema_name=? AND version=82",
-                    (self._SCHEMA_NAME,),
-                )
-                if changed.rowcount != 1:
-                    raise SchemaError("V82→V83 version update failed")
-        except (OSError, sqlite3.Error, CharactersRAGDBError) as exc:
-            raise SchemaError(f"Migration V82→V83 failed: {type(exc).__name__}") from exc
+        self._run_sql_step(conn, 82, Path(__file__).parent / "migrations" / "chachanotes_v82_to_v83_portrait_performance.sql")
 
     def _migrate_from_v81_to_v82(self, conn: sqlite3.Connection) -> None:
         """Permit immutable sibling ties while preserving one root per Canvas."""
-        self._require_migration_entry_version(conn, 81, "V81→V82")
-        path = (
-            Path(__file__).parent
-            / "migrations"
-            / "chachanotes_v81_to_v82_canvas_sibling_sequences.sql"
-        )
-        try:
-            with self.transaction() as cursor:
-                predecessor = cursor.execute(
-                    "SELECT sql FROM sqlite_master WHERE type = 'index' "
-                    "AND name = 'idx_canvas_revisions_canvas_sequence'"
-                ).fetchone()
-                if predecessor is None or predecessor[0] != (
-                    "CREATE UNIQUE INDEX idx_canvas_revisions_canvas_sequence\n"
-                    "  ON canvas_revisions(canvas_id, sequence)"
-                ):
-                    raise SchemaError("incompatible Canvas sequence predecessor schema")
-                self._execute_migration_statements(
-                    cursor, path.read_text(encoding="utf-8"), "V81→V82"
-                )
-                updated = cursor.execute(
-                    "UPDATE db_schema_version SET version = 82 WHERE schema_name = ? AND version = 81",
-                    (self._SCHEMA_NAME,),
-                )
-                if updated.rowcount != 1:
-                    raise SchemaError("V81→V82 version update failed")
-            if self._get_db_version(conn) != 82:
-                raise SchemaError("V81→V82 version check failed")
-        except (OSError, sqlite3.Error, CharactersRAGDBError, SchemaError) as exc:
-            raise SchemaError(
-                f"Migration V81→V82 failed: {type(exc).__name__}"
-            ) from exc
+        from . import chachanotes_recent_migrations
+
+        path = Path(__file__).parent / "migrations" / "chachanotes_v81_to_v82_canvas_sibling_sequences.sql"
+        return chachanotes_recent_migrations._migrate_from_v81_to_v82(self, conn, path)
 
     def _migrate_from_v80_to_v81(self, conn: sqlite3.Connection) -> None:
         """Install native local rules without adding sync or metadata payloads."""
@@ -8648,7 +8608,11 @@ DELETE FROM keywords
                          or if any step in schema application/migration fails.
             CharactersRAGDBError: For unexpected errors during schema initialization.
         """
-        from .chachanotes_history import installed_history, migrate_installed_history
+        from .chachanotes_history import (
+            CHACHANOTES_CURRENT_VERSION,
+            installed_history,
+            migrate_installed_history,
+        )
 
         conn = self.get_connection()
         current_initial_version = 0
@@ -8676,7 +8640,7 @@ DELETE FROM keywords
                 # read this method's docstring first.
 
                 if current_db_version == target_version:
-                    if 90 <= current_db_version <= 100:
+                    if 90 <= current_db_version <= CHACHANOTES_CURRENT_VERSION:
                         history = installed_history(conn, current_db_version)
                         if history in ("checkpoint", "merged"):
                             self._sync_schema_version = current_db_version
@@ -8787,7 +8751,7 @@ DELETE FROM keywords
                     current_db_version = self._get_db_version(conn)
 
                 while current_db_version < target_version:
-                    if 90 <= current_db_version <= 99:
+                    if 90 <= current_db_version < CHACHANOTES_CURRENT_VERSION:
                         migrate_installed_history(self, conn, current_db_version, target_version)
                         current_db_version = self._get_db_version(conn)
                         continue
@@ -23053,3 +23017,30 @@ _CONSOLE_BROWSER_NOTES_RETIREMENT_SOURCE = (
         )
     ),
 )
+
+
+def reject_incompatible_preview(db_path: str | Path) -> None:
+    """Refuse unmerged preview metadata before any schema-ready writer access."""
+    target = _existing_preview_target(db_path)
+    if target is not None:
+        _reject_incompatible_preview_target(*target)
+
+
+def _reject_incompatible_preview_target(selected: Path, identity: stat_result) -> None:
+    from .private_sqlite import connect_private_sqlite
+
+    deadline = time.monotonic() + 60.0
+    connection = connect_private_sqlite(
+        "db.chachanotes.read",
+        selected,
+        read_only=True,
+        must_exist=True,
+        immutable=False,
+        expected_identity=identity,
+        operation_deadline=deadline,
+        timeout=5.0,
+    )
+    try:
+        _reject_preview_connection(connection, "chat", deadline)
+    finally:
+        connection.close()

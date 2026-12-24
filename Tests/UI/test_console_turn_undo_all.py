@@ -11,6 +11,7 @@ import pytest
 from textual.widgets import Button, Static
 
 import tldw_chatbook.UI.Screens.chat_screen as chat_screen_module
+from Tests.agent_runs_owner import owned_agent_runs_db
 from tldw_chatbook.UI.Console_Modules import review_selection
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_change_review_screen import click_modal_button
@@ -21,7 +22,6 @@ from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
 )
 from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.UI.Screens.change_review_screen import ChangeRevertConfirmModal
 from tldw_chatbook.Workspaces.change_review_provider import (
     AgentRunsChangeReviewProvider,
@@ -396,7 +396,7 @@ async def test_mounted_turn_card_confirms_cancels_then_undoes_real_files_off_thr
     target.write_text("before\n")
     service = ShadowRepoService(data_dir=tmp_path / "appdata")
     tracker = ChangeTurnTracker(service=service)
-    db = AgentRunsDB(tmp_path / "runs.db", client_id="turn-undo-test")
+    db = owned_agent_runs_db(tmp_path / "runs.db", client_id="turn-undo-test")
     run_id = db.create_run(conversation_id=conversation_id, agent_kind="primary")
     _record_real_turn(db, tracker, root, run_id)
 

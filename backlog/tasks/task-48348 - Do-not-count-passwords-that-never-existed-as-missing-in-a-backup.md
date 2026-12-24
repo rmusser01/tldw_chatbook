@@ -14,7 +14,7 @@ labels:
 priority: medium
 references:
 - tldw_chatbook/Backup_Recovery/credentials.py
-- tldw_chatbook/Chat/citation_trace_identity.py
+- tldw_chatbook/DB/citation_fingerprint_policy.py
 - Docs/Backup-and-Recovery.md
 ---
 
@@ -52,7 +52,7 @@ An empty credential slot now counts as missing only if the stored data depends o
 
 **Change.**
 - `credentials.py`, `_capture_owned`: a slot without a named `keyring:` entry is `optional`. An empty one leaves neither a record nor an issue; a filled one is saved as before; an unreadable one is still reported.
-- Citation key: `optional` while no stored row depends on it. The query behind `CitationTraceRepository.fingerprint_bearing_rows_exist` moved unchanged to `citation_trace_identity.fingerprint_bearing_rows_exist`, which needs no app database class; the repository calls it, so there is still one rule. The size row of the repository module went down with it.
+- Citation key: `optional` while no stored row depends on it. The query behind `CitationTraceRepository.fingerprint_bearing_rows_exist` moved to `DB/citation_fingerprint_policy.fingerprint_bearing_rows_exist` (placed there when PR 3345 landed the same extraction), which needs no app database class; the repository calls it, so there is still one rule. The size row of the repository module went down with it.
 - `capture.py` and `replacement.py`: a backup and a safety copy are refused only for an issue that was not acknowledged, as the Replace already does for its archive. They asked for an exact match before, so a script that acknowledges the old lines by name would have started to fail. This was not in the plan; the first review found it. A list that leaves one issue out is still refused, and a test now says so.
 - Guide: `Docs/Backup-and-Recovery.md` says what is not listed, and what a locked keyring means.
 

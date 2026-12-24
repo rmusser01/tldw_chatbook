@@ -261,7 +261,8 @@ def test_genuine_v71_preserves_archived_rows_columns_indexes_and_triggers(
         # response-rules cleanup trigger (v80->v81, d24c4c04b2), ADR-166's
         # archive chronology (v84->v85, dd8d60c9e8: the `archived_at` column,
         # one index and a rewritten `conversations_sync_update`), and the
-        # prompt mix-ins' `conversations_ad` rewrite (v85->v86, 7970fbcada).
+        # prompt mix-ins' `conversations_ad` rewrite (v85->v86, 7970fbcada),
+        # and Chat replica intent triggers (v95->v96).
         # The later statements are read from their shipped migration files.
         # Strip exactly the sargable row and the v72 preservation guarantee
         # still pins everything else.

@@ -583,16 +583,22 @@ def _run_arm(
     from tldw_chatbook.Chat.console_agent_bridge import _StreamingModelAdapter
     from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
     from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.Chat.console_execution_owner import ConsoleExecutionOwner
     from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderStreamSignals
     from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.MCP.permission_store import EffectiveToolState
     from tldw_chatbook.Tools.workspace_tool_executor import WorkspaceToolExecutor
 
-    with tempfile.TemporaryDirectory(prefix="tldw-bulk-reader-") as temp_name:
+    with (
+        tempfile.TemporaryDirectory(prefix="tldw-bulk-reader-") as temp_name,
+        ConsoleExecutionOwner.acquire(Path(temp_name) / "runs.sqlite") as owner,
+    ):
         scratch = Path(temp_name)
         workspace = scratch / "workspace"
         source_metadata = materialize_case(case, workspace)
-        db = AgentRunsDB(scratch / "runs.sqlite", client_id="bulk-reader-evaluation")
+        db = AgentRunsDB(
+            scratch / "runs.sqlite", client_id="bulk-reader-evaluation", execution_owner=owner
+        )
         try:
             preset = dataclasses.replace(BULK_READER_PRESET, model=worker_model)
             db.create_agent_definition(preset)

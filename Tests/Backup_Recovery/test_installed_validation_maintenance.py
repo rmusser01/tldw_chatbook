@@ -74,12 +74,25 @@ def test_actual_validation_keeps_native_writer_blocked_until_callback_retires(
     if kind == "sqlite":
         original = private_sqlite.open_recovery_validation
 
-        def checked(owner, path, *, writable, **options):
-            # The installed SQLite validator also passes with_restrictions and
-            # cancel; forward them unchanged.
+        def checked(
+            owner,
+            path,
+            *,
+            writable,
+            with_restrictions=False,
+            cancel=None,
+            _custody=None,
+        ):
             barrier(path)
             assert not writable
-            return original(owner, path, writable=writable, **options)
+            return original(
+                owner,
+                path,
+                writable=writable,
+                with_restrictions=with_restrictions,
+                cancel=cancel,
+                _custody=_custody,
+            )
 
         monkeypatch.setattr(private_sqlite, "open_recovery_validation", checked)
     else:

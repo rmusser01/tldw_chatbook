@@ -96,6 +96,7 @@ def test_app_constructs_exactly_one_cutover_runtime_after_notes_scope_service(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("marker_present", [False, True])
+@pytest.mark.bootstrap_profile
 async def test_real_mounted_runtime_migrates_then_opens_the_cutover_gate(
     marker_present: bool,
     monkeypatch: pytest.MonkeyPatch,

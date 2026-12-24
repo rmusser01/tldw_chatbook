@@ -2,7 +2,7 @@
 
 Renumbered from ADR-382 on 2026-12-12 because the earlier Console folder access decision on dev uses ADR-382.
 
-Accepted December 11, 2026 for TASK-1602.16. The home server's corresponding decision is ADR-160. [Personal sync ownership](377-production-sync-owner-transactions.md) · [Research Workspace authority](322-research-workspace-authority-and-screen-boundaries.md)
+Accepted December 11, 2026 for TASK-1602.16. The home server's corresponding decision is ADR-160. [Personal sync ownership](414-production-sync-owner-transactions.md) · [Research Workspace authority](322-research-workspace-authority-and-screen-boundaries.md)
 
 The owner can enroll named workspaces in the personal home dataset. This includes an owner's workspaces shared with other people. Writes target the original workspace so authorized collaborators see the owner's current changes through the server's existing sharing surface. Recipient handles, invitations, grants and independent clones keep their existing owners. Each request uses the authenticated owner's product database. The workspace-scoped M3 dataset continues to enforce its own membership rules.
 

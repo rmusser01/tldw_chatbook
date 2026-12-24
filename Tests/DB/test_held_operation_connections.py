@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from tldw_chatbook.Backup_Recovery import storage_admission as storage
 from tldw_chatbook.Backup_Recovery.participants import close_settled_core_cache
 from tldw_chatbook.Backup_Recovery import held_connections
@@ -26,7 +27,6 @@ from tldw_chatbook.Backup_Recovery.held_connections import (
     held_connection_count,
     retire_held_connections,
 )
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.DB.base_db import operation_owned_connection
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.DB.Library_Collections_DB import LibraryCollectionsDB
@@ -72,7 +72,10 @@ def no_held_connections_leak(monkeypatch):
 
 
 @windows_only
-@pytest.mark.parametrize("database_type", [CharactersRAGDB, AgentRunsDB, WorkspaceDB])
+@pytest.mark.parametrize(
+    "database_type",
+    [CharactersRAGDB, pytest.param(owned_agent_runs_db, id="AgentRunsDB"), WorkspaceDB],
+)
 def test_an_owned_call_keeps_its_handle_and_the_next_call_reuses_it(
     tmp_path, database_type
 ):
@@ -198,7 +201,10 @@ def test_a_handle_whose_worker_thread_ended_is_closed_by_the_next_hold(tmp_path)
 
 
 @windows_only
-@pytest.mark.parametrize("database_type", [CharactersRAGDB, AgentRunsDB, WorkspaceDB])
+@pytest.mark.parametrize(
+    "database_type",
+    [CharactersRAGDB, pytest.param(owned_agent_runs_db, id="AgentRunsDB"), WorkspaceDB],
+)
 def test_a_handle_whose_store_was_dropped_is_closed_by_the_next_hold(
     tmp_path, database_type
 ):
@@ -420,7 +426,7 @@ def test_the_agent_settings_panel_closes_what_its_workers_left_open(tmp_path):
 
     from tldw_chatbook.Widgets.settings_agents_panel import close_owned_runs_db
 
-    db = AgentRunsDB(tmp_path / "agent_runs.db", reconcile_on_init=False)
+    db = owned_agent_runs_db(tmp_path / "agent_runs.db", reconcile_on_init=False)
     seen = {}
 
     def call():

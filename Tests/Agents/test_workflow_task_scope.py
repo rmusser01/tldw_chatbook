@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Agents.test_local_tool_provider import _agent_authority, make_provider
 from Tests.Agents.workflow_support import make_workflow_request, plan_data
 from tldw_chatbook.Agents.agent_models import ToolCall
@@ -29,7 +30,6 @@ def task_host(tmp_path, monkeypatch):
         _accept_workflow_phase,
         native_workflow_qualified,
     )
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
     if not native_workflow_qualified():
         pytest.skip("native workflow platform qualification required")
@@ -55,7 +55,7 @@ def task_host(tmp_path, monkeypatch):
         root.mkdir(exist_ok=True)
         (root / "source.py").write_text("source\n")
         (root / "outside.py").write_text("private\n")
-        db = AgentRunsDB(tmp_path / f"runs-{len(owners)}.db")
+        db = owned_agent_runs_db(tmp_path / f"runs-{len(owners)}.db")
         stack.callback(db.close)
         db.automatic_work.recover(current_owner_id="owner")
         snapshot = db.workflow_runs.create(

@@ -14,6 +14,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 import tldw_chatbook.Agents.local_tool_provider as local_tool_provider
+from Tests.agent_runs_owner import owned_agent_runs_db
 from tldw_chatbook.Agents.local_tool_provider import (
     LOCAL_AUTHORITY_UNAVAILABLE_REFUSAL,
     LOCAL_DENY_REFUSAL,
@@ -5183,14 +5184,13 @@ def workflow_file_authorization(tmp_path, monkeypatch):
         _accept_workflow_phase,
         native_workflow_qualified,
     )
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
     if not native_workflow_qualified():
         pytest.skip("native workflow platform qualification required")
     setting = lambda key, default: True if key == "workflow_runs_enabled" else default
     monkeypatch.setattr(run_log, "_setting", setting)
     monkeypatch.setattr(automatic_work_runtime, "_setting", setting)
-    with closing(AgentRunsDB(tmp_path / "workflow.db")) as db:
+    with closing(owned_agent_runs_db(tmp_path / "workflow.db")) as db:
         db.automatic_work.recover(current_owner_id="owner")
         snap = planned(db, tmp_path)
         attempt = db.automatic_work.prepare_workflow_phase(

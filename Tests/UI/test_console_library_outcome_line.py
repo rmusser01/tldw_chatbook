@@ -135,6 +135,9 @@ async def test_a_zero_match_send_shows_its_line_and_keeps_it_after_a_reload():
                     server_service=None,
                 )
             )
+            # Close the sent session first so ADR-244's single-owner saved-session
+            # store materializes a fresh incarnation from persisted storage.
+            store.close_session(sent_session_id)
             reopened = await console._workspace._resume_console_workspace_conversation(
                 conversation_id, reuse_existing=False
             )
@@ -158,15 +161,24 @@ async def test_a_zero_match_send_shows_its_line_and_keeps_it_after_a_reload():
                     (conversation_id, LIBRARY_PREPARATION_EVENT_KIND),
                 )
             reloaded_session_id = store.active_session_id
+            reloaded_session = next(
+                item for item in store.sessions() if item.id == reloaded_session_id
+            )
+            store.close_session(reloaded_session_id)
             assert (
                 await console._workspace._resume_console_workspace_conversation(
                     conversation_id, reuse_existing=False
                 )
                 is True
             )
-            assert store.active_session_id not in {
-                sent_session_id,
-                reloaded_session_id,
+            negative_session = next(
+                item
+                for item in store.sessions()
+                if item.id == store.active_session_id
+            )
+            assert negative_session.incarnation_id not in {
+                session.incarnation_id,
+                reloaded_session.incarnation_id,
             }
             await console._sync_native_console_transcript(force=True)
             await pilot.pause()
