@@ -272,34 +272,36 @@ def apply_snapshot(screen: CalendarScreen, snapshot: CalendarSnapshot) -> None:
 def resolve_reselection(screen: CalendarScreen) -> None:
     """Choose the next selected item ID after a snapshot or filter update."""
     screen._reselect_follow_day = False
-    if screen._reselect_calendar_item_id is not None:
-        target_cal_item_id = screen._reselect_calendar_item_id
-        screen._reselect_calendar_item_id = None
+    target_item_id = screen._reselect_item_id
+    target_cal_item_id = screen._reselect_calendar_item_id
+    screen._reselect_item_id = None
+    screen._reselect_calendar_item_id = None
+    if target_item_id is not None and any(
+        i.id == target_item_id for i in screen._visible_items
+    ):
+        screen._selected_item_id = target_item_id
+        screen._reselect_follow_day = True
+        return
+    if target_cal_item_id is not None:
         matched = next(
             (
-                item
-                for item in screen._visible_items
-                if item.calendar_item_id == target_cal_item_id
+                i
+                for i in screen._visible_items
+                if i.calendar_item_id == target_cal_item_id
             ),
             None,
         )
         if matched is not None:
             screen._selected_item_id = matched.id
-            screen._reselect_item_id = None
             screen._reselect_follow_day = True
             return
-
-    explicit_reselect = screen._reselect_item_id
-    desired = explicit_reselect or screen._selected_item_id
-    screen._reselect_item_id = None
-    if desired is not None and any(i.id == desired for i in screen._visible_items):
-        screen._selected_item_id = desired
-        if explicit_reselect is not None:
-            screen._reselect_follow_day = True
-    elif screen._visible_items:
-        screen._selected_item_id = screen._visible_items[0].id
-    else:
-        screen._selected_item_id = None
+    if screen._selected_item_id is not None and any(
+        i.id == screen._selected_item_id for i in screen._visible_items
+    ):
+        return
+    screen._selected_item_id = (
+        screen._visible_items[0].id if screen._visible_items else None
+    )
 
 
 def handle_route_disabled(screen: CalendarScreen, detail: str) -> None:

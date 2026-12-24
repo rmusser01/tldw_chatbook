@@ -9,7 +9,8 @@
  * ======================================== */
 
 
-#home-triage-grid {
+#home-triage-grid,
+#home-calendar-upcoming {
     padding: $ds-space-0 $ds-space-1;
     margin: $ds-space-0;
     border: solid $ds-column-line;
@@ -82,7 +83,8 @@
     margin: $ds-space-0;
 }
 
-.home-rail-row {
+.home-rail-row,
+.home-calendar-row {
     width: $ds-width-full;
     min-width: $ds-size-0;
     height: $ds-size-2;
@@ -98,7 +100,9 @@
     color: $ds-text-primary;
 }
 
-.home-rail-row-selected {
+.home-rail-row-selected,
+#home-calendar-open-btn:focus,
+.home-calendar-row:focus {
     background: $ds-focus-bg;
     color: $ds-focus-fg;
     text-style: bold underline;
@@ -260,4 +264,27 @@
     color: $ds-focus-fg;
     outline-left: heavy $ds-focus-accent;
     outline-right: heavy $ds-focus-accent;
+}
+
+#home-calendar-upcoming {
+    height: auto;
+    max-height: $ds-size-8;
+    margin-top: $ds-space-1;
+}
+
+.home-calendar-header,
+.home-calendar-row {
+    height: $ds-home-compact-row-height;
+    min-height: $ds-home-compact-row-height;
+    margin: $ds-space-0;
+}
+
+#home-calendar-heading {
+    text-style: bold;
+}
+
+#home-calendar-body {
+    height: auto;
+    max-height: $ds-size-5;
+    overflow-y: auto;
 }

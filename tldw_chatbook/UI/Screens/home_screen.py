@@ -421,6 +421,8 @@ class HomeScreen(BaseAppScreen):
         # screens compose fresh on navigation, so every Home visit re-reads
         # the real seams.
         self._home_content_snapshot: HomeContentSnapshot | None = None
+        self._home_calendar_refresh_gen: int = 0
+        self._home_calendar_state: Any = None
 
     def on_mount(self) -> None:
         """Apply initial responsive layout class for the Home main region.
@@ -474,6 +476,149 @@ class HomeScreen(BaseAppScreen):
         self._refresh_home_active_work_cache()
         self._refresh_home_kanban_widget()
         self._start_home_auto_refresh()
+        self._refresh_home_calendar_upcoming()
+
+    def on_runtime_source_changed(self, *_args: Any, **_kwargs: Any) -> None:
+        """Refresh the Home Calendar upcoming summary when runtime source changes."""
+        if self.is_mounted:
+            self._refresh_home_calendar_upcoming()
+
+    async def handle_runtime_backend_changed(self, runtime_backend: str) -> None:
+        """Refresh the Home Calendar upcoming summary when global runtime backend flips."""
+        _ = runtime_backend
+        if self.is_mounted:
+            self._refresh_home_calendar_upcoming()
+
+    def _refresh_home_calendar_upcoming(self) -> None:
+        """Schedule a non-blocking upcoming Calendar load on the worker pool."""
+        run_worker = getattr(self, "run_worker", None)
+        if not callable(run_worker):
+            return
+        if not isinstance(self, HomeScreen):
+            if (
+                "run_worker" not in getattr(type(self), "__dict__", {})
+                and "run_worker" not in getattr(self, "__dict__", {})
+            ):
+                return
+        try:
+            run_worker(
+                self._run_home_calendar_upcoming_refresh,
+                exclusive=True,
+                group="home-calendar-upcoming",
+            )
+        except Exception:  # noqa: BLE001 - safe fallback when unattached
+            return
+
+    async def _run_home_calendar_upcoming_refresh(self) -> None:
+        """Load upcoming Calendar items and update the Home widget if still current."""
+        from tldw_chatbook.Home.calendar_upcoming import load_home_calendar_upcoming
+
+        self._home_calendar_refresh_gen += 1
+        gen = self._home_calendar_refresh_gen
+        try:
+            state = await load_home_calendar_upcoming(self.app_instance)
+        except Exception:  # noqa: BLE001 - never crash Home worker
+            return
+        if (
+            gen != self._home_calendar_refresh_gen
+            or not self.is_mounted
+            or not self.is_attached
+        ):
+            return
+        try:
+            is_active_screen = self.app.screen is self
+        except Exception:  # noqa: BLE001 - app stack may be empty on shutdown
+            return
+        if not is_active_screen:
+            return
+        self._home_calendar_state = state
+        try:
+            from tldw_chatbook.Widgets.Home.home_calendar_upcoming import (
+                HomeCalendarUpcomingWidget,
+            )
+
+            widget = self.query_one(
+                "#home-calendar-upcoming", HomeCalendarUpcomingWidget
+            )
+        except Exception:  # noqa: BLE001 - widget may not be mounted
+            return
+        await widget.sync_state(state)
+
+    def _current_home_calendar_source_mode(self) -> str:
+        """Return the active source mode rendered by the Home Calendar widget."""
+        try:
+            from tldw_chatbook.Widgets.Home.home_calendar_upcoming import (
+                HomeCalendarUpcomingWidget,
+            )
+
+            widget = self.query_one(
+                "#home-calendar-upcoming", HomeCalendarUpcomingWidget
+            )
+            if widget.state.status != "loading":
+                return widget.state.source_mode
+        except Exception:  # noqa: BLE001
+            pass
+        state = self._home_calendar_state
+        if state is not None:
+            return str(state.source_mode)
+        try:
+            raw = self.app_instance.get_calendar_active_source()
+        except Exception:  # noqa: BLE001
+            raw = None
+        return "server" if str(raw or "local").strip().lower() == "server" else "local"
+
+    def _handle_home_calendar_button(self, event: Button.Pressed) -> bool:
+        """Route Calendar upcoming widget buttons to F11 Calendar."""
+        button_id = event.button.id or ""
+        if button_id != "home-calendar-open-btn" and not button_id.startswith(
+            "home-calendar-row-"
+        ):
+            return False
+
+        from tldw_chatbook.Constants import (
+            CALENDAR_NAV_CONTEXT_ANCHOR_DATE,
+            CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID,
+            CALENDAR_NAV_CONTEXT_ITEM_ID,
+            CALENDAR_NAV_CONTEXT_SOURCE_MODE,
+            CALENDAR_NAV_CONTEXT_VIEW_MODE,
+            TAB_CALENDAR,
+        )
+        from tldw_chatbook.Widgets.Home.home_calendar_upcoming import (
+            HOME_CALENDAR_OPEN_BUTTON_ID,
+            HOME_CALENDAR_ROW_PREFIX,
+        )
+
+        event.stop()
+        source_mode = self._current_home_calendar_source_mode()
+        if button_id == HOME_CALENDAR_OPEN_BUTTON_ID:
+            self.post_message(
+                NavigateToScreen(
+                    TAB_CALENDAR,
+                    screen_context={CALENDAR_NAV_CONTEXT_SOURCE_MODE: source_mode},
+                )
+            )
+            return True
+
+        if button_id.startswith(HOME_CALENDAR_ROW_PREFIX):
+            row = getattr(event.button, "row_payload", None)
+            screen_context: dict[str, Any] = {
+                CALENDAR_NAV_CONTEXT_VIEW_MODE: "agenda",
+                CALENDAR_NAV_CONTEXT_SOURCE_MODE: source_mode,
+            }
+            if row is not None:
+                screen_context[CALENDAR_NAV_CONTEXT_ITEM_ID] = row.item_id
+                screen_context[CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID] = (
+                    row.calendar_item_id
+                )
+                screen_context[CALENDAR_NAV_CONTEXT_ANCHOR_DATE] = (
+                    row.anchor_date_iso
+                )
+            self.post_message(
+                NavigateToScreen(TAB_CALENDAR, screen_context=screen_context)
+            )
+            return True
+
+        return False
 
     def on_screen_suspend(self) -> None:
         """Pause the auto-refresh timer while another route is on top.
@@ -985,6 +1130,16 @@ class HomeScreen(BaseAppScreen):
                     classes="destination-workbench-pane",
                 )
 
+        from tldw_chatbook.Widgets.Home.home_calendar_upcoming import (
+            HomeCalendarUpcomingWidget,
+        )
+
+        yield HomeCalendarUpcomingWidget(
+            state=self._home_calendar_state,
+            id="home-calendar-upcoming",
+            classes="ds-panel",
+        )
+
     def _home_action_button(
         self, label: str, control_id: str, primary: bool = False
     ) -> HomeActionButton:
@@ -1262,6 +1417,9 @@ class HomeScreen(BaseAppScreen):
                 getattr(self._home_rail_preferences(), f"{section_id}_open", True)
             )
             self._set_home_rail_section(section_id, not currently_open)
+            return
+
+        if self._handle_home_calendar_button(event):
             return
 
         if button_id == HOME_PRIMARY_ACTION_ID:

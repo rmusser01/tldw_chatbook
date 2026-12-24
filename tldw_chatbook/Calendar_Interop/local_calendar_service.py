@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import os
 import sqlite3
@@ -40,6 +41,7 @@ from tldw_chatbook.Calendar_Interop.recurrence import (
     resolve_timed_temporal,
     split_rrule_at,
     timed_overlaps_window,
+    validate_query_window,
     validate_timezone_name,
 )
 from tldw_chatbook.Calendar_Interop.view_service import (
@@ -47,9 +49,10 @@ from tldw_chatbook.Calendar_Interop.view_service import (
     CalendarViewService,
     _merge_tags,
     _resolve_recurrence_tz_name,
+    _sort_key_for_view_item,
 )
 from tldw_chatbook.Utils.private_paths import lexical_path
-from tldw_chatbook.Utils.timestamps import utc_now_iso
+from tldw_chatbook.Utils.timestamps import to_utc_iso, utc_now_iso
 from tldw_chatbook.runtime_policy.types import PolicyDeniedError
 from tldw_chatbook.tldw_api.calendar_schemas import (
     CalendarAnnotationCreateRequest,
@@ -1652,6 +1655,124 @@ class LocalCalendarService:
                 include_scheduled_tasks=include_scheduled_tasks,
                 include_provider_tombstones=include_provider_tombstones,
             ),
+        )
+
+    async def peek_agenda(
+        self,
+        start_at: str | date | datetime,
+        end_at: str | date | datetime,
+        calendar_ids: Sequence[int] | None = None,
+        include_scheduled_tasks: bool = True,
+        *,
+        include_provider_tombstones: bool = False,
+    ) -> CalendarViewResponse:
+        """Read-only Agenda expansion that never creates ``tldw_chatbook_calendar.db``."""
+        self._enforce("calendar.views.list.local")
+        win_start_dt, win_end_dt = validate_query_window(start_at, end_at)
+        sort_tz = win_start_dt.tzinfo or timezone.utc
+
+        db_present = self._db is not None or self.is_memory_db
+        if not db_present:
+            try:
+                db_present = bool(self.db_path.exists())
+            except OSError:
+                db_present = False
+
+        if not db_present:
+            items: list[CalendarViewItemResponse] = []
+            warnings: list[str] = []
+            if include_scheduled_tasks:
+                try:
+                    proj_items, proj_warnings = (
+                        await self._load_local_scheduled_projections(
+                            win_start_dt, win_end_dt
+                        )
+                    )
+                except Exception as exc:  # noqa: BLE001 - calendar view must stay resilient
+                    warnings.append(f"Scheduled tasks unavailable: {exc}")
+                else:
+                    items.extend(proj_items)
+                    for warning in proj_warnings:
+                        if warning and warning not in warnings:
+                            warnings.append(warning)
+            items.sort(key=lambda item: _sort_key_for_view_item(item, sort_tz))
+            return CalendarViewResponse(
+                start_at=to_utc_iso(win_start_dt),
+                end_at=to_utc_iso(win_end_dt),
+                items=items,
+                partial=bool(warnings),
+                warnings=warnings,
+            )
+
+        db_filters = CalendarViewFilters(
+            calendar_ids=calendar_ids,
+            include_scheduled_tasks=False,
+            include_provider_tombstones=include_provider_tombstones,
+        )
+
+        if self.is_memory_db:
+            view_svc = CalendarViewService(
+                db=self.db,
+                scheduled_tasks_loader=None,
+                author_user_id=self.author_user_id,
+            )
+            response = await view_svc.agenda(
+                win_start_dt,
+                win_end_dt,
+                filters=db_filters,
+            )
+        else:
+            def _read_db_agenda() -> CalendarViewResponse:
+                db = self.db
+                try:
+                    view_svc = CalendarViewService(
+                        db=db,
+                        scheduled_tasks_loader=None,
+                        author_user_id=self.author_user_id,
+                    )
+                    return asyncio.run(
+                        view_svc.agenda(
+                            win_start_dt,
+                            win_end_dt,
+                            filters=db_filters,
+                        )
+                    )
+                finally:
+                    db.close()
+
+            response = await asyncio.to_thread(_read_db_agenda)
+
+        items = list(response.items)
+        warnings = list(response.warnings)
+        partial = bool(response.partial)
+
+        if include_scheduled_tasks:
+            try:
+                proj_items, proj_warnings = (
+                    await self._load_local_scheduled_projections(
+                        win_start_dt, win_end_dt
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001 - calendar view must stay resilient
+                partial = True
+                warning = f"Scheduled tasks unavailable: {exc}"
+                if warning not in warnings:
+                    warnings.append(warning)
+            else:
+                items.extend(proj_items)
+                if proj_warnings:
+                    partial = True
+                    for warning in proj_warnings:
+                        if warning and warning not in warnings:
+                            warnings.append(warning)
+
+        items.sort(key=lambda item: _sort_key_for_view_item(item, sort_tz))
+        return CalendarViewResponse(
+            start_at=response.start_at,
+            end_at=response.end_at,
+            items=items,
+            partial=partial,
+            warnings=warnings,
         )
 
     async def get_week(
