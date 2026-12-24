@@ -571,7 +571,8 @@ _BUDGETS: dict[str, int] = {
     # +13 on top, 29,256, exact.
     # PR #3345 after extracting the shared runtime and integrating portable sync.
     # TASK-48345 on top of PR #3345 (dev 344aeac73f): +1, exact measurement.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28916,
+    # 2026-12-24, TASK-659 on dev 45427609ce (28,916): its own +1, exact measurement.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28917,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
