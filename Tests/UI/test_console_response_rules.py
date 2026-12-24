@@ -84,11 +84,10 @@ class _UiLoopWatch:
     it records the loop thread's stack, sets ``fired`` and calls ``on_block``.
     """
 
-    def __init__(self, on_block, *, blocked_seconds=_BLOCKED_LOOP_SECONDS):
+    def __init__(self, on_block):
         self._loop = asyncio.get_running_loop()
         self._loop_thread = threading.get_ident()
         self._on_block = on_block
-        self._blocked_seconds = blocked_seconds
         self._done = threading.Event()
         self.fired = threading.Event()
         self.stack: list[str] = []
@@ -112,7 +111,7 @@ class _UiLoopWatch:
                 self._loop.call_soon_threadsafe(ran.set)
             except RuntimeError:  # the loop closed with the test
                 return
-            deadline = time.monotonic() + self._blocked_seconds
+            deadline = time.monotonic() + _BLOCKED_LOOP_SECONDS
             while not ran.wait(0.05):
                 if self._done.is_set():
                     return
@@ -126,7 +125,7 @@ class _UiLoopWatch:
 
     def failure(self, what: str) -> str:
         return (
-            f"{what}: the UI loop ran no callback for {self._blocked_seconds:g} s"
+            f"{what}: the UI loop ran no callback for {_BLOCKED_LOOP_SECONDS:g} s"
             " while the rebuild held config:\n" + "".join(self.stack[-14:])
         )
 
@@ -684,9 +683,9 @@ async def test_rule_phase_events_project_only_the_mounted_current_session(
                 case.host.app_config
             )
             # Establish the mounted state before sending; startup and post-send
-            # control-bar settling share the original two-second allowance.
+            # control-bar settling share one allowance.
             loop = asyncio.get_running_loop()
-            readiness_deadline = loop.time() + 2
+            readiness_deadline = loop.time() + _STATE_SECONDS
             try:
                 async with asyncio.timeout_at(readiness_deadline):
                     # The attach flag can precede its startup worker dispatch.
@@ -710,8 +709,7 @@ async def test_rule_phase_events_project_only_the_mounted_current_session(
             complaint = "/omfg Include evidence in the answer"
             case.composer.load_draft(complaint)
             case.console.query_one("#console-send-message", Button).press()
-            async with asyncio.timeout(5):
-                await case.helper_entered.wait()
+            await _until_set(case.helper_entered, "the /omfg helper's request")
             await case.pilot.pause()
             delivered_fixed_timer = False
 
@@ -767,7 +765,7 @@ async def test_rule_phase_events_project_only_the_mounted_current_session(
                     with config._settings_rebuild_lock():
                         config._invalidate_config_caches()
                         held.set()
-                        assert release.wait(5), "config holder was not released"
+                        assert release.wait(_HOLD_SECONDS), "config holder was not released"
                 except BaseException as error:  # noqa: BLE001 - asserted after thread retirement.
                     errors.append(error)
 
@@ -780,13 +778,13 @@ async def test_rule_phase_events_project_only_the_mounted_current_session(
                 return result
 
             holder = threading.Thread(target=hold_rebuild)
-            watch = _UiLoopWatch(release.set, blocked_seconds=2)
+            watch = _UiLoopWatch(release.set)
             expired = watch.fired
             if deferral == "maintenance":
                 case.console._console_sync_maintenance_close_admission()
             try:
                 holder.start()
-                assert held.wait(3), "the holder never took the rebuild lock"
+                assert held.wait(_STATE_SECONDS), "the holder never took the rebuild lock"
                 watch.start()
                 with monkeypatch.context() as observer:
                     observer.setattr(case.console, "_sync_console_control_bar", observed_sync)
@@ -853,7 +851,6 @@ async def test_rule_phase_events_project_only_the_mounted_current_session(
                         and "Testing rule" in _run_text(case.console)
                     ),
                     "Stop returning the rule phase to idle and clearing 'Testing rule'",
-                    timeout=1,
                 )
                 assert not expired.is_set(), watch.failure("Stop")
                 if deferral == "maintenance":
