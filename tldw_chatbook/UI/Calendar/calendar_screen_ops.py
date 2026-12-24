@@ -579,7 +579,7 @@ def action_edit_item(screen: CalendarScreen) -> None:
         return
 
     def _on_scope_selected(chosen_scope: str | None) -> None:
-        if not screen.is_mounted or screen._effective_source_mode() != mode:
+        if not is_screen_active(screen, mode):
             return
         if chosen_scope not in {"single", "following", "series"}:
             return
@@ -592,7 +592,7 @@ def action_edit_item(screen: CalendarScreen) -> None:
         def _on_scoped_edit_dismiss(
             patch: CalendarItemCreateRequest | CalendarItemUpdateRequest | None,
         ) -> None:
-            if not screen.is_mounted or screen._effective_source_mode() != mode:
+            if not is_screen_active(screen, mode):
                 return
             if not isinstance(patch, CalendarItemUpdateRequest) or not patch.model_fields_set:
                 return
@@ -600,7 +600,7 @@ def action_edit_item(screen: CalendarScreen) -> None:
             if edit_scope == "single":
 
                 async def _single_op() -> None:
-                    if not screen.is_mounted or screen._effective_source_mode() != mode:
+                    if not is_screen_active(screen, mode):
                         return
                     svc = screen._get_scope_service()
                     if svc is None:
@@ -618,11 +618,12 @@ def action_edit_item(screen: CalendarScreen) -> None:
                 screen._run_mutation(
                     _single_op,
                     success_message=f"Updated occurrence of '{item.title}'",
+                    expected_mode=mode,
                 )
             else:
 
                 async def _following_op() -> None:
-                    if not screen.is_mounted or screen._effective_source_mode() != mode:
+                    if not is_screen_active(screen, mode):
                         return
                     svc = screen._get_scope_service()
                     if svc is None:
@@ -642,6 +643,7 @@ def action_edit_item(screen: CalendarScreen) -> None:
                     success_message=(
                         f"Updated this and following occurrences of '{item.title}'"
                     ),
+                    expected_mode=mode,
                 )
 
         screen.app.push_screen(
@@ -680,8 +682,6 @@ def action_delete_item(screen: CalendarScreen) -> None:
     scope = screen._get_scope_service()
 
     def _on_confirm_series(confirmed: bool | None) -> None:
-        if not screen.is_mounted or screen._effective_source_mode() != mode:
-            return
         if confirmed is True and is_screen_active(screen, mode):
             screen._run_mutation(
                 scope_call(screen, "delete_item", item_id, mode=mode),
@@ -741,17 +741,19 @@ def action_delete_item(screen: CalendarScreen) -> None:
         return
 
     def _on_delete_scope(chosen_scope: str | None) -> None:
-        if not screen.is_mounted or screen._effective_source_mode() != mode:
+        if not is_screen_active(screen, mode):
             return
         if chosen_scope == "single":
             screen._run_mutation(
                 scope_call(screen, "cancel_occurrence", item_id, occ_start, mode=mode),
                 success_message=f"Cancelled occurrence of '{item.title}'",
+                expected_mode=mode,
             )
         elif chosen_scope == "series":
             screen._run_mutation(
                 scope_call(screen, "delete_item", item_id, mode=mode),
                 success_message=f"Deleted series '{item.title}'",
+                expected_mode=mode,
             )
 
     screen.app.push_screen(

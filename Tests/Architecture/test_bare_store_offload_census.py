@@ -330,7 +330,17 @@ _NAMED_SCOPES = (*_FUNCTIONS, ast.ClassDef)
 _SCOPES = (*_NAMED_SCOPES, ast.Lambda)
 _SCOPE_KINDS = frozenset(_SCOPES)
 # Cheap pre-filter: a module whose text names none of these has no site.
-_OFFLOAD_TEXT = ("to_thread", "run_in_executor", "run_worker", "thread=True", *FORWARDING_HELPERS)
+_OFFLOAD_TEXT = (
+    "to_thread",
+    "run_in_executor",
+    "run_worker",
+    "run_exclusive_worker",
+    "thread=True",
+    *FORWARDING_HELPERS,
+)
+# Textual's ``run_worker`` and the screen helper that wraps it with a mandatory
+# group (``BaseAppScreen.run_exclusive_worker``) hand work to a thread the same way.
+_RUN_WORKER_NAMES = frozenset({"run_worker", "run_exclusive_worker"})
 
 
 def _is_thread_true(call: ast.Call) -> bool:
@@ -372,7 +382,7 @@ def _offload_callable(
         index = 0
     elif name == "run_in_executor" and isinstance(func, ast.Attribute):
         index = 1
-    elif name == "run_worker" and _is_thread_true(node):
+    elif name in _RUN_WORKER_NAMES and _is_thread_true(node):
         index = 0
     elif name in FORWARDING_HELPERS:
         index = 0
@@ -686,7 +696,7 @@ class _Module:
             positional = positional[1:]
         index = next((i for i, a in enumerate(positional) if a is argument), None)
         thread = None
-        if site is not None and _name_of(site.func) == "run_worker":
+        if site is not None and _name_of(site.func) in _RUN_WORKER_NAMES:
             value = next((k.value for k in site.keywords if k.arg == "thread"), None)
             if isinstance(value, ast.Name):
                 bound = self.resolve_name(value)
@@ -1579,7 +1589,7 @@ def find_forwarders(modules: list[_Module]) -> dict[int, tuple[_Forwarder, ...]]
                     continue
                 for argument in module.forwarded_params(target):
                     found = module.forwarder_spec(
-                        argument, node if _name_of(node.func) == "run_worker" else None
+                        argument, node if _name_of(node.func) in _RUN_WORKER_NAMES else None
                     )
                     if found is not None and found[1] not in forwarders.get(id(found[0]), ()):
                         forwarders[id(found[0])] = (
@@ -2211,6 +2221,9 @@ class Planted:
     def start(self):
         self.run_worker(self._load, thread=True, exclusive=True)
 
+    def start_grouped(self):
+        self.run_exclusive_worker(self._load, group="planted", thread=True)
+
     def _load(self):
         return self.app_instance.media_db.get_media_by_id(1)
 
@@ -2245,6 +2258,7 @@ def test_census_flags_planted_bare_store_offloads():
     assert flagged == {
         ("Planted.read_notes", "self.app_instance.chachanotes_db.list_notes"),
         ("Planted.start", "self._load"),
+        ("Planted.start_grouped", "self._load"),
         ("Planted.executor", "self._load"),
         ("Planted.drained", "self._load"),
         ("Planted.decorated", "@work(thread=True)"),
@@ -2273,6 +2287,11 @@ class Planted:
     def start(self):
         self.run_worker(partial(run_finite_local_worker, self._load), thread=True)
 
+    def start_grouped(self):
+        self.run_exclusive_worker(
+            partial(run_finite_local_worker, self._load), group="planted", name="load", thread=True
+        )
+
     def _load(self):
         return self.app_instance.media_db.get_media_by_id(1)
 
@@ -2294,7 +2313,7 @@ class Planted:
 
 def test_census_accepts_each_finite_wrapper_form():
     sites = scan_source(_PLANTED_WRAPPED, "tldw_chatbook/planted.py")
-    assert len(sites) == 6
+    assert len(sites) == 7
     assert all(site.markers for site in sites), sites
     assert [s for s in sites if not s.wrapped] == []
 
@@ -2822,7 +2841,7 @@ def test_a_wrapped_textual_worker_keeps_a_name(census):
             if not (
                 isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "run_worker"
+                and node.func.attr in _RUN_WORKER_NAMES
                 and node.args
             ):
                 continue

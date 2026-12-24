@@ -5,7 +5,6 @@ import inspect
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
-from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
@@ -839,16 +838,14 @@ class HomeScreen(BaseAppScreen):
         note_scope = {"scope": "local_note", "user_id": notes_user_id}
         notes_result = None
         if native_notes is not None:
-            from tldw_chatbook.Backup_Recovery.participants import (
-                run_finite_local_worker,
-            )
             from tldw_chatbook.Backup_Recovery.runtime_producer_lifetime import (
                 await_finite_read,
             )
 
+            # The seam runs its callable inside run_finite_local_worker itself.
             notes_result = await await_finite_read(
                 self._home_content_seam_call(
-                    partial(run_finite_local_worker, native_notes),
+                    native_notes,
                     limit=_HOME_CONTENT_FETCH_LIMIT,
                     offset=0,
                     **note_scope,
