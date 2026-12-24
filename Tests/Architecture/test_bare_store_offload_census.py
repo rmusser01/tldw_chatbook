@@ -1805,8 +1805,8 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
         RETIRES_OWN_HANDLE, "closes its AgentRunsDB connection in its finally under core_closing (Chat/console_change_review_read.py _MarkerRead.read)"),
     ("Chat/console_reasoning_store.py", "refresh_reasoning_prefill_for_admission", "read_saved_pin"): (
         RETIRES_OWN_HANDLE, "reads under operation_owned_connection(persistence.db, read_only=True) (Chat/console_reasoning_store.py refresh_reasoning_prefill_for_admission.read_saved_pin)"),
-    ("UI/Console_Modules/message.py", "ConsoleMessageController.save_console_selection_note", "save_local"): (
-        RETIRES_OWN_HANDLE, "save_local writes under operation_owned_connection (UI/Console_Modules/message.py save_console_selection_note.save_local)"),
+    ("Notes/local_note_writer.py", "save_local_note", "save_local"): (
+        RETIRES_OWN_HANDLE, "save_local writes under operation_owned_connection (Notes/local_note_writer.py save_local_note.save_local)"),
     ("UI/Console_Modules/session.py", "ConsoleSessionController._open_console_reaction_picker", "_visual_identity_options_for_db"): (
         RETIRES_OWN_HANDLE, "_visual_identity_options_for_db reads under operation_owned_connection (UI/Console_Modules/session.py _visual_identity_options_for_db)"),
     ("UI/Console_Modules/session.py", "ConsoleSessionController._select_console_reaction", "_visual_identity_options_for_db"): (
@@ -1927,6 +1927,8 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
         NO_STORE_HANDLE, "privacy posture from config (UI/Screens/settings_screen.py _privacy_check_results)"),
     ("UI/Screens/settings_screen.py", "SettingsScreen._probe_settings_workspace_ssh_binding", "@work(thread=True, exclusive=True, group='settings-ssh-probe')"): (
         NO_STORE_HANDLE, "SSH probe; no app store (UI/Screens/settings_screen.py _probe_settings_workspace_ssh_binding)"),
+    ("UI/Watchlists_Modules/article_transfer.py", "_review_article_transfer", "ArticleExcerpt.capture"): (
+        NO_STORE_HANDLE, "bounds text of an article already in memory (UI/Watchlists_Modules/article_transfer.py ArticleExcerpt.capture)"),
     ("UI/Screens/watchlists_collections_screen.py", "WatchlistsCollectionsScreen._cast_script", "latest_row_id"): (
         OTHER_STORE_OUT_OF_SCOPE, "reads the Subscriptions DB's briefing_scripts, another finite-worker store; TASK-34100.16.1.5.5 wraps it (UI/Screens/watchlists_collections_screen.py _cast_script)"),
     ("Chat/console_change_review_read.py", "_MarkerRead.run", "self.require_current"): (
