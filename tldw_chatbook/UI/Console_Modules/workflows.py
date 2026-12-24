@@ -39,6 +39,7 @@ _VIEW_CONTEXTS = frozenset(
         "Stop",
         "Recovery",
         "Remove",
+        "Fresh verifier",
     }
 )
 _VIEW_REASONS = frozenset(
@@ -410,7 +411,79 @@ class ConsoleWorkflowsController:
                 open_fleet=self.open_fleet,
                 pending_approvals=self.pending_approvals,
                 open_approval=self.open_approval,
+                open_fresh_verifier=self.open_fresh_verifier,
             )
+        )
+
+    def open_fresh_verifier(self, modal, snapshot, handoff):
+        try:
+            session = self._session()
+        except WORKFLOW_VIEW_ERRORS as error:
+            self.screen.notify(
+                workflow_view_error("Fresh verifier", error),
+                severity="warning",
+                markup=False,
+            )
+            return
+        if (
+            session is None
+            or (session.persisted_conversation_id or session.id)
+            != snapshot.request.conversation_id
+        ):
+            self.screen.notify(
+                "Switch to the workflow’s chat to stage a fresh verifier pass.",
+                severity="warning",
+                markup=False,
+            )
+            return
+        if getattr(handoff, "access", None) != "ro":
+            self.screen.notify(
+                "Fresh verifier pass requires read-only access (access=ro).",
+                severity="warning",
+                markup=False,
+            )
+            return
+        from collections.abc import Sequence, Set as AbstractSet
+
+        from tldw_chatbook.Agents.workflow_verification_receipts import (
+            READ_ONLY_VERIFIER_TOOLS,
+        )
+
+        allowed = getattr(handoff, "allowed_tools", None)
+        if (
+            isinstance(allowed, (str, bytes))
+            or not isinstance(allowed, (Sequence, AbstractSet))
+            or not allowed
+            or not all(isinstance(tool, str) and tool for tool in allowed)
+            or not set(allowed) <= set(READ_ONLY_VERIFIER_TOOLS)
+        ):
+            self.screen.notify(
+                "Fresh verifier pass may only allow read-only verifier tools.",
+                severity="warning",
+                markup=False,
+            )
+            return
+        if not modal.dismiss_safe_once(None):
+            return
+        staged = self.screen._insert_prompt_text_into_composer(
+            handoff.staged_prompt, replace=False
+        )
+        if staged is False:
+            self.screen.notify(
+                "Console composer is unavailable; could not stage fresh verifier pass.",
+                severity="warning",
+                markup=False,
+            )
+            return
+        self.screen._focus_console_composer_if_needed(force=True)
+        if hasattr(self.screen, "call_after_refresh"):
+            self.screen.call_after_refresh(
+                lambda: self.screen._focus_console_composer_if_needed(force=True)
+            )
+        self.screen.notify(
+            handoff.read_only_notice,
+            severity="information",
+            markup=False,
         )
 
     def open_changes(self, snapshot, run_id, window):

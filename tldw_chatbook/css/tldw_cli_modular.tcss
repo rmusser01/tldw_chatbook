@@ -10630,6 +10630,13 @@ ConsoleWorkflowHistory > .workflow-dialog { width: $ds-size-76; height: $ds-heig
 #console-tool-details-actions { min-height: $ds-control-height-compact; margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0; }
 .ctd-act { width: $ds-width-auto; min-width: $ds-size-9; }
 
+.workflow-receipts { padding: $ds-space-0 $ds-space-inset; border: solid $ds-control-edge; }
+.workflow-receipt-status { text-style: $ds-text-strong; }
+.workflow-receipt-verified { color: $ds-status-ready; }
+.workflow-receipt-warning { color: $ds-status-warning-readable; }
+.workflow-receipt-error { color: $ds-status-error-readable; }
+.workflow-receipt-info { color: $ds-status-info; }
+
 /* ===== MODULE: features/_console_prompts.tcss ===== */
 
 

@@ -1696,6 +1696,10 @@ MINIMUM_FILES = 3338
 # TASK-45821 (Kokoro voice mixer): the mix picker, mixer view and model, and mixer
 # navigation files join the tail; re-counted on dev ab2772b7c2 (3338 + 4).
 MINIMUM_FILES = 3342
+# TASK-45711 (2026-12-21): six mounted ConsoleWorkflowStatus verification
+# receipt & handoff UI pins added to scripts/ui_pr_gate_census.txt; 3338 + 6.
+# Batch merge 2026-12-23: this PR joined after the PRs above (its own floor read 3,344); the floor is the measured entry count.
+MINIMUM_FILES = 3348
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
