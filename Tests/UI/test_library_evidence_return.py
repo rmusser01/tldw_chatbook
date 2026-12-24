@@ -190,7 +190,7 @@ async def test_return_refuses_a_changed_authority(request):
 
 @private_profile_test
 @pytest.mark.asyncio
-@pytest.mark.parametrize("meanwhile", ("click", "window_switch"))
+@pytest.mark.parametrize("meanwhile", ("click", "window_switch", "both"))
 async def test_a_slow_refusal_leaves_focus_where_the_user_went(
     request, monkeypatch, meanwhile
 ):
@@ -221,20 +221,19 @@ async def test_a_slow_refusal_leaves_focus_where_the_user_went(
         try:
             host.post_message(events.Key("enter", None))
             await asyncio.wait_for(asked.wait(), 20)
-            moved_to = None
-            if meanwhile == "click":
-                moved_to = screen.query_one("#library-media-filter")
-                x, y = (int(at) for at in moved_to.region.center)
-                host.post_message(
-                    events.MouseDown(None, x, y, 0, 0, 1, False, False, False, x, y)
-                )
-            else:
-                host.post_message(events.AppBlur())
-            for _ in range(250):
-                if screen.focused is moved_to:
-                    break
-                await asyncio.sleep(0.02)
-            assert screen.focused is moved_to, screen.focused
+            clicked = screen.query_one("#library-media-filter")
+            x, y = (int(at) for at in clicked.region.center)
+            click = events.MouseDown(None, x, y, 0, 0, 1, False, False, False, x, y)
+            for event, lands_on in (
+                *([(click, clicked)] if meanwhile != "window_switch" else []),
+                *([(events.AppBlur(), None)] if meanwhile != "click" else []),
+            ):
+                host.post_message(event)
+                for _ in range(250):
+                    if screen.focused is lands_on:
+                        break
+                    await asyncio.sleep(0.02)
+                assert screen.focused is lands_on, screen.focused
         finally:
             answer.set()
         await _wait_for_condition(
@@ -242,15 +241,15 @@ async def test_a_slow_refusal_leaves_focus_where_the_user_went(
             lambda: screen._evidence.origin is None,
             message="the stale return was not dropped",
         )
-        if meanwhile == "window_switch":
+        if meanwhile != "click":
             host.post_message(events.AppFocus())
         for _ in range(15):
             await pilot.pause(0.02)
-        if meanwhile == "click":
-            assert screen.focused is moved_to, screen.focused
-        else:
+        if meanwhile == "window_switch":
             viewer = screen.query_one("#library-media-viewer")
             assert screen.focused and viewer in screen.focused.ancestors
+        else:
+            assert screen.focused is clicked, screen.focused
 
 
 @private_profile_test

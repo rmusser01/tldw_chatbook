@@ -163,8 +163,9 @@ class EvidenceReturns:
             self.set(None)
             screen.notify("Library changed. Start a new search.", severity="warning")
             # Back into the open item, unless the user moved on during the wait.
-            # Nothing is focused while the terminal window itself is not.
-            if self.has_focus or screen.focused is None:
+            # While the terminal window is inactive, Textual holds focus here.
+            held = screen.focused or screen.app._last_focused_on_app_blur
+            if held is None or isinstance(held, _ReturnButton):
                 screen.action_focus_previous_workbench_pane()
             return
         await screen._select_library_rail_row(LIBRARY_ROW_BROWSE_SEARCH)
