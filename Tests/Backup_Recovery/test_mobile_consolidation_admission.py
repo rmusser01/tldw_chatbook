@@ -657,6 +657,7 @@ def test_cooperative_native_lease_retires_before_maintenance_and_incompatible_re
         worker.join(5)
 
 
+@pytest.mark.timeout(600)  # Must exceed the 300 s wait below.
 @pytest.mark.asyncio
 async def test_cancelled_observer_does_not_retire_worker_connections_or_execution_lock(
     tmp_path, monkeypatch

@@ -1049,7 +1049,7 @@ def test_budgeted_seal_hash_costs_the_same_for_any_archive_size(tmp_path):
     assert spent[0] == spent[1] > archive_reader._BUFFER
 
 
-@pytest.mark.parametrize("failure", ["changed", "cancel"])
+@pytest.mark.parametrize("failure", ["changed", "growing", "cancel"])
 def test_budgeted_seal_hash_preserves_actual_change_and_cancellation_refusal(
     tmp_path, monkeypatch, failure
 ):
@@ -1073,9 +1073,11 @@ def test_budgeted_seal_hash_preserves_actual_change_and_cancellation_refusal(
 
                 def readinto(self, buffer):
                     count = stream.readinto(buffer)
-                    if count and not reached:
+                    if count and (
+                        not reached or failure == "growing" and len(reached) < 50
+                    ):
                         reached.append(True)
-                        if failure == "changed":
+                        if failure != "cancel":
                             with path.open("ab") as output:
                                 output.write(b"changed")
                         else:
@@ -1087,12 +1089,12 @@ def test_budgeted_seal_hash_preserves_actual_change_and_cancellation_refusal(
     monkeypatch.setattr(archive_reader, "_regular", regular)
     expected, message = (
         (ValueError, "sealed_changed")
-        if failure == "changed"
+        if failure != "cancel"
         else (InterruptedError, "cancelled")
     )
     with pytest.raises(expected, match=message):
         archive_reader._hash(path, cancel, _read_budget=_TraceReadBudget())
-    assert reached
+    assert 0 < len(reached) < 5  # A growing file stops at its recorded size.
 
 
 @pytest.mark.parametrize("context", ["manifest", "seal"])

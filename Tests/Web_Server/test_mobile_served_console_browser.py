@@ -76,7 +76,9 @@ assert not blocked_attempts() and not take_violations()
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def _prepare_profile(tmp_path, *, mobile_surface=True, full_agent_tools=False):
+def _prepare_profile(
+    tmp_path, *, mobile_surface=True, full_agent_tools=False, timeout=180
+):
     """Cold profile selection precedes every parent/child application import."""
     from Tests.Backup_Recovery.test_mobile_public_operator import (
         _NO_DATA,
@@ -155,8 +157,7 @@ def _prepare_profile(tmp_path, *, mobile_surface=True, full_agent_tools=False):
                 env=environment,
                 stdout=output,
                 stderr=output,
-                # Builds and consolidates a real profile; only stops a hang.
-                timeout=900,
+                timeout=timeout,
                 check=False,
             )
         assert result.returncode == 0, (

@@ -11,6 +11,10 @@ from Tests.Web_Server.test_mobile_served_console_browser import (
     _prepare_profile,
 )
 
+# The first test also pays for the shared setup: two children, 900 s each. They
+# build and consolidate a real profile (727 s measured on an overloaded Mac).
+pytestmark = pytest.mark.timeout(2400)
+
 _WAL_RACE = r"""
 import json,sys
 from pathlib import Path
@@ -60,7 +64,7 @@ assert not blocked_attempts() and not take_violations()
 
 @pytest.fixture(scope="module")
 def completion_profile(tmp_path_factory):
-    return _prepare_profile(tmp_path_factory.mktemp("completion-profile"))
+    return _prepare_profile(tmp_path_factory.mktemp("completion-profile"), timeout=900)
 
 
 def test_completed_cutover_allows_native_wal_commits(completion_profile):
