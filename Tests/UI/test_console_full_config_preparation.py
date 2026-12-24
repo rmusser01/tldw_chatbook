@@ -19,6 +19,25 @@ from tldw_chatbook.UI.Screens import chat_screen
 pytestmark = pytest.mark.bootstrap_profile
 
 
+async def _prepare_settings(screen, controller, store):
+    """Prepare Chat settings for the active chat, as its open does."""
+    from tldw_chatbook.UI.Console_Modules.console_spend_projection import (
+        prepare_console_settings_context,
+    )
+
+    screen._ensure_console_chat_controller = lambda: controller
+    screen._ensure_console_chat_store = lambda: store
+    session = store.active_session_id
+    return await prepare_console_settings_context(
+        screen,
+        controller,
+        store,
+        session,
+        store.capture_console_settings_origin(session),
+        max_age=1,
+    )
+
+
 def _full_screen(screen, controller, monkeypatch):
     """Keep original FULL and rail/config entry; omit unrelated UI projections."""
     effects = []
@@ -689,6 +708,95 @@ async def test_settings_rechecks_only_one_late_native_display(
         assert current() and not projection.pending and not projection._reads
     finally:
         threading.setprofile_all_threads(old_thread)
+        sys.setprofile(old_main)
+        await asyncio.gather(*tasks, return_exceptions=True)
+        database.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("second_read", ["admitted", "busy"])
+async def test_settings_opens_when_another_passive_read_follows_a_busy_one(
+    tmp_path, monkeypatch, second_read
+):
+    """A Console sync may start the next passive read before Settings wakes."""
+    from tldw_chatbook.UI.Console_Modules import console_spend_projection as spend
+
+    database, store, controller, screen, tasks = _screen(tmp_path)
+    projection = spend.ConsoleReadinessConfigProjection.for_screen(screen)
+    monkeypatch.setattr(spend, "time", SimpleNamespace(monotonic=lambda: 1.0))
+    held, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with config._config_file_lock():
+            held.set()
+            release.wait(30)
+
+    async def console_sync() -> None:
+        await projection._settled.wait()
+        if second_read == "admitted":
+            release.set()
+            holder.join(30)
+        projection.run(lambda: None)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    sync = opener = None
+    try:
+        assert await asyncio.to_thread(held.wait, 30)
+        projection.run(lambda: None)
+        first = projection._admission
+        assert first is not None and first.entered is None
+        # First in line for that read's end, so it runs before Settings does.
+        sync = asyncio.create_task(console_sync())
+        await asyncio.sleep(0)
+        opener = asyncio.create_task(_prepare_settings(screen, controller, store))
+        await sync
+        assert first.busy and projection._admission is not first
+        if second_read == "busy":
+            await asyncio.sleep(0.05)
+            assert not opener.done(), "Settings gave up while the config was busy"
+            release.set()
+        prepared = await opener
+        assert prepared is not None, "Settings lost its open to a background read"
+        assert prepared[1]()
+    finally:
+        release.set()
+        await asyncio.gather(
+            *(task for task in (sync, opener, *tasks) if task is not None),
+            return_exceptions=True,
+        )
+        holder.join(30)
+        database.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("late_reads", "opens"), [(3, True), (1000, False)])
+async def test_settings_opens_once_a_slow_computer_keeps_up(
+    tmp_path, monkeypatch, late_reads, opens
+):
+    """Reads that expire before use are repeated, but not forever."""
+    from tldw_chatbook.UI.Console_Modules import console_spend_projection as spend
+
+    database, store, controller, screen, tasks = _screen(tmp_path)
+    projection = spend.ConsoleReadinessConfigProjection.for_screen(screen)
+    clock, reads = [1.0], []
+    monkeypatch.setattr(spend, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    refresh_code = spend.ConsoleReadinessConfigProjection._refresh.__code__
+    old_main = sys.getprofile()
+
+    def expire(frame, event, _result):
+        # Only the display clock moves, as each read's worker finishes.
+        if event == "return" and frame.f_code is refresh_code and not projection.pending:
+            reads.append(None)
+            if len(reads) <= late_reads:
+                clock[0] += projection.max_age
+
+    sys.setprofile(expire)
+    try:
+        prepared = await _prepare_settings(screen, controller, store)
+        assert (prepared is not None) is opens
+        assert late_reads < len(reads) if opens else len(reads) < 50
+    finally:
         sys.setprofile(old_main)
         await asyncio.gather(*tasks, return_exceptions=True)
         database.close()

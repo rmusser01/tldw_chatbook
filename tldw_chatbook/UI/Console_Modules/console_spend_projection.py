@@ -206,6 +206,8 @@ REFRESH_AHEAD_SHARE = 0.5
 #: controls still converge once it clears.
 RETRY_FIRST_DELAY = 0.2
 RETRY_MAX_DELAY = 5.0
+#: Warm-ups one explicit Settings open may ask for before it gives up.
+SETTINGS_WARM_TRIES = 5
 #: TASK-38703: tokenizer preparations one projection keeps, one per (model,
 #: provider config key). The cost chip asks for the selected model and the
 #: context estimates for the session's; with a single slot each ask recaptured
@@ -1914,11 +1916,16 @@ async def prepare_console_settings_context(
     if not current():
         return None
     if reader is not None:
-        ready = (
-            await reader.warm(controller, session_id, retry_busy_if_current=current)
-            if type(reader) is ConsoleContextReadSnapshot
-            else await reader.warm(controller, session_id)
-        )
+        # A refused read (config busy, expired, or overtaken by a Console sync's
+        # own read) must not drop the user's open while the same chat owns it.
+        for _ in range(SETTINGS_WARM_TRIES):
+            ready = (
+                await reader.warm(controller, session_id, retry_busy_if_current=current)
+                if type(reader) is ConsoleContextReadSnapshot
+                else await reader.warm(controller, session_id)
+            )
+            if ready or not current():
+                break
         if not ready or not current():
             return None
     return policy, current
