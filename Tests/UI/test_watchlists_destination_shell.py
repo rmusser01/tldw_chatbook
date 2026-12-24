@@ -48,11 +48,6 @@ from tldw_chatbook.Widgets.Chat_Widgets.watchlists_operation_card import (
 pytestmark = pytest.mark.bootstrap_profile
 
 
-# These tests mount real screens, whose config reads need the collection-time
-# profile (TASK-45911).
-pytestmark = pytest.mark.bootstrap_profile
-
-
 def _settings_without_splash(section, key=None, default=None):
     if section == "splash_screen" and key == "enabled":
         return False
@@ -467,7 +462,6 @@ async def test_subscriptions_alias_preserves_watchlists_navigation_context(monke
 
     class FakeOutgoingScreen:
         screen_name = "home"
-        refresh = Mock()
 
         def refresh(self, **_kwargs):
             """The tab change refreshes the app's current screen."""
@@ -1892,15 +1886,6 @@ async def test_read_mode_class_is_set_before_each_section_layout_swap():
         assert screen.query_one("#wl-region-right_rail") is right
 
 
-async def _wait_for_scope(pilot, screen, kind: str) -> None:
-    """Read commits a new scope only once that scope's articles have loaded."""
-    for _ in range(100):
-        if screen.selected_scope.kind == kind:
-            return
-        await pilot.pause(0.02)
-    raise AssertionError(f"the scope never became {kind!r}")
-
-
 @pytest.mark.asyncio
 async def test_tree_selection_sets_the_screen_scope():
     from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import (
@@ -2054,10 +2039,6 @@ async def test_source_scope_narrows_to_exactly_one():
 # resurrection below shipped. These drive the pane.
 
 
-#: Re-run is offered only for a failed check that can be retried.
-_RETRYABLE_FAILURE = {"status": "failed", "failure_category": "connection_failure"}
-
-
 def _running_run_row() -> dict[str, Any]:
     return {
         "id": "run-1",
@@ -2173,13 +2154,6 @@ async def test_a_running_run_poll_cannot_resurrect_a_cleared_tree_scope():
         )
 
 
-@pytest.mark.parametrize(
-    ("run_fields", "button_id"),
-    [
-        ({"status": "running"}, "#runs-cancel-button"),
-        (_RETRYABLE_FAILURE, "#runs-rerun-button"),
-    ],
-)
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("run", "button"),
@@ -4161,7 +4135,9 @@ async def test_section_loader_results_landing_in_the_mount_window_still_paint():
         screen.post_message(
             TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=watchlist["id"]))
         )
-        await _wait_for_scope(pilot, screen, "watchlist")
+        await until(
+            pilot, lambda: screen.tree_scope.kind == "watchlist", "the move to commit"
+        )
         screen.active_section = "artifacts"
         artifacts = None
         for _ in range(300):
