@@ -9,7 +9,7 @@ labels:
 priority: medium
 assignee:
 - '@claude'
-updated_date: 2026-12-24 18:30
+updated_date: 2026-12-24 21:00
 ---
 
 ## Description
@@ -29,6 +29,8 @@ When a run's budget runs out, the loop asks the model once more, with no tools, 
 - [x] #7 No run outcome ends with a dangling tool fence in its final text or bubble, on streaming or non-streaming providers
 - [x] #8 A reply cut off partway through a tool call ends the run at once with that reason, and keeps any prose before it
 - [x] #9 The stuck row's advice names the limit that capped the reply: Max tokens for a Console run, and also the policy's per-call cap for a goal, workflow or fleet-wake run; a sub-agent's parent is told what it can do, with no UI path
+- [x] #10 The Console transcript explains a cut-off stop once, in its System row, live and after resume; the run log and Inspect keep the step that recorded it
+- [x] #11 The run-failure toast shows the stuck copy as written: bracketed text such as [agents] is kept, and a reason holding markup-like text cannot crash it
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -141,7 +143,6 @@ Implemented: a budget-exhausted run's closing text never shows a tool-call fence
 - Decisions:
   - "(now N)" is left out. The controller sees only the setting (resolution.max_tokens), and the gateway can narrow what it sends (the automatic cap, capacity clamps), so it cannot name the value actually sent.
   - The row says "probably because": with no finish reason the runtime cannot be sure the limit cut the reply (a content filter can stop it mid-call too).
-  - The row builder is a staticmethod with no app config, so an ADR-343 registry endpoint (custom-ep:<slug>) is named by its id rather than its display name; built-in providers read as on the status bar. Plumbing the config in was left for a report of it.
   - Under the fleet, wait_agents shows a stuck child's result over its error, so a child that kept text read as finished. The result now leads with "sub-agent stuck: <reason>". This holds for every stuck child.
 - Evidence (2026-12-24; logs in the session scratchpad, a1impl_r13_*):
   - New and changed tests (64): 43 red and 21 green at 6025666675 (head-copied tests, base source; the 21 green are guard pins: the budget wrap-up x10, the streamed wrap-up x2, the late Stop x3, kept_answer_never_keeps, the budget-tail control and four [empty] controls). All 64 pass on this commit.
@@ -151,6 +152,20 @@ Implemented: a budget-exhausted run's closing text never shows a tool-call fence
   - The six touched test files: 802 passed, 1 failed, the known base red test_builtin_child_binds_its_own_native_continuation_under_custom_parent.
   - ruff --select F, ruff_gate.py, check_markup_interpolation.py and preflight pass. No changed file gains a ruff-format hunk (console_reply_cut_off.py has none).
   - Pins: agent_runtime.py 4381 -> 4356 (-25); console_chat_controller.py 29248 -> 29250 (+2: the fix adds 5 lines, 3 of them in the row's headroom), both dated. agent_native_execution.py (+3) and the test files are unpinned.
+**Review round 14 (2026-12-24, on 2e9284bce9).** The reviewer confirmed every ending above and found 2 Minor and 3 Nit, all fixed:
+- Minor: the run-failure toast (chat_screen._notify_console_run_failure) parsed its copy as markup, so the fleet-wake advice lost "[agents]" and a model-chosen tool name holding "[/]" raised (the TASK-1513 shape). It now passes markup=False, on the same line, so chat_screen.py does not grow. The hidden #console-mode-bar the reviewer also named is a _hidden_static, built with markup=False, and Static.update keeps that setting (Textual 8.2.8, checked by probe), so it already keeps brackets and is unchanged.
+- Minor: the round-13 decision to name a Settings ▸ Providers endpoint by its id is reversed. The row now passes the settings to provider_display_name as the status bar does (console_display_state), so "custom-ep:lm-studio" reads "LM Studio". Settings come from load_settings() (cached) inside a try; if they cannot load, the row names the id.
+- Nit: the two user-only tails are now agent_models constants (EMERGENCY_STOP_USER_TAIL, DENIAL_USER_TAIL), and agent_runtime builds its emergency-stop and denial summaries from them, so the parent-facing strip cannot drift. The test drives both real stops through run_agent_loop instead of hand-written summaries.
+- Nit: the transcript explained a cut-off twice, as the error step's ⚠ row (runtime wording) and the System row (Console wording). The runtime now marks that error step (status "reply_cut_off"), and format_agent_step_marker draws no row for it. That function serves the live run and resume, so a resumed chat matches. The run log and Inspect keep the step. Other stops keep their ⚠ row; their duplicate is a follow-up task. Six product lines across the runtime, the bridge and its two callers.
+- Nit (docs): the User Guide names the agent-wake cap (max_autowake_output_tokens in [agents]) and says the row is the one explanation.
+- Round-14 evidence (2026-12-24; session scratchpad, a1impl_r14_*):
+  - New and changed tests (14): 9 red and 5 green at 2e9284bce9 (head tests, prior source). Red: both toast cases (the "[agents]" section name dropped; MarkupError on "[/]"), the old toast test's kwargs, the registry-endpoint row, the cut-off stuck row, the live cut-off x3 and the bridge's live-and-resume cut-off. Green: the two parent-reason cases (drift guards: the tails matched by hand at prior), the settings-unreadable fallback and the two empty-reply controls. All 14 pass on this commit. When the old toast test fails, it crashes the pytest session, because it patches the global Thread.start and pytest-timeout then cannot start its thread. That test design predates this change; it ran alone for its red.
+  - Mutations, each red on the 13 other ids: MA toast without markup=False (2F); MB endpoint row without the settings (1F); MC a runtime tail reworded by hand (1F); MD the cut-off step row drawn again (5F); ME resume ignores the step's status (1F); MF the live marker ignores it (5F); MG the step left unmarked (5F).
+  - Live (sandboxed TUI started inside the worktree, cwd checked with lsof, scratch HOME, the main checkout's package denied for writes, fake server, Custom provider): two sends, one request each (the first offered no tools because the fresh home did not yet know the context window; the second offered 3). Each bubble shows "I'll write the Pacman game now." once, marked Failed, and the System row gives the cut-off reason. The "▸ Error" step row from round 13's capture is gone. No write under the real profile directories.
+  - Tests/Architecture, whole directory, serially: 1634 passed, 9 failed, 5 skipped. These are the same 9 ids with the same messages as round 13's run, which matched 6025666675; the size ratchet and test_agents_chat_boundary.py pass.
+  - The commit-7 test files, test_os_notifications and the callers of the changed functions (approval card, tool-result cap, fleet message tools, denial breaker, emergency-stop hold and wake, denial terminal, resume active path): 989 passed, 26 failed. All 26 fail the same way at 2e9284bce9: the known custom-parent continuation red, the two denial-terminal "Hooks unavailable" reds, and 23 resume-active-path tests refused by the backup bootstrap (RecoveryRequired: raw_source_selection_changed).
+  - ruff --select F, ruff_gate.py, check_markup_interpolation.py and preflight (scratch HOME) pass, and no changed file gains a ruff-format hunk. chat_screen.py stays at 24667 lines.
+  - Pins: agent_runtime.py 4356 -> 4359 (+3, dated). console_agent_bridge.py grows 6 lines to 10359, under its pin of 10374. console_reply_cut_off.py, agent_models.py and console_agent_preparation.py are unpinned.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

@@ -522,7 +522,7 @@ _LIVE_REPLY = (
     + '\n```tool_call\n{"name": "write_file", "arguments": {"path": '
     + '"pacman/game.js", "content": "const board = [\\n  [1,1,1,1,1,1,1'
 )
-#: The runtime's summary (the tool row) and the Console's reason (the row),
+#: The runtime's summary (the run log's step) and the Console's reason (the row),
 #: which names the provider as the status bar does and adds the advice.
 _LIVE_SUMMARY = (
     "The reply from provider 'vllm' model 'fake-model' stopped partway through "
@@ -607,9 +607,9 @@ async def test_the_live_cut_off_reply_stops_the_run_and_shows_its_prose_once(
         row,
     )
     assert result.visible_copy == _LIVE_PROSE
+    # Round 14: the System row is the one explanation; no step row repeats it.
     assert rows == [
         (ConsoleMessageRole.ASSISTANT, "failed", _LIVE_PROSE),
-        (ConsoleMessageRole.TOOL, "complete", f"⚠ {_LIVE_SUMMARY}"),
         (ConsoleMessageRole.SYSTEM, "complete", row),
     ]
     assert str(rows).count(_LIVE_PROSE) == 1
@@ -619,6 +619,59 @@ async def test_the_live_cut_off_reply_stops_the_run_and_shows_its_prose_once(
     assert "Build a game" in gateway.sent[1]  # history is sent
     assert _LIVE_PROSE.replace("'", "\\'") not in gateway.sent[1]
     assert _LIVE_PROSE not in gateway.sent[1]
+
+
+_LM_STUDIO = {
+    "custom_endpoints": {
+        "lm-studio": {
+            "display_name": "LM Studio",
+            "family": "openai_compatible",
+            "base_url": "http://localhost:1234/v1",
+            "models": ["qwen3"],
+            "api_key_env": "LM_STUDIO_KEY",
+        }
+    }
+}
+
+
+@pytest.mark.parametrize(
+    ("settings", "name"),
+    [(_LM_STUDIO, "LM Studio"), (None, "custom-ep:lm-studio")],
+    ids=["registry-endpoint", "settings-unreadable"],
+)
+def test_a_cut_off_row_names_an_endpoint_as_the_status_bar_does(
+    monkeypatch, settings, name
+) -> None:
+    """TASK-48402 review round 14: a Settings ▸ Providers endpoint was named by
+    its registry id ("custom-ep:lm-studio"), where the status bar shows the
+    endpoint's display name. Settings that cannot load leave the id."""
+    from types import SimpleNamespace
+
+    import tldw_chatbook.config as config
+    from tldw_chatbook.Agents.agent_models import (
+        AgentStep,
+        RunOutcome,
+        RunTerminationReason,
+    )
+    from tldw_chatbook.Chat.provider_catalog import provider_display_name
+
+    def load_settings(*_args, **_kwargs):
+        if settings is None:
+            raise RuntimeError("settings unreadable")
+        return settings
+
+    monkeypatch.setattr(config, "load_settings", load_settings)
+    outcome = RunOutcome(
+        "stuck",
+        [AgentStep(index=0, kind="error", summary=_LIVE_SUMMARY)],
+        termination_reason=RunTerminationReason.REPLY_CUT_OFF,
+    )
+    resolution = SimpleNamespace(provider="custom-ep:lm-studio", model="qwen3")
+    row = ConsoleChatController._agent_failure_visible_copy(outcome, resolution)
+
+    assert row.startswith(f"Agent run stuck: The reply from {name} · qwen3 stopped ")
+    if settings is not None:  # the status bar's own call names it the same
+        assert provider_display_name("custom-ep:lm-studio", settings) == name
 
 
 class _Ledger:
@@ -741,3 +794,10 @@ async def test_the_stuck_row_says_why_the_replies_were_empty(
         if m.role is ConsoleMessageRole.SYSTEM
     ]
     assert system == [row]
+    warnings = [
+        m.content
+        for m in store.messages_for_session("session-1")
+        if m.role is ConsoleMessageRole.TOOL
+    ]
+    # Round 14: a cut-off is explained once, by the row; other stops keep theirs.
+    assert warnings == ([] if replies == [_CUT_OFF] else [f"⚠ {reason}"])

@@ -23916,7 +23916,7 @@ class ChatScreen(BaseAppScreen):
                 "run_failed",
                 self._console_os_notification_display(session_title, workspace_name),
             )
-        self.app_instance.notify(visible_copy, severity="error")
+        self.app_instance.notify(visible_copy, severity="error", markup=False)
 
     @staticmethod
     def _console_os_notification_display(

@@ -172,7 +172,10 @@ reply with none ends on the kept text. Ask for smaller steps (one file at a
 time, say), or raise Max tokens in Chat settings ▸ Model and generation
 (Ctrl+O). In a goal or workflow run each reply is also capped by Maximum
 output tokens per call (Settings (F4) ▸ Console Behavior ▸ Goal runs or
-Workflow runs), so the row names both limits: raise the lower one. A
+Workflow runs), so the row names both limits: raise the lower one. An
+agent's automatic wake is capped the same way by `max_autowake_output_tokens`
+in the `[agents]` section of config.toml. The row is the only explanation in
+the transcript; Inspect and the run log keep the step that recorded it. A
 sub-agent stopped this way tells the agent that started it to split the task
 into smaller sub-tasks. A message
 you send while the run is going, or a redirect, starts fresh: the kept text

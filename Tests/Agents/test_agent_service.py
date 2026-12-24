@@ -2103,32 +2103,62 @@ def test_a_looping_child_s_reason_has_one_lead_in(db, inline_spawns):
     assert result == f"ERROR: {_CHILD_LOOP_REASON}"
 
 
+def _stopped_by(breaker):
+    """A real run the emergency stop or the denial breaker ends, on its own
+    summary (round 14: the tails were hand-copied, so nothing caught drift)."""
+    from tldw_chatbook.Agents.agent_models import (
+        ModelTurn,
+        RunBudget,
+        ToolLoadSelection,
+        ToolResult,
+    )
+    from tldw_chatbook.Agents.agent_runtime import LoopDeps, run_agent_loop
+
+    # Distinct arguments, so the loop guard never ends the run first.
+    script = [fence("calculator", {"expression": f"{n}+1"}) for n in range(4)]
+    deps = LoopDeps(
+        call_model=lambda messages, schemas: ModelTurn(text=script.pop(0)),
+        invoke_tool=lambda call: ToolResult.blocked("no", approval_decision="denied"),
+        spawn=lambda task: ToolResult(ok=True),
+        find_tools=lambda query: [],
+        load_schemas=lambda ids, messages, call: ToolLoadSelection(),
+        should_cancel=lambda: False,
+        clock=lambda: 0,
+        emergency_stop_refusal=(
+            (lambda: "The emergency stop is on.") if breaker == "stop" else None
+        ),
+    )
+    config = AgentConfig(
+        model="m",
+        system_prompt="s",
+        allowed_tools=("calculator",),
+        native_tools=False,
+        budget=RunBudget(max_steps=100, denial_circuit_breaker_limit=3),
+    )
+    return run_agent_loop(config, [{"role": "user", "content": "go"}], [], deps)
+
+
 @pytest.mark.parametrize(
-    ("summary", "heard"),
+    ("breaker", "heard"),
     [
         (
-            "Agent stopped: the emergency stop held its tool calls 2 turns in a "
-            "row, so the run ended without running them. Send again once the "
-            "stop is cleared.",
+            "stop",
             "the emergency stop held its tool calls 2 turns in a row, so the run "
             "ended without running them.",
         ),
-        (
-            "Agent stopped: 3 consecutive tool calls were denied. Review the "
-            "denial reasons or rephrase, then retry.",
-            "3 consecutive tool calls were denied.",
-        ),
-        ("model-turn budget exhausted", "model-turn budget exhausted"),
+        ("denials", "3 consecutive tool calls were denied."),
     ],
-    ids=["emergency-stop", "denials", "budget"],
+    ids=["emergency-stop", "denials"],
 )
-def test_a_parent_model_is_not_sent_advice_for_the_user(summary, heard):
+def test_a_parent_model_is_not_sent_advice_for_the_user(breaker, heard):
     """Round 13 (Nit): a stuck child's reason drops the Console's lead-in and
     the closing advice only the user can act on."""
-    from tldw_chatbook.Agents.agent_models import AgentStep, RunOutcome
+    outcome = _stopped_by(breaker)
+    (summary,) = [s.summary for s in outcome.steps if s.kind == "error"]
 
-    outcome = RunOutcome(RUN_STUCK, [AgentStep(index=0, kind="error", summary=summary)])
-
+    assert outcome.status == RUN_STUCK
+    assert summary.startswith("Agent stopped: ")
+    assert summary != f"Agent stopped: {heard}"  # the user's advice is cut
     assert outcome.stuck_reason == heard
 
 
