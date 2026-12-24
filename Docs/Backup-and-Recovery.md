@@ -259,12 +259,15 @@ password it saved for the previous Calendar, and that calendar still has a non-e
 `-wal` file, for example after a crash. The password may have been changed or removed
 since, or access to it declined. The app shows only a general recovery message.
 
-1. Unlock the system password store, allow Chatbook to read it, and try again.
+1. Unlock the keyring, allow Chatbook to read it, and try again.
 2. If it still refuses, choose **Finish recovery** if it is offered. The recovery copy
    of your previous data is kept.
-3. **Finish recovery** also refuses if the backup being restored includes the same
-   CalDAV password. Recovery can then continue only after the old password entry is
-   put back.
+3. **Finish recovery** can refuse too if the backup being restored includes the same
+   CalDAV password, or while a `-wal`, `-shm` or `-journal` file lies beside the
+   installed Calendar database. For the password, put the old keyring entry back and
+   try again. Its service is `tldw_chatbook.calendar.caldav` and its account starts
+   with `caldav:`. Restore its whole content exactly as it was when Replace started,
+   because it holds more than the password.
 
 Recovery copies remain until explicit deletion. Deleting a copy removes that
 later-rollback option; the UI asks for acknowledgement and protects copies needed

@@ -47,7 +47,9 @@ Reason: The rewrite joins the existing capture-scope contract; no change to stor
 
 **Fix.** `_copy_staged_credential_file` in `storage_admission.py` sits next to the staged read and write helpers and applies the same path, link, owner and mode checks to the source before and after the copy. It streams with the copy that staging already uses, so the 16 MiB text limit does not apply. Without a held scope it returns False and the ordinary admitted path runs as before.
 
-**Order.** Do not merge before TASK-48342. Without its guard, a working remap lets a restored WAL replay over the remapped row and point the account at the old slot. Checked with both branches merged locally: uncheckpointed rows are refused, and an empty WAL ends in `rolled_back`.
+**Order.** This lands after TASK-48342. Without its guard, a working remap lets a restored WAL replay over the remapped row and point the account at the old slot. Its `empty` test case now runs the real remap to `rolled_back` instead of stopping at a stub.
 
-**Files.** `tldw_chatbook/Backup_Recovery/storage_admission.py`, `tldw_chatbook/Backup_Recovery/credentials.py`, `Tests/Backup_Recovery/test_rollback_credentials.py`, `Tests/Backup_Recovery/test_staged_credential_admission.py`, `Tests/Calendar/test_local_caldav_db_and_recovery.py`, `Tests/Backup_Recovery/test_held_sqlite_rollback.py` (same fixture change as TASK-48342).
+**Also, from the reviews of both changes.** The WAL guard uses one no-follow stat, and the recovery guide names the keyring entry to put back.
+
+**Files.** `tldw_chatbook/Backup_Recovery/storage_admission.py`, `tldw_chatbook/Backup_Recovery/credentials.py`, `tldw_chatbook/Backup_Recovery/rollback_credentials.py`, `Docs/Backup-and-Recovery.md`, `Tests/Backup_Recovery/test_rollback_credentials.py`, `Tests/Backup_Recovery/test_staged_credential_admission.py`, `Tests/Calendar/test_local_caldav_db_and_recovery.py`.
 <!-- SECTION:NOTES:END -->
