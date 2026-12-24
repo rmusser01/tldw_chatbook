@@ -108,7 +108,7 @@ class ConsoleAccessButton(Button):
         self._policy_reader = AccessPolicyReader()
 
     def on_mount(self) -> None:
-        self.call_after_refresh(self.sync_access)
+        # The first read waits for the poll, so app start adds no UI worker.
         self.set_interval(0.5, self._poll_access)
 
     def _selection(self) -> AccessRequest | None:
@@ -134,7 +134,12 @@ class ConsoleAccessButton(Button):
 
     def selection_changed(self) -> None:
         """Invalidate a switched chat immediately, without polling services on every tick."""
-        if self.is_mounted and self._selection() != self._request:
+        # Before the first read there is nothing stale to replace.
+        if (
+            self.is_mounted
+            and self._request is not None
+            and self._selection() != self._request
+        ):
             self.sync_access()
 
     def _begin_read(self) -> AccessRequest | None:
@@ -174,7 +179,7 @@ class ConsoleAccessButton(Button):
             await self._refresh_access(request)
 
     def sync_access(self) -> None:
-        """Schedule an immediate read on mount, selection change or disclosure."""
+        """Schedule an immediate read on selection change or disclosure."""
         request = self._begin_read()
         if request is None:
             return
