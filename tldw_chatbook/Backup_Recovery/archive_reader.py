@@ -95,11 +95,11 @@ def _hash(path: Path, cancel: Event, *, _custody=None, _read_budget=None) -> str
                 digest.update(chunk)
         else:
             width = min(_BUFFER, max(1, before[2] + 1))
-            _read_budget.reserve(width)
+            # One reused buffer: the cost does not grow with the archive.
+            _read_budget.reserve(width + 512)
             buffer = bytearray(width)
             view = memoryview(buffer)
             while True:
-                _read_budget.reserve(512)
                 count = stream.readinto(buffer)
                 if not count:
                     _read_budget.reserve(256)  # Retain the original complete EOF fee.
