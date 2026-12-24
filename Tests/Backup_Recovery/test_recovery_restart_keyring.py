@@ -34,7 +34,8 @@ from tldw_chatbook.Backup_Recovery.profile_paths import user_data_dir
 from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService
 
 SCENARIO = SCENARIO_VALUE
-GROUPS = ('personal_context',) if SCENARIO == 'personal_context' else ('tools',)
+GROUPS = {'personal_context': ('personal_context',),
+          'calendar': ('workspaces',)}.get(SCENARIO, ('tools',))
 PASSWORD, ROLLBACK = b'backup-test-password', b'rollback-test-password'
 SERVER = 'https://peer.invalid'
 CONTROL = Path.home() / 'recovery-control'
@@ -104,6 +105,17 @@ if SCENARIO == 'personal_context':
     PersonalContextService(repository).create_profile()
     repository.commit_record_version(
         _device_only_record(repository), expected_version_id=None)
+elif SCENARIO == 'calendar':
+    from tldw_chatbook.Calendar_Interop.caldav_credentials import CalDavCredentialStore
+    from tldw_chatbook.Calendar_Interop.local_calendar_db import LocalCalendarDB
+    calendar_store = CalDavCredentialStore()
+    reference = calendar_store.store_credentials(
+        username='alice', password='password-in-the-backup')
+    database = LocalCalendarDB(data_file(selector, 'tldw_chatbook_calendar.db'))
+    account = database.create_external_account(
+        provider='caldav', display_name='Work', server_url='https://cal.invalid/dav/',
+        username='alice', secret_ref=reference)
+    database.close()
 else:
     ConfiguredServerTargetStore(data_file(selector, 'mcp_server_targets.json')).save_targets(
         [ConfiguredServerTarget(server_id=SERVER, label='Peer', base_url=SERVER,
@@ -122,7 +134,16 @@ try:
     reviewed(service, backup)
 finally:
     service.close()
-if SCENARIO != 'personal_context':
+if SCENARIO == 'calendar':
+    # As the app does it: a new entry, then the account, then the old entry goes.
+    # So the backup names an entry that the keyring no longer has.
+    current = calendar_store.store_credentials(
+        username='alice', password='password-since-the-backup')
+    database = LocalCalendarDB(data_file(selector, 'tldw_chatbook_calendar.db'))
+    database.update_external_account(account.id, {'secret_ref': current})
+    database.close()
+    calendar_store.delete_credentials(reference)
+elif SCENARIO != 'personal_context':
     store.set_scoped_secret(scope, 'password-since-the-backup')
 assert not network_guard.blocked_attempts()
 os.environ['TEST_PROVIDER_API_KEY'] = 'private-fixture-key'
@@ -212,6 +233,19 @@ assert (isolated_restore._recovery_launch_environment()['PYTHON_KEYRING_BACKEND'
             ServerCredentialScope(str(selector), SERVER, name))
         assert read(purpose) == 'password-in-the-backup'
         assert read('api_key') == 'password-since-the-backup'
+    elif SCENARIO == 'calendar':
+        path = data_file(selector, 'tldw_chatbook_calendar.db')
+        with closing(sqlite3.connect(path)) as connection:
+            (reference,) = connection.execute(
+                'SELECT secret_ref FROM external_calendar_accounts').fetchone()
+        assert reference.startswith('caldav:recovery_'), reference
+        from tldw_chatbook.Calendar_Interop.caldav_credentials import (
+            CALENDAR_CALDAV_KEYRING_SERVICE, CalDavCredentialStore)
+        calendar_store = CalDavCredentialStore()
+        assert calendar_store.load_credentials(reference).secret == 'password-in-the-backup'
+        (current,) = before[CALENDAR_CALDAV_KEYRING_SERVICE]
+        assert calendar_store.load_credentials(current).secret == 'password-since-the-backup'
+    if SCENARIO in ('server', 'calendar'):
         # The safety copy kept the current password, with nothing to acknowledge for it.
         assert not {i for i in seen if i.startswith(
             ('credential_unreadable', 'credential_missing', 'credential_store'))}, seen
@@ -222,7 +256,7 @@ assert (isolated_restore._recovery_launch_environment()['PYTHON_KEYRING_BACKEND'
         with zipfile.ZipFile(service.inspection(copy).path) as sealed:
             kept = b''.join(sealed.read(name) for name in sealed.namelist())
         assert b'password-since-the-backup' in kept
-    elif SCENARIO == 'personal_context':
+    if SCENARIO == 'personal_context':
         path = data_file(selector, 'tldw_chatbook_personal_context.db')
         with closing(sqlite3.connect(path)) as connection:
             (account,) = connection.execute('SELECT key_account FROM profile_meta').fetchone()
@@ -240,13 +274,16 @@ print('retired and reopened')
 
 
 @pytest.mark.timeout(840)
-@pytest.mark.parametrize("scenario", ["server", "personal_context", "isolated"])
+@pytest.mark.parametrize(
+    "scenario", ["server", "calendar", "personal_context", "isolated"]
+)
 def test_the_real_restart_gives_replace_but_no_isolated_profile_the_keyring(
     tmp_path, monkeypatch, scenario
 ):
-    """``server`` and ``personal_context`` finish a Replace with the password or key
-    in a new entry. ``isolated`` opens a separately restored profile from the same
-    restarted process: it, and recovery mode started from it, get no keyring."""
+    """``server``, ``calendar`` and ``personal_context`` finish a Replace with the
+    password or key in a new entry. ``isolated`` opens a separately restored profile
+    from the same restarted process: it, and recovery mode started from it, get no
+    keyring."""
     monkeypatch.setenv("PYTHON_KEYRING_BACKEND", STANDIN)
     driver = _RECOVERY.replace("SCENARIO_VALUE", repr(scenario))
     script = f"DRIVER = {driver!r}\n" + _APP.replace("SCENARIO_VALUE", repr(scenario))

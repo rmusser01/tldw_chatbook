@@ -2332,7 +2332,7 @@ This goes further than that task's option 2, which was read-only: it includes wr
 - Chatbook keeps a server password under the profile's configuration path only when `TLDW_CONFIG_PATH` is set. The restart drops that variable, so it passes it on in the one case where the name depends on it: when it names the default configuration.
 - Recovery mode now also does what normal Chatbook does with entries that a restore or a re-encryption created: a rollback removes the Personal Context account that its restore created, and deleting the last recovery copy that needs a kept account removes that account.
 - Without a usable keyring nothing changes, except that the refusal says so, for a Replace and for a later rollback.
-- Calendar passwords: this removes the keyring refusal for them too, but on `dev` a Replace that carries one still stops for another reason, which PR 4338 fixes.
+- Calendar passwords follow the same rules. This removes the keyring refusal for them too; PR 4338 fixed the other reason why a Replace that carries one stopped.
 
 ### ADR-244 mobile consolidation and recovery amendments
 

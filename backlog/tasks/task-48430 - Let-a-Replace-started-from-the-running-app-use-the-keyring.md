@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: 2026-12-23 19:30
-updated_date: 2026-12-23 19:30
+updated_date: 2026-12-24 19:55
 labels:
 - backup
 - recovery
@@ -34,6 +34,7 @@ Replace existing stored data, started from the running app, can never restore an
 - [x] #5 The restart still passes on no provider API key
 - [x] #6 On a machine without a usable keyring, the refusal says so and says what to do
 - [x] #7 The backup guide and ADR-126 describe the new behaviour
+- [x] #8 The same Replace restores a calendar (CalDAV) password into a new keyring entry, leaves the current entry unchanged, and keeps the current password in the safety copy
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -59,5 +60,7 @@ Replace existing stored data, started from the running app, can never restore an
 
 **Tests.** `test_recovery_restart_keyring.py` goes through the real `restart()` with a stand-in keyring that both processes find by its name (`secretservice_standin.py`); no store is patched. On dev's code `server` fails in staging, `personal_context` with `personal_context_key_install_unavailable`, and `isolated` because the new function does not exist: it guards behaviour that was already right. The two tests that pinned the null keyring for the restart now check that it is passed on. The stand-in is the only keyring used; the real macOS keychain, Windows Credential Manager and a real D-Bus keyring were not tested.
 
-**Not included.** A Replace that carries a calendar (CalDAV) password still stops on dev for another reason, which PR 4338 fixes. PR 4078 shows a message that says recovery mode has no keychain; that text needs a change there.
+**Calendar passwords (added 2026-12-24).** PR 4338 has merged and fixed the other reason why a Replace with a calendar (CalDAV) password stopped, so the restart test now has a `calendar` scenario. It changes the password after the backup as the app does, so the entry that the backup names is gone. It fails in staging without this task's change (`credential_store_unavailable`) and without PR 4338's (`backup_operation_failed`), and passes with both.
+
+**Not included.** PR 4078 shows a message that says recovery mode has no keychain; that text needs a change there.
 <!-- SECTION:NOTES:END -->
