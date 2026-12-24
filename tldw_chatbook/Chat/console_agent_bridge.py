@@ -212,8 +212,9 @@ from tldw_chatbook.Chat.console_queued_delegation import (
     QueuedLaunchAttempt as QueuedLaunchAttempt,
     StartingLaunches,
     launch_queued_child_on_bridge,
+    merged_runs,
+    run_store,
 )
-from tldw_chatbook.Chat.console_queued_private import merged_runs, run_store
 from tldw_chatbook.Chat.console_trace_provenance import (
     ConsoleRequestRoute,
     ConsoleTraceCaptureMode,

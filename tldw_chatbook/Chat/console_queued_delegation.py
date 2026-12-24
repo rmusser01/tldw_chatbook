@@ -15,8 +15,6 @@ from uuid import uuid4
 
 from loguru import logger
 
-from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
-from tldw_chatbook.Agents.queued_child_launch import launch_queued_child
 from tldw_chatbook.DB.base_db import run_owned_db_call
 
 if TYPE_CHECKING:
@@ -68,7 +66,7 @@ class TemporarySaveFence:
         self._store = store
         self._holds: set[TemporarySaveHold] = set()
         #: Told of released holds and of Save; asked what still runs.
-        self.private_work: PrivateNews | None = None
+        self.private_work: Callable[[], PrivateNews] | None = None
 
     def hold(self, session_id: str) -> TemporarySaveHold | None:
         """Hold the live Temporary Chat, or return None for a saved chat.
@@ -92,20 +90,20 @@ class TemporarySaveFence:
         """Refuse a save while any hold names this exact session object."""
         with self._store._ephemeral_promotion_lock:
             if any(hold.session is session for hold in self._holds) or (
-                self.private_work is not None and self.private_work.running(session)
+                self.private_work is not None and self.private_work().running(session)
             ):
                 raise TemporarySaveBlocked
 
     def saved(self, session: ConsoleChatSession) -> None:
         """Retire the chat's private work, while its save still excludes holds."""
         if self.private_work is not None:
-            self.private_work.saved(session)
+            self.private_work().saved(session)
 
     def _release(self, hold: TemporarySaveHold) -> None:
         with self._store._ephemeral_promotion_lock:
             self._holds.discard(hold)
         if self.private_work is not None:
-            self.private_work.activity(hold.session.id)
+            self.private_work().activity(hold.session.id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -327,6 +325,8 @@ def read_queued_launch_outcome(attempt: QueuedLaunchAttempt) -> QueuedChildLaunc
     rolled_back = attempt.writer_rollback_observation()
     if rolled_back is None:
         return uncertain
+    from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
+
     identity = attempt.identity
     try:
         receipt = attempt.store.read_queued_child_attempt(
@@ -371,6 +371,8 @@ def start_queued_child(
     ``launch`` is passed to :func:`launch_queued_child`. Both Save holds must
     already be taken: the child hold ends when its native resources are gone.
     """
+    from tldw_chatbook.Agents.queued_child_launch import launch_queued_child
+
     child_hold = attempt.child_hold
     start = launch_queued_child(
         service,
@@ -582,7 +584,7 @@ async def submit_queued_agent(
     if not session.ephemeral and session.persisted_conversation_id is None:
         return QueuedChildLaunchResult("refused", reason="chat_not_saved")
     conversation_id = controller._agent_conversation_id(session_id)
-    stops = bridge.starting_launches.stops(conversation_id)
+    stops, temporary = bridge.starting_launches.stops(conversation_id), session.ephemeral
     # The start-up audit claims the saved store for this app run. After a failed
     # one no result is delivered until the next start, in any chat.
     if not await controller._fleet_wake.wait_for_recovery():
@@ -592,6 +594,8 @@ async def submit_queued_agent(
     )
     if definition is None:
         return QueuedChildLaunchResult("refused", reason="definition_unavailable")
+    if temporary and not session.ephemeral:  # Saved meanwhile, under another id.
+        return QueuedChildLaunchResult("refused", reason="chat_saving")
 
     # Never a refusal or notice: one may appear or go while the agent starts.
     leaf_id = controller.store.local_command_anchor_leaf(session_id)
@@ -999,3 +1003,21 @@ async def _project_resources(
             on_project_instruction_activation=activated,
         ),
     )
+
+
+def run_store(bridge: Any, run_id: str) -> AgentRunsDB:
+    """Return the store that holds a run: a Temporary Chat's own, or the saved one."""
+    return bridge.starting_launches.private_store_of(run_id) or bridge._db
+
+
+def merged_runs(
+    bridge: Any, conversation_id: str, read: Callable[[AgentRunsDB], list[dict]]
+) -> list[dict]:
+    """Read a chat's saved runs, and those only its memory holds, newest first."""
+    rows = read(bridge._db)
+    scope = bridge.starting_launches.private_scope(conversation_id)
+    if scope is None:
+        return rows
+    with suppress(sqlite3.ProgrammingError):  # Saved or closed since.
+        rows = rows + read(scope.store)
+    return sorted(rows, key=lambda row: (row["created_at"], row["id"]), reverse=True)

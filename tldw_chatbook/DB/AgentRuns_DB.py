@@ -32,11 +32,6 @@ from tldw_chatbook.Agents.agent_models import (
 from tldw_chatbook.Agents.run_log import DEFAULT_MAX_RECORD_BYTES
 from tldw_chatbook.Provider_Contract.sampling_params import params_to_dict
 from . import store_kernel as _store_kernel
-from .agent_runs_schema import (
-    QUEUED_RUNS_SCHEMA_VERSION,
-    _workflow_schema_transaction,
-    upgrade_agent_runs_schema,
-)
 from .base_db import BaseDB
 from .queued_run_storage import (
     AgentRunStoreKernel,
@@ -347,7 +342,7 @@ class AgentRunsDB(AgentRunStoreKernel, QueuedRunReceipts, BaseDB):
     # to v21 and chains after v20. The guarded ALTERs below are idempotent
     # either way, and the from-now-on contract only requires the constant to
     # equal the HIGHEST recorded version.
-    _CURRENT_SCHEMA_VERSION = QUEUED_RUNS_SCHEMA_VERSION
+    _CURRENT_SCHEMA_VERSION = 32  # ``agent_runs_schema`` holds v26 and later.
     _swept_paths: set[str] = set()  # DB files already reconciled this process
 
     #: BaseDB-provenance (ADR-353): connections open through BaseDB's
@@ -452,6 +447,7 @@ class AgentRunsDB(AgentRunStoreKernel, QueuedRunReceipts, BaseDB):
                 "workflow_runs" in tables
                 and "automatic_review_boundary_claims" not in tables
             ):
+                from .agent_runs_schema import _workflow_schema_transaction
                 from .recovery_operations import _legacy_workflow_upgrade
 
                 conn.execute("PRAGMA foreign_keys=ON")
@@ -924,7 +920,13 @@ class AgentRunsDB(AgentRunStoreKernel, QueuedRunReceipts, BaseDB):
                     "ALTER TABLE automatic_wake_attempts ADD COLUMN attempt_kind TEXT NOT NULL DEFAULT 'fleet_wake' CHECK (attempt_kind IN ('fleet_wake', 'goal_iteration'))"
                 )
             conn.executescript(_GOAL_RUNS_SCHEMA)
-            upgrade_agent_runs_schema(conn)
+            if conn.execute(
+                "SELECT COUNT(DISTINCT version) FROM schema_version "
+                "WHERE version BETWEEN 26 AND 32"
+            ).fetchone()[0] < 7:  # An up-to-date store never loads the migrations.
+                from .agent_runs_schema import upgrade_agent_runs_schema
+
+                upgrade_agent_runs_schema(conn)
 
             # Keep the (write-only, audit) version table in step with the
             # DDL -- append-per-version, matching the INSERT OR IGNORE

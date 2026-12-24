@@ -1520,7 +1520,8 @@ _BUDGETS: dict[str, int] = {
     # 93a831b28e): 4,006 -> 4,077, dev's exact measurement.
     # 2026-12-22, queued delegation (TASK-41278..41280; growth by the change's own
     # lines, owner rule 2026-10-04): 4077 -> 3926, exact; TASK-41283: 3926 -> 3932, exact.
-    "tldw_chatbook/DB/AgentRuns_DB.py": 3932,
+    # 2026-12-24, its CI: 3932 -> 3934, exact. Migrations load only when needed.
+    "tldw_chatbook/DB/AgentRuns_DB.py": 3934,
     #: 2026-10-31, PR #3155 / TASK-18925: explicit user size-limit waiver.
     #: The OS notification defaults add 12 lines; pin the exact measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -1712,7 +1713,9 @@ _BUDGETS: dict[str, int] = {
     # TASK-38931: the extracted skill runner leaves the bridge at 10,374 lines.
     # 2026-12-23, TASK-41285 (growth by the change's own lines, owner rule
     # 2026-10-04): 10374 -> 10385, exact.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10385,
+    # 2026-12-24, TASK-41286: 10385 -> 10386, exact. Two readers moved next to
+    # the scopes they read, so their old module loads only when needed.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10386,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current

@@ -10,15 +10,13 @@ confirmed, is kept for the user to review (TASK-41284).
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from tldw_chatbook.Agents.automatic_work_runtime import (
-    QueuedWakeSource,
-    current_automatic_work,
-)
 from tldw_chatbook.Chat.console_chat_models import ConsoleRunState
-from tldw_chatbook.Chat.console_queued_projection import request_is_saved
 from tldw_chatbook.DB.base_db import run_owned_db_call
+
+if TYPE_CHECKING:
+    from tldw_chatbook.Agents.automatic_work_runtime import QueuedWakeSource
 
 #: Why a queued agent's news is held when its request cannot be found.
 REQUEST_MISSING = "queued_request_missing"
@@ -60,6 +58,8 @@ def wake_source(
     shown: Callable[[frozenset[str]], bool],
 ) -> QueuedWakeSource | None:
     """The branch guard for one selected batch, or None for ordinary work."""
+    from tldw_chatbook.Agents.automatic_work_runtime import QueuedWakeSource
+
     rows = frozenset().union(*(found or () for found in sources.values()))
     return QueuedWakeSource(rows, frozenset(message_ids), shown) if rows else None
 
@@ -100,6 +100,8 @@ async def review_after_restart(
 
 def _without_messages(chat: Any, owed: Iterable[Any]) -> set[tuple[str, str]]:
     """The chats and chains whose request, or a reply in between, is not saved."""
+    from tldw_chatbook.Chat.console_queued_projection import request_is_saved
+
     conn = chat.get_connection()
     return {
         (item.conversation_id, item.chain_id)
@@ -139,6 +141,8 @@ def may_answer(authorization: Any) -> bool:
 
 def wake_failure_copy(copy: str) -> str:
     """A failed reply's explanation, which for a left branch is that and no error."""
+    from tldw_chatbook.Agents.automatic_work_runtime import current_automatic_work
+
     source = getattr(current_automatic_work(), "queued_source", None)
     return BRANCH_LEFT_COPY if source is not None and source.left else copy
 

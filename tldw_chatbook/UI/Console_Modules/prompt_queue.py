@@ -1042,14 +1042,16 @@ class ConsolePromptQueueUIController:
     def agent_review(self, session_id: str) -> str | None:
         """Which unsettled agent request holds this chat's queue, if any."""
         queue = self._chat_controller_accessor().prompt_queue_coordinator
-        delegations = getattr(queue, "delegations", None)
-        return delegations.review_kind(session_id) if delegations is not None else None
+        if not getattr(queue, "has_delegations", False):
+            return None
+        return queue.delegations.review_kind(session_id)
 
     def refusal(self, session_id: str) -> str:
         """Why the first agent prompt could not start, or ""."""
         queue = self._chat_controller_accessor().prompt_queue_coordinator
-        delegations = getattr(queue, "delegations", None)
-        return delegations.refusal(session_id) if delegations is not None else ""
+        if not getattr(queue, "has_delegations", False):
+            return ""
+        return queue.delegations.refusal(session_id)
 
     def results_held(self, session_id: str) -> bool:
         """Whether agent results wait only because prompts are queued."""

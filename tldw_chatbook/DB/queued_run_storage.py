@@ -11,11 +11,8 @@ from typing import Any, NamedTuple
 
 from tldw_chatbook.Agents.agent_models import TERMINAL_RUN_STATUSES, QueuedChildReceipt
 
-from .automatic_work import (
-    QUEUED_WORK_SUBMISSION_PREFIX,
-    AutomaticWorkLimits,
-    _identity,
-)
+# ``.automatic_work`` is imported where it is used: opening a run store, which
+# every agent import does, must not load the work budgets.
 from .store_kernel import SQLiteStoreKernel
 
 
@@ -108,6 +105,8 @@ class QueuedRunReceipts:
         source_parent_message_id: str | None,
     ) -> QueuedChildReceipt | None:
         """Match exact launch evidence and its root in one fresh read."""
+        from .automatic_work import QUEUED_WORK_SUBMISSION_PREFIX, _identity
+
         root_submission = _identity(f"{QUEUED_WORK_SUBMISSION_PREFIX}{_identity(entry_id)}")
         with self._queued_attempt_connection() as conn:
             if conn.in_transaction:
@@ -167,6 +166,12 @@ class QueuedRunReceipts:
         ``on_rolled_back`` is called before an exception leaves only when nothing
         can have been committed. An error from the commit itself is not proof.
         """
+        from .automatic_work import (
+            QUEUED_WORK_SUBMISSION_PREFIX,
+            AutomaticWorkLimits,
+            _identity,
+        )
+
         from .AgentRuns_DB import _now_iso
 
         try:
@@ -263,6 +268,8 @@ class QueuedRunReceipts:
         self: Any, entry_id: str, *, conversation_id: str, runtime_owner_id: str
     ) -> QueuedChildReceipt | None:
         """Read exact launch evidence without obtaining permission to execute."""
+        from .automatic_work import _identity
+
         _identity(entry_id)
         _identity(conversation_id)
         with self.connection() as conn:
@@ -284,6 +291,8 @@ class QueuedRunReceipts:
         self: Any, conversation_id: str, chain_id: str
     ) -> QueuedChildReceipt | None:
         """Find saved queued lineage without granting launch authority."""
+        from .automatic_work import QUEUED_WORK_SUBMISSION_PREFIX
+
         with self.connection() as conn:
             row = conn.execute(
                 """SELECT root_submission_id FROM automatic_work_chains

@@ -306,8 +306,8 @@ Main, and no named entry starts while such a send is unresolved.
 A result whose end could not be proved is not delivered. When its delivery comes
 due, its chain goes to review with the status and reason the restart audit uses.
 While automatic wakes are off it waits until they are on, or for that audit. An end
-whose record was never written waits for the audit. After a failed audit no agent
-starts, in any chat, until the next app start.
+whose record was never written waits for the audit. After a failed audit no queued
+agent starts, in any chat, until the next app start.
 
 Unsent queues keep ADR-098's memory-only lifetime. Accepted persistent work uses
 existing run/result storage and conservative recovery, with no automatic replay

@@ -9,10 +9,8 @@ lost signal is made up for by the next.
 
 from __future__ import annotations
 
-import sqlite3
 import time
-from collections.abc import Callable, Mapping
-from contextlib import suppress
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -46,8 +44,7 @@ class PrivateNews:
         self._reading = self._read_again = False
 
     def _launches(self) -> StartingLaunches | None:
-        bridge = getattr(self._wake._controller, "_agent_bridge", None)
-        return getattr(bridge, "starting_launches", None)
+        return self._wake._starting_launches()
 
     def store_of(self, conversation_id: str, run_or_chain_id: str) -> AgentRunsDB | None:
         """Return the private store that holds this run or chain, if one does."""
@@ -67,17 +64,9 @@ class PrivateNews:
 
     # -- finding --------------------------------------------------------------
 
-    def listen(self, bridge: Any) -> None:
-        """Hear of every agent start and end on this bridge."""
-        register = getattr(bridge, "on_fleet_activity", None)
-        if callable(register):
-            register(self._wake.NAME, self.activity)
-
     def activity(self, conversation_id: str) -> None:
         """Something of this chat's agents changed. Any thread may call."""
-        launches = self._launches()
-        if launches is not None and launches.private_scope(conversation_id) is not None:
-            self._wake.retry_soon()
+        self._wake._private_activity(conversation_id)
 
     def seek(self) -> None:
         """Owner loop only: read every private store once more."""
@@ -221,21 +210,3 @@ def automatic_run_store(bridge: Any, conversation_id: str) -> AgentRunsDB:
     if scope is None or scope.store is not store:
         raise RuntimeError("private run store is no longer live")
     return store
-
-
-def run_store(bridge: Any, run_id: str) -> AgentRunsDB:
-    """Return the store that holds a run: a Temporary Chat's own, or the saved one."""
-    return bridge.starting_launches.private_store_of(run_id) or bridge._db
-
-
-def merged_runs(
-    bridge: Any, conversation_id: str, read: Callable[[AgentRunsDB], list[dict]]
-) -> list[dict]:
-    """Read a chat's saved runs, and those only its memory holds, newest first."""
-    rows = read(bridge._db)
-    scope = bridge.starting_launches.private_scope(conversation_id)
-    if scope is None:
-        return rows
-    with suppress(sqlite3.ProgrammingError):  # Saved or closed since.
-        rows = rows + read(scope.store)
-    return sorted(rows, key=lambda row: (row["created_at"], row["id"]), reverse=True)

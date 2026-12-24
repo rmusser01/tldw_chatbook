@@ -36,7 +36,6 @@ from tldw_chatbook.Chat.console_fleet_attention import (
     clear_fleet_unseen_completion,
     set_fleet_unseen_completion,
 )
-from tldw_chatbook.Chat.console_queued_private import PrivateNews
 from tldw_chatbook.Chat.console_queued_wake import (
     REQUEST_MISSING,
     left_branch,
@@ -60,6 +59,8 @@ if TYPE_CHECKING:  # pragma: no cover -- typing only
     from tldw_chatbook.app import TldwCli
     from tldw_chatbook.Chat.console_agent_bridge import FleetChildSettled, FleetDrained
     from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_queued_delegation import StartingLaunches
+    from tldw_chatbook.Chat.console_queued_private import PrivateNews
 
 
 # Match the durable automatic-work child-result eligibility contract.
@@ -327,8 +328,7 @@ class ConsoleFleetWakeCoordinator:
         #: Queued agents whose request never reached the chat, so no branch
         #: can show it. Kept until it does, or their result says so.
         self.unwritten_requests: set[str] = set()
-        #: Results that exist only in a Temporary Chat's memory (TASK-41285).
-        self.private = PrivateNews(self)
+        self._private: PrivateNews | None = None
         self._coalesce_until: dict[str, float] = {}
         self._retry_after = {}
         self._retry_timer = None
@@ -919,12 +919,47 @@ class ConsoleFleetWakeCoordinator:
         except RuntimeError:
             pass
 
+    @property
+    def private(self) -> PrivateNews:
+        """Results that exist only in a Temporary Chat's memory (TASK-41285).
+
+        Loaded when first asked for, on any thread, and so not at start-up.
+        """
+        with self._registry_lock:
+            if self._private is None:
+                from tldw_chatbook.Chat.console_queued_private import PrivateNews
+
+                self._private = PrivateNews(self)
+            return self._private
+
+    def listen_for_private(self, bridge: Any) -> None:
+        """Hear of every agent start and end on this bridge.
+
+        A fleet reports while it holds its own lock, so a chat without private
+        results must not wait for this coordinator's.
+        """
+        register = getattr(bridge, "on_fleet_activity", None)
+        if callable(register):
+            register(self.NAME, self._private_activity)
+
+    def _starting_launches(self) -> StartingLaunches | None:
+        bridge = getattr(self._controller, "_agent_bridge", None)
+        return getattr(bridge, "starting_launches", None)
+
+    def _private_activity(self, conversation_id: str) -> None:
+        """Something of this chat's agents changed. Any thread may call."""
+        launches = self._starting_launches()
+        if launches is not None and launches.private_scope(conversation_id) is not None:
+            self.retry_soon()
+
     def _attempt_all(self):
         with self._registry_lock:
             if self._disposed:
                 return
             conversations = tuple(self._pending)
-        self.private.seek()
+        launches = self._starting_launches()
+        if launches is not None and launches.private_scopes():
+            self.private.seek()
         self._retry_after = {
             cid: deadline
             for cid, deadline in self._retry_after.items()
@@ -2026,7 +2061,8 @@ class ConsoleFleetWakeCoordinator:
             self._conversation_fences[conversation_id] = generation
             self._pending_reviews.pop(conversation_id, None)
             self._off_branch.pop(conversation_id, None)
-            self.private.retire(conversation_id)
+            if self._private is not None:
+                self._private.retire(conversation_id)
             run_ids = tuple((self._pending.pop(conversation_id, None) or {}).keys())
             self._pending_progress.pop(conversation_id, None)
             self._progress_owners.pop(conversation_id, None)

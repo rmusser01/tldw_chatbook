@@ -209,3 +209,10 @@ def test_only_a_failure_before_commit_is_reported_as_rolled_back(db, monkeypatch
         accept(db, on_rolled_back=lambda: proved.append(True))
     assert proved == ([True] if failure == "insert" else [])
     assert len(db.list_runs("conversation")) == (0 if failure == "insert" else 1)
+
+
+def test_the_store_and_its_migrations_agree_on_the_version():
+    """The store names its version itself, so opening one loads no migration."""
+    from tldw_chatbook.DB.agent_runs_schema import QUEUED_RUNS_SCHEMA_VERSION
+
+    assert AgentRunsDB._CURRENT_SCHEMA_VERSION == QUEUED_RUNS_SCHEMA_VERSION == 32

@@ -25,7 +25,6 @@ from tldw_chatbook.Chat.console_prompt_queue import (
     PromptQueueMode,
     PromptQueueMutationResult,
     PromptQueuePauseReason,
-    PromptQueueReservation,
     QueueMutationStatus,
 )
 from tldw_chatbook.Chat.console_queued_delegation import (
@@ -88,7 +87,10 @@ REFUSAL_COPY = {
     "chat_saving": "this chat is being saved",
     "child_start_hook_refused": "a hook blocked this agent",
     "definition_unavailable": "that agent is turned off or deleted",
-    "recovery_incomplete": "earlier agent work could not be checked. Restart Chatbook",
+    "recovery_incomplete": (
+        "earlier agent work could not be checked. Use Main, or restart Chatbook once "
+        "this chat is saved"
+    ),
     "hooks_unavailable": "a required hook did not start",
     "managed_plugins_unsupported": "agents cannot use this chat's managed plugins",
     "project_binding_required": "choose this chat's project folder first",
@@ -183,14 +185,12 @@ class QueuedDispatch:
     # --- the drain's two questions ------------------------------------------
 
     def hold_head(self, session_id: str, snapshot: PromptQueueSnapshot) -> bool | None:
-        """Get the head its slot before it is claimed.
+        """Get the head the slot this chat does not hold, before it is claimed.
 
         Returns:
             None to claim now, True to look at the queue again, or False when
             it waits and this drain is over.
         """
-        if snapshot.reservation is PromptQueueReservation.HELD:
-            return None
         live = self._queue._run_status(session_id) in _LIVE
         if not live and self._queue.registry.head_is_named(session_id):
             return None
@@ -414,11 +414,6 @@ class QueuedDispatch:
             queue._run_status(session_id),
             quiet=session_id not in queue._chains,
         )
-
-    def retry_wakes(self) -> None:
-        """Let agent results held back by a queue try again."""
-        if self._host is not None:
-            self._host._fleet_wake.retry_soon()
 
     # --- waiting for a slot -------------------------------------------------
 
@@ -649,7 +644,7 @@ class QueuedDispatch:
             expected_revision=queue.registry.snapshot(session_id).revision,
         )
         queue._changed(session_id)
-        self.retry_wakes()
+        queue.retry_wakes()
         return ended
 
     async def reconcile(self, session_id: str) -> PromptQueueMutationResult | None:

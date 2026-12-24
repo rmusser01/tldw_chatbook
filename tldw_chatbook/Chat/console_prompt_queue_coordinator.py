@@ -9,6 +9,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
+from functools import cached_property
 from threading import Event
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
@@ -42,6 +43,8 @@ from tldw_chatbook.Utils.Utils import coerce_bool_flag
 from .console_prompt_mixins import MixinAttemptSnapshot
 
 if TYPE_CHECKING:
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_queued_dispatch import QueuedDispatch
     from tldw_chatbook.Agents.agent_models import RunBudget
     from tldw_chatbook.Agents.hooks_v2.continuations import (
         ContinuationAdmission,
@@ -236,10 +239,36 @@ class ConsolePromptQueueCoordinator:
         self._native_limit_reached = lambda _source: None
         self._stop_outcomes = {}
         self._sealed_continuations: set[str] = set()
+        #: The controller that owns the chats and agents, for ``delegations``.
+        self.delegation_host: ConsoleChatController | None = None
+        self._continuation_admission_current = lambda _request: not self._maintenance_paused
+
+    @cached_property
+    def delegations(self) -> QueuedDispatch:
+        """The owner of entries for agents, loaded when first asked for."""
         from .console_queued_dispatch import QueuedDispatch
 
-        self.delegations = QueuedDispatch(self)
-        self._continuation_admission_current = lambda _request: not self._maintenance_paused
+        found = QueuedDispatch(self)
+        if self.delegation_host is not None:
+            found.bind(self.delegation_host)
+        return found
+
+    @property
+    def has_delegations(self) -> bool:
+        """Whether ``delegations`` was ever needed, asked without loading it.
+
+        Start-up and every refresh ask about agents; most chats have none.
+        """
+        return "delegations" in self.__dict__
+
+    def retry_wakes(self) -> None:
+        """Let agent results held back by a queue, of any prompts, try again."""
+        if self.delegation_host is not None:
+            self.delegation_host._fleet_wake.retry_soon()
+
+    def in_agent_review(self, session_id: str) -> bool:
+        """Whether an unfinished agent launch still holds this chat's queue."""
+        return self.has_delegations and self.delegations.in_review(session_id)
 
     def maintenance_close_admission(self) -> None:
         """Stop admissions and next claims, leaving the accepted turn intact."""
@@ -1438,12 +1467,13 @@ class ConsolePromptQueueCoordinator:
             snapshot.total_count > 0
             or snapshot.expected_context_epoch is not None
             or session_id in self._dispatch_recoveries
-            or self.delegations.in_review(session_id)
+            or self.in_agent_review(session_id)
         )
 
     def notify_primary_capacity_available(self) -> None:
         """Start queues that wait for a Main slot and can now have one."""
-        self.delegations.notify_primary()
+        if self.has_delegations:
+            self.delegations.notify_primary()
 
     def hydrate_dispatch_recovery(
         self,
@@ -1591,7 +1621,8 @@ class ConsolePromptQueueCoordinator:
 
         self._sealed_continuations.add(session_id)
         self._invalidate_machine_admission(session_id)
-        self.delegations.stop(session_id)
+        if self.has_delegations:
+            self.delegations.stop(session_id)
         snapshot = self.registry.snapshot(session_id)
         if snapshot.total_count == 0:
             self._changed(session_id)
@@ -1735,13 +1766,15 @@ class ConsolePromptQueueCoordinator:
             return ConsoleSubmitResult(
                 False, False, "Console generation is paused for backup maintenance."
             )
-        if self.delegations.in_review(session_id):
+        if self.in_agent_review(session_id):
             # A turn now would move the chat on before the agent's row is saved.
             from tldw_chatbook.Chat.console_chat_controller import ConsoleSubmitResult
 
             return ConsoleSubmitResult(False, False, UNFINISHED_AGENT_REFUSAL)
 
-        if session_id in self._chains or self.delegations.waiting(session_id):
+        if session_id in self._chains or (
+            self.has_delegations and self.delegations.waiting(session_id)
+        ):
             return await initial_turn()  # Older queued work refuses it or runs it.
         self._sealed_continuations.discard(session_id)
         self._chains[session_id] = _PromptChain()
@@ -2057,7 +2090,9 @@ class ConsolePromptQueueCoordinator:
                 stop_checked = snapshot.revision
                 continue
 
-            held = self.delegations.hold_head(session_id, snapshot)
+            held = None
+            if snapshot.reservation is not PromptQueueReservation.HELD:
+                held = self.delegations.hold_head(session_id, snapshot)
             if held is not None:
                 if held:
                     continue
@@ -2084,7 +2119,8 @@ class ConsolePromptQueueCoordinator:
                 if goes_on:
                     continue
                 return
-            self.delegations.forget_refusal(session_id)
+            if self.has_delegations:
+                self.delegations.forget_refusal(session_id)
             chain.quiet = False
             chain.current_entry_id = claim.prompt.entry_id
             chain.machine_entry_id = (
@@ -2280,7 +2316,7 @@ class ConsolePromptQueueCoordinator:
     def _pause_after_exception(self, session_id: str) -> None:
         if self._shutting_down:
             return
-        if self.delegations.launching(session_id):
+        if self.has_delegations and self.delegations.launching(session_id):
             return  # Its agent may have started; the launch settles the claim.
         chain = self._chains.get(session_id)
         snapshot = self.registry.snapshot(session_id)
@@ -2327,7 +2363,7 @@ class ConsolePromptQueueCoordinator:
         self._recovered_logical_outcomes.pop(session_id, None)
         self._changed(session_id)
         if quiet:
-            self.delegations.retry_wakes()
+            self.retry_wakes()
             return
         callback = self.on_chain_terminal
         if callback is not None and status in self._TERMINAL:
@@ -2356,9 +2392,7 @@ class ConsolePromptQueueCoordinator:
             return self._maintenance_refusal(session_id)
 
         snapshot = self.registry.snapshot(session_id)
-        if session_id in self._dispatch_recoveries or self.delegations.in_review(
-            session_id
-        ):
+        if session_id in self._dispatch_recoveries or self.in_agent_review(session_id):
             return PromptQueueMutationResult(
                 QueueMutationStatus.INVALID,
                 snapshot,
@@ -2410,9 +2444,10 @@ class ConsolePromptQueueCoordinator:
     async def resume_and_drain(self, session_id: str) -> PromptQueueMutationResult:
         """Reacquire one slot and dispatch the next waiting entry."""
 
-        settled = await self.delegations.reconcile(session_id)
-        if settled is not None:
-            return settled
+        if self.has_delegations:
+            settled = await self.delegations.reconcile(session_id)
+            if settled is not None:
+                return settled
         resumed = self.resume(session_id)
         # A changed context epoch makes resume() re-pause as CONTEXT_CHANGED,
         # which the registry reports as APPLIED with no chain created. Drain
@@ -2584,7 +2619,8 @@ class ConsolePromptQueueCoordinator:
             session_id, expected_revision=snapshot.revision
         )
         self._chains.pop(session_id, None)
-        self.delegations.close(session_id)
+        if self.has_delegations:
+            self.delegations.close(session_id)
         self._changed(session_id)
         return result
 
@@ -2597,7 +2633,8 @@ class ConsolePromptQueueCoordinator:
         )
         self._chains.pop(session_id, None)
         self._queue_snapshots.pop(session_id, None)
-        self.delegations.close(session_id)
+        if self.has_delegations:
+            self.delegations.close(session_id)
         self._changed(session_id)
         return result
 
@@ -2613,7 +2650,8 @@ class ConsolePromptQueueCoordinator:
         )
         self._chains.clear()
         self._queue_snapshots.clear()
-        self.delegations.close_all()
+        if self.has_delegations:
+            self.delegations.close_all()
         for session_id in session_ids:
             self._changed(session_id)
 
@@ -2654,13 +2692,14 @@ class ConsolePromptQueueCoordinator:
             try:
                 before = self._queue_snapshots.get(session_id)
                 self._queue_snapshots[session_id] = self.registry.snapshot(session_id)
-                self.delegations.queue_changed(session_id)
+                if self.has_delegations:
+                    self.delegations.queue_changed(session_id)
                 if (
                     before is not None
                     and before.total_count
                     and not self.controls_generation(session_id)
                 ):
-                    self.delegations.retry_wakes()  # The user emptied the queue.
+                    self.retry_wakes()  # The user emptied the queue.
             except QueueThreadViolation:
                 pass
         callback = self.on_activity_changed

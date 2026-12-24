@@ -1505,6 +1505,12 @@ ProjectInstructionSetupModal { align: center middle; }
 
 ProjectInstructionNoticeModal { align: center middle; }
 
+/* ===== WIDGET: ConsoleQueueAgentModal (Widgets/Console/console_queue_agent_modal.py) ===== */
+
+ConsoleQueueAgentModal {
+    align: center middle;
+}
+
 /* ===== WIDGET: ConsoleReactionPickerModal (Widgets/Console/console_reaction_picker_modal.py) ===== */
 
 ConsoleReactionPickerModal {

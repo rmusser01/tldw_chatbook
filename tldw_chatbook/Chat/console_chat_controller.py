@@ -4289,7 +4289,7 @@ class ConsoleChatController:
             on_activity_changed=self._note_controller_activity_changed,
             received_turn_for_session=getattr(self.store, "received_turn_for_session", None),
         )
-        self.prompt_queue_coordinator.delegations.bind(self)
+        self.prompt_queue_coordinator.delegation_host = self
         restored_sessions = getattr(self.store, "sessions", lambda: ())
         for restored_session in restored_sessions():
             self._hydrate_dispatch_recovery_queue(restored_session.id, force=True)
@@ -4613,7 +4613,7 @@ class ConsoleChatController:
         #: bridge fan-out next to the usage fold above.
         self._fleet_wake = ConsoleFleetWakeCoordinator(self)
         self.store.on_active_path_changed = self._fleet_wake.on_active_path_changed
-        self.store.temporary_save_fence.private_work = self._fleet_wake.private
+        self.store.temporary_save_fence.private_work = lambda: self._fleet_wake.private
         self._code_review_lock = threading.RLock()
         self._code_review = None
         self._review_ledger = None
@@ -7031,7 +7031,7 @@ class ConsoleChatController:
             True while any live session's fleet still owes a drain, or its
             queue is launching an agent or waits for a slot (ADR-137).
         """
-        if self.prompt_queue_coordinator.delegations.active():
+        if (q := self.prompt_queue_coordinator).has_delegations and q.delegations.active():
             return True
         bridge = self._agent_bridge
         checker = (
@@ -25849,7 +25849,7 @@ class ConsoleChatController:
                 ConsoleFleetWakeCoordinator.NAME, self._fleet_wake.on_progress_enqueued
             )
             self._fleet_wake.seed_progress_hints()
-        self._fleet_wake.private.listen(bridge)
+        self._fleet_wake.listen_for_private(bridge)
         register = getattr(bridge, "on_fleet_child_settled", None)
         if callable(register):
             register(

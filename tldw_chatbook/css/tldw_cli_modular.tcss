@@ -11421,15 +11421,6 @@ PluginAuthorityDialog .strength-weak { color: $ds-status-error-readable; }
     width: $ds-width-full;
 }
 
-.loaded-prompt-area {
-    margin-top: $ds-space-stack;
-    padding: $ds-space-0 $ds-space-inline;
-    background: $ds-surface-raised;
-
-    border: round $primary-background-lighten-1;
-
-}
-
 .settings-mode-container {
     layout: horizontal;
     height: $ds-control-height;
@@ -11452,10 +11443,6 @@ PluginAuthorityDialog .strength-weak { color: $ds-status-error-readable; }
     width: $ds-width-full;
     margin-bottom: $ds-space-section;
     border: round $primary;
-}
-
-.rag-preset-select {
-    width: $ds-percent-50;
 }
 
 Screen .section-header {
@@ -11532,19 +11519,6 @@ Screen .section-header {
     border: solid $primary;
 }
 
-.advanced-settings-checkbox {
-    margin-top: $ds-space-stack;
-    margin-bottom: $ds-space-stack;
-}
-
-.advanced-settings-checkbox > Checkbox {
-    color: $ds-text-primary;
-}
-
-.advanced-settings-checkbox:hover {
-    color: $accent;
-}
-
 .settings-search-input {
     width: $ds-width-full;
     margin-bottom: $ds-space-section;
@@ -11571,23 +11545,6 @@ Screen .section-header {
 .rag-settings-panel.collapsed {
     border: round $ds-surface-raised !important;
     background: $ds-surface-panel !important;
-}
-
-.rag-enable-toggle {
-    margin-bottom: $ds-space-stack;
-}
-
-.rag-preset-select {
-    width: $ds-width-full;
-    margin-bottom: $ds-space-stack;
-}
-
-.rag-scope-options {
-    margin-bottom: $ds-space-stack;
-}
-
-.rag-scope-options Checkbox {
-    margin-bottom: $ds-space-0;
 }
 
 .rag-settings-panel .sidebar-label {

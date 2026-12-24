@@ -24,7 +24,7 @@ class ConsoleQueueAgentModal(
     SAFE_MODAL_CONTENT = "#console-queue-agent"
     BINDINGS = [("escape", "request_safe_cancel", "Cancel")]
 
-    DEFAULT_CSS = """
+    BUNDLED_CSS = """
     ConsoleQueueAgentModal {
         align: center middle;
     }

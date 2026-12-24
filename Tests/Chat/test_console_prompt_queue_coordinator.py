@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from threading import Thread
 from types import SimpleNamespace
 
 import pytest
@@ -2026,3 +2027,58 @@ async def test_pending_response_discard_after_a_context_change_says_why():
         controller, ui, gateway, session_id, review, next_call=0
     )
     assert notices == [(CONTEXT_CHANGED_NOTICE, "warning")]
+
+
+@pytest.mark.asyncio
+async def test_a_queue_for_main_never_loads_the_agent_dispatcher(monkeypatch):
+    """No step of an ordinary queue loads anything for unused agents."""
+    gateway = SequencedGateway()
+    controller, _store, session_id = _arm_controller(gateway)
+    queue = controller.prompt_queue_coordinator
+    retried = []
+    monkeypatch.setattr(controller._fleet_wake, "retry_soon", lambda: retried.append(1))
+    task = asyncio.create_task(
+        controller.run_prompt_chain("one", session_id=session_id)
+    )
+    await gateway.started[0].wait()
+    await _queue(controller, session_id, "two")
+    gateway.release[0].set()
+    await gateway.started[1].wait()
+    assert gateway.user_turns == ["one", "two"]  # Main took the queued prompt.
+
+    await _queue(controller, session_id, "three")
+    assert controller.stop_active_run()
+    await task
+    task = asyncio.create_task(controller.resume_prompt_queue(session_id))
+    await gateway.started[2].wait()
+    entry_id = await _queue(controller, session_id, "four")
+    assert controller.stop_active_run()
+    await task
+    retried.clear()
+    assert controller.remove_queued_prompt(
+        session_id,
+        entry_id=entry_id,
+        expected_revision=controller.prompt_queue_registry.snapshot(session_id).revision,
+    ).applied
+
+    # An ordinary agent's result may have waited for that queue all the same.
+    assert retried
+    assert not queue.has_delegations
+
+
+def test_an_ordinary_agent_start_takes_no_wake_lock():
+    """Its fleet reports while locked, so waiting here would stall the start."""
+    controller, _store, session_id = _arm_controller(SequencedGateway())
+    wake, heard = controller._fleet_wake, []
+    bridge = SimpleNamespace(
+        on_fleet_activity=lambda _name, listener: heard.append(listener),
+        starting_launches=SimpleNamespace(private_scope=lambda _chat: None),
+    )
+    controller._agent_bridge = bridge
+    wake.listen_for_private(bridge)
+    reporting = Thread(target=heard[0], args=(session_id,), daemon=True)
+    with wake._registry_lock:
+        reporting.start()
+        reporting.join(5)
+        assert not reporting.is_alive()
+    assert wake._private is None

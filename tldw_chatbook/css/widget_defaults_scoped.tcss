@@ -2486,6 +2486,30 @@ ProjectInstructionNoticeModal #console-project-notice-modal {
 ProjectInstructionNoticeModal .console-project-notice-copy { height: auto; }
 ProjectInstructionNoticeModal #console-project-notice-actions { height: 1; margin-top: 1; }
 
+/* ===== WIDGET: ConsoleQueueAgentModal (Widgets/Console/console_queue_agent_modal.py) ===== */
+
+
+ConsoleQueueAgentModal #console-queue-agent {
+    width: 60;
+    max-width: 96%;
+    height: auto;
+    max-height: 80%;
+    border: tall $tldw-boundary;
+    background: $panel;
+    color: $text;
+    padding: 1 2;
+}
+
+ConsoleQueueAgentModal #console-queue-agent OptionList {
+    height: auto;
+    max-height: 12;
+    margin: 1 0;
+}
+
+ConsoleQueueAgentModal .console-queue-agent-hint {
+    color: $text-muted;
+}
+
 /* ===== WIDGET: ConsoleReactionPickerModal (Widgets/Console/console_reaction_picker_modal.py) ===== */
 
 

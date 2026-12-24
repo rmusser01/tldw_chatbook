@@ -575,7 +575,7 @@ def receive_console_visible_intent(
                 return None
         if controller._chat_start.is_prepared(session_id):
             return None
-        if controller.prompt_queue_coordinator.delegations.in_review(session_id):
+        if controller.prompt_queue_coordinator.in_agent_review(session_id):
             return None  # The ordinary send refuses it and keeps the draft.
         activity = controller.activity_for(session_id)
         queue = controller.prompt_queue_registry.snapshot(session_id)

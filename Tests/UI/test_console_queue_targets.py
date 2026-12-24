@@ -256,6 +256,7 @@ def test_the_strip_says_why_an_agent_could_not_start() -> None:
         expected_revision=registry.snapshot("session-a").revision,
     )
     _refuse(registry, "session-a")
+    fake.prompt_queue_coordinator.has_delegations = True
     fake.prompt_queue_coordinator.delegations = SimpleNamespace(
         review_kind=lambda _session_id: None, refusal=lambda _session_id: "no room"
     )

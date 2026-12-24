@@ -224,6 +224,21 @@ async def test_no_agent_starts_after_a_failed_start_up_audit(rig, monkeypatch):
     assert rig.db.list_runs(rig.session.id) == []
 
 
+@pytest.mark.parametrize("rig", ["temporary"], indirect=True)
+async def test_a_chat_saved_during_the_audit_is_refused_as_being_saved(rig, monkeypatch):
+    """The launch began under the Temporary Chat's id, and so did any Stop."""
+    async def saved_meanwhile():
+        rig.store.promote_ephemeral_session(rig.session.id)
+        return True
+
+    monkeypatch.setattr(
+        rig.controller._fleet_wake, "wait_for_recovery", saved_meanwhile
+    )
+    result = await rig.controller.submit_queued_agent(**_claim(rig))
+    assert (result.status, result.reason) == ("refused", "chat_saving")
+    assert rig.gateway.child_requests == []
+
+
 async def test_an_agents_tools_are_not_remembered_as_mains(rig, monkeypatch):
     """What Main is shown as sending next is Main's own tool list."""
     remembered = []
