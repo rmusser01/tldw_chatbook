@@ -657,7 +657,6 @@ def test_cooperative_native_lease_retires_before_maintenance_and_incompatible_re
         worker.join(5)
 
 
-@pytest.mark.timeout(600)  # Must exceed the 300 s wait below.
 @pytest.mark.asyncio
 async def test_cancelled_observer_does_not_retire_worker_connections_or_execution_lock(
     tmp_path, monkeypatch
@@ -700,8 +699,7 @@ async def test_cancelled_observer_does_not_retire_worker_connections_or_executio
 
     observer = asyncio.create_task(observe())
     try:
-        # The worker first builds and reviews two whole profiles.
-        assert await asyncio.to_thread(entered.wait, 300)
+        assert await asyncio.to_thread(entered.wait, 10)
         observer.cancel()
         with pytest.raises(asyncio.CancelledError):
             await observer

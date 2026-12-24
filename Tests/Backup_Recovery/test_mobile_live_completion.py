@@ -3,7 +3,6 @@
 import json
 import subprocess
 import sys
-import tempfile
 
 import pytest
 
@@ -11,9 +10,6 @@ from Tests.Web_Server.test_mobile_served_console_browser import (
     REPOSITORY,
     _prepare_profile,
 )
-
-# The first test also pays for the shared setup: two children, 180 s each.
-pytestmark = pytest.mark.timeout(600)
 
 _WAL_RACE = r"""
 import json,sys
@@ -64,11 +60,7 @@ assert not blocked_attempts() and not take_violations()
 
 @pytest.fixture(scope="module")
 def completion_profile(tmp_path_factory):
-    folder = tmp_path_factory.mktemp("completion-profile")
-    # The setup wants a private temporary root; Linux's /tmp is shared.
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(tempfile, "tempdir", str(folder))
-        return _prepare_profile(folder)
+    return _prepare_profile(tmp_path_factory.mktemp("completion-profile"))
 
 
 def test_completed_cutover_allows_native_wal_commits(completion_profile):

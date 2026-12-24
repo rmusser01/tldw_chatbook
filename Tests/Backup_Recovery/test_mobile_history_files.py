@@ -771,13 +771,12 @@ def test_history_custody_preserves_native_nofollow_with_real_system_alias(tmp_pa
     local_alias = tmp_path / "alias"
     local_alias.symlink_to(root, target_is_directory=True)
     aliases = [local_alias]
+    system = Path("/var")
+    canonical = Path("/private/var")
     if sys.platform == "darwin":
-        # macOS links /tmp and /var into /private; the test root sits under one.
-        canonical = Path(*root.parts[:3])
-        system = Path("/") / canonical.name
         info = system.lstat()
         assert stat.S_ISLNK(info.st_mode) and info.st_uid == 0
-        assert system.resolve() == canonical
+        assert root.is_relative_to(canonical)
         system_alias = system / root.relative_to(canonical)
         assert system_alias.resolve() == root
         aliases.append(system_alias)

@@ -3,6 +3,8 @@
 import json
 from contextlib import contextmanager
 
+import pytest
+
 from Tests.Backup_Recovery import test_mobile_consolidation_lifecycle as lifecycle
 from Tests.Backup_Recovery.test_mobile_safety_source import (
     test_genuine_committed_source_three_prepared_safety_boundaries as three_boundaries,
@@ -11,6 +13,8 @@ from tldw_chatbook.Backup_Recovery import bootstrap
 from tldw_chatbook.Backup_Recovery.mobile_consolidation import preview_selected_mobile
 
 
+# Two minutes on a normal CI machine; the PR tier stops a test at 180 s.
+@pytest.mark.timeout(600)
 def test_genuine_covering_unprefixed_multiroot_source(tmp_path, monkeypatch):
     native_fixture = lifecycle._capture_fixture
     namespace = "installed.artwork"
