@@ -905,7 +905,9 @@ def test_fresh_destructive_delete_and_prune_refuse_a_live_predecessor(
     from tldw_chatbook.Subscriptions.article_listening_lease import ListeningBusy
     from tldw_chatbook.TTS._controlled_wav_windows import _creation_time
 
-    _, _, store, _ = setup_store(records)
+    _, binding, store, voice = setup_store(records)
+    # Deletes take the listening lease only when something is saved.
+    store.replace_session(prepare(store, binding[0], voice), expected_revision=None)
     root = tmp_path / "private-audio"
     create_private_directory(root)
     child = subprocess.Popen(
