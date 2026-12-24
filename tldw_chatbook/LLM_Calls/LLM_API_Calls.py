@@ -912,6 +912,10 @@ def chat_with_openai(
                             # An endpoint that ignored stream=true sent its
                             # whole reply (or error) as one bare JSON body.
                             line = f"data: {line.strip()}"
+                            logger.debug(
+                                "OpenAI stream: framed unframed JSON line "
+                                f"'{safe_llm_error_detail(line[6:206])}'"
+                            )
                         if '"usage"' in line:
                             usage_candidate = _openai_stream_line_usage(line)
                             if usage_candidate is not None:

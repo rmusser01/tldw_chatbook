@@ -189,39 +189,48 @@ def _openai_stream(mock_post, lines):
     )
 
 
+# An endpoint that ignores ``stream: true`` answers with one bare JSON body.
+# Dropping every non-``data:`` line turned its answer, its tool calls and its
+# error into "no assistant content"; the relay frames such a line instead.
 @patch("requests.Session.post")
 @pytest.mark.usefixtures("hermetic_provider_config")
-def test_openai_stream_relay_keeps_an_unframed_json_reply(mock_post):
-    """An endpoint that ignores ``stream: true`` answers with one bare JSON body.
+def test_openai_stream_relay_keeps_an_unframed_json_answer(mock_post):
+    reply = _openai_stream(mock_post, [_BARE_COMPLETION])
 
-    Dropping every non-``data:`` line would turn its answer, its tool calls
-    and its error into "no assistant content"; the relay frames it instead.
-    """
+    assert list(ConsoleProviderGateway.normalize_provider_response(reply)) == [
+        "Hello there"
+    ]
+
+
+@patch("requests.Session.post")
+@pytest.mark.usefixtures("hermetic_provider_config")
+def test_openai_stream_relay_keeps_an_unframed_json_tool_call(mock_post):
     from tldw_chatbook.Chat.console_provider_gateway import (
         _ToolCallAccumulator,
         _tee_tool_calls,
     )
 
-    reply = _openai_stream(mock_post, [": keep-alive", _BARE_COMPLETION])
-    assert list(ConsoleProviderGateway.normalize_provider_response(reply)) == [
-        "Hello there"
-    ]
-
     calls = _ToolCallAccumulator()
-    tool_reply = _tee_tool_calls(_openai_stream(mock_post, [_BARE_TOOL_CALL]), calls)
+    reply = _tee_tool_calls(_openai_stream(mock_post, [_BARE_TOOL_CALL]), calls)
     list(
         ConsoleProviderGateway.normalize_provider_response(
-            tool_reply, suppress_fallback_copy=True
+            reply, suppress_fallback_copy=True
         )
     )
+
     assert [call["function"]["name"] for call in calls.calls()] == ["get_time"]
 
+
+@patch("requests.Session.post")
+@pytest.mark.usefixtures("hermetic_provider_config")
+def test_openai_stream_relay_keeps_an_unframed_json_error(mock_post):
+    reply = _openai_stream(
+        mock_post,
+        ['data: {"choices": [{"delta": {"content": "Hi"}}]}', _BARE_ERROR],
+    )
+
     with pytest.raises(RuntimeError, match="Provider stream error"):
-        list(
-            ConsoleProviderGateway.normalize_provider_response(
-                _openai_stream(mock_post, ['data: {"choices": [{"delta": {"content": "Hi"}}]}', _BARE_ERROR])
-            )
-        )
+        list(ConsoleProviderGateway.normalize_provider_response(reply))
 
 
 @patch("requests.Session.post")
@@ -239,6 +248,22 @@ def test_openai_stream_relay_logs_an_unexpected_line_it_drops(mock_post):
     assert not any("hiccup" in item or "keep-alive" in item for item in items), items
     assert any("upstream hiccup" in line for line in seen), seen
     assert not any("keep-alive" in line for line in seen), seen
+
+
+@patch("requests.Session.post")
+@pytest.mark.usefixtures("hermetic_provider_config")
+def test_openai_stream_relay_logs_an_unframed_json_line_it_frames(mock_post):
+    """A framed body the gateway then cannot read still leaves a trace."""
+    from loguru import logger
+
+    seen: list[str] = []
+    sink = logger.add(lambda message: seen.append(str(message)), level="DEBUG")
+    try:
+        list(_openai_stream(mock_post, ['{"detail": "Not Found"}']))
+    finally:
+        logger.remove(sink)
+
+    assert any("framed" in line and "Not Found" in line for line in seen), seen
 
 
 @pytest.mark.usefixtures("hermetic_provider_config")
