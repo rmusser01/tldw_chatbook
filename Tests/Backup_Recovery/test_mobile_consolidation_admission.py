@@ -699,7 +699,8 @@ async def test_cancelled_observer_does_not_retire_worker_connections_or_executio
 
     observer = asyncio.create_task(observe())
     try:
-        assert await asyncio.to_thread(entered.wait, 10)
+        # The worker first builds and reviews two whole profiles.
+        assert await asyncio.to_thread(entered.wait, 300)
         observer.cancel()
         with pytest.raises(asyncio.CancelledError):
             await observer

@@ -241,7 +241,8 @@ def _observe_workers(service):
     start = service._start
 
     def observe_sqlite(frame, event, argument):
-        if frame.f_code is archive_reader.acquire.__code__:
+        # acquire() is a wrapper; its worker turns the OSError into a ValueError.
+        if frame.f_code is archive_reader._acquire_with_manifest.__code__:
             if event == "exception" and isinstance(argument[1], OSError):
                 _record_native_failure(root, argument[1])
             return observe_sqlite

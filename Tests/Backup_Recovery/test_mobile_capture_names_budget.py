@@ -428,3 +428,54 @@ def test_capture_name_pipeline_keeps_native_resolutions(tmp_path, monkeypatch, c
     finally:
         custody.retire()
     assert not custody.fds
+
+
+def test_absence_scope_prices_registered_rows_like_an_ordinary_capture(tmp_path):
+    """Both modes run one resolve loop, so one more registered root costs the same.
+
+    TASK-48504: the absence mode charged that loop eight times as much, and a
+    mobile rollback of about twenty paths could use up its whole allowance.
+    """
+    from tldw_chatbook.Backup_Recovery.capture_service import _capture_names
+    from tldw_chatbook.Backup_Recovery.models import Inventory, StorageItem
+
+    authority = admission_authority(tmp_path / "bootstrap")
+    sources = []
+    for index in range(8):
+        path = tmp_path / f"source-{index}"
+        path.mkdir(mode=0o700)
+        authority.register(f"existing.source-{index}", (path,))
+        sources.append(path)
+
+    def spent(count, include_absent_sqlite):
+        inventory = Inventory(
+            tuple(
+                StorageItem("fixture.source", str(i), path, "included", ())
+                for i, path in enumerate(sources[:count])
+            ),
+            False,
+            "component",
+            (),
+        )
+        budget = _TraceReadBudget()
+        custody = _CaptureFileDescriptors(None)
+        before = budget._remaining
+        try:
+            _capture_names(
+                authority,
+                inventory,
+                include_absent_sqlite=include_absent_sqlite,
+                _read_budget=budget,
+                _custody=custody,
+            )
+        finally:
+            custody.retire()
+        return before - budget._remaining
+
+    # Per captured path the absence mode may forecast its own path more
+    # generously, but not the walk over every registered root.
+    rows = sum((str(p).count("/") + 2) * (256 + 16 * len(str(p))) for p in sources)
+    ordinary = spent(8, False) - spent(1, False)
+    absence = spent(8, True) - spent(1, True)
+    assert ordinary > 7 * rows
+    assert absence - ordinary < 7 * rows

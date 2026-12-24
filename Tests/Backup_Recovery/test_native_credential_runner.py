@@ -512,8 +512,8 @@ def test_native_worker_observes_suppressed_archive_io_without_changing_inspectio
     regular = archive_reader._regular
 
     @contextmanager
-    def unavailable_input(path):
-        with regular(path) as incoming:
+    def unavailable_input(path, *, _custody=None, _buffering=-1):
+        with regular(path, _custody=_custody, _buffering=_buffering) as incoming:
 
             def failed_read(size):
                 if size == 20:
@@ -558,7 +558,7 @@ def test_native_worker_observes_suppressed_archive_io_without_changing_inspectio
                 assert set(row) == {"error_class", "frames", "issue"}
                 assert any(
                     frame["file"] == "archive_reader.py"
-                    and frame["function"] == "acquire"
+                    and frame["function"] == "_acquire_with_manifest"
                     for frame in row["frames"]
                 )
                 assert any(
@@ -682,7 +682,7 @@ def test_native_failure_classifies_only_exact_fingerprint_read_chain(
     original = path.read_bytes()
 
     @contextmanager
-    def write_only(path):
+    def write_only(path, *, _custody=None, _buffering=-1):
         with path.open("ab") as stream:
             yield stream
 

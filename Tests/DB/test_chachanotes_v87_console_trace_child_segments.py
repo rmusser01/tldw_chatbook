@@ -417,8 +417,8 @@ def test_an_unresolved_child_call_never_blocks_the_parents_turn(db):
     assert blocked() is True
 
 
-def test_failed_mobile_v88_step_preserves_populated_native_v87(tmp_path, monkeypatch):
-    path = tmp_path / "native87-mobile88-atomic.sqlite"
+def test_failed_mobile_step_preserves_populated_native_v87(tmp_path, monkeypatch):
+    path = tmp_path / "native87-mobile-atomic.sqlite"
     repository = ConsoleTraceRepository()
     with chachanotes_db_at_version(path, 87) as old:
         _, owner_id, _, policy_id, _ = _root_graph(old, repository)
@@ -463,20 +463,22 @@ def test_failed_mobile_v88_step_preserves_populated_native_v87(tmp_path, monkeyp
 
     def fail_mobile(self, cursor, script, label):
         observed.append(label)
-        if label == "V87→V88":
+        if label == "V100→V101":
             script += "\nSELECT no_such_mobile_function();"
         return original(self, cursor, script, label)
 
     with monkeypatch.context() as changed:
         changed.setattr(CharactersRAGDB, "_execute_migration_statements", fail_mobile)
-        with pytest.raises(Exception, match="V87→V88"):
+        with pytest.raises(Exception, match="V100→V101"):
             CharactersRAGDB(path, "mobile-child-atomic")
-    assert observed == ["V87→V88"]
+    assert (observed[0], observed[-1]) == ("V87→V88", "V100→V101")
     assert snapshot() == before
 
     upgraded = CharactersRAGDB(path, "mobile-child-after-rollback")
     try:
-        assert _rows(upgraded, "SELECT version FROM db_schema_version") == [(88,)]
+        assert _rows(upgraded, "SELECT version FROM db_schema_version") == [
+            (CharactersRAGDB._CURRENT_SCHEMA_VERSION,)
+        ]
         for table, rows in before.items():
             if table not in {"schema", "db_schema_version"}:
                 assert _rows(upgraded, "SELECT * FROM " + table) == rows
