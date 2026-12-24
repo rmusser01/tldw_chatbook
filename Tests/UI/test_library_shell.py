@@ -20640,6 +20640,7 @@ async def test_library_export_repeat_press_keeps_the_first_origin():
         # 8d3f7a71f0 (2026-10-21): the opener asks the screen about a dirty
         # Media form first.
         _screen=SimpleNamespace(
+            _acknowledge_library_destination_change=Mock(),
             _library_media_editor_dirty=lambda: False,
             _notify_media_editor_dirty_veto=Mock(),
         ),
