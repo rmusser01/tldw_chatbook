@@ -887,20 +887,30 @@ def test_a_hangup_without_an_app_unwinds_unless_a_quit_is_under_way(
 
 @_needs_hangup
 @pytest.mark.parametrize(
-    ("name", "owner", "copies"),
-    [("HUP", True, 1), ("HUP", False, 0), ("TERM", True, 0)],
+    ("name", "owner", "claimed", "copies"),
+    [
+        ("HUP", True, True, 1),
+        ("HUP", False, True, 0),
+        ("TERM", True, True, 0),
+        ("HUP", True, False, 0),  # no deadline yet, so the copy would never stop
+    ],
 )
 def test_only_a_terminals_owner_passes_a_hangup_on_and_only_once(
-    monkeypatch, name, owner, copies
+    monkeypatch, name, owner, claimed, copies
 ):
     """TASK-48440: the kernel tells the owner alone, a shell tells everyone."""
     signum, passed_on = getattr(signal, f"SIG{name}"), []
-    monkeypatch.setattr(os, "killpg", lambda *call: passed_on.append(call))
+
+    def killpg(*call):
+        passed_on.append(call)
+        app_shutdown._handle_termination_signal(signum, None)  # it gets a copy too
+
+    monkeypatch.setattr(os, "killpg", killpg)
     monkeypatch.setattr(os, "getsid", lambda _pid: os.getpid() if owner else 1)
+    monkeypatch.setattr(app_shutdown._STATE, "_owns_process_exit", claimed)
 
     with pytest.raises(SystemExit):
         app_shutdown._handle_termination_signal(signum, None)
-    app_shutdown._handle_termination_signal(signum, None)  # the copy it gets itself
 
     assert passed_on == [(0, signum)] * copies
 
@@ -945,6 +955,36 @@ def test_a_fork_child_of_the_app_ends_by_a_hangup(_isolated_shutdown_state):
         if child.is_alive():
             child.kill()
         child.join(5)
+
+
+@pytest.mark.parametrize("told_to_end", [False, True])
+def test_no_restart_for_a_restore_after_a_signal_ended_the_app(
+    monkeypatch, tmp_path, told_to_end
+):
+    """TASK-48440: with its terminal closed, the new app would run on unseen."""
+    from tldw_chatbook import cli
+    from tldw_chatbook.Backup_Recovery import launcher, recovery_restart
+
+    request = recovery_restart.RecoveryRestart(None, tmp_path / "config.toml")
+
+    def run_until_quit():
+        if told_to_end:
+            app_shutdown._STATE.record_signal(signal.SIGTERM)
+        return request
+
+    restarts = []
+    monkeypatch.setattr(sys, "argv", ["tldw-cli"])
+    monkeypatch.setattr(launcher, "startup_unlock", lambda: None)
+    monkeypatch.setitem(
+        sys.modules,
+        "tldw_chatbook.app",
+        SimpleNamespace(main_cli_runner=run_until_quit),
+    )
+    monkeypatch.setattr(recovery_restart, "restart", restarts.append)
+
+    cli.main_cli_runner()
+
+    assert restarts == ([] if told_to_end else [request])
 
 
 #: The app's own signal handlers, driver and guards around a small screen that

@@ -475,8 +475,8 @@ def _handle_termination_signal(signum: int, _frame: Any) -> None:
     exit_code = 128 + signum  # the shell convention for "died on a signal"
     count = _STATE.record_signal(signum)
     if signum in _HANGUP and _STATE._watchdog_deadline is not None:
-        # Every quit arms a deadline, so one is under way. The ``SystemExit``
-        # below would cut short its wait for the last threads.
+        # Every quit arms a deadline, so one is under way, or this is the copy sent
+        # below. ``SystemExit`` would cut short its wait for the last threads.
         return
     if count > 1:
         # Explicit operator escalation. No logging: a repeat signal usually
@@ -501,7 +501,7 @@ def _handle_termination_signal(signum: int, _frame: Any) -> None:
     )
     grace = graceful_shutdown_grace_seconds()
     arm_exit_watchdog(grace, reason=f"signal {signum}", exit_code=exit_code)
-    if signum in _HANGUP and os.getsid(0) == os.getpid():
+    if _STATE._watchdog_deadline and signum in _HANGUP and os.getsid(0) == os.getpid():
         # A terminal's owner gets the hangup alone. Tell its group too, as a
         # shell does: the quit waits for another profile's app there.
         os.killpg(0, signum)

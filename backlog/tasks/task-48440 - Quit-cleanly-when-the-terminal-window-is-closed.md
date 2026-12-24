@@ -59,29 +59,30 @@ A hangup now takes the same bounded quit as SIGTERM.
 - `cli.py`: a quit that was to restart the app for a restore no longer restarts it after a termination signal. This holds for SIGTERM and SIGINT too.
 - `Docs/User_Guide/console.md`: what closing the terminal does.
 
-Checked in the real app on macOS (tmux 3.6a, scratch profile, fake model server, load about 120), 2026-12-23, base dev e476f17315:
+Checked in the real app on macOS (tmux 3.6a, scratch profile, fake model server, load about 120), 2026-12-23, on dev acb876154a. The second row and the app that owns its terminal were repeated with the final code on the branch's own base, dev e476f17315, with the same result after 28 s and 24 s:
 
 | Terminal closed by | App ended after | Local model server | Write-ahead logs with rows |
 |---|---|---|---|
 | tmux `kill-session`, before this change | 0.3 s, no quit steps | kept running | 4 before, 4 after (2.8 MB) |
-| tmux `kill-session` | 25 s | ended | 5 before, 0 after |
-| closing it after nobody had read it for 5 s | 23 s | ended | 5 before, 0 after |
+| tmux `kill-session` | 14 s | ended | 5 before, 0 after |
+| closing it after nobody had read it for 5 s | 13 s | ended | 4 before, 0 after |
 | closing it 0.3 s after Ctrl+Q | 16 s | ended | 5 before, 0 after |
 | tmux `kill-session`, then SIGCONT ten times a second until the end (the Linux kernel sends one with its SIGHUP) | 16 s | ended | 4 before, 0 after |
 | the same without the SIGCONT rule | cut off at the deadline | kept running | 6 before, 4 after |
 | closing it while another profile is open in the app, below a shell | 12 s | ended | 5 before, 0 after |
 | the same with an app that owns the terminal itself | 37 s | ended | 4 before, 0 after |
 | the same without passing the hangup on | cut off at the deadline | kept running | 4 before, 4 after |
-| closing it while the app was still starting | 91 s and 95 s; the start itself took 94 s | not started | 5 before, 0 after |
+| closing it 60 s into a start of about 3 minutes | 27 s | not started | 0 after |
 | tmux `kill-session` of `--serve` with one open session | 13 s | not started | 4 before, 0 after |
 
-tmux sets no deadline of its own: a program was still running 40 s after its session was killed, so the 120 s grace period fits. The times are those of an overloaded machine, where 0.2 s of processor work took 5 s. Plain `kill-session`, the unread terminal, the start and `--serve` were measured before the last two fixes (SIGCONT, passing the hangup on), the other rows after them.
+tmux sets no deadline of its own: a program was still running 40 s after its session was killed, so the 120 s grace period fits. The times are those of an overloaded machine, where 0.2 s of processor work took 5 s. Closed 15 s into a start, before the handlers are installed, the app still ends at once; it has opened nothing by then.
 
-Twelve deliberately wrong versions each fail a test: a hangup counted as a repeated request, a quit under way cut short, `nohup` overruled, the forked child keeping the handler, the driver writing straight to the terminal, a failed write only swallowed, the restart for a restore not skipped, three wrong rules for SIGCONT, and a hangup passed on by nobody or by every app.
+Thirteen deliberately wrong versions each fail a test: a hangup counted as a repeated request, a quit under way cut short, `nohup` overruled, the forked child keeping the handler, the driver writing straight to the terminal, a failed write only swallowed, the restart for a restore not skipped, three wrong rules for SIGCONT, and a hangup passed on by nobody, by every app or before the deadline is set (the app gets a copy itself and would never stop).
 
 Limits:
 - A hangup skips what Ctrl+Q does before it quits, as SIGTERM does: the questions about unsaved edits (they are lost) and the encryption of a secret typed into an encrypted config by hand (the next Ctrl+Q does that).
 - An app whose main thread is stuck in native code no longer ends when its window is closed, because Python can't run a signal handler there. SIGTERM has had the same limit since TASK-19561.
+- When another profile's app ends during the quit, the terminal driver starts once more. Its threads are stopped because Textual's own shutdown comes later; no test holds that order, only the live runs with a second profile do.
 - The recovery-only screen (`Backup_Recovery/launcher.py`) installs no termination handler and still ends at once.
 - The app was not run on Linux, in Terminal.app or in iTerm2. What the Linux kernel does was checked with a shell script in a container (7.0.14): SIGHUP and SIGCONT arrive together, to a program that owns the terminal and to one below a shell, and writes then fail with EIO. The test sends that SIGCONT on macOS.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->

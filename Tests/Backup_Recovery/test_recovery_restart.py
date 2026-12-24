@@ -50,41 +50,6 @@ def test_restart_exec_uses_fixed_fresh_interpreter_and_filtered_environment(
     assert "private-fixture-key" not in repr(calls)
 
 
-@pytest.mark.parametrize("told_to_end", [False, True])
-def test_no_restart_after_a_signal_ended_the_app(monkeypatch, tmp_path, told_to_end):
-    """TASK-48440: with its terminal closed, the new app would run on unseen."""
-    import signal
-    import sys
-    from types import SimpleNamespace
-
-    from tldw_chatbook import cli
-    from tldw_chatbook.Backup_Recovery import launcher, recovery_restart
-    from tldw_chatbook.Utils import app_shutdown
-
-    state = app_shutdown._ShutdownState()
-    request = recovery_restart.RecoveryRestart(None, tmp_path / "config.toml")
-
-    def run_until_quit():
-        if told_to_end:
-            state.record_signal(signal.SIGTERM)
-        return request
-
-    restarts = []
-    monkeypatch.setattr(sys, "argv", ["tldw-cli"])
-    monkeypatch.setattr(launcher, "startup_unlock", lambda: None)
-    monkeypatch.setitem(
-        sys.modules,
-        "tldw_chatbook.app",
-        SimpleNamespace(main_cli_runner=run_until_quit),
-    )
-    monkeypatch.setattr(app_shutdown, "_STATE", state)
-    monkeypatch.setattr(recovery_restart, "restart", restarts.append)
-
-    cli.main_cli_runner()
-
-    assert restarts == ([] if told_to_end else [request])
-
-
 def test_actual_restart_keeps_launching_package_ahead_of_shadow_cwd(tmp_path):
     """An inherited working directory cannot substitute the recovery package."""
     import os
