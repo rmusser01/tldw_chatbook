@@ -21,7 +21,7 @@ references:
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-These files have tests that fail on `dev`. The repairs are written and reviewed in commit 9d7ba69fb0, in the history of the PR for TASK-48504. They were left out because the PR tier runs every changed test file and one job went over its 40 minutes.
+These files have tests that fail on `dev`. The repairs are written and reviewed in commit 9d7ba69fb0, kept on the branch `fix/task-48754-slow-mobile-test-repairs`. Take only these five files from it: the rest of the branch is older than what TASK-48504 merged. They were left out because the PR tier runs every changed test file and one job went over its 40 minutes.
 
 Causes:
 
