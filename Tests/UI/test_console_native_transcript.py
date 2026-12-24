@@ -13,6 +13,7 @@ from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from textual.widgets import Button, Markdown, Static
 
 from Tests.private_profile import private_profile_test
+from Tests.UI.pump_probe import pump_runs
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
@@ -580,6 +581,8 @@ async def test_activity_header_click_and_o_share_expansion_state() -> None:
         await pilot.pause()
         assert transcript.selected_message_id == "tool-turn"
         assert "tool-turn" in transcript._expanded_tool_output_ids
+        # The toggle queued its redraw on this pump; one pause can miss it.
+        assert await pump_runs(transcript, 10)
         assert transcript.query_one(
             "#console-activity-disclosure-tool-turn", ConsoleActivityDisclosure
         ).detail_stack.display
@@ -671,6 +674,7 @@ async def test_empty_preview_activity_advertises_detail_and_all_toggles_agree(
             f"#console-activity-disclosure-{activity_id}",
             ConsoleActivityDisclosure,
         )
+        assert await pump_runs(transcript, 10)
         assert expanded.detail_stack.display
         if detail_kind == "full-output":
             assert "FULL-ONLY-DETAIL" in _message_row_text(transcript, activity_id)
@@ -718,12 +722,12 @@ async def test_activity_stack_insertion_preserves_finished_nested_selection() ->
     app = MutableTranscriptHarness()
     user, assistant, thinking, tool = _assistant_turn_messages()
 
-    async with app.run_test(size=(100, 28)) as pilot:
+    async with app.run_test(size=(100, 28)):
         transcript = app.query_one(ConsoleTranscript)
         transcript.set_messages([user, assistant, tool])
         await transcript.refresh_messages()
         transcript.toggle_tool_output(tool.id)
-        await pilot.pause()
+        assert await pump_runs(transcript, 10)
         detail = transcript.query_one(f"#console-message-{tool.id}")
         turn = transcript.query_one(
             f"#console-assistant-turn-{assistant.id}", ConsoleAssistantTurnWidget
@@ -791,6 +795,7 @@ async def test_adjunct_only_activity_is_expandable_through_click_enter_and_o(
             if adjunct_kind == "image"
             else f"#console-citation-sources-{activity.id}"
         )
+        assert await pump_runs(transcript, 10)
         assert len(transcript.query(detail_selector)) == 1
 
         header = transcript.query_one(f"#console-activity-header-{activity.id}")
@@ -2147,6 +2152,7 @@ async def test_console_tool_preview_click_expands_disclosure():
         await pilot.click(f"#console-tool-preview-{tool.id}")
         await pilot.pause()
         assert tool.id in transcript._expanded_tool_output_ids
+        assert await pump_runs(transcript, 10)
         disclosure = transcript.query_one(
             f"#console-activity-disclosure-{tool.id}", ConsoleActivityDisclosure
         )

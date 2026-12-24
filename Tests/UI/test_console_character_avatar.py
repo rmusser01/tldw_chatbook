@@ -36,6 +36,7 @@ import tldw_chatbook.UI.Console_Modules.session as session_module
 from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
 from Tests.UI.console_fixture_ownership import owned_console_apps  # noqa: F401
 from Tests.UI.console_rail_section_helpers import open_rail_section
+from Tests.UI.pump_probe import completed_console_sync
 from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
@@ -613,10 +614,7 @@ async def test_sync_tick_refreshes_avatar(console_screen_with_db):
 
     # A coalesced call returns False while an earlier sync owns the screen.
     # Observe completion through the same real entrypoint before reading pixels.
-    for _ in range(100):
-        if await screen._sync_native_console_chat_ui():
-            break
-        await asyncio.sleep(.01)
+    await completed_console_sync(screen)
 
     assert screen._active_character_avatar is not None
     assert screen._active_character_avatar_name == "Ada"

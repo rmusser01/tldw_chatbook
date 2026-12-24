@@ -9,6 +9,7 @@ from textual.app import App, ComposeResult
 from textual.widgets import Static
 
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
+from Tests.UI.pump_probe import pump_runs
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleActivityPresentation,
     ConsoleChatMessage,
@@ -463,6 +464,7 @@ async def test_assistant_turn_geometry_under_production_bundle(
         transcript.set_messages([assistant, activity])
         await transcript.refresh_messages()
         transcript.toggle_tool_output(activity.id)
+        assert await pump_runs(transcript, 10)
         await pilot.pause(0.2)
 
         turn = transcript.query_one("#console-assistant-turn-styled-assistant")
@@ -689,7 +691,7 @@ async def test_live_tool_preview_and_expanded_body_update_without_remount(
         transcript.set_messages([assistant, tool], session_id="first")
         await transcript.refresh_messages()
         transcript.toggle_tool_output(tool.id)
-        await pilot.pause()
+        assert await pump_runs(transcript, 10)
         disclosure = transcript.query_one("#console-activity-disclosure-live-call")
         body = disclosure.query_one("#console-tool-detail-live-call", Static)
         assert "Arguments" in body.content.plain and "README.md" in body.content.plain
@@ -761,7 +763,7 @@ async def test_model_shell_takeover_keeps_disclosure_and_live_details(tmp_path):
         )
         await transcript.refresh_messages()
         transcript.toggle_tool_output(marker_id)
-        await pilot.pause()
+        assert await pump_runs(transcript, 10)
         disclosure = transcript.query_one(f"#console-activity-disclosure-{marker_id}")
         body = disclosure.query_one(f"#console-tool-detail-{marker_id}", Static)
         disclosure.header.focus()

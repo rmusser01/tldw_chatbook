@@ -32,7 +32,7 @@ from unittest.mock import Mock
 import pytest
 from textual.widgets import Button
 
-from Tests.UI.pump_probe import console_attach_ended, until
+from Tests.UI.pump_probe import completed_console_sync, console_attach_ended, until
 from Tests.UI.test_destination_shells import (
     _visible_text,
     _wait_for_selector,
@@ -226,14 +226,9 @@ class _AnthropicReadinessWaitingGateway(_AnthropicCostGateway):
         yield "ready answer"
 
 
-async def _settle_successful_full(console, pilot, *, timeout: float = 4.0) -> None:
+async def _settle_successful_full(console, pilot) -> None:
     """Wait for the original FULL callback to finish its coalesced refresh."""
-    deadline = time.monotonic() + timeout
-    completed = await console._sync_native_console_chat_ui()
-    while not completed and time.monotonic() < deadline:
-        await pilot.pause()
-        completed = await console._sync_native_console_chat_ui()
-    assert completed, "Current FULL did not complete within the existing four-second settle bound"
+    await completed_console_sync(console)
     await pilot.pause()
 
 

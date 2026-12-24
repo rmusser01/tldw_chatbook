@@ -6,6 +6,7 @@ import pytest
 from textual.app import App, ComposeResult
 from textual.widgets import Static
 
+from Tests.UI.pump_probe import pump_runs
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleChatMessage,
     ConsoleMessageRole,
@@ -119,15 +120,14 @@ async def test_full_tool_output_is_reachable_from_the_mounted_transcript():
     keyboard does and reads the mounted row.
     """
     app = _TranscriptHarness()
-    async with app.run_test() as pilot:
+    async with app.run_test():
         transcript = app.query_one("#console-native-transcript", ConsoleTranscript)
         assert "result row 59" not in _row_text(app, "tool-1"), (
             "precondition: the collapsed row shows a preview, not everything"
         )
 
         transcript.toggle_tool_output("tool-1")
-        await pilot.pause()
-        await pilot.pause()
+        assert await pump_runs(transcript, 10)
 
         expanded = _row_text(app, "tool-1")
         assert "result row 59" in expanded, (
@@ -136,8 +136,7 @@ async def test_full_tool_output_is_reachable_from_the_mounted_transcript():
         assert "line one" in expanded
 
         transcript.toggle_tool_output("tool-1")
-        await pilot.pause()
-        await pilot.pause()
+        assert await pump_runs(transcript, 10)
         assert "result row 59" not in _row_text(app, "tool-1"), (
             "expanding must be reversible"
         )
@@ -160,7 +159,7 @@ async def test_pressing_o_expands_the_selected_marker():
         await pilot.pause()
         await pilot.press("o")
         await pilot.pause()
-        await pilot.pause()
+        assert await pump_runs(transcript, 10)
 
         expanded = _row_text(app, "tool-1")
         assert "result row 59" in expanded, (
@@ -242,11 +241,10 @@ async def test_two_calls_in_one_turn_expand_independently():
             yield transcript
 
     app = _TwoCalls()
-    async with app.run_test() as pilot:
+    async with app.run_test():
         transcript = app.query_one("#console-native-transcript", ConsoleTranscript)
         transcript.toggle_tool_output("t-a")
-        await pilot.pause()
-        await pilot.pause()
+        assert await pump_runs(transcript, 10)
 
         assert "UNIQUE-A" in _row_text(app, "t-a")
         assert "UNIQUE-B" not in _row_text(app, "t-b"), (

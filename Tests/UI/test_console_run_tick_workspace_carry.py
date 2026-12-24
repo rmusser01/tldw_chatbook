@@ -26,6 +26,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from Tests.UI.pump_probe import completed_console_sync, until
 from Tests.UI.test_console_dictation import _ready_host
 from Tests.UI.test_console_run_tick_workspace_reads import APP_SIZE, _settled_console
 from tldw_chatbook.Chat.console_chat_models import ConsoleRunState, ConsoleRunStatus
@@ -95,6 +96,8 @@ async def _poll_tick(console):
 async def _completed_poll_tick(console, pilot, attempts: int = 8) -> None:
     """Run poll ticks until one completes (a cold checked display defers some)."""
     for _ in range(attempts):
+        # As for an explicit ask: a tick that meets a sync queues another one.
+        assert await until(lambda: not console._console_sync_in_progress, 30)
         if await _poll_tick(console) is True:
             return
         await pilot.pause()
@@ -112,6 +115,8 @@ async def _fresh_build_then_poll_tick(console, pilot, builds, between=None) -> i
     """
     for _ in range(8):
         await pilot.pause()
+        # Asking during a sync queues another one, which the next try would meet.
+        assert await until(lambda: not console._console_sync_in_progress, 30)
         start = len(builds)
         if (
             await console._sync_native_console_chat_ui() is not True
@@ -326,13 +331,13 @@ async def test_a_poll_tick_reuses_the_build_its_predecessor_made(monkeypatch):
     async with host.run_test(size=APP_SIZE) as pilot:
         console = await _settled_console(host, pilot)
         builds = _count_builds(monkeypatch, console)
-        assert await _fresh_build_then_poll_tick(console, pilot, builds) == 0
-        # The reuse is spent: the next completed tick builds.
         for _ in range(8):  # A cold checked display defers some ticks.
+            assert await _fresh_build_then_poll_tick(console, pilot, builds) == 0
+            # The reuse is spent: the next completed tick builds. Redo the pair
+            # after a deferral, whose replay leaves a fresh build to reuse.
             before = len(builds)
             if await _poll_tick(console) is True:
                 break
-            await pilot.pause()
         else:
             raise AssertionError("no poll tick completed after the reuse")
         assert len(builds) - before == 1
@@ -387,6 +392,8 @@ async def test_a_send_transitions_full_sync_reuses_its_predecessors_build_once(
         builds = _count_builds(monkeypatch, console)
         for _ in range(8):
             await pilot.pause()
+            # Asking during a sync queues another one, which the next try would meet.
+            assert await until(lambda: not console._console_sync_in_progress, 30)
             start = len(builds)
             if (
                 await console._sync_native_console_chat_ui() is not True
@@ -480,10 +487,8 @@ async def test_a_push_made_outside_the_tick_is_not_overwritten_by_the_carried_bu
     async with host.run_test(size=APP_SIZE) as pilot:
         console = await _settled_console(host, pilot)
         tray = _tray(console)
-        for _ in range(8):
-            await pilot.pause()
-            if await console._sync_native_console_chat_ui() is True:
-                break  # Its build is the one the next poll tick could reuse.
+        # Its build is the one the next poll tick could reuse.
+        await completed_console_sync(console)
         assert not _chats_collapsed(tray.state)
 
         # A handler's push: the collapse preference is outside the fingerprint.
@@ -500,10 +505,7 @@ async def test_an_input_the_fingerprint_leaves_out_reaches_the_tray_within_one_t
     async with host.run_test(size=APP_SIZE) as pilot:
         console = await _settled_console(host, pilot)
         tray = _tray(console)
-        for _ in range(8):
-            await pilot.pause()
-            if await console._sync_native_console_chat_ui() is True:
-                break
+        await completed_console_sync(console)
         assert not _chats_collapsed(tray.state)
 
         # Written with no push: only a later tick's build can show it.
@@ -520,10 +522,7 @@ async def test_an_input_the_fingerprint_covers_reaches_the_tray_on_the_next_tick
     _, host = _ready_host()
     async with host.run_test(size=APP_SIZE) as pilot:
         console = await _settled_console(host, pilot)
-        for _ in range(8):
-            await pilot.pause()
-            if await console._sync_native_console_chat_ui() is True:
-                break
+        await completed_console_sync(console)
         store = console._console_chat_store
         session = store.sessions()[0]
         store.rename_session(session.id, "Renamed mid-run")

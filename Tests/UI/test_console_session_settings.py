@@ -42,6 +42,7 @@ from Tests.UI.app_factory import persist_seeded_config
 # (TASK-15450); without it the widgets under test mount unstyled.
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp, app_css_text
 from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
+from Tests.UI.pump_probe import completed_console_sync
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_non_obscuring_focus_contract import css_blocks
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
@@ -2683,9 +2684,7 @@ async def _capture_synced_first_chat_projection(
     console: ChatScreen, pilot
 ) -> dict[str, object]:
     # A competing sync can return before projecting the restored session.
-    async with asyncio.timeout(10):
-        while not await console._sync_native_console_chat_ui():
-            await pilot.pause(0.05)
+    await completed_console_sync(console)
     console._focus_console_composer_if_needed(force=True)
     await pilot.pause()
     return _mounted_first_chat_projection(console)
@@ -10908,11 +10907,11 @@ async def test_console_settings_modal_cancel_keeps_original_summary(request) -> 
         # the baseline once two full syncs in a row leave the same summary.
         original_summary = None
         for _ in range(40):
-            if await console._sync_native_console_chat_ui() is True:
-                current = _summary_text(console)
-                if current == original_summary:
-                    break
-                original_summary = current
+            await completed_console_sync(console)
+            current = _summary_text(console)
+            if current == original_summary:
+                break
+            original_summary = current
             await pilot.pause(0.05)
         else:
             raise AssertionError("the Console settings summary never settled")
