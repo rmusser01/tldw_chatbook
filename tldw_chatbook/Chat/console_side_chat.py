@@ -11,6 +11,8 @@ from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
+from loguru import logger
+
 from tldw_chatbook.Provider_Contract import ChatAPIError, ChatProviderError
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleProviderSelection,
@@ -355,25 +357,36 @@ class ConsoleSideChatService:
                 if not isinstance(item, str):
                     continue  # non-str items (tool calls) are not side-chat text
                 if signals is not None and signals.synthetic_fallback_emitted:
-                    raise ChatProviderError("The advisor returned no answer.")
+                    raise ChatProviderError(
+                        "The advisor's answer was cut short by an unreadable response."
+                        if reply.strip()
+                        else "The advisor returned no answer."
+                    )
                 reply = cap_reply_buffer(reply + item)
                 yield item
             if advisor is not None and not reply.strip():
                 raise ChatProviderError("The advisor returned no answer.")
-        except (ChatAPIError, TimeoutError) as exc:
+        except Exception as exc:
             # Keep any already-streamed deltas in the outcome: the modal
             # renders outcome.text as the final reply, so text="" would wipe
-            # a partial answer the user was reading mid-stream.
+            # a partial answer the user was reading mid-stream. The same goes
+            # for usage that was already reported, whatever the failure.
+            if isinstance(exc, ChatAPIError):
+                error = exc.console_copy or str(exc)
+            elif isinstance(exc, TimeoutError):
+                error = (
+                    "Advisor request timed out." if advisor else "Side chat timed out."
+                )
+            else:
+                # The type alone: the message could repeat prompt or reply text.
+                logger.warning("Console side chat failed ({})", type(exc).__name__)
+                error = "The side chat could not run. Check the provider and retry."
             yield SideChatOutcome(
                 text=reply,
                 provider=provider,
                 model=model,
                 status="provider_error",
-                error=(exc.console_copy or str(exc))
-                if isinstance(exc, ChatAPIError)
-                else (
-                    "Advisor request timed out." if advisor else "Side chat timed out."
-                ),
+                error=error,
                 accounting=await accounting(partial=True),
                 retry_without_streaming=retry_without_streaming,
             )

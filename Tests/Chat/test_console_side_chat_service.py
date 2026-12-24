@@ -523,6 +523,7 @@ def test_capture_copies_only_visible_dialogue_and_current_variant():
         _row("user", "attachment", image_data=b"secret"),
         _row("user", "never sent", status="failed"),
         _row("assistant", "quarantined", generation_projection_quarantined=True),
+        _row("user", "earlier question"),
         _row("assistant", "<think>private inline reasoning</think>\nvisible reply"),
         user,
         answer,
@@ -531,6 +532,7 @@ def test_capture_copies_only_visible_dialogue_and_current_variant():
     variants.selected_index = 0
     user.content = "changed after opening"
     assert snap.messages == (
+        ("user", "earlier question"),
         ("assistant", "visible reply"),
         ("user", "original question"),
         ("assistant", "visible answer"),
@@ -629,6 +631,28 @@ def test_capture_stops_scanning_and_bounds_text():
     huge = _capture([_row("user", "z" * 1_000_000)])
     assert 0 < len(huge.messages[0][1]) <= 16_000
     assert huge.omitted
+
+
+@pytest.mark.parametrize(
+    ("rows", "kept"),
+    [
+        ([("user", "old question"), ("assistant", "z" * 20_000)], ()),
+        (
+            [("user", "cut off")] + [("assistant", "reply"), ("user", "question")] * 8,
+            (("user", "question"), *(("assistant", "reply"), ("user", "question")) * 7),
+        ),
+        (
+            [("user", "@a\n<file:a>\nbody\n</file:a>"), ("assistant", "about a")],
+            (),
+        ),
+    ],
+    ids=["character-limit", "message-limit", "filtered-question"],
+)
+def test_history_never_opens_with_a_reply(rows, kept):
+    """Strict providers reject a request whose first dialogue row is a reply."""
+    snap = _capture([_row(role, content) for role, content in rows])
+    assert snap.messages == kept
+    assert snap.omitted
 
 
 class WindowedGateway(FakeGateway):
@@ -732,6 +756,43 @@ async def test_advisor_reviews_only_surviving_parent_messages_and_refuses_substi
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("failure", "expected"),
+    [("unreadable", "cut short"), ("crash", "could not run")],
+)
+async def test_interrupted_advisor_keeps_its_partial_answer_and_receipt(
+    failure, expected
+):
+    class InterruptedGateway(WindowedGateway):
+        async def stream_chat(self, *args, signals, **kwargs):
+            signals.record_usage_payload({"prompt_tokens": 33, "completion_tokens": 7})
+            yield "partial advice"
+            if failure == "crash":
+                raise RuntimeError("private reply text")
+            signals.mark_synthetic_fallback()
+            yield "placeholder copy"
+
+    async def accept(summary, history):
+        return True
+
+    service = ConsoleSideChatService(
+        InterruptedGateway(),
+        advisor_config=lambda: {"providers": {"OpenAI": ["side-model"]}},
+    )
+    outcome = (
+        await collect(
+            service,
+            advisor=AdvisorChoice("openai", "side-model"),
+            **default_run_kwargs(snapshot=_capture([]), review_advisor=accept),
+        )
+    )[-1]
+    assert outcome.status == "provider_error"
+    assert outcome.text == "partial advice"
+    assert expected in outcome.error and "private" not in outcome.error
+    assert "33 input" in outcome.accounting
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     ("provider", "endpoint"),
     [
         ("another-provider", "https://api.openai.com/v1"),
@@ -816,7 +877,10 @@ async def test_observed_parent_endpoint_restricts_changed_opening_settings(
     new_endpoint = "https://proxy.example/tenant-b/v1"
     original = WindowedGateway(endpoint=original_endpoint).resolution
     snapshot = _capture(
-        [_row("assistant", "only the old provider saw this")],
+        [
+            _row("user", "only the old provider saw this question"),
+            _row("assistant", "only the old provider saw this"),
+        ],
         destination=original.resolved_destination,
         config={"api_settings": {"openai": {"api_base_url": new_endpoint}}},
     )

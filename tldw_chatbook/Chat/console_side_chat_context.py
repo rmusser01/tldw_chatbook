@@ -202,6 +202,12 @@ def capture_side_chat_snapshot(
             messages.append((row.role.value, content))
             remaining -= len(content)
 
+    # Strict providers reject a history that opens with a reply (task-427). The
+    # question can be missing because of a limit above or a filtered row.
+    while messages and messages[-1][0] == ConsoleMessageRole.ASSISTANT.value:
+        messages.pop()
+        history_omitted = True
+
     provider = parent_selection.provider if parent_selection else ""
     endpoint = (
         side_chat_endpoint(parent_selection, app_config or {})
