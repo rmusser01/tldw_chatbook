@@ -3267,6 +3267,9 @@ async def test_the_header_summary_escapes_an_untrusted_source_name():
             source="https://a.example/f",
         )
         service.add_source(watchlist["id"], source_id)
+        # The opening tree load may have read the DB before this source was
+        # added; landing after the move, it would reset the scope to All.
+        await screen._load_tree_data().wait()
 
         screen.post_message(
             TreeScopeChanged(
