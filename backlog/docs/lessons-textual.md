@@ -34,6 +34,8 @@
 - **`display = False` does not stop a widget's timers, and `Timer.pause()` cannot cancel an already-woken tick (TASK-38650).** Keep a strong reference to paused timers (or they are GC'd) and guard tick handlers against stale/hidden/recompose states.
 - **`exit_on_error=False` hides worker crashes as missing widgets.** Log or surface worker exceptions explicitly.
 - **Resumed screens restyle every node unless `ScreenResume` clears `refresh_styles` first (TASK-38950).** Check active category/view in screen-owned workers before mutating shared chrome.
+- **A pushed modal's buttons exist before their first layout, so a click sent then lands at (0, 0) (TASK-33910.5).** Wait until the button is displayed with a non-empty region, not just present. ([archive](lessons-archive/lessons-textual-archive.md))
+- **A one-row widget that can take focus needs an opt-out from the global `*:focus` outline (TASK-33910.5).** Otherwise the outline paints over its only line; prefer a type-level opt-out with a content-safe cue (recolour or `text-style`) in the component sheet. ([archive](lessons-archive/lessons-textual-archive.md))
 
 ## Focus, Keyboard & Scrolling
 
