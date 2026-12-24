@@ -139,6 +139,34 @@ async def test_cold_and_expired_presentation_never_fall_back_to_live_ui_reads(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["refresh", "settings"])
+async def test_overlapping_reads_publish_one_fill_once(first, tmp_path):
+    """A refresh publishes the fill it waited for only if no one else did."""
+    database, store, controller, _ = _controller(tmp_path)
+    try:
+        store.active_session_id = "session-1"
+        store.append_message(
+            "session-1", role=ConsoleMessageRole.USER, content="hello", persist=True
+        )
+        publications = []
+        snapshot = spend.ConsoleContextReadSnapshot(
+            publish=lambda: publications.append(snapshot.value)
+        )
+        key = snapshot._cache_key(controller, "session-1")
+        # Opening Chat settings fills the snapshot without publishing it.
+        holder = (
+            snapshot._refresh(controller, "session-1", key)
+            if first == "refresh"
+            else snapshot.warm(controller, "session-1")
+        )
+        await asyncio.gather(holder, snapshot._refresh(controller, "session-1", key))
+        assert snapshot.value is not None
+        assert publications == [snapshot.value]
+    finally:
+        database.close()
+
+
+@pytest.mark.asyncio
 async def test_unchanged_presentation_reuses_one_read_across_refresh_ticks(
     tmp_path, monkeypatch
 ):
