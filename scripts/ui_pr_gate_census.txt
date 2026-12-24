@@ -4824,3 +4824,7 @@ Tests/UI/test_voice_mixer_pane.py
 # 6 tests, all private-profile, about 7 s each (16 s total) under xdist
 # at load ~70.
 Tests/UI/test_voice_mixer_navigation.py
+# TASK-37360 / TASK-40969 / TASK-1378.3: retained Media filter, Console context-memory event origin, Speech category ownership.
+Tests/UI/test_library_media_filter_typing.py
+Tests/UI/test_settings_context_memory_event_origin.py
+Tests/UI/test_settings_speech_category_ownership.py

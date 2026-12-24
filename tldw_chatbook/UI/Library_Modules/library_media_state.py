@@ -696,6 +696,24 @@ class LibraryMediaState:
     #: conversation reader's metadata) and keyed by item id so a stale
     #: receipt can never stand beside a different item.
     link_receipt: LibraryMediaLinkReceipt | None = None
+    #: Media focus (a row's ``media_id`` or None, its selector, passive) carried
+    #: across a results recompose whose prune parks Textual's reset on retained
+    #: chrome (the target). Input landing there withdraws it and keeps the target,
+    #: now the user's (r1 M2); a wheel or a dialog chooses nothing (r2 N1).
+    pending_row_focus: tuple[str | None, str, bool] | None = None
+    pending_row_focus_reset_target: Any | None = None
+
+    def clear_pending_row_focus(self, landing: Any = True) -> None:
+        """Withdraw the carry for a key or write (True) or a click on the target."""
+        target = self.pending_row_focus_reset_target
+        if landing is True or target in getattr(landing, "ancestors_with_self", ()):
+            self.pending_row_focus = None
+
+    def parked_focus_identity(self, focused: Any) -> str | None:
+        """The selector Textual's reset took focus off, if it parked ``focused``."""
+        saved = self.pending_row_focus
+        parked = saved is not None and focused is self.pending_row_focus_reset_target
+        return saved[1] if parked else None
 
     def has_return_outcome(self, request_id: int, revision: int) -> bool:
         """Recognize this revision's outcome or a newer exact settlement."""
@@ -727,3 +745,12 @@ class LibraryMediaState:
         ):
             return replace(receipt, scroll_offset=None)
         return None
+
+
+def clear_closed_chooser_focus(owner: Any, chooser_id: str) -> None:
+    """Drop focus if it still rests on a chooser strip that just closed."""
+    if (
+        getattr(getattr(owner, "focused", None), "id", None) == chooser_id
+        and callable(set_focus := getattr(owner, "set_focus", None))
+    ):
+        set_focus(None)

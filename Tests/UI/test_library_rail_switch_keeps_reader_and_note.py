@@ -75,6 +75,9 @@ from tldw_chatbook.Prompt_Management.prompt_scope_service import (
 from tldw_chatbook.UI.Library_Modules.library_media_browse_controller import (
     LibraryMediaBrowseController,
 )
+from tldw_chatbook.UI.Library_Modules.library_media_focus_preservation import (
+    MEDIA_RETAINED_CHROME_RESET_IDS,
+)
 from tldw_chatbook.UI.Library_Modules.screen_constants import (
     LIBRARY_LIST_ENTRY_FOCUS_EXPIRY_RETRIES,
 )
@@ -2246,6 +2249,10 @@ async def test_a_facet_result_at_the_page_repaints_reset_keeps_the_first_row(
     the re-request did nothing, and focus stayed on the grip: the three
     resident-Media cases above failed that way under load. Forced here by
     holding the facet result's sync until the reset has landed.
+
+    TASK-37360 keeps the filter chrome mounted while only the results
+    repaint, so the reset now parks on that retained chrome rather than a
+    grip; either parking forces the same order.
     """
     app = _build_test_app()
     _seed_conversations(
@@ -2282,6 +2289,12 @@ async def test_a_facet_result_at_the_page_repaints_reset_keeps_the_first_row(
                 )
                 await pilot.pause(0.3)
 
+        def _parked_by_reset(landing) -> bool:
+            # A pane grip, or the Media chrome a results-only repaint keeps.
+            return landing.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS) or (
+                landing.id in MEDIA_RETAINED_CHROME_RESET_IDS
+            )
+
         browse = LibraryMediaBrowseController
         sync, search = browse._sync, browse._search
         reset_focus = type(screen)._reset_focus
@@ -2312,7 +2325,7 @@ async def test_a_facet_result_at_the_page_repaints_reset_keeps_the_first_row(
                 or reset_landed
                 or landing is None
                 or landing is widget
-                or not landing.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+                or not _parked_by_reset(landing)
             ):
                 return
             reset_landed.append(None)
@@ -2323,7 +2336,9 @@ async def test_a_facet_result_at_the_page_repaints_reset_keeps_the_first_row(
                     (
                         self._library_pending_list_entry_focus,
                         self.focused,
-                        canvas.recompose_in_flight,
+                        # The canvas, or the results owner it repaints alone.
+                        canvas.recompose_in_flight
+                        or canvas.results_owner().recompose_in_flight,
                     )
                 )
                 for held in held_facet_syncs:
@@ -2363,14 +2378,12 @@ async def test_a_facet_result_at_the_page_repaints_reset_keeps_the_first_row(
             pilot,
             lambda: bool(at_facet_sync),
             message=lambda: (
-                "The page repaint's reset never landed on a pane grip: "
+                "The page repaint's reset never parked focus: "
                 f"focus on {screen.focused!r}"
             ),
         )
         armed, parked_on, repainting = at_facet_sync[0]
-        assert armed and repainting and parked_on.has_class(
-            LIBRARY_ADAPTIVE_READER_GRIP_CLASS
-        ), (
+        assert armed and repainting and _parked_by_reset(parked_on), (
             "The order was not forced: the facet sync ran with the entry armed "
             f"{armed}, the canvas repainting {repainting}, focus on {parked_on!r}"
         )

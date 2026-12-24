@@ -1704,6 +1704,10 @@ MINIMUM_FILES = 3348
 # unit node ids (runtime invariants and CLI isolation); 3338 + 8.
 # Batch merge 2026-12-23: this PR joined after the PRs above (its own floor read 3,346); the floor is the measured entry count.
 MINIMUM_FILES = 3356
+# TASK-37360 / TASK-40969 / TASK-1378.3: append three retained-editing / Speech
+# ownership UI suites; 3338 + 3.
+# Batch merge 2026-12-23: this PR joined after the PRs above (its own floor read 3,341); the floor is the measured entry count.
+MINIMUM_FILES = 3359
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

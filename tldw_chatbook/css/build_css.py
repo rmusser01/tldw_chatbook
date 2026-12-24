@@ -279,6 +279,7 @@ CSS_MODULES = [
     "features/_console_response_rules.tcss",
     "features/_library.tcss",
     "features/_library_panels.tcss",
+    "features/_library_rag_panels.tcss",
     "features/_library_prompt_studio.tcss",
     "features/_library_notes_panels.tcss",
     "features/_library_artifacts.tcss",
@@ -527,6 +528,7 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
         modules=(
             "features/_library.tcss",
             "features/_library_panels.tcss",
+            "features/_library_rag_panels.tcss",
             "features/_library_prompt_studio.tcss",
             "features/_library_notes_panels.tcss",
             "features/_library_artifacts.tcss",
