@@ -64,12 +64,20 @@ Reason: Introduces the top-level Rust `shell-rs/` crate for the Logs ratatui vie
 
 <!-- SECTION:NOTES:BEGIN -->
 - Created `shell-rs/` (`rust-toolchain.toml` pinned to `1.100.1`, `Cargo.toml`, committed `Cargo.lock`) with AGPLv3+-compatible dependencies (`ratatui 0.30`, `serde 1`, `serde_json 1`; verified all transitive crate licenses via `cargo metadata`).
-- Implemented `contract.rs`, `protocol.rs`, `logs_view.rs`, `transport.rs`, `main.rs`, `tests/logs_fixtures.rs`, and `tests/transport_loopback.rs`.
-- Added `.github/workflows/ratatui-shell.yml` (non-required, path-filtered on `shell-rs/**` + `Tests/fixtures/protocol/**`, Linux + Windows matrix, `workflow_dispatch`-safe).
+- Implemented `contract.rs`, `protocol.rs`, `logs_view.rs`, `transport.rs`, `main.rs` (`--demo` offline fixture viewer using `ratatui::init()`/`restore()`), `tests/logs_fixtures.rs`, and `tests/transport_loopback.rs`.
+- Added `.github/workflows/ratatui-shell.yml` (non-required, path-filtered on `shell-rs/**`, `Tests/fixtures/protocol/**`, and Python wire-protocol modules `Canvas/control_protocol.py`, `Canvas/limits.py`, `Logs/protocol.py`; Linux, Windows, and macOS matrix; reads toolchain pin solely from `shell-rs/rust-toolchain.toml`; `workflow_dispatch`-safe).
+- ADR-385 Rule 4 / Step 4 scope notes:
+  - `transport.rs` implements the loopback fallback matching existing `Canvas/control_protocol.py` for Step 3 protocol and transport verification. The production native transport choice (inherited handles vs loopback + security review per ADR-385 Rule 4) and live host spawning/lifecycle (`run_with_host`, quiet start, 120 s bounded shutdown, Job Object / `killpg`, host-side `logs.*` wiring, and ADR-385 Rule 6 gates) belong to Step 4.
+- Addressed Fable code review round 1 on PR #4365:
+  - Removed premature `run_with_host` from `main.rs` (keeping `--demo` on `ratatui::init()`/`restore()`, eliminating Critical #1/#2 and Important #1/#5/#6/#7/#8/#11 cleanly until Step 4).
+  - Hardened `transport.rs`: accept loop with 2 s per-connection auth timeout (failed probes drop cleanly without aborting or wiping the secret), exact Python bounds on `child_id` (1..=200 visible ASCII), `secret` (32..=128 ASCII, redacted in `Debug`), and `runtime_snapshot_id` (64 lowercase hex), `is_closed()` fast-fail on EOF/protocol error, `control.cancel` on request timeout, and strict unknown-reply/unexpected-message failure.
+  - Hardened `protocol.rs`: aligned unknown-field error code to `unknown_payload_field`, added `filter_text` validation to `LogsSnapshotResponse`, and validated `request_id` + known message types on `ControlMessage`.
+  - Hardened `logs_view.rs`: tracked live `viewport_height` to eliminate scroll dead zone, stripped ANSI/OSC/C0/C1 escape sequences from rendered log lines, added OSC 52 clipboard encoding with 74 KiB cap disclosure, added notice TTL expiry, mapped `Ctrl+C` to quit in standalone demo mode, and aligned footer hints to generated `shell_contract.json`.
+  - Hardened `.github/workflows/ratatui-shell.yml`: replaced moving `dtolnay/rust-toolchain@master` with `rustup show active-toolchain` (reading `rust-toolchain.toml`), added Python wire-protocol paths to the filter, and added `macos-latest`.
 - Verification (branch `arch/logs-ratatui`, 2026-12-23):
   - `cargo fmt --all -- --check`: passed.
   - `cargo clippy --all-targets --locked -- -D warnings`: 0 warnings.
-  - `cargo test --locked`: 7/7 passed (all 28 committed JSON fixtures in `Tests/fixtures/protocol/logs/`, `shell_contract.json`, `TestBackend` UI render + keybinding tests, loopback auth/RPC/`control.error`/coalescing burst tests).
+  - `cargo test --locked`: 8/8 passed (all 28 fixtures, `shell_contract.json`, `TestBackend` render/scroll/escape-strip/OSC52/keybinding tests, loopback attacker-probe/auth/RPC/`control.error`/cancel/close/coalescing tests).
   - `pytest -q Tests/CI/test_pr_workflows_dispatch_safe.py Tests/Architecture/test_shell_contract.py Tests/Logs/test_logs_protocol.py`: 25/25 passed.
   - `./scripts/preflight.sh` (`.venv` Python + mypy ratchet): exit 0.
 <!-- SECTION:NOTES:END -->

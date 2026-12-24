@@ -1,21 +1,25 @@
 //! Shared JSON fixture, shell contract, and ratatui TestBackend tests (ADR-385 Rules 4, 5, 7).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use tldw_shell::contract::ShellContract;
-use tldw_shell::logs_view::{render_logs_view, LogsUiIntent, LogsViewState};
+use tldw_shell::logs_view::{
+    encode_osc52_clipboard, render_logs_view, sanitize_display_line, LogsUiIntent, LogsViewState,
+};
 use tldw_shell::protocol::{
     canonicalize_value, decode_control_frame, decode_control_frame_body, encode_control_frame,
     ControlErrorPayload, ControlMessage, LogsChangedEvent, LogsCommandRequest, LogsCommandResponse,
-    LogsSnapshotRequest, LogsSnapshotResponse, CONTROL_PROTOCOL_VERSION,
-    LOGS_PROTOCOL_SCHEMA_VERSION, MAX_LOGS_FILTER_TEXT_CHARS,
+    LogsCopyView, LogsRenderedLine, LogsSnapshotRequest, LogsSnapshotResponse,
+    CONTROL_PROTOCOL_VERSION, LOGS_PROTOCOL_SCHEMA_VERSION, MAX_LOGS_FILTER_TEXT_CHARS,
 };
 
 fn fixtures_dir() -> PathBuf {
@@ -75,7 +79,6 @@ fn embedded_shell_contract_matches_protocol_and_resolves_palette() {
     let palette = contract
         .resolved_palette()
         .expect("all semantic_colors must parse into Color::Rgb");
-    // Sanity check opaque RGB values exist.
     assert_ne!(palette.background, palette.text_primary);
     assert_ne!(palette.surface, palette.focus_bg);
 }
@@ -109,10 +112,13 @@ fn all_committed_logs_protocol_fixtures_decode_and_round_trip() {
             assert_eq!(invalid.max_filter_text_chars, MAX_LOGS_FILTER_TEXT_CHARS);
             assert!(invalid.cases.len() >= 6);
             for case in invalid.cases {
-                let err = LogsCommandRequest::from_payload(&case.payload).expect_err(&format!(
-                    "expected invalid command case '{}' to be rejected",
-                    case.name
-                ));
+                let err = match LogsCommandRequest::from_payload(&case.payload) {
+                    Err(err) => err,
+                    Ok(_) => panic!(
+                        "expected invalid command case '{}' to be rejected",
+                        case.name
+                    ),
+                };
                 assert_eq!(
                     err.code, case.expected_error,
                     "wrong error code for invalid command case '{}'",
@@ -122,7 +128,6 @@ fn all_committed_logs_protocol_fixtures_decode_and_round_trip() {
             continue;
         }
 
-        // Canonical compact JSON bytes must match Python's encode_control_frame payload.
         let canonical_val = canonicalize_value(&parsed_val);
         let compact_bytes = serde_json::to_vec(&canonical_val).expect("compact JSON");
 
@@ -210,15 +215,39 @@ fn all_committed_logs_protocol_fixtures_decode_and_round_trip() {
 }
 
 #[test]
-fn non_ascii_filter_length_counts_unicode_scalar_values() {
+fn validation_matches_python_error_codes_and_unicode_bounds() {
+    // Unknown field matches Python's unknown_payload_field.
+    let err = LogsCommandRequest::from_payload(&json!({
+        "action": "toggle_pause",
+        "extra": 1
+    }))
+    .expect_err("unknown field must be rejected");
+    assert_eq!(err.code, "unknown_payload_field");
+
+    // Unicode code points (not UTF-8 bytes).
     let ok = "é".repeat(MAX_LOGS_FILTER_TEXT_CHARS);
     assert_eq!(ok.len(), MAX_LOGS_FILTER_TEXT_CHARS * 2);
-    let req = LogsCommandRequest::set_filter(ok, None);
-    assert!(req.validate().is_ok());
+    assert!(LogsCommandRequest::set_filter(ok, None).validate().is_ok());
 
     let too_long = "é".repeat(MAX_LOGS_FILTER_TEXT_CHARS + 1);
-    let bad = LogsCommandRequest::set_filter(too_long, None);
-    assert_eq!(bad.validate().unwrap_err().code, "invalid_logs_filter_text");
+    assert_eq!(
+        LogsCommandRequest::set_filter(too_long, None)
+            .validate()
+            .unwrap_err()
+            .code,
+        "invalid_logs_filter_text"
+    );
+
+    // Snapshot also rejects NUL in filter_text.
+    let raw = fs::read_to_string(fixtures_dir().join("logs_snapshot_response_empty.json"))
+        .expect("read empty fixture");
+    let msg: ControlMessage = serde_json::from_str(&raw).expect("envelope");
+    let mut snap = LogsSnapshotResponse::from_control_message(&msg).expect("snapshot");
+    snap.filter_text = "bad\0filter".to_string();
+    assert_eq!(
+        snap.validate().unwrap_err().code,
+        "invalid_logs_filter_text"
+    );
 }
 
 #[test]
@@ -234,11 +263,10 @@ fn logs_view_renders_populated_fixture_and_handles_generated_keybindings() {
     let mut state = LogsViewState::new();
     state.apply_snapshot(snap);
 
-    // Render into an in-memory TestBackend and verify visible content.
     let backend = TestBackend::new(110, 20);
     let mut terminal = Terminal::new(backend).expect("terminal");
     terminal
-        .draw(|frame| render_logs_view(&state, &contract, &palette, frame))
+        .draw(|frame| render_logs_view(&mut state, &contract, &palette, frame))
         .expect("draw");
 
     let buffer = terminal.backend().buffer().clone();
@@ -266,33 +294,32 @@ fn logs_view_renders_populated_fixture_and_handles_generated_keybindings() {
     );
 
     // Keybinding '4' from shell_contract.json triggers set_level("error").
-    let intent = state.handle_key_event(
-        KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE),
-        &contract,
-    );
     assert_eq!(
-        intent,
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE),
+            &contract,
+        ),
         LogsUiIntent::SendCommand(LogsCommandRequest::set_level("error", None))
     );
 
     // Keybinding 'p' triggers toggle_pause.
-    let pause_intent = state.handle_key_event(
-        KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE),
-        &contract,
-    );
     assert_eq!(
-        pause_intent,
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE),
+            &contract,
+        ),
         LogsUiIntent::SendCommand(LogsCommandRequest::simple("toggle_pause"))
     );
 
-    // Keybinding 'n' jumps to the error row (client-local cursor, no RPC).
-    let next_err = state.handle_key_event(
-        KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE),
-        &contract,
+    // Keybinding 'n' selects the error row.
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE),
+            &contract,
+        ),
+        LogsUiIntent::None
     );
-    assert_eq!(next_err, LogsUiIntent::None);
     assert_eq!(state.selected_error_pos, Some(0));
-    assert_eq!(state.scroll_offset, 2);
 
     // '/' enters filter editing, typing emits set_filter(persist=false), Enter emits flush_filter.
     assert_eq!(
@@ -316,7 +343,33 @@ fn logs_view_renders_populated_fixture_and_handles_generated_keybindings() {
     );
     assert!(!state.filter_focused);
 
-    // Global 'ctrl+q' from shell_contract.json quits cleanly.
+    // Copy reply queues OSC 52 clipboard text and expires its notice after TTL.
+    state.apply_command_response(LogsCommandResponse {
+        action: "copy_visible".to_string(),
+        accepted: true,
+        revision: 2,
+        snapshot: None,
+        copy: Some(LogsCopyView {
+            ok: true,
+            text: "hello logs".to_string(),
+            count: 1,
+            notice: "Copied 1 log entry".to_string(),
+        }),
+        persisted: None,
+        reason: None,
+    });
+    let clip = state
+        .take_pending_clipboard()
+        .expect("clipboard text queued");
+    assert_eq!(clip, "hello logs");
+    assert_eq!(
+        encode_osc52_clipboard(&clip),
+        "\x1b]52;c;aGVsbG8gbG9ncw==\x07"
+    );
+    state.expire_notice_if_needed(Instant::now() + Duration::from_secs(60));
+    assert!(state.notice.is_none());
+
+    // Global 'ctrl+q' and 'ctrl+c' quit cleanly.
     assert_eq!(
         state.handle_key_event(
             KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL),
@@ -324,4 +377,103 @@ fn logs_view_renders_populated_fixture_and_handles_generated_keybindings() {
         ),
         LogsUiIntent::Quit
     );
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            &contract
+        ),
+        LogsUiIntent::Quit
+    );
+}
+
+#[test]
+fn scrolling_has_no_dead_zone_and_strips_terminal_escape_sequences() {
+    let contract = ShellContract::load_embedded().expect("contract");
+    let palette = contract.resolved_palette().expect("palette");
+
+    let mut chip_counts = BTreeMap::new();
+    chip_counts.insert("all".to_string(), 100);
+    chip_counts.insert("info".to_string(), 100);
+    chip_counts.insert("warning".to_string(), 0);
+    chip_counts.insert("error".to_string(), 0);
+
+    let rendered: Vec<LogsRenderedLine> = (0..100)
+        .map(|i| {
+            let display = if i == 99 {
+                "09:00:99 app INFO safe \x1b]52;c;ZXZpbA==\x07\x1b[2Jtail".to_string()
+            } else {
+                format!("09:00:{i:02} app INFO row-{i:03}")
+            };
+            LogsRenderedLine {
+                level: "INFO".to_string(),
+                name: "tldw.app".to_string(),
+                message: display.clone(),
+                display,
+            }
+        })
+        .collect();
+
+    assert_eq!(
+        sanitize_display_line("a\x1b]52;c;ZXZpbA==\x07\x1b[2Jb\tc\nd"),
+        "ab cd"
+    );
+
+    let snap = LogsSnapshotResponse {
+        schema_version: LOGS_PROTOCOL_SCHEMA_VERSION,
+        revision: 1,
+        seeded_through: 100,
+        is_empty: false,
+        rendered,
+        rendered_count: 100,
+        visible_total: 100,
+        total_buffered: 100,
+        max_records: 10_000,
+        level_chip: "all".to_string(),
+        filter_text: String::new(),
+        chip_counts,
+        paused: false,
+        pending_while_paused: 0,
+        status_line: "Showing 100 of 100 lines".to_string(),
+        error_count: 0,
+        header_status: "ready".to_string(),
+        header_label: "Listening".to_string(),
+        error_row_indices: vec![],
+    };
+
+    let mut state = LogsViewState::new();
+    state.apply_snapshot(snap);
+
+    // Height 30 => header 3 + filter 3 + status 1 + footer 1 = 8 => viewport block 22 => inner 20 rows.
+    let backend = TestBackend::new(100, 30);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    terminal
+        .draw(|frame| render_logs_view(&mut state, &contract, &palette, frame))
+        .expect("draw");
+
+    assert_eq!(state.viewport_height, 20);
+    assert_eq!(state.scroll_offset, 80);
+    assert!(state.follow_tail);
+
+    // Verify ESC/OSC/CSI sequences were stripped from rendered output.
+    let buf_text: String = (0..30)
+        .map(|y| {
+            (0..100)
+                .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(buf_text.contains("safe tail"));
+    assert!(!buf_text.contains("ZXZpbA"));
+    assert!(!buf_text.contains('\x1b'));
+
+    // Single Up press from tail moves immediately from 80 to 79 (zero dead zone!).
+    state.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE), &contract);
+    assert_eq!(state.scroll_offset, 79);
+    assert!(!state.follow_tail);
+
+    // Single Down press immediately returns to 80 and resumes follow_tail.
+    state.handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE), &contract);
+    assert_eq!(state.scroll_offset, 80);
+    assert!(state.follow_tail);
 }

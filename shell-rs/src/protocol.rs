@@ -39,6 +39,69 @@ pub const VALID_LOGS_ACTIONS: &[&str] = &[
     "report_bug",
 ];
 
+/// Control message types supported by the Logs shell channel.
+pub const KNOWN_MESSAGE_TYPES: &[&str] = &[
+    "auth.request",
+    "auth.response",
+    "control.cancel",
+    "control.error",
+    "health.request",
+    "health.response",
+    "shutdown.request",
+    "shutdown.response",
+    "logs.snapshot.request",
+    "logs.snapshot.response",
+    "logs.command.request",
+    "logs.command.response",
+    "logs.changed",
+];
+
+/// Validate an opaque wire identifier (`1..=200` visible ASCII `0x21..=0x7E`),
+/// matching `Canvas/control_protocol.py::_identifier`.
+pub fn validate_identifier(value: &str, err_code: &'static str) -> Result<(), ProtocolError> {
+    if value.is_empty() || value.len() > 200 {
+        return Err(ProtocolError::new(
+            err_code,
+            "identifier must be 1..=200 bytes",
+        ));
+    }
+    if !value.bytes().all(|b| (0x21..=0x7E).contains(&b)) {
+        return Err(ProtocolError::new(
+            err_code,
+            "identifier must contain only printable non-whitespace ASCII",
+        ));
+    }
+    Ok(())
+}
+
+/// Validate a per-child auth secret (`32..=128` ASCII characters),
+/// matching `Canvas/control_protocol.py::_secret_bytes`.
+pub fn validate_secret(value: &str) -> Result<(), ProtocolError> {
+    if !(32..=128).contains(&value.len()) || !value.is_ascii() {
+        return Err(ProtocolError::new(
+            "invalid_secret",
+            "secret must be 32..=128 ASCII characters",
+        ));
+    }
+    Ok(())
+}
+
+/// Validate a runtime snapshot identity (`64` lowercase hex characters),
+/// matching `Canvas/control_protocol.py::_snapshot_identity`.
+pub fn validate_runtime_snapshot_id(value: &str) -> Result<(), ProtocolError> {
+    if value.len() != 64
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(ProtocolError::new(
+            "invalid_runtime_snapshot_id",
+            "runtime_snapshot_id must be 64 lowercase hex characters",
+        ));
+    }
+    Ok(())
+}
+
 /// Bounded protocol error carrying the exact wire error code used by Python.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProtocolError {
@@ -110,12 +173,10 @@ impl ControlMessage {
                 ),
             ));
         }
-        if self.request_id.is_empty() {
-            return Err(ProtocolError::new(
-                "invalid_request_id",
-                "request_id must not be empty",
-            ));
+        if !KNOWN_MESSAGE_TYPES.contains(&self.message_type.as_str()) {
+            return Err(ProtocolError::new("unsupported_type", &self.message_type));
         }
+        validate_identifier(&self.request_id, "invalid_request_id")?;
         if let Some(deadline) = self.deadline_ms {
             if deadline <= 0 {
                 return Err(ProtocolError::new(
@@ -366,6 +427,14 @@ impl LogsSnapshotResponse {
                 &self.level_chip,
             ));
         }
+        if self.filter_text.contains('\0')
+            || self.filter_text.chars().count() > MAX_LOGS_FILTER_TEXT_CHARS
+        {
+            return Err(ProtocolError::new(
+                "invalid_logs_filter_text",
+                "snapshot filter_text violates length or NUL bound",
+            ));
+        }
         if self.rendered_count != self.rendered.len() {
             return Err(ProtocolError::new(
                 "invalid_payload_field",
@@ -583,7 +652,7 @@ impl LogsCommandRequest {
         const ALLOWED: &[&str] = &["action", "level_chip", "filter_text", "paused", "persist"];
         for key in obj.keys() {
             if !ALLOWED.contains(&key.as_str()) {
-                return Err(ProtocolError::new("unexpected_payload_field", key));
+                return Err(ProtocolError::new("unknown_payload_field", key));
             }
         }
         if !obj.contains_key("action") {

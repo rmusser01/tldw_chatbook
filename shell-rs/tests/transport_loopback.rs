@@ -14,6 +14,10 @@ use tldw_shell::protocol::{
 };
 use tldw_shell::transport::ShellControlBroker;
 
+const VALID_SECRET: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const WRONG_SECRET: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+const VALID_SNAPSHOT_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
 fn sample_snapshot(revision: u64, level_chip: &str, total_buffered: usize) -> LogsSnapshotResponse {
     let mut chip_counts = BTreeMap::new();
     chip_counts.insert("all".to_string(), total_buffered);
@@ -49,20 +53,62 @@ fn sample_snapshot(revision: u64, level_chip: &str, total_buffered: usize) -> Lo
 }
 
 #[test]
-fn broker_authenticates_serves_logs_rpcs_and_coalesces_changed_burst() {
+fn broker_validates_inputs_and_redacts_secret_in_debug() {
+    assert_eq!(
+        ShellControlBroker::bind("child-1", "too-short", None)
+            .err()
+            .unwrap()
+            .code,
+        "invalid_secret"
+    );
+    assert_eq!(
+        ShellControlBroker::bind("child-1", VALID_SECRET, Some("not-64-hex".to_string()))
+            .err()
+            .unwrap()
+            .code,
+        "invalid_runtime_snapshot_id"
+    );
+
+    let broker = ShellControlBroker::bind("child-1", VALID_SECRET, None).expect("bind");
+    let dbg = format!("{:?}", broker.launch_env());
+    assert!(dbg.contains("<redacted>"));
+    assert!(!dbg.contains(VALID_SECRET));
+}
+
+#[test]
+fn broker_survives_attacker_probe_authenticates_host_and_coalesces_burst() {
     let broker = ShellControlBroker::bind(
         "logs-child-1",
-        "super-secret-token-value",
-        Some("snap-0123456789abcdef".to_string()),
+        VALID_SECRET,
+        Some(VALID_SNAPSHOT_ID.to_string()),
     )
     .expect("bind broker");
     let launch = broker.launch_env().clone();
     assert_eq!(launch.version, CONTROL_PROTOCOL_VERSION);
 
     let child_thread = thread::spawn(move || {
+        // 0. First, an unauthorized probe connects with the wrong secret.
+        //    The broker must reject it WITHOUT aborting or wiping the secret.
+        {
+            let mut probe =
+                TcpStream::connect((launch.host.as_str(), launch.port)).expect("probe connect");
+            let bad_auth = ControlMessage::new(
+                "auth.request",
+                "auth-probe",
+                None,
+                json!({
+                    "child_id": launch.child_id,
+                    "secret": WRONG_SECRET,
+                    "runtime_snapshot_id": VALID_SNAPSHOT_ID,
+                }),
+            )
+            .expect("bad auth msg");
+            let _ = write_control_frame(&mut probe, &bad_auth);
+        }
+
+        // 1. Now the real host child connects and authenticates cleanly.
         let mut stream =
             TcpStream::connect((launch.host.as_str(), launch.port)).expect("connect loopback");
-        // 1. Authenticate
         let auth_req = ControlMessage::new(
             "auth.request",
             "auth-1",
@@ -70,7 +116,7 @@ fn broker_authenticates_serves_logs_rpcs_and_coalesces_changed_burst() {
             json!({
                 "child_id": launch.child_id,
                 "secret": launch.secret,
-                "runtime_snapshot_id": "snap-0123456789abcdef",
+                "runtime_snapshot_id": VALID_SNAPSHOT_ID,
             }),
         )
         .expect("auth msg");
@@ -131,8 +177,9 @@ fn broker_authenticates_serves_logs_rpcs_and_coalesces_changed_burst() {
 
     let session = broker
         .accept_authenticated(Duration::from_secs(5))
-        .expect("accept authenticated");
-    assert_eq!(session.runtime_snapshot_id(), "snap-0123456789abcdef");
+        .expect("accept authenticated after probe");
+    assert_eq!(session.runtime_snapshot_id(), VALID_SNAPSHOT_ID);
+    assert!(!session.is_closed());
 
     let snap = session
         .request_logs_snapshot(true, Duration::from_secs(5))
@@ -150,13 +197,11 @@ fn broker_authenticates_serves_logs_rpcs_and_coalesces_changed_burst() {
     assert_eq!(cmd.persisted, Some(true));
     assert_eq!(cmd.snapshot.as_ref().unwrap().level_chip, "error");
 
-    // Barrier snapshot ensures all 10 logs.changed frames were processed by reader thread.
     let reconciled = session
         .request_logs_snapshot(false, Duration::from_secs(5))
         .expect("reconciled snapshot");
     assert_eq!(reconciled.revision, 12);
 
-    // Coalesced slot holds ONLY the latest revision (12), and a second take is None.
     let latest = session
         .take_logs_changed()
         .expect("coalesced logs.changed must be present");
@@ -165,40 +210,24 @@ fn broker_authenticates_serves_logs_rpcs_and_coalesces_changed_burst() {
     assert!(session.take_logs_changed().is_none());
 
     child_thread.join().expect("child thread clean exit");
+
+    // Once the child drops the socket, the session marks itself closed and fails fast.
+    for _ in 0..50 {
+        if session.is_closed() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(session.is_closed());
+    let closed_err = session
+        .request_logs_snapshot(false, Duration::from_secs(5))
+        .expect_err("closed session must fail immediately");
+    assert_eq!(closed_err.code, "transport_closed");
 }
 
 #[test]
-fn broker_rejects_bad_secret() {
-    let broker = ShellControlBroker::bind("logs-child-2", "real-secret", None).expect("bind");
-    let launch = broker.launch_env().clone();
-
-    let attacker = thread::spawn(move || {
-        let mut stream = TcpStream::connect((launch.host.as_str(), launch.port)).expect("connect");
-        let bad_auth = ControlMessage::new(
-            "auth.request",
-            "auth-bad",
-            None,
-            json!({
-                "child_id": launch.child_id,
-                "secret": "wrong-secret",
-                "runtime_snapshot_id": "snap-1",
-            }),
-        )
-        .expect("msg");
-        let _ = write_control_frame(&mut stream, &bad_auth);
-    });
-
-    let err = match broker.accept_authenticated(Duration::from_secs(5)) {
-        Ok(_) => panic!("wrong secret must fail"),
-        Err(err) => err,
-    };
-    assert_eq!(err.code, "authentication_failed");
-    attacker.join().expect("attacker thread exit");
-}
-
-#[test]
-fn broker_surfaces_host_control_error_code() {
-    let broker = ShellControlBroker::bind("logs-child-3", "secret-3", None).expect("bind");
+fn broker_surfaces_host_control_error_and_sends_cancel_on_timeout() {
+    let broker = ShellControlBroker::bind("logs-child-3", VALID_SECRET, None).expect("bind");
     let launch = broker.launch_env().clone();
 
     let child = thread::spawn(move || {
@@ -210,22 +239,29 @@ fn broker_surfaces_host_control_error_code() {
             json!({
                 "child_id": launch.child_id,
                 "secret": launch.secret,
-                "runtime_snapshot_id": "snap-3",
+                "runtime_snapshot_id": VALID_SNAPSHOT_ID,
             }),
         )
         .expect("auth msg");
         write_control_frame(&mut stream, &auth_req).expect("write auth");
         let _ = read_control_frame(&mut stream).expect("read auth resp");
 
-        let req = read_control_frame(&mut stream).expect("read req");
+        // 1. Reply with control.error.
+        let req1 = read_control_frame(&mut stream).expect("read req1");
         let err_reply = ControlMessage::new(
             "control.error",
-            req.request_id,
+            req1.request_id,
             None,
             json!({"code": "operation_failed"}),
         )
         .expect("err reply");
         write_control_frame(&mut stream, &err_reply).expect("write err reply");
+
+        // 2. Stall on req2 until the broker sends control.cancel.
+        let req2 = read_control_frame(&mut stream).expect("read req2");
+        let cancel = read_control_frame(&mut stream).expect("read cancel");
+        assert_eq!(cancel.message_type, "control.cancel");
+        assert_eq!(cancel.payload["request_id"], req2.request_id);
     });
 
     let session = broker
@@ -236,5 +272,11 @@ fn broker_surfaces_host_control_error_code() {
         .expect_err("control.error must surface as Err");
     assert_eq!(err.code, "host_control_error");
     assert_eq!(err.detail, "operation_failed");
+
+    let timeout_err = session
+        .request_logs_snapshot(false, Duration::from_millis(80))
+        .expect_err("stalled request must time out");
+    assert_eq!(timeout_err.code, "request_timeout");
+
     child.join().expect("child exit");
 }
