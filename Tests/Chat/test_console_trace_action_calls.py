@@ -6605,3 +6605,63 @@ async def test_the_next_message_is_traced_past_a_request_sent_to_an_agent(
             assert result.accepted, (result, app.reservation_errors)
             assert "agent task" not in str(app.wire())
             _assert_traced_as_sent(app, every_request=False)
+
+
+async def _wake(app):
+    """Deliver one finished background agent's result to Main."""
+    from Tests.Chat.test_console_fleet_wake import (
+        _drain,
+        _settle,
+        _survivor,
+        _terminal_subagent_run,
+    )
+
+    wake, chat = app.controller.fleet_wake, app.session.persisted_conversation_id
+    if not wake._recovery_ready:
+        wake.wire()
+        await wake.recover()
+    _, run_id = _terminal_subagent_run(app.runs, chat, result="background answer")
+    wake.capture_loop_if_running()
+    wake.on_fleet_drained(_drain(chat, _survivor(run_id, session_id=app.session.id)))
+    assert await _settle(
+        lambda: app.runs.get_run(run_id)["wake_delivered_at"] or wake._paused
+    )
+    assert await _settle(lambda: not wake._delivery_tasks)
+    return run_id
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("shape", ["plain", "agents_md", "mixins"])
+@pytest.mark.parametrize("after", ["wake", "two wakes", "continue", "regenerate"])
+async def test_the_next_message_is_traced_past_a_wake(
+    tmp_path, monkeypatch, after, shape
+):
+    """A wake's notice is saved for the reader; no later request carries it."""
+    async with _console(
+        tmp_path, monkeypatch, project=shape == "agents_md", hosted=True,
+        mixins=shape == "mixins",
+    ) as app:
+        reply = app.gateway._chat_api_call_fn
+        usage = {"prompt_tokens": 7, "completion_tokens": 3}  # a wake's budget asks
+        monkeypatch.setattr(
+            app.gateway, "_chat_api_call_fn",
+            lambda *args, **kwargs: {**reply(*args, **kwargs), "usage": usage},
+        )
+        await _send(app, "Hello")
+        for _ in range(2 if after == "two wakes" else 1):
+            run_id = await _wake(app)
+            assert app.runs.get_run(run_id)["wake_delivered_at"], (
+                app.reservation_errors, app.controller.fleet_wake._paused,
+                [(m.role, m.status, m.content) for m in
+                 app.store.messages_for_session(app.session.id)],
+            )
+            assert "background answer" in str(app.wire())
+        if after in ("continue", "regenerate"):
+            result = await _act(app, after)
+            assert result.accepted, (result, app.reservation_errors)
+        for text in ("And then?", "Finally?"):
+            result = await app.controller.submit_draft(text, session_id=app.session.id)
+            assert result.accepted, (result, app.reservation_errors)
+            assert "background answer" not in str(app.wire())
+            # A wake's own call belongs to no saved user, so it is not captured.
+            _assert_traced_as_sent(app, every_request=False)

@@ -121,6 +121,18 @@ async def _quiet(predicate, seconds: float = 0.4) -> bool:
     return True
 
 
+def admit_model_call(automatic=None):
+    """Admit a double's reply as the real gateway admits every physical call.
+
+    A wake that answered without one counts as blocked before its reply, so its
+    results stay undelivered (TASK-48450)."""
+    from tldw_chatbook.Agents.automatic_work_runtime import current_automatic_work
+
+    automatic = automatic or current_automatic_work()
+    if automatic is not None:
+        automatic.settle_call(automatic.begin_call(1, 1), 2)
+
+
 class _RecordingWakeGateway:
     """Plain-path provider double recording every payload it streams --
     the seam a wake turn's model payload must arrive at."""
@@ -160,6 +172,7 @@ class _RecordingWakeGateway:
 
     async def stream_chat(self, resolution, messages, **kwargs):
         self.payloads.append([dict(m) for m in messages])
+        admit_model_call()
         hook = self.on_stream
         if hook is not None:
             hook()
@@ -1475,6 +1488,8 @@ async def test_a_cancel_while_joining_the_deadline_watcher_still_settles_the_wak
     def submitter(notice, *, session_id, wake_authorization, on_terminal):
         async def turn():
             assert await wake.accept(wake_authorization, session_id)
+            wake_authorization.context.expect_reply()
+            admit_model_call(wake_authorization.context)
             assert await asyncio.to_thread(entered.wait, 5)
             on_terminal(True)
 

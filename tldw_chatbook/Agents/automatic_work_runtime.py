@@ -187,6 +187,12 @@ class AutomaticWorkContext:
     _accepted: threading.Event = field(
         default_factory=threading.Event, init=False, repr=False, compare=False
     )
+    _reply_next: threading.Event = field(
+        default_factory=threading.Event, init=False, repr=False, compare=False
+    )
+    _reply_called: threading.Event = field(
+        default_factory=threading.Event, init=False, repr=False, compare=False
+    )
 
     @contextmanager
     def _bound_scope(self) -> Iterator[AutomaticWorkContext]:
@@ -253,6 +259,15 @@ class AutomaticWorkContext:
         ):
             raise AutomaticWorkRefused("acceptance_required")
         self._accepted.set()
+
+    def expect_reply(self) -> None:
+        """The next provider call is the reply's own, not a helper's."""
+        self._reply_next.set()
+
+    @property
+    def reply_called(self) -> bool:
+        """Whether the reply's own provider call was admitted (TASK-48450)."""
+        return self._reply_called.is_set()
 
     def _workflow_dispatch(self):
         if self.workflow is None:
@@ -375,6 +390,8 @@ class AutomaticWorkContext:
         )
         if reservation is None:
             raise AutomaticWorkRefused("call_already_dispatched")
+        if self._reply_next.is_set():
+            self._reply_called.set()
         return reservation
 
     @_owned_goal_call

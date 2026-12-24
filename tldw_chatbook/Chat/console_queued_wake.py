@@ -98,6 +98,37 @@ async def review_after_restart(
             wake._notify_ui(session_id)
 
 
+async def close_unconfirmed_review(wake: Any, conversation_id: str) -> None:
+    """Stop announcing a chat's unconfirmed work once the user has looked at it.
+
+    Opening the run history is what its notice asks for. Nothing about the runs
+    changes and none is started; the next start just has nothing to announce
+    (TASK-48452). Another pause of the chat is named first and stays.
+
+    Args:
+        wake: The coordinator showing the notice.
+        conversation_id: The chat whose run history was opened.
+    """
+    if wake.pause_reason(conversation_id) != "interrupted_work":
+        return
+    with wake._registry_lock:
+        owed = {
+            wake._result_chains.get(run_id)
+            for run_id in wake._pending.get(conversation_id) or ()
+        }
+        paused = [chain for held, chain in wake._paused if held == conversation_id]
+    for chain_id in paused:
+        database = wake.private.store_of(conversation_id, chain_id) or wake._runs_db()
+        if database is not None and await run_owned_db_call(
+            database, database.review_unconfirmed_queued_work, chain_id,
+            wake.runtime_owner_id,
+        ) and chain_id not in owed:  # else its results still wait for review
+            wake._paused.pop((conversation_id, chain_id), None)
+    session_id = wake._resolve_session_id(conversation_id)
+    if session_id:
+        wake._notify_ui(session_id)
+
+
 def _without_messages(chat: Any, owed: Iterable[Any]) -> set[tuple[str, str]]:
     """The chats and chains whose request, or a reply in between, is not saved."""
     conn = chat.get_connection()
@@ -134,7 +165,12 @@ def may_answer(authorization: Any) -> bool:
     Asked after the memory preflight: a compaction summary is not the reply.
     """
     source = _source(authorization)
-    return source is None or source.answer()
+    if source is not None and not source.answer():
+        return False
+    context = getattr(authorization, "context", None)
+    if context is not None:
+        context.expect_reply()
+    return True
 
 
 def wake_failure_copy(copy: str) -> str:

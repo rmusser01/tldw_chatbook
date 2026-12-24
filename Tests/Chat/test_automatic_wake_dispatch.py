@@ -6,7 +6,12 @@ from dataclasses import replace
 import pytest
 
 from Tests.Chat.test_automatic_provider_budget import resolution, response
-from Tests.Chat.test_automatic_wake_budget import close_rig, queue_result, result_for
+from Tests.Chat.test_automatic_wake_budget import (
+    attempts,
+    close_rig,
+    queue_result,
+    result_for,
+)
 from Tests.Chat.test_console_fleet_wake import _controller_rig, _settle
 from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkLimits
 from tldw_chatbook.Agents.automatic_work_runtime import current_automatic_work
@@ -312,3 +317,76 @@ async def test_stuck_child_does_not_pause_chain_or_block_done_sibling(rig, repor
         assert db.get_run(stuck)["wake_delivered_at"] is None
     finally:
         await close_rig(rig)
+
+
+def _block_after_acceptance(controller, monkeypatch, block):
+    """Stop a wake at one of the places between its acceptance and its reply."""
+    if block == "skill":
+
+        async def refuse(messages, *_args, **_kwargs):
+            return messages, "Skill needs review.", (), (), ""
+
+        monkeypatch.setattr(controller, "_apply_skill_substitution", refuse)
+    elif block == "hook":
+
+        async def broken(*_args, **_kwargs):
+            raise OSError("hook failed")
+
+        monkeypatch.setattr(controller, "_submission_hook_input", broken)
+    else:
+        from tldw_chatbook.Chat.console_prompt_mixin_service import (
+            ConsolePromptMixinService,
+        )
+        from tldw_chatbook.Chat.console_prompt_mixins import (
+            MixinSnapshotUnavailableError,
+        )
+
+        async def unsaved(*_args, **_kwargs):
+            raise MixinSnapshotUnavailableError("not saved")
+
+        monkeypatch.setattr(ConsolePromptMixinService, "save_pending_reply", unsaved)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("agent", [False, True])
+@pytest.mark.parametrize("block", ["skill", "hook", "preflight"])
+async def test_a_wake_blocked_before_its_reply_keeps_its_results(
+    rig, monkeypatch, block, agent
+):
+    """Main never saw them, so they are not delivered: they wait for review."""
+    db, session, controller = rig[2], rig[4], rig[7]
+    gateway, calls = real_gateway(rig, agent=agent)
+    _block_after_acceptance(controller, monkeypatch, block)
+    chain = db.automatic_work.create_chain(session.id, root_submission_id="manual")
+    child = result_for(rig, chain)
+    try:
+        queue_result(rig, child)
+        assert await _settle(
+            lambda: [row["state"] for row in attempts(db)]
+            in (["completed"], ["review_required"])
+        )
+        assert await _settle(lambda: not controller.fleet_wake._delivery_tasks)
+        assert calls == []
+        assert db.get_run(child)["wake_delivered_at"] is None
+        assert [row["state"] for row in attempts(db)] == ["review_required"]
+        assert controller.fleet_wake.has_pending(session.id)
+        assert controller.fleet_wake.pause_reason(session.id) == "reply_not_started"
+        snapshot = db.automatic_work.snapshot(chain)
+        assert (snapshot.status, snapshot.pause_reason) == (
+            "review_required", "reply_not_started",
+        )
+
+        # Held, not stuck: another request's result still reaches Main.
+        monkeypatch.undo()
+        later = result_for(
+            rig, db.automatic_work.create_chain(session.id, root_submission_id="next")
+        )
+        queue_result(rig, later)
+        assert await _settle(
+            lambda: db.get_run(later)["wake_delivered_at"] is not None
+        )
+        assert len(calls) == 1
+        assert db.get_run(child)["wake_delivered_at"] is None
+    finally:
+        await close_rig(rig)
+        await gateway.aclose()

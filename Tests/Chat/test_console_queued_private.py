@@ -10,10 +10,11 @@ import pytest
 from Tests.Agents.test_agent_service import SUBAGENT_PROMPT_PREFIX
 from Tests.Chat.console_close_helpers import close_controller_session
 from Tests.Chat.test_console_agent_bridge import _fence
-from Tests.Chat.test_console_fleet_wake import _quiet, _settle
+from Tests.Chat.test_console_fleet_wake import _quiet, _settle, admit_model_call
 from Tests.Chat.test_console_queued_agent_entry import _finish, rig  # noqa: F401
 from Tests.Chat.test_console_queued_dispatch import _contents, _idle, _queue, _resume
 from tldw_chatbook.Chat.console_queued_delegation import TemporarySaveBlocked
+from tldw_chatbook.Chat.console_queued_wake import close_unconfirmed_review
 from tldw_chatbook.Chat.message_metadata import is_delegated_message
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
@@ -95,6 +96,7 @@ def _scripted_main(rig, monkeypatch, *replies, child_gate=None):
                 await asyncio.to_thread(child_gate.wait, 20)
         elif script:
             rig.gateway.main_requests.append([dict(row) for row in messages])
+            admit_model_call()
             yield script.pop(0)
             return
         async for chunk in real(resolution, messages, tools=tools, **kwargs):
@@ -683,6 +685,10 @@ async def test_an_unproven_end_wakes_nothing_and_is_shown_for_review(chat, monke
     chat.wake.retry_soon()
     assert await _quiet(lambda: chat.wake.has_pending(chat.session.id), 0.7)
     assert not _delivered(chat, run_id)
+    # Looking at the run list is enough to close the notice (TASK-48452).
+    assert chat.wake.pause_reason(chat.session.id) == "interrupted_work"
+    await close_unconfirmed_review(chat.wake, chat.session.id)
+    assert chat.wake.pause_reason(chat.session.id) is None
 
 
 async def test_an_unproven_end_being_reviewed_is_not_offered_again(chat, monkeypatch):

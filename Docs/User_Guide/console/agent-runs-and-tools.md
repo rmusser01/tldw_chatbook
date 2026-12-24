@@ -2005,13 +2005,26 @@ the wait counts. Other waits, such as an approval card, still count. See
 **Exactly-once, by ledger.** Every sub-agent run has a durable
 wake-delivery stamp in the run database (`agent_runs.wake_delivered_at`
 — the ledger). One wake bundles *all* of a conversation's undelivered
-completions; each delivered run is stamped only after the wake turn was
-actually accepted, and a run whose stamp is set is never announced
+completions; each delivered run is stamped only once the wake turn's own
+request went to the model, and a run whose stamp is set is never announced
 again. That is why a restart after a wake has been delivered does not
 re-announce anything at the next launch, and why a sub-agent that
 finishes *during* a wake turn simply rides the next one. The `◈` mark is
 only the trigger and indicator; the ledger is what defines which
 completions are still owed.
+
+If a wake is stopped before that request (a skill that needs review, a hook
+that failed, a reply that could not be saved), its results are not marked
+delivered. The fleet section reads **Paused: reply was blocked. Results saved.
+Review View all runs.** That wake is not repeated by itself; results of your
+other requests still arrive.
+
+**An agent that was cut off.** If the app closed before the end of an agent you
+sent a queued prompt to was confirmed, the next start shows **Paused: work may
+have run**. An agent whose end could not be confirmed while the app was running
+shows it right away. Open **View all runs** to see what it did. Once you close that
+list, the notice does not come back, in this run or at a later start. The run
+stays in the list, and nothing is started again.
 
 There is one narrow gap, and it is a deliberate trade rather than an
 oversight: the stamp is written *just after* the wake turn is accepted,

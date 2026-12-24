@@ -361,14 +361,18 @@ class QueuedRunReceipts:
     def unconfirmed_queued_work(
         self: Any, current_owner_id: str
     ) -> tuple[tuple[str, str], ...]:
-        """Name the chat and chain of each earlier agent with no confirmed end."""
+        """Name the chat and chain of each earlier agent with no confirmed end.
+
+        Those the user has reviewed are left out.
+        """
         with self.connection() as conn:
             return tuple(
                 (row[0], row[1])
                 for row in conn.execute(
                     """SELECT conversation_id, work_chain_id FROM agent_runs
                        WHERE launch_origin='queued_user' AND queued_settled_at IS NULL
-                       AND queued_runtime_owner_id IS NOT ? ORDER BY updated_at, id""",
+                       AND wake_delivered_at IS NULL AND queued_runtime_owner_id IS NOT ?
+                       ORDER BY updated_at, id""",
                     (current_owner_id,),
                 )
             )
@@ -387,6 +391,37 @@ class QueuedRunReceipts:
                     (conversation_id,),
                 )
             ]
+
+    def review_unconfirmed_queued_work(
+        self: Any, chain_id: str, current_owner_id: str
+    ) -> bool:
+        """Record that the user reviewed a queued agent with no confirmed end.
+
+        No wake ever carries such a run, so its unused delivery stamp holds
+        this: nothing more is owed about it. The run keeps its other fields.
+
+        Args:
+            chain_id: The work chain whose agent was reviewed.
+            current_owner_id: This app run. Its agent is left alone while it
+                has not ended.
+
+        Returns:
+            Whether an agent was newly recorded.
+        """
+        from .AgentRuns_DB import _now_iso
+
+        with self.transaction() as conn:
+            return (
+                conn.execute(
+                    """UPDATE agent_runs SET wake_delivered_at=?
+                       WHERE work_chain_id=? AND launch_origin='queued_user'
+                       AND queued_settled_at IS NULL AND wake_delivered_at IS NULL
+                       AND (queued_runtime_owner_id IS NOT ?
+                            OR status IN ('done', 'error', 'cancelled'))""",
+                    (_now_iso(), chain_id, current_owner_id),
+                ).rowcount
+                > 0
+            )
 
     def owed_queued_requests(
         self: Any, conversation_ids: Iterable[str], current_owner_id: str

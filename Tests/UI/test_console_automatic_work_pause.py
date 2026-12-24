@@ -38,6 +38,10 @@ from tldw_chatbook.Chat.console_fleet_attention import clear_fleet_unseen_comple
 from tldw_chatbook.Chat.console_project_instructions import (
     ProjectInstructionControlState,
 )
+from tldw_chatbook.Chat.message_metadata import (
+    MESSAGE_ORIGIN_QUEUED_DELEGATION,
+    MessageMetadata,
+)
 from tldw_chatbook.Widgets.Console.console_agent_history_modal import (
     ConsoleAgentHistoryModal,
 )
@@ -482,3 +486,81 @@ async def test_unreadable_history_does_not_claim_unverified_results_are_saved(
                 conn.execute(
                     "ALTER TABLE unavailable_attempts RENAME TO automatic_wake_attempts"
                 )
+
+
+@private_profile_test
+async def test_reviewed_unconfirmed_work_is_not_announced_again(tmp_path, request):
+    """Opening the history its notice points to is what deals with it."""
+    app = _app(tmp_path)
+    host = _PauseHarness(app)
+    async with host.run_test(size=(180, 48)) as pilot:
+        console, controller, bridge, gateway, store, session = await _rig(host, pilot)
+        cid, wake, db = session.persisted_conversation_id, controller.fleet_wake, bridge.runs_db
+        row = store.append_message(
+            session.id, role=ConsoleMessageRole.USER, content="Review it", persist=True,
+            metadata=MessageMetadata(
+                origin=MESSAGE_ORIGIN_QUEUED_DELEGATION, delegated_run_id="cut-off"
+            ),
+        )
+        receipt, _ = db.accept_queued_child(
+            entry_id="entry", run_id="cut-off", conversation_id=cid,
+            runtime_owner_id=wake.runtime_owner_id, definition_id="definition",
+            definition_fingerprint="fingerprint",
+            owner_message_id=row.persisted_message_id, source_parent_message_id=None,
+            run_fields={"task": "Review it"},
+        )
+        with db.transaction() as conn:
+            conn.execute(
+                "UPDATE agent_runs SET queued_runtime_owner_id='an earlier app run' "
+                "WHERE id='cut-off'"
+            )
+        db.set_status("cut-off", "error", "Interrupted by app restart")
+        for _ in range(2):  # until it is dealt with, every start says so
+            wake._paused.clear()
+            await wake.recover()
+            assert wake.pause_reason(cid) == "interrupted_work"
+
+        console._set_console_rail_preference(
+            right_open=True, section_updates={"agent": True}, notify_on_failure=False
+        )
+        console._sync_console_agent_section()
+        await pilot.pause()
+        await _scroll_into_view(
+            pilot, console, "#console-inspector-section-agent-fleet-view-all"
+        )
+        read, failed = bridge.subagent_history_page, []
+
+        def unreadable(*_args, **_kwargs):
+            failed.append(True)
+            raise OSError("run history is unreadable")
+
+        bridge.subagent_history_page = unreadable  # a list never shown reviews nothing
+        await pilot.click("#console-inspector-section-agent-fleet-view-all")
+        assert await _settle(pilot, lambda: failed)
+        await pilot.press("escape")
+        assert await _settle(pilot, lambda: host.screen is console)
+        await pilot.pause(0.5)
+        assert wake.pause_reason(cid) == "interrupted_work"
+        assert db.unconfirmed_queued_work(wake.runtime_owner_id)
+
+        bridge.subagent_history_page = read
+        await pilot.click("#console-inspector-section-agent-fleet-view-all")
+        assert await _settle(
+            pilot, lambda: isinstance(host.screen, ConsoleAgentHistoryModal)
+        )
+        assert await _settle(
+            pilot, lambda: host.screen.query_one(DataTable).row_count == 1
+        )
+        await pilot.press("escape")
+        assert await _settle(pilot, lambda: host.screen is console)
+
+        assert await _settle(pilot, lambda: wake.pause_reason(cid) is None)
+        await wake.recover()  # the next start
+        assert wake.pause_reason(cid) is None
+        assert console._agent._console_agent_fleet_section_state().summary != "Paused"
+        # Its record is kept as it was, and it still starts nothing.
+        assert db.get_run("cut-off")["result"] == "Interrupted by app restart"
+        assert db.automatic_work.snapshot(receipt.work_chain_id).status == (
+            "review_required"
+        )
+        assert gateway.payloads == []

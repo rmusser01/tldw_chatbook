@@ -169,7 +169,11 @@ write when no worker entered. Eligible no-start results can wake in the live
 chat without history reseeding or restart.
 An orphan-repaired `error` or other terminal row without proof enters the
 existing interrupted-work review state on recovery, with saved inspection and
-no automatic wake or relaunch. Keep the in-turn/survivor distinction for model
+no automatic wake or relaunch. Its notice ends once the user has opened the
+chat's run history (TASK-48452): the run's `wake_delivered_at`, which no wake
+can ever set, records that, so later starts do not announce it again. An end that
+went to review while the app ran is closed the same way, and so is a Temporary
+Chat's; an agent of this app run that has not ended is left alone. Keep the in-turn/survivor distinction for model
 children and ADR-135's same-chain batching, limits and claims.
 
 Automatic wakes wait behind queued work, including a paused queue. Show saved

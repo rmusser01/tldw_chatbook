@@ -42,7 +42,12 @@ import pytest
 from loguru import logger
 from textual.widgets import Button
 
-from Tests.Chat.test_console_fleet_wake import _drain, _settle, _survivor
+from Tests.Chat.test_console_fleet_wake import (
+    _drain,
+    _settle,
+    _survivor,
+    admit_model_call,
+)
 from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_console_fleet_wake_wiring import _attach_real_dbs
@@ -121,6 +126,7 @@ class _StallingWakeGateway:
 
     async def stream_chat(self, resolution, messages, **kwargs):
         self.payloads.append([dict(m) for m in messages])
+        admit_model_call()
         if self.stall_stream:
             self.entered_stream.set()
             await self.release_stream.wait()
