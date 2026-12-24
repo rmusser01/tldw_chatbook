@@ -1015,7 +1015,7 @@ def test_finish_before_publication_needs_the_calendar_wal_in_place(
                 replace()
         pending, _ = bootstrap._records(tmp_path / "bootstrap")
         operation = pending[0]["operation_id"]
-        # The guide tells the reader to recognise this state by this name.
+        # Nothing has been published yet.
         assert _records(tmp_path, operation)[-1].event == "rollback_verified"
         backend.values[_CALDAV_KEY] = "someone-elses-new-secret"
         with pytest.raises(ValueError, match="^credential_sidecar_unprocessed$"):

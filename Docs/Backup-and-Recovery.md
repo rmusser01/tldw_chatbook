@@ -277,10 +277,12 @@ since, or access to it declined. The app shows only a general recovery message.
    Calendar database. Files there can still belong to your previous Calendar, and
    **Finish recovery** may need them exactly as they are.
 3. **Finish recovery** can refuse too if the backup being restored includes the same
-   CalDAV password. Put the old keyring entry back and try again. Its service is
-   `tldw_chatbook.calendar.caldav` and its account starts with `caldav:`. Its whole
-   content must be exactly as it was when Replace started. That is more than the
-   password, so this needs a saved copy of the entry.
+   CalDAV password and the restore has not created its own new entry yet (see the
+   paragraph on new keyring entries below). First save what the old entry holds now,
+   because it can be a newer password. Then put the old content back and try again. The
+   entry's service is `tldw_chatbook.calendar.caldav` and its account starts with
+   `caldav:`. Its whole content must be exactly as it was when Replace started. That is
+   more than the password, so this needs a saved copy of the entry.
 4. If **Finish recovery** still refuses, open **Recovery copies** again. If the **Pending
    recovery** entry is gone, recovery has ended, normally by undoing the restore and
    bringing your previous data back.
@@ -307,8 +309,9 @@ by active recovery. There is no automatic retention cleanup in this version.
 For each server or calendar password it installs, a **Replace** restore creates a new
 keyring entry and leaves the old one alone. **Finish recovery** refuses if the old
 entry was changed or removed after the restore started, but before the new one was
-created. The app shows only a general recovery message. Put the old entry back as it
-was and try again, or choose **Roll back interrupted replacement**.
+created. The app shows only a general recovery message. Save what the old entry holds
+now, put it back as it was, and try again. You can also choose **Roll back interrupted
+replacement**, unless that has already refused.
 
 Later rollback replaces changes made since the selected copy while first
 preserving those current changes in a new verified encrypted safety copy. Select
