@@ -10,22 +10,24 @@ Task 7 of the agent-chat-fork-spawn plan (TASK-32482):
    ``Tests/Chat/test_chat_persistence_service.py``'s ``db_instance``
    fixture) with the UI completion callback stubbed to record kwargs.
 """
+
 import json
 import threading
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
+from Tests.Chat.test_console_skill_script_confirm import _FakeApp
 from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.Chat.console_agent_bridge import (
+    ConsoleAgentBridge,
     build_chat_create_tool_closures,
 )
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
-from Tests.Chat.test_console_skill_script_confirm import _FakeApp
 from Tests.Chat.console_controller_factory import bind_app, bound_app, update_app
-
 
 #: Event waits and worker joins share the existing bounded race-test deadline.
 _CHAT_CREATE_SYNC_TIMEOUT_SECONDS = 5
@@ -139,7 +141,16 @@ def real_db_controller(tmp_path):
     persistence = ChatPersistenceService(db)
     store = ConsoleChatStore(persistence=persistence)
     controller = ConsoleChatController(store=store, provider_gateway=object())
-    bind_app(controller, _FakeApp())
+
+    class CreationApp(_FakeApp):
+        def call_from_thread(self, callback, *args, **kwargs):
+            import asyncio
+            import inspect
+
+            result = callback(*args, **kwargs)
+            return asyncio.run(result) if inspect.isawaitable(result) else result
+
+    bind_app(controller, CreationApp())
     completed = []
     controller.complete_agent_chat_create = lambda **kw: completed.append(kw)
     try:
@@ -528,6 +539,34 @@ def _routed_session(controller):
     )
 
 
+@pytest.fixture
+def preset_runs(real_db_controller, tmp_path):
+    """Attach a real bridge and return its run store, the owner of presets.
+
+    TASK-48443: these tests used a stand-in carrying ``agent_runs_db``, a name
+    the real bridge never had, so they passed while every preset was "unknown".
+    """
+    controller, _db = real_db_controller
+    runs = owned_agent_runs_db(tmp_path / "preset-runs.sqlite", client_id="presets")
+    controller._agent_bridge = ConsoleAgentBridge(
+        agent_runs_db=runs, store=controller.store, provider_gateway=object()
+    )
+    try:
+        yield runs
+    finally:
+        runs.close()
+
+
+def _add_preset(runs, name, **fields):
+    from tldw_chatbook.Agents.agent_models import AgentDefinition
+
+    runs.create_agent_definition(
+        AgentDefinition(
+            **{"name": name, "description": "d", "instructions": "i", **fields}
+        )
+    )
+
+
 def _prepared_execute(controller, payload):
     """Exercise actual preparation and an exact controller approval round."""
     from types import SimpleNamespace
@@ -546,17 +585,28 @@ def _prepared_execute(controller, payload):
         )
     controller._active_cancel_events[session.id] = Event()
     controller._active_assistant_message_ids[session.id] = "source-message"
-    bridge = controller._agent_bridge or SimpleNamespace()
-    bridge.live_primary_run_id = lambda conversation: "source-run"
-    bridge.runs_db = SimpleNamespace(
-        get_run=lambda run_id: {
-            "id": run_id,
-            "conversation_id": session.persisted_conversation_id,
-            "agent_kind": "primary",
-            "status": "running",
-        }
-    )
-    controller._agent_bridge = bridge
+    source_run = "source-run"
+    if isinstance(controller._agent_bridge, ConsoleAgentBridge):
+        source_run = controller._agent_bridge.runs_db.create_run(
+            conversation_id=session.persisted_conversation_id,
+            agent_kind="primary",
+            assistant_message_id="source-message",
+        )
+        controller._agent_bridge._live_primary_runs[
+            session.persisted_conversation_id
+        ] = source_run
+    else:
+        controller._agent_bridge = SimpleNamespace(
+            live_primary_run_id=lambda conversation: source_run,
+            runs_db=SimpleNamespace(
+                get_run=lambda run_id: {
+                    "id": run_id,
+                    "conversation_id": session.persisted_conversation_id,
+                    "agent_kind": "primary",
+                    "status": "running",
+                }
+            ),
+        )
     update_app(controller, app_config=_FAKE_APP_CONFIG)
     runtime = SimpleNamespace(_app=bound_app(controller))
     runtime._resolve_new_console_assistant = lambda workspace, settings: (
@@ -574,12 +624,12 @@ def _prepared_execute(controller, payload):
             controller.resolve_pending_chat_create(True, False, pending["request_id"])
 
     controller.set_pending_chat_create = approve
-    with use_run_id("source-run"):
+    with use_run_id(source_run):
         try:
             prepared = controller.prepare_agent_chat_create(
                 {
                     **payload,
-                    "source_run_id": "source-run",
+                    "source_run_id": source_run,
                     "source_message_id": "source-message",
                 }
             )
@@ -682,61 +732,69 @@ def test_execute_routing_override_builds_settings(real_db_controller, monkeypatc
     assert settings.model == "m2"
 
 
-def test_execute_routing_unknown_and_unrouted_preset(real_db_controller, monkeypatch):
+@pytest.mark.parametrize("tool", ["new_chat", "fork_chat"])
+@pytest.mark.parametrize(
+    "preset, kind",
+    [
+        ("ghost", "unknown_preset"),
+        ("off", "unknown_preset"),
+        ("cloudy", "preset_unrouted"),
+    ],
+)
+def test_execute_routing_refuses_unusable_preset_and_creates_nothing(
+    real_db_controller, preset_runs, monkeypatch, tool, preset, kind
+):
+    controller, db = real_db_controller
+    _routing(monkeypatch, enabled=False, allowlist=())
+    _app_config(monkeypatch)
+    session = _routed_session(controller)
+    session.persisted_conversation_id = controller.store.persistence.create_conversation(
+        conversation_title="S"
+    )
+    _add_preset(preset_runs, "cloudy")
+    _add_preset(preset_runs, "off", provider="llama_cpp", model="m1", enabled=False)
+
+    def chats():
+        with db.transaction() as cursor:
+            cursor.execute("SELECT id FROM conversations ORDER BY id")
+            stored = [row[0] for row in cursor.fetchall()]
+        return stored, [s.id for s in controller.store.sessions()]
+
+    before = chats()
+    payload = {"tool": tool, "session_id": session.id, "preset": preset}
+    execute = (
+        controller.execute_agent_chat_create
+        if tool == "fork_chat"
+        else lambda request: _prepared_execute(controller, request)
+    )
+    outcome = execute(payload)
+    assert not outcome["ok"] and outcome["kind"] == kind
+    assert chats() == before
+
+
+def test_preset_lookup_without_a_bridge_is_not_an_unknown_preset(
+    real_db_controller, monkeypatch
+):
+    controller, _db = real_db_controller
+    _routing(monkeypatch, enabled=False, allowlist=())
+    _app_config(monkeypatch)
+    session = _routed_session(controller)
+    controller._agent_bridge = None
+    with pytest.raises(RuntimeError, match="agent run store is unavailable"):
+        controller.execute_agent_chat_create(
+            {"tool": "fork_chat", "session_id": session.id, "preset": "localy"}
+        )
+
+
+def test_execute_routing_preset_rides_definition(
+    real_db_controller, preset_runs, monkeypatch
+):
     controller, db = real_db_controller
     _routing(monkeypatch, enabled=False, allowlist=())
     _app_config(monkeypatch)
     session = _routed_session(controller)
 
-    class _Bridge:
-        class agent_runs_db:
-            @staticmethod
-            def list_agent_definitions(enabled_only=True):
-                return [
-                    {"name": "cloudy", "description": "d", "instructions": "", "tool_allowlist": [], "model": "", "enabled": 1},
-                    {"name": "localy", "description": "d", "instructions": "", "tool_allowlist": [], "provider": "llama_cpp", "model": "m1", "enabled": 1},
-                ]
-
-    controller._agent_bridge = _Bridge()
-    out1 = _prepared_execute(
-        controller,
-        {
-            "tool": "new_chat",
-            "session_id": session.id,
-            "title": "N",
-            "opening_prompt": "",
-            "instructions": "",
-            "preset": "ghost",
-        },
-    )
-    assert not out1["ok"] and out1["kind"] == "unknown_preset"
-    out2 = _prepared_execute(
-        controller,
-        {
-            "tool": "new_chat",
-            "session_id": session.id,
-            "title": "N",
-            "opening_prompt": "",
-            "instructions": "",
-            "preset": "cloudy",
-        },
-    )
-    assert not out2["ok"] and out2["kind"] == "preset_unrouted"
-
-
-def test_execute_routing_preset_rides_definition(real_db_controller, monkeypatch):
-    controller, db = real_db_controller
-    _routing(monkeypatch, enabled=False, allowlist=())
-    _app_config(monkeypatch)
-    session = _routed_session(controller)
-
-    class _Bridge:
-        class agent_runs_db:
-            @staticmethod
-            def list_agent_definitions(enabled_only=True):
-                return [{"name": "localy", "description": "d", "instructions": "", "tool_allowlist": [], "provider": "llama_cpp", "model": "m1", "enabled": 1}]
-
-    controller._agent_bridge = _Bridge()
+    _add_preset(preset_runs, "localy", provider="llama_cpp", model="m1")
     conv = controller.store.persistence.create_conversation(conversation_title="R")
     session.persisted_conversation_id = conv
     db.add_message({"conversation_id": conv, "sender": "user", "content": "hi"})
@@ -748,6 +806,47 @@ def test_execute_routing_preset_rides_definition(real_db_controller, monkeypatch
     assert outcome["ok"], outcome
     settings = completed[0]["settings"]
     assert settings.provider == "llama_cpp" and settings.model == "m1"
+
+
+def test_fork_preset_params_win_over_config(
+    real_db_controller, preset_runs, monkeypatch
+):
+    """A fork keeps the preset's own values over a saved provider default."""
+    from tldw_chatbook import config
+    from tldw_chatbook.Chat.console_generation_settings_metadata import (
+        parse_console_generation_settings,
+    )
+
+    controller, db = real_db_controller
+    _routing(monkeypatch, enabled=False, allowlist=())
+    configured = {
+        **_FAKE_APP_CONFIG,
+        "chat_defaults": {"temperature": 0.9},
+        "console": {"provider_defaults": {"llama_cpp": {"temperature": 0.8}}},
+    }
+    monkeypatch.setattr(config, "load_settings", lambda: configured)
+    _add_preset(
+        preset_runs,
+        "tuned",
+        provider="llama_cpp",
+        model="m1",
+        params=(("max_tokens", 123), ("temperature", 0.2), ("top_p", 0.4)),
+    )
+    session = _routed_session(controller)
+    conv = controller.store.persistence.create_conversation(conversation_title="R")
+    session.persisted_conversation_id = conv
+    db.add_message({"conversation_id": conv, "sender": "user", "content": "hi"})
+    completed = []
+    controller.complete_agent_chat_create = lambda **kw: completed.append(kw)
+    outcome = controller.execute_agent_chat_create(
+        {"tool": "fork_chat", "session_id": session.id, "preset": "tuned"}
+    )
+    assert outcome["ok"], outcome
+    row = db.get_conversation_by_id(outcome["conversation_id"])
+    durable = parse_console_generation_settings(row["metadata"]).snapshot
+    for settings in (completed[0]["settings"], durable):
+        assert settings.temperature == 0.2
+        assert settings.top_p == 0.4 and settings.max_tokens == 123
 
 
 def test_execute_routing_snapshot_is_durable(real_db_controller, monkeypatch):
@@ -818,7 +917,7 @@ def test_fork_from_child_run_context_copies_parent_conversation(real_db_controll
     assert handoff["conversation_id"] == outcome["conversation_id"]
 
 
-def _prepare_close_new_chat(controller, session_id, title):
+def _prepare_close_new_chat(controller, session_id, title, opening_prompt=""):
     """Prepare the exact live primary request used by Close integration fixtures."""
     from types import SimpleNamespace
     from tldw_chatbook.Agents.run_context import use_run_id
@@ -873,6 +972,7 @@ def _prepare_close_new_chat(controller, session_id, title):
                 "tool": "new_chat",
                 "session_id": session_id,
                 "title": title,
+                "opening_prompt": opening_prompt,
                 "source_run_id": run,
                 "source_message_id": message_id,
             }
@@ -880,10 +980,12 @@ def _prepare_close_new_chat(controller, session_id, title):
     return prepared, run
 
 
-def _approve_close_new_chat(controller, source, title):
+def _approve_close_new_chat(controller, source, title, opening_prompt=""):
     from tldw_chatbook.Agents.run_context import use_run_id
 
-    prepared, run = _prepare_close_new_chat(controller, source.id, title)
+    prepared, run = _prepare_close_new_chat(
+        controller, source.id, title, opening_prompt
+    )
 
     def approve(pending):
         if pending:
@@ -1016,6 +1118,7 @@ def test_inflight_create_cannot_publish_after_its_source_closes(
             close_at.startswith("ui-handoff")
             and threading.current_thread() is worker
             and not queued
+            and callback.__name__ in {"restore", "complete_if_source_open"}
         ):
             queued.append((callback, args, kwargs))
             entered.set()
@@ -1049,7 +1152,7 @@ def test_inflight_create_cannot_publish_after_its_source_closes(
         assert not any(s.id == source.id for s in controller.store.sessions())
         if queued and close_at != "ui-handoff-error":
             callback, args, kwargs = queued[0]
-            result["ui_result"] = callback(*args, **kwargs)
+            result["ui_result"] = original_marshal(callback, *args, **kwargs)
     finally:
         release.set()
         worker.join(timeout=_CHAT_CREATE_SYNC_TIMEOUT_SECONDS)
@@ -1100,6 +1203,8 @@ def test_chat_create_completion_uses_the_current_view_sink(
         kwargs
     )
 
+    original_marshal = bound_app(controller).call_from_thread
+
     def handoff_after_view_change(callback, *args, **kwargs):
         """Execute the actual queued callback after changing its UI sink.
 
@@ -1116,7 +1221,7 @@ def test_chat_create_completion_uses_the_current_view_sink(
             if view_change == "detached"
             else lambda **fields: new_completed.append(fields)
         )
-        return callback(*args, **kwargs)
+        return original_marshal(callback, *args, **kwargs)
 
     monkeypatch.setattr(bound_app(controller), "call_from_thread", handoff_after_view_change)
     outcome = controller.execute_agent_chat_create(prepared)
@@ -1139,16 +1244,17 @@ def test_admitted_chat_create_completion_error_keeps_the_placed_chat(
     controller, db = real_db_controller
     source = controller.store.create_session(title="Source")
     prepared = _approve_close_new_chat(controller, source, "Placed chat")
-    original_restore = controller.store.restore_persisted_session
+    original_restore = controller.store.restore_persisted_session_owned
+    original_marshal = bound_app(controller).call_from_thread
     placed = []
 
-    def place_then_fail(**kwargs):
+    async def place_then_fail(**kwargs):
         """Place the durable chat before a subsequent UI completion failure.
 
         Args:
             kwargs: Real executor completion inputs.
         """
-        placed.append(original_restore(**kwargs))
+        placed.append(await original_restore(**kwargs))
         raise RuntimeError("completion failed after placement")
 
     def retire_before_worker_receives_error(callback, *args, **kwargs):
@@ -1163,7 +1269,7 @@ def test_admitted_chat_create_completion_error_keeps_the_placed_chat(
             The actual callback result if it succeeds.
         """
         try:
-            return callback(*args, **kwargs)
+            return original_marshal(callback, *args, **kwargs)
         except RuntimeError:
             ticket = controller.begin_session_close(
                 source.id,
@@ -1174,7 +1280,9 @@ def test_admitted_chat_create_completion_error_keeps_the_placed_chat(
             controller.finalize_session_close(ticket)
             raise
 
-    monkeypatch.setattr(controller.store, "restore_persisted_session", place_then_fail)
+    monkeypatch.setattr(
+        controller.store, "restore_persisted_session_owned", place_then_fail
+    )
     monkeypatch.setattr(
         bound_app(controller), "call_from_thread", retire_before_worker_receives_error
     )
@@ -1226,9 +1334,8 @@ def test_prepared_new_chat_model_only_uses_destination_provider(
 
 
 def test_prepared_new_chat_preset_params_win_over_config_and_keep_destination_identity(
-    real_db_controller, monkeypatch
+    real_db_controller, preset_runs, monkeypatch
 ):
-    from types import SimpleNamespace
     from tldw_chatbook import config
 
     controller, db = real_db_controller
@@ -1239,21 +1346,13 @@ def test_prepared_new_chat_preset_params_win_over_config_and_keep_destination_id
         "console": {"provider_defaults": {"llama_cpp": {"temperature": 0.8}}},
     }
     monkeypatch.setattr(config, "load_settings", lambda: configured)
-    controller._agent_bridge = SimpleNamespace(
-        agent_runs_db=SimpleNamespace(
-            list_agent_definitions=lambda enabled_only: [
-                {
-                    "name": "tuned",
-                    "description": "d",
-                    "instructions": "preset persona must not ride",
-                    "tool_allowlist": [],
-                    "provider": "llama_cpp",
-                    "model": "m1",
-                    "enabled": 1,
-                    "params": {"temperature": 0.2, "top_p": 0.4, "max_tokens": 123},
-                }
-            ]
-        )
+    _add_preset(
+        preset_runs,
+        "tuned",
+        instructions="preset persona must not ride",
+        provider="llama_cpp",
+        model="m1",
+        params=(("max_tokens", 123), ("temperature", 0.2), ("top_p", 0.4)),
     )
     source = _routed_session(controller)
     result = _prepared_execute(
@@ -1287,7 +1386,6 @@ def child_new_chat_rig(real_db_controller, tmp_path):
     from threading import Event
     from types import SimpleNamespace
     from tldw_chatbook.Agents.run_context import CurrentRunActor
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
     from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
 
@@ -1296,7 +1394,7 @@ def child_new_chat_rig(real_db_controller, tmp_path):
     source.persisted_conversation_id = controller.store.persistence.create_conversation(
         conversation_title="Parent chat"
     )
-    runs = AgentRunsDB(tmp_path / "child-runs.sqlite")
+    runs = owned_agent_runs_db(tmp_path / "child-runs.sqlite")
     parent = runs.create_run(
         conversation_id=source.persisted_conversation_id,
         agent_kind="primary",
@@ -1310,7 +1408,6 @@ def child_new_chat_rig(real_db_controller, tmp_path):
     )
     controller._agent_bridge = SimpleNamespace(
         runs_db=runs,
-        agent_runs_db=runs,
         live_primary_run_id=lambda conversation: parent,
     )
     controller._active_cancel_events[source.id] = Event()
@@ -2141,3 +2238,34 @@ def test_creation_missing_row_status_fails_closed(creation_validation_rig, monke
     monkeypatch.setattr(runs, "get_run", incomplete_row)
     with use_run_actor(actor):
         assert controller._chat_creation_record(prepared) is None
+
+
+def test_new_chat_rechecks_source_after_saved_identity_reservation(
+    real_db_controller, monkeypatch
+):
+    """The new owner-loop reservation hop cannot admit SQL after source Close."""
+    controller, db = real_db_controller
+    source = controller.store.create_session(title="Source")
+    prepared = _approve_close_new_chat(controller, source, "Must not save after Close")
+    before = _live_conversation_count(db)
+    reserve = controller.store.reserve_saved_creation
+
+    def close_during_reservation(conversation_id):
+        operation = reserve(conversation_id)
+        ticket = controller.begin_session_close(
+            source.id,
+            expected_revision=controller.lifecycle_impact(
+                session_id=source.id
+            ).revision,
+        )
+        controller.finalize_session_close(ticket)
+        return operation
+
+    monkeypatch.setattr(
+        controller.store, "reserve_saved_creation", close_during_reservation
+    )
+    result = controller.execute_agent_chat_create(prepared)
+    assert not result["ok"], result
+    assert result["kind"] == "creation_refused"
+    assert _live_conversation_count(db) == before
+    assert not controller.store._saved_session_operations

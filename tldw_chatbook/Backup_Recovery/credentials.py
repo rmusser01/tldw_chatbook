@@ -162,6 +162,11 @@ def _config_server_id(data):
 
 
 def _capture_owned(owner, path, data, staging, material, issues, profile_id=None):
+    """Record the passwords one staged file names or may have.
+
+    A server or service without a named entry only says where a password would be,
+    so those slots are optional: an empty one is not an omission.
+    """
     relative = path.relative_to(staging).as_posix()
     scope = {"profile_id": profile_id} if profile_id is not None else {}
     if owner == "mcp.targets":
@@ -203,6 +208,7 @@ def _capture_owned(owner, path, data, staging, material, issues, profile_id=None
                     },
                     material,
                     issues,
+                    optional=purpose is None,
                 )
     if owner in CONFIG_OWNERS:
         server_id = _config_server_id(data)
@@ -220,6 +226,7 @@ def _capture_owned(owner, path, data, staging, material, issues, profile_id=None
                     },
                     material,
                     issues,
+                    optional=True,
                 )
         for section, service, names in GENERATION_KEYRINGS:
             values = data.get(section, {})
@@ -236,7 +243,7 @@ def _capture_owned(owner, path, data, staging, material, issues, profile_id=None
                     },
                     material,
                     issues,
-                    optional=name not in values,
+                    optional=True,
                 )
         _capture_encrypted(data, relative, material, issues)
 
@@ -1077,6 +1084,80 @@ def _apply_caldav_remap(staging, record, target_ref, *, store=None):
         raise
 
 
+def _citation_context_values(connection):
+    rows = connection.execute(
+        "SELECT context_name,fingerprint_key_id FROM rag_identity_context"
+    ).fetchall()
+    if (
+        len(rows) != 1
+        or rows[0][0] != "default"
+        or not isinstance(rows[0][1], str)
+        or not rows[0][1]
+    ):
+        raise ValueError("credential_context_unverified")
+    return (rows[0][1],)
+
+
+def _unused_citation_reference(connection, key_id):
+    """Prove the exact default reference has no native fingerprint history."""
+    from tldw_chatbook.DB.citation_fingerprint_policy import (
+        fingerprint_bearing_rows_exist,
+    )
+
+    return key_id in _citation_context_values(
+        connection
+    ) and not fingerprint_bearing_rows_exist(connection)
+
+
+def validate_citation_coverage(staging, payloads, records, *, _mobile_partition=None):
+    """Reject omitted required citation material in qualified captured payloads.
+
+    Payload paths come from installed inventory or verified archive declarations.
+    Neither an archive record nor a caller flag can declare a key unused.
+    The captured rows alone decide: this computer's keyring says nothing about
+    the archive, and recovery mode runs without one. Capture already read it.
+    """
+    from .sqlite_validation import _check, _open_installed_candidate
+
+    if _mobile_partition is not None:
+        from .mobile_consolidation_apply import _MobileCapturePartition
+
+        if type(_mobile_partition) is not _MobileCapturePartition:
+            raise ValueError("mobile_native_partition_required")
+        _mobile_partition.check()
+    owners = {
+        rule.owner for rule in SQLITE_CREDENTIAL_COLUMNS if rule.kind == "citation"
+    }
+    known = {
+        (row["file"], row.get("username"))
+        for row in records
+        if row["kind"] == "citation"
+    }
+    seen = set()
+    for owner_id, path in payloads:
+        if owner_id not in owners or path in seen:
+            continue
+        seen.add(path)
+        path = _staged_path(staging, path)
+        with _open_installed_candidate(owner_id, path) as (
+            source,
+            restrictions,
+            installed,
+        ):
+            if _check(source, installed, installed.schema_policy(), restrictions)[0]:
+                raise ValueError("unsupported_credential_schema")
+            for key_id in _citation_context_values(source):
+                if key_id == RECOVERY_SETUP_REQUIRED and _mobile_partition is not None:
+                    raise ValueError("credential_material_excluded")
+                if (
+                    key_id == RECOVERY_SETUP_REQUIRED
+                    or (path.relative_to(staging).as_posix(), key_id) in known
+                ):
+                    continue
+                if not _unused_citation_reference(source, key_id):
+                    raise ValueError("credential_material_missing")
+
+
 def _rewrite_database(staging, path, owner_id, *, export=None):
     from tldw_chatbook.DB.private_sqlite import (
         connect_private_sqlite,
@@ -1131,6 +1212,8 @@ def _rewrite_database(staging, path, owner_id, *, export=None):
                             coverage,
                         )
                         continue
+                    if kind == "citation":
+                        _citation_context_values(source)
                     # Identifiers come only from the frozen installed policy.
                     for rowid, value in source.execute(
                         f'SELECT rowid,"{column}" FROM "{table}"'  # nosec B608 - installed policy identifiers only
@@ -1157,6 +1240,7 @@ def _rewrite_database(staging, path, owner_id, *, export=None):
                                     },
                                     material,
                                     coverage,
+                                    optional=_unused_citation_reference(source, value),
                                 )
                         elif value and kind != "url":
                             decoded = json.loads(value)

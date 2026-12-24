@@ -213,15 +213,13 @@ async def _verify_every_approval_action_is_painted_and_focusable(
                     assert body.content_region.contains_region(header_widget.region)
                     hit, _ = host.screen.get_widget_at(*header_widget.region.center)
                     assert hit is header_widget
+                profile = str(card.query_one(".approval-row-profile", Static).content)
                 for fact in ("Writer", "Project scratch"):
-                    assert fact in header
+                    assert fact in profile
                 if captured_variant == "warning":
-                    for fact in (
-                        "Read file",
-                        "notes/owner-target.md",
-                        "will fail even if approved",
-                    ):
+                    for fact in ("Read file", "notes/owner-target.md"):
                         assert fact in header
+                    assert "will fail even if approved" in profile
                 elif captured_variant == "secrets":
                     assert "Parameters preview" in header
                     for secret in (
@@ -242,7 +240,14 @@ async def _verify_every_approval_action_is_painted_and_focusable(
                 in card.content_region
             )
             buttons = [button for button in card.query(Button) if button.display]
-            assert len(buttons) == (4 if captured else 3)
+            assert len(buttons) == (6 if captured else 3)
+            if captured:
+                toolbar = card.query_one(".approval-review-tools")
+                assert [str(button.label) for button in toolbar.query(Button)] == [
+                    "Details",
+                    "Keys",
+                    "Grants",
+                ]
             for button in buttons:
                 if button.has_class("approval-details-open"):
                     button.scroll_visible(animate=False)
@@ -281,6 +286,7 @@ async def _verify_every_approval_action_is_painted_and_focusable(
             focused = {host.focused.id} if host.focused in buttons else set()
             for _ in range(8):
                 await pilot.press("tab")
+                await pilot.pause()
                 if host.focused in buttons:
                     _assert_painted(host, card, host.focused)
                     focused.add(host.focused.id)

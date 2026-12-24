@@ -215,10 +215,12 @@ async def main():
    # Change-review retention no longer creates an absent Agent Runs store
    # (TASK-34100.16.1), so create it here, before the Review, exactly as a
    # profile that has run an agent has it; the pass then finds a runs DB.
+   from tldw_chatbook.Chat.console_runtime import ensure_console_runtime
    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
    runs_path=Path(app.chachanotes_db.db_path).parent/'agent_runs.db'
    def create_runs_store():
-    AgentRunsDB(runs_path).close()
+    owner=ensure_console_runtime(app).ensure_execution_owner(runs_path)
+    AgentRunsDB(runs_path, execution_owner=owner).close()
    await asyncio.to_thread(create_runs_store)
    await app._perform_change_review_retention()
   original_config=selector.read_bytes()

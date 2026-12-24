@@ -10,6 +10,7 @@ import httpx
 import pytest
 import urllib3
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from tldw_chatbook.Chat.console_provider_gateway import (
     ConsoleProviderGateway,
     ConsoleProviderSelection,
@@ -136,7 +137,6 @@ class PhysicalReviewTransport:
         from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
         from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
         from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
-        from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
         from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 
         # conftest installs a permanent real-profile write guard and redirects
@@ -190,7 +190,7 @@ class PhysicalReviewTransport:
             },
         )
         store = ConsoleChatStore(persistence=ChatPersistenceService(chat))
-        runs = AgentRunsDB(tmp_path / "runs.db", client_id="physical-review")
+        runs = owned_agent_runs_db(tmp_path / "runs.db", client_id="physical-review")
         bridge = ConsoleAgentBridge(
             agent_runs_db=runs, store=store, provider_gateway=self.gateway
         )

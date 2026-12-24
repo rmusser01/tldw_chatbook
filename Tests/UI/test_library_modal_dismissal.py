@@ -1824,6 +1824,7 @@ def test_library_modal_contract_table_covers_every_discovered_concrete_type() ->
     # 24 -> 25 (TASK-34000.29 N-14, 2026-10-26; rebased 2026-11-06 onto
     # TASK-38985's 24): LibraryNoteKeywordDialog. 25 -> 26 (TASK-34000.30
     # N-36, 2026-12-03): SessionGitDiffDialog.
+    # 26 -> 27 adds the personal collections editor.
     assert len(contract_types) == len(set(contract_types)) == 27
     assert edge_types == set(contract_types)
     assert set(ENHANCED_PICKER_COMPATIBILITY_TYPES).isdisjoint(contract_types)
@@ -1889,6 +1890,7 @@ def test_library_modal_inventory_matches_declared_edges_bidirectionally() -> Non
     # TASK-38985's 38): bulk Move and bulk keyword. 40 -> 41 (2026-11-06):
     # Delete forever's confirm (TASK-34000.29 part 8b), which the walk now
     # reaches. 41 -> 42 (TASK-34000.30 N-36, 2026-12-03): View diff.
+    # 42 -> 43 adds LibraryScreen.open_personal_collections.
     assert len(discovered) == len(declared) == 43
 
 

@@ -23,7 +23,7 @@ from unittest.mock import patch
 
 import pytest
 
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+from Tests.agent_runs_owner import owned_agent_runs_db
 
 pytestmark = [
     pytest.mark.bootstrap_profile,
@@ -381,7 +381,7 @@ async def _spawn_turn(
         trace_call_boundary_factory=ConsoleTraceBoundaryFactory(chat),
     )
     store = ConsoleChatStore(persistence=ChatPersistenceService(chat))
-    runs = AgentRunsDB(tmp_path / "runs.db", client_id="spawntrace")
+    runs = owned_agent_runs_db(tmp_path / "runs.db", client_id="spawntrace")
     controller = ConsoleChatController(
         store=store,
         provider_gateway=gateway,
@@ -757,7 +757,7 @@ async def test_a_service_that_prepares_continuations_needs_a_child_owner_key(tmp
     from tldw_chatbook.Agents.agent_service import AgentService
     from tldw_chatbook.Agents.tool_catalog import ToolCatalogRegistry
 
-    runs = AgentRunsDB(tmp_path / "runs.db", client_id="spawntrace")
+    runs = owned_agent_runs_db(tmp_path / "runs.db", client_id="spawntrace")
     try:
         with pytest.raises(ValueError, match="child_continuation_owner_key"):
             AgentService(

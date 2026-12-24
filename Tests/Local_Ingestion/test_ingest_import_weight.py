@@ -21,6 +21,8 @@ import sys
 import textwrap
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Top-level module names that must NOT be present in sys.modules just from
@@ -240,24 +242,33 @@ def test_settings_modules_import_without_reading_config(tmp_path: Path) -> None:
     assert json.loads(result.stdout.strip().splitlines()[-1]) == []
 
 
-def test_use_time_settings_reads_propagate_recovery_required() -> None:
-    """TASK-36945.3: the real accessor and guard raise through the use-time reads.
-
-    This file is NOT on ``keep_bootstrap_profile``, so the per-test sandbox
-    re-selects the config away from the one the participant was bound to, and
-    the guarded read raises ``raw_source_selection_changed``. Nothing is
-    patched: a swallowed read (``except Exception``) would turn this red.
-    """
-    import pytest
-
+@pytest.mark.bootstrap_profile
+def test_use_time_settings_reads_propagate_recovery_required(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both use-time readers propagate refusal when the config source moves."""
     from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
     from tldw_chatbook.Local_Ingestion import Document_Processing_Lib as doc_lib
     from tldw_chatbook.RAG_Search.simplified import rag_service
+    from tldw_chatbook.config import get_cli_config_path
 
-    with pytest.raises(RecoveryRequired, match="raw_source_selection_changed"):
-        rag_service._rag_const("MAX_CITATION_MATCHES")
-    with pytest.raises(RecoveryRequired, match="raw_source_selection_changed"):
-        doc_lib._document_chunk_defaults()
+    original_path = get_cli_config_path()
+    original_citations = rag_service._rag_const("MAX_CITATION_MATCHES")
+    original_chunking = doc_lib._document_chunk_defaults()
+    alternate_path = tmp_path / "alternate-config.toml"
+    assert original_path != alternate_path
+
+    with monkeypatch.context() as config_selection:
+        config_selection.setenv("TLDW_CONFIG_PATH", str(alternate_path))
+        assert get_cli_config_path() == alternate_path
+        with pytest.raises(RecoveryRequired, match="raw_source_selection_changed"):
+            rag_service._rag_const("MAX_CITATION_MATCHES")
+        with pytest.raises(RecoveryRequired, match="raw_source_selection_changed"):
+            doc_lib._document_chunk_defaults()
+
+    assert get_cli_config_path() == original_path
+    assert rag_service._rag_const("MAX_CITATION_MATCHES") == original_citations
+    assert doc_lib._document_chunk_defaults() == original_chunking
 
 
 def test_every_rag_service_setting_has_a_reader() -> None:

@@ -90,7 +90,8 @@ MAX_ENTRY_SECONDS = 2400.0
 GROWTH_MARGIN = 0.15
 #: The serial lane's shard count (ui-fast-lane's matrix; Tests/CI pins it).
 #: 17 since the review of 2026-11-30: at 16 the heaviest shard recorded 81% of
-#: its budget, 4 points under the pin's 85%; at 17 it records 76%.
+#: its budget, 4 points under the pin's 85%; at 17 it recorded 76% (70% since
+#: TASK-48340 raised the cap to 55 minutes and re-recorded the durations).
 SERIAL_SHARDS = 17
 #: The runs durations may come from: dev's or main's own code, never a pull
 #: request, so a test that hangs or slows on a PR cannot raise its own

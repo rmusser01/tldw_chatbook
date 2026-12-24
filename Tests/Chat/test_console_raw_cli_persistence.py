@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Chat.test_console_agent_bridge import (  # noqa: F401 - owned fixture
     _retire_original_run_databases,
 )
@@ -360,7 +361,7 @@ def test_local_command_first_persists_real_session_under_durable_identity(
     chat_db = CharactersRAGDB(tmp_path / "chat.db", client_id="raw-cli-test")
     store = ConsoleChatStore(persistence=ChatPersistenceService(chat_db))
     session = store.create_session(session_id="native-session-1", title="Unsaved")
-    runs_db = AgentRunsDB(tmp_path / "agent-runs.db")
+    runs_db = owned_agent_runs_db(tmp_path / "agent-runs.db")
     runtime = _Runtime(tmp_path)
     assert session.persisted_conversation_id is None
 
@@ -469,7 +470,7 @@ def test_local_command_refuses_temporary_real_session_without_any_local_write(
         title="Temporary",
         ephemeral=True,
     )
-    runs_db = AgentRunsDB(tmp_path / "agent-runs.db")
+    runs_db = owned_agent_runs_db(tmp_path / "agent-runs.db")
     runtime = _Runtime(tmp_path)
     errors: list[str] = []
     restored: list[tuple[str | None, ConsoleDraftStash]] = []
@@ -515,7 +516,7 @@ def test_local_command_refuses_when_session_persistence_is_unavailable(
 ) -> None:
     store = ConsoleChatStore()
     session = store.create_session(session_id="native-session-1", title="Unsaved")
-    runs_db = AgentRunsDB(tmp_path / "agent-runs.db")
+    runs_db = owned_agent_runs_db(tmp_path / "agent-runs.db")
     runtime = _Runtime(tmp_path)
     restored: list[ConsoleDraftStash] = []
     stash = _stash()
@@ -539,7 +540,7 @@ def test_local_command_creates_run_before_execution_and_persists_result(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "agent-runs.db"
-    db = AgentRunsDB(db_path)
+    db = owned_agent_runs_db(db_path)
     runtime = _Runtime(
         tmp_path,
         db=db,
@@ -555,7 +556,7 @@ def test_local_command_creates_run_before_execution_and_persists_result(
     assert controller.start_user_command(_stash())
     workers.pop()()
 
-    reopened = AgentRunsDB(db_path)
+    reopened = owned_agent_runs_db(db_path)
     runs = reopened.list_runs(
         "durable-conversation-1",
         agent_kind="local_command",
@@ -568,7 +569,7 @@ def test_local_command_creates_run_before_execution_and_persists_result(
     assert run["status"] == "done"
     assert run["result"] is None
 
-    steps = AgentRunsDB(db_path).get_run(run["id"])["steps"]
+    steps = owned_agent_runs_db(db_path).get_run(run["id"])["steps"]
     assert [step["kind"] for step in steps] == ["tool_call", "tool_result"]
     assert steps[0]["args"]["command"] == "printf secret-command"
     assert steps[1]["result"] == "[stdout]\nok\n"
@@ -612,7 +613,7 @@ def test_local_command_separates_durable_and_private_output_caps(
         "configured_max_record_bytes",
         lambda: private_limit,
     )
-    db = AgentRunsDB(tmp_path / "agent-runs.db")
+    db = owned_agent_runs_db(tmp_path / "agent-runs.db")
     runtime = _Runtime(tmp_path, record_output=escape_heavy_output)
     controller, workers = _controller(
         tmp_path,
@@ -673,7 +674,7 @@ def test_local_command_keeps_its_run_log_in_a_fresh_user_data_directory(
     container = data / f".{LOCAL_COMMAND_RUN_LOG_DIR}"
     assert _raw_cli_run_log_root() == data
     assert not os.path.lexists(container)
-    db = AgentRunsDB(tmp_path / "agent-runs.db")
+    db = owned_agent_runs_db(tmp_path / "agent-runs.db")
     errors: list[str] = []
     controller, workers = _controller(
         tmp_path,
@@ -727,7 +728,7 @@ def test_local_command_never_writes_through_a_planted_run_log_name(
         # A link whose target does not exist yet: creating "the container"
         # through it would create the target instead.
         container.symlink_to(missing, target_is_directory=True)
-    db = AgentRunsDB(tmp_path / "agent-runs.db")
+    db = owned_agent_runs_db(tmp_path / "agent-runs.db")
     errors: list[str] = []
     controller, workers = _controller(
         tmp_path,
@@ -772,7 +773,7 @@ def test_local_command_creates_its_run_log_directory_only_when_logging_is_on(
 
     monkeypatch.setenv("TLDW_AGENTS_RUN_LOG_ENABLED", enabled)
     container = get_user_data_dir() / f".{LOCAL_COMMAND_RUN_LOG_DIR}"
-    db = AgentRunsDB(tmp_path / "agent-runs.db")
+    db = owned_agent_runs_db(tmp_path / "agent-runs.db")
     controller, workers = _controller(
         tmp_path,
         _Runtime(tmp_path),
@@ -885,7 +886,7 @@ def test_local_command_terminalizes_created_row_when_initial_step_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    db = AgentRunsDB(tmp_path / "agent-runs.db")
+    db = owned_agent_runs_db(tmp_path / "agent-runs.db")
     runtime = _Runtime(tmp_path)
     errors: list[str] = []
 
@@ -915,7 +916,7 @@ def test_local_command_closes_writer_when_initial_log_append_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    db = AgentRunsDB(tmp_path / "agent-runs.db")
+    db = owned_agent_runs_db(tmp_path / "agent-runs.db")
     runtime = _Runtime(tmp_path)
     errors: list[str] = []
     updates: list[str] = []
@@ -963,7 +964,7 @@ def test_local_command_rejects_inactive_initial_writer_without_exception(
     monkeypatch: pytest.MonkeyPatch,
     failure_stage: str,
 ) -> None:
-    db = AgentRunsDB(tmp_path / "agent-runs.db")
+    db = owned_agent_runs_db(tmp_path / "agent-runs.db")
     runtime = _Runtime(tmp_path)
     errors: list[str] = []
     updates: list[str] = []
@@ -1019,7 +1020,7 @@ def test_local_command_reports_terminal_append_deactivation_without_exception(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    db = AgentRunsDB(tmp_path / "agent-runs.db")
+    db = owned_agent_runs_db(tmp_path / "agent-runs.db")
     runtime = _Runtime(tmp_path)
     errors: list[str] = []
     updates: list[str] = []
@@ -1076,7 +1077,7 @@ def test_local_command_terminal_persistence_failures_never_block_marker(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    db = AgentRunsDB(tmp_path / "agent-runs.db")
+    db = owned_agent_runs_db(tmp_path / "agent-runs.db")
     runtime = _Runtime(tmp_path)
     errors: list[str] = []
     updates: list[str] = []
@@ -1251,7 +1252,7 @@ def test_two_raw_commands_in_a_row_both_run_and_persist(
     second was refused.
     """
     store, session, conversation, answer = _saved_chat(tmp_path)
-    runs_db = AgentRunsDB(tmp_path / "agent-runs.db")
+    runs_db = owned_agent_runs_db(tmp_path / "agent-runs.db")
     runtime = _Runtime(tmp_path)
     controller, workers, errors = _store_controller(
         tmp_path, store, runs_db, runtime, run_log=run_log == "available"
@@ -1276,7 +1277,7 @@ def test_a_raw_command_refused_by_the_stop_runs_and_persists_after_clear(
 ) -> None:
     """TASK-33620.1 decision C: refused during the stop, run after Clear."""
     store, session, conversation, answer = _saved_chat(tmp_path)
-    runs_db = AgentRunsDB(tmp_path / "agent-runs.db")
+    runs_db = owned_agent_runs_db(tmp_path / "agent-runs.db")
     runtime = _Runtime(tmp_path)
     controller, workers, errors = _store_controller(tmp_path, store, runs_db, runtime)
     held = [True]
@@ -1309,7 +1310,7 @@ def test_a_raw_command_anchors_to_the_newest_saved_turn_on_its_path(
     command is refused rather than filed under the user row before it.
     """
     store, session, conversation, first_answer = _saved_chat(tmp_path)
-    runs_db = AgentRunsDB(tmp_path / "agent-runs.db")
+    runs_db = owned_agent_runs_db(tmp_path / "agent-runs.db")
     runtime = _Runtime(tmp_path)
     controller, workers, errors = _store_controller(tmp_path, store, runs_db, runtime)
 

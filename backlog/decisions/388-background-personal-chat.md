@@ -1,6 +1,6 @@
 # ADR-388 — Background exchange of saved personal Chat history
 
-Accepted December 11, 2026 for TASK-1602.18. This extends [personal Chat](377-production-sync-owner-transactions.md) and the [per-device timer](387-background-database-notes.md).
+Accepted December 11, 2026 for TASK-1602.18. This extends [personal Chat](414-production-sync-owner-transactions.md) and the [per-device timer](387-background-database-notes.md).
 
 ## Decision
 

@@ -1135,8 +1135,7 @@ class ConsoleProviderCallSignals:
     _retry_call: ConsoleProviderCallSignals | None = field(default=None, init=False, repr=False)
     _synthetic_pending: bool = field(default=False, init=False, repr=False)
     _synthetic_emitted: bool = field(default=False, init=False, repr=False)
-    # TASK-41636: the provider's whole reply arrived (the generic stream read
-    # its terminal item), so a later stop cannot make its usage unknown.
+    # A whole mapping or stream terminator arrived before cancellation (TASK-41636).
     reply_received: bool = field(default=False, init=False, repr=False)
     provider_dispatch_callback: Callable[[], None] | None = field(
         default=None, repr=False, kw_only=True
@@ -7702,11 +7701,8 @@ class ConsoleProviderGateway:
 
         Args:
             response: Raw return value from ``chat_api_call``.
-            suppress_fallback_copy: When True (tools= agent runs), the
-                NO_PROVIDER_CONTENT / UNSUPPORTED fallback UI copy is never
-                GENERATED instead of being string-filtered downstream — so a
-                real model answer that happens to equal the copy text flows
-                through untouched (review minor m4, PR #648 line).
+            suppress_fallback_copy: Omit synthetic fallback text for tool runs.
+                Identical text supplied by the model still passes through.
             signals: Optional out-of-band stream provenance signals.
 
         Yields:
@@ -7714,6 +7710,10 @@ class ConsoleProviderGateway:
             normalized fallback copy).
         """
         content = _content_from_provider_item(response, signals=signals)
+        # A top-level mapping is the whole reply. Stop can close the consumer
+        # at the first yield. Individual mappings in an iterator remain partial.
+        if isinstance(response, Mapping) and isinstance(signals, ConsoleProviderCallSignals):
+            signals.reply_received = True
         if isinstance(content, str):
             if content:
                 yield content

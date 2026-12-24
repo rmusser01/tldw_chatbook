@@ -45,7 +45,7 @@ def _create_conv(db: CharactersRAGDB, conv_id: str = "conv-1") -> str:
     return conv_id
 
 
-def test_schema_version_is_92_and_table_is_valid_and_unsynced():
+def test_schema_version_is_93_and_table_is_valid_and_unsynced():
     with _make_db() as db:
         assert (
             validate_table_name("console_tool_override_preferences", "chachanotes")

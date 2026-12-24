@@ -1,4 +1,4 @@
-"""Durable local Undo for an ordinary Console message deletion (ADR-367)."""
+"""Durable local Undo for an ordinary Console message deletion (ADR-414)."""
 
 from __future__ import annotations
 

@@ -16,11 +16,15 @@ wired_composer_case = wired.wired_composer_case
 
 
 @pytest.mark.parametrize("mode", ["subclass", "instance_override"])
-async def test_pressed_queue_admission_refuses_subclass_and_instance_override(wired_composer_case, monkeypatch, mode):
+async def test_pressed_queue_admission_refuses_subclass_and_instance_override(wired_composer_case, mode):
     from types import MethodType
 
     from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 
+    # Not the shared fixture: undoing that while the app still runs also drops
+    # the profile's bootstrap root, and a scheduler read under way then fails
+    # with "operation_native_scope_changed".
+    monkeypatch = pytest.MonkeyPatch()
     case = wired_composer_case
     screen = case.screen
     runtime = screen._console_runtime()
@@ -39,31 +43,31 @@ async def test_pressed_queue_admission_refuses_subclass_and_instance_override(wi
             preparing_before_acceptance=False,
         )
 
-    if mode == "subclass":
-        sub = type(
-            "SubController",
-            (ConsoleChatController,),
-            {"queue_prompt": foreign_queue_prompt, "activity_for": live_activity},
-        )
-        monkeypatch.setattr(controller, "__class__", sub)
-    else:
-        monkeypatch.setattr(controller, "activity_for", MethodType(live_activity, controller))
-        monkeypatch.setattr(
-            controller, "queue_prompt", MethodType(foreign_queue_prompt, controller)
-        )
-
-    async def capture(session_id, controller_arg=None, *a, **k):
-        return object()
-
-    monkeypatch.setattr(queue, "_capture_configuration_for_dispatch", capture)
-    monkeypatch.setattr(queue, "_blocked_reason_accessor", lambda: "")
-    monkeypatch.setattr(queue, "_notify", lambda *a, **k: None)
-    draft = "probe draft"
-    case.composer.load_draft(draft)
-    case.store.set_session_draft(case.session.id, draft)
-    stash = case.composer.capture_draft_for_send()
-    captured = case.store.session_input_snapshot(case.session.id)
     try:
+        if mode == "subclass":
+            sub = type(
+                "SubController",
+                (ConsoleChatController,),
+                {"queue_prompt": foreign_queue_prompt, "activity_for": live_activity},
+            )
+            monkeypatch.setattr(controller, "__class__", sub)
+        else:
+            monkeypatch.setattr(controller, "activity_for", MethodType(live_activity, controller))
+            monkeypatch.setattr(
+                controller, "queue_prompt", MethodType(foreign_queue_prompt, controller)
+            )
+
+        async def capture(session_id, controller_arg=None, *a, **k):
+            return object()
+
+        monkeypatch.setattr(queue, "_capture_configuration_for_dispatch", capture)
+        monkeypatch.setattr(queue, "_blocked_reason_accessor", lambda: "")
+        monkeypatch.setattr(queue, "_notify", lambda *a, **k: None)
+        draft = "probe draft"
+        case.composer.load_draft(draft)
+        case.store.set_session_draft(case.session.id, draft)
+        stash = case.composer.capture_draft_for_send()
+        captured = case.store.session_input_snapshot(case.session.id)
         result = await queue.dispatch(
             draft, session_id=case.session.id, stash=stash, _captured_inputs=captured
         )

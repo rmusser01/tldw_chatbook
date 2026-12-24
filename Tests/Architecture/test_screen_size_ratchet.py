@@ -2104,7 +2104,8 @@ def test_budget_is_not_left_slack_after_a_wave(rel_path: str) -> None:
 #: implements (owner ruling 2026-11-22); its 30 accessor and setter lambdas
 #: remain.
 # TASK-21533: the receipt provider and execution waiter left the screen.
-_LIBRARY_INIT_LAMBDAS = 352
+# ADR-097 PR #3345 adds land_stage_pick to the existing Library dependencies.
+_LIBRARY_INIT_LAMBDAS = 353
 #: Measured at dev 26b2e677dd by `_unbound_class_calls` over Tests/**/*.py:
 #: 724 in 59 files. TASK-36952.2 lowered it to 722 (still 59 files): the two
 #: `LibraryScreen.handle_library_media_reader_more(fake, ...)` calls now call

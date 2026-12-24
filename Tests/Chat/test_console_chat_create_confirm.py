@@ -80,7 +80,7 @@ def test_remember_grants_session_scope(make_controller):
         def get_run(run_id):
             return {"agent_kind": "primary", "parent_run_id": None, "task": ""}
 
-    controller._agent_bridge = type("B", (), {"agent_runs_db": _PDB()})
+    controller._agent_bridge = type("B", (), {"runs_db": _PDB()})
     results = []
 
     from tldw_chatbook.Agents.run_context import use_run_id
@@ -469,7 +469,7 @@ def test_subagent_requester_stamps_identity_and_skips_session_grant(make_control
     real = controller.store.create_session(title="S")
     sid = real.id  # active session: the round MOUNTS (no park)
     controller._chat_create_session_grants[sid] = {"fork_chat"}
-    controller._agent_bridge = type("B", (), {"agent_runs_db": _FakeAgentDB("subagent")})
+    controller._agent_bridge = type("B", (), {"runs_db": _FakeAgentDB("subagent")})
 
     decisions = []
 
@@ -511,7 +511,7 @@ def test_primary_requester_still_rides_session_grant(
     real = controller.store.create_session(title="S")
     sid = real.id
     controller._chat_create_session_grants[sid] = {"fork_chat"}
-    controller._agent_bridge = type("B", (), {"agent_runs_db": _FakeAgentDB("primary")})
+    controller._agent_bridge = type("B", (), {"runs_db": _FakeAgentDB("primary")})
 
     from tldw_chatbook.Agents.run_context import use_run_id
 
@@ -538,7 +538,7 @@ def test_close_cannot_resurrect_a_remembered_chat_create_grant(
     from tldw_chatbook.Agents.run_context import use_run_id
 
     controller = make_controller()
-    controller._agent_bridge = type("B", (), {"agent_runs_db": _FakeAgentDB("primary")})
+    controller._agent_bridge = type("B", (), {"runs_db": _FakeAgentDB("primary")})
     session = controller.store.create_session(title="Source")
     entered = threading.Event()
     release = threading.Event()

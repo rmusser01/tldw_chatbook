@@ -1030,7 +1030,10 @@ def _compose_calendar_provider(
         return None, None
     if ordinary is not None and ordinary.light_surface:
         return None, None
-    service = getattr(self.app, "unified_mcp_service", None)
+    try:
+        service = self.app.unified_mcp_service
+    except AttributeError:
+        service = None
     if service is None:
         return None, None
 
@@ -1118,10 +1121,14 @@ def _compose_calendar_provider(
     bound_request_approvals = native_host.functools.partial(
         self.request_mcp_approvals, session_id=session_id
     )
+    def _calendar_scope_service():
+        try:
+            return self.app.calendar_scope_service
+        except AttributeError:
+            return None
+
     provider = CalendarToolProvider(
-        scope_service_provider=lambda: getattr(
-            self.app, "calendar_scope_service", None
-        ),
+        scope_service_provider=_calendar_scope_service,
         resolve_state=_resolve_state,
         main_loop=main_loop,
         approval_callback=bound_request_approvals,

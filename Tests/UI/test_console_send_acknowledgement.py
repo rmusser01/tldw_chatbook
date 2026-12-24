@@ -304,6 +304,9 @@ def eager_tasks():
 async def ready_console(host, pilot, gateway):
     console = host.screen_stack[-1]
     await _wait_for_selector(console, pilot, "#console-native-composer")
+    # Until the attach reconcile ends, a send can be refused as "Workspace
+    # activity is busy" (red in CI on 2026-12-24, on a slow start).
+    await until(lambda: console._console_attach_reconciled, timeout=30)
     await _select_llamacpp_console(console)
     await pilot.pause(0.3)
     composer = console.query_one("#console-native-composer", ConsoleComposerBar)

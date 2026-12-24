@@ -167,6 +167,8 @@ async def test_escape_does_not_resolve_round(size):
         assert app.focused.has_class("approval-details-open")
         await pilot.press("enter")
         await pilot.pause()
+        await asyncio.wait_for(app.workers.wait_for_complete(), timeout=60)
+        await pilot.pause()
         page = card.query_one("#approval-details-page", TextArea)
         assert "synthetic-body-" in page.text and len(page.text) <= 4096
         assert page.read_only
@@ -190,6 +192,8 @@ async def test_escape_does_not_resolve_round(size):
             )
         assert not card.query_one("#approval-details-next", Button).disabled
         card.query_one("#approval-details-next", Button).press()
+        await pilot.pause()
+        await asyncio.wait_for(app.workers.wait_for_complete(), timeout=60)
         await pilot.pause()
         assert "Page 2" in str(card.query_one("#approval-details-status").render())
         await pilot.press("escape")

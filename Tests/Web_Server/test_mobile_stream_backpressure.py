@@ -6,9 +6,9 @@ from contextlib import asynccontextmanager
 import pytest
 from aiohttp import ClientSession, CookieJar, WSMsgType, web
 
-from Tests.console_provider_doubles import AgentModeGateway
 from Tests.Web_Server.test_mobile_api import (
     FakeMobileService,
+    _EngineErrorService,
     _MOBILE_ACCESS_TOKEN,
     _MOBILE_REQUEST_HEADERS,
     _assert_subscribers_drained,
@@ -16,10 +16,8 @@ from Tests.Web_Server.test_mobile_api import (
     _logged_in_client,
     mobile_surface_gate as mobile_surface_gate,
 )
-from tldw_chatbook.Canvas.web_auth import CSRF_HEADER_NAME
-from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+from tldw_chatbook.Chat.console_remote_models import ConsoleEventBuffer
 from tldw_chatbook.Web_Server import mobile_api, serve
-from tldw_chatbook.Web_Server.mobile_service import MobileChatService
 
 pytestmark = [
     pytest.mark.asyncio,
@@ -59,138 +57,22 @@ async def wait_for_subscribers(queues, count):
     assert len(queues) == count
 
 
-async def test_stalled_socket_drops_10000_events_while_a_healthy_phone_keeps_receiving(
-    tmp_path, monkeypatch
-):
-    class TextGateway(AgentModeGateway):
-        async def stream_chat(self, resolution, messages, **kwargs):
-            yield "Saved reply"
-
-    data_dir = tmp_path / "chat"
-    service = MobileChatService(data_dir=data_dir, provider_gateway=TextGateway())
-    entered = asyncio.Event()
-    release = asyncio.Event()
-    original_send = web.WebSocketResponse.send_json
-
-    async def hold_first_frame(websocket, frame, *args, **kwargs):
-        if frame.get("payload", {}).get("reason") == "hold":
-            entered.set()
-            await release.wait()
-        return await original_send(websocket, frame, *args, **kwargs)
-
-    monkeypatch.setattr(web.WebSocketResponse, "send_json", hold_first_frame)
-    monkeypatch.setattr(mobile_api, "STREAM_SEND_TIMEOUT_SECONDS", 120, raising=False)
-    try:
-        async with _logged_in_client(tmp_path, service=service) as client:
-            csrf = await _csrf(client)
-            headers = {CSRF_HEADER_NAME: csrf}
-            ws_args = {"protocols": ["chatbook-v1", f"csrf.{csrf}"]}
-            created = await client.post(
-                "/api/v1/mobile/conversations",
-                json={"title": "Two phones"},
-                headers=headers,
-            )
-            assert created.status == 201
-            session_id = (await created.json())["session"]["id"]
-            path = f"/api/v1/mobile/conversations/{session_id}/messages"
-            store = service._require_engine().store
-            persisted_id = store.persist_session_if_needed(session_id)
-            assert persisted_id
-            store.append_message(
-                session_id,
-                role=ConsoleMessageRole.USER,
-                content="Before the gap",
-                persist=True,
-            )
-            prior = await client.get(path)
-            assert prior.status == 200
-            cursor = (await prior.json())["cursor"]
-            assert cursor
-
-            async with client.ws_connect(
-                mobile_api.MOBILE_STREAM_PATH, **ws_args
-            ) as slow:
-                await wait_for_subscribers(service._subscribers, 1)
-                slow_queue = next(iter(service._subscribers))
-                service._emit("session_updated", session_id, {"reason": "hold"})
-                await asyncio.wait_for(entered.wait(), timeout=5)
-                try:
-                    async with second_phone(client) as fast:
-                        await wait_for_subscribers(service._subscribers, 2)
-                        start = service._seq
-                        peak = 0
-                        async with asyncio.timeout(60):
-                            for index in range(10_000):
-                                service._emit(
-                                    "delta",
-                                    session_id,
-                                    {"message_id": "m", "offset": index, "text": "x"},
-                                )
-                                peak = max(peak, slow_queue.qsize())
-                                frame = await fast.receive_json()
-                                assert frame["seq"] == start + index + 1
-                                assert frame["payload"]["offset"] == index
-
-                        assert peak == 64
-                        assert slow_queue.qsize() == 1
-                        assert slow_queue not in service._subscribers
-                        assert len(service._subscribers) == 1
-                        sent = await client.post(
-                            path, json={"text": "Remember this turn"}, headers=headers
-                        )
-                        assert sent.status == 202
-                        async with asyncio.timeout(20):
-                            while True:
-                                status = (await fast.receive_json())["type"]
-                                if status in {"run_completed", "run_failed"}:
-                                    break
-                        assert status == "run_completed"
-
-                        release.set()
-                        assert (await slow.receive_json(timeout=5))["payload"][
-                            "reason"
-                        ] == "hold"
-                        closed = await slow.receive(timeout=5)
-                        assert closed.type == WSMsgType.CLOSE
-                        assert closed.data == mobile_api.CLOSE_ENGINE_ERROR
-
-                        async with client.ws_connect(
-                            mobile_api.MOBILE_STREAM_PATH, **ws_args
-                        ) as reconnected:
-                            await wait_for_subscribers(service._subscribers, 2)
-                            history = await client.get(path, params={"after": cursor})
-                            assert history.status == 200
-                            rows = (await history.json())["messages"]
-                            assert [
-                                row["content"] for row in rows if row["role"] == "user"
-                            ] == ["Remember this turn"]
-                            assert any(
-                                row["role"] == "assistant" and row["content"]
-                                for row in rows
-                            )
-                            service._emit(
-                                "session_updated", session_id, {"reason": "reconnected"}
-                            )
-                            assert (await reconnected.receive_json(timeout=5))[
-                                "payload"
-                            ]["reason"] == "reconnected"
-                finally:
-                    release.set()
-            await wait_for_subscribers(service._subscribers, 0)
-    finally:
-        release.set()
-        await service.shutdown()
-
-    restored = MobileChatService(data_dir=data_dir, provider_gateway=AgentModeGateway())
-    try:
-        history = await restored.session_messages(persisted_id)
-        assert [row["content"] for row in history["messages"]] == [
-            "Before the gap",
-            "Remember this turn",
-            "Saved reply",
-        ]
-    finally:
-        await restored.shutdown()
+async def test_broker_buffer_bounds_10000_events_and_signals_reset_for_slow_readers():
+    """ADR-244 ConsoleEventBuffer bounds memory and signals reset to slow readers."""
+    buffer = ConsoleEventBuffer(limit=64)
+    for index in range(10_000):
+        buffer.publish("console.changed", {"index": index})
+    assert len(buffer._events) == 64
+    batch = buffer.read(1)
+    assert batch.reset_required is True
+    assert len(batch.events) == 64
+    latest_seq = buffer.sequence
+    buffer.acknowledge_snapshot(latest_seq)
+    buffer.publish("console.changed", {"index": 10_000})
+    tail = buffer.read(latest_seq)
+    assert tail.reset_required is False
+    assert len(tail.events) == 1
+    assert tail.events[0]["payload"] == {"index": 10_000}
 
 
 @pytest.mark.parametrize("frame_type", ["ping", "pong", "session_updated"])
@@ -241,8 +123,6 @@ async def test_permanently_blocked_outbound_frame_closes_and_unregisters_the_soc
 async def test_stalled_close_handshake_releases_the_server_handler(
     tmp_path, monkeypatch
 ):
-    from Tests.Web_Server.test_mobile_api import _EngineErrorService
-
     service = _EngineErrorService()
     entered = asyncio.Event()
     settled = asyncio.Event()

@@ -37,7 +37,7 @@ posix_only = pytest.mark.skipif(
     os.name != "posix", reason="the SQLite helper process is POSIX only"
 )
 SUFFIXES = ("", "-wal", "-shm", "-journal")
-OPEN = {"version": 1, "operation": "serve_prepare"}
+OPEN = {"version": 2, "operation": "serve_prepare"}
 
 
 def _deadline(seconds: float = 5.0):
@@ -52,12 +52,13 @@ def _frame(
     path, operation: str = "prepare", *, writable=True, create=True, number=None
 ):
     frame = {
-        "version": 1,
+        "version": 2,
         "operation": operation,
         "path": str(path),
         "writable": writable,
         "create_if_missing": create,
         "preserve_source_mode": False,
+        "require_private_mode": False,
     }
     if number is not None:
         frame["sequence"] = number
@@ -132,14 +133,14 @@ def read():
 def write(body):
     os.write(1, struct.pack('!I', len(body)) + body)
 def ok(number):
-    body = {"version": 1, "operation": "prepare", "status": "ok", "result": {
+    body = {"version": 2, "operation": "prepare", "status": "ok", "result": {
         "main_identity": dict.fromkeys(("dev", "ino", "mode", "uid", "gid", "nlink", "size", "mtime_ns", "ctime_ns"), 1),
         "artifacts": ["already_private", "absent", "absent", "absent"]}}
     if number is not None:
         body["sequence"] = number
     return json.dumps(body, separators=(",", ":")).encode()
 read()
-write(b'{"version":1,"operation":"serve_prepare","status":"ok"}')
+write(b'{"version":2,"operation":"serve_prepare","status":"ok"}')
 N = json.loads(read())["sequence"]
 """
 
@@ -211,7 +212,7 @@ def test_a_request_number_is_accepted_on_prepare_and_its_reply_only():
     numbered = _frame("/tmp/db", number=5)
     assert protocol.decode_frame(protocol.encode_frame(numbered)) == numbered
     refusal = {
-        "version": 1,
+        "version": 2,
         "operation": "prepare",
         "status": "private_path_error",
         "privacy_status": "operation_failed",
@@ -226,7 +227,7 @@ def test_a_request_number_is_accepted_on_prepare_and_its_reply_only():
         _frame("/tmp/db", number=protocol.MAX_SEQUENCE + 1),
         _frame("/tmp/db", "pin_source", writable=False, create=False, number=5),
         {**OPEN, "sequence": 5},
-        {"version": 1, "operation": "close", "sequence": 5},
+        {"version": 2, "operation": "close", "sequence": 5},
         {**numbered, "extra": 1},
     ):
         with pytest.raises(protocol.ProtocolError):
@@ -361,13 +362,13 @@ def test_the_shared_helper_takes_nothing_but_prepare(tmp_path, operation):
     payload = (
         _frame(path, operation, writable=False, create=False)
         if operation in {"pin_source", "tts_exact_current"}
-        else {"version": 1, "operation": operation}
+        else {"version": 2, "operation": operation}
     )
     with _RawChild() as child:
         assert child.ask(OPEN)["status"] == "ok"
         assert child.ask(_frame(path, create=False, number=1))["status"] == "ok"
         assert child.ask(payload) == {
-            "version": 1,
+            "version": 2,
             "operation": operation,
             "status": "protocol_error",
         }
@@ -655,12 +656,12 @@ def test_a_helper_that_ends_without_answering_hands_the_call_to_a_one_shot_helpe
         ),
         ("os.write(1, b'\\x00'); os._exit(0)", "HelperProtocolError", 5.0),
         (
-            'write(b\'{"version":1,"operation":"close","status":"ok"}\'); time.sleep(30)',
+            'write(b\'{"version":2,"operation":"close","status":"ok"}\'); time.sleep(30)',
             "HelperProtocolError",
             5.0,
         ),
         (
-            'write(b\'{"version":1,"operation":"prepare","status":"helper_unavailable"}\'); time.sleep(30)',
+            'write(b\'{"version":2,"operation":"prepare","status":"helper_unavailable"}\'); time.sleep(30)',
             "HelperUnavailableError",
             5.0,
         ),

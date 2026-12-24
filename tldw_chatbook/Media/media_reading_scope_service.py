@@ -193,7 +193,13 @@ class MediaReadingScopeService:
                 and type(service.media_db) is MediaDatabase
                 and getattr(fn, "__func__", None) is getattr(LocalMediaReadingService, method_name)
             ):
-                return await asyncio.to_thread(run_finite_local_worker, fn, *args, **kwargs)
+                from ..Backup_Recovery.runtime_producer_lifetime import (
+                    call_research_local,
+                )
+
+                return await call_research_local(
+                    run_finite_local_worker, fn, *args, **kwargs
+                )
             return await asyncio.to_thread(fn, *args, **kwargs)
         return await self._maybe_await(fn(*args, **kwargs))
 

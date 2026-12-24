@@ -16,6 +16,7 @@ from tldw_chatbook.MCP.redaction import redact_args, redact_mapping
 
 if TYPE_CHECKING:
     from tldw_chatbook.Agents.mcp_tool_provider import MCPPendingCall
+    from tldw_chatbook.Tools.patch_tool_impls import PatchFile
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,8 @@ class ApprovalAuthority:
     stamp_domain: Literal["call", "tool_name", "shared_group"]
     revocation_label: str
     inherits_default: bool = False
+    # A display hint only: it must not split calls that share one verdict.
+    has_saved_inputs: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,7 @@ class ApprovalRowView:
     requires_review: bool
     withheld_scope_copy: str
     argument_sets: tuple[Mapping[str, object], ...] = field(repr=False, compare=False)
+    proposal: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -76,6 +80,8 @@ _ACTIONS = {
     "write_file": "Write file",
     "fs_write": "Write file",
     "fs_edit": "Edit file",
+    "fs_patch": "Apply patch",
+    "edit_file": "Edit file",
     "list_directory": "List directory",
     "fs_list": "List directory",
     "fs_glob": "Find files",
@@ -182,6 +188,128 @@ def _display_target(arguments: Mapping[str, object], provider_kind: str) -> str:
     return "Parameters preview: " + text
 
 
+_PREVIEW_LINES = 4
+_PREVIEW_COLUMNS = 96
+_PREVIEW_LIMIT = 8192
+
+
+def _patch_plans(diff: object) -> tuple[PatchFile, ...]:
+    """Parse a patch with the parser that applies it; empty when it cannot."""
+    from tldw_chatbook.Tools.patch_tool_impls import parse_patch_targets
+
+    try:
+        return parse_patch_targets(diff)  # type: ignore[arg-type]
+    except ValueError:
+        # Broader than FilesystemPatchError: a huge hunk number or a lone
+        # surrogate raises a plain ValueError, and the card must still appear.
+        return ()
+
+
+def _patch_targets(diff: object) -> tuple[str, ...]:
+    """Name every file a patch would write."""
+    plans = _patch_plans(diff)
+    if not plans:
+        return ("Patch files could not be identified; inspect the patch in Details",)
+    paths = dict.fromkeys(plan.new_path or "" for plan in plans)
+    return tuple(str(redact_mapping({"path": path})["path"]) for path in paths)
+
+
+def _looks_sensitive(key: str, text: str) -> bool:
+    from tldw_chatbook.Utils.log_sanitizer import has_credential
+
+    return redact_mapping({key: text})[key] != text or has_credential(text)
+
+
+def _proposal(tool: str, args: Mapping[str, object]) -> str:
+    """Show dispatch inputs only. Never read the destination to construct a diff."""
+    fields = {
+        "fs_edit": (("old_string", "- "), ("new_string", "+ ")),
+        "fs_write": (("content", "+ "),),
+        "write_file": (("content", "+ "),),
+        "fs_patch": (("diff", ""),),
+    }.get(tool)
+    if not fields:
+        return ""
+    title = {
+        "fs_edit": "Proposed replacement",
+        "fs_patch": "Proposed patch",
+    }.get(tool, "Proposed contents · existing file may be overwritten")
+    if tool == "fs_edit" and args.get("replace_all") is True:
+        title += " · every match"
+    if tool == "write_file" and args.get("mode") == "append":
+        title = "Proposed text to append"
+    # The built-in write_file has no dry_run: it ignores the key and writes.
+    if tool != "write_file" and args.get("dry_run") is True:
+        title += " · dry run"
+    plans = _patch_plans(args.get("diff")) if tool == "fs_patch" else ()
+    # A patch may hold several sections for one file; all of them apply.
+    first = [plan for plan in plans if plan.new_path == plans[0].new_path]
+    more = len(first) < len(plans)
+    if more:
+        title += " · first file shown"
+    lines = [title + " (unverified)"]
+    for key, prefix in fields:
+        value = args.get(key)
+        if not isinstance(value, str) or len(value) > _PREVIEW_LIMIT:
+            return "Preview unavailable · inspect inputs in Details"
+        parts = value.split("\n")
+        # A patch's own +/- column can hide a "password =" line from the scrubber.
+        # splitlines() because the patch parser breaks lines on more than "\n".
+        bare = (
+            "\n".join(part[1:] for part in value.splitlines())
+            if tool == "fs_patch"
+            else ""
+        )
+        if _looks_sensitive(key, value) or _looks_sensitive(key, bare):
+            return "Sensitive content hidden · Details may show it"
+        if key == "content" and len(parts) > 1 and not parts[-1]:
+            parts.pop()  # The final newline is not a line of its own.
+        shown = [(prefix, part) for part in parts]
+        if plans:
+            # What the parser would apply, not headers or text it would skip.
+            shown = [
+                ("- " if line.kind == "remove" else "+ ", line.text)
+                for plan in first
+                for hunk in plan.hunks
+                for line in hunk.lines
+                if line.kind != "context"
+            ]
+        cut = more or len(shown) > _PREVIEW_LINES
+        for sign, part in shown[:_PREVIEW_LINES]:
+            literal = display_literal(part)
+            lines.append(
+                sign
+                + literal[:_PREVIEW_COLUMNS]
+                + ("…" if len(literal) > _PREVIEW_COLUMNS else "")
+            )
+            cut = cut or len(literal) > _PREVIEW_COLUMNS
+        if cut:
+            lines.append("… more in Details")
+    return "\n".join(lines)
+
+
+def batch_actions(view: ApprovalBatchView) -> str:
+    """Count calls by trusted action without merging individual decisions."""
+    counts: Counter[str] = Counter()
+    for row in view.rows:
+        kind = row.authority.provider_kind
+        label = {
+            "raw_shell": "Shell",
+            "virtual_cli": "CLI",
+            "mcp": "MCP",
+            "runtime": "Other",
+        }.get(
+            kind,
+            row.action_label if row.action_label in _ACTIONS.values() else kind.title(),
+        )
+        counts[label] += row.call_count
+    groups = list(counts.items())
+    pieces = [f"{label} ×{count}" for label, count in groups[:3]]
+    if len(groups) > 3:
+        pieces.append(f"Other ×{sum(n for _, n in groups[3:])}")
+    return " · ".join(pieces)
+
+
 def capture_approval_view(
     pending: Sequence[MCPPendingCall],
     *,
@@ -230,6 +358,13 @@ def capture_approval_view(
                 "shared_group",
                 "Unknown revocation scope",
             )
+        else:
+            owner = replace(
+                owner,
+                has_saved_inputs=any(
+                    call.presentation_authority.has_saved_inputs for call in calls
+                ),
+            )
         choices = set(_DECISIONS)
         for call in calls:
             choices.intersection_update(call.options or _DECISIONS)
@@ -263,8 +398,13 @@ def capture_approval_view(
         arguments = tuple(_capture_arguments(call) for call in calls)
         # Display redaction must precede target derivation. Matching keeps originals above.
         targets = tuple(
-            display_literal(_display_target(call.arguments, owner.provider_kind))
+            display_literal(target)
             for call in calls
+            for target in (
+                _patch_targets(call.arguments.get("diff"))
+                if owner.provider_kind == "local" and call.tool_name == "fs_patch"
+                else (_display_target(call.arguments, owner.provider_kind),)
+            )
         )
         rows.append(
             ApprovalRowView(
@@ -277,6 +417,9 @@ def capture_approval_view(
                 any(call.requires_individual_review for call in calls),
                 withheld,
                 arguments,
+                _proposal(first.tool_name, first.arguments)
+                if len(calls) == 1 and owner.provider_kind in ("local", "builtin")
+                else "",
             )
         )
     captured = tuple(rows)

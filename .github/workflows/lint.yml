@@ -2,7 +2,7 @@ name: Lint
 
 # Ruff lint and static typecheck gates (TASK-38600 / TASK-45706;
 # ADR-355 backlog/decisions/355-ruff-lint-gate.md,
-# ADR-414 backlog/decisions/414-static-typecheck-gate.md).
+# ADR-429 backlog/decisions/429-static-typecheck-gate.md).
 #
 # Three gates over tldw_chatbook:
 #   gate-new       -- F must stay at ZERO (F-class findings are fixed for real,

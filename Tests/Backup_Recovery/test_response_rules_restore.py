@@ -368,7 +368,7 @@ def test_every_accepted_v80_catalog_migrates_to_its_exact_current_variant(
         _assert_portrait_migration_authority_is_owner_step_and_source_scoped(version)
     monkeypatch.setattr(validation._Restrictions, "authorize", observe)
     schema_access = validation._canvas_schema_access
-    migration_scopes = set()
+    migration_scopes = []
 
     @contextmanager
     def checked_schema_access(connection, schema, restrictions=None):
@@ -393,12 +393,12 @@ def test_every_accepted_v80_catalog_migrates_to_its_exact_current_variant(
                         connection.execute(
                             "CREATE TABLE unrelated_migration(value TEXT)"
                         )
-                    migration_scopes.add(
-                        connection.execute(
-                            "SELECT version FROM db_schema_version WHERE schema_name='rag_char_chat_schema'"
-                        ).fetchone()[0]
-                    )
+                    stamp = "SELECT version FROM db_schema_version WHERE schema_name='rag_char_chat_schema'"
+                    start = connection.execute(stamp).fetchone()[0]
                 yield
+                if migrating:
+                    end = connection.execute(stamp).fetchone()[0]
+                    migration_scopes.append((start, end))
         finally:
             if migrating:
                 assert not connection.getconfig(sqlite3.SQLITE_DBCONFIG_TRUSTED_SCHEMA)
@@ -432,9 +432,13 @@ def test_every_accepted_v80_catalog_migrates_to_its_exact_current_variant(
         assert path.read_bytes() == before
         return
     assert issues == ()
-    # v91 joins the two installed histories in one restricted step to v100.
-    assert current_version == 100
-    assert migration_scopes == set(range(version, 91)) | {91}
+    # ADR-401 applies all missing scripts from the dev v91 catalog in
+    # one authenticated scope, stamping only the complete merged result.
+    assert current_version == 101
+    assert migration_scopes == [
+        *((step, step + 1) for step in range(version, 91)),
+        (91, current_version),
+    ]
     with closing(sqlite3.connect(path)) as connection:
         catalog = tuple(
             r[0]

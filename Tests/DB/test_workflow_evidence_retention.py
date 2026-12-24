@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Agents.workflow_support import plan_data
 from tldw_chatbook.Agents.workflow_models import (
     RECORD_BYTES,
@@ -64,11 +65,10 @@ def test_actual_historical_catalog_near_bound_payloads_upgrade_without_rewriting
 
     from Tests.Agents.workflow_support import make_workflow_request
     from Tests.DB.test_workflow_runs import attempt
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.DB.recovery_operations import _AGENT_RUNS_SCHEMA
     from tldw_chatbook.DB.recovery_workflow_schema import validate_workflow_rows
 
-    source = AgentRunsDB(tmp_path / "source.db")
+    source = owned_agent_runs_db(tmp_path / "source.db")
     try:
         snapshot = source.workflow_runs.create(
             make_workflow_request(tmp_path), launch_id="old-start"
@@ -137,7 +137,7 @@ def test_actual_historical_catalog_near_bound_payloads_upgrade_without_rewriting
                 )
             conn.execute("INSERT INTO schema_version VALUES (?)", (version,))
             conn.commit()
-        with closing(AgentRunsDB(old)) as upgraded:
+        with closing(owned_agent_runs_db(old)) as upgraded:
             assert (
                 upgraded.workflow_runs.get(snapshot.id).plans[0].canonical_json()
                 == plan.canonical_json()
@@ -204,7 +204,6 @@ def test_prepared_recovery_reclaims_unused_payload_capacity_and_keeps_tombstone(
 
     from Tests.DB.test_workflow_runs import planned
     from tldw_chatbook.Agents import run_log
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.DB.recovery_workflow_schema import validate_workflow_rows
 
     monkeypatch.setattr(
@@ -212,7 +211,7 @@ def test_prepared_recovery_reclaims_unused_payload_capacity_and_keeps_tombstone(
         "_setting",
         lambda key, default: True if key == "workflow_runs_enabled" else default,
     )
-    with closing(AgentRunsDB(tmp_path / "unused.db")) as db:
+    with closing(owned_agent_runs_db(tmp_path / "unused.db")) as db:
         snapshot = planned(db, tmp_path)
         db.automatic_work.recover(current_owner_id="old")
         db.automatic_work.prepare_workflow_phase(

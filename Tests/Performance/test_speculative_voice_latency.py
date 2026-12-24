@@ -39,11 +39,10 @@ async def test_warm_speculative_voice_latency_distribution_meets_gate() -> None:
 
 
 def test_completed_pair_locator_inventory_is_complete_and_stable() -> None:
-    # The Chat undo items and Research Chat message details join the
-    # forbidden message sidecars. Keep the exact 1,000-observation
-    # split in _locator_distribution in sync (TASK-42659).
-    # While the history node below keeps its strict xfail, leave its own count
-    # pin alone: re-pinned under the marker it can XPASS, which fails the step.
+    # Four mandatory locators plus 29 forbidden ones. A retry now also
+    # checks the v96 undo items and v100 Research Chat message details.
+    # Additional forbidden locators require updating the 1,000-row split
+    # in _locator_distribution along with both counts (TASK-42659).
     inventory = completed_pair_locator_inventory()
 
     assert inventory["count"] == 33
@@ -51,6 +50,10 @@ def test_completed_pair_locator_inventory_is_complete_and_stable() -> None:
         "locators"
     ]
     distribution = _locator_distribution()
+    assert {
+        ("chat_sync_undo_items", "message_id"),
+        ("research_chat_message_details", "message_id"),
+    } <= {(row["table"], row["column"]) for row in distribution}
     mixin_locators = {
         ("console_prompt_mixin_attempts", "user_message_id"),
         ("console_prompt_mixin_attempts", "assistant_message_id"),
@@ -74,14 +77,6 @@ def test_completed_pair_locator_inventory_is_complete_and_stable() -> None:
     assert len(inventory["locators"]) == inventory["count"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "TASK-36510: eight message-locator columns have no leading index, "
-        "so the promotion scans them"
-    ),
-)
 def test_completed_pair_history_gate_meets_large_history_thresholds(
     tmp_path: Path,
 ) -> None:
@@ -96,11 +91,16 @@ def test_completed_pair_history_gate_meets_large_history_thresholds(
     assert report["measurement_order"] == "ABBA"
     assert report["scan_count"] == 0
     assert report["sqlite"]["pragmas_match"] is True
-    assert report["inventory"]["count"] == 30
+    assert report["inventory"]["count"] == 33
     assert all(
         locator["large_rows"] == locator["baseline_rows"] * 100
         for locator in report["distribution"]
     )
-    assert report["fresh_commit"]["passed"] is True
-    assert report["uncertain_retry"]["passed"] is True
+    for name in ("fresh_commit", "uncertain_retry"):
+        result = report[name]
+        assert result["passed"] is True, (
+            f"{name} large p95={result['large']['p95_ms']}ms, "
+            f"paired median={result['paired_delta']['median_ms']}ms, "
+            f"paired p95={result['paired_delta']['p95_ms']}ms"
+        )
     assert report["passed"] is True

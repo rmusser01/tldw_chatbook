@@ -65,6 +65,7 @@ from ...Widgets.ModelArtifacts import (
     ManagedGGUFRuntimeChoiceModal,
     ModelInstallModal,
 )
+from ...Widgets.ModelArtifacts.plan_panel import insufficient_space_recovery
 from ..Lab_Modules.lab_rail_layout import LAB_RAIL_INSPECTOR, LAB_RAIL_LEFT
 from ..Lab_Modules.lab_server_status import (
     LAB_SERVER_SOURCES,
@@ -191,19 +192,6 @@ class _VllmProfileDeleteConfirmationDialog(ConfirmationDialog):
         return super().dismiss(result)
 
 
-def _insufficient_space_recovery(report: object) -> str | None:
-    """Return byte-exact bounded recovery for one ungrantable real plan."""
-
-    from tldw_chatbook.Model_Artifacts.acquisition import PreflightReport
-
-    if type(report) is not PreflightReport or report.sufficient_space:
-        return None
-    return (
-        f"Insufficient space — {report.required_bytes:,} bytes required; "
-        f"{report.free_bytes:,} bytes free. Free space, then select Retry install."
-    )
-
-
 #: (section title, ((view key, label), ...)) in rail order. The view keys are
 #: exactly LLMManagementWindow.view_mapping's keys.
 MODELS_RAIL_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
@@ -308,13 +296,9 @@ class LLMScreen(LabScreen):
         """
         super().__init__(app_instance, "llm", **kwargs)
         self.llm_window: LLMManagementWindow | None = None
-        #: Guards the ``set_interval`` poll below against a screen-level
-        #: recompose: ``on_lab_body_ready()`` fires again on every recompose
-        #: (see ``LabScreen.recompose()``) so it can rebind the
-        #: ``active_view`` watch to the fresh ``LLMManagementWindow``, but
-        #: the poll timer is owned by this screen -- not the recomposed
-        #: body -- so it already survives the teardown; starting a second
-        #: one alongside it would be a real leak.
+        #: The screen owns the timer, so it survives a body recompose.
+        #: Each on_lab_body_ready() must rebind the active_view watch
+        #: to the new window but must start the status poll only once.
         self._status_poll_started = False
         owner = getattr(app_instance, "_vllm_connection_owner", None)
         if type(owner) is not VllmConnectionOwner:
@@ -2030,7 +2014,7 @@ class LLMScreen(LabScreen):
         """Start provisioning only after explicit consent."""
         if not confirmed:
             report = self._model_install_pending_report
-            self._clear_curated_install_state(_insufficient_space_recovery(report))
+            self._clear_curated_install_state(insufficient_space_recovery(report))
             return
         reference = self._model_install_reference
         if reference is not None:
@@ -2344,7 +2328,7 @@ class LLMScreen(LabScreen):
         if isinstance(error, _AudioCppConsentDeclined):
             self._model_install_worker = None
             self._clear_curated_install_state(
-                _insufficient_space_recovery(self._model_install_pending_report)
+                insufficient_space_recovery(self._model_install_pending_report)
             )
             return
         if error is not None:

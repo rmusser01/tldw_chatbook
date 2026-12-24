@@ -23,6 +23,19 @@ if TYPE_CHECKING:
     from tldw_chatbook.Model_Artifacts.acquisition import PreflightReport
 
 
+def insufficient_space_recovery(report: object) -> str | None:
+    """Return byte-exact bounded recovery for one ungrantable real plan."""
+
+    from tldw_chatbook.Model_Artifacts.acquisition import PreflightReport
+
+    if type(report) is not PreflightReport or report.sufficient_space:
+        return None
+    return (
+        f"Insufficient space — {report.required_bytes:,} bytes required; "
+        f"{report.free_bytes:,} bytes free. Free space, then select Retry install."
+    )
+
+
 def _home_relative(path: Path) -> str:
     """Show a path under the home directory as ``~/...``."""
     try:

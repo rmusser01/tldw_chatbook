@@ -35,6 +35,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from tldw_chatbook.Agents.agent_models import (
     RUN_DONE,
     SPAWN_TOOL_NAME,
@@ -195,7 +196,7 @@ def stop_path():
 
 @pytest.fixture()
 def db(tmp_path) -> AgentRunsDB:
-    return AgentRunsDB(tmp_path / "runs.db", client_id="test")
+    return owned_agent_runs_db(tmp_path / "runs.db", client_id="test")
 
 
 # --- the shell tool (the review's finding) -----------------------------------

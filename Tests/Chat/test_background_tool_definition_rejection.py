@@ -32,6 +32,7 @@ from typing import Any
 import pytest
 from loguru import logger
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Chat.test_automatic_provider_budget import resolution as _resolution
 from Tests.Chat.test_automatic_wake_budget import close_rig, queue_result, result_for
 from Tests.Chat.test_console_fleet_wake import _controller_rig, _settle
@@ -240,7 +241,8 @@ async def _wake_run(tmp_path: Path, monkeypatch, selected) -> _Run:
         ProjectInstructionControlState,
     )
 
-    rig = _controller_rig(_ensured(tmp_path))
+    # The goal fixture already owns tmp_path / "runs.db".
+    rig = _controller_rig(_ensured(tmp_path / "wake"))
     _chacha, _app, db, store, session, _gateway, _bridge, controller = rig
     shipped_watch = ConsoleFleetWakeCoordinator._watch_deadline
 
@@ -337,7 +339,6 @@ async def _background_run(
 def _normal_send_card(tmp_path: Path, shape: _Shape) -> str:
     """The same refusal on an ordinary (non-background) Console reply."""
     from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
     tmp_path.mkdir(parents=True, exist_ok=True)
     with _provider(shape) as server:
@@ -348,7 +349,7 @@ def _normal_send_card(tmp_path: Path, shape: _Shape) -> str:
         assistant = store.append_message(
             session.id, role=ConsoleMessageRole.ASSISTANT, content=""
         )
-        runs = AgentRunsDB(tmp_path / "normal-runs.db", client_id="normal")
+        runs = owned_agent_runs_db(tmp_path / "normal-runs.db", client_id="normal")
         try:
             _run_id, outcome = ConsoleAgentBridge(
                 agent_runs_db=runs,

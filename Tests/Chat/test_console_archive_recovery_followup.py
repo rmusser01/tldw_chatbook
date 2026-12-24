@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Chat.test_archive_recovery_operations import (
     recovery_stores as recovery_stores,  # noqa: PLC0414 - pytest fixture export
 )
@@ -74,7 +75,6 @@ from tldw_chatbook.Chat.console_trace_provenance import (
 )
 from tldw_chatbook.Chat.console_trace_runtime import ConsoleTraceBoundaryFactory
 from tldw_chatbook.Chat.local_reasoning import ReasoningReplayPolicy
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.Library.local_library_tool_service import LocalLibraryToolService
 from tldw_chatbook.UI.Console_Modules.wiring import _admit_console_turn_to_runtime
 from Tests.Chat.console_controller_factory import bind_runtime_app
@@ -227,7 +227,7 @@ async def native_followup(recovery_stores, tmp_path):
     )
     await store.hydrate_session_library_policy(source.id)
     gateway = FollowupGateway()
-    runs = AgentRunsDB(tmp_path / "followup-runs.sqlite", "test")
+    runs = owned_agent_runs_db(tmp_path / "followup-runs.sqlite", "test")
     bridge = ConsoleAgentBridge(
         agent_runs_db=runs,
         store=store,

@@ -2,7 +2,7 @@
 
 ADR required: no
 ADR path: N/A
-Reason: Qualify existing policies from ADRs 377–382, 387–388 and 392–398. Reassess if implementation needs a new contract.
+Reason: Qualify existing policies from ADRs 378–382, 387–388, 392–398 and 414. Reassess if implementation needs a new contract.
 
 1. Exercise the seven approved automatic families on two isolated installations with a real authenticated home. Check native records and the supported deletion or archive cycle, including simultaneous operations, Undo and competing changes.
 2. Snapshot the disposable server with its process stopped. Preserve the independent Notes ledger and credentials outside that snapshot. Restore at the original URL after further changes, including confirmed permanent deletion, and check each device for regressions or explicit review.
@@ -10,7 +10,7 @@ Reason: Qualify existing policies from ADRs 377–382, 387–388 and 392–398. 
 
 ## Regression plan
 
-The paired run reproduced three defects within the existing contracts. Retain the owner transaction and receipt guarantees in [ADR-377](../../../backlog/decisions/377-production-sync-owner-transactions.md). Verify keyworded prompt Trash and Media rename on the server. For a Chat conversation first received without a creation time, use the accepted event time common to both replicas. Check that an explicit creation time still takes precedence and that a successor cannot change it. This is a projection bug fix with no schema, conflict rule or wire change.
+The paired run reproduced three defects within the existing contracts. Retain the owner transaction and receipt guarantees in [ADR-414](../../../backlog/decisions/414-production-sync-owner-transactions.md). Verify keyworded prompt Trash and Media rename on the server. For a Chat conversation first received without a creation time, use the accepted event time common to both replicas. Check that an explicit creation time still takes precedence and that a successor cannot change it. This is a projection bug fix with no schema, conflict rule or wire change.
 
 ## Scope and checks
 

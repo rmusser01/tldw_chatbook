@@ -108,6 +108,11 @@ Supported credentials means readable values handled by Chatbook's credential
 owners. Environment variable names are setup hints, not exports of the process
 environment. An unreadable encrypted value is not a usable credential backup.
 Inspect the reported omissions and re-enter missing credentials after recovery.
+A credential that was never saved, such as one for a server or image service you
+have not set up, is not an omission and does not make the backup partial. One that
+was saved there and later removed from the keyring looks the same, so it is not
+listed either. If the keyring is locked or unavailable, as it always is in recovery
+mode, Chatbook cannot tell, and lists every credential it might hold.
 
 ## Inspect and restore separately
 
@@ -248,6 +253,18 @@ Use **Recovery copies** to inspect recorded operations and available recovery
 actions. The permitted action depends on the operation's durable state. Abort is
 available for an untouched replacement; once publication starts, recovery must
 finish or roll back at a safe boundary. Keep the rollback password available.
+
+**Roll back interrupted replacement** refuses when Chatbook cannot read back the CalDAV
+password it saved for the previous Calendar, and that calendar still has a non-empty
+`-wal` file, for example after a crash. The password may have been changed or removed
+since, or access to it declined. The app shows only a general recovery message.
+
+1. Unlock the system password store, allow Chatbook to read it, and try again.
+2. If it still refuses, choose **Finish recovery** if it is offered. The recovery copy
+   of your previous data is kept.
+3. **Finish recovery** also refuses if the backup being restored includes the same
+   CalDAV password. Recovery can then continue only after the old password entry is
+   put back.
 
 Recovery copies remain until explicit deletion. Deleting a copy removes that
 later-rollback option; the UI asks for acknowledgement and protects copies needed
@@ -494,3 +511,82 @@ the [Python encryption correction](superpowers/specs/2026-09-12-python-backup-en
 and [release qualification plan](superpowers/plans/2026-09-07-backup-recovery-06-release-evidence.md).
 The [cross-platform correction](superpowers/specs/2026-09-12-cross-platform-backup-correction.md)
 updates the platform operations without changing those recovery workflows.
+
+## Legacy mobile history consolidation
+
+Legacy `--serve` mobile sessions stored history under `<user_data_dir>/mobile`.
+Shared Console ownership (ADR-244) consolidates that history into the canonical
+profile stores before cutover. Always preview first:
+
+```bash
+python -m tldw_chatbook.Backup_Recovery consolidate-mobile \
+  --source-config /absolute/source/config.toml \
+  --target-config /absolute/target/config.toml --preview
+```
+
+Preview is read-only: it reports the physical legacy source, canonical
+destination, record counts, identity conflicts, artifact dependencies, and
+backup scope without mutating or creating databases. Normal backups include
+recognized legacy stores and qualified referenced artifacts; unknown files,
+unsupported schemas, missing dependencies, or unsafe aliases block capture.
+Historical note file locators remain admitted database metadata without
+capturing external files or activating Notes Sync.
+
+### Pre-write refusals and imported history quarantine
+
+Preflight refuses profiles containing histories that cannot be safely mapped
+without forging native provenance:
+
+- Populated detached traces whose deleted original conversation cannot be proved
+  (empty detached traces and proved original conversations are supported).
+- Calls recorded as `post_dispatch_promoted` through the Voice authorization path.
+- Unresolved physical Git/worktree change-tracking snapshot dependencies (failed
+  snapshots with recorded errors remain readable without opening Git).
+- Unsupported populated legacy portrait, review-boundary, or prompt-mixin tables.
+
+When a profile is refused, keep the original stores and recovery captures intact;
+do not edit provenance flags or use an older binary to bypass validation.
+
+After consolidation, imported automatic-work and execution authority remains
+quarantined under immutable holds:
+
+- Imported unfinished responses remain visible read-only; validated imported
+  dispatch checkpoints support explicit `Discard` (retaining the user message so
+  a fresh manual Send can follow) without releasing execution holds. Imported
+  checkpoint-free continuations remain paused history.
+- Explicit Goal `Remove payloads` can erase local private Goal bodies when
+  complete committed receipts prove unsettled facts are imported history, while
+  keeping accounting identity, tombstones, holds, and receipts intact.
+- Imported linked notes appear on startup as paused candidates requiring explicit
+  migration review (`import_review_required`) without activating file sync.
+
+### Applying consolidation and recovering interrupted runs
+
+Close all Chatbook instances using the source or target profile before applying.
+For a brand-new canonical configuration, start Chatbook once with `--config` and
+exit cleanly so required canonical owners exist before previewing.
+
+```bash
+python -m tldw_chatbook.Backup_Recovery consolidate-mobile \
+  --source-config /absolute/source/config.toml \
+  --target-config /absolute/target/config.toml --apply
+python -m tldw_chatbook.Backup_Recovery recover OPERATION_ID
+python -m tldw_chatbook.Backup_Recovery recover OPERATION_ID --finish --ask-password
+```
+
+Apply prints a fresh preview, asks you to type `consolidate`, and prompts for a
+new encrypted rollback-archive password (keep it in case recovery is needed).
+Pass the same `--control-root` before the subcommand when using a custom control
+root. Pre-cutover rollback (`recover OPERATION_ID --rollback --ask-password`,
+only when offered) restores the authenticated canonical pre-import snapshot,
+retains displaced current objects, and leaves legacy source files untouched.
+After committed cutover, restoring a retained canonical copy uses a fresh native
+replacement review and Safety Copy.
+
+Public start and recovery share a fixed 4 GiB cumulative materialization
+allowance coupled to the native 16 MiB proof allowance, and ordinary post-cutover
+checks (`require_mobile_cutover`) use a 64 MiB allowance with live read-only
+SQLite transactions so concurrent `--serve` writes do not block cutover
+verification. Preview and maintenance retain strict copy checks. See the
+[qualification summary](superpowers/qa/2026-10-25-shared-console-mobile-supervision/README.md)
+for verified software scope and release limits.

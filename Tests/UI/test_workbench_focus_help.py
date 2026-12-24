@@ -6,6 +6,7 @@ from textual.binding import Binding
 
 from Tests.app_module_patches import set_app_global
 from Tests.UI.app_factory import _build_test_app
+from Tests.private_profile import private_profile_test
 from tldw_chatbook import app as app_module
 from tldw_chatbook.UI.Workbench.focus import WorkbenchFocusRegistry
 from tldw_chatbook.UI.Workbench.help import WorkbenchHelpPanel, WorkbenchHelpState
@@ -124,7 +125,8 @@ def test_console_help_map_covers_the_full_keyboard_vocabulary():
 
 
 @pytest.mark.asyncio
-async def test_help_panel_renders_body_and_close_button():
+@private_profile_test
+async def test_help_panel_renders_body_and_close_button(request: pytest.FixtureRequest):
     app = _build_test_app()
     app.app_config["_first_run"] = False
 
@@ -153,7 +155,8 @@ async def test_help_panel_renders_body_and_close_button():
 
 
 @pytest.mark.asyncio
-async def test_help_panel_escape_dismisses():
+@private_profile_test
+async def test_help_panel_escape_dismisses(request: pytest.FixtureRequest):
     app = _build_test_app()
     app.app_config["_first_run"] = False
 
@@ -178,7 +181,8 @@ async def test_help_panel_escape_dismisses():
 
 
 @pytest.mark.asyncio
-async def test_help_panel_second_f1_dismisses():
+@private_profile_test
+async def test_help_panel_second_f1_dismisses(request: pytest.FixtureRequest):
     """task-4023 AC#4 (RC-10): F1 must toggle the help closed. Live at
     HEAD a second F1 left the panel open -- the app-level F1 delegate
     finds no ``action_show_workbench_help`` on the panel screen itself,
@@ -236,7 +240,8 @@ async def test_generic_help_fallback_lists_screen_bindings():
 
 
 @pytest.mark.asyncio
-async def test_generic_help_fallback_uses_app_bindings_when_screen_has_none():
+@private_profile_test
+async def test_generic_help_fallback_uses_app_bindings_when_screen_has_none(request: pytest.FixtureRequest):
     """A screen with no BINDINGS still gets truthful help from the app layer."""
     app = _build_test_app()
     app.app_config["_first_run"] = False

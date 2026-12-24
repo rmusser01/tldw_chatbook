@@ -226,21 +226,20 @@ async def _poll_evidence_header(console, pilot, store, identity, category, expec
     from Tests.UI.test_console_endpoint_discovery import _rail_text
 
     owner = shared_connection_evidence(lambda: console.app)
-    for _ in range(10):
-        await _fresh_readiness_display(console, pilot)
-        before = _rail_text(console, "#workbench-header-status")
-        # A repaint during warmup may have shown the last deferred result.
-        # Give that poll a different real result before testing the transition again.
-        outcome = "timeout" if before == expected else category
-        assert store.settle(
-            store.begin(identity), ProviderProbeResult("unreachable", (), outcome)
-        )
-        version = owner.version
+    await _fresh_readiness_display(console, pilot)
+    assert store.settle(
+        store.begin(identity), ProviderProbeResult("unreachable", (), category)
+    )
+    version = owner.version
+    # The timer is stopped. Retry the same evidence after a deferred tick
+    # without replacing it or invalidating the readiness display again.
+    for _ in range(100):
         console._poll_console_credential_readiness()
         status = _rail_text(console, "#workbench-header-status")
         snapshot = console._console_credential_snapshot
-        if before != expected and snapshot is not None and snapshot[-1] == version:
+        if snapshot is not None and snapshot[-1] == version:
             return status
+        await pilot.pause(0.02)
     pytest.fail(
         f"The credential poll never delivered {expected!r}; last header: {status!r}"
     )

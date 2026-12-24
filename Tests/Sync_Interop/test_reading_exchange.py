@@ -240,3 +240,33 @@ async def test_locally_retired_bookmark_counts_once_when_the_home_copy_survives(
         owner, SimpleNamespace(request=request), **SCOPE, check=lambda: None
     )
     assert result.held == 1 and result.sent == result.received == 0
+
+
+@pytest.mark.asyncio
+async def test_reading_transport_limits_requests_to_product_sync_and_maps_conflict():
+    import httpx
+
+    from tldw_chatbook.Sync_Interop.reading_exchange import ReadingTransport
+    from tldw_chatbook.tldw_api import TLDWAPIClient
+
+    calls = []
+
+    def serve(request):
+        calls.append((request.method, request.url.path))
+        return httpx.Response(409, json={"detail": "changed"})
+
+    api = TLDWAPIClient("https://home.test")
+    transport = ReadingTransport(api)
+    async with httpx.AsyncClient(
+        base_url=api.base_url, transport=httpx.MockTransport(serve)
+    ) as api._client:
+        with pytest.raises(ReadingConflict):
+            await transport.request("POST", "/api/v1/sync/reading/scan", json=SCOPE)
+        for method, path in (
+            ("DELETE", "/api/v1/sync/reading/scan"),
+            ("POST", "/api/v1/devices"),
+            ("GET", "https://elsewhere.invalid/api/v1/sync/reading/readiness"),
+        ):
+            with pytest.raises(ValueError):
+                await transport.request(method, path)
+    assert calls == [("POST", "/api/v1/sync/reading/scan")]

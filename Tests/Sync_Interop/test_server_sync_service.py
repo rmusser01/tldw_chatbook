@@ -1046,6 +1046,53 @@ class ReservationClient(FakeSyncClient):
 
 
 @pytest.mark.asyncio
+async def test_enrollment_rechecks_the_bound_account_before_registering(tmp_path):
+    from contextlib import contextmanager
+
+    from tldw_chatbook.Sync_Interop.sync_state import SyncV2EnrollmentError
+
+    initial = ReservationClient(
+        capabilities_response={
+            "compatibility_flags": {"manual_profile_reservation_v1": True},
+            "domains": ["notes.note"],
+            "encryption": {"policy": "server_trusted_v1", "ready": True},
+            "encryption_policies": ["server_trusted_v1"],
+        }
+    )
+    replacement = ReservationClient()
+    provider = Mock()
+    provider.build_client.return_value = initial
+    released = []
+
+    @contextmanager
+    def changed_account(profile, principal):
+        assert (profile, principal) == ("server-a", "user-a")
+        try:
+            yield replacement
+        finally:
+            released.append(True)
+
+    provider.sync_client_for_principal = changed_account
+    service = ServerSyncService(
+        client=None,
+        client_provider=provider,
+        state_repository=SyncStateRepository(tmp_path / "sync_state.db"),
+    )
+    with pytest.raises(SyncV2EnrollmentError, match="account changed"):
+        await service.run_v2_dry_run(
+            server_profile_id="server-a",
+            authenticated_principal_id="user-a",
+            workspace_scope="workspace-default",
+            display_name="Laptop",
+            encryption_policy="server_trusted_v1",
+            enrollment_only=True,
+        )
+    assert released == [True]
+    assert initial.calls == [("get_sync_v2_capabilities",)]
+    assert not replacement.calls
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "encryption, policies, available",
     [

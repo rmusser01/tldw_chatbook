@@ -79,7 +79,7 @@ ChatApprovalCard.ds-approval-card {
    fr-inside-flex bug this block already documents, and left at the default
    it balloons to the card height and takes the args line off screen. */
 .approval-row, .approval-row-controls {height:auto;min-height:$ds-size-1;width:$ds-width-fill;}
-.approval-row-header,.approval-row-args{width:$ds-width-fill;}
+.approval-row-header,.approval-row-profile,.approval-row-args{width:$ds-width-fill;}
 .approval-row-full-command{width:$ds-width-fill;height:$ds-size-6;min-height:$ds-size-3;}
 /* task-32278: the row's reason line (why this is asking -- the visible
    replacement for the old header tooltip) and its scope line (what the
@@ -93,10 +93,17 @@ ChatApprovalCard.ds-approval-card {
    ellipsize -- `SelectCurrent` is `height: auto` and its `Static#label`
    wraps -- so a label one cell over grows the control instead of clipping:
    "Always allow this exact input" measured FOUR lines tall at width 26.
-   The labels are short now (longest: "Always · these args", 19); 27 is
-   19 + 8, and `Tests/UI/test_chat_approval_card.py` reads this number back
+   The labels are short now (longest: "All shell: this chat", 20); 28 is
+   20 + 8, and `Tests/UI/test_chat_approval_card.py` reads this number back
    out of this file so the two cannot drift apart again. */
 .approval-row-decision{width:$ds-approval-decision-width;}
+/* The open menu explains each choice; at the control's own width those lines
+   wrap and push Deny below the fold. */
+.approval-row-decision > SelectOverlay {
+  width: auto;
+  max-width: $ds-size-76;
+  constrain: inside inside;
+}
 
 /* Let each folder action use its label width without indexing every Button. */
 .folder-access-button {
@@ -162,7 +169,12 @@ ChatApprovalCard.ds-approval-card {
   height: auto;
   width: $ds-width-fill;
 }
+#approval-title {
+  text-style: $ds-text-strong;
+}
 #approval-request-summary:focus {
+  /* One row tall: the global focus outline would paint over the text. */
+  outline: none;
   background: $ds-focus-bg;
 }
 .approval-more-options {
@@ -244,4 +256,23 @@ ChatApprovalCard.ds-approval-card {
     min-width: $ds-size-0;
     padding: $ds-space-0 $ds-space-1;
     color: $ds-text-primary;
+}
+
+.approval-review-tools {
+  width: $ds-width-fill;
+  height: auto;
+}
+.approval-review-tools ApprovalActionButton {
+  width: auto;
+  min-width: $ds-size-0;
+  padding: $ds-space-0 $ds-space-1;
+}
+.approval-row-header {
+  text-style: $ds-text-strong;
+}
+/* Untrusted request text: the bar marks every painted line, wrapped ones
+   included, so it cannot pass for the card's own copy. */
+.approval-row-request {
+  border-left: thick $ds-grid-line;
+  padding: $ds-space-0 $ds-space-1;
 }

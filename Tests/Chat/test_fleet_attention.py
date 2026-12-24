@@ -36,6 +36,7 @@ import time
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Chat.test_child_run_scope_ordering import _survivor_bridge
 from Tests.Chat.test_console_agent_bridge import (
     _fence,
@@ -242,9 +243,8 @@ async def test_a_child_that_finishes_inside_its_turn_marks_and_toasts_nothing(
         from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
         from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
         from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
-        from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
-        db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
+        db = owned_agent_runs_db(tmp_path / "runs.db", client_id="t")
         store = ConsoleChatStore()
         session = store.ensure_session()
         store.append_message(session.id, role=ConsoleMessageRole.USER, content="hi")
@@ -587,10 +587,9 @@ def test_native_attention_returns_only_its_new_worker_handles(tmp_path, mode):
     from tldw_chatbook.Chat.console_activity_receipts import (
         ConsoleActivityReceiptService,
     )
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
     chacha = CharactersRAGDB(str(tmp_path / "attention.sqlite"), client_id="attention")
-    runs = AgentRunsDB(tmp_path / "attention-runs.sqlite")
+    runs = owned_agent_runs_db(tmp_path / "attention-runs.sqlite")
     app = _AppStub(chacha)
     receipts = ConsoleActivityReceiptService(runs, app.conversation_local_marks_service)
     if mode == "lazy":
@@ -789,10 +788,9 @@ def _native_attention_close_failure(root):
         ConsoleActivityReceiptService,
     )
     from tldw_chatbook.Chat.console_agent_bridge import FleetDrainFanout
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
     database = CharactersRAGDB(str(root / "failed-close.sqlite"), client_id="close")
-    runs = AgentRunsDB(root / "failed-close-runs.sqlite")
+    runs = owned_agent_runs_db(root / "failed-close-runs.sqlite")
     app = _AppStub(database)
     receipts = ConsoleActivityReceiptService(runs, app.conversation_local_marks_service)
     consumer = ConsoleFleetAttentionConsumer(app, loop=None, receipt_service=receipts)

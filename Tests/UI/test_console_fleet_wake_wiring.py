@@ -104,14 +104,16 @@ async def test_no_tab_sync_before_the_mount_claim_consumes_the_active_chats_wake
 
     app = _build_test_app()
     marks = _attach_real_dbs(app, tmp_path)
-    store = ensure_console_runtime(app).ensure_chat_store()
+    runtime = ensure_console_runtime(app)
+    store = runtime.ensure_chat_store()
     session = store.ensure_session()
     store.append_message(
         session.id, role=ConsoleMessageRole.USER, content="Research", persist=True
     )
     cid = session.persisted_conversation_id
     assert cid
-    runs = AgentRunsDB(Path(app.chachanotes_db.db_path).parent / "agent_runs.db")
+    path = Path(app.chachanotes_db.db_path).parent / "agent_runs.db"
+    runs = AgentRunsDB(path, execution_owner=runtime.ensure_execution_owner(path))
     try:
         parent = runs.create_run(conversation_id=cid, agent_kind="primary")
         runs.set_status(parent, "done", "turn final")

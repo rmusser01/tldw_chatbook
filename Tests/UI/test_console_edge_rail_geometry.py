@@ -242,8 +242,11 @@ async def test_live_resize_reasserts_edge_ownership_and_preserves_rail_intent() 
         assert initial_state.preferred_right_open
 
         collapse = screen.query_one("#console-context-rail-collapse")
-        collapse.focus()
+        # Start the resize with focus established. Widget.focus() queues
+        # this on the app loop and can race the first band crossing.
+        screen.set_focus(collapse)
         await pilot.pause()
+        assert pilot.app.focused is collapse
         checks = [_assert_edge_owned_workbench(screen)]
 
         for width, height in ((120, 30), (100, 30), (100, 24)):
@@ -263,6 +266,11 @@ async def test_live_resize_reasserts_edge_ownership_and_preserves_rail_intent() 
 
         reveal = screen.query_one("#console-context-rail-open")
         assert reveal.display
+        # The real resize handler uses Widget.focus(). Let that queued
+        # handoff finish without assigning focus on the test's behalf.
+        deadline = time.monotonic() + 2.0
+        while pilot.app.focused is None and time.monotonic() < deadline:
+            await pilot.pause(0.01)
         assert pilot.app.focused is reveal
         assert checks == [(150, 30), (120, 30), (100, 30), (100, 24)]
 
@@ -397,7 +405,7 @@ async def test_focus_paint_clears_when_focus_becomes_none(
 
 @pytest.mark.asyncio
 async def test_native_widget_blur_repaints_the_actual_focus_successor() -> None:
-    """Widget.blur advances focus; paint must follow rather than clear blindly."""
+    """Native blur repaints both successors from the Inspector to the transcript."""
     async with make_console_pilot(size=(160, 45)) as pilot:
         screen = pilot.app.screen
         reveal = screen.query_one("#console-inspector-rail-open")
@@ -408,12 +416,21 @@ async def test_native_widget_blur_repaints_the_actual_focus_successor() -> None:
         geometry = _geometry_snapshot(screen)
         hits = _hit_snapshot(screen)
 
-        # TASK-45500.2: ConsoleRailHandle is focusable directly ahead of its inner
-        # open button in the focus chain, so blurring the handle itself advances
-        # focus to its immediate predecessor (the transcript).
-        handle.focus()
+        screen._ensure_console_workbench_targets_focusable()
+        assert handle.focusable
+        reveal.focus()
         await pilot.pause()
+        assert pilot.app.focused is reveal
+        reveal.blur()
+        await pilot.pause()
+
+        # The collapsed Inspector is a native pane stop before its open button.
+        assert pilot.app.focused is handle
         assert handle.has_class("console-edge-region-focused")
+        assert reveal.styles.text_style.bold
+        assert reveal.styles.text_style.underline
+        assert not transcript_region.has_class("console-transcript-region-focused")
+
         handle.blur()
         await pilot.pause()
 

@@ -10,7 +10,6 @@ import contextlib
 from functools import partial
 import inspect
 import json
-import os
 from pathlib import Path
 import re
 import threading
@@ -60,7 +59,6 @@ from ..Navigation.pending_handoff_store import (
 from ..Navigation.conversation_settings_navigation import (
     ConsoleSettingsReturnTarget,
     ConversationSettingsReturnIntent,
-    ConversationSettingsReturnOutcome,
     ProviderSettingsNavigationTarget,
 )
 from ..Navigation.screen_state_store import ConsolePromptTargetProjection
@@ -344,10 +342,6 @@ from ...Chat.console_chat_models import (
     derive_console_session_title,
 )
 from tldw_chatbook.Utils.character_display_text import sanitize_character_display_label
-from ...Utils.os_notifications import (
-    normalize_console_os_notifications,
-    send_os_notification,
-)
 from ...Chat.console_session_settings import (
     ConsoleSessionSettings,
     ConsoleSettingsReadiness,
@@ -550,9 +544,9 @@ from ...Widgets.Chat_Widgets.chat_task_cards import ChatTaskCards
 from ...Widgets.Chat_Widgets.watchlists_operation_card import (
     WatchlistsOperationCard,
 )
+from ...Widgets import Console as console_widgets
 from ...Widgets.Console import (
     ConsoleBoundedSection,
-    ConsoleCitationSourcesModal,
     ConsoleComposerBar,
     ConsoleComposerUndoHistory,
     ConsoleDraftStash,
@@ -641,9 +635,6 @@ from ...Widgets.Console.console_selection_menu import (
     selection_menus_on_screen,
 )
 from ...Widgets.Console import console_project_instructions as project_instruction_ui
-from ...Widgets.Console.console_citation_sources_modal import (
-    selected_valid_evidence_ordinals,
-)
 from ...Widgets.Console.console_generation_card import generation_card_signature
 from ...Widgets.Console.console_video_card import video_card_signature
 from ...Library.library_rag_state import (
@@ -667,10 +658,6 @@ from ...Widgets.Console.console_status_chips import (
 from ...Widgets.Console.console_retrieval_scope_row import (
     ROW_ID as CONSOLE_RETRIEVAL_SCOPE_ROW_ID,
 )
-from ...Widgets.Console.console_character_picker_modal import (
-    ConsoleCharacterChoice,
-    ConsoleCharacterPickerModal,
-)
 from ...Widgets.Console.console_composer_menu_modal import (
     ACTION_GENERATE_CAPTION,
     ACTION_SIDE_QUESTION,
@@ -687,7 +674,6 @@ from ...Widgets.Console.console_composer_menu_modal import (
     ACTION_UNDO_PROMPT_IMPROVEMENT,
     ConsoleComposerMenuModal,
 )
-from ...Widgets.Console.console_scope_picker_modal import ConsoleScopePickerModal
 from ...Widgets.Console.console_setup_modal import (
     CONSOLE_SETUP_MODAL_DETECTED_WORKBENCH_ACTION,
     CONSOLE_SETUP_MODAL_LOOK_AGAIN_WORKBENCH_ACTION,
@@ -945,6 +931,7 @@ CONSOLE_FOCUS_PANE_FOR_WIDGET = {
     "console-workbench-header": "console-native-composer",
     "console-control-bar": "console-native-composer",
     "console-attachment-block": "console-native-composer",
+    "console-dispatch-recovery": "console-native-composer",
     "console-status-chips": "console-transcript-surface",
     "console-transcript-region": "console-transcript-surface",
     "console-context-rail-handle": "console-left-rail",
@@ -3410,11 +3397,13 @@ class ChatScreen(BaseAppScreen):
         session_id: str,
         settings_revision: int,
         _on_transfer_committed: Callable[[], bool] | None = None,
+        _retry_owner_current: Callable[[], bool] | None = None,
     ) -> bool:
         """Transfer the exact retained draft to a restored modal when safe."""
         modal_contract = _conversation_settings_modal_module()
         snapshot = getattr(self, "_suspended_conversation_settings", None)
         store = self._ensure_console_chat_store()
+        selection_epoch = store.active_session_epoch()
 
         def may_push() -> bool:
             """Revalidate exact source, token, snapshot, and session ownership."""
@@ -3425,6 +3414,7 @@ class ChatScreen(BaseAppScreen):
                 or getattr(self, "_suspended_conversation_settings_token", None)
                 != request_token
                 or store.active_session_id != session_id
+                or store.active_session_epoch() != selection_epoch
                 or not self._owns_console_screen_stack()
             ):
                 return False
@@ -3434,7 +3424,7 @@ class ChatScreen(BaseAppScreen):
                     store,
                     session_id,
                     settings_revision,
-                )
+                ) and (_retry_owner_current is None or _retry_owner_current())
             except KeyError:
                 return False
 
@@ -3666,13 +3656,21 @@ class ChatScreen(BaseAppScreen):
             from ..Console_Modules.provider_return import consume_provider_return
 
             consume_provider_return(self)  # TASK-33008.1: a recovery's return.
-        if (
-            self._conversation_settings_return_restore_in_progress
-            or self._pending_conversation_settings_return_target is None
-            or not self.is_mounted
-            or not self._owns_console_screen_stack()
-        ):
+        if self._conversation_settings_return_restore_in_progress:
             return
+        target = self._pending_conversation_settings_return_target
+        if target is None or not self.is_mounted or not self._owns_console_screen_stack():
+            return
+        fenced = self._conversation_settings_return_selection_fence
+        if (
+            fenced is not None
+            and fenced[0] is target
+            and fenced[1].same_visit(self._current_console_attach_visit())
+        ):
+            # A queued mount/resume callback cannot retake this same draft
+            # after a newer chat selection during its first restoration.
+            return
+        self._conversation_settings_return_selection_fence = None
         self._conversation_settings_return_restore_in_progress = True
         self.run_worker(
             self._restore_claimed_conversation_settings_return(),
@@ -3791,7 +3789,9 @@ class ChatScreen(BaseAppScreen):
                 return
             store = self._ensure_console_chat_store()
             prior_active_session_id = store.active_session_id
-            if store.active_session_id != target.session_id:
+            session_epoch = store.active_session_epoch()
+            visit = self._current_console_attach_visit()
+            if prior_active_session_id != target.session_id:
                 try:
                     store.switch_session(target.session_id)
                 except KeyError:
@@ -3804,16 +3804,48 @@ class ChatScreen(BaseAppScreen):
                     )
                     return
                 switched_session = True
-                selected_active_session_epoch = store.active_session_epoch()
+                selected_active_session_epoch = session_epoch = store.active_session_epoch()
                 self._session._bind_composer_to_active_session(focus=False)
                 await self._sync_native_console_chat_ui()
-            restored = await self._reopen_suspended_console_settings(
+            reopen = partial(
+                self._reopen_suspended_console_settings,
                 token,
                 session_id=target.session_id,
                 settings_revision=target.settings_revision,
                 _on_transfer_committed=commit_transfer,
             )
+            revision = store.session_settings_revision(target.session_id)
+            origin = store.capture_console_settings_origin(target.session_id)
+
+            def retry_owner_current() -> bool:
+                return (
+                    claim is not None
+                    and handoffs.is_current_claim(claim)
+                    and self._pending_conversation_settings_return_target is target
+                    and self._suspended_conversation_settings is snapshot
+                    and self._suspended_conversation_settings_token == token
+                    and self._owns_console_screen_stack()
+                    and visit.can_complete(self._current_console_attach_visit())
+                    and store.active_session_epoch() == session_epoch
+                    and store.capture_console_settings_origin(target.session_id) == origin
+                    and store.session_settings_revision(target.session_id) != revision
+                    and settings_revision_held(self._session, store, target.session_id, revision)
+                )
+
+            restored = False
+            if not switched_session or (
+                store.active_session_epoch() == session_epoch
+                and visit.can_complete(self._current_console_attach_visit())
+            ):
+                restored = await reopen()
+            if not restored and retry_owner_current():
+                restored = await reopen(_retry_owner_current=retry_owner_current)
             if not restored:
+                if (
+                    self._pending_conversation_settings_return_target is target
+                    and store.active_session_epoch() != session_epoch
+                ):
+                    self._conversation_settings_return_selection_fence = (target, visit)
                 handoffs.release(claim)
                 await restore_prior_session_if_still_owned()
                 return
@@ -3916,48 +3948,14 @@ class ChatScreen(BaseAppScreen):
         snapshot: "ConsoleSettingsDraftSnapshot",
     ) -> None:
         """Mount fixed return copy beside, not inside, canonical readiness."""
+        from ..Console_Modules.provider_return import mount_conversation_settings_return_status
 
-        modal = self.app.screen_stack[-1]
-        if not isinstance(
-            modal,
+        await mount_conversation_settings_return_status(
+            self,
+            target,
+            snapshot,
             _conversation_settings_modal_module().ConsoleSettingsModal,
-        ):
-            return
-        outcome_copy = {
-            ConversationSettingsReturnOutcome.CREDENTIAL_SAVED: (
-                "Credential saved — checking readiness"
-            ),
-            ConversationSettingsReturnOutcome.PROVIDER_SETTINGS_SAVED: (
-                "Provider settings saved — checking readiness"
-            ),
-            ConversationSettingsReturnOutcome.WITHOUT_SAVING: (
-                "Returned without saving — readiness unchanged"
-            ),
-        }[target.outcome]
-        readiness = get_provider_readiness(
-            snapshot.settings.provider,
-            self._provider_readiness_app_config(),
-            background_credentials=True,
-        )
-        recovery_copy = ""
-        if (
-            not readiness.ready
-            and readiness.env_var
-            and not os.environ.get(readiness.env_var)
-        ):
-            recovery_copy = (
-                f"Export {readiness.env_var}, then relaunch Chatbook before sending."
-            )
-        status = Static(
-            "\n".join(line for line in (outcome_copy, recovery_copy) if line),
-            id="console-settings-return-status",
-            classes="console-settings-modal-row",
-            markup=False,
-        )
-        readiness_widget = modal.query_one("#console-settings-readiness", Static)
-        await modal.query_one("#console-settings-modal").mount(
-            status,
-            before=readiness_widget,
+            get_provider_readiness,
         )
 
     def _global_chat_display_name(self) -> str:
@@ -7018,6 +7016,9 @@ class ChatScreen(BaseAppScreen):
         None
     )
     _conversation_settings_return_restore_in_progress: bool = False
+    _conversation_settings_return_selection_fence: (
+        tuple[ConsoleSettingsReturnTarget, ConsoleAttachVisit] | None
+    ) = None
     _pending_console_provider_return: object | None = None  # provider_return.py
 
     _console_attach_reconciled: bool = False
@@ -7250,6 +7251,7 @@ class ChatScreen(BaseAppScreen):
         # 0.2s tick above stops as soon as a run leaves an active status.
         self._console_sync_in_progress = False
         self._console_sync_requested = False
+        self._console_sync_suspended = False
         self._console_session_tabs_sync_lock = asyncio.Lock()
         self._console_session_tabs_sync_calls = 0
         self._console_attach_reconciled = False
@@ -10732,12 +10734,9 @@ class ChatScreen(BaseAppScreen):
         from ..Console_Modules.config_sync import run_console_config_sync
 
         def sync() -> None:
-            # task-32804.3: build readiness inside the derivation scope so the
-            # per-tick config reads share ONE app_config admission instead of six
-            # (~49 ms -> ~8 ms/tick). The (revision, status) gate is preserved
-            # exactly -- status() reports a credential's time-based expiry with no
-            # revision bump, so gating on the revision alone would leave the send
-            # controls stale; both signals stay in the snapshot.
+            # TASK-32804.3: share one config admission across readiness reads.
+            # Retain both expiry status and revision in the snapshot, as in
+            # the pre-gate above; a revision alone misses time-based expiry.
             with _workspace_build_scope(self), self._console_derivation_scope():
                 # TASK-33005.2/.5: a test settled on any surface refreshes once. Read
                 # before the build: a switcher probe settles off-thread mid-build.
@@ -10888,6 +10887,8 @@ class ChatScreen(BaseAppScreen):
             session.title,
             max_characters=500,
         )
+        from .chat_screen import ConsoleScopePickerModal
+
         target_label = title or "this conversation"
         media_lister, notes_lister, tag_lister = (
             self._retrieval._console_scope_picker_listers()
@@ -11225,6 +11226,8 @@ class ChatScreen(BaseAppScreen):
             return
         if not self._console_may_open_dialog():  # TASK-34720: one dialog
             return
+        from .chat_screen import ConsoleCharacterPickerModal
+
         self.app.push_screen(
             ConsoleCharacterPickerModal(
                 options=options,
@@ -11236,7 +11239,7 @@ class ChatScreen(BaseAppScreen):
         )
 
     def _apply_console_character_choice(
-        self, choice: "ConsoleCharacterChoice | None"
+        self, choice: "console_widgets.ConsoleCharacterChoice | None"
     ) -> None:
         """Route the picker result to a swap or a new character session."""
         if choice is None:
@@ -12493,11 +12496,8 @@ class ChatScreen(BaseAppScreen):
                 not rail_state.right_open and not rail_state.single_pane,
             ),
         )
-        # TASK-25888: track whether this sync moves PANE-level geometry --
-        # a rail or handle actually shown/hidden, or the main column minimum
-        # actually changing. Ground truth is read from the DOM rather than a
-        # shadow variable, so a sync that re-applies the current state never
-        # miscounts as a change.
+        # TASK-25888: compare live DOM visibility and the main minimum, so
+        # reapplying the current pane geometry does not count as a change.
         pane_changed = False
         for selector, visible in targets:
             try:
@@ -12527,12 +12527,9 @@ class ChatScreen(BaseAppScreen):
             if main_column.styles.min_width != min_width_before:
                 pane_changed = True
 
-        # TASK-25888: scope the repaint to what actually moved. The
-        # unconditional whole-screen refresh(layout=True) here cost ~61ms of
-        # relayout plus ~39ms of full render per click on this ~500-widget
-        # screen, and 54-62KB of terminal output -- for a SECTION toggle,
-        # whose geometry changes entirely inside one rail. Only a pane-level
-        # change resizes the main column and needs the screen pass.
+        # TASK-25888: only pane geometry needs a full-screen pass. A section
+        # toggle's unconditional pass cost ~61ms layout + ~39ms render and
+        # 54-62KB output on this ~500-widget screen; refresh only its rails.
         if pane_changed:
             self.refresh(layout=True)
         else:
@@ -12549,6 +12546,17 @@ class ChatScreen(BaseAppScreen):
     ) -> None:
         """Apply rail visibility only when the visible rail state changes."""
         if rail_state == self._last_console_rail_state:
+            return
+        try:
+            for selector in (
+                "#console-left-rail",
+                "#console-right-rail",
+                "#console-context-rail-handle",
+                "#console-inspector-rail-handle",
+                "#console-main-column",
+            ):
+                self.query_one(selector)
+        except QueryError:
             return
         previous = self._last_console_rail_state
         handles_only = console_rail_handle_copy_only_changed(previous, rail_state)
@@ -12881,14 +12889,23 @@ class ChatScreen(BaseAppScreen):
         Returns:
             False if a title-bearing tray is no longer mounted.
         """
-        for selector in ("#console-workspace-context", "#console-workspaces-context"):
-            try:
-                tray = self.query_one(selector, ConsoleWorkspaceContextTray)
-            except (NoMatches, QueryError):
-                return False
-            if not await tray.wait_for_publication():
-                return False
-        return True
+        try:
+            trays = tuple(
+                self.query_one(selector, ConsoleWorkspaceContextTray)
+                for selector in (
+                    "#console-workspace-context",
+                    "#console-workspaces-context",
+                )
+            )
+        except (NoMatches, QueryError):
+            return False
+        while True:
+            for tray in trays:
+                if not await tray.wait_for_publication():
+                    return False
+            # One tray may rebuild while the other receipt is pending.
+            if all(tray.has_current_publication() for tray in trays):
+                return True
 
     async def _sync_console_legacy_workspace_context_aliases(self) -> None:
         """Expose transitional legacy new-conversation control while grouped browser is active."""
@@ -14741,6 +14758,9 @@ class ChatScreen(BaseAppScreen):
 
     def compose_content(self) -> ComposeResult:
         """Compose the chat content."""
+        # Cached presentation belongs to the widget tree being replaced.
+        self._last_console_rail_state = None
+        self._last_console_workspace_width_band = None
         pending_launch = self._consume_pending_console_launch()
         control_state = self._build_console_control_state(pending_launch)
         staged_context_state = self._build_console_staged_context_state(pending_launch)
@@ -14748,9 +14768,7 @@ class ChatScreen(BaseAppScreen):
         workspace_context_state = (
             self._workspace._build_console_workspace_context_state()
         )
-        # task-10: built once, shared verbatim by the header's "Scope" chip
-        # and the Inspector's retrieval-scope row below -- one zero-DB
-        # state, two renderers.
+        # task-10: one zero-DB scope state feeds the header and Inspector.
         retrieval_scope_state = self._retrieval._build_console_retrieval_scope_state()
         available_columns = self._console_rail_available_columns()
         rail_state = self._build_console_rail_state(
@@ -15126,6 +15144,7 @@ class ChatScreen(BaseAppScreen):
                     tools_open=rail_state.tools_open,
                     tools_snapshot=inspector_data.current_tools_snapshot(self),
                     mount_tools_section=(rail_state.right_open or rail_state.tools_open),
+                    on_viewport_resize=self._agent.replay_fleet_reveal_after_resize,
                 )
                 right_rail.can_focus = True
                 right_rail.remove_class(
@@ -15574,17 +15593,20 @@ class ChatScreen(BaseAppScreen):
         # live (e.g. a future above-screen bridge) must not stay frozen.
         # A no-op when nothing is live.
         self.set_timer(0.3, self._fleet._maybe_start_console_fleet_survivor_tick)
-        # Same hedge as the handoff timers above: the native composer is not
-        # guaranteed to exist in the DOM yet at `call_after_refresh` time
-        # either, and `_sync_console_dictation_availability` silently no-ops
-        # when it doesn't -- without this retry, a mount that loses that race
-        # would leave the mic showing its unmounted-default tooltip until the
-        # user's first activation attempt re-probes it.
+        # The composer may still be absent at the first after-refresh callback.
+        # Dictation readiness then silently no-ops; use the handoff mount hedge
+        # so the mic gets its tooltip before the user's first activation.
         self.call_after_refresh(self._sync_console_dictation_availability)
         self.set_timer(0.15, self._sync_console_dictation_availability)
         self.call_after_refresh(self._image._reconcile_h3_image_edit_completions)
         if not self._resume_navigation_startup_in_progress:
-            self.call_after_refresh(self._sync_native_console_chat_ui)
+            # FULL may await native preparation; keep the screen pump available.
+            self.call_after_refresh(
+                self.run_worker,
+                self._sync_native_console_chat_ui,
+                exclusive=False,
+                group="console-sync",
+            )
             self.call_after_refresh(self._restore_console_workbench_focus)
             self.set_timer(0.2, self._restore_console_workbench_focus)
         self.run_worker(
@@ -16234,6 +16256,7 @@ class ChatScreen(BaseAppScreen):
         )
         self._pending_conversation_settings_return_claim = None
         self._conversation_settings_return_restore_in_progress = False
+        self._conversation_settings_return_selection_fence = None
         runtime = self._console_runtime()
         if isinstance(raw_launch_revision, int) and not isinstance(
             raw_launch_revision, bool
@@ -16683,6 +16706,8 @@ class ChatScreen(BaseAppScreen):
         repository_token, repository = self._console_citation_repository_readiness()
         if repository is None:
             return
+        from .chat_screen import ConsoleCitationSourcesModal
+
         modal = ConsoleCitationSourcesModal(
             native_message_id=native_message_id,
             persisted_message_id=persisted_message_id,
@@ -16891,6 +16916,8 @@ class ChatScreen(BaseAppScreen):
                     or not repository.verify_active_trace_result(result)
                 ):
                     continue
+                from .chat_screen import selected_valid_evidence_ordinals
+
                 evidence_ordinals = selected_valid_evidence_ordinals(summary.trace)
             except Exception:
                 logger.exception(
@@ -17668,6 +17695,8 @@ class ChatScreen(BaseAppScreen):
         if not getattr(self, "_console_sync_maintenance_paused", False):
             return
         self._console_sync_maintenance_paused = False
+        if getattr(self, "_console_sync_suspended", False):
+            return
         if getattr(self, "_console_control_bar_replay_whole_sync", False):
             # Its coalesced timer owns the fresh replay; an immediate request
             # cuts a warm-up backoff short so the resume waits 0.2 s at most
@@ -17702,8 +17731,9 @@ class ChatScreen(BaseAppScreen):
             # coalesced request.
             self._console_sync_requested = False
             return False
-        if held or (  # Held for a durable commit: a later poll tick serves it.
-            getattr(self, "_console_sync_maintenance_paused", False)
+        if held or (  # Deferred work stays dirty until its presentation owner resumes.
+            getattr(self, "_console_sync_suspended", False)
+            or getattr(self, "_console_sync_maintenance_paused", False)
             or getattr(self, "_console_control_bar_replay_whole_sync", False)
         ):
             self._console_sync_requested = True
@@ -17724,6 +17754,7 @@ class ChatScreen(BaseAppScreen):
         full_source = run_controls.poll_source(self) if poll_record is None else None
         if poll_record is None and type(self) is ChatScreen:
             self._console_completed_full_source = None
+        self._console_sync_requested = False
         self._console_sync_in_progress = True
         self._record_ui_worker_started("console-sync")
         def poll_is_current() -> bool:
@@ -17939,6 +17970,7 @@ class ChatScreen(BaseAppScreen):
             self._console_sync_in_progress = False
             if (
                 self._console_sync_requested
+                and not getattr(self, "_console_sync_suspended", False)
                 and not getattr(self, "_console_sync_maintenance_paused", False)
                 and not getattr(self, "_console_control_bar_replay_whole_sync", False)
             ):
@@ -20394,6 +20426,7 @@ class ChatScreen(BaseAppScreen):
         return CanvasScope(
             session_id=session_id,
             conversation_id=session.persisted_conversation_id or session_id,
+            ephemeral=session.ephemeral,
             active_message_ids=active_ids,
             selected_canvas_id=None,
             selected_revision_id=None,
@@ -20432,6 +20465,7 @@ class ChatScreen(BaseAppScreen):
             )
             if (
                 session is None
+                or session.ephemeral != target.ephemeral
                 or (session.persisted_conversation_id or session.id)
                 != target.conversation_id
             ):
@@ -20477,6 +20511,7 @@ class ChatScreen(BaseAppScreen):
         )
         if (
             session is None
+            or session.ephemeral != target.ephemeral
             or (session.persisted_conversation_id or session.id)
             != target.conversation_id
             or active_ids != target.active_message_ids
@@ -20508,6 +20543,7 @@ class ChatScreen(BaseAppScreen):
                 current_store.active_session_id != target.session_id
                 or current is not composer
                 or live_session is None
+                or live_session.ephemeral != target.ephemeral
                 or (live_session.persisted_conversation_id or live_session.id)
                 != target.conversation_id
                 or live_ids != target.active_message_ids
@@ -20558,6 +20594,8 @@ class ChatScreen(BaseAppScreen):
             None,
         )
         if session is None:
+            return False
+        if session.ephemeral != getattr(scope, "ephemeral", None):
             return False
         if (session.persisted_conversation_id or session.id) != conversation_id:
             return False
@@ -20635,7 +20673,7 @@ class ChatScreen(BaseAppScreen):
         canvas_controller = runtime.canvas_controller
         if canvas_controller is None:
             raise RuntimeError("Canvas source message is no longer current")
-        temporary = captured_scope.conversation_id == captured_scope.session_id
+        temporary = captured_scope.ephemeral
         captured_owner = canvas_controller.capture_interactive_owner(
             captured_scope, temporary=temporary
         )
@@ -21260,10 +21298,8 @@ class ChatScreen(BaseAppScreen):
         except QueryError:
             return None
 
-    #: Draft text `_sync_console_command_popup` last ran against, or
-    #: None before the first sync. A CLASS attribute, deliberately: the
-    #: hand-built `ChatScreen.__new__()` test fixtures never run `__init__`,
-    #: and this programme has shipped one fixture AttributeError per wave.
+    #: Last draft seen by `_sync_console_command_popup`, or None before sync.
+    #: Class default for `ChatScreen.__new__()` fixtures that skip `__init__`.
     _console_popup_synced_draft: str | None = None
 
     #: TASK-33620.1: the emergency stop's copy while it holds new runs, else
@@ -21756,13 +21792,11 @@ class ChatScreen(BaseAppScreen):
 
     @on(Resize)
     def _adapt_console_shell_to_height(self, event: Resize) -> None:
-        """Drop the header banner at small heights to preserve the composer.
+        """Keep the composer visible by hiding compact-height header chrome.
 
-        TASK-346: at <=34 rows the composer was pushed off the bottom with
-        no warning (a silently broken core loop at 97x30, larger than the
-        80x24 default terminal). Toggling `-console-compact` hides the ~5-row
-        header banner (title/purpose/Ready) so transcript+composer stay
-        visible; the setup-card/onboarding overlay is unaffected.
+        TASK-346: at <=34 rows the ~5-row header pushed the composer off the
+        97x30 view. `-console-compact` preserves transcript/composer space;
+        the setup-card/onboarding overlay is unaffected.
 
         TASK-361: a live resize also dismisses any hover tooltip. The review saw
         a nav-tab tooltip ("Open the live agent Console.") stick over the header
@@ -21788,26 +21822,23 @@ class ChatScreen(BaseAppScreen):
     @on(Resize)
     @spend.retry_after_config_rebuild
     def _adapt_console_workspace_to_width(self, event: Resize) -> None:
-        """Re-evaluate the width-driven rail rules on live terminal resizes.
+        """Rebuild rails across the 100/84-column width bands (TASK-2154.1).
 
-        TASK-2154.1 (LY-08/LY-09): available_columns feeds build_console_rail_state
-        only when rail state is (re)built -- at compose or on a console sync tick --
-        and a pure terminal resize triggers neither, so without this hook crossing the
-        100/84-column thresholds mid-session left the grid in its stale (possibly
-        broken) layout until some unrelated state change happened to rebuild it.
-        Guarded on the width BAND so a resize drag does not rebuild the
-        (store-reading) effective rail state on every event.
+        A resize otherwise triggers neither compose nor a Console sync. Band
+        gating avoids store-reading rebuilds on each event during a resize drag.
         """
         band = console_rail_width_band(event.size.width)
         if band == self._last_console_workspace_width_band:
             return
         try:
             self.query_one("#console-workspace-grid")
+            self.query_one("#console-main-column")
             left_rail = self.query_one("#console-left-rail")
             right_rail = self.query_one("#console-right-rail")
             left_handle = self.query_one("#console-context-rail-handle")
             right_handle = self.query_one("#console-inspector-rail-handle")
         except QueryError:
+            # Resize may arrive between mounting the grid and its children.
             return
         self._last_console_workspace_width_band = band
         self._request_console_control_bar_sync()  # The header word is band-sized.
@@ -22891,6 +22922,7 @@ class ChatScreen(BaseAppScreen):
           install is idempotent), and the previews cache -- all correct to
           leave running/installed across a suspend.
         """
+        self._console_sync_suspended = True
         self._console_attach_visit_generation += 1
         _end_canvas_poll_handoffs(self)
         note_suspend_style_inputs(self)  # TASK-38950
@@ -22982,6 +23014,9 @@ class ChatScreen(BaseAppScreen):
 
     def on_screen_resume(self) -> None:
         """Called when returning to this screen."""
+        self._console_sync_suspended = False
+        if getattr(self, "_console_control_bar_replay_whole_sync", False):
+            self._request_console_control_bar_sync()
         if (controller := self._console_chat_controller) is not None:
             controller.on_console_view_visibility_changed(True)
             wiring.review_view_resumed(controller)
@@ -23601,32 +23636,13 @@ class ChatScreen(BaseAppScreen):
         )
 
     def _park_console_approval(self, session_id: str) -> None:
-        """PA-T9 (parked background approvals): badge a NON-viewed session's
-        pending approval round without mounting the (singleton) approval
-        card, and fire the one-per-round toast.
+        """Badge a parked background approval and toast once per round (PA-T9).
 
-        UI-thread bridge target for ``ConsoleChatController.
-        request_mcp_approvals``' park branch (invoked via ``app_instance.
-        call_from_thread`` exactly once per parked round -- the round's
-        session differs from the store's active session at round-start).
-
-        TASK-910: also the shared UI-thread bridge target for
-        ``request_skill_install_confirm``'s and ``request_skill_script_
-        confirm``'s OWN park branches -- one badge/toast seam for all three
-        approval-like bridges, per the train's "same marker/toast
-        machinery" convention, rather than a bespoke copy per bridge.
-        Deliberately does NOT touch ``task_resume_state``/``set_task_
-        resume_state`` -- that slot is reserved for whichever session is
-        actually being viewed (``_set_console_pending_approval`` and the
-        `ConsoleSkillController` pending-state setters); parking must never
-        steal the mounted card
-        out from under the session the user is currently looking at. The
-        controller's own ``_parked_approval_payloads``/``_parked_skill_
-        install_payloads``/``_parked_skill_script_payloads`` maps
-        (populated by each bridge before this fires) are what
-        ``ConsoleChatController.switch_session``/``new_session``/
-        ``close_session`` later read to mount the SAME payload once the
-        user actually visits ``session_id``.
+        The approval, skill-install and skill-script bridges call this once
+        on the UI thread when their round starts offscreen (TASK-910).
+        Leave the active view's mounted card and resume state alone. The
+        controller keeps the parked payload and mounts it when the user
+        visits the owning session.
 
         Also usable directly as a test seam to drive the park path without
         a live worker thread/round -- setting the badge itself here (via
@@ -23928,13 +23944,15 @@ class ChatScreen(BaseAppScreen):
         to the feature's opt-in OFF default, and the spawn itself can never
         block this (UI) thread.
         """
-        settings = normalize_console_os_notifications(
+        from . import chat_screen as source
+
+        settings = source.normalize_console_os_notifications(
             get_cli_setting("console", "os_notifications", None)
         )
         if not settings.allows(kind):
             return
         _spawn_os_notification_thread(
-            lambda: send_os_notification(kind, session_display, settings=settings)
+            lambda: source.send_os_notification(kind, session_display, settings=settings)
         )
 
     @on(ChatApprovalCard.ApprovalFeedbackChanged)
@@ -23999,9 +24017,8 @@ class ChatScreen(BaseAppScreen):
         ``console_agent_handoff`` draft into the new session's composer
         and defers clearing the persisted key to that session's FIRST
         activation, so an unopened draft survives an app restart. The
-        explicit draft fill below is KEPT as an idempotent same-value
-        write and as the safety net for a degraded restore-side handoff
-        read.
+        controller completes that restoration before this disposable view
+        callback; this callback never rewrites a draft accepted by the phone.
 
         Args:
             session_id: The OWNING (source) session of the confirmed run.
@@ -24029,41 +24046,16 @@ class ChatScreen(BaseAppScreen):
         store = controller.store
         try:
             if tool == "fork_chat":
-                session = store.restore_persisted_session(
-                    title=title,
-                    workspace_id=workspace_id,
-                    persisted_conversation_id=conversation_id,
-                    all_nodes=nodes or [],
-                    active_leaf_persisted_id=active_leaf_persisted_id,
-                    settings=settings,
-                    assistant_kind=assistant_kind,
-                    assistant_id=assistant_id,
-                    assistant_authority_id=assistant_authority_id,
-                    persona_memory_mode=persona_memory_mode,
-                    character_id=character_id,
-                    character_name=character_name,
-                    activate=False,
-                    prepare_progress=False,
+                session = next(
+                    (
+                        s
+                        for s in store.sessions()
+                        if s.persisted_conversation_id == conversation_id
+                    ),
+                    None,
                 )
-
-                async def prepare_created_progress() -> None:
-                    from ...Agents.fleet_messages import MessageError
-
-                    try:
-                        await store.prepare_progress_inbox_owned(session.id)
-                    except MessageError:
-                        pass  # Durable chat remains available for a later explicit read.
-
-                self.run_worker(
-                    prepare_created_progress(),
-                    exclusive=True,
-                    group=f"console-progress-restore-{session.id}",
-                )
-                # Single write path: the restore rehydrates the draft from
-                # the persisted console_agent_handoff key; this fill only
-                # covers a degraded restore-side read (empty draft).
-                if opening_prompt and not session.draft:
-                    store.set_session_draft(session.id, opening_prompt)
+                if session is None or not store.saved_session_ready(session):
+                    raise RuntimeError("Native fork owner is not ready.")
             self._workspace._invalidate_console_persisted_rows_cache()
             self.run_worker(
                 self._sync_native_console_chat_ui, exclusive=True, group="console-sync"
@@ -24668,3 +24660,6 @@ run_controls.bind_preparing_screen_sources(ChatScreen)
 
 # Complete the finite discovery binding after the real view definition.
 skill_controller.bind_console_skill_discovery(ChatScreen)
+
+
+__getattr__ = console_widgets.__getattr__

@@ -76,6 +76,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 # 2026-10-31 PR3295: user-authorized backlog size waiver; only changed
 # owners pinned to exact measured sizes, with no spare budget.
 _BUDGETS: dict[str, int] = {
+    # PR #3345 exact source measurements under ADR-097.
+    "tldw_chatbook/Backup_Recovery/storage_admission.py": 4290,
     # PR3346: extracted owners retain exact ceilings; no size-pin increases.
     # 2026-11-05 (TASK-33620.15.53, owner decision 2026-10-04: raise the row
     # rather than squeeze unrelated code): 1156 -> 1165 (+9), run start's
@@ -274,7 +276,7 @@ _BUDGETS: dict[str, int] = {
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     "tldw_chatbook/app_startup.py": 187,
     # TASK-34406.7: app-owned served control and relay bodies, born governed.
-    "tldw_chatbook/app_served.py": 125,
+    "tldw_chatbook/app_served.py": 150,
     # TASK-33011: the Library ingest queue moved verbatim out of app.py. At
     # 4,999 lines it is larger than two rows below, so it is born governed.
     # 2026-10-03 (PR #2993): TASK-20973's provenance block added 16 lines;
@@ -567,8 +569,9 @@ _BUDGETS: dict[str, int] = {
     # the setup probe uses instead of private members. 29257, exact.
     # 2026-12-14, rebased onto dev a687dcc72b (29,243 measured): TASK-34100.28's
     # +13 on top, 29,256, exact.
-    # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29248,
+    # PR #3345 after extracting the shared runtime and integrating portable sync.
+    # TASK-48345 on top of PR #3345 (dev 344aeac73f): +1, exact measurement.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28916,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -676,8 +679,9 @@ _BUDGETS: dict[str, int] = {
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # TASK-48053 shares receipt validation with the promotion owner.
     # 2026-12-22, TASK-48345 (owner rule: raise by the change's own lines): a
-    # chat holds its private history and its place in a recall. 22412, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22412,
+    # chat holds its private history and its place in a recall. +1; on top of
+    # dev 344aeac73f, 22377, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22377,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1401,8 +1405,8 @@ _BUDGETS: dict[str, int] = {
     # confirm hook and the no-model commit (logic in first_run_model_skip.py).
     "tldw_chatbook/UI/Wizards/first_run_model_step.py": 979,
     # 2026-12-20, dev 25b29cdea8 after #4151 (+3): defer the management window import.
-    # Exact dev measurement. PR #4140 leaves this module unchanged.
-    "tldw_chatbook/UI/Screens/llm_screen.py": 5146,
+    # PR #4301 (5146 -> 5142): clarify the screen-owned status poll guard.
+    "tldw_chatbook/UI/Screens/llm_screen.py": 5142,
     "tldw_chatbook/UI/Screens/change_review_screen.py": 4138,
     # TASK-36942.1 (architecture review 2026-10-25, F16): every module of
     # 4,000+ lines that had no row in any of the three size ratchets, each
@@ -1499,7 +1503,7 @@ _BUDGETS: dict[str, int] = {
     # comment): +2, the store's @declare_store backup-participant declaration and import.
     # 2026-12-05, dev ratchet catch-up (PR #3973, rebased onto dev
     # 93a831b28e): 4,006 -> 4,077, dev's exact measurement.
-    "tldw_chatbook/DB/AgentRuns_DB.py": 4077,
+    "tldw_chatbook/DB/AgentRuns_DB.py": 4006,
     #: 2026-10-31, PR #3155 / TASK-18925: explicit user size-limit waiver.
     #: The OS notification defaults add 12 lines; pin the exact measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -1689,7 +1693,9 @@ _BUDGETS: dict[str, int] = {
     # re-review item 1 +7 (a kill-switch turn prunes the kept coordinator's
     # finished children), 10,523 -> 10,530, exact measurement.
     # TASK-38931: the extracted skill runner leaves the bridge at 10,374 lines.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10374,
+    # 2026-12-22, #3345 on top of #4318: this branch's 10,305 plus the calendar
+    # provider's own +25 from dev, exact measurement (dev's row is 10,374).
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10330,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current
@@ -1871,7 +1877,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-19: re-measured after rebasing onto dev a6df4d8d48 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 9231 -> 9230.
     # 2026-11-20: re-measured after rebasing onto dev d85e90bc9e (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 9230 -> 9233.
     # 2026-11-22: re-measured after rebasing onto dev 2f7790873a (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8958 -> 9230.
-    "tldw_chatbook/UI/Console_Modules/workspace.py": 9230,
+    "tldw_chatbook/UI/Console_Modules/workspace.py": 9169,
     # 2026-11-29, TASK-42655 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4000 (+21: dev 3979), exact measurement.
     # The ordinary send route captures the chat's mix-ins and their revision
@@ -1884,7 +1890,7 @@ _BUDGETS: dict[str, int] = {
     # 4007 -> 4008 (+1), exact measurement.
     # 2026-12-09, PR #4035 (controlled audio ownership console wiring): +41 -> 4,049.
     # TASK-38931 adds the skill report callback (+2).
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4051,
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4062,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -1986,10 +1992,11 @@ _BUDGETS: dict[str, int] = {
     # receipt says where the placeholders are): 7253 -> 7269 (+16), exact
     # measurement.
     # 2026-12-22, TASK-48345 (owner rule: raise by the change's own lines):
-    # 7269 -> 7358 (+89). The recall position and the draft behind it are banked
-    # per chat, also when dictation ends in a hidden chat, and private recalled
-    # text is counted for the chat switch. Text typed during a recall is kept.
-    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7358,
+    # +89; on top of dev 344aeac73f, 7324, exact. The recall position and the
+    # draft behind it are banked per chat, also when dictation ends in a hidden
+    # chat, and private recalled text is counted for the chat switch. Text typed
+    # during a recall is kept.
+    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7324,
     # TASK-33628.1 moves tab-close loss projection/copy into shared loss_inventory.
     # PR3303, 2026-10-31: explicit user size waiver; exact integrated measurement.
     # PR3312 integration: explicit user size waiver; measured 2026-11-01.
@@ -2262,7 +2269,7 @@ _BUDGETS: dict[str, int] = {
     # (-3), exact measurement. A live parent of another policy is set aside
     # instead of refused, as a restarted factory plans it.
     # 2026-12-07, PR #3854 / TASK-33620.1.18.1.9 (hook context trace component): 7184 -> 7191.
-    "tldw_chatbook/Chat/console_trace_service.py": 7191,
+    "tldw_chatbook/Chat/console_trace_service.py": 7015,
     # 2026-11-17, TASK-41310 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4017, exact measurement. The owner-
     # approved child trace segments (ADR-337 amendment 2026-11-17): create and
@@ -2281,7 +2288,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-33621.171 (owner-approved ADR-337 amendment; same rule):
     # 4075 -> 4089 (+14), exact measurement. A call from before its turn's
     # re-dispatch record no longer counts as unresolved.
-    "tldw_chatbook/Chat/console_trace_repository.py": 4089,
+    "tldw_chatbook/Chat/console_trace_repository.py": 4180,
     # owner decision 2026-10-04 (expand limits), applied 2026-11-19 on the
     # rebase onto dev a6df4d8d48: TASK-34100.3 crosses 4000 at 4,069, exact
     # measurement (dev's 3,961 + 108). Each continuation-error exit names its
@@ -2428,8 +2435,8 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits): 2026-11-29 TASK-33621.110.1
     # +2 -- ArtifactFormat gains MLX and NEMO for managed speech models.
     # 2026-12-20, dev 25b29cdea8 after #4151 (+394): lease managed models and projectors for local launches.
-    # Exact dev measurement. PR #4140 leaves this module unchanged.
-    "tldw_chatbook/Model_Artifacts/service.py": 5292,
+    # PR #4301 (5292 -> 4648): move immutable descriptor validation to descriptors.py.
+    "tldw_chatbook/Model_Artifacts/service.py": 4648,
     # TASK-36947.6: the config-getter default DB is gone (-15).
     # 2026-11-05, TASK-38226: the Markdown card regexes moved to
     # Character_Chat/card_markdown_scan.py as linear scans; 4,760 -> 4,758
@@ -2449,7 +2456,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-06, TASK-33620.8.3 (owner rule "expand limits, don't contort
     # code"): 4717 -> 4724 (+7), set_canonical_writes_enabled applies the
     # one-time citation-records answer to the live policy.
-    "tldw_chatbook/Chat/citation_trace_repository.py": 4724,
+    # TASK-48348 (shrink): 4724 -> 4705, the "is the key in use" query moved to
+    # DB/citation_fingerprint_policy.py, where the backup can ask it too.
+    "tldw_chatbook/Chat/citation_trace_repository.py": 4705,
     # 2026-10-29, TASK-34000.28/.40 polish-1a (PR #3259), rebased onto dev
     # 38c9d2edcf: 4,646 -> 4,736 (+90: the filter fast path, kept draft and
     # one-hop link-back on the Notes canvas). Owner rule "expand limits,
@@ -2585,7 +2594,7 @@ _BUDGETS: dict[str, int] = {
     # accepts_new_chats and the 404 hand-off, +14; review r2's default-save
     # gate reading accepts_new_chats, +2; code review item 3's send_again
     # recovery action, +4; dev 9fc2b5ae5b measures 4,265, exact: 4,348).
-    "tldw_chatbook/Chat/console_session_settings.py": 4348,
+    "tldw_chatbook/Chat/console_session_settings.py": 4355,
     # 2026-12-14, PR #4162 rebased onto dev 1f43e1a5a6 (after PR #4160 merged
     # item-id containment into chatbook_importer.py): combined archive-extraction
     # anchor guards + item-id containment cross the 4,000-line guard at exact

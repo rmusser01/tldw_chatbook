@@ -900,6 +900,31 @@ async def test_retry_anyway_can_be_tried_again_when_its_check_fails(
 
 
 @pytest.mark.asyncio
+async def test_retry_anyway_keeps_focus_when_the_console_restores_focus(
+    tmp_path, monkeypatch
+):
+    """A late focus restore moved the keyboard from Retry anyway to the composer.
+
+    The Console restores focus when it finishes attaching and on each return
+    to it. The recovery card belonged to no pane, so on a slow start Enter on
+    Retry anyway sent the empty draft instead (red in CI on 2026-12-24).
+    """
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        posts: list[str] = []
+        real_provider_adapter(h, monkeypatch)
+        answer_http(monkeypatch, [429], posts)
+        fail_the_retry_reservation(h, monkeypatch, "dispatch_unknown")
+        await unknown_delivery(h)
+
+        retry = h.console.query_one("#console-dispatch-recovery-retry_anyway", Button)
+        h.console.set_focus(retry)
+        h.console._restore_console_workbench_focus()
+        await h.pilot.pause(0.2)
+
+        assert h.console.focused is retry
+
+
+@pytest.mark.asyncio
 async def test_a_retry_anyway_that_stopped_before_its_reply_can_be_pressed_again(
     tmp_path, monkeypatch
 ):
@@ -1382,11 +1407,18 @@ async def test_the_received_route_publishes_the_layout_it_captured(
         try:
             if queued:
                 await _press_send(h, DRAFT)
+                # The provider can receive the first request while the composer
+                # still shows Preparing. A press then takes the ordinary route.
+                composer = h.console._console_composer_or_none()
                 await _until(
                     h.pilot,
-                    lambda: len(bodies) == 1,
+                    lambda: (
+                        len(bodies) == 1
+                        and composer._send_label == "Queue"
+                        and not composer._send_blocked
+                    ),
                     timeout=30.0,
-                    what="the first send did not reach the provider",
+                    what="the first send did not reach the provider with Queue ready",
                 )
             source["prompt_definition"]["placement"] = "after"
             await _press_send(h, "Name another color")

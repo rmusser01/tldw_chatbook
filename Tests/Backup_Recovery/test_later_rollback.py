@@ -393,13 +393,9 @@ def test_fresh_process_recovers_killed_later_rollback(
 def test_later_snapshot_credentials_use_fresh_scope_without_shared_overwrite(
     tmp_path, monkeypatch, helper_resource_root
 ):
-    import hashlib
     import json
-    import tomllib
 
     from Tests.Backup_Recovery.test_replacement import _credential_candidate
-    from tldw_chatbook.Backup_Recovery import credentials
-    from tldw_chatbook.Backup_Recovery.credential_policies import GENERATION_KEYRINGS
     from tldw_chatbook.Backup_Recovery.later_rollback import preview_rollback
 
     monkeypatch.setattr(crypto, "_package_resource_root", lambda: helper_resource_root)
@@ -422,38 +418,19 @@ def test_later_snapshot_credentials_use_fresh_scope_without_shared_overwrite(
         profile_provider(store).store_scoped_credential(
             "peer", "api_key", "foreign-shared-value"
         )
-        # Review the actual empty keyring slots named by installed setup markers.
-        # The held safety capture below must reproduce these exact issue codes.
-        configured = tomllib.loads(case[-1].read_text())
-        acknowledged = []
-        for section, service, names in GENERATION_KEYRINGS:
-            for name in names:
-                if name in configured.get(section, {}):
-                    credentials._capture_record(
-                        {
-                            "kind": "generation",
-                            "file": "payload/"
-                            + hashlib.sha256(b"profile:profile:config").hexdigest(),
-                            "service": service,
-                            "username": name,
-                            "remappable": False,
-                        },
-                        [],
-                        acknowledged,
-                    )
         approved = preview_rollback(
             operation,
             control_root=control,
             old_password=b"original",
             target=plan.target,
             cancel=Event(),
-            acknowledged_credential_issues=tuple(acknowledged),
         )
         process = replacement.process_credentials
 
         def checked_capture(*args, **kwargs):
+            # The installed config names services whose keyring slots are empty.
             issues = process(*args, **kwargs)
-            assert set(issues) == set(acknowledged), issues
+            assert issues == ()
             return issues
 
         monkeypatch.setattr(replacement, "process_credentials", checked_capture)

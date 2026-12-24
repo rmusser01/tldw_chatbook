@@ -1,6 +1,6 @@
 # Sync-v2 client runtime
 
-This page covers Database Notes, Notes organization, personal Chat and managed Library files. General enrollment reserves the personal home. Settings asks for each product separately. The same home can exchange Reading List bookmarks [automatically or on demand](Reading-List-sync.md#automatic-reading-list-sync) and, with a second selection on each device, annotations, Note and Media links, saved searches and explicitly kept files. Editable personal collections and their ordered memberships have an independent selection. [Database Notes ownership](../../backlog/decisions/377-production-sync-owner-transactions.md) · [Notes organization](../../backlog/decisions/105-portable-notes-organization-and-agent-lessons.md) · [Reading List](Reading-List-sync.md) · [Personal collections](Personal-collections-sync.md)
+This page covers Database Notes, Notes organization, personal Chat and managed Library files. General enrollment reserves the personal home. Settings asks for each product separately. The same home can exchange Reading List bookmarks [automatically or on demand](Reading-List-sync.md#automatic-reading-list-sync) and, with a second selection on each device, annotations, Note and Media links, saved searches and explicitly kept files. Editable personal collections and their ordered memberships have an independent selection. [Database Notes ownership](../../backlog/decisions/414-production-sync-owner-transactions.md) · [Notes organization](../../backlog/decisions/105-portable-notes-organization-and-agent-lessons.md) · [Reading List](Reading-List-sync.md) · [Personal collections](Personal-collections-sync.md)
 
 ## Enable Database Notes from Settings
 
@@ -186,7 +186,7 @@ worktree.
 
 ## First link for Database Notes
 
-The explicit service entry point accepts a selected Notes writer and resumes from the checkpoint in its product database. It fixes the initial server frontier to the accepted `notes.note` adapter v1 stream. A refused upload can have its own server sequence in the conflict list. The client verifies that refusal separately when reviewing a late same-ID collision. A blocked accepted mutation holds replay at the last safe cursor. [Server API companion test](../../Tests/Sync_Interop/test_notes_first_link_run_companion.py) · [Source ownership](../../backlog/decisions/377-production-sync-owner-transactions.md)
+The explicit service entry point accepts a selected Notes writer and resumes from the checkpoint in its product database. It fixes the initial server frontier to the accepted `notes.note` adapter v1 stream. A refused upload can have its own server sequence in the conflict list. The client verifies that refusal separately when reviewing a late same-ID collision. A blocked accepted mutation holds replay at the last safe cursor. [Server API companion test](../../Tests/Sync_Interop/test_notes_first_link_run_companion.py) · [Source ownership](../../backlog/decisions/414-production-sync-owner-transactions.md)
 
 ## Delete forever for enrolled Database Notes
 

@@ -238,6 +238,32 @@ async def test_each_local_fallback_generation_has_its_own_call_and_token_charge(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("whole_reply", [True, False])
+async def test_stop_after_first_chunk_only_settles_a_complete_reply(db, whole_reply):
+    context = context_for(db, output_tokens=31)
+    reply = response()
+    gateway = ConsoleProviderGateway(
+        chat_api_call_fn=lambda **kwargs: reply if whole_reply else iter([reply, reply])
+    )
+    try:
+        with context.scope():
+            stream = gateway.stream_chat(
+                resolution(), [{"role": "user", "content": "Hi"}]
+            )
+            assert await anext(stream) == "finished"
+            await stream.aclose()
+        snapshot = db.automatic_work.snapshot(context.chain_id)
+        if whole_reply:
+            assert snapshot.used["tokens"] == 10
+            assert snapshot.reserved["tokens"] == 0
+        else:
+            assert snapshot.status == "review_required"
+            assert snapshot.reserved["tokens"] > 31
+    finally:
+        await gateway.aclose()
+
+
+@pytest.mark.asyncio
 async def test_cancellation_retains_estimate_while_provider_worker_still_runs(db):
     context = context_for(db, output_tokens=31)
     entered, release = threading.Event(), threading.Event()
