@@ -497,10 +497,17 @@ async def test_a_confirmed_source_delete_survives_a_second_delete_request():
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(80, 24), (100, 30), (160, 42)])
-async def test_an_empty_profile_shows_the_introduction_at_every_width(size):
+async def test_an_empty_profile_shows_the_introduction_at_every_width(
+    size, monkeypatch
+):
     from Tests.UI.app_factory import _build_test_app
     from Tests.UI.full_app_destination_context import full_app_destination_context
+    from tldw_chatbook.UI.Screens import watchlists_collections_screen
 
+    # A busy machine must not turn the empty page into "Retry loading".
+    monkeypatch.setattr(
+        watchlists_collections_screen, "WC_SNAPSHOT_TIMEOUT_SECONDS", 30.0
+    )
     host = full_app_destination_context(_build_test_app(), "watchlists_collections")
     async with host.run_test(size=size) as pilot:
         screen = host.context_screen

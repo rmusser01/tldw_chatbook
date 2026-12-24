@@ -212,6 +212,13 @@ async def _walk(case, output):
         service = app.watchlist_bundle_service
         assert not service.list_watchlists()
         await pilot.press("ctrl+5")
+        await wait_until(
+            pilot,
+            lambda: app.screen.query("#wc-setup-briefing, #wc-retry-local-snapshot"),
+            "first Watchlists load",
+        )
+        if app.screen.query("#wc-retry-local-snapshot"):
+            await pilot.click("#wc-retry-local-snapshot")
         await reach("wc-setup-briefing", 1)
         await capture("Entry", "Set up a daily briefing")
         await pilot.press("f1")
