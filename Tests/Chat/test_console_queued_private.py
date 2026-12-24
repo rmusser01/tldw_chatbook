@@ -685,6 +685,19 @@ async def test_an_unproven_end_wakes_nothing_and_is_shown_for_review(chat, monke
     assert not _delivered(chat, run_id)
 
 
+async def test_an_unproven_end_being_reviewed_is_not_offered_again(chat, monkeypatch):
+    """A read between dropping the result and pausing its chain."""
+    _autowake(monkeypatch, False)
+    chat.wake.wire()
+    run_id = await _run_agent(chat)
+    assert await _settle(lambda: chat.wake.has_pending(chat.session.id))
+    [row] = _private(chat).pending_wake_results(chat.session.id)
+    chat.wake._pending.pop(chat.session.id)
+    scope = chat.wake.private._launches().private_scope(chat.session.id)
+    chat.wake.private.stage(chat.session.id, scope, [{**row, "unproven": True}])
+    assert row["id"] == run_id and not chat.wake.has_pending(chat.session.id)
+
+
 # --- continuing it ------------------------------------------------------------
 
 

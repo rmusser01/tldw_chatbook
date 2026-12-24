@@ -1652,7 +1652,8 @@ keeps the current choice. Agents are added and turned on in Settings, under Agen
   change it. The choice belongs to that chat's draft: it is still there after you
   switch chats, or if the prompt is refused, and goes back to Main once the prompt is
   queued. With nothing running and nothing queued the strip says the agent "takes
-  prompts only during a reply"; the prompt is not sent to Main instead. A reply from Regenerate or
+  prompts only during a reply" and **Send** is off until you choose **Use Main** or a
+  reply starts; the prompt is not sent to Main instead. A reply from Regenerate or
   Continue, or one about an agent's result, takes no queued prompts, and the strip says
   so.
 - The strip and **Manage** show the agent's name as it was when you chose it.

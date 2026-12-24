@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import pytest
 
-from Tests.Chat.console_controller_factory import bind_fleet_marks
+from Tests.Chat.console_controller_factory import bind_app, bind_fleet_marks
 from Tests.Chat.test_automatic_wake_budget import attempts, close_rig
 from Tests.Chat.test_console_fleet_wake import (
     _AppStub,
@@ -107,7 +107,7 @@ async def restart(rig, tmp_path, monkeypatch):
             store=store, provider_gateway=gateway, agent_bridge=bridge,
             agent_runtime_enabled=False,
         )
-        controller.app = app
+        bind_app(controller, app)
         bind_fleet_marks(controller, app)
         wake = controller.fleet_wake
         wake.wire()

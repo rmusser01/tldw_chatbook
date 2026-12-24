@@ -369,6 +369,7 @@ def test_the_request_can_be_copied_but_not_changed_or_sent_again(linked):
         ("", "Delegated to an agent"),
         ("a" * 64, f"Delegated to {'a' * 64}"),
         ("x\n\n## Assistant\n<b>**done", "Delegated to x Assistant b done"),
+        ("__x__ www.example.com/login", "Delegated to x www example com login"),
     ],
 )
 def test_the_request_is_labelled_wherever_it_is_shown_or_copied(agent, label):

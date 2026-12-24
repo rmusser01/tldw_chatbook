@@ -651,3 +651,5 @@ async def test_send_says_why_it_waits_for_the_chosen_agent(request) -> None:
             await console._sync_native_console_chat_ui()
             await pilot.pause()
             assert ("only during a reply" in str(send.tooltip)) is waits
+            if waits:  # Whole in the strip beside the draft, not cut off.
+                assert len(str(send.tooltip)) + 2 <= composer.SEND_REASON_MAX_WIDTH

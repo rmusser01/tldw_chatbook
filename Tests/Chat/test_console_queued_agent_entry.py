@@ -212,6 +212,7 @@ async def test_a_launch_waits_for_the_start_up_audit(rig, monkeypatch):
     assert result.status == "accepted" and order[0] == "audit"
 
 
+@pytest.mark.parametrize("rig", ["saved", "temporary"], indirect=True)
 async def test_no_agent_starts_after_a_failed_start_up_audit(rig, monkeypatch):
     """Its result could not be delivered, and hooks would have run for nothing."""
     async def failed():

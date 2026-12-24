@@ -137,8 +137,8 @@ class PrivateNews:
             new = False
             for row in rows:
                 run_id, chain_id = str(row["id"]), row["work_chain_id"]
-                if row.get("unproven") and (conversation_id, chain_id) in wake._paused:
-                    continue  # In review already.
+                if row.get("unproven") and run_id in found.ids:
+                    continue  # Said once; it is in review, or about to be.
                 new |= run_id not in bucket
                 bucket[run_id] = str(row["status"])
                 found.ids.update((run_id, chain_id))

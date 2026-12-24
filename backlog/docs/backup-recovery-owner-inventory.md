@@ -367,6 +367,7 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Chatbooks/chatbook_creator.py | _NoteFileNamer.create | open | 1 | disposable | runtime.chatbook_scratch:data/temp/chatbooks; per-run-finally-cleanup |
 | tldw_chatbook/Chatbooks/chatbook_importer.py | ChatbookImporter.__init__ | secure_private_directory | 1 | generic_boundary | runtime.chatbook_scratch:data/temp/imports; external-input-or-extracted-per-run-read; destination-DB-owners |
 | tldw_chatbook/Chatbooks/chatbook_importer.py | ChatbookImporter._extract_private_archive | ZipFile | 1 | generic_boundary | runtime.chatbook_scratch:data/temp/imports; external-input-or-extracted-per-run-read; destination-DB-owners |
+| tldw_chatbook/Chatbooks/chatbook_importer.py | ChatbookImporter._import_conversations_with_database | to_json | 1 | memory | serialization-into-db.chachanotes.primary; no-independent-file |
 | tldw_chatbook/Chatbooks/chatbook_importer.py | ChatbookImporter._extract_private_archive | open | 2 | generic_boundary | runtime.chatbook_scratch:data/temp/imports; external-input-or-extracted-per-run-read; destination-DB-owners |
 | tldw_chatbook/Chatbooks/chatbook_importer.py | ChatbookImporter._extract_private_archive | secure_private_directory | 2 | generic_boundary | runtime.chatbook_scratch:data/temp/imports; external-input-or-extracted-per-run-read; destination-DB-owners |
 | tldw_chatbook/Chatbooks/chatbook_importer.py | ChatbookImporter._extract_private_archive | write | 1 | generic_boundary | runtime.chatbook_scratch:data/temp/imports; external-input-or-extracted-per-run-read; destination-DB-owners |
@@ -4077,7 +4078,7 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/Chatbooks/chatbook_importer.py | ChatbookImporter.scan_conflicts | ZipFile | 1 | generic_boundary | runtime.chatbook_scratch:data/temp/imports; external-input-or-extracted-per-run-read; destination-DB-owners |
 | tldw_chatbook/Chatbooks/chatbook_importer.py | ChatbookImporter.scan_conflicts | open | 1 | generic_boundary | runtime.chatbook_scratch:data/temp/imports; external-input-or-extracted-per-run-read; destination-DB-owners |
 | tldw_chatbook/Chat/console_chat_store.py | ConsoleChatStore._persist_generation_variant | to_json | 2 | memory | serialization-into-db.chachanotes.primary; no-independent-file |
-| tldw_chatbook/Chat/console_chat_store.py | ConsoleChatStore._persist_terminal_generation | to_json | 1 | memory | serialization-into-db.chachanotes.primary; no-independent-file |
+| tldw_chatbook/Chat/console_chat_store.py | ConsoleChatStore._attach_canvas_cards | to_json | 1 | memory | serialization-into-db.chachanotes.primary; no-independent-file |
 | tldw_chatbook/Chat/console_chat_store.py | ConsoleChatStore._promote_ephemeral_session_atomically | to_json | 3 | memory | serialization-into-db.chachanotes.primary; no-independent-file |
 | tldw_chatbook/Chat/console_chat_store.py | ConsoleChatStore._require_canonical_legacy_generation_projection | to_json | 1 | memory | serialization-into-db.chachanotes.primary; no-independent-file |
 | tldw_chatbook/Chat/console_chat_store.py | ConsoleChatStore._settle_owned_dispatch_terminal | to_json | 2 | memory | serialization-into-db.chachanotes.primary; no-independent-file |

@@ -15,7 +15,7 @@ import contextvars
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from loguru import logger
 
@@ -38,6 +38,7 @@ from tldw_chatbook.Chat.console_queued_projection import (
     project_queued_delegation,
 )
 from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparationState
+from tldw_chatbook.app_services import read_console_runtime
 
 if TYPE_CHECKING:
     from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
@@ -769,13 +770,13 @@ class QueuedDispatch:
         settle_queued_projection(result)
 
 
-def refresh_prompt_queue_capacity(app: object) -> None:
+def refresh_prompt_queue_capacity(app: Any) -> None:
     """Tell the Console's queue, if there is one, that limits were saved.
 
     Args:
         app: The app whose Console runtime owns the queue.
     """
-    runtime = getattr(app, "console_runtime", None)
+    runtime = read_console_runtime(app)
     controller = getattr(runtime, "chat_controller", None)
     queue = getattr(controller, "prompt_queue_coordinator", None)
     if queue is not None:

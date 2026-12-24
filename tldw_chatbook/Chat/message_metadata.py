@@ -708,7 +708,7 @@ def handoff_speaker_label(
             return "Unverified handoff"
         if metadata.origin == MESSAGE_ORIGIN_QUEUED_DELEGATION:
             # An imported name is anyone's text, and labels end up in Markdown.
-            name = re.sub(r"[^\w\s.,:()/+-]", " ", metadata.delegated_agent)
+            name = re.sub(r"[^\w\s-]|_", " ", metadata.delegated_agent)
             return f"Delegated to {' '.join(name.split()) or 'an agent'}"
     return user_label
 

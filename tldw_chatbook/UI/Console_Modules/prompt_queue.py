@@ -319,7 +319,7 @@ def derive_prompt_queue_presentation(
         send_label = "Send"
         send_enabled = not next_agent
         send_tooltip = (
-            "Agents take prompts only during a reply. Use Main to send this one now."
+            "Agents take prompts only during a reply; use Main"
             if next_agent
             else "Send the active Console session draft."
         )

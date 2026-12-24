@@ -583,11 +583,10 @@ async def submit_queued_agent(
         return QueuedChildLaunchResult("refused", reason="chat_not_saved")
     conversation_id = controller._agent_conversation_id(session_id)
     stops = bridge.starting_launches.stops(conversation_id)
-    if not session.ephemeral:
-        # The start-up audit claims the saved store for this app run. After a
-        # failed one no result is delivered until the next start.
-        if not await controller._fleet_wake.wait_for_recovery():
-            return QueuedChildLaunchResult("refused", reason="recovery_incomplete")
+    # The start-up audit claims the saved store for this app run. After a failed
+    # one no result is delivered until the next start, in any chat.
+    if not await controller._fleet_wake.wait_for_recovery():
+        return QueuedChildLaunchResult("refused", reason="recovery_incomplete")
     definition = await run_owned_db_call(
         bridge._db, _read_definition, bridge, definition_id
     )
