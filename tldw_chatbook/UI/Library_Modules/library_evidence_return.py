@@ -92,6 +92,10 @@ class _ReturnButton(Button):
         self.active_effect_duration = 0
         self.display = owner.is_current
 
+    def allow_focus(self) -> bool:
+        """Refuse focus while withdrawn: a recompose restores it here by id."""
+        return self.display and super().allow_focus()
+
     def on_focus(self) -> None:
         """Hold focus however it came: F6 sets no mark, and a repaint moved it."""
         self._owner.screen._library_input_focus = self
