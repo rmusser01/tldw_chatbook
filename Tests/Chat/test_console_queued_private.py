@@ -687,7 +687,8 @@ async def test_an_unproven_end_wakes_nothing_and_is_shown_for_review(chat, monke
     assert not _delivered(chat, run_id)
     # Looking at the run list is enough to close the notice (TASK-48452).
     assert chat.wake.pause_reason(chat.session.id) == "interrupted_work"
-    await close_unconfirmed_review(chat.wake, chat.session.id)
+    listed = {run_id: _private(chat).get_run(run_id)["status"]}
+    await close_unconfirmed_review(chat.wake, chat.session.id, listed)
     assert chat.wake.pause_reason(chat.session.id) is None
 
 

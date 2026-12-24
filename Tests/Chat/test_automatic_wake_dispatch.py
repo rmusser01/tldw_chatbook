@@ -333,6 +333,23 @@ def _block_after_acceptance(controller, monkeypatch, block):
             raise OSError("hook failed")
 
         monkeypatch.setattr(controller, "_submission_hook_input", broken)
+    elif block == "summary":
+        real = controller._apply_conversation_memory_preflight
+
+        async def compacted(**kwargs):
+            if kwargs.get("assessment_sink") is not None:
+                return await real(**kwargs)
+            work = current_automatic_work()
+            work.settle_call(work.begin_call(1, 1), 1)  # the summary's own call
+            return kwargs["provider_messages"], controller._block_context_preflight(
+                session_id=kwargs["session_id"],
+                assistant_message_id=kwargs["assistant_message_id"],
+                visible_copy="The chat is still too long.",
+            )
+
+        monkeypatch.setattr(
+            controller, "_apply_conversation_memory_preflight", compacted
+        )
     else:
         from tldw_chatbook.Chat.console_prompt_mixin_service import (
             ConsolePromptMixinService,
@@ -349,7 +366,7 @@ def _block_after_acceptance(controller, monkeypatch, block):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("agent", [False, True])
-@pytest.mark.parametrize("block", ["skill", "hook", "preflight"])
+@pytest.mark.parametrize("block", ["skill", "hook", "preflight", "summary"])
 async def test_a_wake_blocked_before_its_reply_keeps_its_results(
     rig, monkeypatch, block, agent
 ):

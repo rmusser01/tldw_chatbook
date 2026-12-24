@@ -543,6 +543,17 @@ async def test_reviewed_unconfirmed_work_is_not_announced_again(tmp_path, reques
         assert wake.pause_reason(cid) == "interrupted_work"
         assert db.unconfirmed_queued_work(wake.runtime_owner_id)
 
+        # Nor does a list without this run: an older page, or an earlier look.
+        bridge.subagent_history_page = lambda *_args, **_kwargs: failed.append(1) or []
+        failed.clear()
+        await pilot.click("#console-inspector-section-agent-fleet-view-all")
+        assert await _settle(pilot, lambda: failed)
+        await pilot.pause(0.2)
+        await pilot.press("escape")
+        assert await _settle(pilot, lambda: host.screen is console)
+        await pilot.pause(0.5)
+        assert wake.pause_reason(cid) == "interrupted_work"
+
         bridge.subagent_history_page = read
         await pilot.click("#console-inspector-section-agent-fleet-view-all")
         assert await _settle(

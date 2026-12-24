@@ -143,7 +143,6 @@ from functools import partial
 from typing import Any, Dict, Iterable, TYPE_CHECKING
 
 import re
-import threading
 import time
 from types import SimpleNamespace
 from time import monotonic as _run_log_clock
@@ -2025,17 +2024,14 @@ class ConsoleAgentController:
             return
 
         wake = getattr(self._console_chat_controller, "fleet_wake", None)
-        listed = threading.Event()  # a list that never loaded reviews nothing
-
-        def load_page(**query: Any) -> list[dict]:
-            page = bridge.subagent_history_page(conversation_id, **query)
-            listed.set()
-            return page
+        history = ConsoleAgentHistoryModal(
+            load_page=partial(bridge.subagent_history_page, conversation_id)
+        )
 
         def selected(run_id: str | None) -> None:
-            if wake is not None and listed.is_set() and self._screen.is_mounted:
+            if wake is not None and history.shown and self._screen.is_mounted:
                 self.run_worker(
-                    close_unconfirmed_review(wake, conversation_id),
+                    close_unconfirmed_review(wake, conversation_id, history.shown),
                     exit_on_error=False,
                 )
             if (
@@ -2052,10 +2048,7 @@ class ConsoleAgentController:
                     self._reveal_agent_detail()
                     self._drill_into_console_agent_subagent(run_id)
 
-        self.push_screen(
-            ConsoleAgentHistoryModal(load_page=load_page),
-            selected,
-        )
+        self.push_screen(history, selected)
 
     def _console_agent_section_payload(
         self,

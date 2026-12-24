@@ -44,9 +44,10 @@ Settlement took "the submission returned" as proof of delivery. A blocked turn r
 
 - `AutomaticWorkContext` now records the reply's own admitted call. `may_answer` marks the next call as the reply's, after the memory preflight, so a compaction summary does not count. `begin_call` is the one gate every physical call of an automatic turn passes.
 - `_finish_attempt` completes the attempt only with that record. Otherwise it uses `review_wake` with the new reason `reply_not_started`.
+- There is no way yet to send a held result to Main once the cause is gone (TASK-48481).
 - A held chain is not retried by itself, as for the other review reasons. A call that was admitted and then failed at the provider still counts as delivered, as before.
 
 Files: `Agents/automatic_work_runtime.py`, `Chat/console_queued_wake.py`, `Chat/console_fleet_wake.py`, `UI/Console_Modules/agent.py`, `Docs/User_Guide/console/agent-runs-and-tools.md`.
 
-Checked: `Tests/Chat/test_automatic_wake_dispatch.py::test_a_wake_blocked_before_its_reply_keeps_its_results` (6 cases) failed before the change, each with `wake_delivered_at` set and no model call, and passes now. The wake suites pass apart from tests that fail the same way without this change (see the commit message). Fake gateways that answered a wake without the call gate now call `admit_model_call`.
+Checked: `Tests/Chat/test_automatic_wake_dispatch.py::test_a_wake_blocked_before_its_reply_keeps_its_results` (6 cases, now 8) failed before the change, each with `wake_delivered_at` set and no model call, and passes now. The wake suites pass apart from tests that fail the same way without this change (see the commit message). Fake gateways that answered a wake without the call gate now call `admit_model_call`.
 <!-- SECTION:NOTES:END -->

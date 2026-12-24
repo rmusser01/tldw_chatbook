@@ -308,6 +308,39 @@ async def test_history_remains_reachable_after_a_childless_primary_run(
 
 
 @pytest.mark.asyncio
+async def test_the_list_knows_which_runs_it_showed():
+    """Closing it counts as a look at these, and at no other (TASK-48452)."""
+    from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
+    from tldw_chatbook.Widgets.Console.console_agent_history_modal import (
+        ConsoleAgentHistoryModal,
+    )
+
+    runs = [
+        {"id": f"run-{n:02}", "status": "done", "created_at": f"2026-12-24T{99 - n}"}
+        for n in range(52)
+    ]
+
+    def load(*, before, limit):
+        start = 0 if before is None else runs.index(
+            next(run for run in runs if run["id"] == before[1])
+        ) + 1
+        return runs[start : start + limit]
+
+    host = ConsolidatedCSSApp(css_path=BUNDLED_STYLESHEET)
+    async with host.run_test(size=(100, 30)) as pilot:
+        modal = ConsoleAgentHistoryModal(load_page=load)
+        await host.push_screen(modal)
+        await _loaded(pilot, modal)
+        assert modal.shown == {run["id"]: "done" for run in runs[:50]}
+        assert await pilot.click("#agent-history-next")
+        for _ in range(80):
+            if len(modal.shown) == len(runs):
+                break
+            await pilot.pause(0.05)
+        assert modal.shown == {run["id"]: "done" for run in runs}
+
+
+@pytest.mark.asyncio
 async def test_empty_history_paints_recovery_controls():
     from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
     from tldw_chatbook.Widgets.Console.console_agent_history_modal import (
