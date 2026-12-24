@@ -36,7 +36,7 @@ During Read recovery the Watchlists left rail is blank on purpose. Opening an ag
 <!-- SECTION:PLAN:BEGIN -->
 1. Reproduce the loss with a mounted recovery rail, and the late message with a direct handler call
 2. Record and send which nodes the user opened or closed, not whole sets
-3. Route both handlers and the rebuild through one helper that applies a change and then the mounted tree's own changes
+3. Route the message handler and the rebuild through one helper that applies a change and then the mounted tree's own changes
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
