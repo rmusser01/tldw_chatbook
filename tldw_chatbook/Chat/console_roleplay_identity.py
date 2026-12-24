@@ -14,7 +14,11 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleChatMessage,
     ConsoleMessageRole,
 )
-from tldw_chatbook.Chat.message_metadata import MessageMetadata, handoff_speaker_label
+from tldw_chatbook.Chat.message_metadata import (
+    MessageMetadata,
+    handoff_speaker_label,
+    is_delegated_message,
+)
 from tldw_chatbook.Utils.character_display_text import sanitize_character_display_label
 
 
@@ -264,7 +268,11 @@ def resolve_console_message_presentation(
     if message.role is ConsoleMessageRole.USER:
         speaker_label = sanitize_character_display_label(
             handoff_speaker_label(message.metadata, context.user_name),
-            max_characters=CHAT_DISPLAY_NAME_MAX_CELLS,
+            max_characters=(
+                CHARACTER_SPEAKER_LABEL_MAX_CHARACTERS
+                if is_delegated_message(message)
+                else CHAT_DISPLAY_NAME_MAX_CELLS
+            ),
         )
         speaker_tone = "user"
         row_class = None

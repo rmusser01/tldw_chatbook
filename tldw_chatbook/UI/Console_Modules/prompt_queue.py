@@ -317,10 +317,9 @@ def derive_prompt_queue_presentation(
         )
     else:
         send_label = "Send"
-        send_enabled = True
+        send_enabled = not next_agent
         send_tooltip = (
-            "The chosen agent can take a prompt only while one of yours is being "
-            "answered. Use Main to send this one now."
+            "Agents take prompts only during a reply. Use Main to send this one now."
             if next_agent
             else "Send the active Console session draft."
         )

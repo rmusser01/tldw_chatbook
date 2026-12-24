@@ -101,7 +101,8 @@ class PrivateNews:
                         rows = await wake._agent_runs_call(
                             "intake",
                             scope.store,
-                            scope.store.pending_wake_results,
+                            _news,
+                            scope.store,
                             conversation_id,
                         )
                     except Exception as exc:  # noqa: BLE001 - the next change retries
@@ -136,6 +137,8 @@ class PrivateNews:
             new = False
             for row in rows:
                 run_id, chain_id = str(row["id"]), row["work_chain_id"]
+                if row.get("unproven") and (conversation_id, chain_id) in wake._paused:
+                    continue  # In review already.
                 new |= run_id not in bucket
                 bucket[run_id] = str(row["status"])
                 found.ids.update((run_id, chain_id))
@@ -191,6 +194,13 @@ class PrivateNews:
                 and not wake._pending_reviews.get(conversation_id)
             ):
                 wake._pending.pop(conversation_id, None)
+
+
+def _news(store: AgentRunsDB, conversation_id: str) -> list[dict[str, Any]]:
+    """Results to deliver, and ends without proof: no restart will find those."""
+    return store.pending_wake_results(conversation_id) + [
+        {**row, "unproven": True} for row in store.unproven_queued_ends(conversation_id)
+    ]
 
 
 def automatic_run_store(bridge: Any, conversation_id: str) -> AgentRunsDB:

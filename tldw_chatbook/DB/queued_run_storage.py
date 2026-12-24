@@ -373,6 +373,21 @@ class QueuedRunReceipts:
                 )
             )
 
+    def unproven_queued_ends(self: Any, conversation_id: str) -> list[dict]:
+        """List a chat's queued agents that ended without proof of settlement."""
+        with self.connection() as conn:
+            return [
+                dict(row)
+                for row in conn.execute(
+                    """SELECT id, status, work_chain_id FROM agent_runs
+                       WHERE conversation_id=? AND launch_origin='queued_user'
+                       AND queued_settled_at IS NULL AND wake_delivered_at IS NULL
+                       AND status IN ('done', 'error', 'cancelled')
+                       ORDER BY updated_at, id""",
+                    (conversation_id,),
+                )
+            ]
+
     def owed_queued_requests(
         self: Any, conversation_ids: Iterable[str], current_owner_id: str
     ) -> tuple[OwedQueuedRequest, ...]:

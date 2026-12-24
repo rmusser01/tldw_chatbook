@@ -664,7 +664,7 @@ async def test_an_unread_store_is_read_again_at_the_next_change(chat, monkeypatc
     assert await _settle(lambda: _delivered(chat, run_id))
 
 
-async def test_an_unproven_end_wakes_nothing(chat, monkeypatch):
+async def test_an_unproven_end_wakes_nothing_and_is_shown_for_review(chat, monkeypatch):
     _autowake(monkeypatch, False)
     chat.wake.wire()
     run_id = await _run_agent(chat)
@@ -672,6 +672,14 @@ async def test_an_unproven_end_wakes_nothing(chat, monkeypatch):
     with _private(chat).transaction() as conn:
         conn.execute("UPDATE agent_runs SET queued_settled_at=NULL")
     chat.wake.private.retire(chat.session.id)
+    _autowake(monkeypatch, True)
+    chat.wake.retry_soon()
+    # No restart will ever look at this store, so it is said now, and once.
+    chain_id = _private(chat).get_run(run_id)["work_chain_id"]
+    read = _private(chat).automatic_work.snapshot
+    assert await _settle(lambda: read(chain_id).status == "review_required")
+    assert read(chain_id).pause_reason == "interrupted_work"
+    assert await _settle(lambda: not chat.wake.has_pending(chat.session.id))
     chat.wake.retry_soon()
     assert await _quiet(lambda: chat.wake.has_pending(chat.session.id), 0.7)
     assert not _delivered(chat, run_id)

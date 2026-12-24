@@ -284,6 +284,30 @@ async def test_failed_delegated_projection_pauses_without_requeue(
     rig.store.temporary_save_fence.require_unheld(rig.session)
 
 
+async def test_an_unsaved_request_says_when_only_clear_can_settle_it(
+    rig, agent, monkeypatch
+):
+    """Another window moved the chat after the launch had checked it."""
+    _queue(rig, "@first task")
+    real = dispatch.project_queued_delegation
+
+    def moved(*args, **kwargs):
+        db, chat = rig.store.persistence.db, rig.session.persisted_conversation_id
+        newer = db.add_message(
+            {"conversation_id": chat, "sender": "user", "content": "elsewhere"}
+        )
+        db.set_conversation_active_leaf(chat, newer)
+        monkeypatch.setattr(dispatch, "project_queued_delegation", real)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(dispatch, "project_queued_delegation", moved)
+    await _resume(rig)
+    detail = (await _resume(rig)).detail
+    assert "another window" in detail and "Clear" in detail
+    assert "Resume tries again" not in detail
+    assert agent.calls == ["first task"]
+
+
 @pytest.mark.parametrize("committed", [True, False])
 async def test_clear_at_zero_unsent_reconciles_entered_projection(
     rig, agent, monkeypatch, committed
@@ -333,17 +357,27 @@ async def test_clear_at_zero_unsent_reconciles_entered_projection(
 # --- a send to Main that waits for the user ----------------------------------
 
 
-def _blocked_main_send(rig, entry_id):
-    """While active, Main's own send of this entry waits at a decision card."""
-    waiting = SimpleNamespace(
-        state=ConsoleTurnPreparationState.PAUSED, queue_entry_id=entry_id
-    )
+#: At its decision card, and while Retry or "Search without" works on it.
+unsent = pytest.mark.parametrize(
+    "state",
+    [
+        ConsoleTurnPreparationState.PAUSED,
+        ConsoleTurnPreparationState.PREPARING,
+        ConsoleTurnPreparationState.READY,
+    ],
+)
+
+
+def _blocked_main_send(rig, entry_id, state):
+    """While active, Main's own send of this entry is unfinished."""
+    waiting = SimpleNamespace(state=state, queue_entry_id=entry_id)
     return patch.object(
         rig.store, "preparation_for_session", lambda _session_id: waiting
     )
 
 
-async def test_a_blocked_send_to_main_cannot_become_an_agents(rig):
+@unsent
+async def test_a_blocked_send_to_main_cannot_become_an_agents(rig, state):
     coordinator = rig.controller.prompt_queue_coordinator
     blocked, other = _queue(rig, "ask Main", "ask Main later")
 
@@ -353,7 +387,7 @@ async def test_a_blocked_send_to_main_cannot_become_an_agents(rig):
             display_name="reviewer", expected_revision=_snapshot(rig).revision,
         )
 
-    with _blocked_main_send(rig, blocked):
+    with _blocked_main_send(rig, blocked, state):
         refused = give(blocked)
         assert give(other).applied
     assert refused.status is QueueMutationStatus.INVALID and refused.detail
@@ -369,14 +403,15 @@ async def test_continue_never_sends_an_agents_prompt_to_main(rig):
     assert _snapshot(rig) == before
 
 
-async def test_no_agent_starts_behind_a_blocked_send(rig, agent):
+@unsent
+async def test_no_agent_starts_behind_a_blocked_send(rig, agent, state):
     _queue(rig, "@review the parser")
-    with _blocked_main_send(rig, "another-entry"):
+    with _blocked_main_send(rig, "another-entry", state):
         await _resume(rig)
     snapshot = _snapshot(rig)
     assert agent.calls == []
     assert (snapshot.mode, snapshot.waiting_count) == (PromptQueueMode.PAUSED, 1)
-    assert "blocked" in rig.controller.prompt_queue_coordinator.delegations.refusal(
+    assert "unfinished" in rig.controller.prompt_queue_coordinator.delegations.refusal(
         rig.session.id
     )
 

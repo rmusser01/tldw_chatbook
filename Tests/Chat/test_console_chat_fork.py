@@ -815,6 +815,7 @@ def test_fork_records_are_frozen_slotted_contracts() -> None:
                 "attachment_fingerprint",
                 "trace_turn_id",
                 "delegated",
+                "delegated_agent",
             ),
         ),
         (
@@ -864,6 +865,7 @@ def test_fork_records_are_frozen_slotted_contracts() -> None:
                 "generation_metadata",
                 "video_tombstone",
                 "delegated",
+                "delegated_agent",
             ),
         ),
         (

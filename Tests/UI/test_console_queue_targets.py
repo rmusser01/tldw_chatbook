@@ -9,6 +9,7 @@ import pytest
 from textual.app import App
 from textual.widgets import Button, OptionList, Static
 
+from Tests.private_profile import private_profile_test
 from Tests.UI.test_console_prompt_queue import (
     _FakeChatController,
     _activity,
@@ -628,3 +629,25 @@ def test_the_composer_menu_offers_an_agent_only_while_there_is_a_queue() -> None
     chosen = entry(queue_agent="Researcher")
     assert chosen.enabled
     assert chosen.label == "Agent for next prompt: Researcher…"
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_send_says_why_it_waits_for_the_chosen_agent(request) -> None:
+    """The button itself: an enabled Send shows its own tooltip or a price."""
+    from Tests.UI.test_console_dictation import _mounted_console, _ready_host
+    from Tests.UI.test_console_mcp_approval import _wait_for_production_console_ready
+
+    _app, host = _ready_host()
+    async with host.run_test(size=(120, 30)) as pilot:
+        console = await _mounted_console(host, pilot)
+        await _wait_for_production_console_ready(host, pilot)
+        store = console._ensure_console_chat_controller().store
+        composer = console.query_one("#console-native-composer")
+        composer.load_draft("task")
+        send = composer.query_one("#console-send-message", Button)
+        for agent, waits in ((("agent-1", "Scout"), True), ((None, ""), False)):
+            store.set_session_queue_target(store.active_session_id, *agent)
+            await console._sync_native_console_chat_ui()
+            await pilot.pause()
+            assert ("only during a reply" in str(send.tooltip)) is waits

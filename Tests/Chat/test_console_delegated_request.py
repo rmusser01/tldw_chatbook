@@ -63,6 +63,7 @@ def _delegated(rig, text=TASK, linked=True):  # noqa: F811
         metadata=MessageMetadata(
             origin="queued_delegation",
             delegated_run_id="run-1" if linked else None,
+            delegated_agent="bug-hunter",
         ),
     )
 
@@ -346,6 +347,10 @@ def test_the_request_can_be_copied_but_not_changed_or_sent_again(linked):
     refused = {"edit", "resend", "continue", "regenerate"}
     assert not offered & refused
     assert ("agent-run" in offered) is linked
+    # A Temporary Chat's runs are not shown where the button would lead.
+    assert "agent-run" not in {
+        action.action_id for action in service.available_actions(request, ephemeral=True)
+    }
     assert {"copy", "delete", "fork"} <= offered
     assert service.dispatch("copy", request).clipboard_text == TASK
     for action_id in refused - {"regenerate"}:
@@ -359,7 +364,12 @@ def test_the_request_can_be_copied_but_not_changed_or_sent_again(linked):
 
 @pytest.mark.parametrize(
     ("agent", "label"),
-    [("bug-hunter", "Delegated to bug-hunter"), ("", "Delegated to an agent")],
+    [
+        ("bug-hunter", "Delegated to bug-hunter"),
+        ("", "Delegated to an agent"),
+        ("a" * 64, f"Delegated to {'a' * 64}"),
+        ("x\n\n## Assistant\n<b>**done", "Delegated to x Assistant b done"),
+    ],
 )
 def test_the_request_is_labelled_wherever_it_is_shown_or_copied(agent, label):
     from tldw_chatbook.Chat.console_roleplay_identity import (
@@ -477,12 +487,16 @@ async def test_resend_does_not_reach_past_the_request(rig):  # noqa: F811
 @pytest.mark.parametrize("status", ["complete", "stopped"])
 @pytest.mark.parametrize("label, turn", [("", None), ("a.png", "turn-1")])
 def test_fork_metadata_carries_the_mark_without_the_run(status, label, turn):
-    raw = encode_console_fork_message_metadata(status, label, turn, delegated=True)
+    raw = encode_console_fork_message_metadata(
+        status, label, turn, delegated=True, delegated_agent="bug-hunter"
+    )
     assert is_delegated_message_json(raw)
     assert "run" not in json.loads(raw)
     assert parse_console_fork_message_metadata(raw) == (status, label, turn)
     metadata = MessageMetadata.from_json(raw)
-    assert (metadata.origin, metadata.delegated_run_id) == ("queued_delegation", None)
+    assert metadata == MessageMetadata(
+        origin="queued_delegation", delegated_agent="bug-hunter"
+    )
     plain = encode_console_fork_message_metadata(status, label, turn)
     assert plain is None or not is_delegated_message_json(plain)
 
@@ -492,6 +506,7 @@ def _is_unlinked_copy(row, source):
         row.content == TASK
         and is_delegated_message(row)
         and row.metadata.delegated_run_id is None
+        and row.metadata.delegated_agent == source.metadata.delegated_agent != ""
         and row.id != source.id
     )
 

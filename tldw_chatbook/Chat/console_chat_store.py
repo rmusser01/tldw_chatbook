@@ -7965,6 +7965,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             persisted_content=(persisted_state[1] if persisted_state else None),
             attachment_fingerprint=self._fork_media_fingerprint(message),
             delegated=is_delegated_message(message),
+            delegated_agent=getattr(message.metadata, "delegated_agent", ""),
         )
 
     def fork_eligibility(self, message_id: str) -> ConsoleForkEligibility:
@@ -8789,7 +8790,10 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     generation_metadata=tuple(generation_metadata),
                     video_metadata=video_metadata,
                     metadata=(
-                        MessageMetadata(origin=MESSAGE_ORIGIN_QUEUED_DELEGATION)
+                        MessageMetadata(
+                            origin=MESSAGE_ORIGIN_QUEUED_DELEGATION,
+                            delegated_agent=projected.delegated_agent,
+                        )
                         if projected.delegated
                         else None
                     ),
@@ -19078,6 +19082,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     attachment_display_name,
                     message.trace_turn_id,
                     delegated=delegated,
+                    delegated_agent=getattr(message.metadata, "delegated_agent", ""),
                 )
                 if session.fork_projection
                 else None

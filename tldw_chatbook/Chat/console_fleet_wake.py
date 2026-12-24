@@ -1339,8 +1339,9 @@ class ConsoleFleetWakeCoordinator:
                     store = self.private.store_of(conversation_id, next(iter(private)))
                     if store is not None:
                         stores.append((store, private))
-            rows, unproven = [], set()
+            rows, unproven = [], {}
             for owner, pending in stores:
+                chains: set[str] = set()
                 rows += await self._agent_runs_call(
                     "delivery",
                     owner,
@@ -1348,11 +1349,13 @@ class ConsoleFleetWakeCoordinator:
                     conversation_id,
                     pending,
                     database=owner,
-                    unproven=unproven,
+                    unproven=chains,
                 )
-            for chain in unproven:  # The restart audit's word for it, at once.
+                unproven |= dict.fromkeys(chains, owner.automatic_work)
+            for chain, owner in unproven.items():  # The restart audit's word, now.
                 await self._pause(
-                    conversation_id, chain, "interrupted_work", review=True
+                    conversation_id, chain, "interrupted_work", review=True,
+                    ledger=owner,
                 )
             rows.sort(key=lambda row: (row.get("updated_at") or "", str(row["id"])))
             eligible = []

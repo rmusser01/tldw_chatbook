@@ -212,6 +212,17 @@ async def test_a_launch_waits_for_the_start_up_audit(rig, monkeypatch):
     assert result.status == "accepted" and order[0] == "audit"
 
 
+async def test_no_agent_starts_after_a_failed_start_up_audit(rig, monkeypatch):
+    """Its result could not be delivered, and hooks would have run for nothing."""
+    async def failed():
+        return False
+
+    monkeypatch.setattr(rig.controller._fleet_wake, "wait_for_recovery", failed)
+    result = await rig.controller.submit_queued_agent(**_claim(rig))
+    assert (result.status, result.reason) == ("refused", "recovery_incomplete")
+    assert rig.db.list_runs(rig.session.id) == []
+
+
 async def test_an_agents_tools_are_not_remembered_as_mains(rig, monkeypatch):
     """What Main is shown as sending next is Main's own tool list."""
     remembered = []

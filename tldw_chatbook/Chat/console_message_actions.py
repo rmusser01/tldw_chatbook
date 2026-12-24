@@ -837,7 +837,8 @@ class ConsoleMessageActionService:
                 for action_id, label in completed_actions
                 if action_id not in self._MAIN_TURN_ACTION_IDS
             ]
-            if message.metadata.delegated_run_id:  # Copies have no run to show.
+            # Copies have no run to show, and a Temporary Chat's runs are not listed.
+            if message.metadata.delegated_run_id and not ephemeral:
                 completed_actions += self._AGENT_RUN_ACTION
         elif resend_available and message.role is ConsoleMessageRole.USER:
             # TASK-33661: a broken last user turn swaps the disabled ♻ for

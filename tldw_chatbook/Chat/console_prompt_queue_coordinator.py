@@ -1661,7 +1661,7 @@ class ConsolePromptQueueCoordinator:
             return PromptQueueMutationResult(
                 QueueMutationStatus.INVALID,
                 self.registry.snapshot(session_id),
-                detail="This prompt's send to Main is blocked; resolve it first.",
+                detail="This prompt's send to Main is unfinished. Finish or cancel it first.",
             )
         result = self.registry.set_target(
             session_id,

@@ -692,7 +692,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-10-04): 22432 -> 22459, exact; TASK-41283: 22459 -> 22452, exact;
     # TASK-41285: 22452 -> 22475, exact; its review: 22475 -> 22492, exact.
     # TASK-41286: 22492 -> 22493, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22493,
+    # 2026-12-23 whole-branch review: 22493 -> 22498, exact. A copied request
+    # keeps its agent's name.
+    "tldw_chatbook/Chat/console_chat_store.py": 22498,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -2544,7 +2546,8 @@ _BUDGETS: dict[str, int] = {
     # TASK-48053 shares the exact pair checks for citation-aware recovery.
     # 2026-12-23, TASK-41282 (growth by the change's own lines, owner rule
     # 2026-10-04): 4227 -> 4228, exact.
-    "tldw_chatbook/Chat/chat_persistence_service.py": 4228,
+    # 2026-12-23, queued delegation: 4228 -> 4229, that name for a saved fork.
+    "tldw_chatbook/Chat/chat_persistence_service.py": 4229,
     "tldw_chatbook/UI/Screens/evals_screen.py": 4211,
     # 2026-11-02, TASK-37655 review (owner rule: a fix over a size ratchet
     # raises the row with a dated comment): dev 88af9f9379's 4,304 + 1 = 4,305. The

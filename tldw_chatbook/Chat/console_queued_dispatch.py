@@ -34,6 +34,7 @@ from tldw_chatbook.Chat.console_queued_delegation import (
 )
 from tldw_chatbook.Chat.console_queued_projection import (
     QueuedProjectionElsewhere,
+    QueuedProjectionStale,
     project_queued_delegation,
 )
 from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparationState
@@ -55,12 +56,26 @@ if TYPE_CHECKING:
 
 Blocker = Literal["fleet", "runtime_child", "primary"]
 
+#: A send to Main in one of these has a last row in the chat that may yet go.
+_UNSENT = frozenset(
+    {
+        ConsoleTurnPreparationState.PREPARING,
+        ConsoleTurnPreparationState.READY,
+        ConsoleTurnPreparationState.COMMITTING,
+        ConsoleTurnPreparationState.PAUSED,
+    }
+)
+
 LAUNCH_UNCONFIRMED_NOTICE = (
     "Could not confirm whether the agent started. Nothing new was started."
 )
 ROW_UNSAVED_NOTICE = (
     "The agent started, but its request is not in the chat yet. Resume tries again "
     "from the message it was asked at. Manage, Clear gives up on adding it."
+)
+ROW_STALE_NOTICE = (
+    "The agent started, but this chat was changed in another window, so its request "
+    "cannot be added here. Manage, Clear gives up on adding it."
 )
 RECONCILED_NOTICE = "Checked the last agent. Resume to continue the queue."
 #: What to change before "Try again" can work, by launch refusal code.
@@ -72,13 +87,14 @@ REFUSAL_COPY = {
     "chat_saving": "this chat is being saved",
     "child_start_hook_refused": "a hook blocked this agent",
     "definition_unavailable": "that agent is turned off or deleted",
+    "recovery_incomplete": "earlier agent work could not be checked. Restart Chatbook",
     "hooks_unavailable": "a required hook did not start",
     "managed_plugins_unsupported": "agents cannot use this chat's managed plugins",
     "project_binding_required": "choose this chat's project folder first",
     "project_instructions_declined": "project instructions were declined",
     "provider_unavailable": "this chat's model is not ready",
     "queued_acceptance_rolled_back": "it could not be saved. If that repeats, restart Chatbook",
-    "send_blocked": "this chat's last send is blocked. Resolve it first",
+    "send_blocked": "this chat's last send is unfinished. Finish or cancel it first",
     "skill_task_unsupported": "agents cannot run skills",
     "staged_sources": "remove attachments or staged sources first",
     "tool_overrides_unavailable": "this chat's tool settings cannot be read",
@@ -137,6 +153,8 @@ class _Review:
     #: The accepted result; None while it is unknown whether an agent started.
     result: QueuedChildLaunchResult | None = field(default=None, repr=False)
     reading: bool = False
+    #: The words for why the row is missing, once a try has failed.
+    notice: str = ROW_UNSAVED_NOTICE
 
 
 @dataclass(slots=True, eq=False)
@@ -218,7 +236,10 @@ class QueuedDispatch:
             raise
 
     def blocked_send(self, session_id: str, entry_id: str | None = None) -> bool:
-        """Whether a send to Main waits for the user, for one entry or at all."""
+        """Whether a send to Main is still unsent, for one entry or at all.
+
+        That is one at its decision card, or one Retry has taken off it.
+        """
         found = (
             self._host.store.preparation_for_session(session_id)
             if self._host is not None
@@ -226,7 +247,7 @@ class QueuedDispatch:
         )
         return (
             found is not None
-            and found.state is ConsoleTurnPreparationState.PAUSED
+            and found.state in _UNSENT
             and entry_id in (None, found.queue_entry_id)
         )
 
@@ -602,6 +623,11 @@ class QueuedDispatch:
                 "delegated request row was not written error_type={}",
                 type(exc).__name__,
             )
+            review.notice = (
+                ROW_STALE_NOTICE
+                if isinstance(exc, QueuedProjectionStale)
+                else ROW_UNSAVED_NOTICE
+            )
             # Until it is there, no branch can show its result either.
             self._unwritten.add(review.result.receipt.run_id)
             self._review(session_id, review)
@@ -644,7 +670,7 @@ class QueuedDispatch:
 
         if review.result is not None:
             if not self._project(session_id, review):
-                return refuse(ROW_UNSAVED_NOTICE)
+                return refuse(review.notice)
             ended = self._end_review(session_id)
             return None if ended.snapshot.waiting_count else ended
 
@@ -672,7 +698,7 @@ class QueuedDispatch:
         self._queue._settle_queued_claim(session_id, review.prompt.entry_id)
         review.result = result
         if not self._project(session_id, review):
-            return refuse(ROW_UNSAVED_NOTICE)
+            return refuse(review.notice)
         return replace(self._end_review(session_id), detail=RECONCILED_NOTICE)
 
     def clear(
@@ -699,7 +725,7 @@ class QueuedDispatch:
                 "delegated request row could not be read error_type={}",
                 type(exc).__name__,
             )
-            return replace(cleared, detail=ROW_UNSAVED_NOTICE)
+            return replace(cleared, detail=review.notice)
         settle_queued_projection(review.result)
         return self._end_review(session_id)
 

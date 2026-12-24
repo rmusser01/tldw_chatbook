@@ -26,6 +26,10 @@ class QueuedProjectionConflict(RuntimeError):
     """The chat no longer has the place this request was accepted for."""
 
 
+class QueuedProjectionStale(QueuedProjectionConflict):
+    """Another window moved the saved chat, so no retry here can succeed."""
+
+
 class QueuedProjectionElsewhere(QueuedProjectionConflict):
     """The row is saved, but on a branch the chat does not show now."""
 
@@ -214,4 +218,4 @@ def _cursor(conn: Any, receipt: QueuedChildReceipt) -> tuple[str | None, str | N
 def _require_cursor(conn: Any, receipt: QueuedChildReceipt) -> None:
     """Refuse when another window moved the saved chat."""
     if chat_moved_on(conn, receipt.conversation_id, receipt.source_parent_message_id):
-        raise QueuedProjectionConflict("chat_moved_on")
+        raise QueuedProjectionStale("chat_moved_on")

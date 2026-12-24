@@ -88,6 +88,7 @@ def encode_console_fork_message_metadata(
     trace_turn_id: str | None = None,
     *,
     delegated: bool = False,
+    delegated_agent: str = "",
 ) -> str | None:
     """Encode the fork-only durable facts that have no schema column.
 
@@ -97,6 +98,7 @@ def encode_console_fork_message_metadata(
         trace_turn_id: Optional source trace-turn alias for lineage reconstruction.
         delegated: Whether the row is a request to an agent. The copy keeps
             that mark but no link to the agent's run.
+        delegated_agent: The name that agent had, for a delegated row.
 
     Returns:
         Canonical JSON metadata, or None when no fork-only facts need storage.
@@ -126,6 +128,7 @@ def encode_console_fork_message_metadata(
     return json.dumps(
         {
             **({"origin": MESSAGE_ORIGIN_QUEUED_DELEGATION} if delegated else {}),
+            **({"delegated_agent": delegated_agent} if delegated_agent else {}),
             CONSOLE_FORK_MESSAGE_METADATA_KEY: {
                 "version": 2,
                 "status": status,
@@ -152,6 +155,7 @@ def parse_console_fork_message_metadata(
         return None
     if is_delegated_message_json(raw):
         decoded.pop("origin")
+        decoded.pop("delegated_agent", None)
     envelope_keys = {CONSOLE_FORK_MESSAGE_METADATA_KEY}
     marker_keys = {"mixin_attempt_id", "mixin_snapshot_schema_version"}
     if set(decoded) == envelope_keys | marker_keys:
@@ -231,6 +235,7 @@ class ConsoleForkLineageFence:
     attachment_fingerprint: str
     trace_turn_id: str | None = None
     delegated: bool = False
+    delegated_agent: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -332,6 +337,7 @@ class ConsoleForkProjectedMessage:
     generation_metadata: tuple[ConsoleForkProjectedGeneration, ...] = ()
     video_tombstone: ConsoleForkProjectedVideoTombstone | None = None
     delegated: bool = False
+    delegated_agent: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1537,6 +1543,7 @@ def project_console_fork_message(
         generation_metadata=tuple(generation_rows),
         video_tombstone=video_tombstone,
         delegated=entry.delegated,
+        delegated_agent=entry.delegated_agent,
     )
     return projected_message, message_has_image
 
@@ -1587,6 +1594,7 @@ def console_fork_candidate_matches_fence(
             and message.role is entry.role
             and message.status == entry.status
             and message.delegated is entry.delegated
+            and message.delegated_agent == entry.delegated_agent
             and message.content
             == (
                 CONSOLE_FORK_VIDEO_TOMBSTONE_CONTENT

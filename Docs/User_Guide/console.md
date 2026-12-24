@@ -1679,12 +1679,15 @@ keeps the current choice. Agents are added and turned on in Settings, under Agen
 - "Agent request not saved" means the agent started but its request could not be added to
   the chat. **Resume** tries again; it works only while the chat shows the message you
   asked at. **Manage** → **Clear** gives up on it instead and also removes every waiting
-  prompt; the agent keeps running. Its result is then not sent to Main: the chat says
-  "Delegated request could not be restored" and lists it under **View all runs**.
+  prompt; the agent keeps running. Its result is then not sent to Main: the Inspector's
+  **Agents** section says "Delegated request could not be restored", and **View all runs**
+  there has the result. If another window changed the chat in the meantime, only
+  **Clear** settles it.
 - If the chat was changed in another Chatbook window, no agent is started from the older
   copy. Close the chat and open it again first.
-- A prompt whose send to Main is waiting for your decision cannot be given to an agent,
-  and no agent starts in that chat until you have answered.
+- A prompt whose send to Main is waiting for your decision, or being retried, cannot be
+  given to an agent, and no agent starts in that chat until that send is finished or
+  cancelled.
 - "Agent start not confirmed" means it is not known whether the agent started.
   **Resume** checks again; it does not start a second one. Both messages and their
   buttons stay when nothing else is queued.
@@ -1693,7 +1696,8 @@ keeps the current choice. Agents are added and turned on in Settings, under Agen
 - Running, waiting and failed agents are listed in the Inspector's **Agents** section,
   whether or not anything is queued.
 - In a Temporary Chat such an agent and its result are kept in memory only. The chat
-  cannot be saved until the agent finishes.
+  cannot be saved until the agent finishes. **View agent** is not offered there, nor on
+  a copied request (a fork, a saved Temporary Chat or an imported Chatbook).
 
 **Steering a running turn.** `/steer <guidance>` delivers text into the
 *currently running* agent turn — it is read before the next model call, after

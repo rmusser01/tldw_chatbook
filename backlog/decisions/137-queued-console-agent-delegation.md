@@ -299,12 +299,14 @@ Only proved rollback or no write allows the original entry to return to paused
 waiting. A read failure or conflict retains review. The reconciliation press
 cannot start a worker or reserve capacity.
 
-A queued prompt whose send to Main is paused for the user's decision keeps Main as
-its target, Continue never sends a named entry to Main, and no named entry starts
+A queued prompt whose send to Main is unfinished (at a decision card, or being
+retried from one) keeps Main as its target, Continue never sends a named entry to Main, and no named entry starts
 while such a send is unresolved.
 
-A result whose end could not be proved is not delivered. Its chain goes to review
-in the running session, exactly as the restart audit would report it.
+A result whose end could not be proved is not delivered. When its delivery comes
+due, its chain goes to review with the status and reason the restart audit uses. An
+end that never reached a saved store, or one while automatic wakes are off, waits
+for that audit. After a failed audit no agent starts until the next app start.
 
 Unsent queues keep ADR-098's memory-only lifetime. Accepted persistent work uses
 existing run/result storage and conservative recovery, with no automatic replay
