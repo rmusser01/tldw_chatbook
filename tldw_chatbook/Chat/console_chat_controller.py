@@ -17196,9 +17196,8 @@ class ConsoleChatController:
         """Return the enabled agent preset called ``name``, if there is one."""
         from tldw_chatbook.DB.base_db import operation_owned_connection
 
-        database = getattr(self._agent_bridge, "runs_db", None)
-        if database is None:
-            return None
+        # Read it directly: a missing store must not look like a missing preset.
+        database = self._agent_bridge.runs_db
         with operation_owned_connection(database):
             rows = database.list_agent_definitions(enabled_only=True)
         return next((row for row in rows if row["name"] == name), None)
@@ -17861,16 +17860,17 @@ class ConsoleChatController:
             # Qodo round finding 2: the resolver's merged params (preset
             # params above registry-entry params above defaults) ride the
             # ADR-344 extra_sources seam so a routed chat keeps the
-            # preset/endpoint tuning, not just provider/model.
-            routed_settings = _build_settings(
-                app_config,
-                provider=target.provider,
-                model=target.model or None,
-                extra_sources=(
-                    (dict(getattr(target, "params", None) or ()),)
-                    if getattr(target, "params", None)
-                    else ()
+            # preset/endpoint tuning, not just provider/model. That seam ranks
+            # below saved defaults, so reapply them (as new_chat does).
+            params = dict(target.params)
+            routed_settings = _dc_replace(
+                _build_settings(
+                    app_config,
+                    provider=target.provider,
+                    model=target.model or None,
+                    extra_sources=((params,) if params else ()),
                 ),
+                **params,
             )
 
         source_conv: str | None = None

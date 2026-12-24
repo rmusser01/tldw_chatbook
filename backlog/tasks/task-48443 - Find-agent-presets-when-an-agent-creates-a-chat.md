@@ -29,7 +29,7 @@ When a Console agent used fork_chat or new_chat with an agent preset, every pres
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 fork_chat with an enabled, routed preset creates a chat that uses the provider and model of the preset
+- [x] #1 fork_chat with an enabled, routed preset creates a chat that uses the provider, model and generation parameters of the preset
 - [x] #2 new_chat with an enabled, routed preset creates a chat that uses the provider, model and generation parameters of the preset
 - [x] #3 An unknown preset and a preset without a provider or model are still refused with unknown_preset and preset_unrouted, and nothing is created
 - [x] #4 The approval card still names the requesting agent run and its kind
@@ -52,10 +52,14 @@ Agent presets are found again when an agent calls fork_chat or new_chat.
 
 - Both preset lookups now go through one method, ConsoleChatController._enabled_agent_preset_row, which reads the existing ConsoleAgentBridge.runs_db property. It runs inside operation_owned_connection, because the lookup happens on a worker thread and would otherwise leave a SQLite handle open there.
 - The approval card lookup in console_interrupt_rounds.py already worked, because it tried runs_db first. Its dead agent_runs_db fallback is removed.
-- The preset tests now use a real ConsoleAgentBridge and AgentRunsDB. Four of them failed before the fix. The remaining stand-in bridges in the confirm tests use the real name, runs_db.
+- fork_chat now keeps the generation parameters of the preset when a saved Console default or model profile sets the same field. Forks passed them only through a lower-priority layer; new_chat already reapplied them. Local code review found this, and AC 1 was widened to cover it.
+- The lookup reads runs_db directly, so a missing run store raises instead of looking like an unknown preset.
+- The preset tests now use a real ConsoleAgentBridge and AgentRunsDB. Four of them failed before the lookup fix, and the fork parameter test failed before its fix. Refusals are checked on both tools for an unknown, a disabled and an unrouted preset, including that no chat is created. The remaining stand-in bridges in the confirm tests use the real name, runs_db.
 - The User Guide already described the restored behaviour, so it is unchanged.
 
-Verification (2026-12-23, branch cut from dev 9c38840516): chat-creation integration tests 119 passed; confirm and connection-ownership tests 36 passed; preflight, ruff, mypy and the size limits passed. In Tests/Architecture, 1344 passed and 2 timed out on a heavily loaded machine; both passed when re-run, on this branch and on dev. In test_console_chat_start.py, 167 passed and 4 failed with OriginalSourceChanged (both cases of test_native_start_child_and_wake_share_original_allowance and of test_native_configured_v2_initialization_and_stop_proposal); the same 4 fail on dev without this change. The full test suite was not run.
+Verification (2026-12-23), before the rebase and the review fixes, on dev 9c38840516: chat-creation integration tests 119 passed; confirm and connection-ownership tests 36 passed; preflight, ruff, mypy and the size limits passed. In Tests/Architecture, 1344 passed and 2 timed out on a heavily loaded machine; both passed when re-run, on this branch and on dev. In test_console_chat_start.py, 167 passed and 4 failed with OriginalSourceChanged (both cases of test_native_start_child_and_wake_share_original_allowance and of test_native_configured_v2_initialization_and_stop_proposal); the same 4 fail on dev without this change. The full test suite was not run.
+
+After the rebase onto dev 9d1b9c7283 and the review fixes: integration tests 124 passed; confirm, connection-ownership and size-limit tests 337 passed; preflight, ruff and mypy passed. Tests/Architecture (other than the size limits) and test_console_chat_start.py were not repeated.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

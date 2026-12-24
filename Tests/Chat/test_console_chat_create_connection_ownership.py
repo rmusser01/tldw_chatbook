@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from tldw_chatbook.Agents.agent_models import AgentDefinition
 from tldw_chatbook.Agents.run_context import use_run_id
 from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
@@ -14,7 +15,7 @@ from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 pytestmark = pytest.mark.bootstrap_profile
 
 
-@pytest.mark.parametrize("reader", ["attribution", "source"])
+@pytest.mark.parametrize("reader", ["attribution", "source", "preset"])
 @pytest.mark.parametrize("borrowed", [False, True], ids=["cold", "warm-borrower"])
 @pytest.mark.parametrize("fail_sql", [False, True], ids=["success", "sql-error"])
 def test_chat_create_read_retires_only_its_worker_connection(
@@ -44,18 +45,23 @@ def test_chat_create_read_retires_only_its_worker_connection(
                 "source_agent_kind": "subagent",
             }
         )
-        original = db.get_run
+        db.create_agent_definition(
+            AgentDefinition(name="localy", description="d", instructions="i")
+        )
+        db.close()
+        method = "list_agent_definitions" if reader == "preset" else "get_run"
+        original = getattr(db, method)
         handles = []
 
-        def read_row(run_id):
-            row = original(run_id)
+        def read_row(*args, **kwargs):
+            row = original(*args, **kwargs)
             connection = db._thread_local.conn
             handles.append(connection)
             if fail_sql:
                 connection.execute("SELECT * FROM missing_chat_request_table")
             return row
 
-        monkeypatch.setattr(db, "get_run", read_row)
+        monkeypatch.setattr(db, method, read_row)
 
         def read():
             previous = db._held_connection() if borrowed else None
@@ -71,6 +77,13 @@ def test_chat_create_read_retires_only_its_worker_connection(
                             "allow": not fail_sql,
                             "remember": not fail_sql,
                         }
+                    elif reader == "preset":
+                        if fail_sql:
+                            with pytest.raises(sqlite3.OperationalError):
+                                controller._enabled_agent_preset_row("localy")
+                        else:
+                            result = controller._enabled_agent_preset_row("localy")
+                            assert result["name"] == "localy"
                     else:
                         result = controller._read_chat_creation_source(observation)
                         if fail_sql:
