@@ -380,6 +380,38 @@ async def test_keys_go_from_the_return_into_the_item_and_back(request, tmp_path,
 
 @private_profile_test
 @pytest.mark.asyncio
+async def test_a_note_keeps_focus_through_resizes_and_repaints(request, tmp_path):
+    """Neither crossing 120 columns nor an autosave's repaint moves the user."""
+    app, _, db = _one_hit_per_type_app(tmp_path)
+    request.addfinalizer(db.close_connection)
+    host = LibraryGlobalKeyProductionCSSHarness(app)
+
+    async def settle(pilot):
+        for _ in range(15):
+            await pilot.pause(0.02)
+
+    async with host.run_test(size=(160, 50)) as pilot:
+        screen = await _search(host, pilot)
+        button = await _open(screen, pilot, _KINDS.index("note"))
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._notes_state.load_state == "loaded",
+            message="the note never loaded",
+        )
+        for size in ((100, 30), (160, 50), (60, 24)):
+            await pilot.resize_terminal(*size)
+            await settle(pilot)
+            assert screen.focused is button, (size, screen.focused)
+
+        screen.query_one("#library-note-save").focus()
+        await settle(pilot)
+        _sync_library_canvas(screen, "notes")
+        await settle(pilot)
+        assert getattr(screen.focused, "id", "") == "library-note-save", screen.focused
+
+
+@private_profile_test
+@pytest.mark.asyncio
 async def test_a_superseded_open_offers_no_return(request, tmp_path, monkeypatch):
     """The user's own rail press during a slow open is not an opened source."""
     app, _, db = _one_hit_per_type_app(tmp_path)

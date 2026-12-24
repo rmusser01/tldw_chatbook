@@ -7467,7 +7467,7 @@ class LibraryScreen(BaseAppScreen):
             LIBRARY_ROW_CREATE_PROMPT,
             LIBRARY_ROW_INGEST_MEDIA,
             LIBRARY_ROW_BROWSE_SEARCH,
-        }:
+        } or (self._evidence.has_focus and not self.query(".library-media-route")):
             # These retained work controls have no Notes semantic role. Restoring
             # that tuple falls back to the rail and steals their live focus.
             return
@@ -32859,6 +32859,7 @@ class LibraryScreen(BaseAppScreen):
             self._set_library_destination_with_conversation_fence(
                 LIBRARY_ROW_BROWSE_NOTES
             )
+            self._notes_state.stage = "notes"  # else a compact repaint drops focus
             if entry_origin:
                 self._supersede_library_notes_navigation()
                 self._library_note_session.close_session()
@@ -32870,8 +32871,7 @@ class LibraryScreen(BaseAppScreen):
                 self._notes_state.autosave_state = "idle"
                 self._notes_state.shortcut_status = ""
                 self._notes_state.confirming_delete = False
-                self._notes_state.preview = False
-                self._notes_state.context = False
+                self._notes_state.preview = self._notes_state.context = False
                 self._notes_state.delete_origin_context = False
                 self._notes_state.delete_origin_preview = False
                 self._notes_state.editor_armed = False
