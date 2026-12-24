@@ -7,6 +7,7 @@ import json
 import stat
 from collections.abc import Iterable, Mapping
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, fields
 from itertools import chain
 from pathlib import Path
@@ -2535,6 +2536,25 @@ def _extend_records(
     return records
 
 
+# What ``Journal._parsed`` holds, for every journal in share_parsed_records().
+_shared_parses: ContextVar[dict] = ContextVar("shared_journal_parses")
+
+
+@contextmanager
+def share_parsed_records():
+    """Let journals opened in this block reuse the records another one parsed.
+
+    One backup discovers its sources in several passes, and each pass opens new
+    journals for the same completed Replace. Every read still opens and checks
+    each record file and refuses a changed log (``_parse_ordinary_records``).
+    """
+    token = _shared_parses.set({})
+    try:
+        yield
+    finally:
+        _shared_parses.reset(token)
+
+
 class Journal:
     """Serialize local records under a stable lock and retain incomplete writes.
 
@@ -2570,10 +2590,9 @@ class Journal:
             if info.st_uid != os.geteuid() or info.st_mode & 0o077:
                 raise ValueError("journal_not_private")
             self._identity = info.st_dev, info.st_ino
-        # TASK-40310: the members last read and the events they parsed to, and
+        # TASK-40310: the members last read with the events they parsed to, and
         # each record this journal flushed with the identity it had then.
-        self._members: list[tuple[str, str]] = []
-        self._events: list[_Event] = []
+        self._parsed: dict[Path, tuple[list[tuple[str, str]], list[_Event]]] = {}
         self._flushed: dict[str, tuple] = {}
 
     @classmethod
@@ -2748,7 +2767,10 @@ class Journal:
         # function of the ordered members, so only the members from the first
         # one that differs from the last read are parsed again (TASK-40310).
         # Members compare as JSON text: dict equality would take 1 for 1.0 or
-        # true, which the strict parse refuses.
+        # true, which the strict parse refuses. The last read may be another
+        # journal's: see share_parsed_records().
+        parsed = _shared_parses.get(self._parsed)
+        known, events = parsed.get(self.root, ([], []))
         members: list[tuple[str, str]] = []
 
         def read():
@@ -2759,16 +2781,16 @@ class Journal:
         stream = read()
         same = 0
         for member in stream:
-            if same < len(self._members) and members[-1] == self._members[same]:
+            if same < len(known) and members[-1] == known[same]:
                 same += 1
                 continue
             records = _extend_records(
-                self.operation_id, self._events[:same], chain((member,), stream)
+                self.operation_id, events[:same], chain((member,), stream)
             )
             break
         else:
-            records = self._events[:same]
-        self._members, self._events = members, records
+            records = events[:same]
+        parsed[self.root] = members, records
         return list(records)
 
     def record(self, event: str, evidence: Mapping[str, object]) -> None:

@@ -17,6 +17,7 @@ from .capture import (
 )
 from .control_records import UNBOUND_NAMESPACE, admission_authority
 from .inventory import discover
+from .journal import share_parsed_records
 from .owner_registry import install_adapters
 from .pause_refusals import refusable_pause
 from .profile_paths import default_config_path, effective_config_path, lexical_path
@@ -86,6 +87,7 @@ def _review_digest(inventory, settings, selections, limits, budget):
     ).hexdigest()
 
 
+@share_parsed_records()
 def preview_capture(
     config_paths: tuple[Path, ...], *, options, include_known_profiles=False
 ):
@@ -281,6 +283,7 @@ def _validate_backup_suffix(destination: Path, *, encrypted: bool) -> None:
         raise ValueError("invalid_backup_suffix")
 
 
+@share_parsed_records()
 def capture(
     config_paths,
     approved_scope,
