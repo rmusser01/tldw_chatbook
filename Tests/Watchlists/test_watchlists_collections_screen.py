@@ -50,10 +50,14 @@ from tldw_chatbook.UI.Watchlists_Modules.sources_pane import (
     SourceSelected,
     SourcesPane,
 )
+from tldw_chatbook.UI.Watchlists_Modules.region_layout import Region
 from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import (
     TreeScope,
     TreeScopeChanged,
     WatchlistTree,
+)
+from tldw_chatbook.UI.Watchlists_Modules.watchlists_workbench import (
+    WatchlistsWorkbench,
 )
 from tldw_chatbook.Utils.input_validation import validate_url as real_validate_url
 
@@ -3940,6 +3944,67 @@ async def test_a_tree_reload_keeps_the_rail_view_and_focus_on_its_entry():
 
         assert view_applied()
         assert screen.focused is tree().query_one(node, Button)
+
+
+@pytest.mark.asyncio
+async def test_rail_rebuild_keeps_tree_changes_the_screen_has_not_heard_yet():
+    """The tree changes at once; the screen hears of it one message later.
+
+    A rebuild between the two used to bring the rail back collapsed and
+    unfiltered. Two rebuilds run here inside one screen callback, as they can in
+    one surface drain, so no message reaches the screen before either of them.
+    """
+    app = _build_test_app()
+    app.watchlist_bundle_service.create("Morning AI Brief", tags=["ai"])
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        await pilot.pause(0.2)
+        screen = host.screen_stack[-1]
+        workbench = screen.query_one(WatchlistsWorkbench)
+        views: list[tuple] = []
+
+        async def change_then_rebuild_twice() -> None:
+            tree = screen.query_one("#wl-tree", WatchlistTree)
+            tree.expanded = frozenset({1})
+            tree.expanded_root_kinds = frozenset({"all"})
+            tree.active_tag = "ai"
+            for _ in range(2):
+                await workbench.refresh_region_content(Region.LEFT_RAIL)
+                rebuilt = screen.query_one("#wl-tree", WatchlistTree)
+                assert rebuilt is not tree
+                views.append(
+                    (rebuilt.expanded, rebuilt.expanded_root_kinds, rebuilt.active_tag)
+                )
+
+        screen.call_next(change_then_rebuild_twice)
+        await pilot.pause(0.2)
+
+        assert views == [(frozenset({1}), frozenset({"all"}), "ai")] * 2
+
+
+@pytest.mark.asyncio
+async def test_rail_rebuild_prefers_the_screen_over_a_tree_nobody_changed():
+    """A mounted tree can be older than the screen's copy, or blank on purpose.
+
+    A rail reopened while a change message was in flight, and a rail built for
+    Read recovery, both show less than the screen knows. The rebuild that
+    follows must restore the screen's copy, not repeat what is mounted.
+    """
+    app = _build_test_app()
+    app.watchlist_bundle_service.create("Morning AI Brief", tags=["ai"])
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        await pilot.pause(0.2)
+        screen = host.screen_stack[-1]
+        screen._tree_expanded_watchlist_ids = frozenset({1})
+        screen._tree_expanded_root_kinds = frozenset({"all"})
+        screen._tree_active_tag = "ai"
+
+        rebuilt = screen._build_tree_pane()
+
+        assert rebuilt.expanded == frozenset({1})
+        assert rebuilt.expanded_root_kinds == frozenset({"all"})
+        assert rebuilt.active_tag == "ai"
 
 
 @pytest.mark.asyncio

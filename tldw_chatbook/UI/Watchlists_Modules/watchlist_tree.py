@@ -375,6 +375,9 @@ class WatchlistTree(Vertical):
         self._unassigned_source_rows = self._sorted_source_rows(unassigned_source_rows)
         self._unread_pin_source_id = unread_pin_source_id
         self._source_cache: dict[int, list[Mapping[str, Any]]] = {}
+        # What the user changed on THIS tree, by reactive name. A rebuild reads
+        # it because the change messages reach the screen later (TASK-48460).
+        self.user_view: dict[str, Any] = {}
         # `set_reactive`, not plain assignment: both reactives are
         # `recompose=True`, so assigning here would queue a recompose of a
         # widget that has not composed once yet -- rebuilding identical
@@ -855,6 +858,7 @@ class WatchlistTree(Vertical):
             expanded: Expanded watchlist ids.
         """
         if self.is_mounted:
+            self.user_view["expanded"] = expanded
             self.post_message(TreeExpansionChanged(self.expanded_root_kinds, expanded))
 
     def watch_expanded_root_kinds(
@@ -866,6 +870,7 @@ class WatchlistTree(Vertical):
             expanded_root_kinds: Expanded aggregate root kinds.
         """
         if self.is_mounted:
+            self.user_view["expanded_root_kinds"] = expanded_root_kinds
             self.post_message(TreeExpansionChanged(expanded_root_kinds, self.expanded))
 
     def watch_active_tag(self, tag: str | None) -> None:
@@ -875,6 +880,7 @@ class WatchlistTree(Vertical):
             tag: Active tag filter, or ``None`` when cleared.
         """
         if self.is_mounted:
+            self.user_view["active_tag"] = tag
             self.post_message(TreeTagFilterChanged(tag))
 
     def watch_active_scope(self, scope: TreeScope | None) -> None:
