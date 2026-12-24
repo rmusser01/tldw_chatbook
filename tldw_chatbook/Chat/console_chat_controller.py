@@ -17196,7 +17196,9 @@ class ConsoleChatController:
         """Return the enabled agent preset called ``name``, if there is one."""
         from tldw_chatbook.DB.base_db import operation_owned_connection
 
-        # Read it directly: a missing store must not look like a missing preset.
+        # A missing store must not look like a missing preset.
+        if self._agent_bridge is None:
+            raise RuntimeError("the agent run store is unavailable")
         database = self._agent_bridge.runs_db
         with operation_owned_connection(database):
             rows = database.list_agent_definitions(enabled_only=True)
@@ -17253,10 +17255,9 @@ class ConsoleChatController:
             config,
             provider=target.provider,
             model=target.model or None,
-            extra_sources=((dict(target.params),) if target.params else ()),
         )
-        # The resolver has already applied preset > configured sampling layers.
-        # Reapply that resolved result after the builder's lower-priority extras.
+        # The resolver has already applied preset > configured sampling layers,
+        # so its result goes on top of the builder's own defaults.
         routed = replace(routed, **dict(target.params))
         return replace(
             routed,
@@ -17858,19 +17859,14 @@ class ConsoleChatController:
             except _RoutingError as exc:
                 return {"ok": False, "kind": str(exc.code), "error": str(exc)}
             # Qodo round finding 2: the resolver's merged params (preset
-            # params above registry-entry params above defaults) ride the
-            # ADR-344 extra_sources seam so a routed chat keeps the
-            # preset/endpoint tuning, not just provider/model. That seam ranks
-            # below saved defaults, so reapply them (as new_chat does).
-            params = dict(target.params)
+            # params above registry-entry params above defaults) go on top of
+            # the builder's defaults, as in new_chat, so a routed chat keeps
+            # the preset/endpoint tuning, not just provider/model.
             routed_settings = _dc_replace(
                 _build_settings(
-                    app_config,
-                    provider=target.provider,
-                    model=target.model or None,
-                    extra_sources=((params,) if params else ()),
+                    app_config, provider=target.provider, model=target.model or None
                 ),
-                **params,
+                **dict(target.params),
             )
 
         source_conv: str | None = None

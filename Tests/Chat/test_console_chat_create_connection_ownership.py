@@ -1,4 +1,4 @@
-"""Finite chat-request attribution and source reads retain only real borrowers."""
+"""Finite chat-request attribution, source and preset reads retain only real borrowers."""
 
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +21,7 @@ pytestmark = pytest.mark.bootstrap_profile
 def test_chat_create_read_retires_only_its_worker_connection(
     tmp_path, monkeypatch, reader, borrowed, fail_sql
 ):
-    """Read real parent/child rows without stranding a completed worker handle."""
+    """Read real run and preset rows without stranding a completed worker handle."""
     db = AgentRunsDB(tmp_path / "runs.sqlite", client_id="chat-create-owner")
     store = ConsoleChatStore()
     session = store.ensure_session()

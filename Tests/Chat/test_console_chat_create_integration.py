@@ -764,6 +764,20 @@ def test_execute_routing_refuses_unusable_preset_and_creates_nothing(
     assert chats() == before
 
 
+def test_preset_lookup_without_a_run_store_is_not_an_unknown_preset(
+    real_db_controller, monkeypatch
+):
+    controller, _db = real_db_controller
+    _routing(monkeypatch, enabled=False, allowlist=())
+    _app_config(monkeypatch)
+    session = _routed_session(controller)
+    controller._agent_bridge = None
+    with pytest.raises(RuntimeError, match="agent run store is unavailable"):
+        controller.execute_agent_chat_create(
+            {"tool": "fork_chat", "session_id": session.id, "preset": "localy"}
+        )
+
+
 def test_execute_routing_preset_rides_definition(
     real_db_controller, preset_runs, monkeypatch
 ):
