@@ -305,7 +305,9 @@ def prepare_credentials(material, journal, parent, prepared, plan, cancel):
     artifact_ids = {row["artifact_id"] for row in references}
     # Everything below, and apply_credentials after it, leaves durable traces
     # that rule out Finish. Refuse a rollback that cannot complete before that.
-    _verify_reversible(prepared, rows, artifact_ids)
+    _verify_reversible(
+        prepared, rows, artifact_ids, {} if changed else alternate_artifacts(prior)
+    )
     if not changed:
         return prior
     artifacts = []
@@ -547,12 +549,17 @@ def _clearing_move(item, records):
     return move
 
 
-def _verify_reversible(prepared, records, remapped):
+def _verify_reversible(prepared, records, remapped, current):
     """Refuse a rollback that cannot finish while it has still written nothing."""
     for item in prepared.artifacts:
         key = item.logical_id
         if key in remapped:
-            _clearing_move(item, records)
+            # restore_alternate moves nothing once the current copy is in place,
+            # and _reference_mapping has already proved the kept original then.
+            if key not in current or not _matches(
+                current[key].metadata, item.target, metadata=True
+            ):
+                _clearing_move(item, records)
         elif _states(prepared, logical_id=key)[key] == "uncertain":
             raise ValueError("rollback_originals_unverified")
 

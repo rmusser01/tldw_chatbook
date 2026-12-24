@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import sys
 from contextlib import closing, contextmanager
+from dataclasses import replace
 from pathlib import Path
 from threading import Event
 
@@ -122,34 +123,47 @@ def test_authenticated_old_secret_restores_to_new_owner_reference(
 
 
 @contextmanager
-def _interrupted(tmp_path, monkeypatch, helper, *, second=False, tree=False):
+def _interrupted(
+    tmp_path, monkeypatch, helper, *, second=False, tree=False, kept=False
+):
     monkeypatch.setattr(crypto, "_package_resource_root", lambda: helper)
     with replacement_case(tmp_path, monkeypatch, prepared=False, tree=tree) as case:
         candidate, plan, store, backend, targets = _credential_candidate(
             case, tmp_path, monkeypatch
         )
-        if second:
+        if second or kept:
+            from tldw_chatbook.Backup_Recovery.models import StorageItem
             from tldw_chatbook.Backup_Recovery.restore_plan import plan_restore
             from tldw_chatbook.Backup_Recovery.staging import stage_restore
 
             archive = replacement._acquired_source(candidate, plan, Event())
-            document = json.loads(targets.read_bytes())
-            document["targets"].append(
-                {
-                    "server_id": "second",
-                    "base_url": "https://second.invalid",
-                    "auth_reference": "keyring:api_key",
-                }
-            )
-            targets.write_text(json.dumps(document))
-            profile_provider(store).store_scoped_credential(
-                "second", "api_key", "second-captured-secret"
-            )
+            target = plan.target
+            if second:
+                document = json.loads(targets.read_bytes())
+                document["targets"].append(
+                    {
+                        "server_id": "second",
+                        "base_url": "https://second.invalid",
+                        "auth_reference": "keyring:api_key",
+                    }
+                )
+                targets.write_text(json.dumps(document))
+                profile_provider(store).store_scoped_credential(
+                    "second", "api_key", "second-captured-secret"
+                )
+            if kept:
+                # The restore leaves this file alone, as it does kept settings.
+                path = case[5].with_name("kept.toml")
+                path.write_bytes(b"[state]\nselection=17\n")
+                path.chmod(0o600)
+                item = StorageItem("ui.state", "kept", path, "included", ())
+                target = replace(target, items=(*target.items, item))
             plan = plan_restore(
                 archive,
                 mode="replace",
                 destinations=dict((*plan.destinations, *plan.selectors)),
-                target=plan.target,
+                target=target,
+                safety_scope=("kept",) if kept else (),
                 profile_names=dict(plan.profile_names),
                 acknowledged_credential_issues=plan.acknowledged_credential_issues,
             )
@@ -1075,17 +1089,22 @@ def _assert_refused_without_writes(
         assert [row.event for row in _records(tmp_path, operation)] == events
 
 
-@pytest.mark.parametrize("damage", ["target", "neighbour", "retained"])
+@pytest.mark.parametrize(
+    "damage", ["target", "neighbour", "retained", "neighbour_retained", "kept"]
+)
 def test_refused_server_rollback_writes_nothing(
     tmp_path, monkeypatch, helper_resource_root, damage
 ):
     """TASK-48617: check every reversal before planning or writing a credential.
 
     ``target`` is the published file whose reference would be remapped,
-    ``neighbour`` a published file without credentials, and ``retained`` the
-    kept original that the remapped copy would be made from.
+    ``neighbour`` a published file without credentials, ``retained`` and
+    ``neighbour_retained`` their kept originals, and ``kept`` a file that the
+    restore never replaced.
     """
-    with _interrupted(tmp_path, monkeypatch, helper_resource_root) as (
+    with _interrupted(
+        tmp_path, monkeypatch, helper_resource_root, kept=damage == "kept"
+    ) as (
         case,
         store,
         backend,
@@ -1094,23 +1113,28 @@ def test_refused_server_rollback_writes_nothing(
         operation,
     ):
         profile_provider(store).store_scoped_credential("peer", "api_key", "foreign")
-        prepared = _records(tmp_path, operation)
-        artifact = next(
-            row
-            for event in prepared
-            if event.event == "prepared"
-            for row in event.evidence["artifacts"]
-            if row["target"] == str(targets)
+        path = {"kept": case[5].with_name("kept.toml"), "target": targets}.get(
+            damage, targets if damage == "retained" else case[5]
         )
-        path = {
-            "target": targets,
-            "neighbour": case[5],
-            "retained": Path(artifact["retained"]),
-        }[damage]
+        if damage.endswith("retained"):
+            path = next(
+                Path(row["retained"])
+                for event in _records(tmp_path, operation)
+                if event.event == "prepared"
+                for row in event.evidence["artifacts"]
+                if row["target"] == str(path)
+            )
         before = path.stat()
         content = path.read_bytes()
         path.write_bytes(content + b"\n")
-        _assert_refused_without_writes(tmp_path, operation, backend)
+        _assert_refused_without_writes(
+            tmp_path,
+            operation,
+            backend,
+            "safety_source_changed"
+            if damage == "kept"
+            else "rollback_originals_unverified",
+        )
         with pytest.raises(ValueError) as refused:
             _recover(tmp_path, operation, "finish")
         assert str(refused.value) != "rollback_direction_selected"
@@ -1206,17 +1230,29 @@ def test_a_missing_folder_does_not_prove_the_target_is_absent(tmp_path, missing)
 
 @pytest.mark.parametrize(
     ("step", "damaged"),
-    [("unpublish", False), ("unpublish", True), ("credential_unpublish", False)],
+    [
+        ("unpublish", False),
+        ("unpublish", True),
+        ("unpublish", "kept"),
+        ("credential_unpublish", False),
+    ],
 )
 def test_resumed_rollback_checks_the_target_left_by_an_interrupted_move(
     tmp_path, monkeypatch, helper_resource_root, step, damaged
 ):
     """TASK-48617: an absent target resumes; a foreign file there plans nothing.
 
-    ``credential_unpublish`` stops while moving an older plan's copy away.
+    ``credential_unpublish`` stops while moving an older plan's copy away, and
+    ``kept`` changes a file that the restore never replaced instead.
     """
-    with _interrupted(tmp_path, monkeypatch, helper_resource_root, second=True) as (
-        _case,
+    with _interrupted(
+        tmp_path,
+        monkeypatch,
+        helper_resource_root,
+        second=True,
+        kept=damaged == "kept",
+    ) as (
+        case,
         store,
         backend,
         targets,
@@ -1266,6 +1302,12 @@ def test_resumed_rollback_checks_the_target_left_by_an_interrupted_move(
                     _recover(tmp_path, operation)
             # This rollback would now need a second credential plan.
             provider.store_scoped_credential("second", "api_key", "second-foreign")
+            if damaged == "kept":
+                case[5].with_name("kept.toml").write_bytes(b"[state]\nselection=18\n")
+                _assert_refused_without_writes(
+                    tmp_path, operation, backend, "safety_source_changed"
+                )
+                return
             targets.write_text('{"targets":[]}')
             targets.chmod(0o600)
             _assert_refused_without_writes(tmp_path, operation, backend)
@@ -1280,3 +1322,32 @@ def test_resumed_rollback_checks_the_target_left_by_an_interrupted_move(
             )
             for row in json.loads(targets.read_bytes())["targets"]
         ] == ["current-shared-secret", "second-captured-secret"]
+
+
+def test_resumed_rollback_ignores_the_emptied_copy_folder(
+    tmp_path, monkeypatch, helper_resource_root
+):
+    """TASK-48617: with the remapped copy in place, no move needs its old folder."""
+    with _interrupted(tmp_path, monkeypatch, helper_resource_root) as (
+        _case,
+        store,
+        _backend,
+        _targets,
+        _original,
+        operation,
+    ):
+        profile_provider(store).store_scoped_credential("peer", "api_key", "foreign")
+        append = Journal._append
+
+        def stopped(self, parent, event, evidence):
+            append(self, parent, event, evidence)
+            if event == "originals_validated":
+                raise KeyboardInterrupt("copy is live")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Journal, "_append", stopped)
+            with pytest.raises(KeyboardInterrupt):
+                _recover(tmp_path, operation)
+        (folder,) = tmp_path.rglob("credential-candidate-*")
+        folder.rmdir()
+        assert _recover(tmp_path, operation) == "rolled_back"
