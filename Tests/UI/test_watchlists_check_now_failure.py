@@ -784,7 +784,8 @@ def test_background_loaders_pay_for_their_debug_exemption_with_a_toast():
             continue
         notifies = [
             call
-            for call in _calls_named(handler, "notify")
+            for name in ("notify", "_notify_watchlists")
+            for call in _calls_named(handler, name)
             if any(keyword.arg == "severity" for keyword in call.keywords)
         ]
         if not notifies:
