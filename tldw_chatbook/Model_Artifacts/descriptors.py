@@ -1,4 +1,4 @@
-"""Immutable model artifact references, descriptor parsing and validation."""
+"""Immutable model artifact descriptors and strict manifest value parsing."""
 
 from __future__ import annotations
 

@@ -1399,8 +1399,8 @@ _BUDGETS: dict[str, int] = {
     # confirm hook and the no-model commit (logic in first_run_model_skip.py).
     "tldw_chatbook/UI/Wizards/first_run_model_step.py": 979,
     # 2026-12-20, dev 25b29cdea8 after #4151 (+3): defer the management window import.
-    # Exact dev measurement. PR #4140 leaves this module unchanged.
-    "tldw_chatbook/UI/Screens/llm_screen.py": 5146,
+    # PR #4301 (5146 -> 5142): clarify the screen-owned status poll guard.
+    "tldw_chatbook/UI/Screens/llm_screen.py": 5142,
     "tldw_chatbook/UI/Screens/change_review_screen.py": 4138,
     # TASK-36942.1 (architecture review 2026-10-25, F16): every module of
     # 4,000+ lines that had no row in any of the three size ratchets, each
@@ -2418,8 +2418,9 @@ _BUDGETS: dict[str, int] = {
     # allowlist entry; dev pinned this row while the branch was in flight.
     # owner decision 2026-10-04 (expand limits): 2026-11-29 TASK-33621.110.1
     # +2 -- ArtifactFormat gains MLX and NEMO for managed speech models.
-    # PR #3345 after extracting immutable model artifact descriptors.
-    "tldw_chatbook/Model_Artifacts/service.py": 4646,
+    # 2026-12-20, dev 25b29cdea8 after #4151 (+394): lease managed models and projectors for local launches.
+    # PR #4301 (5292 -> 4648): move immutable descriptor validation to descriptors.py.
+    "tldw_chatbook/Model_Artifacts/service.py": 4648,
     # TASK-36947.6: the config-getter default DB is gone (-15).
     # 2026-11-05, TASK-38226: the Markdown card regexes moved to
     # Character_Chat/card_markdown_scan.py as linear scans; 4,760 -> 4,758

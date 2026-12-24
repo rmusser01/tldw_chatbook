@@ -22,21 +22,23 @@ from tldw_chatbook.Utils.atomic_file_ops import atomic_write_json
 from tldw_chatbook.Utils.path_validation import validate_path_simple
 from . import leases as _leases
 from .descriptors import (
+    ArtifactDescriptor,
+    ArtifactDescriptorError,
+    ArtifactDescriptorParseError,
+    ArtifactDescriptorValidationError,
+    ArtifactFile,
+    ArtifactFormat,
+    ArtifactRef,
+    ArtifactRole,
+    ProvenanceClass,
     _LOWERCASE_SHA256,
-    ArtifactDescriptorError as ArtifactDescriptorError,
-    ArtifactDescriptorValidationError as ArtifactDescriptorValidationError,
-    ArtifactDescriptorParseError as ArtifactDescriptorParseError,
-    ArtifactRole as ArtifactRole,
-    ArtifactFormat as ArtifactFormat,
-    ProvenanceClass as ProvenanceClass,
-    _validate_canonical_component,
-    ArtifactRef as ArtifactRef,
-    ArtifactFile as ArtifactFile,
-    ArtifactDescriptor as ArtifactDescriptor,
-    _require_exact_keys,
-    _require_string,
-    _require_list,
     _parse_reference,
+    _require_exact_keys,
+    _require_list,
+    _require_string,
+    _validate_canonical_component,
+    # Acquisition also imports this validator from the service.
+    _validate_url as _validate_url,
 )
 from .maintenance import model_call
 from .gguf_admission import (
