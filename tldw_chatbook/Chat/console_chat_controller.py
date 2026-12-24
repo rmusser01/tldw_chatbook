@@ -17192,6 +17192,17 @@ class ConsoleChatController:
         except Exception:
             return False
 
+    def _enabled_agent_preset_row(self, name: str) -> dict[str, Any] | None:
+        """Return the enabled agent preset called ``name``, if there is one."""
+        from tldw_chatbook.DB.base_db import operation_owned_connection
+
+        database = getattr(self._agent_bridge, "runs_db", None)
+        if database is None:
+            return None
+        with operation_owned_connection(database):
+            rows = database.list_agent_definitions(enabled_only=True)
+        return next((row for row in rows if row["name"] == name), None)
+
     def _resolve_new_chat_routing(self, settings, public):
         """Apply gated generation routing to the fresh destination snapshot."""
         provider, model, preset = (
@@ -17211,11 +17222,7 @@ class ConsoleChatController:
 
         definition = None
         if preset:
-            database = getattr(self._agent_bridge, "agent_runs_db", None)
-            rows = (
-                database.list_agent_definitions(enabled_only=True) if database else []
-            )
-            row = next((row for row in rows if row.get("name") == preset), None)
+            row = self._enabled_agent_preset_row(preset)
             if row is None:
                 raise RoutingError(
                     "unknown_preset",
@@ -17813,15 +17820,7 @@ class ConsoleChatController:
             routing_cfg = _load_routing()
             preset_def = None
             if req_preset:
-                agent_db = getattr(self._agent_bridge, "agent_runs_db", None)
-                rows = (
-                    agent_db.list_agent_definitions(enabled_only=True)
-                    if agent_db is not None
-                    else []
-                )
-                match = next(
-                    (r for r in rows if str(r.get("name") or "") == req_preset), None
-                )
+                match = self._enabled_agent_preset_row(req_preset)
                 if match is None:
                     return {
                         "ok": False,
