@@ -266,7 +266,10 @@ _BUDGETS: dict[str, int] = {
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # 2026-12-20, TASK-34000.33 L-33c (PR #4085 rebased onto dev a67d951e7c):
     # +2 -> 5,768, exact measurement.
-    "tldw_chatbook/app.py": 5768,
+    # 2026-12-21, TASK-47540 (owner waiver, the TASK-41630 rule): rebased onto
+    # dev e5e4419746, 5,768 -> 5,780 (+12, measured): a refused subscriptions or
+    # scheduled-tasks store leaves the app running.
+    "tldw_chatbook/app.py": 5780,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     # 2026-12-17, TASK-47318: 176 -> 175, the DB-size timer is one call.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
@@ -309,7 +312,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-07, PR #3742 (controlled audio ownership service wiring): +19 -> 3,723.
     # 2026-12-11, TASK-21533: +11 for the lazy Notes import owner accessor.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/app_service_wiring.py": 3720,
+    # 2026-12-20, TASK-47540 (owner waiver, the TASK-41630 rule): rebased onto
+    # dev d926f130a7, 3,720 -> 3,837 (+117, measured): the two store guards, the
+    # moved scheduling block, the refusal copy, the lazy refusal-reason imports
+    # and the refused-gate message.
+    "tldw_chatbook/app_service_wiring.py": 3837,
     # TASK-33011: TldwCli's lifecycle, shutdown and quit flow moved verbatim
     # out of app.py (LifecycleMixin); governed there, so governed here.
     # TASK-33621.13: 2,140 -> 2,134 (keep-alive dead-pump handling moved
@@ -1092,7 +1099,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-18, TASK-47560 rebase onto 8be92076be. TASK-47119 adds
     # eight lines for storage refusals to the prior 35,038.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/UI/Screens/settings_screen.py": 35137,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
+    # 2026-12-20, TASK-47540 (owner waiver, the TASK-41630 rule): rebased onto
+    # dev d926f130a7, 35,137 -> 35,139 (+2, measured): the briefing gate's status
+    # says a refused Schedules store is not live and how to get it back.
+    "tldw_chatbook/UI/Screens/settings_screen.py": 35139,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
     # TASK-33007.8: the two Settings region modules Phase 7 created, pinned
     # at birth so the split cannot regrow a god module there. New code for
     # either goes in a sibling module under UI/Settings_Modules/.
@@ -1281,7 +1291,10 @@ _BUDGETS: dict[str, int] = {
     # measurement.
     # 2026-12-19, TASK-47810: 14227 -> 14220, dev d0ba78b6bb's exact
     # measurement, unchanged by this task's scheduler-loop accessor.
-    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14220,
+    # 2026-12-19, TASK-47540 (owner waiver, the TASK-41630 rule): rebased onto
+    # dev 347ab20d08, 14,220 -> 14,227 (+7, measured): a refused Watchlists
+    # store says why the screen is empty, and the way back.
+    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14227,
     # TASK-33921: 10,854 on dev 2026-10-03 (over by 450); the Voice step moved
     # to UI/Wizards/first_run_voice_step.py. TASK-34100.1: every other step
     # moved to its own module (9,866 -> 3,149), then the busy line and the
@@ -2362,7 +2375,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-19, TASK-47840, dev red at 9913858eb3 (measured): 5547 -> 5636 (+89).
     # Grew on #4287 (light tier, which skips this file): markup=False on its notify()
     # calls, the _QueueTable repaint subclass. Expand the limit, not the code.
-    "tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py": 5636,
+    # 2026-12-19, TASK-47540 (owner waiver, the TASK-41630 rule): rebased onto
+    # dev 347ab20d08, dev's 5,636 + this PR's 10: the callout names why the
+    # scheduled-tasks store was refused.
+    "tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py": 5646,
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
     # 5167 -> 5189 (+22), TASK-38589 decodes legacy SSE streams as UTF-8 at four sites.
     # 2026-11-18, TASK-41522 (owner rule: raise by the change's own lines): +13,

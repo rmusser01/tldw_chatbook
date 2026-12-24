@@ -1897,10 +1897,14 @@ profile's folder, and your draft is kept. Choose an absolute path in a folder
 that already exists inside the profile's folder (a database in a folder that
 does not exist yet cannot be opened), or keep the current one. A database path an older
 version saved outside them does not block other saves; set it to a path inside
-the profile's folder, save, and restart. Such a path can also stop the app from
-starting, and there is no way back inside the app yet. Do not edit
-`config.toml` in a text editor to fix it: a restored profile then refuses to
-start (see [Expert — Advanced Config](#expert--advanced-config)).
+the profile's folder, save, and restart. For the Watchlists and Schedules databases
+the app still starts: Watchlists (`subscriptions_db_path`) or Schedules
+(`scheduled_tasks_db_path`) is off, a warning at start says which and why, and
+the Watchlists and Schedules screens show the same text. Those two paths have no
+box in Storage; set them under the database section of **Expert — Advanced
+Config**, then restart. Do not edit `config.toml` in a text editor to fix it: a
+restored profile then refuses to start (see
+[Expert — Advanced Config](#expert--advanced-config)).
 
 A model cache folder or a TTS voice folder outside the restored folders still
 saves, but only that feature stops working, with no message yet, until the path
@@ -2185,8 +2189,9 @@ that select the current folder and save again; your draft is kept. A
 `[database]` path is refused the same way when it would be outside the restored
 folders, a new relative one, or not a path (see
 [Data & Privacy — Storage](#data--privacy--storage)). A path inside them whose
-folder does not exist yet saves, but its database cannot be opened, and for the
-subscriptions and scheduled-task databases the app then stops starting.
+folder does not exist yet saves, but its database cannot be opened; for the
+subscriptions and scheduled-task databases the app then starts with Watchlists
+or Schedules off and says so (create the folder, or save another path).
 
 - While only one default data folder exists, a change that keeps the same
   folder saves normally, for example a

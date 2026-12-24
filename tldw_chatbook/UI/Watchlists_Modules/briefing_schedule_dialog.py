@@ -232,6 +232,15 @@ def _attempts(
     )
 
 
+def _schedules_refused(reader: Any) -> str | None:
+    """The Schedules refusal copy when its store was refused at start (TASK-47540)."""
+    text = getattr(
+        getattr(reader, "app_instance", None), "storage_unavailable_text", None
+    )
+    result = text("Schedules") if callable(text) else None
+    return result if isinstance(result, str) else None
+
+
 class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
     """Keep edits local until one reviewed Start, Save or Turn off action."""
 
@@ -401,7 +410,10 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
                 blocked = "Add and successfully check feeds before scheduling."
             else:
                 if not row["running"]:
-                    preview += "\nScheduler stopped. Timing will be saved for when the scheduler runs."
+                    preview += "\n" + (
+                        _schedules_refused(self.reader)
+                        or "Scheduler stopped. Timing will be saved for when the scheduler runs."
+                    )
                 if inputs.state != "ready":
                     preview += (
                         "\n"
@@ -507,6 +519,14 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
                     self.row = await run_db_off_loop(
                         self.db, _read_review, screen, self.db, self.wid
                     )
+                    return
+                if (
+                    payload.get("status") == "feature_unavailable"
+                    and payload.get("retryable") is False
+                ):
+                    # TASK-47540: Schedules was refused at start; say why. The
+                    # status Static is markup=False, so the copy shows as is.
+                    notice = str(payload.get("message", ""))
                     return
                 if payload.get("status") != "ok":
                     notice = (

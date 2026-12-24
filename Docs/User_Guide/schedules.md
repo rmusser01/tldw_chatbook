@@ -51,6 +51,17 @@ definition's run history, sync conflicts — open **over** the list and
 close with **Escape**, rather than living in a tab bar you have to
 remember to visit.
 
+## When Schedules is unavailable on a restored profile
+
+On a profile restored from a backup, the scheduled-tasks database must be in a
+folder the restore covered, and that folder must exist. If it is not, the app
+still starts and everything else works, but Schedules is off: no reminders,
+Dreams runs or recurring questions fire. A warning at start says so, and this
+screen shows a callout with the reason and the way back: set
+`scheduled_tasks_db_path` under the database section of **Settings > Expert >
+Advanced Config** to a file in an existing folder inside this profile's folder
+(or create the missing folder), then restart.
+
 ## The unified list
 
 The Schedule Queue lists **both** reminders and recurring-question
