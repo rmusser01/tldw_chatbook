@@ -153,9 +153,8 @@ class ConsoleResponseRulesUI:
             current is not None
             and self._session() == session_id
             and captured is not None
-            and current.capture_draft_for_send() == captured
         ):
-            current.load_draft("")
+            current.commit_captured_draft(captured)
         self._notify(
             reason_copy(result.reason)
             if result.reason.startswith("initial_repair_")

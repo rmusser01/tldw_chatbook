@@ -355,7 +355,9 @@ tool, code, and link styling keeps priority over immersive coloring.
   with a leading "... " and follow the caret.
 - **Up** on the draft's first row (and **Down** on its last) steps
   through this app's past prompts, most recent first; on middle rows they
-  move the caret between wrapped lines. While you type, a dim ghost
+  move the caret between wrapped lines. Your unsent draft waits below the
+  newest one. If you edit a past prompt, or clear it and type something else,
+  your text stays in that prompt's place until you send. While you type, a dim ghost
   completion of the most recent matching past prompt may appear after the
   caret — press **Right** at the end of the draft to accept it.
 - **The slash-command popup leads with what you use.** Typing `/` opens the
@@ -1172,6 +1174,11 @@ prior exports, or backups. See [Context, RAG, and exchange capture](context-and-
   accepted in this app, newest first, regardless of which session sent
   them. Each session still keeps its own unsent draft when you switch
   away and back.
+- **A Temporary chat's prompts stay in that chat** — Up/Down and the
+  ghost text there also offer what you sent in it, but those prompts are
+  never written to disk, no other chat offers them, and they are gone when
+  the chat closes. If you save the chat, the prompts you send after that join
+  the shared history; earlier ones stay in that open chat only.
 - **Actions wait for the stream** — every per-message action is disabled
   while a reply is generating. Stop the run first if you need to act on a
   message immediately.

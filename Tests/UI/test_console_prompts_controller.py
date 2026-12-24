@@ -35,7 +35,6 @@ import pytest
 # The harness mounts the real ChatScreen/config chain; per-test env redirect
 # trips the config-participant admission (sibling strip suites' opt-in).
 pytestmark = pytest.mark.bootstrap_profile
-from textual.app import App
 
 # Harness apps load the consolidated widget CSS the real app loads
 # (TASK-15450); without it the widgets under test mount unstyled.
@@ -1334,7 +1333,7 @@ def test_prompts_controller_owns_no_dom() -> None:
         ("_open_console_prompts_modal", "self._prompts._open_console_prompts_modal"),
         (
             "_ensure_console_prompt_history",
-            "self._console_runtime().ensure_prompt_history",
+            "self._prompts._ensure_console_prompt_history",
         ),
         (
             "_console_command_insert_prompt",

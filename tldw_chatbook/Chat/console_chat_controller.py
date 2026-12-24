@@ -446,7 +446,7 @@ from tldw_chatbook.Chat.console_skill_resolver import (
     find_embedded_mentions,
     resolve_skill_command,
 )
-from tldw_chatbook.Chat.prompt_history import PromptHistory
+from tldw_chatbook.Chat.prompt_history import PromptHistory, chat_prompt_history
 
 if TYPE_CHECKING:
     from .console_approval_feedback import ApprovalFeedbackStore
@@ -11914,7 +11914,7 @@ class ConsoleChatController:
             and machine_input is None
         ):
             try:
-                await self._record_prompt_history(clean_draft)
+                await self._record_prompt_history(clean_draft, session.id)
             except BaseException:
                 if preparation is not None:
                     self._rollback_committing_preparation(preparation.preparation_id)
@@ -13397,7 +13397,7 @@ class ConsoleChatController:
                     callback()
 
         async def prompt_history() -> None:
-            history = self.prompt_history
+            history = chat_prompt_history(self.prompt_history, self.store, session_id)
             if (
                 continuation.origin is not ConsoleSubmissionOrigin.AGENT_CHAT_START
                 and history is not None
@@ -22990,8 +22990,8 @@ class ConsoleChatController:
 
         return run_hooks_engine(self)
 
-    async def _record_prompt_history(self, text: str) -> None:
-        """Append an accepted send's draft to the shared prompt history.
+    async def _record_prompt_history(self, text: str, session_id: str) -> None:
+        """Append an accepted send's draft to its chat's prompt history.
 
         Best-effort (TASK-1364): ``PromptHistory.append`` already logs and
         swallows its own IO failures, and the guard here keeps even an
@@ -23000,12 +23000,14 @@ class ConsoleChatController:
 
         Args:
             text: The cleaned draft text that was just accepted for sending.
+            session_id: The chat it was sent from.
         """
-        history = self.prompt_history
-        if history is None or not text.strip():
+        if not text.strip():
             return
         try:
-            await history.append(text)
+            history = chat_prompt_history(self.prompt_history, self.store, session_id)
+            if history is not None:
+                await history.append(text)
         except Exception:
             logger.opt(exception=True).warning(
                 "Prompt-history recording failed for an accepted send."

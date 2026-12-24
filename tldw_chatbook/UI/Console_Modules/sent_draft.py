@@ -43,6 +43,7 @@ from tldw_chatbook.Utils.input_validation import escape_markup
 from tldw_chatbook.Widgets.Console.console_composer_bar import (
     ConsoleDraftStash,
     classify_console_raw_draft,
+    recall_without,
 )
 
 #: A dispatched draft the composer still shows after its commit.
@@ -316,6 +317,13 @@ def take_out_sent_draft(
         return
     if stash is None:
         return
+    forget_sent_recall(
+        session_id,
+        stash.text,
+        composer=composer,
+        visible_session_id=visible_session_id,
+        undo_histories=undo_histories,
+    )
     try:
         draft = store.session_draft(session_id)
     except KeyError:
@@ -349,6 +357,31 @@ def take_out_sent_draft(
         note_transfer()
     elif stash.text in draft:
         notify(SENT_DRAFT_KEPT_IN.format(verb=verb, chat=chat_label(store, session_id)))
+
+
+def forget_sent_recall(
+    session_id: str,
+    sent: str,
+    *,
+    composer: Any,
+    visible_session_id: str | None,
+    undo_histories: dict[str, Any],
+) -> None:
+    """Stop a chat's prompt recall offering ``sent`` as unsent text.
+
+    Args:
+        session_id: The chat the text was sent from.
+        sent: The accepted text.
+        composer: The Console composer, or ``None``.
+        visible_session_id: The chat the composer is showing.
+        undo_histories: Each hidden chat's banked composer history.
+    """
+    if composer is not None and visible_session_id == session_id:
+        composer.forget_sent_text(sent)
+        return
+    banked = undo_histories.get(session_id)
+    if recall := getattr(banked[0] if banked else None, "recall", None):
+        banked[0].recall = recall_without(recall, sent)
 
 
 def _save_draft(store: Any, session_id: str, text: str) -> None:

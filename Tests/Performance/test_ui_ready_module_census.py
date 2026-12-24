@@ -787,8 +787,11 @@ assert all(name not in sys.modules for name in names), [n for n in names if n in
 class Composer:
     text = "/generate-image a dragon"
     def draft_text(self): return self.text
-    def clear_draft(self): self.text = ""
-    def insert_text_as_paste(self, value): self.text += value
+    def select_all_draft(self): self.selected = True
+    def _advance_draft_generation(self): pass
+    def insert_text_as_paste(self, value):
+        assert self.selected
+        self.text = value
 composer = Composer()
 assert ChatScreen._insert_console_style_token_into_composer(
     SimpleNamespace(query_one=lambda *args: composer), "style_anime")

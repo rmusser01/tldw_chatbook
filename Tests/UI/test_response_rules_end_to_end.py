@@ -60,6 +60,9 @@ async def test_learn_repair_reopen_and_exclude_through_console(
         calls = len(case.requests)
         case.reply = "Evidence: repaired existing answer"
         case.composer.load_draft("/omfg The answer omitted evidence")
+        # As if the command was a recalled one, with another prompt edited.
+        case.composer._history_index = -1
+        case.composer._recall_edits = {-2: "edited"}
         await case.pilot.pause()
         await wait_for(
             case,
@@ -91,6 +94,7 @@ async def test_learn_repair_reopen_and_exclude_through_console(
             case.rules.state(case.session_id),
         )
         assert case.composer.draft_text() == ""
+        assert (case.composer._history_index, case.composer._recall_edits) == (0, {})
         if review_check == "history":
             assert history.size == 1
             assert (await history.get_entry(-1))["input"] == "Explain result"

@@ -118,7 +118,9 @@ _BUDGETS: dict[str, int] = {
     # 1571 -> 1578 (+7), exact measurement.
     # 2026-12-12, dev red at eea35844d4 (measured): +53 -> 1,631.
     # Grew on #4071 (a merge on the light tier, which skips this file).
-    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1631,
+    # 2026-12-22, TASK-48345 (owner rule: raise by the change's own lines):
+    # 1631 -> 1632 (+1). An accepted send ends prompt recall.
+    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1632,
     # 2026-11-05, rebased onto dev 29592ecc9b: 1314 -> 1330 (polish-1b's
     # own +16; same owner decision: expand limits, don't contort code).
     # 2026-11-06, rebased onto dev 2684e5453f: 1314 -> 1330 (polish-1b's
@@ -568,7 +570,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-14, rebased onto dev a687dcc72b (29,243 measured): TASK-34100.28's
     # +13 on top, 29,256, exact.
     # PR #3345 after extracting the shared runtime and integrating portable sync.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28915,
+    # TASK-48345 on top of PR #3345 (dev 344aeac73f): +1, exact measurement.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28916,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -675,7 +678,10 @@ _BUDGETS: dict[str, int] = {
     # +4 on top, 22,432, exact.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # TASK-48053 shares receipt validation with the promotion owner.
-    "tldw_chatbook/Chat/console_chat_store.py": 22411,
+    # 2026-12-22, TASK-48345 (owner rule: raise by the change's own lines): a
+    # chat holds its private history and its place in a recall. +1; on top of
+    # dev 344aeac73f, 22377, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22377,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1985,7 +1991,12 @@ _BUDGETS: dict[str, int] = {
     # two paste entry points), and the paste reports whether it collapsed (the
     # receipt says where the placeholders are): 7253 -> 7269 (+16), exact
     # measurement.
-    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7269,
+    # 2026-12-22, TASK-48345 (owner rule: raise by the change's own lines):
+    # +89; on top of dev 344aeac73f, 7324, exact. The recall position and the
+    # draft behind it are banked per chat, also when dictation ends in a hidden
+    # chat, and private recalled text is counted for the chat switch. Text typed
+    # during a recall is kept.
+    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7324,
     # TASK-33628.1 moves tab-close loss projection/copy into shared loss_inventory.
     # PR3303, 2026-10-31: explicit user size waiver; exact integrated measurement.
     # PR3312 integration: explicit user size waiver; measured 2026-11-01.
@@ -2021,7 +2032,12 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-43744 review (same owner rule; dev 6b4da075a2 measures
     # exactly its row): "Save this chat" runs its promotion through
     # run_owned_db_call so the worker handle retires: 7012 + 6 = 7018.
-    "tldw_chatbook/UI/Console_Modules/session.py": 6980,
+    # 2026-12-22, TASK-48345 (owner rule: raise by the change's own lines):
+    # 6980 -> 7059 (+79). A Temporary Chat's recalled prompts are not carried
+    # into the chat a switch opens, a failed open drops its draft snapshot, and
+    # each chat keeps its place in a recall for a rebuilt Console and when its
+    # hidden draft is written.
+    "tldw_chatbook/UI/Console_Modules/session.py": 7059,
     # 2026-12-19, TASK-47810: 6996 -> 6992, measured; the lost-claim refusal is
     # the Scheduling claim's own `refuse()`, not an upward import.
     "tldw_chatbook/DB/Subscriptions_DB.py": 6992,

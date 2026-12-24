@@ -134,6 +134,7 @@ from ...STT.dispatch_coordinator import DICTATION_MAX_SECONDS, pcm_byte_limit
 from ...Utils.persistent_diagnostics import persist_event
 from ...Widgets.confirmation_dialog import ConfirmationDialog
 from ...Widgets.Console import ConsoleComposerBar
+from ...Widgets.Console.console_composer_bar import recall_only_history
 from ...Widgets.glyph_fallback import resolve_glyph
 
 #: Every `console_voice_input` name this module uses at call time.
@@ -1960,8 +1961,14 @@ class ConsoleDictationController:
             # history instead makes the dictated text simply not undoable
             # via history (consistent with "history records composer
             # mutations, not store writes") rather than undoable in a way
-            # that silently corrupts the draft.
-            self._console_undo_histories.pop(origin_session_id, None)
+            # that silently corrupts the draft. A draft behind a prompt
+            # recall stays banked: Down still brings it back.
+            histories = self._console_undo_histories
+            kept = recall_only_history(
+                histories.pop(origin_session_id, None), draft, draft + insertion
+            )
+            if kept is not None:
+                histories[origin_session_id] = kept
         except KeyError:
             self.app_instance.notify(
                 "Dictation finished, but its original Console session is gone.",

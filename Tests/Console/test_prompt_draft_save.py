@@ -96,7 +96,8 @@ class _Composer:
             segments=(SimpleNamespace(text=self.text),),
         )
 
-    def clear_draft(self) -> None:
+    def clear_draft(self, *, record_history: bool = False) -> None:
+        assert record_history, "Ctrl+Z and Down must still reach the user's text"
         self.clear_calls += 1
         self.text = ""
         self.fingerprint = "cleared"

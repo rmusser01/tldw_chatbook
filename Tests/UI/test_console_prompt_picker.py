@@ -622,7 +622,7 @@ def test_prompt_picker_css_blocks_pinned_in_source_and_bundle() -> None:
         assert "color: $ds-text-muted;" in blocked_block
 
         filter_focus_block = _css_block(text, f"#{FILTER_INPUT_ID}:focus {{")
-        assert "border: tall $ds-input-focus-accent;" in filter_focus_block
+        assert "border: tall $ds-active-fg;" in filter_focus_block
 
 
 @pytest.mark.asyncio

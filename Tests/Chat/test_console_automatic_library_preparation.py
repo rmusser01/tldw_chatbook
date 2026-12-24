@@ -2493,7 +2493,7 @@ async def test_shutdown_tracks_committing_submit_before_stream_registration(
     bind_app(controller, SimpleNamespace(library_rag_search_service=_RagService()))
     held = _CancellationResistantBoundary()
 
-    async def hold_history(_draft):
+    async def hold_history(*_):
         preparation = store.preparation_for_session(store.active_session_id)
         assert preparation is not None
         assert preparation.state is ConsoleTurnPreparationState.COMMITTING
@@ -2547,7 +2547,7 @@ async def test_close_drops_submit_owner_before_cancelled_task_finalizer(
     held = _CancellationResistantBoundary()
     if boundary == "history":
 
-        async def hold_history(_draft):
+        async def hold_history(*_):
             await held.wait()
 
         monkeypatch.setattr(controller, "_record_prompt_history", hold_history)
@@ -3010,7 +3010,7 @@ def test_live_loop_shutdown_cancels_and_awaits_submit_without_asyncio_diagnostic
     bind_app(controller, SimpleNamespace(library_rag_search_service=_RagService()))
     held = asyncio.Event()
 
-    async def hold_history(_draft):
+    async def hold_history(*_):
         held.set()
         await asyncio.Event().wait()
 
@@ -3089,7 +3089,7 @@ def test_closed_loop_pending_submit_is_emergency_detachment(monkeypatch, caplog)
     bind_app(controller, SimpleNamespace(library_rag_search_service=_RagService()))
     held = asyncio.Event()
 
-    async def hold_history(_draft):
+    async def hold_history(*_):
         held.set()
         await asyncio.Event().wait()
 
