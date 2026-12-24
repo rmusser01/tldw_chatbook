@@ -85,13 +85,45 @@ async def test_more_actions_keyboard_reaches_every_painted_control(
         assert "More actions" in _painted_text(host, opener.region)
 
 
+async def _focus_painted(screen, pilot, selector):
+    """Focus a button once it is there and enabled, and wait until it paints.
+
+    A list that is still redrawing can have the button off the page, or swap it.
+    """
+    asked = None
+
+    def painted():
+        nonlocal asked
+        button = screen.query_one(selector, Button)
+        if button is not asked and not button.disabled:
+            asked = button
+            button.focus()
+        return screen.focused is button and str(button.label) in _painted_text(
+            pilot.app, button.region
+        )
+
+    await _wait_for_condition(
+        pilot, painted, message=f"{selector} was never focused and painted"
+    )
+
+
 async def _activate_more_action(screen, pilot, action_id):
-    opener = screen.query_one("#library-prompt-more-actions", Button)
-    opener.focus()
-    if not screen.query_one("#library-prompt-more-actions-region").display:
+    await _focus_painted(screen, pilot, "#library-prompt-more-actions")
+    region = screen.query_one("#library-prompt-more-actions-region")
+    if not region.display:
         await pilot.press("enter")
+        await _wait_for_condition(
+            pilot, lambda: region.display, message="More actions never opened"
+        )
     for _ in range(6):
+        before = screen.focused
         await pilot.press("tab")
+        # A slow app can still be handling the Tab when press() returns.
+        await _wait_for_condition(
+            pilot,
+            lambda: screen.focused not in (None, before),
+            message="Tab never moved the focus",
+        )
         if screen.focused.id == f"library-prompt-{action_id}":
             await pilot.press("enter")
             return
@@ -221,16 +253,7 @@ async def test_duplicate_delete_cancel_failure_undo_and_dismiss_journey(
                 db.fetch_prompt_details(copy_id, include_deleted=True)["deleted"] == 1
             )
             await pilot.pause()
-            action = screen.query_one(f"#library-prompts-delete-{recovery}", Button)
-            action.focus()
-            await _wait_for_condition(
-                pilot,
-                lambda action=action: (
-                    screen.focused is action
-                    and str(action.label) in _painted_text(host, action.region)
-                ),
-                message=f"{recovery} was never focused and painted",
-            )
+            await _focus_painted(screen, pilot, f"#library-prompts-delete-{recovery}")
             receipt = screen.query_one("#library-prompts-delete-receipt-copy", Static)
             assert "(copy)" in str(receipt.renderable)
             await pilot.press("enter")
@@ -314,9 +337,7 @@ async def test_new_prompt_route_can_delete_and_restore_its_saved_item(tmp_path, 
         )
         assert db.fetch_prompt_details(created_id, include_deleted=True)["deleted"] == 1
         await pilot.pause()
-        undo = screen.query_one("#library-prompts-delete-undo", Button)
-        undo.focus()
-        await pilot.pause()
+        await _focus_painted(screen, pilot, "#library-prompts-delete-undo")
         await pilot.press("enter")
         await _wait_for_condition(
             pilot,

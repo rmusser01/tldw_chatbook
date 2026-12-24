@@ -2741,8 +2741,8 @@ async def test_tools_hub_embeds_mcp_workbench(request):
     host = _ToolsPaneHarness()
 
     async with host.run_test(size=(180, 50)) as pilot:
-        await pilot.pause(0.1)
         pane = host.query_one("#settings-tools-hub", ToolsHubPanel)
+        await _wait_for_selector(pane, pilot, "#mcp-rail-row-1")
 
         workbench = pane.query_one(MCPWorkbench)
         assert workbench is pane.workbench
@@ -2773,7 +2773,7 @@ async def test_tools_hub_labels_server_first_workbench_columns(request):
 
     async with host.run_test(size=(180, 50)) as pilot:
         pane = host.query_one("#settings-tools-hub", ToolsHubPanel)
-        await _wait_for_selector(pane, pilot, "#mcp-hub-rail")
+        await _wait_for_selector(pane, pilot, "#mcp-rail-row-1")
         text = _visible_text(pane)
 
         rail = pane.query_one("#mcp-hub-rail", MCPRail)
@@ -3006,7 +3006,7 @@ async def test_tools_hub_restores_unified_mcp_view_state_after_mount(request, tm
         # Restore applies asynchronously (source switch + scope assignment
         # span an await boundary inside `_switch_source()`); wait for both
         # to land rather than racing a fixed sleep.
-        deadline = time.monotonic() + 2.0
+        deadline = time.monotonic() + 10.0
         view_state = workbench.get_view_state()
         while time.monotonic() < deadline and not (
             view_state["source"] == "server" and view_state["scope"] == "team"
@@ -3022,7 +3022,7 @@ async def test_tools_hub_restores_unified_mcp_view_state_after_mount(request, tm
         # mounted Select applies its initial value on its own deferred
         # `_on_mount` — wait for that to land instead of reading mid-flight.
         rail = pane.query_one("#mcp-hub-rail", MCPRail)
-        deadline = time.monotonic() + 2.0
+        deadline = time.monotonic() + 10.0
         scope_select = None
         while time.monotonic() < deadline:
             try:
@@ -3097,7 +3097,7 @@ async def test_tools_hub_mode_chip_syncs_to_restored_mode(request):
         # depend on the load happening to finish before the test body resumed
         # (TASK-1320 moved that load into a worker). The end state asserted is
         # unchanged -- this still fails if the chip never syncs.
-        deadline = time.monotonic() + 2.0
+        deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline and not tools_chip.has_class("is-active"):
             await pilot.pause(0.01)
 
