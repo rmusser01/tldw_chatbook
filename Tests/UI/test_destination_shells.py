@@ -1245,9 +1245,8 @@ def _custom_policy_recovery_state(
         # (#library-header-line); the landing canvas still carries a
         # `.destination-purpose` line, just with Library's own copy instead
         # of the generic "source material" phrasing artifacts/personas use.
-        # (F-013: the copy was rewritten in plain language -- "Search
-        # everything, pick a section, or add something new.")
-        ("library", "#library-header-line", "pick a section"),
+        # (F-013: plain language; TASK-46126: it names the types Search covers.)
+        ("library", "#library-header-line", "browse other sections"),
         ("artifacts", "#artifacts-title", "generated"),
         ("personas", "#personas-header", "who the ai plays"),
         ("meetings", "#meetings-title", "record a call"),
@@ -1710,7 +1709,10 @@ async def test_library_destination_empty_state_disables_console_handoff():
         # successor as standalone canvas text; the landing canvas purpose
         # line plus the zero-state rail row counts carry the same "there is
         # nothing here yet" signal, and Console handoff stays disabled.
-        assert "Search everything, pick a section, or add something new." in text
+        assert (
+            "Search notes, media, conversations and prompts, or browse other sections."
+            in text
+        )
         assert "Notes (0)" in text
         assert "Media (0)" in text
         assert "Conversations (0)" in text
