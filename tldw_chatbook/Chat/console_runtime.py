@@ -3786,9 +3786,8 @@ class ConsoleRuntime:
         finally:
             accepted = accepted or bool(record is not None and record.inputs.durable_accepted)
             if record is not None:
-                from .console_received_dispatch import release_unbound_reasoning_prefill
-                release_unbound_reasoning_prefill(self, record, accepted=accepted, recover_before_acceptance=recover_before_acceptance)
-                self._release_custody(record.turn_id)
+                from .console_unsent_turn import release_finished_turn  # TASK-47869
+                release_finished_turn(self, record, accepted=accepted, recover_before_acceptance=recover_before_acceptance)
             if terminal_callback is not None:
                 try:
                     terminal_callback(accepted)

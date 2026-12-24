@@ -7246,6 +7246,11 @@ Button.console-message-speech-action:focus {
     color: $ds-chat-assistant-accent-light;
 }
 
+.console-markdown-body MarkdownFence {
+    overflow-x: auto;
+    scrollbar-size-horizontal: 1;
+}
+
 .console-transcript-message-immersive-user > .console-transcript-message-body,
 .console-transcript-message-immersive-user > .console-markdown-body {
     color: $ds-chat-user-accent;

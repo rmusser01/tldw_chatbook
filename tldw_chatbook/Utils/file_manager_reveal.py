@@ -10,12 +10,20 @@ Every path goes through ``Utils/path_validation.validate_browsing_path``
 ``stat`` or a command sees it (TASK-34000.32 pre-flight P5). Commands are
 argv lists and no shell runs: an absolute path cannot start with ``-``, so
 it cannot pass as an option to ``open``; ``as_uri`` percent-encodes the
-quote the ``gdbus`` argument wraps it in. Fix round 1: no launch inherits
-the TUI's terminal (stdin/stdout/stderr are DEVNULL); ``open -R`` and
+quote the ``gdbus`` argument wraps it in. Fix round 1: stdin/stdout/stderr
+are DEVNULL, though that alone does not stop a child opening /dev/tty
+(``open_file`` also starts its own session); ``open -R`` and
 ``gdbus`` are reaped with a bounded wait, so their failure reaches the
 caller (both callers run this off the event loop); and Windows ``explorer
 /select,`` reads an unquoted comma as its own separator, so a path holding
 one opens its folder instead (``reveal_opens_folder_instead``).
+
+TASK-47866 adds ``open_file`` (a written file's Open action) under the same
+rules, limited to document types so a written script is never run. HTML goes
+to the host opener like any document: ``webbrowser`` can inherit the TUI's
+terminal or run a text browser in it (the ban ``change_review_screen`` notes).
+Off macOS and Windows, Open needs a graphical display: without one xdg-open
+falls back to a terminal browser (w3m) that opens /dev/tty itself.
 """
 
 from __future__ import annotations
@@ -176,3 +184,74 @@ def reveal_in_file_manager(path: Path) -> bool:
     else:
         return False
     return subprocess.run(command, timeout=5, check=False, **detached).returncode == 0
+
+
+#: TASK-47866: Open hands only these documents to the host's default app.
+#: An allowlist, because the default "app" for a script, an installer or a
+#: ``.command`` file runs it; a type missing here still gets Reveal.
+_OPENABLE_SUFFIXES = frozenset(
+    ".csv .docx .epub .gif .htm .html .jpeg .jpg .json .log .m4a .md .markdown "
+    ".mov .mp3 .mp4 .pdf .png .pptx .rst .rtf .svg .toml .tsv "
+    ".txt .wav .webm .webp .xlsx .xml .yaml .yml".split()
+)  # Macro-capable office formats (.doc/.xls/.ppt, *m, .odt/.ods/.odp): Reveal only.
+_HTML_SUFFIXES = frozenset({".html", ".htm"})
+
+
+def open_label(path: str | Path) -> str:
+    """The Open action's label for ``path``, or "" when it may not be opened.
+
+    Pure (no ``stat``): safe while rendering. "" on a host whose opener
+    could fall back to the terminal (no DISPLAY or WAYLAND_DISPLAY off macOS
+    and Windows), as Reveal is hidden without ``gdbus``.
+    """
+    suffix = Path(path).suffix.casefold()
+    headless = sys.platform not in {"darwin", "win32"} and not (
+        os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+    )
+    if suffix not in _OPENABLE_SUFFIXES or headless:
+        return ""
+    return "Open in browser" if suffix in _HTML_SUFFIXES else "Open"
+
+
+def open_file(path: str | Path) -> bool:
+    """Open ``path`` in the host's default app (a browser, for HTML).
+
+    Blocking for up to 5 s (the launcher is reaped): call it off the event
+    loop. The same validation and argv-only, terminal-detached launch as
+    ``reveal_in_file_manager``. The allowlist applies to the file a link
+    resolves to, and that resolved file is what opens.
+
+    Returns:
+        False when this host has no opener or it reported failure.
+
+    Raises:
+        ValueError: the path failed validation, is not an existing regular
+            file, or names a type (or host) Open refuses.
+        subprocess.TimeoutExpired: the launcher did not finish within 5 s.
+    """
+    path = _validate_reveal_path(_validate_reveal_path(path).resolve())
+    try:
+        regular = stat.S_ISREG(path.stat().st_mode)
+    except OSError:
+        regular = False
+    if not regular or not open_label(path):
+        raise ValueError("This file is not opened from Chatbook.")
+    if sys.platform == "win32":
+        os.startfile(str(path))  # type: ignore[attr-defined]  # Windows only
+        return True
+    if sys.platform == "darwin":
+        command = ["/usr/bin/open", str(path)]
+    elif opener := shutil.which("xdg-open"):
+        command = [opener, str(path)]
+    else:
+        return False
+    detached = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    # Its own session: no controlling terminal for a fallback to take over.
+    done = subprocess.run(
+        command, timeout=5, check=False, start_new_session=True, **detached
+    )
+    return done.returncode == 0

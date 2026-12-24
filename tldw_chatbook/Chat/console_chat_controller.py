@@ -113,7 +113,6 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleStagedSource,
     ConsoleWorkspaceContext,
     MessageAttachment,
-    derive_console_session_title,
     fold_greeting_into_system_prompt,
     is_default_console_session_title,
 )
@@ -10694,21 +10693,20 @@ class ConsoleChatController:
                 origin=origin,
                 queue_entry_id=queue_entry_id,
             )
-        staged_title = session.title
+        staged_title: Any = session.title
         if (
             not origin.automatic
             and resumed_preparation is None
+            and session.persisted_conversation_id is None
+            and is_default_console_session_title(session.title)
         ):
-            derived_title = (
-                derive_console_session_title(clean_draft)
-                if session.persisted_conversation_id is None
-                and is_default_console_session_title(session.title)
-                else ""
-            )
-            if durable_turn:
-                staged_title = derived_title or session.title
-            else:
-                self._maybe_auto_title_session(session, clean_draft)
+            from .console_session_titles import look_up_title  # TASK-47868
+
+            lookup = await look_up_title(self.store, clean_draft)  # off the loop
+            if not durable_turn:
+                self._maybe_auto_title_session(session, lookup)
+            elif lookup is not None:
+                staged_title = lookup  # picked at acceptance, see there
         staged_attachments = tuple(
             MessageAttachment(
                 data=pending.data,
@@ -12971,7 +12969,7 @@ class ConsoleChatController:
         preparation_outcome: ConsolePreparationOutcome | None,
         prepared_continuation: _PreparedSendContinuation | None,
         echoed_user: ConsoleChatMessage,
-        staged_title: str,
+        staged_title: Any,
         staged_attachments: tuple[MessageAttachment, ...],
         resolution: ConsoleProviderResolution,
         provider_messages: list[dict[str, Any]],
@@ -14913,14 +14911,15 @@ class ConsoleChatController:
         return session
 
     def _maybe_auto_title_session(
-        self, session: ConsoleChatSession, draft: str
+        self, session: ConsoleChatSession, lookup: Any
     ) -> None:
         """Title a default-named session from its first accepted message."""
-        if session.persisted_conversation_id is not None:
+        if lookup is None or session.persisted_conversation_id is not None:
             return
         if not is_default_console_session_title(session.title):
             return
-        derived = derive_console_session_title(draft)
+        from .console_session_titles import pick_title
+        derived = pick_title(self.store, lookup)
         if derived:
             self.store.rename_session(
                 session.id, derived

@@ -114,7 +114,7 @@ from tldw_chatbook.Widgets.Console.console_assistant_turn import (
     ConsoleActivityActivated,
     ConsoleActivityDisclosure,
     ConsoleAssistantTurnWidget,
-    TranscriptCompositionMixin,
+    TranscriptButton, TranscriptCompositionMixin,
     raw_cli_status_copy,
 )
 from tldw_chatbook.Widgets.Console.console_canvas_card import (
@@ -1453,7 +1453,7 @@ class ConsoleMessageHeader(TranscriptCompositionMixin, Horizontal):
             classes="console-message-speech-status",
             markup=False,
         )
-        action = Button(
+        action = TranscriptButton(
             speech.action.label,
             id=f"console-message-speech-action-{message_dom_token(self._message.id)}",
             classes="console-message-speech-action",
@@ -2369,7 +2369,7 @@ class ConsoleToolDiffRow(Vertical):
         strip.display = bool(selected)
 
 
-class ConsoleTranscriptActionButton(Button):
+class ConsoleTranscriptActionButton(TranscriptButton):
     """Message action button that supports Enter activation in transcript focus mode."""
 
     @guard_transcript_action
@@ -2757,7 +2757,7 @@ def console_transcripts_on_screen(
 class ConsoleTranscript(VerticalScroll):
     """Focusable native Console transcript with compact rule-separated messages."""
 
-    can_focus = True
+    FOCUS_ON_CLICK = False  # TASK-47863: typing stays in the draft; F6 focuses it
     _turn_file_cards_shown: bool = True  # TASK-35645: last rendered switch (the default)
 
     class TranscriptTextSelected(Message):
@@ -7440,7 +7440,7 @@ class ConsoleTranscript(VerticalScroll):
                 classes="console-transcript-annotations",
             )
         if row.kind == "citations" and row.message is not None:
-            button = Button(
+            button = TranscriptButton(
                 row.renderable,
                 id=f"console-citation-sources-{message_dom_token(row.message.id)}",
                 classes="console-transcript-citation-sources",
@@ -7448,7 +7448,7 @@ class ConsoleTranscript(VerticalScroll):
             button.native_message_id = row.message.id
             return button
         if row.kind == "library-activity" and row.message is not None:
-            button = Button(
+            button = TranscriptButton(
                 row.renderable,
                 id=f"console-library-activity-{message_dom_token(row.message.id)}",
                 classes="console-transcript-library-activity",

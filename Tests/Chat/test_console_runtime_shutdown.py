@@ -1203,3 +1203,72 @@ async def _session_hook_custody_case(refuse_terminal):
     assert not engine.cleanup_pending and not any(
         engine.budget_owner.snapshot().values()
     )
+
+
+async def _finish_accepted_send(runtime, session_id, *, attachment_ids, callback):
+    """Run one accepted send of the seeded "private draft shelved" text."""
+    from types import SimpleNamespace
+
+    from Tests.Chat.test_console_turn_execution_context import _custody_configuration
+    from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
+
+    request = ConsoleTurnCustodyRequest(
+        turn_id="sent",
+        session_id=session_id,
+        draft=" private draft shelved ",
+        configuration=_custody_configuration(session_id),
+        attachment_ids=attachment_ids,
+    )
+    record = runtime._register_custody(request, ())
+
+    async def accepted():
+        return SimpleNamespace(accepted=True)
+
+    record.task = asyncio.create_task(accepted())
+    await record.task
+    runtime._finish_custodied_turn(
+        record.task,
+        turn_id="sent",
+        recover_before_acceptance=True,
+        terminal_callback=callback,
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_accepted_send_retires_a_shelf_entry_only_with_its_attachments():
+    """TASK-47869 review: matching on text alone cleared an entry that held an
+    image when the same words went out without it."""
+    runtime, _controller, _bridge, _store, session = _runtime_with_fleet()
+    _seed_recovery(runtime, session.id, "shelved")
+    (entry,) = runtime.recoveries_for_session(session.id)
+    called: list[bool] = []
+
+    await _finish_accepted_send(runtime, session.id, attachment_ids=(), callback=called.append)
+    assert runtime.recoveries_for_session(session.id) == (entry,)
+
+    image_id = entry.attachments[0].attachment_id
+    await _finish_accepted_send(
+        runtime, session.id, attachment_ids=(image_id,), callback=called.append
+    )
+    assert runtime.recoveries_for_session(session.id) == ()
+    assert called == [True, True]
+
+
+@pytest.mark.asyncio
+async def test_a_shelf_that_cannot_be_tidied_still_releases_the_turn(monkeypatch):
+    """TASK-47869 review: the cleanup ran before custody release and the
+    terminal callback; a storage failure there (raised on purpose) skipped both."""
+    runtime, _controller, _bridge, _store, session = _runtime_with_fleet()
+    _seed_recovery(runtime, session.id, "shelved")
+    image_id = runtime.recoveries_for_session(session.id)[0].attachments[0].attachment_id
+
+    def refuse(_turn_id):
+        raise RuntimeError("storage failed")
+
+    monkeypatch.setattr(runtime, "discard_turn_recovery", refuse)
+    called: list[bool] = []
+    await _finish_accepted_send(
+        runtime, session.id, attachment_ids=(image_id,), callback=called.append
+    )
+    assert "sent" not in runtime._turn_custody
+    assert called == [True]

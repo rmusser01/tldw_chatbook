@@ -761,6 +761,8 @@ class ConsoleActivityPresentation:
     started_at_monotonic: float | None = None
     elapsed_seconds: float | None = None
     approval_feedback: ApprovalFeedback | None = None
+    # TASK-47866: absolute local path a successful fs_write produced, or "".
+    written_path: str = ""
 
     def __post_init__(self) -> None:
         """Reject unbounded labels and values outside the public vocabulary."""
@@ -781,6 +783,8 @@ class ConsoleActivityPresentation:
         if (
             len(self.call_id) > 512
             or len(self.arguments) > MAX_CONSOLE_TOOL_ARGUMENT_CHARS
+            or len(self.written_path) > 4096
+            or any(c in self.written_path for c in "\x00\r\n")
         ):
             raise ValueError("tool activity fields exceed display bounds")
 
@@ -894,6 +898,9 @@ DEFAULT_CONSOLE_SESSION_TITLE = "Chat 1"
 
 CONSOLE_AUTO_TITLE_MAX_LENGTH = 30
 _DEFAULT_CONSOLE_SESSION_TITLE_RE = re.compile(r"^Chat \d+$")
+#: TASK-47868: the " (N)" a repeated first message's auto-title ends with;
+#: the rail and tab clippers keep it visible when they shorten a title.
+CONSOLE_TITLE_ORDINAL_RE = re.compile(r" \(\d{1,4}\)$")
 
 # Parallel-agents spec S4 (task-5): user-adjustable global cap on
 # simultaneous Console runs. Single source of truth for the default --

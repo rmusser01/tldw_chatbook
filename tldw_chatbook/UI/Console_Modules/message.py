@@ -148,6 +148,7 @@ from ...Chat.console_message_actions import (
     ConsoleActionResult,
     ConsoleCanvasBlockReference,
     ConsoleMessageActionService,
+    assistant_code_blocks,
     canvas_compile_repair_result,
     is_refused_echo,
     resolve_canvas_html_block,
@@ -1713,7 +1714,7 @@ class ConsoleMessageController:
 
         presentation = self._console_message_presentation(message)
         result = self._console_message_action_service.dispatch(action_id, message)
-        if result.clipboard_text is not None:
+        if action_id == "copy" and result.clipboard_text is not None:
             result = replace(result, clipboard_text=presentation.content)
         if (
             action_id in {"edit", "continue", "speak"}
@@ -2011,6 +2012,19 @@ class ConsoleMessageController:
                 exclusive=True,
                 group="console-save-video",
             )
+            return True
+        if action_id.startswith("save-code-") and result.status == "completed":
+            blocked = blocked_reason(
+                "save-code", ephemeral=self._console_active_session_is_ephemeral()
+            )
+            if blocked is not None:
+                self.app_instance.notify(blocked, severity="warning")
+                return True
+            from .markdown_export import save_code_block
+
+            number = int(action_id.rsplit("-", 1)[1])
+            language = assistant_code_blocks(message)[number - 1][0]
+            save_code_block(self._screen, result.target_content or "", language, number)
             return True
         if action_id == "continue" and result.status == "continue_requested":
             controller = self._ensure_console_chat_controller()

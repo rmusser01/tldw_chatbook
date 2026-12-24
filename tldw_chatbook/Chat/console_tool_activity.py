@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from dataclasses import replace
@@ -27,9 +28,21 @@ _ARGUMENT_TRUNCATION_SUFFIX = "\n… arguments truncated"
 class ConsoleToolActivity:
     """Own display markers for one primary run; never owns execution authority."""
 
-    def __init__(self, store: ConsoleChatStore, session_id: str) -> None:
+    def __init__(
+        self,
+        store: ConsoleChatStore,
+        session_id: str,
+        *,
+        path_targets=None,
+        root_is_remote=None,
+    ) -> None:
         self.store = store
         self.session_id = session_id
+        # TASK-47866: the local provider's own path mapping names a write's
+        # file; a call into a remote root (its authority's type) names none.
+        self._path_targets = path_targets
+        self._root_is_remote = root_is_remote
+        self._written_paths: dict[str, str] = {}
         self._rows: dict[str, tuple[str, ConsoleActivityPresentation]] = {}
         self._proposal_indices: dict[str, int] = {}
         self._lock = threading.RLock()
@@ -73,6 +86,25 @@ class ConsoleToolActivity:
                     return
                 self._rows[step.call_id] = (marker.id, presentation)
                 self._proposal_indices[step.call_id] = step.index
+                fs_write = step.tool_name.split(":")[-1] == "fs_write"
+                if fs_write and self._path_targets and self._root_is_remote:
+                    args = step.args or {}
+                    try:
+                        target = (
+                            None
+                            if self._root_is_remote(step.tool_name, args)
+                            else self._path_targets(step.tool_name, args)[0]
+                        )
+                    except Exception:  # noqa: BLE001 -- display only; the row stays plain
+                        target = None
+                    shown = str(getattr(target, "path", None) or "")
+                    if (
+                        target is not None
+                        and target.kind == "exact"
+                        and shown.isprintable()
+                        and len(shown) <= 4096
+                    ):
+                        self._written_paths[step.call_id] = shown
             elif step.kind == "tool_output" and (
                 prior is not None
                 and prior[1].status in {"starting", "running"}
@@ -175,10 +207,16 @@ class ConsoleToolActivity:
             result = str(step.result or "")
             prefix = f"⚙ {step.tool_name} → "
             preview = content[len(prefix) :] if content.startswith(prefix) else result
+            # Resolved now, so a click can refuse a file a link later redirects.
+            written = self._written_paths.pop(step.call_id, "")
+            written = os.path.realpath(written) if written and status == "success" else ""
             final = replace(
                 old,
                 status=status,
                 result_preview=preview,
+                written_path=(
+                    written if written.isprintable() and len(written) <= 4096 else ""
+                ),
                 elapsed_seconds=(
                     max(0.0, time.monotonic() - old.started_at_monotonic)
                     if old.started_at_monotonic is not None
@@ -238,6 +276,7 @@ class ConsoleToolActivity:
             self._closed = True
             self._rows.clear()
             self._proposal_indices.clear()
+            self._written_paths.clear()
 
 
 def project_approval_feedback(

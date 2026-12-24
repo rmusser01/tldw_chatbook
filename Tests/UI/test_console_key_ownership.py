@@ -36,7 +36,7 @@ from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
-from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole, message_dom_token
 from tldw_chatbook.Chat.console_conversation_actions import ConversationMenuTarget
 from tldw_chatbook.Chat.console_workspace_actions import WorkspaceMenuTarget
 from tldw_chatbook.UI.Console_Modules import composer_run_controls as run_controls
@@ -58,7 +58,9 @@ from tldw_chatbook.Widgets.Console.console_selection_menu import (
     selection_menus_on_screen,
 )
 from tldw_chatbook.Widgets.Console.console_transcript import (
+    ConsoleMarkdownMessage,
     ConsoleTranscriptActionButton,
+    ConsoleTranscriptMessage,
 )
 from tldw_chatbook.Widgets.Console.console_workspace_action_menu import (
     ConsoleWorkspaceActionMenu,
@@ -293,6 +295,141 @@ async def test_f6_j_esc_esc_returns_to_the_composer_and_prose_types_there():
         assert trace == []
         assert transcript.selected_message_id is None
         assert list(host.screen_stack) == stack
+
+
+@pytest.mark.asyncio
+async def test_a_click_on_a_message_selects_it_and_typing_stays_in_the_composer():
+    """TASK-47863: a click selects a message without taking keyboard focus.
+
+    On the pre-fix code the click focused the transcript (no
+    ``FOCUS_ON_CLICK`` override), so typing 'Projects' ran ``r`` Regenerate
+    (a paid call) and ``e`` Edit from the selected message.
+    """
+    host = _host()
+    async with host.run_test(size=(160, 45)) as pilot:
+        console, composer, transcript = await _mounted(host, pilot)
+        actions = _spy_transcript_actions(transcript)
+        await _click_select_answer(console, pilot, transcript)
+        assert composer.draft_has_focus, f"the click focused {console.focused!r}"
+
+        await _type(pilot, "Projects")
+        assert composer.draft_text() == "Projects"
+        assert actions == []
+
+
+async def _click_select_answer(console, pilot, transcript) -> str:
+    """Select the seeded answer with a mouse click on its body; return its id."""
+    answer = transcript._visible_messages()[-1]
+    row = next(
+        widget
+        for widget in transcript.query("*")
+        if isinstance(widget, (ConsoleMarkdownMessage, ConsoleTranscriptMessage))
+        and widget.message_id == answer.id
+    )
+    await _wait_for(pilot, lambda: row.region.height > 0, "the row never laid out")
+    x, y = row.region.x + 2, row.region.y + row.region.height - 1
+    target, _region = console.get_widget_at(x, y)
+    assert row in target.ancestors_with_self, f"click lands on {target!r}"
+    assert not isinstance(target, Button), f"click lands on {target!r}"
+
+    await pilot.click(offset=(x, y))
+    await _wait_for(
+        pilot,
+        lambda: transcript.selected_message_id == answer.id,
+        lambda: f"the click selected {transcript.selected_message_id!r}",
+    )
+    await _wait_for(
+        pilot,
+        lambda: bool(transcript.query(ConsoleTranscriptActionButton)),
+        "the selected message shows no actions",
+    )
+    return answer.id
+
+
+@pytest.mark.asyncio
+async def test_clicking_a_message_button_leaves_typing_in_the_composer():
+    """TASK-47863 review: Copy and More took focus on click, so the
+    transcript's letter keys went live -- typing 'Projects' after Copy ran
+    ``r`` Regenerate (a paid call). A clicked button, and a menu opened by a
+    click, hand typing back to the draft; Tab and Enter still reach them."""
+    host = _host()
+    async with host.run_test(size=(160, 45)) as pilot:
+        console, composer, transcript = await _mounted(host, pilot)
+        actions = _spy_transcript_actions(transcript)
+        answer_id = await _click_select_answer(console, pilot, transcript)
+        token = message_dom_token(answer_id)
+        copy = transcript.query_one(f"#console-message-action-copy-{token}", Button)
+        copy.can_focus = True  # The keyboard path stays: Tab can land here.
+        assert copy.focusable
+
+        await pilot.click(f"#console-message-action-copy-{token}")
+        await pilot.pause()
+        assert console.focused is not copy, f"the click focused {console.focused!r}"
+        await _type(pilot, "Projects")
+        assert composer.draft_text() == "Projects"
+        assert actions == []
+
+        await pilot.click(f"#console-message-action-more-{token}")
+        await _wait_for(
+            pilot,
+            lambda: bool(message_more_menus_on_screen(console)),
+            "More opened no menu",
+        )
+        await pilot.press("escape")
+        await _wait_for(
+            pilot,
+            lambda: composer.draft_has_focus,
+            lambda: f"closing a clicked More focused {console.focused!r}",
+        )
+        await _type(pilot, "!")
+        assert composer.draft_text() == "Projects!"
+        assert actions == []
+
+
+@pytest.mark.asyncio
+async def test_a_clicked_more_returns_to_the_composer_after_its_row_is_rebuilt():
+    """Round 3 review: the click origin lived on the opener button, so an
+    action-row rebuild (which closes the stale More) lost it and focused the
+    new button -- the transcript's letter keys live again."""
+    host = _host()
+    async with host.run_test(size=(160, 45)) as pilot:
+        console, composer, transcript = await _mounted(host, pilot)
+        actions = _spy_transcript_actions(transcript)
+        token = message_dom_token(await _click_select_answer(console, pilot, transcript))
+        selector = f"#console-message-action-more-{token}"
+        before = transcript.query_one(selector, Button)
+        await _wait_for(  # a fresh action row may not be laid out yet
+            pilot,
+            lambda: before.region.height > 0
+            and console.get_widget_at(*before.region.offset)[0] is before,
+            "More never laid out under the pointer",
+        )
+        await pilot.click(selector)
+        await _wait_for(
+            pilot,
+            lambda: bool(message_more_menus_on_screen(console)),
+            "More opened no menu",
+        )
+
+        signature = transcript._action_row_signature
+        transcript._action_row_signature = lambda message: (*signature(message), "x")
+        await transcript.refresh_messages()
+        await _wait_for(
+            pilot,
+            lambda: any(more is not before for more in transcript.query(selector)),
+            "the action row was not rebuilt",
+        )
+        # The rebuild retires the stale More; its restore must still know
+        # the menu was opened by a click.
+        await _wait_for(
+            pilot,
+            lambda: not message_more_menus_on_screen(console)
+            and composer.draft_has_focus,
+            lambda: f"after the rebuild closed More, focus is {console.focused!r}",
+        )
+        await _type(pilot, "re")
+        assert composer.draft_text() == "re"
+        assert actions == []
 
 
 @pytest.mark.asyncio

@@ -540,6 +540,66 @@ async def test_transcript_c_key_copies_selected_message():
 
 
 @pytest.mark.asyncio
+async def test_more_copy_code_copies_one_block_and_save_code_asks_for_a_path():
+    """TASK-47865: through the screen's real action routing, Copy code N
+    copies that fence only (the whole-message presentation override must not
+    replace it) and Save code N… opens the path prompt for that block."""
+    from tldw_chatbook.Widgets.Console.console_save_markdown_modal import (
+        ConsoleSaveMarkdownModal,
+    )
+
+    app = _build_test_app()
+    app.copy_to_clipboard = Mock()
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-transcript")
+        store = console._ensure_console_chat_store()
+        session = store.ensure_session()
+        message = store.append_message(
+            session.id,
+            role=ConsoleMessageRole.ASSISTANT,
+            content="Two:\n\n```\nplain text\n```\n\n```python\nprint('hi')\n```\n",
+        )
+        await console._sync_native_console_chat_ui()
+
+        def press(action_id: str):
+            return console.handle_console_message_action(
+                SimpleNamespace(
+                    button=SimpleNamespace(
+                        id="", console_action_id=action_id, console_message_id=message.id
+                    ),
+                    stop=Mock(),
+                )
+            )
+
+        for action_id, source in (
+            ("copy-code-1", "plain text\n"),
+            ("copy-code-2", "print('hi')\n"),
+        ):
+            app.copy_to_clipboard.reset_mock()
+            await press(action_id)
+            app.copy_to_clipboard.assert_called_once_with(source)
+
+        await press("save-code-2")
+        await _wait_until(
+            pilot,
+            lambda: isinstance(host.screen_stack[-1], ConsoleSaveMarkdownModal)
+            and bool(host.screen_stack[-1].query("#console-save-markdown-input")),
+            lambda: f"no save prompt: {host.screen_stack[-1]!r}",
+        )
+        prompt = host.screen_stack[-1]
+        assert prompt._default_path.endswith("code-2.py")
+        await pilot.press("escape")
+        await _wait_until(
+            pilot,
+            lambda: prompt not in host.screen_stack,
+            lambda: "Escape left the save prompt open",
+        )
+
+
+@pytest.mark.asyncio
 async def test_transcript_rapid_select_then_action_retries_after_deferred_mount():
     # The action row mounts via call_later(refresh_messages) after
     # select_message; firing the selection and the action key back-to-back

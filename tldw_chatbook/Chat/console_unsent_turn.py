@@ -32,6 +32,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from loguru import logger
+
 from tldw_chatbook.Chat.console_turn_preparation import (
     CARD_OWNED_PAUSES,
     SHELF_RELEASABLE_PAUSES,
@@ -300,3 +302,53 @@ def card_action_finished(
         )
     runtime.unhold_turn_recoveries_for_preparation(preparation_id)
     return None
+
+
+def release_finished_turn(
+    runtime: Any, record: Any, *, accepted: bool, recover_before_acceptance: bool
+) -> None:
+    """Release a finished turn's custody, then tidy the "Not sent" shelf.
+
+    The tail of ``ConsoleRuntime._finish_custodied_turn``: the unbound
+    reasoning seed, then custody (which clears ``record.request``), then
+    ``retire_sent_turn_recoveries`` on the request captured before that.
+    """
+    from tldw_chatbook.Chat.console_received_dispatch import (
+        release_unbound_reasoning_prefill,
+    )
+
+    release_unbound_reasoning_prefill(
+        runtime,
+        record,
+        accepted=accepted,
+        recover_before_acceptance=recover_before_acceptance,
+    )
+    request = record.request
+    runtime._release_custody(record.turn_id)
+    retire_sent_turn_recoveries(runtime, request, accepted=accepted)
+
+
+def retire_sent_turn_recoveries(runtime: Any, request: Any, *, accepted: bool) -> None:
+    """Drop the "Not sent" shelf entries an accepted send has just sent.
+
+    TASK-47869: a refused send keeps its text in the composer and an entry on
+    the shelf. Sending that text again used to leave the entry behind, still
+    offering Restore and Discard for a message that was delivered. Only an
+    entry of the same session with the same text and the same attachments
+    goes, through ``discard_turn_recovery``, so an entry its card holds stays.
+    Runs after custody is released and never raises: a shelf that cannot be
+    tidied must not stop the turn's terminal callback.
+    """
+    if not accepted or request is None or not str(request.draft or "").strip():
+        return
+    sent = (request.draft.strip(), tuple(request.attachment_ids))
+    try:
+        for entry in runtime.recoveries_for_session(request.session_id):
+            kept = tuple(getattr(item, "attachment_id", None) for item in entry.attachments)
+            if entry.turn_id != request.turn_id and (entry.draft.strip(), kept) == sent:
+                runtime.discard_turn_recovery(entry.turn_id)
+    except Exception as exc:  # noqa: BLE001 -- the shelf is tidied best effort
+        logger.warning(
+            "Console sent-turn shelf cleanup failed (exception_type={})",
+            type(exc).__name__,
+        )

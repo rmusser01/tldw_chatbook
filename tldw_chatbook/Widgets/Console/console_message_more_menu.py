@@ -66,16 +66,22 @@ def remove_message_more_menus(owner: Widget) -> None:
 
 
 def restore_message_action_focus(
-    owner: ConsoleTranscript, opener_button_id: str
+    owner: ConsoleTranscript, opener_button_id: str, clicked: bool = False
 ) -> None:
     if not owner.is_attached:  # a retired viewport has no screen to focus
         return
-    if opener_button_id:
-        for opener in owner.query(f"#{opener_button_id}"):
-            if opener.is_mounted:
-                transcript_focus(owner, opener, scroll_visible=False)
-                return
-    if owner.selected_message_id:
+    openers = [
+        opener
+        for opener in (owner.query(f"#{opener_button_id}") if opener_button_id else ())
+        if opener.is_mounted
+    ]
+    # TASK-47863: a More opened by a click (``clicked``, kept by the menu, so
+    # a rebuilt opener cannot lose it) never held focus; typing goes back to
+    # the draft, not to a button that puts the transcript's letter keys live.
+    if openers and not clicked:
+        transcript_focus(owner, openers[0], scroll_visible=False)
+        return
+    if owner.selected_message_id and not clicked:
         for row in owner.query(
             f"#console-message-{message_dom_token(owner.selected_message_id)}"
         ):
@@ -97,7 +103,10 @@ async def dismiss_message_more_menu(
         if owner.is_attached else []
     )
     opener_id = menus[0].opener_button_id if menus else ""
-    restore = transcript_callback(owner, restore_message_action_focus, owner, opener_id)
+    clicked = bool(menus) and menus[0].pointer_opened
+    restore = transcript_callback(
+        owner, restore_message_action_focus, owner, opener_id, clicked
+    )
     for menu in menus:
         await finish_removal(menu.remove())
     if restore_focus:
@@ -113,6 +122,7 @@ async def open_message_more_menu(
     message = owner._message_by_id(message_id)
     if message is None or owner.selected_message_id != message_id:
         return
+    pointer_opened = not opener.has_focus  # TASK-47863: clicks never focus it
 
     def mount() -> None:
         actions = owner._action_groups(message).overflow
@@ -127,6 +137,7 @@ async def open_message_more_menu(
                 actions=actions,
                 owner=owner,
                 opener_button_id=opener.id or "",
+                pointer_opened=pointer_opened,
                 screen_x=max(owner.region.x, min(region.x, owner.region.right - width)),
                 screen_y=max(
                     owner.region.y, min(region.bottom, owner.region.bottom - height)
@@ -142,9 +153,10 @@ async def open_message_more_menu(
 def dispatch_captured_message_action(
     owner: ConsoleTranscript, message_id: str, action_id: str, *,
     opener_button_id: str, source_session_id: str | None = None,
+    pointer_opened: bool = False,
 ) -> None:
     """Post one controller-compatible action after the menu detached."""
-    restore_message_action_focus(owner, opener_button_id)
+    restore_message_action_focus(owner, opener_button_id, pointer_opened)
     if action_id == "copy-all":
         from .console_selection_menu import ConsoleTraceCopyRequested
 
@@ -160,7 +172,8 @@ def dispatch_captured_message_action(
 
 
 async def choose_captured_message_more_action(
-    owner: ConsoleTranscript, message_id: str, action_id: str, *, opener_button_id: str
+    owner: ConsoleTranscript, message_id: str, action_id: str, *,
+    opener_button_id: str, pointer_opened: bool = False,
 ) -> None:
     """Detach More in a separate message turn, then dispatch its capture."""
     dispatch = transcript_callback(
@@ -170,6 +183,7 @@ async def choose_captured_message_more_action(
         action_id,
         opener_button_id=opener_button_id,
         source_session_id=owner._session_identity,
+        pointer_opened=pointer_opened,
     )
     await dismiss_message_more_menu(owner, restore_focus=False)
     owner.call_later(dispatch)
@@ -216,12 +230,14 @@ class ConsoleMessageMoreMenu(Vertical):
         opener_button_id: str,
         screen_x: int,
         screen_y: int,
+        pointer_opened: bool = False,
     ) -> None:
         super().__init__(id="console-message-more-menu")
         self._message_id = message_id
         self._actions = tuple(actions)
         self._action_ids = tuple(action.action_id for action in self._actions)
         self._opener_button_id = opener_button_id
+        self._pointer_opened = pointer_opened
         self._owner = owner
         self._transcript_input_owner = owner
         self._anchor = (screen_x, screen_y)
@@ -249,6 +265,11 @@ class ConsoleMessageMoreMenu(Vertical):
     def opener_button_id(self) -> str:
         """Return the exact opener used for deterministic focus fallback."""
         return self._opener_button_id
+
+    @property
+    def pointer_opened(self) -> bool:
+        """Whether a click opened this menu: closing it returns to the draft."""
+        return self._pointer_opened
 
     def compose(self) -> ComposeResult:
         for action in self.actions:
@@ -326,7 +347,9 @@ class ConsoleMessageMoreMenu(Vertical):
         if getattr(self, "_pruning", False):
             return
         if restore_focus:
-            self._owner._restore_message_action_focus(self._opener_button_id)
+            self._owner._restore_message_action_focus(
+                self._opener_button_id, self._pointer_opened
+            )
         self.remove()
 
     @guard_transcript_action
@@ -371,6 +394,7 @@ class ConsoleMessageMoreMenu(Vertical):
             self.message_id,
             action_id,
             opener_button_id=self.opener_button_id,
+            pointer_opened=self.pointer_opened,
         )
         self._owner.call_later(dispatch)
 

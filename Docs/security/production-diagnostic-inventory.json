@@ -869,6 +869,13 @@
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
+      "call_count": 2,
+      "diagnostic_digest": "ab6a5852912bfd5ee740",
+      "owner": "TASK-492",
+      "path": "tldw_chatbook/Chat/console_session_titles.py",
+      "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
+    },
+    {
       "call_count": 3,
       "diagnostic_digest": "a821a5bb46ec6837e34b",
       "owner": "TASK-492",
@@ -957,6 +964,13 @@
       "diagnostic_digest": "44b11562fa30a2b9ac09",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_unproven_cleanup.py",
+      "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
+    },
+    {
+      "call_count": 1,
+      "diagnostic_digest": "14ea3ac2a9b5b1ab83c1",
+      "owner": "TASK-492",
+      "path": "tldw_chatbook/Chat/console_unsent_turn.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
@@ -1269,7 +1283,7 @@
     },
     {
       "call_count": 371,
-      "diagnostic_digest": "eac8855cb5182f1b5ff9",
+      "diagnostic_digest": "99acc75baccdbd66cde7",
       "owner": "TASK-494",
       "path": "tldw_chatbook/DB/ChaChaNotes_DB.py",
       "reason": "remaining Chatbook production diagnostic owner"

@@ -423,6 +423,29 @@ async def test_assistant_rows_render_markdown_and_other_roles_stay_plain():
 
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
+async def test_long_code_lines_show_a_horizontal_scrollbar_short_ones_do_not():
+    """TASK-47864: Textual's MarkdownFence ships ``scrollbar-size-horizontal: 0``,
+    so a long code line looked clipped with no sign it scrolls."""
+    long_line = "x = " + "1 + " * 60 + "1"
+    source = f"```python\n{long_line}\n```\n\n```\nshort\n```\n"
+    app = StyledMarkdownHarness()
+    async with app.run_test(size=(100, 30)) as pilot:
+        transcript = app.query_one(ConsoleTranscript)
+        transcript.set_messages([_assistant(source, status="complete")])
+        await transcript.refresh_messages()
+        await pilot.pause()
+
+        long_fence, short_fence = [
+            widget
+            for widget in transcript.query("*")
+            if type(widget).__name__ == "MarkdownFence"
+        ]
+        assert long_fence.scrollbar_size_horizontal >= 1
+        assert short_fence.scrollbar_size_horizontal == 0
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
 async def test_roleplay_renderer_preserves_full_markdown_block_structure():
     source = """# Heading
 

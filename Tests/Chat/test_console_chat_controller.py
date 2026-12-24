@@ -2625,6 +2625,176 @@ async def test_submit_draft_auto_titles_default_session_from_first_message():
 
 
 @pytest.mark.asyncio
+async def test_repeated_first_messages_get_distinct_titles():
+    """TASK-47868: six chats started with the same prompt all read
+    'Build me a Pac-Man game I …' in the rail; a repeat now gets an ordinal."""
+    controller = _auto_title_controller()
+    titles = []
+    for _ in range(3):
+        controller.new_session(ephemeral=True)
+        await controller.submit_draft("fix the login bug in the auth flow")
+        titles.append(controller.store.sessions()[-1].title)
+
+    assert titles == [
+        "fix the login bug in the au...",
+        "fix the login bug in th... (2)",
+        "fix the login bug in th... (3)",
+    ]
+
+
+def test_saved_chats_count_by_exact_title_archived_and_past_a_hundred():
+    """TASK-47868 review: saved titles came from an FTS search capped at 100
+    rows that skipped archived chats; now an exact-title query on real SQLite
+    counts every saved chat, punctuation and all."""
+    from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
+    from tldw_chatbook.Chat.console_session_titles import (
+        distinct_console_session_title,
+    )
+
+    db = CharactersRAGDB(":memory:", "auto-title-test")
+    service = ChatPersistenceService(db)
+    store = ConsoleChatStore(persistence=service)
+    draft = "Build me a Pac-Man game I want to play"
+    first = distinct_console_session_title(store, draft)
+    assert first == "Build me a Pac-Man game I w..."
+    archived_id = service.create_conversation(conversation_title=first)
+    version = db.get_conversation_by_id(archived_id)["version"]
+    ChatConversationService(db).set_conversations_archived(
+        [archived_id], archived=True, expected_versions={archived_id: version}
+    )
+
+    titles = [first]
+    for _ in range(120):
+        titles.append(distinct_console_session_title(store, draft))
+        service.create_conversation(conversation_title=titles[-1])
+    assert len(set(titles)) == 121
+    assert titles[1] == "Build me a Pac-Man game... (2)"
+    assert titles[-1] == "Build me a Pac-Man ga... (121)"
+
+    def closed(*_args, **_kwargs):
+        raise RuntimeError("db closed")
+
+    db.execute_query = closed
+    assert distinct_console_session_title(store, "hello") == "hello"
+
+
+def test_a_title_reserved_by_a_first_send_in_flight_counts(tmp_path):
+    """TASK-47868 review: two first sends in flight computed one title each
+    before either was staged; a staged (not yet saved) title now counts."""
+    from Tests.Chat.test_console_durable_turn_acceptance import _ready_store
+    from tldw_chatbook.Chat.console_session_titles import (
+        distinct_console_session_title,
+    )
+
+    _db, _service, store, _preparation, _acceptance = _ready_store(
+        tmp_path, attachments=False
+    )
+    assert distinct_console_session_title(store, "Atomic hello") == "Atomic hello (2)"
+
+
+@pytest.mark.asyncio
+async def test_a_durable_first_send_takes_its_title_at_acceptance(tmp_path):
+    # A file, not ":memory:": the saved-title read runs on a worker thread,
+    # and each thread opens its own connection.
+    db = CharactersRAGDB(tmp_path / "titles.db", "auto-title-durable")
+    service = ChatPersistenceService(db)
+    service.create_conversation(conversation_title="hello")
+    store = ConsoleChatStore(persistence=service)
+    session = store.create_session()
+    controller = ConsoleChatController(store=store, provider_gateway=StreamingGateway())
+
+    result = await controller.submit_draft("hello", session_id=session.id)
+
+    assert result.accepted is True
+    saved = db.get_conversation_by_id(session.persisted_conversation_id)
+    assert (session.title, saved["title"]) == ("hello (2)", "hello (2)")
+
+
+@pytest.mark.asyncio
+async def test_first_send_titles_read_saved_chats_off_the_loop_and_stay_distinct(
+    tmp_path,
+):
+    """Round 3 review: the exact-title query is a full scan (28-167 ms a batch
+    at 50k rows) and ran on the UI loop at acceptance. It runs on a worker
+    thread; two first sends accepted together still get distinct titles."""
+    import threading
+
+    db = CharactersRAGDB(tmp_path / "titles.db", "auto-title-off-loop")
+    service = ChatPersistenceService(db)
+    service.create_conversation(conversation_title="hello")
+    store = ConsoleChatStore(persistence=service)
+    first, second = store.create_session(), store.create_session()
+    controller = ConsoleChatController(store=store, provider_gateway=StreamingGateway())
+    query, seen = db.execute_query, []
+
+    def recording(sql, *args, **kwargs):
+        if "title IN" in sql:
+            seen.append((threading.get_ident(), sql))
+        return query(sql, *args, **kwargs)
+
+    db.execute_query = recording
+    results = await asyncio.gather(
+        controller.submit_draft("hello", session_id=first.id),
+        controller.submit_draft("hello", session_id=second.id),
+    )
+
+    assert all(result.accepted for result in results)
+    assert sorted((first.title, second.title)) == ["hello (2)", "hello (3)"]
+    loop_thread = threading.get_ident()
+    assert seen and all(ident != loop_thread for ident, _sql in seen)
+    assert all("SELECT DISTINCT title" in sql for _ident, sql in seen)
+
+
+@pytest.mark.asyncio
+async def test_a_title_a_closed_tab_committed_after_the_saved_read_still_counts(
+    tmp_path,
+):
+    """Round 4 review: saved titles are read at submit and compared at
+    acceptance. Tab A committing "hello" and closing in between left tab B's
+    read blind to it; every title picked in this process now counts."""
+    from tldw_chatbook.Chat.console_session_titles import look_up_title, pick_title
+
+    db = CharactersRAGDB(tmp_path / "titles.db", "auto-title-closed-tab")
+    service = ChatPersistenceService(db)
+    store = ConsoleChatStore(persistence=service)
+    tab_a = store.create_session()
+    store.create_session()  # tab B
+
+    late = await look_up_title(store, "hello")  # B's read, still preparing
+    picked = pick_title(store, await look_up_title(store, "hello"))  # A
+    service.create_conversation(conversation_title=picked)
+    store.close_session(tab_a.id)
+
+    assert (picked, pick_title(store, late)) == ("hello", "hello (2)")
+
+
+@pytest.mark.asyncio
+async def test_a_failed_title_lookup_keeps_the_send_and_its_title(
+    tmp_path, monkeypatch
+):
+    """Round 4 review: an exception from the lookup's await (an executor shut
+    down) refused the send. The chat now keeps its own title instead."""
+    from tldw_chatbook.Chat import console_session_titles
+
+    def shut_down(*_args):
+        raise RuntimeError("cannot schedule new futures after shutdown")
+
+    monkeypatch.setattr(console_session_titles, "_saved_titles", shut_down)
+    db = CharactersRAGDB(tmp_path / "titles.db", "auto-title-failed-lookup")
+    service = ChatPersistenceService(db)
+    store = ConsoleChatStore(persistence=service)
+    session = store.create_session()
+    title = session.title
+    controller = ConsoleChatController(store=store, provider_gateway=StreamingGateway())
+
+    result = await controller.submit_draft("hello", session_id=session.id)
+
+    assert result.accepted is True
+    saved = db.get_conversation_by_id(session.persisted_conversation_id)
+    assert (session.title, saved["title"]) == (title, title)
+
+
+@pytest.mark.asyncio
 async def test_submit_draft_preserves_user_renamed_session_title():
     controller = _auto_title_controller()
     session = controller.new_session(ephemeral=True)

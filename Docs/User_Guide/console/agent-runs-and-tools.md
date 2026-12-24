@@ -423,6 +423,20 @@ finishes; existing full-output and file-diff actions remain available. **Review
 approval** takes you to the existing approval card. Calls with the same tool
 name keep separate rows.
 
+A successful `fs_write` to a local folder reads **Wrote** and the file's full
+path; its sha256 and size stay under **Result** in the expanded details. Below
+the path, **Open in browser** (for `.html` files) or **Open** opens the file
+in your system's default app, and **Show in Finder** (macOS) or **Show in folder** (Windows, and Linux with
+`gdbus`) shows it in the file manager. **Open** is offered only for documents,
+images, media and plain-text data files: scripts, programs, files your
+system could run and office formats that can carry macros (`.doc`, `.xls`,
+`.ppt`, their macro-enabled variants, and OpenDocument `.odt`, `.ods`,
+`.odp`) get only the file-manager action. On Linux and other systems besides
+macOS and Windows, **Open** appears only in a graphical session (`DISPLAY` or
+`WAYLAND_DISPLAY` set), so over SSH it is not offered. If the file has been
+moved or deleted since, or a link now points it somewhere else, a notice says
+so and nothing opens. A write to a remote root shows the plain result.
+
 Arguments and timing are live-session details; reopened runs show the facts
 already retained by the existing capture policy. Output chunks from ordinary
 tools are not streamed in this version. Raw shell commands keep their existing

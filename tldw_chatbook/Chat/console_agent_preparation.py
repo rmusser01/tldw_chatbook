@@ -1316,7 +1316,16 @@ def _prepare_native_reply(
     planning_deriver = native_host._PendingPrimaryPlanningDeriver()
     from .console_tool_activity import ConsoleToolActivity
 
-    tool_activity = ConsoleToolActivity(self._store, session_id)
+    from tldw_chatbook.Agents.local_tool_authority import target_root_is_remote
+
+    tool_activity = ConsoleToolActivity(
+        self._store,
+        session_id,
+        path_targets=getattr(local_provider, "path_targets", None),
+        root_is_remote=lambda tool_id, args: target_root_is_remote(
+            local_provider, tool_id, args
+        ),
+    )
     tool_activity_run_ids: set[str] = set()
 
     def on_tool_activity(

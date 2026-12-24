@@ -26,7 +26,11 @@ layout tour). Everything on this page lives in two places:
 ![Console tab strip with the fleet coach-mark](../images/console/tabs-coachmark.svg)
 
 **Tab strip.** Each open chat is a tab. A tab's label starts out as
-"Chat 2"-style and takes the text of the first message you send. Labels are
+"Chat 2"-style and takes the text of the first message you send. If an open or
+saved chat (archived ones included) already has that title, the new one ends
+with a number, such as "(2)". A shortened tab or rail row trims the words and
+keeps the number; a rail row narrower than the number shows the trimmed title
+instead. Labels are
 trimmed to about 19 characters — hover a tab to see the full title. Each tab
 has a "✕" close button, and the strip always ends with a "New tab" button and
 a "Temporary" button (a chat that is never saved locally and records no
@@ -61,6 +65,9 @@ in both places. Character conversations never appear in this list — they
 belong to the Character section below (or to their workspace in the Tree,
 when they were created inside one). Starred entries sort first inside their
 one owner; starring is a property and action, not a duplicate Starred group.
+The line under the section's actions names the active chat wherever it
+lives: its title, followed by the workspace name for a chat in a named
+workspace. It reads "No active conversation." only when no chat is active.
 
 Conversation rows use the same compact rhythm as workspace rows. Their right-hand
 icon opens the action menu; focus a row and press `m` for the same menu. Escape

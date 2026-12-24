@@ -713,6 +713,8 @@ statistics tools.
   "▼ checking citations below — jump to latest".
 - Assistant replies render markdown (headings, bold, code, italics); your
   own messages — and System/Tool rows — stay exactly as you typed them.
+  A code block whose lines are wider than the transcript shows a
+  horizontal scrollbar under it; scroll it sideways to read the rest.
 
 ### Model thinking disclosures
 
@@ -851,11 +853,16 @@ to conversation history, prompt history, screen snapshots, or the database.
 
 ### Selecting a message and its actions
 
-Click a message, or press **j**/**k** (down/up also work) to move the
-selection through the transcript. **Enter** shows the selected message's
+Click a message to select it and show its actions. A click leaves the
+keyboard where it was, so what you type next still goes into your draft;
+clicking one of a message's buttons (Copy, More…, Open) does the same.
+From the keyboard, press **F6** until the transcript has focus, then
+**j**/**k** (down/up also work) to move the selection through the
+transcript. **Enter** shows the selected message's
 actions; **Tab**/**Shift+Tab** cycle through the row, **Enter** activates
 the focused action, and **Esc** clears the selection. Four shortcuts act
-on the selected message directly: **c** Copy, **e** Edit, **f** Fork, and
+on the selected message directly while the transcript has focus: **c** Copy,
+**e** Edit, **f** Fork, and
 **r** Regenerate — or, on a row that shows **Retry** or **Resend** in that
 slot, that action.
 
@@ -895,7 +902,8 @@ text-response **< / >** controls when applicable, **Fork**,
 **Capture as note**, **Summarize up to** (here as note) and **Save
 transcript** (up to here as note), when those actions are available; the
 diagnostic **View original** also appears there when an original attempt can
-be shown safely. Long labels stay on one row and end with an ellipsis when
+be shown safely. A finished assistant reply with fenced code blocks also lists
+**Copy code N** and **Save code N…** for each block, numbered from the top. Long labels stay on one row and end with an ellipsis when
 needed, so their identifying words remain visible even while focused.
 In a short terminal the menu scrolls; **↑/↓** bring the focused action into
 view, including after resizing.
@@ -934,7 +942,16 @@ view, including after resizing.
 
 ### Copy a reply
 1. Click the reply, or move to it with j/k.
-2. Press **c** or click **Copy** — toast: "Copied message to clipboard."
+2. Click **Copy** (or press **c** if you moved to it with j/k) — toast:
+   "Copied message to clipboard."
+
+To take one code block from a reply, choose **More… ▸ Copy code N** (toast:
+"Copied code block N to clipboard.") or **More… ▸ Save code N…**. Save asks
+for a file path, suggesting `~/Downloads/code-N` with an extension from the
+block's language (`.txt` when it has none), or `code-N-2` and so on when that
+name is taken. If the path you choose already exists, Save asks before it
+replaces the file; a path that is a link to another file is refused rather
+than written through. The toast names the saved file and its folder. Saving is not available in a temporary chat.
 
 For the complete retained response trace, choose **More… ▸ Copy all**. It
 includes thinking, tool arguments and full retained results even when those

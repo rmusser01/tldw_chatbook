@@ -47,6 +47,18 @@ def authorize_review_source(
         return "source_permission_unavailable"
 
 
+def target_root_is_remote(self, tool_id: str, args: dict) -> bool:
+    """Whether one path tool call's selected root is a ``RemoteRoot``.
+
+    TASK-47866: the Console offers Open and Reveal for a written file only
+    when it is on this machine; a remote target's path is lexical.
+    """
+    from tldw_chatbook.Tools.remote_root_types import is_remote
+
+    authority, _clean_args = self._select_admitted_root(tool_id.split(":", 1)[-1], args)
+    return is_remote(authority.root if authority is not None else self._root)
+
+
 def authority_is_valid(
     self,
     authority: RunAdmittedWorkspaceRoot | None,

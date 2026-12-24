@@ -13803,8 +13803,8 @@ DELETE FROM keywords
             cursor = self.execute_query(base_query, tuple(params_list))
             return [dict(row) for row in cursor.fetchall()]
         except CharactersRAGDBError as e:
-            logger.error(
-                f"Error searching conversations for title '{safe_search_term}': exception_type={type(e).__name__}"
+            logger.error(  # The term is user text (TASK-47868): the type only.
+                "Error searching conversations by title: exception_type={}", type(e).__name__
             )
             raise
 
