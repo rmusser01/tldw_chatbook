@@ -952,7 +952,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-21, rebased onto dev 6bfa12293a with #4294 (TASK-47842, the
     # first-row auto-select skips a dialog on top): +4 (17,636 -> 17,640,
     # exact measurement).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17640,
+    # 2026-12-24, rebased onto dev a594361877 (the #4366 batch): dev's file
+    # measures 17,243 (row 17,256); with B3's +534 it measures 17,777 (exact).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17777,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
