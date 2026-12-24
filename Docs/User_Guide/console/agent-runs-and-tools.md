@@ -2005,22 +2005,35 @@ the wait counts. Other waits, such as an approval card, still count. See
 **Exactly-once, by ledger.** Every sub-agent run has a durable
 wake-delivery stamp in the run database (`agent_runs.wake_delivered_at`
 — the ledger). One wake bundles *all* of a conversation's undelivered
-completions; each delivered run is stamped only after the wake turn was
-actually accepted, and a run whose stamp is set is never announced
+completions; each delivered run is stamped only once the wake turn's own
+request went to the model, and a run whose stamp is set is never announced
 again. That is why a restart after a wake has been delivered does not
 re-announce anything at the next launch, and why a sub-agent that
 finishes *during* a wake turn simply rides the next one. The `◈` mark is
 only the trigger and indicator; the ledger is what defines which
 completions are still owed.
 
-There is one narrow gap, and it is a deliberate trade rather than an
-oversight: the stamp is written *just after* the wake turn is accepted,
-so an app that is killed in the instant between those two — or a wake
-turn that is still running when you quit — leaves a completion the
-ledger still shows as owed. The next launch announces that completion
-once more. You may therefore see the same sub-agent result reported
-twice; you will never see it lost, and it cannot repeat beyond that one
-extra time, because the second delivery does stamp.
+If a wake is stopped before that request (a skill that needs review, a hook
+that failed, a reply that could not be saved), its results are not marked
+delivered. The fleet section reads **Paused: reply was blocked. Results saved.
+Review View all runs.** You can read the result there. That wake is not
+repeated, even once the cause is gone, and this notice stays; results of your
+other requests still arrive.
+
+The same holds if the app closes, or is killed, after a wake turn was accepted
+and before its results were stamped. The next launch does not announce those
+results again, because the wake turn may already have used them. It shows
+**Paused: work may have run**, and the results stay under **View all runs**.
+
+**An agent that was cut off.** If the app closed before the end of an agent you
+sent a queued prompt to was confirmed, the next start shows **Paused: work may
+have run**. An agent whose end could not be confirmed while the app was running
+shows it right away. Open **View all runs** to see what it did. Once the list has
+shown you how that run ended and you close it, the notice does not come back, in
+this run or at a later start. A run on a page you did not open, or one that ended
+after the list was loaded, keeps its notice. The run stays in the list, and nothing
+is started again. A Temporary Chat shows no such notice: its Agent section stays
+empty.
 
 **You always win ties.**
 

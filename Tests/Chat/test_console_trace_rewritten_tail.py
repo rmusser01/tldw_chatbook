@@ -509,7 +509,10 @@ def _hook_row(branch, parent, **columns):
     ("columns", "passed"),
     [
         ({}, True),
-        ({"metadata_json": '{"origin": "agent_wake"}'}, False),
+        ({"metadata_json": '{"origin": "agent_wake"}'}, True),
+        ({"metadata_json": '{"origin": "goal_iteration"}'}, True),
+        ({"metadata_json": '{"origin": "agent_wake"}', "role": "user"}, False),
+        ({"metadata_json": '{"origin": "untrusted"}'}, False),
         ({"metadata_json": None}, False),
         ({"metadata_json": "not json"}, False),
         ({"role": "user"}, False),
@@ -523,6 +526,9 @@ def _hook_row(branch, parent, **columns):
     ids=[
         "hook",
         "wake",
+        "goal",
+        "wake_user",
+        "other_origin",
         "none",
         "malformed",
         "user",
@@ -542,8 +548,8 @@ def test_only_a_run_hooks_row_between_history_rows_is_passed_over(
     or "Send blocked by hook: ...") hangs between the rows a request carries and is in no request:
     the proof passes over one or several, at the anchor and in the chain, when
     the witness is built and when it is bound (ADR-337 amendment 2026-11-29).
-    So does a request sent to a named agent (TASK-41282). Any other row there
-    refuses it, as before."""
+    So does a request sent to a named agent (TASK-41282) and an automatic
+    turn's notice (TASK-48451). Any other row there refuses it, as before."""
     parent, child = (
         (branch.a1, branch.q2_edit) if place == "anchor" else (branch.a2_edit, branch.q3)
     )

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from contextlib import closing, contextmanager
 from threading import RLock
 from typing import Any, NamedTuple
@@ -370,14 +370,18 @@ class QueuedRunReceipts:
     def unconfirmed_queued_work(
         self: Any, current_owner_id: str
     ) -> tuple[tuple[str, str], ...]:
-        """Name the chat and chain of each earlier agent with no confirmed end."""
+        """Name the chat and chain of each earlier agent with no confirmed end.
+
+        Those the user has reviewed are left out.
+        """
         with self.connection() as conn:
             return tuple(
                 (row[0], row[1])
                 for row in conn.execute(
                     """SELECT conversation_id, work_chain_id FROM agent_runs
                        WHERE launch_origin='queued_user' AND queued_settled_at IS NULL
-                       AND queued_runtime_owner_id IS NOT ? ORDER BY updated_at, id""",
+                       AND wake_delivered_at IS NULL AND queued_runtime_owner_id IS NOT ?
+                       ORDER BY updated_at, id""",
                     (current_owner_id,),
                 )
             )
@@ -396,6 +400,57 @@ class QueuedRunReceipts:
                     (conversation_id,),
                 )
             ]
+
+    def review_unconfirmed_queued_work(
+        self: Any,
+        conversation_id: str,
+        chain_ids: Collection[str],
+        listed: Mapping[str, str],
+        current_owner_id: str,
+    ) -> set[str]:
+        """Record that the user looked at queued agents with no confirmed end.
+
+        No wake ever carries such a run, so its unused delivery stamp holds
+        this: nothing more is owed about it. The run keeps its other fields.
+
+        Args:
+            conversation_id: The chat whose run list was read.
+            chain_ids: The work chains being announced.
+            listed: The runs the list showed, each with the status it showed.
+                A run that has changed since was not looked at.
+            current_owner_id: This app run. Its agent is left alone while it
+                has not ended.
+
+        Returns:
+            The chains with no agent left to look at.
+        """
+        from .AgentRuns_DB import _now_iso
+
+        reviewed, unseen = set(), set()
+        with self.transaction() as conn:
+            for row in conn.execute(
+                """SELECT id, status, work_chain_id, wake_delivered_at,
+                          queued_runtime_owner_id FROM agent_runs
+                   WHERE conversation_id=? AND launch_origin='queued_user'
+                   AND queued_settled_at IS NULL""",
+                (conversation_id,),
+            ).fetchall():
+                chain_id = row["work_chain_id"]
+                if chain_id not in chain_ids:
+                    continue
+                if row["wake_delivered_at"] is None:
+                    if listed.get(row["id"]) != row["status"] or (
+                        row["queued_runtime_owner_id"] == current_owner_id
+                        and row["status"] not in ("done", "error", "cancelled")
+                    ):
+                        unseen.add(chain_id)
+                        continue
+                    conn.execute(
+                        "UPDATE agent_runs SET wake_delivered_at=? WHERE id=?",
+                        (_now_iso(), row["id"]),
+                    )
+                reviewed.add(chain_id)
+        return reviewed - unseen
 
     def owed_queued_requests(
         self: Any, conversation_ids: Iterable[str], current_owner_id: str

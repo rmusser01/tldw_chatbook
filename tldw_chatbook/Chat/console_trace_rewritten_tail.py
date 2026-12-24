@@ -11,10 +11,10 @@ This module admits that one shape only when the replacement rows are the
 current branch's exact saved history: each row's message is the direct parent
 of the next, the last row is the current user, and the oldest row hangs off a
 proven anchor (the last retained saved row, the active conversation memory's
-boundary, or the conversation root). A run hook's SYSTEM row, or a request sent
-to a named agent (TASK-41282), between two of them is not history (no request
-carries it) and is passed over. It reads
-messages and memory records only; it writes nothing.
+boundary, or the conversation root). A run hook's SYSTEM row, the notice of an
+automatic turn (TASK-48451), or a request sent to a named agent (TASK-41282),
+between two of them is not history (no request carries it) and is passed over.
+It reads messages and memory records only; it writes nothing.
 """
 
 from __future__ import annotations
@@ -54,9 +54,10 @@ _PARENTS_SQL = """SELECT id, parent_message_id FROM messages
  WHERE conversation_id = ? AND deleted = 0 AND id IN ({ids})"""
 _UNSENT_PARENTS_SQL = (
     _PARENTS_SQL
-    + """ AND CASE WHEN json_valid(metadata_json)
+    + """ AND role || ':' || CASE WHEN json_valid(metadata_json)
   THEN json_extract(metadata_json, '$.origin') END
-  = CASE role WHEN 'system' THEN 'hook' WHEN 'user' THEN 'queued_delegation' END"""
+  IN ('system:hook', 'system:agent_wake', 'system:goal_iteration',
+      'user:queued_delegation')"""
 )
 
 
@@ -67,8 +68,9 @@ def history_parents(
 
     That is its parent, or the first ancestor past the run hook's SYSTEM rows
     above it: the context a prompt hook printed, the notice that it was
-    withheld, and "Send blocked by hook: ...". Requests sent to a named agent
-    are passed over too. No Main request carries either
+    withheld, and "Send blocked by hook: ...". The notices of automatic turns
+    (a finished background agent's, a goal's) and requests sent to a named
+    agent are passed over too. No later Main request carries any of them
     (ADR-337 amendments 2026-11-29 and 2026-12-23).
 
     Args:

@@ -33,6 +33,8 @@ class ConsoleAgentHistoryModal(SafeModalDismissMixin, ModalScreen[str | None]):
         self._cursors: list[tuple[str, str] | None] = [None]
         self._next_cursor: tuple[str, str] | None = None
         self._rows: dict[str, dict] = {}
+        #: Every run listed so far, on any page, with the status last shown.
+        self.shown: dict[str, str] = {}
         self._generation = 0
 
     def compose(self) -> ComposeResult:
@@ -106,6 +108,7 @@ class ConsoleAgentHistoryModal(SafeModalDismissMixin, ModalScreen[str | None]):
         for record in page:
             run_id = record["id"]
             self._rows[run_id] = record
+            self.shown[run_id] = str(record["status"])
             budget = record.get("budget_tokens")
             table.add_row(
                 Text(str(record["status"])),

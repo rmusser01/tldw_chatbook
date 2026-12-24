@@ -98,6 +98,52 @@ async def review_after_restart(
             wake._notify_ui(session_id)
 
 
+async def close_unconfirmed_review(
+    wake: Any, conversation_id: str, listed: Mapping[str, str]
+) -> None:
+    """Stop announcing a chat's unconfirmed work once the user has looked at it.
+
+    Opening the run history is what its notice asks for. Nothing about the runs
+    changes and none is started; the next start just has nothing to announce
+    (TASK-48452). Another pause of the chat is named first and stays.
+
+    Args:
+        wake: The coordinator showing the notice.
+        conversation_id: The chat whose run history was opened.
+        listed: The runs that history showed, each with the status it showed.
+    """
+    from tldw_chatbook.Chat.console_fleet_wake import AgentRunsClosed
+
+    if wake.pause_reason(conversation_id) != "interrupted_work":
+        return
+    by_store: dict[Any, set[str]] = {}
+    for held, chain_id in tuple(wake._paused):
+        if held == conversation_id and chain_id is not None:
+            store = wake.private.store_of(held, chain_id) or wake._runs_db()
+            by_store.setdefault(store, set()).add(chain_id)
+    for store, chains in by_store.items():
+        if store is None:
+            continue
+        try:
+            reviewed = await wake._agent_runs_call(
+                "settlement", store, store.review_unconfirmed_queued_work,
+                conversation_id, chains, listed, wake.runtime_owner_id,
+            )
+        except AgentRunsClosed:
+            return  # The app is closing: the next start announces it again.
+        with wake._registry_lock:
+            # A chain whose results still wait for review keeps its notice.
+            reviewed -= {
+                wake._result_chains.get(run_id)
+                for run_id in wake._pending.get(conversation_id) or ()
+            }
+            for chain_id in reviewed:
+                wake._paused.pop((conversation_id, chain_id), None)
+    session_id = wake._resolve_session_id(conversation_id)
+    if session_id:
+        wake._notify_ui(session_id)
+
+
 def _without_messages(chat: Any, owed: Iterable[Any]) -> set[tuple[str, str]]:
     """The chats and chains whose request, or a reply in between, is not saved."""
     from tldw_chatbook.Chat.console_queued_projection import request_is_saved
@@ -136,7 +182,12 @@ def may_answer(authorization: Any) -> bool:
     Asked after the memory preflight: a compaction summary is not the reply.
     """
     source = _source(authorization)
-    return source is None or source.answer()
+    if source is not None and not source.answer():
+        return False
+    context = getattr(authorization, "context", None)
+    if context is not None:
+        context.expect_reply()
+    return True
 
 
 def wake_failure_copy(copy: str) -> str:

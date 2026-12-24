@@ -70,6 +70,8 @@ _WAKE_CHILD_STATUSES = frozenset({"done", "error", "cancelled"})
 #: Unlike a budget pause it is the user's to lift: compacting the chat, or
 #: leaving Ask, lets the chain try once more (ADR-052 Ask, ADR-134 pauses).
 COMPACTION_ASK_PAUSE = "compaction_ask"
+#: An accepted wake was refused before its reply's model call (TASK-48450).
+REPLY_NOT_STARTED = "reply_not_started"
 
 
 class AgentRunsClosed(RuntimeError):
@@ -1757,7 +1759,12 @@ class ConsoleFleetWakeCoordinator:
             snapshot = await self._agent_runs_call(
                 "settlement", ledger._db, ledger.snapshot, chain_id
             )
-            reason = snapshot.pause_reason or "interrupted_work"
+            # A wake can be refused after its acceptance (a skill, a hook, a
+            # failed save): Main saw nothing, so nothing was delivered.
+            answered = returned and authorization.context.reply_called
+            reason = snapshot.pause_reason or (
+                REPLY_NOT_STARTED if returned and not answered else "interrupted_work"
+            )
             source = authorization.context.queued_source
             if attempt.state == "accepted" and source is not None and source.left:
                 await self._agent_runs_call(
@@ -1769,7 +1776,7 @@ class ConsoleFleetWakeCoordinator:
                     ledger=ledger,
                 )
                 return
-            if attempt.state == "accepted" and returned and snapshot.status == "active":
+            if attempt.state == "accepted" and answered and snapshot.status == "active":
                 await self._agent_runs_call(
                     "settlement", ledger._db,
                     ledger.complete_wake, attempt.id, owner_id=self._owner_id,

@@ -162,7 +162,7 @@ from ...Chat.console_chat_models import (
     console_pending_round_copy_for,
 )
 from ...Chat.console_glyphs import STATUS_GLYPHS
-from ...Chat.console_queued_wake import REQUEST_MISSING
+from ...Chat.console_queued_wake import REQUEST_MISSING, close_unconfirmed_review
 from ...Widgets.Console.console_agent_steering_bar import (
     STEERING_STATE_HIDDEN,
     ConsoleAgentSteeringState,
@@ -314,6 +314,7 @@ def _automatic_work_pause_notice(reason: str, *, results_saved: bool = True) -> 
         "usage_unknown": "usage unclear",
         "interrupted_work": "work may have run",
         "completion_unrecorded": "work may have run",
+        "reply_not_started": "reply was blocked",
         "legacy_lineage": "earlier work",
         "history_unavailable": "history error",
         "clock_unknown": "time unclear",
@@ -2022,7 +2023,17 @@ class ConsoleAgentController:
         if bridge is None or not conversation_id:
             return
 
+        wake = getattr(self._console_chat_controller, "fleet_wake", None)
+        history = ConsoleAgentHistoryModal(
+            load_page=partial(bridge.subagent_history_page, conversation_id)
+        )
+
         def selected(run_id: str | None) -> None:
+            if wake is not None and history.shown and self._screen.is_mounted:
+                self.run_worker(
+                    close_unconfirmed_review(wake, conversation_id, history.shown),
+                    exit_on_error=False,
+                )
             if (
                 self._screen.is_mounted
                 and run_id
@@ -2037,12 +2048,7 @@ class ConsoleAgentController:
                     self._reveal_agent_detail()
                     self._drill_into_console_agent_subagent(run_id)
 
-        self.push_screen(
-            ConsoleAgentHistoryModal(
-                load_page=partial(bridge.subagent_history_page, conversation_id)
-            ),
-            selected,
-        )
+        self.push_screen(history, selected)
 
     def _console_agent_section_payload(
         self,

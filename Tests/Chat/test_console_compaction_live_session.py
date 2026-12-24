@@ -28,6 +28,7 @@ from typing import Any
 import pytest
 from loguru import logger
 
+from Tests.Chat.test_console_fleet_wake import admit_model_call
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole, ConsoleRunState
@@ -128,6 +129,7 @@ class _LiveProviderGateway:
 
     async def stream_chat(self, _resolution, _messages, **_kwargs: Any):
         self.stream_calls += 1
+        admit_model_call()
         yield f"answer-{self.stream_calls} " + "detail " * _REPLY_WORDS
 
     async def complete_auxiliary(self, _request, *, route=None):

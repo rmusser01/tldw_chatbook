@@ -2723,3 +2723,21 @@ like a run hook's row (2026-11-29), so the branch proof passes over it in the
 same way: an undeleted `user` row whose metadata origin is `queued_delegation`.
 Before, the next message was refused after a failed reply, Edit & resend,
 Continue, Regenerate or Compact now, in chats with AGENTS.md or prompt mix-ins.
+
+### Amendment recorded 2026-12-23: an automatic turn's notice is passed over (TASK-48451)
+
+A wake (ADR-135) and a goal iteration save their notice as a `system` row with
+the metadata origin `agent_wake` or `goal_iteration`, between the previous
+reply and their own. The notice is part of that turn's request only, as its
+last, unsaved row; no later request carries it. The branch proof now passes
+over such an undeleted row, as it does for a run hook's row (2026-11-29). Any
+other `system` row still refuses.
+
+Before, in chats with AGENTS.md or prompt mix-ins, the message after a wake was
+refused, and in every chat Continue on a wake reply was refused.
+
+Measured (real controller, agent bridge and trace factory, only the hosted
+provider faked): the message after a wake and the one after that, with
+AGENTS.md and with mix-ins, and the same after Continue in a bare chat too,
+were refused on `feat/queued-delegation` 14adfa3962 and are captured now. The
+wake's own call still has no trace row: it belongs to no saved user message.

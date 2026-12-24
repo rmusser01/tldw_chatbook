@@ -9,6 +9,7 @@ from copy import deepcopy
 import pytest
 
 from Tests.Chat.test_console_agent_swap import _controller, _fence
+from Tests.Chat.test_console_fleet_wake import admit_model_call
 from tldw_chatbook import config
 from tldw_chatbook.Agents.agent_models import AgentDefinition
 from tldw_chatbook.Agents.run_context import current_run_actor
@@ -447,7 +448,13 @@ async def test_default_two_child_schedule(
             yield "Review turn complete."
 
     if physical_transport is None:
-        gateway.stream_chat = stream
+
+        async def admitted_stream(*args, **kwargs):
+            admit_model_call()
+            async for chunk in stream(*args, **kwargs):
+                yield chunk
+
+        gateway.stream_chat = admitted_stream
     else:
         await physical_transport.install_script(controller, session, stream)
     try:

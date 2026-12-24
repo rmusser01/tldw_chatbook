@@ -22,6 +22,7 @@ from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_queued_wake import (
     BRANCH_LEFT_COPY,
     REQUEST_MISSING,
+    close_unconfirmed_review,
 )
 from tldw_chatbook.Chat.message_metadata import (
     MESSAGE_ORIGIN_QUEUED_DELEGATION,
@@ -145,9 +146,59 @@ async def test_an_unconfirmed_end_wakes_nothing_and_is_shown_for_review(rig):
     assert await _quiet(lambda: rig.gateway.payloads or attempts(rig.db), 0.7)
     assert await _settle(lambda: not rig.wake.has_pending(rig.session.id))
     # As after a restart: its end is said to need a look, not silently lost.
-    chain = rig.db.automatic_work.snapshot(asked.receipt.work_chain_id)
-    assert (chain.status, chain.pause_reason) == ("review_required", "interrupted_work")
+    # The pause is saved a moment after the result leaves the queue.
+    read, chain_id = rig.db.automatic_work.snapshot, asked.receipt.work_chain_id
+    assert await _settle(lambda: read(chain_id).status == "review_required")
+    assert read(chain_id).pause_reason == "interrupted_work"
     assert rig.wake.pause_reason(rig.session.id) == "interrupted_work"
+
+
+async def test_looking_at_an_end_from_this_app_run_closes_its_notice(rig):
+    """The user need not restart, and look again, to be rid of it (TASK-48452)."""
+    asked, running = ask(rig, "one"), ask(rig, "two")
+    settle(rig, asked, confirmed=False)
+    cid = rig.session.id
+    assert await _settle(lambda: rig.wake.pause_reason(cid) == "interrupted_work")
+    # A pause alone does not close a run that may still be working.
+    still = running.receipt.work_chain_id
+    rig.wake._paused[(cid, still)] = "interrupted_work"
+    listed = {asked.run_id: "done", running.run_id: "running"}
+    await close_unconfirmed_review(rig.wake, cid, listed)
+    assert [chain for held, chain in rig.wake._paused if held == cid] == [still]
+    assert not delivered(rig, running.run_id)
+    assert rig.db.unconfirmed_queued_work("the next app run") == ((cid, still),)
+
+
+@pytest.mark.parametrize("listed", ["not at all", "while it was still running"])
+async def test_an_end_the_list_did_not_show_is_still_announced(rig, listed):
+    """It ended behind the open list, or is on a page that was not opened."""
+    asked, cid = ask(rig), rig.session.id
+    shown = {} if listed == "not at all" else {asked.run_id: "running"}
+    settle(rig, asked, confirmed=False)
+    assert await _settle(lambda: rig.wake.pause_reason(cid) == "interrupted_work")
+    await close_unconfirmed_review(rig.wake, cid, shown)
+    assert rig.wake.pause_reason(cid) == "interrupted_work"
+    assert not delivered(rig, asked.run_id)
+
+
+async def test_a_review_cut_short_is_finished_by_the_next_look(rig):
+    """Its record was saved, but the screen went away before the notice did."""
+    asked, cid = ask(rig), rig.session.id
+    settle(rig, asked, confirmed=False)
+    assert await _settle(lambda: rig.wake.pause_reason(cid) == "interrupted_work")
+    await close_unconfirmed_review(rig.wake, cid, {asked.run_id: "done"})
+    rig.wake._paused[(cid, asked.receipt.work_chain_id)] = "interrupted_work"
+    await close_unconfirmed_review(rig.wake, cid, {})
+    assert rig.wake.pause_reason(cid) is None
+
+
+async def test_a_review_writes_nothing_once_agent_runs_are_retired(rig):
+    asked, cid = ask(rig), rig.session.id
+    settle(rig, asked, confirmed=False)
+    assert await _settle(lambda: rig.wake.pause_reason(cid) == "interrupted_work")
+    rig.wake.close_agent_runs()
+    await close_unconfirmed_review(rig.wake, cid, {asked.run_id: "done"})
+    assert not delivered(rig, asked.run_id)
 
 
 async def test_stored_results_need_the_same_confirmation(rig):

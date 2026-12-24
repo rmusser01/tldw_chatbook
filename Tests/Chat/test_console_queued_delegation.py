@@ -11,6 +11,7 @@ import pytest
 from Tests.Agents.conftest import join_fleet_children
 from Tests.Agents.test_fleet_runtime import FLEET_CFG, make_fleet_service
 from Tests.Chat.test_console_chat_store_atomic_promotion import _store
+from Tests.Chat.test_console_fleet_wake import admit_model_call
 from Tests.DB.test_queued_agent_delegation import accept
 from tldw_chatbook.Agents.agent_models import AgentDefinition
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
@@ -352,6 +353,7 @@ class _DelegationGateway:
             yield "child result"
             return
         self.main_requests.append([dict(row) for row in messages])
+        admit_model_call()
         self.main_entered.set()
         await wait(None, self.release_main.wait, 10)
         yield "main answer"
