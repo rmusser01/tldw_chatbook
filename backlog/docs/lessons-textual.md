@@ -152,6 +152,27 @@ test and passed a bounded wait for durable state, idle modal and enabled current
 control. Keep the original selection, revision and CAS assertions; a committed
 row alone does not establish readiness for the next action.
 
+**TASK-47241, 2026-12-13: the third state with no layout is held updates.** The
+ADR-385 spike hid the application behind a held `App.batch_update()` before its
+first show, and Console's Conversations section burned a core: 25,643 to 27,820
+passes in 3 s on the real left rail, 1,631 in ten 20 ms idle turns in a bare
+harness. Under a hold, `Screen._on_idle` still runs after-refresh callbacks but
+lays nothing out, and the section's retry was `call_after_refresh` on the top
+screen, the one branch the covered-screen fixes left alone. Two more traps met
+on the way:
+- Textual lays nothing out when the hold ends. In a bare harness the screen
+  still had `_layout_required` 0.5 s after release; before the fix the spin
+  itself had woken it. A test cannot show this with `pilot.pause()`, which
+  calls `screen._on_timer_update()` and forces the layout; wait with
+  `asyncio.sleep` (20 ms or more on Windows, whose loop runs shorter timers at once).
+- The same retry spins with updates flowing when a layout comes but cannot
+  reach the wanted height: vertical padding, a border or a `max-height` on the
+  viewport gave 2,657 to 3,333 passes in 0.4 s. No product rule does that today.
+
+A retry that needs new geometry must be woken by a layout
+(`screen_layout_refresh_signal`), and checked against every state in which none
+comes: covered screen, held updates, and geometry no layout can produce.
+
 ---
 
 ## `run_worker` does not forward positional arguments to the callable

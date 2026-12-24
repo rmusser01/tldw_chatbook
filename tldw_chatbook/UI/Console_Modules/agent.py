@@ -272,13 +272,9 @@ FLEET_REVEAL_PAINT_HOLD_CAP_SECONDS = 2.0
 _fleet_reveal_clock = time.monotonic
 
 
-def _paints_held(app: Any) -> bool:
-    """Whether a `batch_update` hold is open on ``app``.
-
-    Textual 8.2.8 keeps the count on the private ``App._batch_count`` and has
-    no public reader; read directly, so a rename fails loudly here.
-    """
-    return app._batch_count > 0
+from tldw_chatbook.Widgets.Console.console_bounded_section import (
+    _updates_held as _paints_held,
+)
 
 
 @dataclass(frozen=True)
