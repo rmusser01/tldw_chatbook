@@ -125,7 +125,6 @@ def test_saved_kokoro_app_tts_settings_reach_backend_config(
                 "KOKORO_ONNX_MODEL_PATH_DEFAULT": "/models/kokoro.onnx",
                 "KOKORO_ONNX_VOICES_JSON_DEFAULT": "/models/voices.json",
                 "KOKORO_MAX_TOKENS": 777,
-                "KOKORO_ENABLE_VOICE_MIXING": True,
                 "KOKORO_TRACK_PERFORMANCE": False,
             }
         }
@@ -138,7 +137,6 @@ def test_saved_kokoro_app_tts_settings_reach_backend_config(
     assert config["KOKORO_MODEL_PATH"] == "/models/kokoro.onnx"
     assert config["KOKORO_VOICES_JSON_PATH"] == "/models/voices.json"
     assert config["KOKORO_MAX_TOKENS"] == 777
-    assert config["KOKORO_ENABLE_VOICE_MIXING"] is True
     assert config["KOKORO_TRACK_PERFORMANCE"] is False
 
 

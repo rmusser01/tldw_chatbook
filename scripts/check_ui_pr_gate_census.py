@@ -1693,6 +1693,9 @@ MINIMUM_FILES = 3335
 # buttons painted whole at 80x24) as three node ids of the node-split
 # recovery-reason file; 3335 + 3.
 MINIMUM_FILES = 3338
+# TASK-45821 (Kokoro voice mixer): the mix picker, mixer view and model, and mixer
+# navigation files join the tail; re-counted on dev ab2772b7c2 (3338 + 4).
+MINIMUM_FILES = 3342
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
