@@ -1022,6 +1022,7 @@ async def test_creating_a_source_refreshes_the_table_and_the_tree_counts():
 
         async def fake_create(*, runtime_backend, payload):
             created.append(payload)
+            return {"source_id": 1, "creation_outcome": "created"}
 
         async def fake_list(*, runtime_backend, limit=100):
             return (
