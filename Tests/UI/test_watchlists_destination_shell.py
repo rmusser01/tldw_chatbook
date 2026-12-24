@@ -44,6 +44,8 @@ from tldw_chatbook.Widgets.Chat_Widgets.watchlists_operation_card import (
     WatchlistsOperationCard,
 )
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def _settings_without_splash(section, key=None, default=None):
     if section == "splash_screen" and key == "enabled":
@@ -150,7 +152,6 @@ async def test_watchlists_shell_has_tab_strip_and_panes():
         )
 
 
-@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_briefing_inspect_navigates_shell_to_exact_loaded_row():
     app = _build_test_app()
@@ -282,7 +283,6 @@ async def test_the_backend_value_is_stated_exactly_once_on_a_normal_section():
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_the_backend_reason_still_shows_on_a_local_only_section():
     """The counterpart: `#watchlists-backend-label` is NOT pure duplication
     on a `_LOCAL_ONLY_SECTIONS` member -- it explains WHY the (disabled)
