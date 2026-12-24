@@ -1264,6 +1264,7 @@ def test_public_worker_faults_finish_receipt_first_in_fresh_process(
             "pytest",
             f"{__file__}::test_public_worker_faults_finish_receipt_first_in_fresh_process[{interruption}]",
             "-q",
+            "--no-cov",
             "--basetemp",
             str(tmp_path / "child"),
         ],
@@ -2285,6 +2286,7 @@ def test_actual_publisher_iterator_close_failure_quarantines_native_admission(
                 "-q",
                 "--tb=short",
                 "--show-capture=no",
+                "--no-cov",
                 "--basetemp",
                 str(tmp_path / "child"),
                 __file__
