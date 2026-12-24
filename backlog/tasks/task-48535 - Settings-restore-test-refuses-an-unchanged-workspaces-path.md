@@ -57,7 +57,7 @@ The test was right and the app was wrong: a settings-only restore in replace mod
 **Tests**
 
 - `test_preserved_group_paths.py`: new cases with an absent and a populated legacy folder: unchanged, moved, and one store changed. Five existing tests in this file failed on `dev` for the same cause and pass now.
-- `test_preserved_absent_scope.py`: removed the fixed 30 seconds of the helper process. `_run` already watches the whole process tree, stops it after 60 seconds without CPU use or 240 seconds in all, and ends its children. The test took 77 seconds at a load of about 90.
+- `test_preserved_absent_scope.py`: removed the fixed 30 seconds of the helper process. `_run` already watches the whole process tree, stops a hang and ends its children. Its limits are raised from 60 to 150 seconds without CPU use, and from 240 to 600 seconds in all: the test took 77 seconds at a load of about 90, but more than 240 at about 145.
 
 **Checked end to end**
 

@@ -340,9 +340,12 @@ print('retired and reopened')
 '''
 
 
+# The child stops after 150 s without CPU use, or 600 s in all. At load 145 a
+# passing run needed more than 240 s.
+@pytest.mark.timeout(900)
 def test_full_discovered_target_preserves_preferences_without_binding_absent_stores(
     tmp_path,
 ):
     from Tests.Backup_Recovery.test_home_citation_retirement import _run
 
-    _run(tmp_path, "absent-settings", "success", script=_FULL_TARGET, timeout=60)
+    _run(tmp_path, "absent-settings", "success", script=_FULL_TARGET, timeout=150)
