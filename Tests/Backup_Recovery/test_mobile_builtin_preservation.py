@@ -567,13 +567,16 @@ def test_existing_bound_public_builtin_start(tmp_path, monkeypatch):
     issue_code = recovery_service.issue_code
 
     def issue(error, **kwargs):
-        errors.append(
-            {
-                "type": type(error).__name__,
-                "code": str(error),
-                "stack": traceback.format_tb(error.__traceback__),
-            }
-        )
+        # The service first asks whether the error is a pause refusal, without
+        # `kind` (TASK-43700). Only the final call reports the operation's error.
+        if "kind" in kwargs:
+            errors.append(
+                {
+                    "type": type(error).__name__,
+                    "code": str(error),
+                    "stack": traceback.format_tb(error.__traceback__),
+                }
+            )
         return issue_code(error, **kwargs)
 
     monkeypatch.setattr(recovery_service, "issue_code", issue)
