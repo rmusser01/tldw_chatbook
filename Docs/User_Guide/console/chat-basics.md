@@ -19,11 +19,13 @@ of the screen is ready — its placeholder reads "Ask, command, or paste
 task...".
 
 Only one window at a time can use Console for a profile. In a second window the
-tab reads **Console is open in another window**, and the other tabs keep
-working. Close the first window, then choose **Retry**: Console opens with
-whatever you had asked for, such as a chat you picked in the Library. If the tab
-reads **Console could not open its storage** instead, the profile folder is not
-private to you or cannot be read. The log names the cause.
+tab reads **Console is open in another window**. Everything else keeps working
+there except **Settings ▸ Agents**, which uses the same storage. The first window
+keeps Console until it closes, even while it shows another tab. Close it, then
+choose **Retry**: Console opens with whatever you had asked for, such as a chat
+you picked in the Library. If the tab reads **Console could not open its
+storage** instead, the profile folder is not private to you or cannot be read.
+The log names the reason.
 
 ## Layout tour
 

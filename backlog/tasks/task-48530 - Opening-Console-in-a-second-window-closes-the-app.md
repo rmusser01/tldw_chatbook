@@ -1,7 +1,7 @@
 ---
 id: TASK-48530
 title: Opening Console in a second window closes the app
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-24 18:00'
@@ -23,12 +23,12 @@ The rule of one Console per profile stays. The second window should say so and s
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A second window that opens Console while another window owns it stays open and says that Console is open in another window
-- [ ] #2 Every other tab stays reachable from that message
-- [ ] #3 Once the other window has closed, retrying opens Console with the chat or other target that was first requested
-- [ ] #4 If Console's storage cannot be claimed for another reason, the window also stays open and says so
-- [ ] #5 Background Console work in the second window is skipped without an error
-- [ ] #6 The start-up warning and the User Guide describe what a second window can do
+- [x] #1 A second window that opens Console while another window owns it stays open and says that Console is open in another window
+- [x] #2 Every other tab stays reachable from that message
+- [x] #3 Once the other window has closed, retrying opens Console with the chat or other target that was first requested
+- [x] #4 If Console's storage cannot be claimed for another reason, the window also stays open and says so
+- [x] #5 Background Console work in the second window is skipped without an error
+- [x] #6 The start-up warning and the User Guide describe what a second window can do
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -46,10 +46,14 @@ The rule of one Console per profile stays. The second window should say so and s
 <!-- SECTION:NOTES:BEGIN -->
 The lease is now claimed before the Console screen is built, not first met inside that screen's refresh workers.
 
-- `UI/Screens/console_unavailable_screen.py` (new): `claim_console` takes the lease with the same storage rules as the runtime. `create_console_screen` returns `ChatScreen`, or `ConsoleUnavailableScreen` with the reason and a Retry button. Retry claims again in place, then navigates with the context that was first requested. An unsafe or unreadable run store gets its own wording.
-- `_create_navigation_screen` uses it, so navigation, the start-up tab and the Roleplay chat route are all covered. Navigation never keeps the stand-in as the reusable Console, and leaving it does not count as leaving Console (ADR-171).
-- `_ensure_launch_runtime` returns `None` on a refusal. Launch wakes, Buddy, remote opens and the setup probe already handle that value.
-- The start-up warning, `Docs/User_Guide/mcp.md`, `Docs/User_Guide/console/chat-basics.md` and `Docs/Architecture/console.md` describe the rule. The `app_navigation.py` size limit went from 1219 to 1226, with the reason beside it.
+- `ConsoleRuntime.claim_execution` takes the lease and returns the refusal. `UI/Screens/console_unavailable_screen.py` (new) builds `ChatScreen`, or `ConsoleUnavailableScreen` with the reason and a Retry button. An unsafe or unreadable run store gets its own wording, and the log names the rule it broke, without the path.
+- `_create_navigation_screen` uses it, so navigation, the start-up tab and the Roleplay chat route are all covered. Navigation never keeps the stand-in as the reusable Console, leaving it does not count as leaving Console (ADR-171), and opening Console again from it keeps the chat that was asked for.
+- `_ensure_launch_runtime` returns `None` on a refusal, which its callers already handle. The change-history cleanup leaves the store to the window that has Console.
+- Settings ▸ Agents uses the same store, so it is unavailable in the second window too. It now says that instead of asking for a saved profile. The warning, the screen and the guide name this exception.
+- Roleplay gets its own result kind, so it shows one notice that points to the Console tab. Buddy's "Open Console" leaves its saved chat for the retry.
+- The `app_navigation.py` size limit went from 1219 to 1230, with the reason beside it. The diagnostic inventory gains the two new log lines; neither holds a path or user content.
 
-Tests: `Tests/UI/test_console_second_window.py` boots the real app with the lease held elsewhere. With the claim switched off it fails with the original `ConsoleExecutionBusy`. Two real app windows on one scratch profile were also driven by hand on 2026-12-24 (dev 6d349024f3): blocked start-up, Retry while blocked, Library and back, first window closed, Retry opens Console.
+Reviewed by Opus twice (this branch, and a parallel version of the same fix); both found nothing critical, and their findings are included above.
+
+Tests: `Tests/UI/test_console_second_window.py` boots the real app with the lease held elsewhere, retries, and checks that the requested chat is the open one. With the claim switched off, the first version of that test failed with the original `ConsoleExecutionBusy`. Two real app windows on one scratch profile were also driven by hand on 2026-12-24 (dev 6d349024f3), before the review fixes: blocked start-up, Retry while blocked, Library and back, first window closed, Retry opens Console.
 <!-- SECTION:NOTES:END -->

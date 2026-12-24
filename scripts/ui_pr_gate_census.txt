@@ -4971,3 +4971,5 @@ Tests/UI/test_personas_dictionaries.py::TestDictionaryAttachmentsTab::test_load_
 Tests/UI/test_personas_dictionaries.py::TestDictionaryAttachFlow::test_attach_via_picker_then_detach
 # TASK-48431: the destination header's compact form at 80x24 and below, on no lane before. 19 s whole on CI.
 Tests/UI/test_destination_header_compact_floor.py
+# TASK-48530: a second window on one profile stays open and explains the Console tab.
+Tests/UI/test_console_second_window.py

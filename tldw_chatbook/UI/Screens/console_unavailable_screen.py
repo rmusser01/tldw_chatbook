@@ -8,7 +8,6 @@ workers would close the app.
 from __future__ import annotations
 
 from datetime import datetime
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Mapping
 
 from loguru import logger
@@ -18,10 +17,7 @@ from textual.containers import Vertical
 from textual.widgets import Button, Static
 
 from tldw_chatbook.Constants import TAB_CHAT
-from tldw_chatbook.DB.console_execution_owner import (
-    ConsoleExecutionBusy,
-    ConsoleExecutionUnavailable,
-)
+from tldw_chatbook.DB.console_execution_owner import ConsoleExecutionBusy
 
 from ..Navigation.base_app_screen import BaseAppScreen
 from ..Navigation.main_navigation import NavigateToScreen
@@ -32,40 +28,45 @@ if TYPE_CHECKING:
 BUSY_COPY = (
     "Console is open in another window",
     "Only one window at a time can use Console for a profile. Close the other "
-    "window, then choose Retry. Every other tab works here.",
+    "window, then choose Retry. Everything else works here except Settings ▸ "
+    "Agents.",
 )
 UNAVAILABLE_COPY = (
     "Console could not open its storage",
-    "Console needs a private profile folder that only you can change. Every other "
-    "tab works here. The log has the details; choose Retry to try again.",
+    "Console needs a private profile folder that only you can change. Everything "
+    "else works here except Settings ▸ Agents. The log names the reason. Choose "
+    "Retry to try again; if that keeps failing, restart the app.",
 )
 
 
+def _reason_code(refusal: RuntimeError) -> str:
+    """Name what the lease hit, without the path it hit it on."""
+    cause = refusal.__cause__
+    if cause is None:
+        return str(refusal)
+    rule = getattr(getattr(cause, "result", None), "reason", None)
+    return str(rule or f"{type(cause).__name__} errno={getattr(cause, 'errno', None)}")
+
+
 def claim_console(app: Any) -> RuntimeError | None:
-    """Claim Console for this process, as the Console screen would on first use.
+    """Claim Console for this process and log why when it is refused.
 
     Args:
         app: The application.
 
     Returns:
-        The refusal, or ``None`` when Console may open here. A profile without a
-        durable chat database has no run store to claim.
+        The refusal, or ``None`` when Console may open here.
     """
     from tldw_chatbook.Chat.console_runtime import ensure_console_runtime
 
-    db_path = getattr(getattr(app, "chachanotes_db", None), "db_path", None)
-    if not isinstance(db_path, (str, Path)) or str(db_path) in ("", ":memory:"):
-        return None
-    runtime = ensure_console_runtime(app)
-    if runtime._disposed or runtime.activity_receipts is not None:
-        # Shutting down, or already claimed: each run-store operation then
-        # checks the lease itself.
-        return None
-    try:
-        runtime.ensure_execution_owner(Path(db_path).parent / "agent_runs.db")
-    except (ConsoleExecutionBusy, ConsoleExecutionUnavailable) as refusal:
-        return refusal
-    return None
+    refusal = ensure_console_runtime(app).claim_execution()
+    if refusal is not None:
+        logger.warning(
+            "Console cannot open in this window ({}: {}).",
+            type(refusal).__name__,
+            _reason_code(refusal),
+        )
+    return refusal
 
 
 def create_console_screen(app: TldwCli, screen_class: type) -> Any:
@@ -81,9 +82,6 @@ def create_console_screen(app: TldwCli, screen_class: type) -> Any:
     refusal = claim_console(app)
     if refusal is None:
         return screen_class(app)
-    logger.warning(
-        "Console cannot open in this window ({}: {}).", type(refusal).__name__, refusal
-    )
     return ConsoleUnavailableScreen(app, refusal)
 
 
@@ -112,7 +110,8 @@ class ConsoleUnavailableScreen(BaseAppScreen):
     def __init__(self, app_instance: TldwCli, refusal: RuntimeError, **kwargs: Any):
         super().__init__(app_instance, TAB_CHAT, **kwargs)
         self._shown_copy = self._copy_for(refusal)
-        self._requested_context: dict[str, object] = {}
+        #: What the user asked Console to open; navigation carries it on.
+        self.requested_context: dict[str, object] = {}
 
     @staticmethod
     def _copy_for(refusal: RuntimeError) -> tuple[str, str]:
@@ -142,14 +141,24 @@ class ConsoleUnavailableScreen(BaseAppScreen):
 
     def apply_navigation_context(self, context: Mapping[str, object]) -> None:
         """Keep what the user asked Console to open, for the retry."""
-        self._requested_context = dict(context)
+        self.requested_context = dict(context)
 
     @on(Button.Pressed, "#console-unavailable-retry")
     def _retry(self, event: Button.Pressed) -> None:
         event.stop()
         refusal = claim_console(self.app_instance)
         if refusal is None:
-            self.post_message(NavigateToScreen(TAB_CHAT, self._requested_context))
+            retry = event.button
+            retry.disabled = True  # one press opens Console once
+            self.post_message(
+                NavigateToScreen(
+                    TAB_CHAT,
+                    self.requested_context,
+                    on_completion=lambda opened: setattr(
+                        retry, "disabled", bool(opened)
+                    ),
+                )
+            )
             return
         title, body = self._copy_for(refusal)
         checked = datetime.now().astimezone().strftime("%H:%M:%S")

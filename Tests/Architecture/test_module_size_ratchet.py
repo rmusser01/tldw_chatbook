@@ -373,10 +373,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-18, TASK-41500 (owner rule 2026-10-04, measured): 1208 -> 1219
     # (+11) -- a reused screen with no route context gets its landing through
     # ``apply_generic_reentry``, since reuse skips ``restore_state``.
-    # 2026-12-24, TASK-48530 (measured): 1219 -> 1226 (+7) -- the Console route
+    # 2026-12-24, TASK-48530 (measured): 1219 -> 1230 (+11) -- the Console route
     # may be owned by another window; its stand-in screen is built through one
-    # deferred import, never cached, and never counted as a Console departure.
-    "tldw_chatbook/app_navigation.py": 1226,
+    # deferred import, never cached, never counted as a Console departure, and
+    # hands what it was asked to open to the next visit.
+    "tldw_chatbook/app_navigation.py": 1230,
     # TASK-33011: the command-palette providers moved verbatim out of app.py;
     # governed there, so governed here.
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):

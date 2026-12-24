@@ -1010,6 +1010,10 @@ class NavigationMixin:
                         )
 
             navigation_context = getattr(message, "screen_context", {}) or {}
+            if not navigation_context and current_tab_value == TAB_CHAT:
+                # Console again from its stand-in keeps the request (TASK-48530).
+                if getattr(current_screen, "console_unavailable", False) is True:
+                    navigation_context = current_screen.requested_context
             # task-35156: a legacy alias's default context merges UNDER the
             # caller's explicit one (caller keys win; omitted keys filled) --
             # wholesale replacement dropped "category" from "mcp" deep links.

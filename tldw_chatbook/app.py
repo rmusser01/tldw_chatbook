@@ -3770,8 +3770,8 @@ class TldwCli(
             detail = f" (pid {status.holder_pid})"
         self.notify(
             "Another copy of tldw is already using this profile"
-            f"{detail}. Only one window at a time can use Console; "
-            "the other tabs work in both. The last instance to "
+            f"{detail}. Only one window at a time can use Console and "
+            "Settings ▸ Agents; the rest works in both. The last instance to "
             "change settings or permissions wins, and a restart sweep may mark "
             "the other instance's running jobs as interrupted.",
             title="Profile already open",
@@ -4320,7 +4320,7 @@ class TldwCli(
         self.current_tab = resolved_tab
         self._initial_screen_pushed = True
         logger.info(
-            f"Screen navigation: Pushed initial {screen_class.__name__}"
+            f"Screen navigation: Pushed initial {type(new_screen).__name__}"
             f" (target={resolved_screen_name})"
         )
         wizard_offered = self._maybe_offer_first_run_wizard()
