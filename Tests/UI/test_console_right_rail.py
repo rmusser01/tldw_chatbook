@@ -643,7 +643,23 @@ async def test_live_work_widget_swaps_cover_real_twenty_twenty_one_geometry(
 
         monkeypatch.setattr(bounded, "request_reconcile", observe_local)
         monkeypatch.setattr(rail, "request_outer_reconcile", observe_outer)
+        # The rail also serves its other sections (settings summary, run
+        # details): a Console sync landing here may ask for a pass of its own.
+        # Requests coalesce, so completed passes never exceed owner requests.
+        owner_requests: list[None] = []
+        original_request = rail._request_outer_reconcile
+
+        def observe_request(*, owner_demand: bool) -> None:
+            if owner_demand:
+                owner_requests.append(None)
+            original_request(owner_demand=owner_demand)
+
+        monkeypatch.setattr(rail, "_request_outer_reconcile", observe_request)
         baseline = rail._outer_owner_reconcile_count
+
+        def owner_passes_match_requests() -> bool:
+            passes = rail._outer_owner_reconcile_count - baseline
+            return order.count("outer") == 1 <= passes <= len(owner_requests)
 
         screen._pending_console_launch_context = (
             None if direction == "pending-to-readiness" else pending
@@ -656,7 +672,7 @@ async def test_live_work_widget_swaps_cover_real_twenty_twenty_one_geometry(
                 and swap_reconcile_settled(2)
                 and not bounded._reconcile_scheduled
                 and not rail._outer_reconcile_scheduled
-                and rail._outer_owner_reconcile_count == baseline + 1
+                and owner_passes_match_requests()
                 and bounded.desired_content_lines == after_demand
                 and bounded.viewport.content_region.height
                 == min(after_demand, bounded.max_content_lines)
@@ -674,7 +690,8 @@ async def test_live_work_widget_swaps_cover_real_twenty_twenty_one_geometry(
             description=lambda: (
                 f"swapped Live Work widget geometry: {rail_report()}, "
                 f"order={order}, completed_owner_passes="
-                f"{rail._outer_owner_reconcile_count - baseline}"
+                f"{rail._outer_owner_reconcile_count - baseline}, "
+                f"owner_requests={len(owner_requests)}"
             ),
             stable_polls=2,
         )
@@ -699,12 +716,12 @@ async def test_live_work_widget_swaps_cover_real_twenty_twenty_one_geometry(
             after_demand > bounded.max_content_lines
         )
         assert bounded._reconcile_scheduled is False
-        assert rail._outer_owner_reconcile_count == baseline + 1
+        assert owner_passes_match_requests(), rail_report()
         assert rail._outer_reconcile_scheduled is False
         # A redundant trailing owner pass would land after settling: re-check
         # the count once more after an idle pause (flags are not re-asserted).
         await pilot.pause()
-        assert rail._outer_owner_reconcile_count == baseline + 1, rail_report()
+        assert owner_passes_match_requests(), rail_report()
 
         if direction == "pending-to-readiness":
             assert (
