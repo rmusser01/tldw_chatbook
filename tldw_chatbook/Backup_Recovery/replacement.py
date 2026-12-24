@@ -2737,6 +2737,10 @@ def _rollback_replacement(journal, prepared, session, check_credentials, cancel)
             config_scopes=config_scopes,
         )
         _reconcile_moves(journal, parent, prepared, finish=False)
+        records = journal._records(parent)
+        if not any(row.event == "rollback_started" for row in records):
+            # Also before the credential plan and its keyring writes.
+            _check_directory_states(prepared, records)
         credential_plan = prepare_credentials(
             check_credentials, journal, parent, prepared, plan, cancel
         )
