@@ -608,11 +608,7 @@ def action_edit_item(screen: CalendarScreen) -> None:
                     created = await svc.edit_occurrence_single(
                         item_id, occ_start, patch, mode=mode
                     )
-                    if (
-                        screen.is_mounted
-                        and screen._effective_source_mode() == mode
-                        and getattr(created, "id", None) is not None
-                    ):
+                    if is_screen_active(screen, mode) and getattr(created, "id", None) is not None:
                         screen._reselect_calendar_item_id = created.id
 
                 screen._run_mutation(
@@ -631,11 +627,7 @@ def action_edit_item(screen: CalendarScreen) -> None:
                     created = await svc.edit_occurrence_following(
                         item_id, occ_start, patch, mode=mode
                     )
-                    if (
-                        screen.is_mounted
-                        and screen._effective_source_mode() == mode
-                        and getattr(created, "id", None) is not None
-                    ):
+                    if is_screen_active(screen, mode) and getattr(created, "id", None) is not None:
                         screen._reselect_calendar_item_id = created.id
 
                 screen._run_mutation(

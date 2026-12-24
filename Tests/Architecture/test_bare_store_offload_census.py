@@ -16,7 +16,8 @@ one: a module this interpreter cannot parse fails the census (the 2026-11-28
 re-triage under-counted by 19 because Python 3.9 silently skipped 14 modules).
 
 An offload site is ``asyncio.to_thread(f, ...)``, ``<loop>.run_in_executor(
-<executor>, f, ...)``, ``run_worker(f, thread=True)``, a ``@work(thread=True)``
+<executor>, f, ...)``, ``run_worker(f, thread=True)`` or the grouped
+``run_exclusive_worker(f, group=..., thread=True)``, a ``@work(thread=True)``
 method, or a forwarding helper in ``FORWARDING_HELPERS``. A site is a store
 offload when its callable, resolved through the code (a lambda body, a nested
 or module-level def, a ``self.``/``cls.`` method, ``functools.partial``'s
@@ -2081,7 +2082,8 @@ def test_every_store_offload_is_wrapped_or_allowlisted(census):
 
     Wrap the callable: ``await asyncio.to_thread(run_finite_local_worker, fn,
     *args)`` (import it inside the function), ``run_worker(partial(
-    run_finite_local_worker, fn, ...), thread=True)``, or a ``@work(thread=True)``
+    run_finite_local_worker, fn, ...), thread=True)`` (the same for
+    ``run_exclusive_worker``), or a ``@work(thread=True)``
     body that runs ``run_finite_local_worker(self._x_sync, ...)``. Allowlist
     only a callable that retires its own handle or a quit path, with its reason.
     """
