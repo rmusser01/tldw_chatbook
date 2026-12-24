@@ -190,17 +190,22 @@ async def test_return_refuses_a_changed_authority(request):
 
 @private_profile_test
 @pytest.mark.asyncio
-async def test_a_slow_refusal_leaves_focus_where_the_user_went(request, monkeypatch):
-    """Reading the authority can take seconds, and a click still moves focus.
+@pytest.mark.parametrize("meanwhile", ("click", "window_switch"))
+async def test_a_slow_refusal_leaves_focus_where_the_user_went(
+    request, monkeypatch, meanwhile
+):
+    """Reading the authority can take seconds; focus can change meanwhile.
 
-    Keys wait behind the return on the screen's own queue, and so would
-    ``pilot.press``; the events are posted instead.
+    Most keys, and so ``pilot.press``, wait behind the return on the screen's
+    own queue. A click does not, nor does the terminal losing focus.
     """
     app, _ = _two_hit_app()
     host = LibraryGlobalKeyProductionCSSHarness(app)
     async with host.run_test(size=(160, 50)) as pilot:
         screen = await _search(host, pilot)
         await _open(screen, pilot, 0)
+        for _ in range(25):  # Media's late load replaces its filter box
+            await pilot.pause(0.02)
         app.notes_user_id = "someone_else"
         asked, answer = asyncio.Event(), asyncio.Event()
         resolve = screen._resolve_library_onboarding_admission_key
@@ -213,19 +218,23 @@ async def test_a_slow_refusal_leaves_focus_where_the_user_went(request, monkeypa
         monkeypatch.setattr(
             screen, "_resolve_library_onboarding_admission_key", slow_resolve
         )
-        clicked = screen.query_one("#library-media-filter")
         try:
             host.post_message(events.Key("enter", None))
             await asyncio.wait_for(asked.wait(), 20)
-            x, y = (int(at) for at in clicked.region.center)
-            host.post_message(
-                events.MouseDown(None, x, y, 0, 0, 1, False, False, False, x, y)
-            )
+            moved_to = None
+            if meanwhile == "click":
+                moved_to = screen.query_one("#library-media-filter")
+                x, y = (int(at) for at in moved_to.region.center)
+                host.post_message(
+                    events.MouseDown(None, x, y, 0, 0, 1, False, False, False, x, y)
+                )
+            else:
+                host.post_message(events.AppBlur())
             for _ in range(250):
-                if screen.focused is clicked:
+                if screen.focused is moved_to:
                     break
                 await asyncio.sleep(0.02)
-            assert screen.focused is clicked, screen.focused
+            assert screen.focused is moved_to, screen.focused
         finally:
             answer.set()
         await _wait_for_condition(
@@ -233,9 +242,15 @@ async def test_a_slow_refusal_leaves_focus_where_the_user_went(request, monkeypa
             lambda: screen._evidence.origin is None,
             message="the stale return was not dropped",
         )
+        if meanwhile == "window_switch":
+            host.post_message(events.AppFocus())
         for _ in range(15):
             await pilot.pause(0.02)
-        assert screen.focused is clicked, screen.focused
+        if meanwhile == "click":
+            assert screen.focused is moved_to, screen.focused
+        else:
+            viewer = screen.query_one("#library-media-viewer")
+            assert screen.focused and viewer in screen.focused.ancestors
 
 
 @private_profile_test
