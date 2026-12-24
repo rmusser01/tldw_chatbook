@@ -595,7 +595,7 @@ def _assert_detached_normalization_source(source: str, module: str) -> None:
     expected = {
         "detached_layout": {
             "_normalize_sqlite": "eff395f259323b2638e538ee166142c727c6256368c53e8d9230fe99c0496d61",
-            "_owner_items": "03940ec244a5540d3832c6485c1729f4309f99390d5b1ad43beda1dab3464592",
+            "_owner_items": "9bdf4557311cf16b49703ceb794cf2f5fb83cea5b229a4356d7c911e69c77578",
             "produce_detached_archive": "13b2fa24977beb8ba1388b807d9ce7b576fa75c01523cd4b5fc1624edb3dd454",
         },
         "sqlite_validation": {
