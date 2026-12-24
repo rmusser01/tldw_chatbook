@@ -412,6 +412,35 @@ async def test_a_note_keeps_focus_through_resizes_and_repaints(request, tmp_path
 
 @private_profile_test
 @pytest.mark.asyncio
+async def test_a_withdrawn_return_never_holds_focus(request, tmp_path):
+    """Ctrl+N ends the visit; a new note that cannot open must not strand focus."""
+    app, _, db = _one_hit_per_type_app(tmp_path)
+    request.addfinalizer(db.close_connection)
+    host = LibraryGlobalKeyProductionCSSHarness(app)
+    async with host.run_test(size=(160, 50)) as pilot:
+        screen = await _search(host, pilot)
+        await pilot.resize_terminal(60, 24)
+        await pilot.pause()
+        await _open(screen, pilot, _KINDS.index("note"))
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._notes_state.load_state == "loaded",
+            message="the note never loaded",
+        )
+        await pilot.press("ctrl+n")  # the fake's new note has no keywords to load
+        await _wait_for_condition(
+            pilot,
+            lambda: "select it from Notes" in screen._notes_state.notice,
+            message="the new note never failed to open",
+        )
+        for _ in range(15):
+            await pilot.pause(0.02)
+        assert not screen.query_one("#library-return-results").display
+        assert screen.focused in screen.focus_chain, screen.focused
+
+
+@private_profile_test
+@pytest.mark.asyncio
 async def test_a_superseded_open_offers_no_return(request, tmp_path, monkeypatch):
     """The user's own rail press during a slow open is not an opened source."""
     app, _, db = _one_hit_per_type_app(tmp_path)
