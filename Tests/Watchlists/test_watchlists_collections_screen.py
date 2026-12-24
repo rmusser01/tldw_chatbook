@@ -459,6 +459,8 @@ async def test_the_tab_strip_is_mounted_on_the_read_and_sources_tabs():
 async def test_read_snapshot_count_and_arrivals_fit_the_feed_items_pane(size):
     """Task 6 chrome stays readable through the production CSS cascade."""
     app = _build_test_app()
+    # An empty library shows the briefing invitation instead of this pane.
+    app.watchlist_bundle_service.create("Morning AI Brief")
     host = BundledWatchlistsDestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=size) as pilot:
         await pilot.pause(0.5)
