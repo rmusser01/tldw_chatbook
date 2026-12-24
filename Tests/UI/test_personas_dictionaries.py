@@ -2327,7 +2327,7 @@ class TestDictionaryVersionsTab:
     async def test_versions_tab_says_when_the_history_file_is_behind(
         self, mock_app_instance, stub_characters, fake_dict_service, monkeypatch
     ):
-        """The change is reported as saved, so this note is the only warning."""
+        """The change is reported as saved, so only this note and one notification warn."""
         listed = fake_dict_service.list_versions
         behind = True
 
