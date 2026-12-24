@@ -978,7 +978,7 @@ def test_caldav_rollback_refuses_only_a_replayable_calendar_wal(
 def test_finish_before_publication_needs_the_calendar_wal_in_place(
     tmp_path, monkeypatch, helper_resource_root, moved
 ):
-    """Docs/Backup-and-Recovery.md: leave these files alone until Finish has run."""
+    """Docs/Backup-and-Recovery.md: never tell the reader to move these files."""
     with _caldav_case(
         tmp_path,
         monkeypatch,
