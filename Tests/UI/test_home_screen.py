@@ -66,12 +66,20 @@ def _stub_home_rail_preferences_cli_fallback(monkeypatch):
 
 
 class HomeHarness(ConsolidatedCSSApp):
-    CSS_PATH = str(
-        Path(__file__).resolve().parents[2]
-        / "tldw_chatbook"
-        / "css"
-        / "tldw_cli_modular.tcss"
-    )
+    CSS_PATH = [
+        str(
+            Path(__file__).resolve().parents[2]
+            / "tldw_chatbook"
+            / "css"
+            / "tldw_cli_modular.tcss"
+        ),
+        str(
+            Path(__file__).resolve().parents[2]
+            / "tldw_chatbook"
+            / "css"
+            / "screen_feature_home.tcss"
+        ),
+    ]
 
     def __init__(self, app_instance, seen_routes=None):
         super().__init__()

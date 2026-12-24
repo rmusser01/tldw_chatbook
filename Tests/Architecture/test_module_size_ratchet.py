@@ -309,7 +309,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-07, PR #3742 (controlled audio ownership service wiring): +19 -> 3,723.
     # 2026-12-11, TASK-21533: +11 for the lazy Notes import owner accessor.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/app_service_wiring.py": 3720,
+    # 2026-12-13, ADR-383 (Kanban lazy wiring -> app_kanban_wiring.py): -72 -> 3,651.
+    # 2026-12-16, rebased onto dev: 3,648 lines, exact measurement.
+    # 2026-12-13, ADR-418 (Kanban lazy wiring -> app_kanban_wiring.py): -72 -> 3,651.
+    # 2026-12-16, rebased onto dev: 3,648 lines, exact measurement.
+    "tldw_chatbook/app_service_wiring.py": 3648,
     # TASK-33011: TldwCli's lifecycle, shutdown and quit flow moved verbatim
     # out of app.py (LifecycleMixin); governed there, so governed here.
     # TASK-33621.13: 2,140 -> 2,134 (keep-alive dead-pump handling moved

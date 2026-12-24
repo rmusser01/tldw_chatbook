@@ -92,6 +92,11 @@ MEDIA_BROWSE_SUBVIEW_READ_IT_LATER = "read-it-later"
 # Schedules navigation-context contract keys.
 SCHEDULES_NAV_CONTEXT_TASK_ID = "task_id"
 
+# Kanban navigation-context contract keys.
+KANBAN_NAV_CONTEXT_BOARD_KEY = "kanban_board_key"
+KANBAN_NAV_CONTEXT_COLUMN = "kanban_column"
+KANBAN_NAV_CONTEXT_CARD_ID = "kanban_card_id"
+
 ALL_TABS = [
     TAB_CHAT,
     TAB_CCP,
