@@ -202,6 +202,59 @@ and choose a speaker **Preset** or create one in **Presets…**.
 **Create audio script** can use model quota. Speech synthesis requires
 a voice profile per speaker and may cost extra.
 
+## Listening to saved articles and briefings
+
+In **Watchlists → Read**, open a saved article and choose **Listen** or press **l**
+when the footer shows it. Chatbook reads the stored article body. Feed text may
+be an excerpt. Articles without a saved body and change reports show why
+listening is unavailable.
+
+In **Briefings**, select a completed briefing and choose **Play cited excerpts**
+to queue its playable saved articles in citation order. The control shows the
+playable and unavailable counts before you start. Highlight a citation and
+choose **Listen to citation** to hear that article while keeping the briefing
+open. Starting a different queue asks before replacing your saved position.
+
+The Watchlists transport shows preparation, playback progress and any suspended
+queue. **Pause** or **Stop** keeps your position. **Skip** moves on and plays
+the next entry, and **Clear** removes the saved listening session. When you return later,
+choose **Resume saved listening** for unfinished work or **Play again** for a
+completed queue. If saved audio is missing or damaged, **Regenerate from start**
+prepares it again from the beginning. Press **Ctrl+P** to find the available
+Pause, Resume and Stop commands from another destination.
+
+Article listening needs **Windows**, Local Watchlists, a supported speech voice,
+a Chatbook profile on an NTFS drive, and one exact player: ffplay from the FFmpeg
+**7.1 essentials** build published by gyan.dev. Other builds are refused. Chatbook
+looks for `ffplay.exe` in the folders on your `PATH` and in Chocolatey's `ffmpeg`
+package. These voices work:
+
+- **OpenAI:** the `tts-1` and `tts-1-hd` models with the alloy, echo, fable,
+  onyx, nova or shimmer voice.
+- **An OpenAI-compatible server you set up:** any model and voice it offers.
+- **ElevenLabs:** at normal speed only.
+
+Other speech providers, such as Kokoro, Pocket-TTS and audio.cpp, cannot read
+articles yet. On macOS and Linux the **Listen** controls stay off and say so.
+When you use the served browser interface, audio plays on the computer running
+Chatbook.
+
+One recording holds about 30 minutes of speech (roughly 27,000 characters, or
+4,500 words, at normal speed; about 9,000 characters in Chinese, Japanese or
+Korean). Longer articles are refused before anything is sent to your speech
+provider. If a slow voice turns out to need more than one recording holds,
+preparation stops partway, after some pieces were paid for. A long article costs more to prepare, takes longer
+to start, and uses about 12 MB of disk and backup space for each minute.
+
+Saved audio is reused when you listen again. If preparation is interrupted, the
+pieces made so far are dropped, and a paid provider charges for them again next
+time. **Pause**, **Stop**, **Skip** and **Clear** interrupt it, and so do
+listening to something else and quitting Chatbook.
+
+Only one Chatbook window can use saved listening at a time. The other window
+shows **Retry**, and cannot delete sources until you close the first window or
+choose **Clear** in it.
+
 ## Exporting briefings and podcast feeds
 
 The **Briefings** section holds saved text, cast scripts and audio.

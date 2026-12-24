@@ -24,6 +24,7 @@ from tldw_chatbook.Utils.input_validation import escape_markup
 from rich.text import Text
 from textual import events, on, work
 from textual.app import ComposeResult, ScreenError
+from textual.binding import Binding
 from textual.command import Hit, Hits, Provider
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
@@ -93,7 +94,6 @@ from ...Subscriptions.item_dates import effective_date
 from ...Subscriptions.watchlist_bundle_service import WatchlistBundleService
 from ...Subscriptions.watchlist_normalizers import (
     build_watchlist_item_id,
-    normalize_watchlist_item,
 )
 from ...Subscriptions.watchlist_failure import (
     classify_watchlist_failure,
@@ -164,6 +164,8 @@ from ..Watchlists_Modules.content_pane import (
     StarToggleRequested,
     UnreadToggleRequested,
 )
+from ..Watchlists_Modules.listening_transport import ListeningTransport, refused
+from ..Watchlists_Modules.watchlists_listening import WatchlistsListening, WatchlistsListeningMixin
 from ..Watchlists_Modules.article_list import (
     ArticleListPane,
     NextItemsPageRequested,
@@ -553,7 +555,7 @@ class WatchlistsSourceSelectionCommandProvider(Provider):
                 )
 
 
-class WatchlistsCollectionsScreen(BaseAppScreen):
+class WatchlistsCollectionsScreen(WatchlistsListeningMixin, BaseAppScreen):
     """Monitored sources, runs, alerts, and recovery."""
 
     COMMANDS = BaseAppScreen.COMMANDS | {WatchlistsSourceSelectionCommandProvider}
@@ -592,6 +594,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         # http/https only (the URL is a remote-derived string reaching an OS
         # primitive, so the scheme check lives in the handler, not here).
         ("o", "open_in_browser", "Open in browser"),
+        Binding("l", "listen_article", "Listen", show=False),
         # TASK-3791 plan task 3: jump to the search box; typing then drives
         # the corpus-wide FTS path through the debounced reload below.
         ("/", "focus_items_search", "Search"),
@@ -710,6 +713,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
 
     def __init__(self, app_instance: Any, **kwargs: Any) -> None:
         super().__init__(app_instance, "watchlists_collections", **kwargs)
+        self._listening = WatchlistsListening(self)
         self._console_handoff = WatchlistsConsoleHandoff(app_instance)
         self._local_watchlist_records: tuple[Mapping[str, Any], ...] = ()
         self._local_watchlist_count = 0
@@ -1240,6 +1244,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         return getattr(self.app_instance, "watchlist_bundle_service", None)
 
     def on_mount(self) -> None:
+        self.set_interval(0.25, self._listening.refresh)
         # No super().on_mount(): the dispatcher already invokes
         # BaseAppScreen.on_mount separately for this Mount event.
         # Push the layout into the already-mounted workbench, not just this
@@ -3485,6 +3490,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     "watchlists-read-mode" if self.active_section == "items" else ""
                 ),
             )
+            yield ListeningTransport()
 
     def _available_layout_width(self) -> int | None:
         """Return positive screen allocation, never descendant content width."""
@@ -4321,11 +4327,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         """
         try:
             await flow
-        except LOCAL_ERRORS:
+        except LOCAL_ERRORS as error:
             logger.opt(exception=True).warning("Watchlist tree write failed.")
-            self._notify_watchlists(
-                "That watchlist action could not be completed.", severity="error"
-            )
+            copy = refused("That watchlist action could not be completed.", error)
+            self._notify_watchlists(copy, severity="error")
         finally:
             self._tree_write_active = False
 
@@ -4714,6 +4719,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
 
     def watch_tree_scope(self) -> None:
         """Sync scope in place so focus and mounted Inspector references survive."""
+        self._listening.invalidate_brief()
         if not self.is_mounted:
             return
         if self._briefing_setup and not self._guided_briefing():
@@ -5302,6 +5308,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             self.register_footer_shortcuts(
                 source="sources-table", shortcuts=SOURCE_SHORTCUTS
             )
+        self.call_after_refresh(self._listening.sync_reader_hint)
         node = event.widget
         while node is not None:
             node_id = getattr(node, "id", None) or ""
@@ -5319,6 +5326,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self.clear_footer_shortcuts(source="sources-table")
 
     def watch_active_section(self) -> None:
+        self._listening.invalidate_brief()
         self._item_detail_generation += 1
         if self.active_section not in {"items", "artifacts"}:
             self._citation_origin = None
@@ -5447,6 +5455,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     def watch_runtime_backend(self) -> None:
         self._briefing_setup = None
         self._source_form_generation += 1
+        self._listening.invalidate_brief()
         self._item_detail_generation += 1
         # Backend identity is part of every Runs/detail publication. Advance
         # the monotonic owners even for an A -> B -> A transition, where a
@@ -8630,8 +8639,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 self._citation_item_lookup = {}
             else:
                 try:
-                    rows_by_id = await asyncio.to_thread(
-                        db.get_subscription_items_by_ids, citation_ids
+                    rows_by_id, issues = await asyncio.to_thread(
+                        self._listening.load_citations, db, citation_ids
                     )
                 except Exception as exc:  # noqa: BLE001 - reported, not raised
                     logger.warning(
@@ -8659,8 +8668,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 citations: list[dict[str, Any]] = []
                 lookup: dict[int, dict[str, Any]] = {}
                 for item_id in citation_ids:
-                    row = rows_by_id.get(item_id)
-                    if row is None:
+                    normalized = rows_by_id.get(item_id)
+                    if normalized is None:
                         # The named invariant: an id that does not resolve
                         # degrades honestly rather than quietly passing as
                         # available. `available=False` and a label that
@@ -8676,7 +8685,6 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                             }
                         )
                         continue
-                    normalized = normalize_watchlist_item("local", row)
                     lookup[item_id] = normalized
                     title = str(normalized.get("title") or "Untitled item")
                     citations.append(
@@ -8694,6 +8702,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     )
                 self._loaded_citations = citations
                 self._citation_item_lookup = lookup
+                self._listening.citation_issues = (id(lookup), issues)
             # Task 4: the toolbar's pickers. One combined `to_thread` hop
             # for both the watchlist's stored settings (the SAME columns
             # `briefing_service._selection_mode` reads) and the full preset
@@ -8924,6 +8933,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         # Re-running reconciliation here would turn Reload history into a write.
         if event.briefing is self._selected_briefing:
             return
+        self._listening.invalidate_brief()
         self._selected_briefing = event.briefing
         # Task 5: a different briefing means different scripts. Clear the
         # stale selection immediately (synchronously, so nothing renders a
@@ -12227,6 +12237,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             except NoMatches:
                 pass
             self._mark_item_read_on_open(item)
+            self._listening.reader_published()
 
     def _reader_position_text(self) -> str:
         """The reader footer's "N of M" (TASK-3072 plan task 9).
@@ -13534,11 +13545,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             notify = getattr(self.app_instance, "notify", None)
             if callable(notify):
                 notify("Source deleted.", severity="information")
-        except BACKEND_ERRORS:
+        except BACKEND_ERRORS as error:
             logger.opt(exception=True).warning("Failed to delete source.")
             notify = getattr(self.app_instance, "notify", None)
             if callable(notify):
-                notify("Failed to delete source.", severity="error")
+                notify(refused("Failed to delete source.", error), severity="error")
         # Reload every view derived from the source list, not just the two
         # that happened to be here (TASK-1040). `_refresh_local_wc_snapshot`
         # feeds the staging line and `_refresh_overview_data` the cards, but
@@ -13607,12 +13618,17 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
 
     def action_show_workbench_help(self) -> None:
         """Show the focused Watchlists shortcuts through the global F1 action."""
-        self.app.push_screen(watchlists_help(self.active_section, self.focused))
+        can_listen = self._listening.reader_key_available()
+        self.app.push_screen(watchlists_help(self.active_section, self.focused, can_listen))
 
     def action_show_help(self) -> None:
         """Show the quick keyboard reference."""
         self.app_instance.notify(
-            quick_help(self.active_section, self.focused),
+            quick_help(
+                self.active_section,
+                self.focused,
+                self._listening.reader_key_available(),
+            ),
             severity="information",
             timeout=8,
         )
@@ -13809,23 +13825,6 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         if new_index < 0 or new_index >= len(items):
             return
         pane.select_and_reveal(items[new_index])
-
-    def _reader_verb_blocked(self) -> bool:
-        """Whether a Read-tab verb key (`m`/`a`/`u`) must do nothing.
-
-        The same two guards `_navigate_item` applies — see its docstring for
-        the full rationale: typing in an `Input` or editable `TextArea` is
-        typing, not a verb (defensive against a future `priority=True` edit);
-        and read-state writes are scoped to the Read tab, where the affected
-        items are actually visible (off-tab writes would silently rewrite
-        rows the user cannot see).
-        """
-        focused = self.focused
-        if isinstance(focused, Input) or (
-            isinstance(focused, TextArea) and not focused.read_only
-        ):
-            return True
-        return self.active_section != "items" or self.runtime_backend != "local"
 
     def action_toggle_read_selected(self) -> None:
         """`m`: flip the open item between new and reviewed (task-2513 Task 10).

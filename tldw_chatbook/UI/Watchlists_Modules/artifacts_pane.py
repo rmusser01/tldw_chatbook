@@ -66,8 +66,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 
 from rich.console import Group, RenderableType
 from rich.markdown import Markdown
@@ -104,6 +105,11 @@ from .humane_time import humane_timestamp, humane_window
 from .table_selection import highlight_is_user_driven
 
 if TYPE_CHECKING:
+    from ...Subscriptions.article_listening_service import (
+        ArticleListeningService,
+        BriefListeningPreview,
+        ListeningRevision,
+    )
     from ...Subscriptions.briefing_readiness import BriefingInputs
 
 # A briefing body is model output written from remote feed/site content, so
@@ -146,6 +152,53 @@ class BriefingSelected(Message):
 
 class BriefingSettingsRequested(Message):
     """Open provider setup without starting a briefing."""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class BriefListeningTarget:
+    """The owner, context and guidance represented by the enabled control."""
+
+    service: ArticleListeningService
+    briefing_id: int
+    context: int
+    revision: ListeningRevision
+    preview: BriefListeningPreview | None
+
+
+class BriefListeningRequested(Message):
+    """Request the listening action for the displayed briefing."""
+
+    def __init__(
+        self, button: BriefListeningButton, target: BriefListeningTarget
+    ) -> None:
+        self.button = button
+        self.target = target
+        super().__init__()
+
+
+class BriefListeningButton(Button):
+    """Capture the displayed target on activation, before the intent bubbles."""
+
+    target: BriefListeningTarget | None = None
+
+    def press(self) -> Self:
+        target = self.target
+        if target is not None and not self.disabled and self.display:
+            super().press()
+            self.post_message(BriefListeningRequested(self, target))
+        return self
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+
+
+class CitationListenRequested(Message):
+    """Listen to the highlighted citation and keep the briefing open."""
+
+    def __init__(self, briefing_id: int, item_id: str) -> None:
+        self.briefing_id = briefing_id
+        self.item_id = item_id
+        super().__init__()
 
 
 class GenerateBriefingRequested(Message):
@@ -1553,6 +1606,24 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             table.cursor_coordinate = Coordinate(selected_index, 0)
         yield table
 
+        with Vertical(id="artifacts-listening", classes="artifacts-listening-hidden"):
+            with Horizontal(
+                id="artifacts-listening-actions",
+                classes="destination-filter-strip",
+            ):
+                yield BriefListeningButton(
+                    "Play cited excerpts",
+                    id="artifacts-play-cited",
+                    compact=True,
+                    disabled=True,
+                )
+            yield Static(
+                "",
+                id="artifacts-listening-note",
+                classes="watchlists-listening-note",
+                markup=False,
+            )
+
         # Task-15779: everything below the table is selection-dependent, so
         # it lives behind its own recompose boundary -- selecting a briefing
         # rebuilds `BriefingDetailRegion` alone, and the table above it
@@ -1588,6 +1659,23 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
         if not row:
             return
         if self.citations:
+            if row.get("status") == STATUS_COMPLETE:
+                with Horizontal(
+                    id="artifacts-citation-listening-actions",
+                    classes="destination-filter-strip",
+                ):
+                    yield Button(
+                        "Listen to citation",
+                        id="artifacts-listen-citation",
+                        compact=True,
+                        disabled=True,
+                    )
+                yield Static(
+                    "",
+                    id="artifacts-citation-listen-note",
+                    classes="watchlists-listening-note",
+                    markup=False,
+                )
             yield CitationTable(row["id"], self.citations)
         with Collapsible(title="Briefing details", id="artifacts-details"):
             yield Static(briefing_details(row, self.citations), classes="h-auto")
@@ -1881,6 +1969,18 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
         except (TypeError, ValueError):
             return
         self.post_message(CitationActivated(item_id))
+
+    def highlighted_citation(self) -> str | None:
+        """Return the mounted citation table's current row key."""
+        if not self.citations:
+            return None
+        try:
+            table = self.query_one("#artifacts-citations-table", DataTable)
+        except NoMatches:
+            return None
+        if not table.is_valid_coordinate(table.cursor_coordinate):
+            return None
+        return table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
 
     def watch_selected_briefing(
         self, old: dict[str, Any] | None, briefing: dict[str, Any] | None
@@ -2329,7 +2429,14 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             "briefing-setup-quiet": "quiet",
             "briefing-open-latest": "latest",
         }
-        if button_id in guide_actions:
+        if button_id == "artifacts-listen-citation":
+            event.stop()
+            briefing = (self.selected_briefing or {}).get("id")
+            if event.button.disabled or type(briefing) is not int:
+                return
+            if (citation := self.highlighted_citation()) is not None:
+                self.post_message(CitationListenRequested(briefing, citation))
+        elif button_id in guide_actions:
             self.post_message(
                 InspectArtifactRecoveryRequested(guide_actions[button_id])
             )
