@@ -17197,9 +17197,10 @@ class ConsoleChatController:
         from tldw_chatbook.DB.base_db import operation_owned_connection
 
         # A missing store must not look like a missing preset.
-        if self._agent_bridge is None:
+        bridge = self._agent_bridge
+        if bridge is None:
             raise RuntimeError("the agent run store is unavailable")
-        database = self._agent_bridge.runs_db
+        database = bridge.runs_db
         with operation_owned_connection(database):
             rows = database.list_agent_definitions(enabled_only=True)
         return next((row for row in rows if row["name"] == name), None)

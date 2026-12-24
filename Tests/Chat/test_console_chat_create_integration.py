@@ -764,7 +764,7 @@ def test_execute_routing_refuses_unusable_preset_and_creates_nothing(
     assert chats() == before
 
 
-def test_preset_lookup_without_a_run_store_is_not_an_unknown_preset(
+def test_preset_lookup_without_a_bridge_is_not_an_unknown_preset(
     real_db_controller, monkeypatch
 ):
     controller, _db = real_db_controller
