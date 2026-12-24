@@ -137,9 +137,11 @@ Both entry points take a snapshot of recent user and assistant text on the
 current conversation branch when you open the side chat. It captures up to
 16 recent messages and 16,000 characters. Finished and stopped replies are
 included. Failed replies are left out. So is a reply at the start of the
-captured history whose question did not fit. The side model’s input budget can
-reduce this further. The modal reports how much history it could use. Your unsent
-draft stays in the composer. The main reply can keep streaming while you ask.
+captured history when its question did not fit or was left out, for example
+because it had an attachment. A very long message is shortened. The side
+model’s input budget can reduce this further. The modal reports how much
+history it could use. Your unsent draft stays in the composer. The main reply
+can keep streaming while you ask.
 
 The side chat uses the session model or the **Side chat model** configured in
 Settings. Parent history is included only when the Console can verify that

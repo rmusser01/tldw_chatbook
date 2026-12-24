@@ -20186,7 +20186,7 @@ class ChatScreen(BaseAppScreen):
             return
         except ConsoleTurnUndoUnavailableError as exc:
             self._finish_console_turn_undo(token, card, success=False)
-            self.app_instance.notify(str(exc), severity="warning")
+            self.app_instance.notify(str(exc), severity="warning", markup=False)
             return
         except Exception as exc:  # noqa: BLE001 -- provider failure must degrade
             logger.opt(exception=True).warning(
@@ -20216,7 +20216,7 @@ class ChatScreen(BaseAppScreen):
                     undo.confirm()
             except Exception as exc:  # noqa: BLE001 -- original feature outcome must reach its host
                 self._finish_console_turn_undo(token, card, success=False)
-                self.app_instance.notify(str(exc), severity="warning")
+                self.app_instance.notify(str(exc), severity="warning", markup=False)
                 return
             self.run_worker(
                 run_console_turn_undo(

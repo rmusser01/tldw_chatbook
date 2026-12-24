@@ -636,7 +636,25 @@ def test_capture_stops_scanning_and_bounds_text():
 @pytest.mark.parametrize(
     ("rows", "kept"),
     [
-        ([("user", "old question"), ("assistant", "z" * 20_000)], ()),
+        (
+            [("user", "a question"), ("assistant", "z" * 20_000)],
+            (("user", "a question"), ("assistant", "z" * 15_000)),
+        ),
+        (
+            [
+                ("user", "a question"),
+                ("assistant", f"<think>{'r' * 16_000}</think>the answer"),
+            ],
+            (("user", "a question"), ("assistant", "the answer")),
+        ),
+        (
+            [("user", "q" * 5_000), ("assistant", "z" * 20_000)],
+            (("user", "q" * 1_000), ("assistant", "z" * 15_000)),
+        ),
+        (
+            [("user", "q"), ("assistant", "old"), ("user", "z" * 15_500)],
+            (("user", "z" * 15_500),),
+        ),
         (
             [("user", "cut off")] + [("assistant", "reply"), ("user", "question")] * 8,
             (("user", "question"), *(("assistant", "reply"), ("user", "question")) * 7),
@@ -646,7 +664,14 @@ def test_capture_stops_scanning_and_bounds_text():
             (),
         ),
     ],
-    ids=["character-limit", "message-limit", "filtered-question"],
+    ids=[
+        "long-reply",
+        "long-reasoning",
+        "long-turn",
+        "no-room",
+        "message-limit",
+        "filtered-question",
+    ],
 )
 def test_history_never_opens_with_a_reply(rows, kept):
     """Strict providers reject a request whose first dialogue row is a reply."""

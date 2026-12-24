@@ -1014,7 +1014,7 @@ class ShadowRepo:
                         "--ignore-unmatch",
                         "--quiet",
                         "--",
-                        rel,
+                        f":(literal){rel}",
                         check=False,
                     )
                 if force_paths:

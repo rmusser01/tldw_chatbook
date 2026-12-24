@@ -35,6 +35,8 @@ if TYPE_CHECKING:
 _MAX_SCANNED_ROWS = 64
 _MAX_MESSAGES = 16
 _MAX_CHARACTERS = 16_000
+# A long reply leaves this much room, so the question it answers is kept too.
+_QUESTION_RESERVE = 1_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,8 +181,23 @@ def capture_side_chat_snapshot(
         ):
             history_omitted = True
             continue
-        if len(content) > remaining:
-            content = content[:remaining]
+        # Before the limit, so hidden reasoning cannot crowd out the answer.
+        if row.role is ConsoleMessageRole.ASSISTANT and content.lstrip().startswith(
+            ("<think>", "<thinking>")
+        ):
+            history_omitted = True
+            try:
+                content = split_start_anchored_thinking(content).content
+            except ThinkingEnvelopeValidationError:
+                continue
+        limit = remaining
+        if row.role is ConsoleMessageRole.ASSISTANT:
+            limit -= _QUESTION_RESERVE
+            if limit <= 0:
+                history_omitted = True
+                break
+        if len(content) > limit:
+            content = content[:limit]
             history_omitted = True
         # Live @references echo the typed draft, but restored user rows can
         # contain the expanded file, directory listing or Git diff inline.
@@ -190,14 +207,6 @@ def capture_side_chat_snapshot(
         ):
             history_omitted = True
             continue
-        if row.role is ConsoleMessageRole.ASSISTANT and content.lstrip().startswith(
-            ("<think>", "<thinking>")
-        ):
-            history_omitted = True
-            try:
-                content = split_start_anchored_thinking(content).content
-            except ThinkingEnvelopeValidationError:
-                continue
         if content.strip():
             messages.append((row.role.value, content))
             remaining -= len(content)
