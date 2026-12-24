@@ -5633,6 +5633,7 @@ class SubscriptionsDB(BaseDB):
     ) -> list[dict[str, Any]]:
         """Only complete text counts as written. Empty runs also anchor intervals."""
         source, order = "watchlists", "w.id"
+        params: tuple[int, ...]
         if page is not None:
             order = "w.sort_order, LOWER(w.name), w.id"
             source = f"(SELECT * FROM watchlists w ORDER BY {order} LIMIT ? OFFSET ?)"
