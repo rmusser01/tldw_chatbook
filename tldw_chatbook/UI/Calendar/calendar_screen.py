@@ -1,9 +1,10 @@
 """Calendar workbench screen (Agenda, Week, CalDAV Sync, and Inspector).
 
-Heavy view rendering, runtime/state helpers, and async/CRUD/sync flows live in
-lazily-imported sibling modules (``calendar_screen_view``,
-``calendar_screen_runtime``, and ``calendar_screen_ops``) so the background
-screen pre-import pass stays lean (ADR-097).
+Heavy view rendering, runtime/state helpers, and async/CRUD/CalDAV sync flows
+live in lazily-imported sibling modules (``calendar_screen_view``,
+``calendar_screen_runtime``, ``calendar_screen_ops``, and
+``calendar_screen_sync_ops``) so the background screen pre-import pass stays
+lean (ADR-097).
 """
 
 from __future__ import annotations
@@ -474,8 +475,15 @@ class CalendarScreen(BaseAppScreen):
         _sync_ops().on_account_action_requested(self, event)
 
     @work(exclusive=False, group="calendar-mutation")
-    async def _account_action_worker(self, action: str, account_id: int) -> None:
-        await _sync_ops().execute_account_action(self, action, account_id)
+    async def _account_action_worker(
+        self,
+        action: str,
+        account_id: int,
+        expected_mode: str | None = None,
+    ) -> None:
+        await _sync_ops().execute_account_action(
+            self, action, account_id, expected_mode=expected_mode
+        )
 
     def on_bind_remote_calendar_requested(self, event: Any) -> None:
         _sync_ops().on_bind_remote_calendar_requested(self, event)
@@ -484,8 +492,15 @@ class CalendarScreen(BaseAppScreen):
         _sync_ops().on_binding_action_requested(self, event)
 
     @work(exclusive=False, group="calendar-mutation")
-    async def _binding_action_worker(self, action: str, binding_id: int) -> None:
-        await _sync_ops().execute_binding_action(self, action, binding_id)
+    async def _binding_action_worker(
+        self,
+        action: str,
+        binding_id: int,
+        expected_mode: str | None = None,
+    ) -> None:
+        await _sync_ops().execute_binding_action(
+            self, action, binding_id, expected_mode=expected_mode
+        )
 
     def on_auto_sync_on_open_toggled(self, event: Any) -> None:
         _sync_ops().on_auto_sync_on_open_toggled(self, event)
@@ -505,10 +520,15 @@ class CalendarScreen(BaseAppScreen):
         *,
         reselect_item_id: str | None = None,
         success_message: str | None = None,
+        expected_mode: str | None = None,
     ) -> None:
-        if not self.is_mounted:
+        if not self.is_mounted or not getattr(self, "is_running", True):
             return
-        self._run_mutation_worker(operation_factory, reselect_item_id, success_message)
+        if expected_mode is not None and self._effective_source_mode() != expected_mode:
+            return
+        self._run_mutation_worker(
+            operation_factory, reselect_item_id, success_message, expected_mode
+        )
 
     @work(exclusive=False, group="calendar-mutation")
     async def _run_mutation_worker(
@@ -516,9 +536,14 @@ class CalendarScreen(BaseAppScreen):
         operation_factory: Callable[[], Awaitable[Any]],
         reselect_item_id: str | None,
         success_message: str | None,
+        expected_mode: str | None = None,
     ) -> None:
         await _ops().run_mutation_worker(
-            self, operation_factory, reselect_item_id, success_message
+            self,
+            operation_factory,
+            reselect_item_id,
+            success_message,
+            expected_mode=expected_mode,
         )
 
     def _handle_operation_error(self, exc: Exception) -> None:

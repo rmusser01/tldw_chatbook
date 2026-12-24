@@ -306,16 +306,51 @@ def test_calendar_screen_adr299_bindings_safe_and_no_repeating_timers():
             f"Binding '{binding.key}' references unimplemented action_{action_name}"
         )
 
-    screen_src = Path(inspect.getfile(CalendarScreen)).read_text(encoding="utf-8")
-    tree = ast.parse(screen_src)
-    interval_calls = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "set_interval"
-    ]
-    assert interval_calls == [], "CalendarScreen must not use repeating set_interval timers"
+    screen_path = Path(inspect.getfile(CalendarScreen))
+    screen_dir = screen_path.parent
+    expected_siblings = {
+        "calendar_screen.py",
+        "calendar_screen_view.py",
+        "calendar_screen_ops.py",
+        "calendar_screen_runtime.py",
+        "calendar_screen_sync_ops.py",
+    }
+    scanned_paths = sorted(screen_dir.glob("calendar_screen*.py"))
+    scanned_names = {path.name for path in scanned_paths}
+    assert expected_siblings.issubset(scanned_names), (
+        f"Missing expected CalendarScreen split modules: {sorted(expected_siblings - scanned_names)}"
+    )
+
+    module_doc = inspect.getmodule(CalendarScreen).__doc__ or ""
+    for sibling_mod in (
+        "calendar_screen_view",
+        "calendar_screen_runtime",
+        "calendar_screen_ops",
+        "calendar_screen_sync_ops",
+    ):
+        assert sibling_mod in module_doc, (
+            f"calendar_screen.py module docstring must document '{sibling_mod}'"
+        )
+
+    interval_calls: list[tuple[str, int]] = []
+    for path in scanned_paths:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            is_attr_interval = (
+                isinstance(node.func, ast.Attribute)
+                and node.func.attr == "set_interval"
+            )
+            is_bare_interval = (
+                isinstance(node.func, ast.Name)
+                and node.func.id == "set_interval"
+            )
+            if is_attr_interval or is_bare_interval:
+                interval_calls.append((path.name, getattr(node, "lineno", 0)))
+    assert interval_calls == [], (
+        f"CalendarScreen and its split modules must not use repeating set_interval timers: {interval_calls}"
+    )
 
 
 @pytest.mark.asyncio
@@ -1136,6 +1171,520 @@ async def test_calendar_screen_mutation_thunk_unmounted_and_discover_delete_race
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
             assert 7 not in screen._discovered_by_account
+    finally:
+        await client.close()
+        local.close()
+
+
+@pytest.mark.asyncio
+async def test_calendar_screen_inflight_server_route_disabled_and_reselection_cross_source_races(
+    tmp_path,
+):
+    """Guard route-disabled errors and _create_op/_copy_op reselection across server->local flips and unmount."""
+    import asyncio
+    from tldw_chatbook.Calendar_Interop.errors import CalendarRouteDisabledError
+    from tldw_chatbook.UI.Calendar import calendar_screen_ops
+    from tldw_chatbook.tldw_api.calendar_schemas import CalendarItemUpdateRequest
+
+    mutation_started = asyncio.Event()
+    release_mutation = asyncio.Event()
+    copy_started = asyncio.Event()
+    release_copy = asyncio.Event()
+    create_started = asyncio.Event()
+    release_create = asyncio.Event()
+    create_calls = 0
+    update_calls = 0
+    delete_calls = 0
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "GET" and path == "/api/v1/calendar/calendars":
+            return httpx.Response(200, json={"items": [CALENDAR_RESPONSE], "total": 1})
+        if request.method == "GET" and path == "/api/v1/calendar/views/agenda":
+            return httpx.Response(200, json=CALENDAR_VIEW_RESPONSE)
+        if request.method == "PATCH" and path.startswith("/api/v1/calendar/items/"):
+            nonlocal update_calls
+            update_calls += 1
+            return httpx.Response(200, json={"id": 10, "calendar_id": 1, "kind": "event", "title": "Updated"})
+        if request.method == "DELETE" and path.startswith("/api/v1/calendar/items/"):
+            nonlocal delete_calls
+            delete_calls += 1
+            return httpx.Response(200, json={"deleted": True})
+        if request.method == "POST" and path == "/api/v1/calendar/items":
+            nonlocal create_calls
+            create_calls += 1
+            create_started.set()
+            await release_create.wait()
+            return httpx.Response(
+                201,
+                json={
+                    "id": 999,
+                    "calendar_id": 1,
+                    "kind": "event",
+                    "source_owner": "tldw",
+                    "provider_owned": False,
+                    "title": "Server Created",
+                    "start_at": "2026-12-09T10:00:00+00:00",
+                    "end_at": "2026-12-09T11:00:00+00:00",
+                    "all_day": False,
+                    "status": "confirmed",
+                    "local_tags": [],
+                    "metadata": {},
+                    "created_at": "2026-12-09T09:00:00+00:00",
+                    "updated_at": "2026-12-09T09:00:00+00:00",
+                },
+            )
+        if request.method == "POST" and path.endswith("/copy"):
+            copy_started.set()
+            await release_copy.wait()
+            return httpx.Response(
+                201,
+                json={
+                    "id": 888,
+                    "calendar_id": 1,
+                    "kind": "event",
+                    "source_owner": "tldw",
+                    "provider_owned": False,
+                    "title": "Server Copied",
+                    "start_at": "2026-12-09T10:00:00+00:00",
+                    "end_at": "2026-12-09T11:00:00+00:00",
+                    "all_day": False,
+                    "status": "confirmed",
+                    "local_tags": [],
+                    "metadata": {},
+                    "created_at": "2026-12-09T09:00:00+00:00",
+                    "updated_at": "2026-12-09T09:00:00+00:00",
+                },
+            )
+        return httpx.Response(404, json={"detail": "Not Found"})
+
+    client = _make_server_client(handler)
+    local = LocalCalendarService(db_path=tmp_path / "cross_source.db")
+    try:
+        await local.create_calendar({"name": "Local Personal", "timezone": "UTC"})
+        server = ServerCalendarService(client=client)
+        active_source = {"mode": "server"}
+        scope = CalendarScopeService(
+            local_service=local,
+            server_service=server,
+            active_source_provider=lambda: active_source["mode"],
+        )
+
+        app = _StyledCalendarTestApp(scope)
+        async with app.run_test(size=(140, 42)) as pilot:
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, CalendarScreen)
+            await _wait_for_condition(
+                pilot,
+                lambda: len(screen._visible_items) > 0,
+                "server items loaded",
+            )
+
+            # 1. In-flight server mutation raising CalendarRouteDisabledError after server->local flip
+            notifications: list[str] = []
+            orig_notify = screen.notify
+
+            def _track_notify(message, *args, **kwargs):
+                notifications.append(str(message))
+                return orig_notify(message, *args, **kwargs)
+
+            screen.notify = _track_notify  # type: ignore[method-assign]
+
+            async def _failing_server_mutation():
+                mutation_started.set()
+                await release_mutation.wait()
+                raise CalendarRouteDisabledError("Server route disabled")
+
+            screen._reselect_item_id = "stale-server-item"
+            screen._reselect_calendar_item_id = 777
+            screen._run_mutation(
+                _failing_server_mutation,
+                success_message="Should not notify",
+                expected_mode="server",
+            )
+            await asyncio.wait_for(mutation_started.wait(), timeout=3.0)
+            active_source["mode"] = "local"
+            screen._reset_for_source_change("local")
+            assert screen._reselect_item_id is None
+            assert screen._reselect_calendar_item_id is None
+            notifications.clear()
+            release_mutation.set()
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            assert screen._route_disabled is False
+            assert screen._effective_source_mode() == "local"
+            assert notifications == []
+
+            # Direct handle_operation_error must also ignore CalendarRouteDisabledError in local mode
+            calendar_screen_ops.handle_operation_error(
+                screen, CalendarRouteDisabledError("Stale 404")
+            )
+            assert screen._route_disabled is False
+            assert notifications == []
+
+            # 2. _copy_op completing after server->local flip must NOT pollute _reselect_calendar_item_id or notify
+            active_source["mode"] = "server"
+            screen._reset_for_source_change("server")
+            screen.refresh_calendar()
+            await _wait_for_condition(
+                pilot,
+                lambda: len(screen._visible_items) > 0,
+                "server items reloaded",
+            )
+            screen.action_copy_item()
+            await asyncio.wait_for(copy_started.wait(), timeout=3.0)
+            active_source["mode"] = "local"
+            screen._reset_for_source_change("local")
+            notifications.clear()
+            release_copy.set()
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            assert screen._reselect_calendar_item_id is None
+            assert notifications == []
+
+            # 3. _create_op completing after server->local flip must NOT pollute _reselect_calendar_item_id
+            active_source["mode"] = "server"
+            screen._reset_for_source_change("server")
+            screen.refresh_calendar()
+            await _wait_for_condition(
+                pilot,
+                lambda: len(screen._calendars) > 0,
+                "server calendars loaded",
+            )
+            screen.action_new_item()
+            modal = await _wait_for_screen_type(app, pilot, CalendarItemModal)
+            modal.dismiss_safe_once(
+                CalendarItemCreateRequest(
+                    calendar_id=1,
+                    kind="event",
+                    title="Race Create",
+                    start_at="2026-12-09T10:00:00+00:00",
+                    end_at="2026-12-09T11:00:00+00:00",
+                )
+            )
+            await asyncio.wait_for(create_started.wait(), timeout=3.0)
+            active_source["mode"] = "local"
+            screen._reset_for_source_change("local")
+            release_create.set()
+            await pilot.app.workers.wait_for_complete()
+            await _wait_for_condition(
+                pilot,
+                lambda: app.screen is screen,
+                "first new item modal closed",
+            )
+            assert screen._reselect_calendar_item_id is None
+            assert create_calls == 1
+
+            # 4. Dismissing CalendarItemModal AFTER switching server->local must NOT fire server create
+            active_source["mode"] = "server"
+            screen._reset_for_source_change("server")
+            screen.refresh_calendar()
+            await _wait_for_condition(
+                pilot,
+                lambda: len(screen._calendars) > 0,
+                "server calendars reloaded for modal dismiss race",
+            )
+            screen.action_new_item()
+            modal2 = await _wait_for_screen_type(app, pilot, CalendarItemModal)
+            active_source["mode"] = "local"
+            screen._reset_for_source_change("local")
+            modal2.dismiss_safe_once(
+                CalendarItemCreateRequest(
+                    calendar_id=1,
+                    kind="event",
+                    title="Stale Modal Create",
+                    start_at="2026-12-09T10:00:00+00:00",
+                    end_at="2026-12-09T11:00:00+00:00",
+                )
+            )
+            await _wait_for_condition(
+                pilot,
+                lambda: app.screen is screen,
+                "second new item modal closed",
+            )
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            assert create_calls == 1
+            assert screen._reselect_calendar_item_id is None
+
+            # 5. action_edit_item and action_delete_item callbacks must no-op after server->local flip
+            active_source["mode"] = "server"
+            screen._reset_for_source_change("server")
+            screen.refresh_calendar()
+            await _wait_for_condition(
+                pilot,
+                lambda: len(screen._visible_items) > 0,
+                "server items reloaded for edit/delete race",
+            )
+            screen.action_edit_item()
+            edit_modal = await _wait_for_screen_type(app, pilot, CalendarItemModal)
+            active_source["mode"] = "local"
+            screen._reset_for_source_change("local")
+            edit_modal.dismiss_safe_once(CalendarItemUpdateRequest(title="Stale Edit"))
+            await _wait_for_condition(
+                pilot,
+                lambda: app.screen is screen,
+                "edit modal closed",
+            )
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            assert update_calls == 0
+
+            active_source["mode"] = "server"
+            screen._reset_for_source_change("server")
+            screen.refresh_calendar()
+            await _wait_for_condition(
+                pilot,
+                lambda: len(screen._visible_items) > 0,
+                "server items reloaded for delete race",
+            )
+            screen.action_delete_item()
+            del_dlg = await _wait_for_screen_type(app, pilot, ConfirmationDialog)
+            active_source["mode"] = "local"
+            screen._reset_for_source_change("local")
+            del_dlg.dismiss(True)
+            await _wait_for_condition(
+                pilot,
+                lambda: app.screen is screen,
+                "delete item dialog closed",
+            )
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            assert delete_calls == 0
+
+            # 6. Pop CalendarScreen (is_running becomes False) while run_mutation_worker is in flight
+            active_source["mode"] = "server"
+            screen._reset_for_source_change("server")
+            unmount_err_started = asyncio.Event()
+            release_unmount_err = asyncio.Event()
+            notifications.clear()
+
+            async def _unmount_failing_op():
+                unmount_err_started.set()
+                await release_unmount_err.wait()
+                raise CalendarRouteDisabledError("After unmount")
+
+            unmount_task = asyncio.create_task(
+                calendar_screen_ops.run_mutation_worker(
+                    screen,
+                    _unmount_failing_op,
+                    reselect_item_id="should-not-set",
+                    success_message="Should not notify",
+                    expected_mode="server",
+                )
+            )
+            await asyncio.wait_for(unmount_err_started.wait(), timeout=3.0)
+            await app.pop_screen()
+            await _wait_for_condition(
+                pilot,
+                lambda: not screen.is_running,
+                "calendar screen unmounted during in-flight mutation",
+            )
+            release_unmount_err.set()
+            await unmount_task
+            assert screen._route_disabled is False
+            assert screen._reselect_item_id is None
+            assert notifications == []
+
+            # Pre-await expected_mode mismatch in run_mutation_worker must skip factory entirely
+            stale_called = False
+
+            async def _should_not_run():
+                nonlocal stale_called
+                stale_called = True
+
+            await calendar_screen_ops.run_mutation_worker(
+                screen,
+                _should_not_run,
+                reselect_item_id=None,
+                success_message=None,
+                expected_mode="server",
+            )
+            assert stale_called is False
+    finally:
+        await client.close()
+        local.close()
+
+
+@pytest.mark.asyncio
+async def test_calendar_screen_caldav_delete_confirmation_guards_source_switch_and_unmount(
+    tmp_path,
+):
+    """CalDAV account/binding delete confirmation callbacks must no-op on source flip or unmount."""
+    from tldw_chatbook.UI.Calendar import calendar_screen_sync_ops
+    from tldw_chatbook.UI.Calendar.calendar_sync_view import (
+        AccountActionRequested,
+        BindingActionRequested,
+    )
+
+    server_deleted_accounts: list[int] = []
+    server_deleted_bindings: list[int] = []
+    local_deleted_accounts: list[int] = []
+    local_deleted_bindings: list[int] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "GET" and path == "/api/v1/calendar/calendars":
+            return httpx.Response(200, json={"items": [CALENDAR_RESPONSE], "total": 1})
+        if request.method == "GET" and path == "/api/v1/calendar/views/agenda":
+            return httpx.Response(200, json=CALENDAR_VIEW_RESPONSE)
+        if request.method == "GET" and path == "/api/v1/calendar/external/accounts":
+            return httpx.Response(
+                200,
+                json={"items": [{**EXTERNAL_ACCOUNT_RESPONSE, "id": 1}], "total": 1},
+            )
+        if request.method == "GET" and path == "/api/v1/calendar/external/accounts/1/bindings":
+            return httpx.Response(
+                200,
+                json={"items": [{**EXTERNAL_BINDING_RESPONSE, "id": 1}], "total": 1},
+            )
+        if request.method == "GET" and path == "/api/v1/calendar/external/bindings/1/sync-events":
+            return httpx.Response(200, json={"items": [], "total": 0})
+        if request.method == "DELETE" and path == "/api/v1/calendar/external/accounts/1":
+            server_deleted_accounts.append(1)
+            return httpx.Response(200, json={"deleted": True})
+        if request.method == "DELETE" and path == "/api/v1/calendar/external/bindings/1":
+            server_deleted_bindings.append(1)
+            return httpx.Response(200, json={"deleted": True})
+        return httpx.Response(404, json={"detail": "Not Found"})
+
+    client = _make_server_client(handler)
+    local = LocalCalendarService(db_path=tmp_path / "caldav_delete_race.db")
+    try:
+        async def _track_local_delete_account(account_id: int):
+            local_deleted_accounts.append(account_id)
+            return {"deleted": True}
+
+        async def _track_local_delete_binding(binding_id: int):
+            local_deleted_bindings.append(binding_id)
+            return {"deleted": True}
+
+        local.delete_external_calendar_account = _track_local_delete_account  # type: ignore[method-assign]
+        local.delete_external_calendar_binding = _track_local_delete_binding  # type: ignore[method-assign]
+
+        server = ServerCalendarService(client=client)
+        active_source = {"mode": "server"}
+        scope = CalendarScopeService(
+            local_service=local,
+            server_service=server,
+            active_source_provider=lambda: active_source["mode"],
+        )
+
+        app = _StyledCalendarTestApp(scope)
+        async with app.run_test(size=(140, 42)) as pilot:
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, CalendarScreen)
+            await pilot.press("3")
+            await _wait_for_condition(
+                pilot,
+                lambda: any(a.id == 1 for a in screen._sync_accounts),
+                "server sync accounts loaded",
+            )
+
+            # 1. Account delete confirmation opened in server mode, then flipped to local before confirm
+            screen.on_account_action_requested(AccountActionRequested("delete", 1))
+            await _wait_for_condition(
+                pilot,
+                lambda: isinstance(app.screen, ConfirmationDialog),
+                "account delete dialog opened",
+            )
+            dlg_acct = app.screen
+            assert isinstance(dlg_acct, ConfirmationDialog)
+            active_source["mode"] = "local"
+            screen._reset_for_source_change("local")
+            dlg_acct.dismiss(True)
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            assert server_deleted_accounts == []
+            assert local_deleted_accounts == []
+
+            # 2. Binding delete confirmation opened in server mode, then flipped to local before confirm
+            active_source["mode"] = "server"
+            screen._reset_for_source_change("server")
+            screen.refresh_calendar()
+            await _wait_for_condition(
+                pilot,
+                lambda: any(b.id == 1 for b in screen._sync_bindings),
+                "server sync bindings reloaded",
+            )
+            screen.on_binding_action_requested(BindingActionRequested("delete", 1))
+            await _wait_for_condition(
+                pilot,
+                lambda: isinstance(app.screen, ConfirmationDialog),
+                "binding delete dialog opened",
+            )
+            dlg_bind = app.screen
+            assert isinstance(dlg_bind, ConfirmationDialog)
+            active_source["mode"] = "local"
+            screen._reset_for_source_change("local")
+            dlg_bind.dismiss(True)
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            assert server_deleted_bindings == []
+            assert local_deleted_bindings == []
+
+            # Direct worker calls with mismatched expected_mode after flip must also no-op
+            await calendar_screen_sync_ops.execute_account_action(
+                screen, "delete", 1, expected_mode="server"
+            )
+            await calendar_screen_sync_ops.execute_binding_action(
+                screen, "delete", 1, expected_mode="server"
+            )
+            assert server_deleted_accounts == []
+            assert local_deleted_accounts == []
+            assert server_deleted_bindings == []
+            assert local_deleted_bindings == []
+
+            # 3. Capture real confirmation callbacks while mounted, then fire after unmount
+            captured_callbacks: list[object] = []
+            orig_push = app.push_screen
+
+            def _capture_push(modal, *args, callback=None, **kwargs):
+                captured_callbacks.append(callback)
+                return orig_push(modal, *args, callback=callback, **kwargs)
+
+            active_source["mode"] = "server"
+            screen._reset_for_source_change("server")
+            app.push_screen = _capture_push  # type: ignore[method-assign]
+            try:
+                screen.on_account_action_requested(AccountActionRequested("delete", 1))
+                await pilot.pause()
+                await app.pop_screen()
+                await pilot.pause()
+                screen.on_binding_action_requested(BindingActionRequested("delete", 1))
+                await pilot.pause()
+                await app.pop_screen()
+                await pilot.pause()
+            finally:
+                app.push_screen = orig_push  # type: ignore[method-assign]
+
+            # Pop CalendarScreen so Textual genuinely unmounts it while the app stays alive
+            await app.pop_screen()
+            await _wait_for_condition(
+                pilot,
+                lambda: not screen.is_running,
+                "calendar screen stopped running after pop_screen",
+            )
+            assert screen.is_running is False
+            assert len(captured_callbacks) == 2
+            for cb in captured_callbacks:
+                assert callable(cb)
+                cb(True)
+            # Direct worker execution while unmounted must also no-op
+            await calendar_screen_sync_ops.execute_account_action(
+                screen, "delete", 1, expected_mode="server"
+            )
+            await calendar_screen_sync_ops.execute_binding_action(
+                screen, "delete", 1, expected_mode="server"
+            )
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+        assert server_deleted_accounts == []
+        assert local_deleted_accounts == []
+        assert server_deleted_bindings == []
+        assert local_deleted_bindings == []
     finally:
         await client.close()
         local.close()
