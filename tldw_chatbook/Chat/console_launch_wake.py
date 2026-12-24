@@ -31,6 +31,10 @@ from tldw_chatbook.Chat.console_runtime import ensure_console_runtime
 from tldw_chatbook.Chat.console_session_settings import (
     default_console_session_settings,
 )
+from tldw_chatbook.DB.console_execution_owner import (
+    ConsoleExecutionBusy,
+    ConsoleExecutionUnavailable,
+)
 from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
 
 __all__ = [
@@ -196,7 +200,9 @@ def _ensure_launch_runtime(app: Any) -> Any:
     Returns:
         The `ConsoleChatController`, or `None` when there is no durable
         ChaChaNotes DB to key an `AgentRunsDB` off (an in-memory harness) —
-        in which case nothing could be owed in the first place.
+        in which case nothing could be owed in the first place — or when this
+        process may not run Console, usually because another window does
+        (ADR-244, TASK-48530).
     """
     runtime = ensure_console_runtime(app)
     app_config = getattr(app, "app_config", {}) or {}
@@ -222,12 +228,19 @@ def _ensure_launch_runtime(app: Any) -> Any:
     gateway = runtime.ensure_provider_gateway(
         config_provider=lambda: getattr(app, "app_config", {}) or {}
     )
-    bridge = runtime.ensure_agent_bridge(
-        store_factory=lambda: store,
-        provider_gateway_factory=lambda: gateway,
-        skills_service=getattr(app, "skills_scope_service", None),
-        native_tools_enabled_factory=lambda: lambda: _gate("native_tool_calls"),
-    )
+    try:
+        bridge = runtime.ensure_agent_bridge(
+            store_factory=lambda: store,
+            provider_gateway_factory=lambda: gateway,
+            skills_service=getattr(app, "skills_scope_service", None),
+            native_tools_enabled_factory=lambda: lambda: _gate("native_tool_calls"),
+        )
+    except (ConsoleExecutionBusy, ConsoleExecutionUnavailable) as refusal:
+        logger.info(
+            "Console cannot start in this window (exception_type={}).",
+            type(refusal).__name__,
+        )
+        return None
     if bridge is None:
         return None
     defaults = default_console_session_settings(app_config)

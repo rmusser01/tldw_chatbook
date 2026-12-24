@@ -3759,7 +3759,8 @@ class TldwCli(
         ingest restart sweeps, MCP permission store) are last-write-wins /
         accepted-but-unwarned under concurrent instances by design -- the
         owner runs concurrent instances deliberately. This is a one-time
-        advisory toast, never a lock-out.
+        advisory toast, never a lock-out. Console alone is exclusive
+        (ADR-244): its tab shows ``ConsoleUnavailableScreen`` instead.
         """
         status = getattr(self, "_instance_lock_status", None)
         if status is None or status.acquired:
@@ -3769,7 +3770,8 @@ class TldwCli(
             detail = f" (pid {status.holder_pid})"
         self.notify(
             "Another copy of tldw is already using this profile"
-            f"{detail}. Everything keeps working, but the last instance to "
+            f"{detail}. Only one window at a time can use Console; "
+            "the other tabs work in both. The last instance to "
             "change settings or permissions wins, and a restart sweep may mark "
             "the other instance's running jobs as interrupted.",
             title="Profile already open",
@@ -4272,7 +4274,10 @@ class TldwCli(
         # feature CSS exactly like an in-app navigation does.
         self._ensure_screen_owned_css(resolved_tab)
 
-        new_screen = screen_class(self)
+        if resolved_tab == TAB_CHAT:  # may be owned by another window (TASK-48530)
+            new_screen = self._create_navigation_screen(TAB_CHAT, screen_class)
+        else:
+            new_screen = screen_class(self)
         # TASK-31520: retain the initial screen exactly like a navigated-to
         # one. Without this, a reusable initial tab (chat is the default!)
         # built here was never installed, so the first navigation away

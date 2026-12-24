@@ -1044,6 +1044,13 @@ parent share this resource. The empty runtime holder and saved-history readers
 do not acquire it. Settings and retention writers share the App's owner; manual
 worktree recovery shares its bridge's owner. A lost/unsafe lease refuses writes.
 
+The Console route claims the lease before it builds `ChatScreen`
+(`UI/Screens/console_unavailable_screen.py::create_console_screen`). A refusal
+shows `ConsoleUnavailableScreen`, whose Retry claims again and keeps the
+requested navigation context; navigation never installs it as the reusable
+Console. Viewless starts (`console_launch_wake._ensure_launch_runtime`) return
+`None` on a refusal (TASK-48530).
+
 The executing App/child retains the lease through physical SQLite operations.
 Disposal releases it only after the runtime drains, change-review publisher and
 cleanup prove retirement. Bounded or failed cleanup retains the owner until

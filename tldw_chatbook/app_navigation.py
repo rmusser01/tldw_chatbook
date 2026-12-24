@@ -45,7 +45,6 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from tldw_chatbook.UI.Navigation.screen_state_store import RuntimeIdentity
 
 
-
 class NavigationMixin:
     """``TldwCli`` members moved from ``app.py`` (TASK-33011); see the module docstring."""
 
@@ -130,6 +129,10 @@ class NavigationMixin:
         """
         if screen_name == TAB_RESEARCH_WORKSPACE:
             return self._create_research_workspace_screen(screen_class)
+        if screen_name == TAB_CHAT:  # may be owned by another window (TASK-48530)
+            from .UI.Screens.console_unavailable_screen import create_console_screen
+
+            return create_console_screen(self, screen_class)
         return screen_class(self)
 
     def _reusable_navigation_screen(
@@ -195,6 +198,8 @@ class NavigationMixin:
         falls back silently to the fresh-instance lifecycle -- the screen
         simply is not cached, and the next visit constructs again.
         """
+        if getattr(screen, "console_unavailable", False) is True:
+            return  # The next visit claims Console again (TASK-48530).
         try:
             # id() in the name: a stale same-route instance can legitimately
             # outlive its cache entry (see the bounded-leak note in
@@ -1161,7 +1166,9 @@ class NavigationMixin:
 
                     # ADR-171: only successful top-level navigation is a departure;
                     # modal suspension and automatic startup never set this token.
-                    if outgoing_key == TAB_CHAT and current_tab_value != TAB_CHAT:
+                    if getattr(current_screen, "console_unavailable", False) is True:
+                        pass  # Console was never shown (TASK-48530).
+                    elif outgoing_key == TAB_CHAT and current_tab_value != TAB_CHAT:
                         self._console_manual_read_departure = getattr(
                             self, "conversation_local_marks_service", None
                         )

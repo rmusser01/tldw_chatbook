@@ -18,6 +18,13 @@ configured (the
 of the screen is ready — its placeholder reads "Ask, command, or paste
 task...".
 
+Only one window at a time can use Console for a profile. In a second window the
+tab reads **Console is open in another window**, and the other tabs keep
+working. Close the first window, then choose **Retry**: Console opens with
+whatever you had asked for, such as a chat you picked in the Library. If the tab
+reads **Console could not open its storage** instead, the profile folder is not
+private to you or cannot be read. The log names the cause.
+
 ## Layout tour
 
 ![Transcript with a selected assistant message and its action row](../images/console/action-row.svg)
@@ -105,9 +112,9 @@ message to continue.** when the request may already have gone out. The reply's
 row in the transcript shows the card's first sentence. Sending a new message
 is not blocked, and it replaces the card with the new turn.
 
-If another Console window open on the same profile is still writing the
-reply, the card reads **This reply is still being written in another Console
-window.** **Retry** and **Discard** are disabled, and the composer says
+If another running copy of the app is still writing the reply, the card reads
+**This reply is still being written in another Console window.** **Retry** and
+**Discard** are disabled, and the composer says
 **Send blocked — another window is writing a reply** (hover Send for the full
 sentence), so this window cannot send a duplicate request or discard the other
 window's reply. When the other window finishes, the card clears within about a
