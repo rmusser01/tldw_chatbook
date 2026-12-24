@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import stat
@@ -2018,6 +2019,72 @@ def _verify_rollback(journal, path, password, work_root, cancel, coverage):
         )
 
 
+def _in_place(item):
+    """Whether this artifact's recorded original lies at its live path."""
+    return item.previous is not None and _matches(
+        item.previous_metadata or item.previous,
+        item.target,
+        metadata=item.previous_metadata is not None,
+    )
+
+
+def _refuse_stray_sqlite_logs(prepared, *, logical_id=None, retiring=False):
+    """Never part an original from its own log, nor join it with another's.
+
+    SQLite replays any valid ``-wal`` or hot ``-journal`` it finds beside a
+    database, even one written for the other copy. An empty log and a ``-shm``
+    hold nothing to replay, but a program that still has the database open can
+    write to an empty log later; no check here can see that.
+
+    Args:
+        prepared: The prepared publication, with every artifact.
+        logical_id: Check only this artifact; the default checks them all.
+        retiring: Check originals about to leave their live path. The default
+            checks originals that have yet to return to it.
+
+    Raises:
+        ValueError: A non-empty log that this restore did not record lies
+            beside such a path.
+    """
+    artifacts = {item.target: item for item in prepared.artifacts}
+    for item in prepared.artifacts:
+        # A log inside a directory changes that directory, which is refused as such.
+        if (
+            logical_id not in {None, item.logical_id}
+            or item.previous is None
+            or item.previous.kind != "file"
+        ):
+            continue
+        for suffix in ("-wal", "-journal"):
+            log = item.target + suffix
+            try:
+                size = os.stat(log, follow_symlinks=False).st_size
+            except OSError as error:
+                # SQLite cannot create a log with a name too long to look up.
+                if error.errno in {errno.ENOENT, errno.ENAMETOOLONG}:
+                    continue
+                raise
+            known = artifacts.get(log)
+            # The restore may publish a file of this name itself; it moves on its own.
+            if (
+                not size
+                or known
+                and (
+                    _in_place(known)
+                    or known.candidate is not None
+                    and _matches(known.candidate, log)
+                )
+            ):
+                continue
+            # Beside an original that is in place, the log is that original's own.
+            if _in_place(item) is retiring:
+                raise ValueError(
+                    "publication_sqlite_sidecar_present"
+                    if retiring
+                    else "rollback_sqlite_sidecar_present"
+                )
+
+
 def publish_candidate(
     candidate: Path,
     plan: RestorePlan,
@@ -2116,6 +2183,8 @@ def publish_candidate(
             config_scopes=config_scopes,
         )
         journal._flush_records(parent)
+        # A log written since the interruption belongs to an original still in place.
+        _refuse_stray_sqlite_logs(prepared, retiring=True)
         for item in prepared.artifacts:
             _check_parents(item)
             state = _states(prepared, logical_id=item.logical_id)[item.logical_id]
@@ -2123,7 +2192,7 @@ def publish_candidate(
                 raise ValueError("publication_objects_changed")
             if state == "staged" and item.previous is not None:
                 _check_directory_states(prepared, journal._records(parent))
-                intent = _begin_move(journal, parent, item, "retire")
+                intent = _begin_move(journal, parent, item, "retire", prepared=prepared)
                 _retire(item)
                 _complete_move(journal, parent, prepared, intent, moved=True)
                 journal._append(
@@ -3212,7 +3281,8 @@ def _complete_move(journal, parent, prepared, intent, *, moved):
     journal._flush_records(parent)
 
 
-def _begin_move(journal, parent, item, step):
+def _begin_move(journal, parent, item, step, *, prepared=None):
+    """Record one move; ``prepared`` also checks the logs beside an original."""
     from .journal import _MoveIntent
 
     if step == "retire":
@@ -3233,6 +3303,12 @@ def _begin_move(journal, parent, item, step):
     intent = _MoveIntent.model_validate(proof)
     if _move_position(intent) != "before":
         raise ValueError("move_state_uncertain")
+    if prepared is not None:
+        # Last look: once the intent is recorded, any new neighbour refuses the
+        # move for good, while a refusal here can be retried.
+        _refuse_stray_sqlite_logs(
+            prepared, logical_id=item.logical_id, retiring=step == "retire"
+        )
     journal._append(parent, "move_intended", proof)
     journal._flush_records(parent)
     return intent

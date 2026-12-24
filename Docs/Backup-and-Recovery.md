@@ -283,15 +283,22 @@ since, or access to it declined. The app shows only a general recovery message.
    password, so this needs a saved copy of the entry.
 4. If **Finish recovery** still refuses, open **Recovery copies** again. If the **Pending
    recovery** entry is gone, recovery has ended, normally by undoing the restore and
-   bringing your previous data back. Then look beside the Calendar database,
-   `tldw_chatbook_calendar.db`, for files with the same name plus `-wal`, `-shm` or
-   `-journal`. If one is there, ask for help on the
-   [issue tracker](https://github.com/rmusser01/tldw_chatbook/issues) before you open
-   Chatbook again.
-5. If the entry is still there, keep all files as they are and ask for help in the same
-   place. One of those files beside a restored database can make **Finish recovery** refuse
-   or undo the restore. Do not move it yourself: at the wrong moment, moving it or putting
-   it back can block recovery or change your Calendar.
+   bringing your previous data back.
+5. If the entry is still there, keep all files as they are and ask for help on the
+   [issue tracker](https://github.com/rmusser01/tldw_chatbook/issues). A file with the
+   database's name plus `-wal`, `-shm` or `-journal` beside a restored database can make
+   **Finish recovery** refuse or undo the restore. Do not move it yourself: at the wrong
+   moment, moving it or putting it back can block recovery or change your Calendar.
+
+Close every other program that uses Chatbook's databases before you choose either action.
+Both refuse when a non-empty `-wal` or `-journal` file lies beside a restored database and
+Chatbook did not record it with your previous data, for example because another program
+opened that database while recovery was pending. SQLite would apply the file to your
+previous database and change it. **Finish recovery** also refuses when such a file lies
+beside a previous database that has not been replaced yet, because it can hold your newest
+changes; **Roll back interrupted replacement** normally keeps both. After a refusal your
+previous data is still there, and so is the **Pending recovery** entry. If neither action
+gets through, follow step 5.
 
 Recovery copies remain until explicit deletion. Deleting a copy removes that
 later-rollback option; the UI asks for acknowledgement and protects copies needed

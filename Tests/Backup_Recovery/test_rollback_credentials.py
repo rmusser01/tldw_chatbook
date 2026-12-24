@@ -981,7 +981,13 @@ def test_caldav_rollback_refuses_only_a_replayable_calendar_wal(
             return
         before = dict(backend.values)
         events = [row.event for row in _records(tmp_path, operation)]
-        with pytest.raises(ValueError, match="^credential_sidecar_unprocessed$"):
+        # A log beside the published copy is refused for any database (TASK-48505).
+        refusal = (
+            "rollback_sqlite_sidecar_present"
+            if wal == "published"
+            else "credential_sidecar_unprocessed"
+        )
+        with pytest.raises(ValueError, match=f"^{refusal}$"):
             _recover(tmp_path, operation)
         assert backend.values == before
         assert {path: path.read_bytes() for path in live.parent.iterdir()} == files

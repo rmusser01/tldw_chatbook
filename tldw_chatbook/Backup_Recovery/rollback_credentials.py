@@ -483,6 +483,7 @@ def _move(journal, parent, prepared, item, step, source, destination):
         _complete_move,
         _move_position,
         _move_topology,
+        _refuse_stray_sqlite_logs,
         _reverse_native_move,
     )
     from .space import require_capacity
@@ -498,6 +499,12 @@ def _move(journal, parent, prepared, item, step, source, destination):
     intent = _MoveIntent.model_validate(proof)
     if _move_position(intent) != "before":
         raise ValueError("move_state_uncertain")
+    if step in {"credential_publish", "credential_retire"}:
+        _refuse_stray_sqlite_logs(
+            prepared,
+            logical_id=item.logical_id,
+            retiring=step == "credential_retire",
+        )
     journal._append(parent, "move_intended", proof)
     journal._flush_records(parent)
     _reverse_native_move(intent)
