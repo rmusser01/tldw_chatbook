@@ -103,6 +103,8 @@ from tldw_chatbook.TTS.request_admission import (
     TTSProfileReferenceResolver,
     TTSRequestAdmissionCoordinator,
     _ResolvedTTSCloneExecutionAuthority,
+    authorize_outbound,
+    start_admitted_synthesis,
 )
 from tldw_chatbook.TTS.studio_preferences import StudioTTSPreferencesSnapshot
 
@@ -868,8 +870,9 @@ class _AdmittedTTSOperation:
             ):
                 await lease.adapter.ensure_ready()
                 if self._clone_execution is None:
-                    self._authorize_outbound(lease)
-                    response = await lease.adapter.synthesize(self._request, safe_sink)
+                    response = await start_admitted_synthesis(
+                        lease, self._request, safe_sink, self._admission_authorizer
+                    )
                 else:
                     adapter = lease.adapter
                     materializer = self._clone_materializer
@@ -947,7 +950,7 @@ class _AdmittedTTSOperation:
                         provider_revision=lease.configuration_revision,
                         applied_provider_generation=lease.applied_generation,
                     )
-                    self._authorize_outbound(lease)
+                    await authorize_outbound(lease, self._admission_authorizer)
                     response = await adapter.synthesize_clone(
                         admitted_request,
                         safe_sink,
@@ -1041,25 +1044,6 @@ class _AdmittedTTSOperation:
                 cleanup_task.add_done_callback(self._observe_cleanup)
             raise closed_error
         return managed_response, clone_evidence
-
-    def _authorize_outbound(self, lease: TTSAdapterLease) -> None:
-        authorizer = self._admission_authorizer
-        if authorizer is None:
-            return
-        adapter = lease.adapter
-        authorized = False
-        try:
-            if isinstance(adapter, TTSOutboundEndpointAdapter):
-                authorized = authorizer(
-                    lease.provider_id,
-                    adapter.admitted_outbound_endpoint(),
-                )
-        except Exception:
-            authorized = False
-        if authorized is not True:
-            raise TTSConfigurationRevisionError(
-                "TTS provider destination authorization changed"
-            )
 
     async def close(self) -> None:
         """Release an admitted operation that has not started execution."""
@@ -2376,6 +2360,17 @@ class TTSService:
             default_profile=default_profile,
             progress_sink=progress_sink,
             admission_authorizer=admission_authorizer,
+        )
+
+    @_maintenance_call
+    async def resolve_effective_voice(
+        self,
+        *,
+        default_profile: TTSDefaultProfileSelection | None = None,
+    ) -> TTSEffectiveSelectionSnapshot:
+        """Return a coherent selection for a saved voice without submitting synthesis."""
+        return await self._request_admission.resolve_effective_voice(
+            default_profile=default_profile
         )
 
     @_maintenance_call

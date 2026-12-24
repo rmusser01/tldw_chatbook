@@ -28283,3 +28283,22 @@ The same change reached a detached-recovery limit that a small upload could neve
 ### Read the created message ID from the home response
 
 During TASK-1602.16.12 the recurring Research test reported a missing message after downloading its attachments. Both native databases held the same new message and the same PNG. The test looked up the ID it had submitted. The ordinary server Chat create route allocates a server ID even when an ID is supplied, while versioned history requests have separate identity rules. The [timed exchange test](../../Tests/Sync_Interop/test_automatic_research_live.py) now reads the ID from the creation response before checking the Chatbook row and its original bytes.
+
+## Follow provider work beyond the managed response (TASK-41179, 2026-11-24)
+
+**Incident.** The article preparation selection passed 218 cases, but review
+traced two boundaries its fake response did not exercise: audio.cpp collected
+and copied a response before the article budget saw it, and the legacy host
+could wait for its operation lock after the outbound authorization had passed.
+Source retirement in that wait could still precede a real provider call.
+
+**What to do.** Trace allocation and submission through the actual producer and
+lazy host, including work before a managed response is returned. Put race
+barriers at the real lock/start and commit boundaries. A bounded consumer and
+an admission callback do not establish a bounded or still-authorized producer.
+
+The subsequent real OpenAI smoke also exposed a WAV fixture gap: both streamed
+length fields were `0xffffffff`, although the received mono PCM payload was
+finite and frame-aligned. Finite-header fixtures had hidden that rejection.
+Record numeric header sizes and physical frame bounds, preserve truncated and
+partial-frame negative controls, and verify the uninstrumented provider path.

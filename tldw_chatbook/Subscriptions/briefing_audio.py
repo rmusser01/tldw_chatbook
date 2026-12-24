@@ -188,6 +188,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import wave
 from collections.abc import Mapping
 from contextlib import contextmanager
@@ -300,6 +301,9 @@ class TurnSynthesisError(RuntimeError):
     """
 
 
+_SENTENCE_END = re.compile(r"[.!?…][\"'”’)\]]*(?=\s)|[。！？][”’」』）]*")
+
+
 def _hard_split_piece(piece: str) -> list[str]:
     """Force `piece` under `MAX_TURN_CHARS`, splitting whitespace-blind text.
 
@@ -318,33 +322,40 @@ def _hard_split_piece(piece: str) -> list[str]:
     Returns:
         `[piece]` unchanged when already at or under `MAX_TURN_CHARS`.
         Otherwise, `piece` cut into consecutive windows of at most
-        `MAX_TURN_CHARS` characters each: a cut prefers the last whitespace
-        character in the back half of each window (so an ordinary word is
-        not sliced mid-token when a break is available), falling back to a
-        hard cut at exactly `MAX_TURN_CHARS` when no whitespace exists in
-        that window at all.
+        `MAX_TURN_CHARS` characters each: a cut prefers the last sentence end
+        in the back half of each window, then the last whitespace character
+        there (so an ordinary word is not sliced mid-token when a break is
+        available), falling back to a hard cut at exactly `MAX_TURN_CHARS`
+        when that window has neither.
     """
     if len(piece) <= MAX_TURN_CHARS:
         return [piece]
 
     pieces: list[str] = []
-    remaining = piece
+    start = 0
     search_floor = MAX_TURN_CHARS // 2
-    while len(remaining) > MAX_TURN_CHARS:
-        window = remaining[:MAX_TURN_CHARS]
-        break_at = None
-        for index in range(len(window) - 1, search_floor, -1):
-            if window[index].isspace():
-                break_at = index
-                break
-        if break_at is not None:
-            pieces.append(remaining[:break_at].rstrip())
-            remaining = remaining[break_at:].lstrip()
+    while len(piece) - start > MAX_TURN_CHARS:
+        stop = start + MAX_TURN_CHARS
+        ends = [
+            match.end()
+            for match in _SENTENCE_END.finditer(piece, start + search_floor, stop)
+        ]
+        if ends:
+            stop = ends[-1]
         else:
-            pieces.append(window)
-            remaining = remaining[MAX_TURN_CHARS:]
-    if remaining:
-        pieces.append(remaining)
+            for index in range(stop - 1, start + search_floor, -1):
+                if piece[index].isspace():
+                    stop = index
+                    break
+        if stop < start + MAX_TURN_CHARS:
+            pieces.append(piece[start:stop].rstrip())
+            while stop < len(piece) and piece[stop].isspace():
+                stop += 1
+        else:
+            pieces.append(piece[start:stop])
+        start = stop
+    if start < len(piece):
+        pieces.append(piece[start:])
     return pieces
 
 
