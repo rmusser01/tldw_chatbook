@@ -45,7 +45,7 @@ The Watchlists Runs tab offers Re-run only for a failed run whose failure can be
 - `test_new_rows_keep_the_selected_runs_action_buttons` covers four runs. Without the fix the running, completed and non-retryable cases fail; the retryable case passed before and still does.
 - `test_local_rerun_uses_source_id_and_inert_name` and `test_server_rerun_uses_job_id_and_display_name` pressed Re-run on runs with no failed status, which only worked because of this defect. They now use a retryable failed run.
 
-**Not covered.** When a run finishes while it is selected, the once-a-second progress update (`apply_run_progress`) repaints the row and the detail but not the buttons, so Cancel stays available until the next redraw. That is a separate path and was left alone.
+**Not covered.** The once-a-second progress update (`apply_run_progress`) also left the buttons stale when a selected run finished. That is a different path and has its own task.
 
 **Files.** `tldw_chatbook/UI/Watchlists_Modules/runs_pane.py`, `Tests/Watchlists/test_watchlists_runs_pane.py`. The User Guide already describes this behaviour.
 <!-- SECTION:NOTES:END -->

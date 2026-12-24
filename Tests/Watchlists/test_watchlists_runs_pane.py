@@ -402,6 +402,56 @@ async def test_new_rows_keep_the_selected_runs_action_buttons(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("updated_id", "status", "failure_category", "can_cancel", "can_rerun"),
+    [
+        ("run-1", "completed", None, False, False),
+        ("run-1", "failed", "connection_failure", False, True),
+        ("run-1", "failed", "invalid_feed", False, False),
+        # Another run finishing says nothing about the selected one.
+        ("run-2", "failed", "connection_failure", True, False),
+    ],
+)
+async def test_a_progress_update_repaints_the_selected_runs_action_buttons(
+    updated_id: str,
+    status: str,
+    failure_category: str | None,
+    can_cancel: bool,
+    can_rerun: bool,
+) -> None:
+    """A run that finishes while selected must not leave Cancel armed."""
+    runs = [
+        {"id": run_id, "source_id": f"source-{run_id}", "status": "running"}
+        for run_id in ("run-1", "run-2")
+    ]
+    app = RunsPaneHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        pane = app.query_one(RunsPane)
+        pane.runs = runs
+        await pilot.pause()
+        pane.select_run_by_id("run-1")
+        await pilot.pause()
+        cancel = pane.query_one("#runs-cancel-button", Button)
+        rerun = pane.query_one("#runs-rerun-button", Button)
+        assert (cancel.disabled, rerun.disabled) == (False, True)
+
+        stats = {"failure_category": failure_category} if failure_category else {}
+        pane.apply_run_progress(
+            {
+                "id": updated_id,
+                "source_id": f"source-{updated_id}",
+                "status": status,
+                "stats": stats,
+            }
+        )
+        await pilot.pause()
+
+        # The same widgets: a tick must not rebuild the table under the cursor.
+        assert pane.query_one("#runs-cancel-button", Button) is cancel
+        assert (cancel.disabled, rerun.disabled) == (not can_cancel, not can_rerun)
+
+
+@pytest.mark.asyncio
 async def test_runs_pane_paints_busy_rerun_and_check_now_in_place():
     app = RunsPaneHarness()
     async with app.run_test(size=(120, 40)) as pilot:

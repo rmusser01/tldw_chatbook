@@ -677,9 +677,9 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
         assign the `selected_run` reactive normally: this is the SAME run
         progressing, not a new selection, and `watch_selected_run` would post
         `RunSelected`, wipe the detail and restart the poll. `set_reactive`
-        updates the value with the watcher suppressed, and the two things that
-        genuinely change -- the row's cells and the stats block -- are
-        repainted directly.
+        updates the value with the watcher suppressed, and the things that
+        genuinely change -- the row's cells, the stats block and the action
+        buttons -- are repainted directly.
 
         Args:
             run: The freshly-read record for a run already in `runs`.
@@ -697,6 +697,7 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
         if selected is not None and str(selected.get("id") or "") == key:
             self.set_reactive(RunsPane.selected_run, run)
             self._update_detail_stats(run)
+            self._update_action_buttons()
 
     def _refresh_run_row(self, run: dict[str, Any]) -> None:
         """Repaint one run's row cells in place, keeping its highlight."""
