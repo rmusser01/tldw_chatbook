@@ -3941,31 +3941,6 @@ def _read_staged_credential_file(candidate: Path, *, max_bytes: int) -> bytes | 
     )
 
 
-def _copy_staged_credential_file(candidate: Path, destination: Path) -> bool:
-    """Stream a native-held staged database to a new private staged file.
-
-    Unlike the text helpers this has no 16 MiB limit. False selects ordinary
-    staging I/O. After an error the caller must remove ``destination``.
-    """
-    scope = getattr(_local, "capture_scope", None)
-    if scope is None:
-        return False
-    from .staging import _copy
-
-    selected, before = _staged_credential_path(scope, candidate)
-    target, occupied = _staged_credential_path(scope, destination, allow_missing=True)
-    if occupied is not None:
-        raise bootstrap.RecoveryRequired("capture_target_changed")
-    size, _ = _copy(selected, target, threading.Event())
-    _, after = _staged_credential_path(scope, selected)
-    if size != before.st_size or scope._sqlite_identity(
-        before
-    ) != scope._sqlite_identity(after):
-        raise bootstrap.RecoveryRequired("capture_target_changed")
-    _staged_credential_path(scope, target)
-    return True
-
-
 def _write_staged_credential_file(candidate: Path, data: str) -> bool:
     """Write private staged text under capture authority, preserving sources."""
     scope = getattr(_local, "capture_scope", None)

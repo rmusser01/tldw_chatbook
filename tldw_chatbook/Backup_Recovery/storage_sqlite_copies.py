@@ -390,3 +390,28 @@ def _preview_source_state(self, source):
         # the source or guesses a committed image from an incomplete copy.
         raise ValueError("preview_sqlite_unavailable")
     return tuple(result)
+
+
+def _copy_staged_credential_file(candidate: host.Path, destination: host.Path) -> bool:
+    """Stream a native-held staged database to a new private staged file.
+
+    Unlike the text helpers this has no 16 MiB limit. False selects ordinary
+    staging I/O. After an error the caller must remove ``destination``.
+    """
+    scope = getattr(host._local, "capture_scope", None)
+    if scope is None:
+        return False
+    from .staging import _copy
+
+    selected, before = host._staged_credential_path(scope, candidate)
+    target, occupied = host._staged_credential_path(
+        scope, destination, allow_missing=True
+    )
+    if occupied is not None:
+        raise host.bootstrap.RecoveryRequired("capture_target_changed")
+    size, _ = _copy(selected, target, host.threading.Event())
+    _, after = host._staged_credential_path(scope, selected)
+    if size != before.st_size or _sqlite_identity(before) != _sqlite_identity(after):
+        raise host.bootstrap.RecoveryRequired("capture_target_changed")
+    host._staged_credential_path(scope, target)
+    return True

@@ -965,7 +965,7 @@ def _rewrite_caldav_db_refs(
     from tldw_chatbook.Utils.private_paths import open_private_binary
 
     from .sqlite_validation import _installed_owner, validate_candidate
-    from .storage_admission import _copy_staged_credential_file
+    from .storage_sqlite_copies import _copy_staged_credential_file
 
     staging = Path(staging)
     db_path = _staged_path(staging, db_path)
