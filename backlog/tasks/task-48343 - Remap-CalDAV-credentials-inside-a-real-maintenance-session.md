@@ -51,7 +51,7 @@ Reason: The rewrite joins the existing capture-scope contract; no change to stor
 
 **Order.** This lands after TASK-48342. Without its guard, a working remap lets a restored WAL replay over the remapped row and point the account at the old slot. Its test cases for an empty WAL now run the real remap to `rolled_back` instead of stopping at a stub, and a calendar without a WAL is covered too.
 
-**Also, from the reviews of both changes.** The WAL guard uses one no-follow stat, and the recovery guide names the keyring entry to put back.
+**Also, from the reviews of both changes.** The WAL guard uses one no-follow stat, and the recovery guide names the keyring entry to put back. The guide also says when leftover SQLite files beside the calendar must stay (nothing replaced yet: Finish retires them, and refuses if they were moved) and when to move them (beside a restored calendar they make Finish refuse or undo the restore).
 
 **Files.** `tldw_chatbook/Backup_Recovery/storage_sqlite_copies.py`, `tldw_chatbook/Backup_Recovery/credentials.py`, `tldw_chatbook/Backup_Recovery/rollback_credentials.py`, `Docs/Backup-and-Recovery.md`, `Tests/Backup_Recovery/test_rollback_credentials.py`, `Tests/Backup_Recovery/test_staged_credential_admission.py`, `Tests/Calendar/test_local_caldav_db_and_recovery.py`.
 <!-- SECTION:NOTES:END -->

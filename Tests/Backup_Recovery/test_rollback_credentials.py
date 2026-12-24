@@ -176,11 +176,11 @@ def _interrupted(tmp_path, monkeypatch, helper, *, second=False):
         yield case, store, backend, targets, original, pending[0]["operation_id"]
 
 
-def _recover(tmp_path, operation):
+def _recover(tmp_path, operation, action="rollback"):
     return replacement.recover_replacement(
         operation,
         control_root=tmp_path / "control",
-        action="rollback",
+        action=action,
         rollback_password=b"rollback",
         cancel=Event(),
     )
@@ -972,6 +972,45 @@ def test_caldav_rollback_refuses_only_a_replayable_calendar_wal(
         assert backend.values == before
         assert {path: path.read_bytes() for path in live.parent.iterdir()} == files
         assert [row.event for row in _records(tmp_path, operation)] == events
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_finish_before_publication_needs_the_calendar_wal_in_place(
+    tmp_path, monkeypatch, helper_resource_root, moved
+):
+    """Docs/Backup-and-Recovery.md: leave these files alone until Finish has run."""
+    with _caldav_case(
+        tmp_path,
+        monkeypatch,
+        helper_resource_root,
+        lambda source: _leave_calendar_wal(source, "frames"),
+    ) as (_plan, backend, live, replace):
+
+        def stopped(*args, **kwargs):
+            raise KeyboardInterrupt("replacement interrupted")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(publication, "publish_candidate", stopped)
+            with pytest.raises(KeyboardInterrupt):
+                replace()
+        pending, _ = bootstrap._records(tmp_path / "bootstrap")
+        operation = pending[0]["operation_id"]
+        # The guide tells the reader to recognise this state by this name.
+        assert _records(tmp_path, operation)[-1].event == "rollback_verified"
+        old = backend.values[_CALDAV_KEY]
+        backend.values[_CALDAV_KEY] = "someone-elses-new-secret"
+        with pytest.raises(ValueError, match="^credential_sidecar_unprocessed$"):
+            _recover(tmp_path, operation)
+        # This backup holds the same password, so Finish needs the old entry back.
+        backend.values[_CALDAV_KEY] = old
+        if moved:
+            for suffix in ("-wal", "-shm"):
+                Path(str(live) + suffix).rename(tmp_path / ("moved" + suffix))
+            with pytest.raises(ValueError, match="^target_changed$"):
+                _recover(tmp_path, operation, "finish")
+        else:
+            assert _recover(tmp_path, operation, "finish") == "committed"
+            assert not Path(str(live) + "-wal").exists()
 
 
 @pytest.mark.parametrize(
