@@ -165,3 +165,88 @@
     height: auto;
     margin-top: $ds-space-stack;
 }
+
+.calendar-mirror-dialog {
+    width: $ds-size-96;
+    max-width: $ds-percent-95;
+    max-height: $ds-percent-90;
+}
+
+.calendar-mirror-title {
+    height: $ds-height-auto;
+    color: $ds-text-primary;
+    text-style: $ds-text-strong;
+    margin-bottom: $ds-space-stack;
+}
+
+.calendar-mirror-summary {
+    height: $ds-height-auto;
+    color: $ds-text-muted;
+    margin-bottom: $ds-space-stack;
+}
+
+.calendar-mirror-status {
+    height: $ds-height-auto;
+    color: $ds-status-ready-readable;
+    margin-bottom: $ds-space-stack;
+}
+
+.calendar-mirror-resume-banner {
+    height: $ds-height-auto;
+    padding: $ds-space-inset;
+}
+
+.calendar-mirror-list {
+    height: $ds-height-auto;
+    max-height: $ds-size-20;
+    min-height: $ds-size-6;
+    border: solid $ds-grid-line;
+    background: $ds-surface-raised;
+    padding: $ds-space-inset;
+    margin-top: $ds-space-stack;
+    margin-bottom: $ds-space-stack;
+}
+
+.calendar-mirror-section-heading {
+    height: $ds-height-auto;
+    color: $ds-text-primary;
+    text-style: $ds-text-strong;
+    margin-top: $ds-space-stack;
+}
+
+.calendar-mirror-row {
+    height: $ds-height-auto;
+    color: $ds-text-primary;
+    margin-bottom: $ds-space-0;
+}
+
+.calendar-mirror-conflict {
+    height: $ds-height-auto;
+    padding: $ds-space-0 $ds-space-inset;
+    margin-top: $ds-space-stack;
+    border-left: thick $ds-status-warning;
+    background: $ds-surface-panel;
+}
+
+.calendar-mirror-conflict-title {
+    height: $ds-height-auto;
+    color: $ds-status-warning-readable;
+    text-style: $ds-text-strong;
+}
+
+.calendar-mirror-conflict-detail {
+    height: $ds-height-auto;
+    color: $ds-text-muted;
+}
+
+.calendar-mirror-conflict-btn {
+    width: $ds-width-auto;
+    min-width: $ds-control-action-min-width;
+    height: $ds-control-height-compact;
+    margin-top: $ds-space-stack;
+}
+
+.calendar-mirror-actions {
+    height: $ds-height-auto;
+    margin-top: $ds-space-stack;
+}

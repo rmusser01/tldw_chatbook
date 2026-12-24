@@ -698,6 +698,37 @@ def action_open_linked(screen: CalendarScreen) -> None:
     screen.post_message(NavigateToScreen(tab_id, context))
 
 
+def open_mirror_modal(screen: CalendarScreen) -> None:
+    """Open CalendarMirrorModal when a companion server is configured."""
+    if not screen._is_server_configured():
+        return
+    owner = screen._app_owner()
+    mirror_service: Any | None = None
+    if owner is not None:
+        try:
+            mirror_service = owner.calendar_mirror_service
+        except AttributeError:
+            mirror_service = None
+    if mirror_service is None:
+        screen.notify(
+            "Calendar mirror service is unavailable.",
+            severity="warning",
+            markup=False,
+        )
+        return
+
+    from tldw_chatbook.UI.Calendar.calendar_mirror_modal import CalendarMirrorModal
+
+    def _on_dismiss(applied: bool | None) -> None:
+        if applied is True and screen.is_mounted:
+            screen.refresh_calendar()
+
+    screen.app.push_screen(
+        CalendarMirrorModal(mirror_service=mirror_service),
+        callback=_on_dismiss,
+    )
+
+
 # -- error translation -------------------------------------------------------
 
 
