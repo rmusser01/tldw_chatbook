@@ -917,6 +917,8 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Utils/secure_temp_files.py | create_secure_temp_file | write | 1 | generic_boundary | generic |
 | tldw_chatbook/Utils/secure_temp_files.py | secure_delete_file | open | 1 | generic_boundary | generic |
 | tldw_chatbook/Utils/secure_temp_files.py | secure_delete_file | write | 1 | generic_boundary | generic |
+| tldw_chatbook/Utils/text_selection_crash_guard.py | _TerminalOutput._until_gone | open | 1 | process_artifact | process; `os.devnull` in place of a terminal that is gone (TASK-48440) |
+| tldw_chatbook/Utils/text_selection_crash_guard.py | _TerminalOutput.write | write | 1 | process_artifact | process-transport |
 | tldw_chatbook/Utils/ui_responsiveness_artifacts.py | write_responsiveness_artifacts | mkdir | 1 | diagnostics | diagnostics |
 | tldw_chatbook/Utils/ui_responsiveness_artifacts.py | write_responsiveness_artifacts | write_text | 5 | diagnostics | diagnostics |
 | tldw_chatbook/Video_Generation/video_store.py | VideoStore._atomic_publish | mkdir | 1 | process_artifact | process |

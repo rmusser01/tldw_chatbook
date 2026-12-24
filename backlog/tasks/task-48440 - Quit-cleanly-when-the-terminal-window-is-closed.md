@@ -58,6 +58,7 @@ A hangup now takes the same bounded quit as SIGTERM.
 - Same file: the Linux kernel sends a SIGCONT along with its SIGHUP, and Textual answers it by starting its output and input threads again. In a quit, the new input thread kept the process alive until the deadline, or the failed start cut the wait for the last threads short. The driver no longer starts again once a quit was requested, unless SIGTSTP had stopped the app: its quit needs a new output thread.
 - `cli.py`: a quit that was to restart the app for a restore no longer restarts it after a termination signal. This holds for SIGTERM and SIGINT too.
 - `Docs/User_Guide/console.md`: what closing the terminal does.
+- `backlog/docs/backup-recovery-owner-inventory.md`: rows for the terminal write and the opening of `os.devnull`. Neither writes user data.
 
 Checked in the real app on macOS (tmux 3.6a, scratch profile, fake model server, load about 120), 2026-12-23, on dev acb876154a. The second row and the app that owns its terminal were repeated with the final code on the branch's own base, dev e476f17315, with the same result after 28 s and 24 s:
 
