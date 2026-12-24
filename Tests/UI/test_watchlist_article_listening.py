@@ -1092,7 +1092,7 @@ async def test_manual_fixture_joins_complete_tts_shutdown(monkeypatch, tmp_path)
     from contextlib import nullcontext
 
     from Tests.UI import native_watchlist_article_listening as helper
-    from tldw_chatbook import config
+    from tldw_chatbook import app_article_listening, config
 
     calls = []
 
@@ -1115,7 +1115,10 @@ async def test_manual_fixture_joins_complete_tts_shutdown(monkeypatch, tmp_path)
         )
     )
     service = SimpleNamespace(store=store, close=close_listening)
-    watchlists = SimpleNamespace(listening=service, subscriptions_db=db)
+    watchlists = SimpleNamespace(subscriptions_db=db)
+    monkeypatch.setattr(
+        app_article_listening, "install_article_listening", lambda app, db: service
+    )
     monkeypatch.setattr(config, "get_cli_config_path", lambda: tmp_path / "config.toml")
     monkeypatch.setattr(config, "get_user_data_dir", lambda: tmp_path)
     set_app_global(

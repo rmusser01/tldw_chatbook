@@ -25,6 +25,7 @@ async def exercise(root, mode):
     logger.remove()
     logging.disable(logging.CRITICAL)
     from tldw_chatbook.app import TldwCli
+    from tldw_chatbook.app_article_listening import install_article_listening
     from tldw_chatbook.Subscriptions.article_listening_models import (
         FrozenVoice,
         GeneratedArticleAudio,
@@ -37,8 +38,9 @@ async def exercise(root, mode):
     from tldw_chatbook.Subscriptions.article_listening_lease import ListeningLease
 
     app = TldwCli()
-    service = app.services.watchlists.listening
     db = app.subscriptions_db
+    # The app installs this after its first screen, which this probe never draws.
+    service = install_article_listening(app, db)
     if not db.db_path.resolve().is_relative_to(
         root
     ) or not get_user_data_dir().resolve().is_relative_to(root):

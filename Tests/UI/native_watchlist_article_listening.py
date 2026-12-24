@@ -49,6 +49,7 @@ def _retained_tone(frequency):
 
 async def _prepare_private_profile(root, *, verify_only):
     from tldw_chatbook.app import TldwCli
+    from tldw_chatbook.app_article_listening import install_article_listening
     from tldw_chatbook.config import (
         get_cli_config_path,
         get_cli_setting,
@@ -62,8 +63,10 @@ async def _prepare_private_profile(root, *, verify_only):
     assert selector.resolve().is_relative_to(root)
     assert data_root.resolve().is_relative_to(root)
     app = TldwCli()
-    db, service = app.subscriptions_db, app.services.watchlists.listening
-    assert db.db_path.resolve().is_relative_to(root) and service is not None
+    db = app.subscriptions_db
+    # The app installs this after its first screen, which this step never draws.
+    service = install_article_listening(app, db)
+    assert db.db_path.resolve().is_relative_to(root)
     assert app.services.watchlists.subscriptions_db is db
     try:
         # Same immutable selector and DB authorization as the native crash fixture.
