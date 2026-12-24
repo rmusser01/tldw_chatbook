@@ -965,6 +965,7 @@ def _rewrite_caldav_db_refs(
     from tldw_chatbook.Utils.private_paths import open_private_binary
 
     from .sqlite_validation import _installed_owner, validate_candidate
+    from .storage_sqlite_copies import _copy_staged_credential_file
 
     staging = Path(staging)
     db_path = _staged_path(staging, db_path)
@@ -992,17 +993,18 @@ def _rewrite_caldav_db_refs(
             raise ValueError("credential_reference_changed")
     destination = staging / (".credential-" + uuid4().hex + ".sqlite")
     try:
-        with open_private_binary(db_path) as opened:
-            if not opened.result.verified_private:
-                raise ValueError("credential_staging_required")
-            fd = os.open(
-                destination,
-                os.O_CREAT | os.O_EXCL | os.O_WRONLY,
-                0o600,
-            )
-            with os.fdopen(fd, "wb") as out_stream:
-                while chunk := opened.stream.read(1024 * 1024):
-                    out_stream.write(chunk)
+        if not _copy_staged_credential_file(db_path, destination):
+            with open_private_binary(db_path) as opened:
+                if not opened.result.verified_private:
+                    raise ValueError("credential_staging_required")
+                fd = os.open(
+                    destination,
+                    os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+                    0o600,
+                )
+                with os.fdopen(fd, "wb") as out_stream:
+                    while chunk := opened.stream.read(1024 * 1024):
+                        out_stream.write(chunk)
         with closing(
             connect_private_sqlite("recovery.credentials", destination, must_exist=True)
         ) as output:

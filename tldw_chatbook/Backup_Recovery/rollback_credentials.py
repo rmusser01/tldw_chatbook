@@ -163,7 +163,11 @@ def _has_replayable_wal(target: Path, artifacts) -> bool:
         True when a non-empty WAL is retained for ``target`` or lies beside it.
     """
     live = Path(str(target) + "-wal")
-    return (live.exists() and live.stat().st_size > 0) or any(
+    try:
+        size = os.stat(live, follow_symlinks=False).st_size
+    except FileNotFoundError:
+        size = 0
+    return size > 0 or any(
         Path(item.target) == live and item.previous is not None and item.previous.size
         for item in artifacts
     )

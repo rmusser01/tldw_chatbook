@@ -176,11 +176,11 @@ def _interrupted(tmp_path, monkeypatch, helper, *, second=False):
         yield case, store, backend, targets, original, pending[0]["operation_id"]
 
 
-def _recover(tmp_path, operation):
+def _recover(tmp_path, operation, action="rollback"):
     return replacement.recover_replacement(
         operation,
         control_root=tmp_path / "control",
-        action="rollback",
+        action=action,
         rollback_password=b"rollback",
         cancel=Event(),
     )
@@ -772,8 +772,7 @@ def _leave_calendar_wal(source, wal):
             # cannot notice this change.
             "c.execute(\"UPDATE external_calendar_accounts SET display_name='WAL-only'\"); "
             "c.commit(); "
-            "mode={'empty':'TRUNCATE','published_empty':'TRUNCATE',"
-            "'checkpointed':'PASSIVE'}.get(sys.argv[2]); "
+            "mode={'empty':'TRUNCATE','checkpointed':'PASSIVE'}.get(sys.argv[2]); "
             "mode and c.execute(f'PRAGMA wal_checkpoint({mode})').fetchone(); "
             "os._exit(0)",
             str(source),
@@ -784,31 +783,14 @@ def _leave_calendar_wal(source, wal):
     )
     for suffix in ("", "-wal", "-shm"):
         Path(str(source) + suffix).chmod(0o600)
-    assert bool(Path(str(source) + "-wal").stat().st_size) is ("empty" not in wal)
+    assert bool(Path(str(source) + "-wal").stat().st_size) is (wal != "empty")
 
 
-@pytest.mark.parametrize(
-    "wal",
-    [
-        "frames",
-        "checkpointed",
-        "empty",
-        "unmoved",
-        "published",
-        "published_empty",
-        "same_slot",
-    ],
-)
-def test_caldav_rollback_refuses_a_replayable_calendar_wal(
-    tmp_path, monkeypatch, helper_resource_root, wal
-):
-    """TASK-48342: SQLite would replay the WAL over the remapped account row.
+@contextmanager
+def _caldav_case(tmp_path, monkeypatch, helper, leave=None):
+    """Prepare a Replace of a profile holding a live CalDAV account.
 
-    By default the WAL is retained with the original, under an unrelated hashed
-    name. ``unmoved`` appears after preparation, beside the original that was not
-    moved yet. ``published`` appears beside the published replacement, where
-    rollback puts the original back; ``published_empty`` is the same, but harmless.
-    ``same_slot`` needs no remap, so its WAL must not stop the rollback.
+    ``leave`` may change the closed calendar before the profile is captured.
     """
     from types import SimpleNamespace
 
@@ -819,7 +801,7 @@ def test_caldav_rollback_refuses_a_replayable_calendar_wal(
     from tldw_chatbook.Backup_Recovery.staging import stage_restore
     from tldw_chatbook.Calendar_Interop.local_calendar_db import LocalCalendarDB
 
-    monkeypatch.setattr(crypto, "_package_resource_root", lambda: helper_resource_root)
+    monkeypatch.setattr(crypto, "_package_resource_root", lambda: helper)
     backend = _FakeCalDavKeyring()
     backend.values[_CALDAV_KEY] = "captured-old-secret"
     monkeypatch.setattr(
@@ -838,8 +820,8 @@ def test_caldav_rollback_refuses_a_replayable_calendar_wal(
             secret_ref=_CALDAV_REF,
         )
         store.close()
-        if wal != "unmoved" and not wal.startswith("published"):
-            _leave_calendar_wal(source, wal)
+        if leave is not None:
+            leave(source)
         key = "profile:profile:calendar.local"
         return (
             StorageItem(
@@ -871,6 +853,81 @@ def test_caldav_rollback_refuses_a_replayable_calendar_wal(
         )
         candidate = stage_restore(archive, plan, tmp_path / "reviewed", Event())
 
+        def replace():
+            return replacement.replace(
+                plan,
+                candidate,
+                control_root=tmp_path / "control",
+                rollback_password=b"rollback",
+                cancel=Event(),
+            )
+
+        live = next(
+            item.path for item in plan.target.items if item.owner == "calendar.local"
+        )
+        yield plan, backend, live, replace
+
+
+def _assert_caldav_remapped(backend, live, name="WAL-only"):
+    with closing(sqlite3.connect(f"file:{live}?mode=ro", uri=True)) as db:
+        rows = db.execute(
+            "SELECT secret_ref, display_name FROM external_calendar_accounts"
+        ).fetchall()
+    ((ref, found),) = rows
+    assert re.fullmatch(r"caldav:recovery_[0-9a-f]{32}", ref)
+    assert found == name
+    assert backend.values == {
+        _CALDAV_KEY: "someone-elses-new-secret",
+        (_CALDAV_KEY[0], ref): "captured-old-secret",
+    }
+
+
+@pytest.mark.parametrize(
+    "wal",
+    [
+        "none",
+        "frames",
+        "checkpointed",
+        "empty",
+        "unmoved",
+        "published",
+        "published_empty",
+        "same_slot",
+    ],
+)
+def test_caldav_rollback_refuses_only_a_replayable_calendar_wal(
+    tmp_path, monkeypatch, helper_resource_root, wal
+):
+    """TASK-48342: SQLite would replay the WAL over the remapped account row.
+
+    By default the WAL is retained with the original, under an unrelated hashed
+    name. ``unmoved`` appears after preparation, beside the original that was not
+    moved yet. ``published`` appears beside the published replacement, where
+    rollback puts the original back; ``published_empty`` is the same, but harmless.
+    ``same_slot`` needs no remap, so its WAL must not stop the rollback.
+    ``none``, ``empty`` and ``published_empty`` run the whole remap (TASK-48343).
+    """
+    late = wal == "unmoved" or wal.startswith("published")
+
+    def leave(source):
+        if wal == "empty":
+            # Free pages push the file past the 16 MiB staged-text limit. One case
+            # is enough: every copy of this file stays in the temp folder.
+            with closing(sqlite3.connect(source)) as db:
+                db.execute("CREATE TABLE pad(value)")
+                db.execute("INSERT INTO pad VALUES (zeroblob(?))", (17 * 1024**2,))
+                db.execute("DROP TABLE pad")
+                db.commit()
+        _leave_calendar_wal(source, wal)
+        assert wal != "empty" or source.stat().st_size > 16 * 1024**2
+
+    with _caldav_case(
+        tmp_path,
+        monkeypatch,
+        helper_resource_root,
+        None if late or wal == "none" else leave,
+    ) as (_plan, backend, live, replace):
+
         def stopped(*args, **kwargs):
             raise KeyboardInterrupt("replacement interrupted")
 
@@ -878,17 +935,12 @@ def test_caldav_rollback_refuses_a_replayable_calendar_wal(
             step = "publish_candidate" if wal == "unmoved" else "finalize_candidate"
             patch.setattr(publication, step, stopped)
             with pytest.raises(KeyboardInterrupt):
-                replacement.replace(
-                    plan,
-                    candidate,
-                    control_root=tmp_path / "control",
-                    rollback_password=b"rollback",
-                    cancel=Event(),
-                )
-        live = next(
-            item.path for item in plan.target.items if item.owner == "calendar.local"
-        )
-        if wal == "unmoved" or wal.startswith("published"):
+                replace()
+        if wal == "published_empty":
+            # A real process would also rewrite the published calendar, which the
+            # rollback then refuses for its own reasons.
+            Path(str(live) + "-wal").touch(mode=0o600)
+        elif late:
             _leave_calendar_wal(live, wal)
         files = {path: path.read_bytes() for path in live.parent.iterdir()}
         pending, _ = bootstrap._records(tmp_path / "bootstrap")
@@ -904,19 +956,105 @@ def test_caldav_rollback_refuses_a_replayable_calendar_wal(
             return
         # The old slot changed, so this rollback must remap the account.
         backend.values[_CALDAV_KEY] = "someone-elses-new-secret"
+        if wal in {"none", "empty", "published_empty"}:
+            assert _recover(tmp_path, operation) == "rolled_back"
+            name = "WAL-only" if wal == "empty" else "Work"
+            _assert_caldav_remapped(backend, live, name)
+            assert _records(tmp_path, operation)[-1].event == "rolled_back"
+            assert bootstrap.startup_permission(
+                tmp_path / "live" / "config.toml", tmp_path / "bootstrap"
+            )[0]
+            return
         before = dict(backend.values)
         events = [row.event for row in _records(tmp_path, operation)]
-
-        def mapped(*args, **kwargs):
-            raise RuntimeError("original accepted for remapping")
-
-        monkeypatch.setattr(credentials, "_rewrite_caldav_db_refs", mapped)
-        with (
-            pytest.raises(ValueError, match="^credential_sidecar_unprocessed$")
-            if "empty" not in wal
-            else pytest.raises(RuntimeError, match="^original accepted")
-        ):
+        with pytest.raises(ValueError, match="^credential_sidecar_unprocessed$"):
             _recover(tmp_path, operation)
         assert backend.values == before
         assert {path: path.read_bytes() for path in live.parent.iterdir()} == files
         assert [row.event for row in _records(tmp_path, operation)] == events
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_finish_before_publication_needs_the_calendar_wal_in_place(
+    tmp_path, monkeypatch, helper_resource_root, moved
+):
+    """Docs/Backup-and-Recovery.md: never tell the reader to move these files."""
+    with _caldav_case(
+        tmp_path,
+        monkeypatch,
+        helper_resource_root,
+        lambda source: _leave_calendar_wal(source, "frames"),
+    ) as (_plan, backend, live, replace):
+
+        def stopped(*args, **kwargs):
+            raise KeyboardInterrupt("replacement interrupted")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(publication, "publish_candidate", stopped)
+            with pytest.raises(KeyboardInterrupt):
+                replace()
+        pending, _ = bootstrap._records(tmp_path / "bootstrap")
+        operation = pending[0]["operation_id"]
+        # The guide tells the reader to recognise this state by this name.
+        assert _records(tmp_path, operation)[-1].event == "rollback_verified"
+        backend.values[_CALDAV_KEY] = "someone-elses-new-secret"
+        with pytest.raises(ValueError, match="^credential_sidecar_unprocessed$"):
+            _recover(tmp_path, operation)
+        if moved:
+            for suffix in ("-wal", "-shm"):
+                Path(str(live) + suffix).rename(tmp_path / ("moved" + suffix))
+            with pytest.raises(ValueError, match="^target_changed$"):
+                _recover(tmp_path, operation, "finish")
+        else:
+            assert _recover(tmp_path, operation, "finish") == "committed"
+            assert not Path(str(live) + "-wal").exists()
+
+
+@pytest.mark.parametrize(
+    ("beside", "replayable"),
+    [("missing", False), ("empty", False), ("frames", True), ("link", True)],
+)
+def test_wal_guard_does_not_follow_a_link(tmp_path, beside, replayable):
+    """A linked WAL is refused, even when it points at an empty file."""
+    from tldw_chatbook.Backup_Recovery.rollback_credentials import _has_replayable_wal
+
+    wal = tmp_path / "calendar.db-wal"
+    if beside == "link":
+        (tmp_path / "elsewhere").touch()
+        wal.symlink_to(tmp_path / "elsewhere")
+    elif beside != "missing":
+        wal.write_bytes(b"frames" if beside == "frames" else b"")
+    assert _has_replayable_wal(tmp_path / "calendar.db", ()) is replayable
+
+
+def test_caldav_later_restore_remaps_account_inside_real_maintenance(
+    tmp_path, monkeypatch, helper_resource_root
+):
+    """TASK-48343: staging under a held session runs the same rewrite."""
+    from tldw_chatbook.Backup_Recovery import recovery_copies
+    from tldw_chatbook.Backup_Recovery.later_rollback import preview_rollback
+
+    with _caldav_case(
+        tmp_path,
+        monkeypatch,
+        helper_resource_root,
+        lambda source: _leave_calendar_wal(source, "empty"),
+    ) as (plan, backend, live, replace):
+        operation = replace()
+        backend.values[_CALDAV_KEY] = "someone-elses-new-secret"
+        approved = preview_rollback(
+            operation,
+            control_root=tmp_path / "control",
+            old_password=b"rollback",
+            target=plan.target,
+            cancel=Event(),
+        )
+        recovery_copies.rollback(
+            operation,
+            control_root=tmp_path / "control",
+            old_password=b"rollback",
+            new_password=b"new",
+            cancel=Event(),
+            approved_plan=approved,
+        )
+        _assert_caldav_remapped(backend, live)
