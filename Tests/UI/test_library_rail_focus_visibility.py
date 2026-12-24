@@ -12,7 +12,9 @@ from Tests.UI.test_library_shell import (
     _two_conversations,
     _wait_for_condition,
     _wait_for_library_shell,
+    _wait_for_selector,
 )
+from tldw_chatbook.Library.library_notes_state import LibraryNotesFocusIdentity
 from tldw_chatbook.Widgets.Library.library_rail import LibraryRail
 
 # CI runs an edited file alone, where building the app needs this profile.
@@ -141,9 +143,38 @@ async def test_all_section_toggles_paint_through_reverse_traversal_and_resize(
             await _wait_for_condition(
                 pilot,
                 lambda: _focus_paints(host),
-                message=f"The focused toggle never painted at {size}",
+                message=lambda: (
+                    f"{host.focused} never painted at {size}: {host.focused.region}"
+                ),
             )
 
         rail = screen.query_one("#library-rail", LibraryRail)
         cue = screen.query_one("#library-rail-fold-cue")
         assert cue.display and rail.max_scroll_y > 0
+
+
+@pytest.mark.asyncio
+async def test_restoring_the_rails_offset_keeps_its_focused_toggle_in_view() -> None:
+    """After a resize Notes restores an older offset, which can hide the focus."""
+    host = _host()
+    async with host.run_test(size=(120, 45)) as pilot:
+        screen = host.screen
+        await _wait_for_library_shell(screen, pilot)
+        screen._set_library_rail_section("details", True)
+        toggle = "#console-rail-section-toggle-library-details-diagnostics"
+        (await _wait_for_selector(screen, pilot, toggle)).focus()
+        rail = screen.query_one("#library-rail", LibraryRail)
+        await _wait_for_condition(
+            pilot,
+            lambda: rail.scroll_y > 0 and _focus_paints(host),
+            message="The rail never scrolled to the toggle",
+        )
+        screen._notes_controller._restore_library_notes_scroll_offset(
+            LibraryNotesFocusIdentity("rail", "rail", None, "", scroll_offset=(0, 0))
+        )
+        assert rail.scroll_y == 0
+        for _ in range(5):  # Until the offset itself has been painted.
+            await pilot.pause()
+        await _wait_for_condition(
+            pilot, lambda: _focus_paints(host), message="The offset hid the toggle"
+        )
