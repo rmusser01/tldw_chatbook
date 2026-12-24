@@ -370,6 +370,7 @@ NARROWLY_BUILT = frozenset(
         "AutomationDefinitionHandler",
         "BriefingJobHandler",
         "ReminderHandler",
+        "LogsViewService",
     }
 )
 
@@ -952,7 +953,8 @@ def test_no_narrowly_built_service_holds_or_returns_the_app(request) -> None:
         app._briefing_job_handler: "_notify",
         app.scheduler_loop.handlers["reminder"]: "notify",
     }
-    services = [scheduling, search, provider, *toasts]
+    logs = app.services.platform.logs_service
+    services = [scheduling, search, provider, logs, *toasts]
     assert {type(service).__name__ for service in services} == NARROWLY_BUILT
 
     def holds(value) -> bool:

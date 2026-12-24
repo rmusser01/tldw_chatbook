@@ -221,6 +221,7 @@ if TYPE_CHECKING:
     from .User_Governance_Interop.user_governance_scope_service import (
         UserGovernanceScopeService,
     )
+    from .Utils.logs_service import LogsViewService
     from .Video_Generation.video_store import VideoStore
     from .Voice_Assistant_Interop.server_voice_assistant_service import (
         ServerVoiceAssistantService,
@@ -541,6 +542,7 @@ class PlatformServices:
     model_catalog_disk_store: ModelCatalogDiskStore
     event_state_repository: EventStateRepository
     scheduling_service: SchedulingService
+    logs_service: LogsViewService
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -641,6 +643,7 @@ def _optional(app: Any, name: str) -> Any:
 
 def assemble_application_services(app: Any) -> ApplicationServices:
     """Read the services composition has just assigned onto ``app`` into a bundle."""
+    from .Utils.logs_service import LogsViewService
     return ApplicationServices(
         core=CoreServices(
             server_context_provider=app.server_context_provider,
@@ -769,6 +772,7 @@ def assemble_application_services(app: Any) -> ApplicationServices:
             model_catalog_disk_store=app.model_catalog_disk_store,
             event_state_repository=app.event_state_repository,
             scheduling_service=app.scheduling_service,
+            logs_service=LogsViewService(),
         ),
         audio_services=ScopedServices(
             local=app.local_audio_services_service,
