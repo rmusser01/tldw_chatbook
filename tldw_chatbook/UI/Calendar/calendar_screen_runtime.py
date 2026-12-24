@@ -140,7 +140,7 @@ def restore_state(screen: CalendarScreen, state: Mapping[str, Any]) -> None:
     if not isinstance(state, Mapping):
         return
     view_mode = state.get("view_mode")
-    if view_mode in {"agenda", "week", "sync"}:
+    if view_mode in {"agenda", "week", "month", "day", "free_busy", "sync"}:
         screen._view_mode = view_mode  # type: ignore[assignment]
     raw_anchor = state.get("anchor_date")
     if isinstance(raw_anchor, str) and raw_anchor.strip():
@@ -289,6 +289,9 @@ def reset_for_source_change(screen: CalendarScreen, next_source: str) -> None:
     screen._route_disabled = False
     screen._last_error = None
     screen._selected_item_id = None
+    screen._reselect_item_id = None
+    screen._reselect_calendar_item_id = None
+    screen._reselect_follow_day = False
     screen._selected_annotations = []
     screen._sync_accounts = []
     screen._sync_bindings = []

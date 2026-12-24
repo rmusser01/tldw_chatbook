@@ -7,9 +7,10 @@ import os
 import sqlite3
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from datetime import date, datetime, timedelta, timezone, tzinfo
+from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any, TypeVar
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ValidationError
 
@@ -35,7 +36,9 @@ from tldw_chatbook.Calendar_Interop.local_calendar_db import (
 from tldw_chatbook.Calendar_Interop.recurrence import (
     LocalRecurrenceRule,
     parse_temporal_value,
+    partition_temporal_list,
     resolve_timed_temporal,
+    split_rrule_at,
     timed_overlaps_window,
     validate_timezone_name,
 )
@@ -43,6 +46,7 @@ from tldw_chatbook.Calendar_Interop.view_service import (
     CalendarViewFilters,
     CalendarViewService,
     _merge_tags,
+    _resolve_recurrence_tz_name,
 )
 from tldw_chatbook.Utils.private_paths import lexical_path
 from tldw_chatbook.Utils.timestamps import utc_now_iso
@@ -105,6 +109,16 @@ _SCALAR_ITEM_UPDATE_FIELDS = (
     "local_tags",
     "metadata",
 )
+_INDEX_TO_WEEKDAY: dict[int, str] = {
+    0: "MO",
+    1: "TU",
+    2: "WE",
+    3: "TH",
+    4: "FR",
+    5: "SA",
+    6: "SU",
+}
+_TRANSIENT_VIEW_METADATA_KEYS: tuple[str, ...] = ("item_start_at", "item_due_at")
 
 
 def _coerce_model(payload: Any, model_cls: type[_TModel]) -> _TModel:
@@ -668,6 +682,881 @@ class LocalCalendarService:
             self._ensure_mutable_item(current)
             deleted = self.db.soft_delete_item_in_tx(conn, item_id)
         return CalendarItemDeleteResponse(deleted=deleted)
+
+    @staticmethod
+    def _resolve_recurrence_tzs(
+        item: CalendarItemRow,
+        rec: CalendarRecurrenceRow,
+        cal_tz_name: str,
+    ) -> tuple[tzinfo, tzinfo]:
+        civil_tz_name = rec.timezone or item.timezone or cal_tz_name
+        civil_tz = validate_timezone_name(civil_tz_name)
+        rec_tz_name = _resolve_recurrence_tz_name(item, rec, cal_tz_name)
+        if rec_tz_name is not None:
+            return validate_timezone_name(rec_tz_name), civil_tz
+        anchor = item.start_at or item.due_at
+        if anchor:
+            parsed, is_date_only = parse_temporal_value(anchor)
+            if not is_date_only and isinstance(parsed, datetime) and parsed.tzinfo is not None:
+                return parsed.tzinfo, civil_tz
+        return civil_tz, civil_tz
+
+    @staticmethod
+    def _normalize_occurrence_start(
+        occurrence_start: str,
+        *,
+        all_day: bool,
+        tz: tzinfo,
+        civil_tz: tzinfo,
+    ) -> tuple[str, date, datetime, datetime]:
+        parse_temporal_value(occurrence_start)
+        if all_day:
+            occ_date = _to_civil_date(occurrence_start, civil_tz)
+            occ_dt = datetime.combine(occ_date, time.min, tzinfo=civil_tz)
+            occ_utc = occ_dt.astimezone(timezone.utc)
+            return occ_date.isoformat(), occ_date, occ_dt, occ_utc
+        occ_dt = resolve_timed_temporal(occurrence_start, tz).astimezone(tz)
+        occ_utc = occ_dt.astimezone(timezone.utc)
+        return occ_utc.isoformat(), occ_dt.date(), occ_dt, occ_utc
+
+    @staticmethod
+    def _temporal_matches_occurrence(
+        raw: str,
+        *,
+        occ_date: date,
+        occ_utc: datetime,
+        all_day: bool,
+        tz: tzinfo,
+        civil_tz: tzinfo,
+        anchor_time: time | None = None,
+        is_exdate: bool = False,
+    ) -> bool:
+        if all_day:
+            return _to_civil_date(raw, civil_tz) == occ_date
+        parsed, is_date_only = parse_temporal_value(raw)
+        if is_date_only:
+            assert isinstance(parsed, date)
+            if is_exdate:
+                return parsed == occ_utc.astimezone(tz).date()
+            if anchor_time is not None:
+                wall = datetime.combine(parsed, anchor_time, tzinfo=tz)
+                return wall.astimezone(timezone.utc) == occ_utc
+            return parsed == occ_utc.astimezone(tz).date()
+        assert isinstance(parsed, datetime)
+        aware = parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=tz)
+        return aware.astimezone(timezone.utc) == occ_utc
+
+    def _exclude_occurrence_in_tx(
+        self,
+        conn: sqlite3.Connection,
+        current: CalendarItemRow,
+        rec: CalendarRecurrenceRow,
+        *,
+        occ_key: str,
+        occ_date: date,
+        occ_utc: datetime,
+        tz: tzinfo,
+        civil_tz: tzinfo,
+        now: str,
+    ) -> CalendarItemRow:
+        anchor_time: time | None = None
+        if not current.all_day:
+            anchor = current.start_at or current.due_at
+            if anchor:
+                anchor_time = resolve_timed_temporal(anchor, tz).astimezone(tz).time()
+
+        exdate_list = list(rec.exdate or [])
+        already_excluded = any(
+            self._temporal_matches_occurrence(
+                entry,
+                occ_date=occ_date,
+                occ_utc=occ_utc,
+                all_day=current.all_day,
+                tz=tz,
+                civil_tz=civil_tz,
+                anchor_time=anchor_time,
+                is_exdate=True,
+            )
+            for entry in exdate_list
+        )
+        if not already_excluded:
+            exdate_list.append(occ_key)
+
+        new_rdate: list[str] | None = None
+        if rec.rdate is not None:
+            filtered_rdate = [
+                entry
+                for entry in rec.rdate
+                if not self._temporal_matches_occurrence(
+                    entry,
+                    occ_date=occ_date,
+                    occ_utc=occ_utc,
+                    all_day=current.all_day,
+                    tz=tz,
+                    civil_tz=civil_tz,
+                    anchor_time=anchor_time,
+                    is_exdate=False,
+                )
+            ]
+            new_rdate = filtered_rdate or None
+
+        self.db.upsert_recurrence_in_tx(
+            conn,
+            current.id,
+            rrule=rec.rrule,
+            rdate=new_rdate,
+            exdate=exdate_list,
+            timezone=rec.timezone,
+            timestamp=now,
+        )
+        return self.db.touch_item_updated_at_in_tx(conn, current.id, timestamp=now)
+
+    @staticmethod
+    def _compute_master_durations(
+        current: CalendarItemRow,
+        *,
+        master_tz: tzinfo,
+        master_civil_tz: tzinfo,
+    ) -> tuple[timedelta | None, timedelta | None, timedelta | None, timedelta | None]:
+        master_duration_days: timedelta | None = None
+        master_duration_td: timedelta | None = None
+        if current.start_at is not None and current.end_at is not None:
+            if current.all_day:
+                ms_d = _to_civil_date(current.start_at, master_civil_tz)
+                me_d = _to_civil_date(current.end_at, master_civil_tz)
+                master_duration_days = max(timedelta(0), me_d - ms_d)
+            else:
+                ms_dt = resolve_timed_temporal(current.start_at, master_tz)
+                me_dt = resolve_timed_temporal(current.end_at, master_tz)
+                master_duration_td = max(
+                    timedelta(0),
+                    me_dt.astimezone(timezone.utc) - ms_dt.astimezone(timezone.utc),
+                )
+
+        due_delta_days: timedelta | None = None
+        due_delta_td: timedelta | None = None
+        if current.start_at is not None and current.due_at is not None:
+            if current.all_day:
+                ms_d = _to_civil_date(current.start_at, master_civil_tz)
+                md_d = _to_civil_date(current.due_at, master_civil_tz)
+                due_delta_days = md_d - ms_d
+            else:
+                ms_dt = resolve_timed_temporal(current.start_at, master_tz)
+                md_dt = resolve_timed_temporal(current.due_at, master_tz)
+                due_delta_td = (
+                    md_dt.astimezone(timezone.utc) - ms_dt.astimezone(timezone.utc)
+                )
+
+        return (
+            master_duration_days,
+            master_duration_td,
+            due_delta_days,
+            due_delta_td,
+        )
+
+    @staticmethod
+    def _all_day_delta_from_timed(master_duration_td: timedelta) -> timedelta:
+        if master_duration_td > timedelta(0):
+            return timedelta(days=max(1, master_duration_td.days))
+        return timedelta(0)
+
+    @classmethod
+    def _shift_end_at(
+        cls,
+        new_start_raw: str,
+        *,
+        merged_all_day: bool,
+        effective_tz: tzinfo,
+        master_duration_days: timedelta | None,
+        master_duration_td: timedelta | None,
+    ) -> str:
+        if merged_all_day:
+            new_start_d = _to_civil_date(new_start_raw, effective_tz)
+            if master_duration_days is not None:
+                delta = master_duration_days
+            else:
+                assert master_duration_td is not None
+                delta = cls._all_day_delta_from_timed(master_duration_td)
+            return (new_start_d + delta).isoformat()
+
+        new_start_dt = resolve_timed_temporal(new_start_raw, effective_tz)
+        if (
+            isinstance(effective_tz, ZoneInfo)
+            and new_start_dt.utcoffset()
+            == new_start_dt.astimezone(effective_tz).utcoffset()
+        ):
+            end_tz: tzinfo = effective_tz
+        else:
+            end_tz = new_start_dt.tzinfo or effective_tz
+        delta = (
+            master_duration_td
+            if master_duration_td is not None
+            else master_duration_days  # type: ignore[assignment]
+        )
+        assert delta is not None
+        return (
+            (new_start_dt.astimezone(timezone.utc) + delta)
+            .astimezone(end_tz)
+            .isoformat()
+        )
+
+    @staticmethod
+    def _substitute_weekly_byday(
+        rule: LocalRecurrenceRule,
+        *,
+        old_date: date,
+        new_anchor_raw: str | None,
+        all_day: bool,
+        byday_tz: tzinfo,
+    ) -> LocalRecurrenceRule:
+        if rule.freq != "WEEKLY" or not rule.byday or new_anchor_raw is None:
+            return rule
+        new_date = (
+            _to_civil_date(new_anchor_raw, byday_tz)
+            if all_day
+            else resolve_timed_temporal(new_anchor_raw, byday_tz)
+            .astimezone(byday_tz)
+            .date()
+        )
+        old_weekday = _INDEX_TO_WEEKDAY[old_date.weekday()]
+        new_weekday = _INDEX_TO_WEEKDAY[new_date.weekday()]
+        if new_weekday == old_weekday:
+            return rule
+        replaced = [
+            new_weekday if day == old_weekday else day for day in rule.byday
+        ]
+        if new_weekday not in replaced:
+            replaced.append(new_weekday)
+        return LocalRecurrenceRule(
+            freq=rule.freq,
+            interval=rule.interval,
+            count=rule.count,
+            until=rule.until,
+            wkst=rule.wkst,
+            byday=tuple(dict.fromkeys(replaced)),
+        )
+
+    @staticmethod
+    def _is_occurrence_past_rule_until(
+        rule: LocalRecurrenceRule,
+        *,
+        occ_date: date,
+        occ_dt: datetime,
+        occ_utc: datetime,
+        all_day: bool,
+        tz: tzinfo,
+        civil_tz: tzinfo,
+    ) -> bool:
+        if rule.until is None:
+            return False
+        if all_day:
+            if isinstance(rule.until, datetime):
+                aware_u = (
+                    rule.until
+                    if rule.until.tzinfo is not None
+                    else rule.until.replace(tzinfo=tz)
+                )
+                until_date = aware_u.astimezone(civil_tz).date()
+            else:
+                until_date = rule.until
+            return occ_date > until_date
+        if isinstance(rule.until, datetime):
+            aware_u = (
+                rule.until
+                if rule.until.tzinfo is not None
+                else rule.until.replace(tzinfo=tz)
+            )
+            return occ_utc > aware_u.astimezone(timezone.utc)
+        return occ_dt.astimezone(tz).date() > rule.until
+
+    @staticmethod
+    def _normalize_local_midnight(day: date, tz: tzinfo) -> datetime:
+        wall = datetime.combine(day, time.min, tzinfo=tz)
+        if isinstance(tz, ZoneInfo):
+            return wall.astimezone(timezone.utc).astimezone(tz)
+        return wall
+
+    def _build_occurrence_child_fields(
+        self,
+        conn: sqlite3.Connection,
+        current: CalendarItemRow,
+        cal_tz_name: str,
+        *,
+        occ_date: date,
+        occ_dt: datetime,
+        occ_utc: datetime,
+        master_tz: tzinfo,
+        master_civil_tz: tzinfo,
+        req: CalendarItemUpdateRequest,
+    ) -> dict[str, Any]:
+        fields_set = set(req.model_fields_set)
+        updates: dict[str, Any] = {}
+        for field_name in _SCALAR_ITEM_UPDATE_FIELDS:
+            if field_name in fields_set:
+                updates[field_name] = getattr(req, field_name)
+
+        merged_kind = str(updates.get("kind", current.kind))
+        merged_title = str(updates.get("title", current.title))
+        merged_description = (
+            updates["description"] if "description" in fields_set else current.description
+        )
+        merged_location = (
+            updates["location"] if "location" in fields_set else current.location
+        )
+        merged_all_day = bool(updates.get("all_day", current.all_day))
+        merged_status = str(updates.get("status", current.status))
+        merged_tz: str | None = (
+            updates["timezone"] if "timezone" in fields_set else current.timezone
+        )
+        effective_tz_name = str(merged_tz) if merged_tz is not None else cal_tz_name
+        effective_tz = validate_timezone_name(effective_tz_name)
+
+        (
+            master_duration_days,
+            master_duration_td,
+            due_delta_days,
+            due_delta_td,
+        ) = self._compute_master_durations(
+            current, master_tz=master_tz, master_civil_tz=master_civil_tz
+        )
+
+        if merged_all_day:
+            default_anchor_str = (
+                occ_date.isoformat()
+                if current.all_day
+                else occ_dt.astimezone(effective_tz).date().isoformat()
+            )
+        else:
+            default_anchor_str = (
+                self._normalize_local_midnight(occ_date, effective_tz).isoformat()
+                if current.all_day
+                else occ_dt.astimezone(effective_tz).isoformat()
+            )
+
+        is_due_only_todo = current.start_at is None and current.due_at is not None
+        if is_due_only_todo:
+            default_start: str | None = None
+            default_end: str | None = None
+            default_due: str | None = default_anchor_str
+        else:
+            default_start = default_anchor_str
+            default_end = None
+            if master_duration_days is not None:
+                if merged_all_day:
+                    default_end = (occ_date + master_duration_days).isoformat()
+                else:
+                    default_end = self._normalize_local_midnight(
+                        occ_date + master_duration_days, effective_tz
+                    ).isoformat()
+            elif master_duration_td is not None:
+                if merged_all_day:
+                    base_d = occ_dt.astimezone(effective_tz).date()
+                    default_end = (
+                        base_d + self._all_day_delta_from_timed(master_duration_td)
+                    ).isoformat()
+                else:
+                    default_end = (
+                        (occ_utc + master_duration_td).astimezone(effective_tz).isoformat()
+                    )
+
+            default_due = None
+            if current.due_at is not None:
+                if due_delta_days is not None:
+                    due_date = occ_date + due_delta_days
+                    if merged_all_day:
+                        default_due = due_date.isoformat()
+                    else:
+                        default_due = self._normalize_local_midnight(
+                            due_date, effective_tz
+                        ).isoformat()
+                elif due_delta_td is not None:
+                    due_dt = (occ_utc + due_delta_td).astimezone(effective_tz)
+                    default_due = (
+                        due_dt.date().isoformat()
+                        if merged_all_day
+                        else due_dt.isoformat()
+                    )
+                else:
+                    default_due = current.due_at
+
+        final_start = updates["start_at"] if "start_at" in fields_set else default_start
+        final_due = updates["due_at"] if "due_at" in fields_set else default_due
+
+        if "end_at" in fields_set:
+            final_end = updates["end_at"]
+        elif (
+            "start_at" in fields_set
+            and final_start is not None
+            and (master_duration_days is not None or master_duration_td is not None)
+        ):
+            final_end = self._shift_end_at(
+                final_start,
+                merged_all_day=merged_all_day,
+                effective_tz=effective_tz,
+                master_duration_days=master_duration_days,
+                master_duration_td=master_duration_td,
+            )
+        elif "start_at" in fields_set and final_start is None:
+            final_end = None
+        else:
+            final_end = default_end
+
+        if merged_kind == "event" and not final_start:
+            raise CalendarValidationError("Calendar events require start_at")
+        if merged_kind == "todo" and not (final_start or final_due):
+            raise CalendarValidationError("Calendar todos require due_at or start_at")
+
+        _validate_temporal_fields(
+            start_at=final_start,
+            end_at=final_end,
+            due_at=final_due,
+            all_day=merged_all_day,
+            tz_name=effective_tz_name,
+        )
+
+        if "local_tags" in fields_set:
+            final_tags = list(updates["local_tags"] or [])
+        else:
+            overlays = self.db.list_tag_overlays_in_tx(
+                conn, current.id, self.author_user_id
+            )
+            final_tags = _merge_tags(current.local_tags, overlays)
+
+        if "metadata" in fields_set:
+            final_metadata = dict(updates["metadata"]) if updates["metadata"] else {}
+        else:
+            final_metadata = dict(current.metadata)
+        for transient_key in _TRANSIENT_VIEW_METADATA_KEYS:
+            final_metadata.pop(transient_key, None)
+
+        return {
+            "kind": merged_kind,
+            "title": merged_title,
+            "description": merged_description,
+            "location": merged_location,
+            "start_at": final_start,
+            "end_at": final_end,
+            "due_at": final_due,
+            "timezone": merged_tz,
+            "all_day": merged_all_day,
+            "status": merged_status,
+            "local_tags": final_tags,
+            "metadata": final_metadata,
+            "effective_tz": effective_tz,
+        }
+
+    async def cancel_occurrence(
+        self,
+        item_id: int,
+        occurrence_start: str,
+    ) -> CalendarItemResponse:
+        """Exclude a single occurrence from a mutable local recurring item atomically."""
+        self._enforce("calendar.items.update.local")
+        parse_temporal_value(occurrence_start)
+        now = utc_now_iso()
+        with self.db.transaction() as conn:
+            current = self.db.get_item_in_tx(conn, item_id)
+            self._ensure_mutable_item(current)
+            rec = self.db.get_recurrence_in_tx(conn, item_id)
+            if rec is None:
+                raise CalendarValidationError(
+                    f"Calendar item {item_id} is not recurring"
+                )
+            cal = self.db.get_calendar_in_tx(conn, current.calendar_id)
+            tz, civil_tz = self._resolve_recurrence_tzs(current, rec, cal.timezone)
+            occ_key, occ_date, _, occ_utc = self._normalize_occurrence_start(
+                occurrence_start,
+                all_day=current.all_day,
+                tz=tz,
+                civil_tz=civil_tz,
+            )
+            updated = self._exclude_occurrence_in_tx(
+                conn,
+                current,
+                rec,
+                occ_key=occ_key,
+                occ_date=occ_date,
+                occ_utc=occ_utc,
+                tz=tz,
+                civil_tz=civil_tz,
+                now=now,
+            )
+            return self._item_row_to_response_in_tx(conn, updated)
+
+    async def edit_occurrence_single(
+        self,
+        item_id: int,
+        occurrence_start: str,
+        payload: CalendarItemUpdateRequest | Mapping[str, Any],
+    ) -> CalendarItemResponse:
+        """Detach and edit a single occurrence of a local recurring item atomically."""
+        self._enforce("calendar.items.update.local")
+        parse_temporal_value(occurrence_start)
+        req = _coerce_model(payload, CalendarItemUpdateRequest)
+        if "recurrence" in req.model_fields_set and req.recurrence is not None:
+            raise CalendarValidationError(
+                "Single occurrence edits cannot attach a recurrence rule"
+            )
+        now = utc_now_iso()
+        with self.db.transaction() as conn:
+            current = self.db.get_item_in_tx(conn, item_id)
+            self._ensure_mutable_item(current)
+            rec = self.db.get_recurrence_in_tx(conn, item_id)
+            if rec is None:
+                raise CalendarValidationError(
+                    f"Calendar item {item_id} is not recurring"
+                )
+            cal = self.db.get_calendar_in_tx(conn, current.calendar_id)
+            tz, civil_tz = self._resolve_recurrence_tzs(current, rec, cal.timezone)
+            occ_key, occ_date, occ_dt, occ_utc = self._normalize_occurrence_start(
+                occurrence_start,
+                all_day=current.all_day,
+                tz=tz,
+                civil_tz=civil_tz,
+            )
+            child = self._build_occurrence_child_fields(
+                conn,
+                current,
+                cal.timezone,
+                occ_date=occ_date,
+                occ_dt=occ_dt,
+                occ_utc=occ_utc,
+                master_tz=tz,
+                master_civil_tz=civil_tz,
+                req=req,
+            )
+            self._exclude_occurrence_in_tx(
+                conn,
+                current,
+                rec,
+                occ_key=occ_key,
+                occ_date=occ_date,
+                occ_utc=occ_utc,
+                tz=tz,
+                civil_tz=civil_tz,
+                now=now,
+            )
+            detached_meta = dict(child["metadata"])
+            detached_meta["recurrence_exception_of"] = item_id
+            detached_meta["recurrence_original_start"] = occ_key
+
+            created = self.db.create_item_in_tx(
+                conn,
+                calendar_id=current.calendar_id,
+                kind=child["kind"],
+                title=child["title"],
+                description=child["description"],
+                location=child["location"],
+                start_at=child["start_at"],
+                end_at=child["end_at"],
+                due_at=child["due_at"],
+                timezone=child["timezone"],
+                all_day=child["all_day"],
+                status=child["status"],
+                local_tags=child["local_tags"],
+                metadata=detached_meta,
+                source_owner=CALENDAR_SOURCE_OWNER_TLDW,
+                provider_owned=False,
+                copied_from_item_id=item_id,
+                recurrence=None,
+                timestamp=now,
+            )
+            return self._item_row_to_response_in_tx(conn, created)
+
+    async def edit_occurrence_following(
+        self,
+        item_id: int,
+        occurrence_start: str,
+        payload: CalendarItemUpdateRequest | Mapping[str, Any],
+    ) -> CalendarItemResponse:
+        """Split a local recurring series at ``occurrence_start`` and apply edits forward atomically."""
+        self._enforce("calendar.items.update.local")
+        parse_temporal_value(occurrence_start)
+        req = _coerce_model(payload, CalendarItemUpdateRequest)
+        fields_set = set(req.model_fields_set)
+        now = utc_now_iso()
+
+        with self.db.transaction() as conn:
+            current = self.db.get_item_in_tx(conn, item_id)
+            self._ensure_mutable_item(current)
+            rec = self.db.get_recurrence_in_tx(conn, item_id)
+            if rec is None:
+                raise CalendarValidationError(
+                    f"Calendar item {item_id} is not recurring"
+                )
+            if rec.rrule is None or not rec.rrule.strip():
+                raise CalendarValidationError(
+                    "Cannot split a recurrence without an RRULE; edit this occurrence "
+                    "or the entire series instead."
+                )
+
+            cal = self.db.get_calendar_in_tx(conn, current.calendar_id)
+            tz, civil_tz = self._resolve_recurrence_tzs(current, rec, cal.timezone)
+            occ_key, occ_date, occ_dt, occ_utc = self._normalize_occurrence_start(
+                occurrence_start,
+                all_day=current.all_day,
+                tz=tz,
+                civil_tz=civil_tz,
+            )
+
+            master_anchor = (
+                current.start_at
+                if current.kind == "event"
+                else (current.start_at or current.due_at)
+            )
+            if not master_anchor:
+                raise CalendarValidationError(
+                    "Cannot split recurrence without a start_at or due_at anchor"
+                )
+
+            rule = LocalRecurrenceRule.from_rrule(rec.rrule, strict=False)
+            parent_rule, child_rule = split_rrule_at(
+                rule,
+                anchor_start=master_anchor,
+                split_start=occurrence_start,
+                all_day=current.all_day,
+                tz=tz,
+                civil_tz=civil_tz,
+            )
+
+            if parent_rule is None:
+                # Splitting at or before the series anchor updates the master in place.
+                updates: dict[str, Any] = {}
+                for field_name in _SCALAR_ITEM_UPDATE_FIELDS:
+                    if field_name in fields_set:
+                        updates[field_name] = getattr(req, field_name)
+
+                merged_kind = updates.get("kind", current.kind)
+                merged_start = updates.get("start_at", current.start_at)
+                merged_due = updates.get("due_at", current.due_at)
+                merged_all_day = bool(updates.get("all_day", current.all_day))
+                merged_tz = (
+                    updates["timezone"] if "timezone" in fields_set else current.timezone
+                )
+                effective_tz_name = (
+                    str(merged_tz) if merged_tz is not None else cal.timezone
+                )
+                effective_tz = validate_timezone_name(effective_tz_name)
+
+                master_duration_days, master_duration_td, _, _ = (
+                    self._compute_master_durations(
+                        current, master_tz=tz, master_civil_tz=civil_tz
+                    )
+                )
+                if "start_at" in fields_set and "end_at" not in fields_set:
+                    if merged_start is None:
+                        updates["end_at"] = None
+                    elif (
+                        master_duration_days is not None
+                        or master_duration_td is not None
+                    ):
+                        updates["end_at"] = self._shift_end_at(
+                            merged_start,
+                            merged_all_day=merged_all_day,
+                            effective_tz=effective_tz,
+                            master_duration_days=master_duration_days,
+                            master_duration_td=master_duration_td,
+                        )
+                merged_end = updates.get("end_at", current.end_at)
+
+                if merged_kind == "event" and not merged_start:
+                    raise CalendarValidationError("Calendar events require start_at")
+                if merged_kind == "todo" and not (merged_start or merged_due):
+                    raise CalendarValidationError(
+                        "Calendar todos require due_at or start_at"
+                    )
+                _validate_temporal_fields(
+                    start_at=merged_start,
+                    end_at=merged_end,
+                    due_at=merged_due,
+                    all_day=merged_all_day,
+                    tz_name=effective_tz_name,
+                )
+
+                rec_action: str | None = None
+                rec_payload: dict[str, Any] | None = None
+                if "recurrence" in fields_set:
+                    if req.recurrence is None:
+                        rec_action = "delete"
+                    else:
+                        rec_action = "upsert"
+                        rec_payload = _validate_recurrence_request(req.recurrence)
+                else:
+                    updated_rec_tz = (
+                        merged_tz
+                        if ("timezone" in fields_set and rec.timezone is not None)
+                        else rec.timezone
+                    )
+                    byday_tz = (
+                        validate_timezone_name(str(updated_rec_tz))
+                        if updated_rec_tz is not None
+                        else effective_tz
+                    )
+                    adjusted_rule = self._substitute_weekly_byday(
+                        rule,
+                        old_date=occ_date,
+                        new_anchor_raw=merged_start or merged_due,
+                        all_day=merged_all_day,
+                        byday_tz=byday_tz,
+                    )
+                    if adjusted_rule != rule or updated_rec_tz != rec.timezone:
+                        rec_action = "upsert"
+                        rec_payload = {
+                            "rrule": adjusted_rule.to_rrule(),
+                            "rdate": rec.rdate,
+                            "exdate": rec.exdate,
+                            "timezone": updated_rec_tz,
+                        }
+
+                updated = (
+                    self.db.update_item_in_tx(conn, item_id, updates, timestamp=now)
+                    if updates
+                    else current
+                )
+                if "local_tags" in updates and self.db.list_tag_overlays_in_tx(
+                    conn, item_id, self.author_user_id
+                ):
+                    self.db.set_actor_local_tags_in_tx(
+                        conn,
+                        item_id,
+                        self.author_user_id,
+                        list(updates["local_tags"] or []),
+                        timestamp=now,
+                    )
+                if rec_action == "delete":
+                    self.db.delete_recurrence_in_tx(conn, item_id)
+                    if not updates:
+                        updated = self.db.touch_item_updated_at_in_tx(
+                            conn, item_id, timestamp=now
+                        )
+                elif rec_action == "upsert" and rec_payload is not None:
+                    self.db.upsert_recurrence_in_tx(
+                        conn,
+                        item_id,
+                        rrule=rec_payload["rrule"],
+                        rdate=rec_payload["rdate"],
+                        exdate=rec_payload["exdate"],
+                        timezone=rec_payload["timezone"],
+                        timestamp=now,
+                    )
+                    if not updates:
+                        updated = self.db.touch_item_updated_at_in_tx(
+                            conn, item_id, timestamp=now
+                        )
+                return self._item_row_to_response_in_tx(conn, updated)
+
+            if self._is_occurrence_past_rule_until(
+                rule,
+                occ_date=occ_date,
+                occ_dt=occ_dt,
+                occ_utc=occ_utc,
+                all_day=current.all_day,
+                tz=tz,
+                civil_tz=civil_tz,
+            ):
+                raise CalendarValidationError(
+                    "Cannot split recurrence at an occurrence after the rule's UNTIL "
+                    "bound; edit this occurrence only instead."
+                )
+
+            child = self._build_occurrence_child_fields(
+                conn,
+                current,
+                cal.timezone,
+                occ_date=occ_date,
+                occ_dt=occ_dt,
+                occ_utc=occ_utc,
+                master_tz=tz,
+                master_civil_tz=civil_tz,
+                req=req,
+            )
+
+            before_rdates, after_rdates = partition_temporal_list(
+                rec.rdate,
+                split_start=occurrence_start,
+                all_day=current.all_day,
+                tz=tz,
+                civil_tz=civil_tz,
+                exclude_equal_from_after=True,
+            )
+            before_exdates, after_exdates = partition_temporal_list(
+                rec.exdate,
+                split_start=occurrence_start,
+                all_day=current.all_day,
+                tz=tz,
+                civil_tz=civil_tz,
+                exclude_equal_from_after=True,
+            )
+
+            child_rec_payload: dict[str, Any] | None
+            if "recurrence" in fields_set:
+                child_rec_payload = (
+                    _validate_recurrence_request(req.recurrence)
+                    if req.recurrence is not None
+                    else None
+                )
+            else:
+                child_rec_tz = (
+                    child["timezone"]
+                    if ("timezone" in fields_set and rec.timezone is not None)
+                    else rec.timezone
+                )
+                child_byday_tz = (
+                    validate_timezone_name(str(child_rec_tz))
+                    if child_rec_tz is not None
+                    else child["effective_tz"]
+                )
+                effective_child_rule = self._substitute_weekly_byday(
+                    child_rule,
+                    old_date=occ_date,
+                    new_anchor_raw=child["start_at"] or child["due_at"],
+                    all_day=child["all_day"],
+                    byday_tz=child_byday_tz,
+                )
+                child_rec_payload = {
+                    "rrule": effective_child_rule.to_rrule(),
+                    "rdate": after_rdates or None,
+                    "exdate": after_exdates or None,
+                    "timezone": child_rec_tz,
+                }
+
+            self.db.upsert_recurrence_in_tx(
+                conn,
+                item_id,
+                rrule=parent_rule.to_rrule(),
+                rdate=before_rdates or None,
+                exdate=before_exdates or None,
+                timezone=rec.timezone,
+                timestamp=now,
+            )
+            self.db.touch_item_updated_at_in_tx(conn, item_id, timestamp=now)
+
+            split_meta = dict(child["metadata"])
+            split_meta["recurrence_split_from"] = item_id
+            split_meta["recurrence_split_at"] = occ_key
+
+            created = self.db.create_item_in_tx(
+                conn,
+                calendar_id=current.calendar_id,
+                kind=child["kind"],
+                title=child["title"],
+                description=child["description"],
+                location=child["location"],
+                start_at=child["start_at"],
+                end_at=child["end_at"],
+                due_at=child["due_at"],
+                timezone=child["timezone"],
+                all_day=child["all_day"],
+                status=child["status"],
+                local_tags=child["local_tags"],
+                metadata=split_meta,
+                source_owner=CALENDAR_SOURCE_OWNER_TLDW,
+                provider_owned=False,
+                copied_from_item_id=item_id,
+                recurrence=child_rec_payload,
+                timestamp=now,
+            )
+            return self._item_row_to_response_in_tx(conn, created)
 
     async def copy_item(
         self,

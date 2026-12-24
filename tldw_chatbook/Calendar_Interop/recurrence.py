@@ -227,6 +227,62 @@ class LocalRecurrenceRule:
             complex_clauses=tuple(complex_clauses),
         )
 
+    def to_rrule(self) -> str:
+        """Serialize this recurrence rule back to a canonical RFC 5545 ``RRULE`` string."""
+        if self.complex_clauses:
+            raise CalendarValidationError(
+                "Cannot serialize recurrence rule with unsupported complex clauses"
+            )
+        if self.count is not None and self.until is not None:
+            raise CalendarValidationError("RRULE cannot specify both COUNT and UNTIL")
+
+        freq = self.freq.strip().upper()
+        if freq not in _SUPPORTED_FREQS:
+            raise CalendarValidationError(f"Unsupported RRULE FREQ: {self.freq}")
+        if self.interval < 1:
+            raise CalendarValidationError("RRULE INTERVAL must be >= 1")
+        if self.count is not None and self.count < 1:
+            raise CalendarValidationError("RRULE COUNT must be >= 1")
+
+        wkst = self.wkst.strip().upper()
+        if wkst not in _WEEKDAY_TO_INDEX:
+            raise CalendarValidationError(f"Invalid RRULE WKST: {self.wkst}")
+
+        normalized_byday: list[str] = []
+        if self.byday:
+            if freq != "WEEKLY":
+                raise CalendarValidationError(
+                    f"Unsupported BYDAY clause for {freq}: {','.join(self.byday)}"
+                )
+            for raw_day in self.byday:
+                day = raw_day.strip().upper()
+                if day not in _WEEKDAY_TO_INDEX:
+                    raise CalendarValidationError(f"Invalid RRULE BYDAY token: {raw_day}")
+                if day not in normalized_byday:
+                    normalized_byday.append(day)
+
+        segments = [f"FREQ={freq}"]
+        if self.interval != 1:
+            segments.append(f"INTERVAL={self.interval}")
+        if normalized_byday:
+            segments.append(f"BYDAY={','.join(normalized_byday)}")
+        if wkst != "MO":
+            segments.append(f"WKST={wkst}")
+        if self.count is not None:
+            segments.append(f"COUNT={self.count}")
+        elif self.until is not None:
+            if isinstance(self.until, datetime):
+                until_utc = (
+                    self.until.astimezone(timezone.utc)
+                    if self.until.tzinfo is not None
+                    else self.until.replace(tzinfo=timezone.utc)
+                )
+                segments.append(f"UNTIL={until_utc.isoformat()}")
+            else:
+                segments.append(f"UNTIL={self.until.isoformat()}")
+
+        return ";".join(segments)
+
 
 @dataclass(frozen=True, slots=True)
 class RecurrenceOccurrence:
@@ -806,3 +862,358 @@ def expand_recurrence_set(
         partial=partial,
         warnings=warnings,
     )
+
+
+def _normalize_civil_date(value: str | date | datetime, civil_tz: tzinfo) -> date:
+    parsed, is_date_only = parse_temporal_value(value)
+    if is_date_only:
+        assert isinstance(parsed, date)
+        return parsed
+    assert isinstance(parsed, datetime)
+    aware = parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=civil_tz)
+    return aware.astimezone(civil_tz).date()
+
+
+def _normalize_rule_until(
+    rule_until: date | datetime | None,
+    *,
+    all_day: bool,
+    tz: tzinfo,
+    civil_tz: tzinfo,
+) -> tuple[datetime | None, date | None]:
+    until_utc: datetime | None = None
+    until_date: date | None = None
+    if rule_until is not None:
+        if isinstance(rule_until, datetime):
+            aware_u = rule_until if rule_until.tzinfo else rule_until.replace(tzinfo=tz)
+            until_utc = aware_u.astimezone(timezone.utc)
+            if all_day:
+                until_date = until_utc.astimezone(civil_tz).date()
+        else:
+            until_date = rule_until
+    return until_utc, until_date
+
+
+def count_rule_occurrences_before(
+    rule: LocalRecurrenceRule,
+    *,
+    anchor_start: str | date | datetime,
+    split_start: str | date | datetime,
+    all_day: bool,
+    tz: tzinfo,
+    civil_tz: tzinfo,
+) -> int:
+    """Count rule-generated occurrences strictly before ``split_start``.
+
+    Stepping the rule's own progression directly keeps ``COUNT`` splits exact even
+    when earlier ``EXDATE``s or synthetic-index ``RDATE``s exist.
+    """
+    if rule.complex_clauses:
+        raise CalendarValidationError(
+            "Cannot count occurrences for recurrence with unsupported complex clauses"
+        )
+    if rule.count is not None and rule.until is not None:
+        raise CalendarValidationError("RRULE cannot specify both COUNT and UNTIL")
+
+    if all_day:
+        d0 = _normalize_civil_date(anchor_start, civil_tz)
+        anchor_time = time.min
+        split_date = _normalize_civil_date(split_start, civil_tz)
+        split_utc = _normalize_in_zone(split_date, time.min, civil_tz).astimezone(
+            timezone.utc
+        )
+        if split_date <= d0:
+            return 0
+    else:
+        anchor_dt = resolve_timed_temporal(anchor_start, tz).astimezone(tz)
+        d0 = anchor_dt.date()
+        anchor_time = anchor_dt.time()
+        anchor_utc = anchor_dt.astimezone(timezone.utc)
+        split_dt = resolve_timed_temporal(split_start, tz).astimezone(tz)
+        split_date = split_dt.date()
+        split_utc = split_dt.astimezone(timezone.utc)
+        if split_utc <= anchor_utc:
+            return 0
+
+    until_utc, until_date = _normalize_rule_until(
+        rule.until, all_day=all_day, tz=tz, civil_tz=civil_tz
+    )
+
+    eff_limit_date = split_date
+    if until_date is not None and until_date < eff_limit_date:
+        eff_limit_date = until_date
+    elif until_utc is not None:
+        until_local_date = until_utc.astimezone(civil_tz if all_day else tz).date()
+        if until_local_date < eff_limit_date:
+            eff_limit_date = until_local_date
+    safe_target_date = eff_limit_date - timedelta(days=2)
+
+    def _within_until(cand_date: date, cand_dt: datetime | None) -> bool:
+        if until_utc is not None:
+            if all_day:
+                assert until_date is not None
+                return cand_date <= until_date
+            assert cand_dt is not None
+            return cand_dt.astimezone(timezone.utc) <= until_utc
+        if until_date is not None:
+            if all_day:
+                return cand_date <= until_date
+            assert cand_dt is not None
+            return cand_dt.astimezone(tz).date() <= until_date
+        return True
+
+    def _is_before_split(cand_date: date, cand_dt: datetime | None) -> bool:
+        if all_day:
+            return cand_date < split_date
+        assert cand_dt is not None
+        return cand_dt.astimezone(timezone.utc) < split_utc
+
+    if rule.freq == "DAILY":
+        k = 0
+        if safe_target_date > d0:
+            k = max(0, (safe_target_date - d0).days // rule.interval)
+            if rule.count is not None and k >= rule.count:
+                return rule.count
+        count_before = k
+        while True:
+            if rule.count is not None and k >= rule.count:
+                break
+            cand_date = d0 + timedelta(days=k * rule.interval)
+            cand_dt = (
+                None if all_day else _normalize_in_zone(cand_date, anchor_time, tz)
+            )
+            if not _within_until(cand_date, cand_dt):
+                break
+            if not _is_before_split(cand_date, cand_dt):
+                break
+            count_before = k + 1
+            k += 1
+        return count_before
+
+    if rule.freq == "MONTHLY":
+        total_months0 = d0.year * 12 + (d0.month - 1)
+        k = 0
+        if safe_target_date > d0:
+            diff_months = (
+                safe_target_date.year * 12 + (safe_target_date.month - 1)
+            ) - total_months0
+            k = max(0, (diff_months // rule.interval) - 2)
+            if rule.count is not None and k >= rule.count:
+                return rule.count
+        count_before = k
+        while True:
+            if rule.count is not None and k >= rule.count:
+                break
+            m_total = total_months0 + k * rule.interval
+            year, month_zero = divmod(m_total, 12)
+            month = month_zero + 1
+            day = min(d0.day, calendar.monthrange(year, month)[1])
+            cand_date = date(year, month, day)
+            cand_dt = (
+                None if all_day else _normalize_in_zone(cand_date, anchor_time, tz)
+            )
+            if not _within_until(cand_date, cand_dt):
+                break
+            if not _is_before_split(cand_date, cand_dt):
+                break
+            count_before = k + 1
+            k += 1
+        return count_before
+
+    # FREQ=WEEKLY
+    wkst_idx = _WEEKDAY_TO_INDEX[rule.wkst]
+    byday_set = (
+        {_WEEKDAY_TO_INDEX[code] for code in rule.byday}
+        if rule.byday
+        else {d0.weekday()}
+    )
+    week_offsets = [off for off in range(7) if (wkst_idx + off) % 7 in byday_set]
+    w0_start = d0 - timedelta(days=(d0.weekday() - wkst_idx) % 7)
+    c0 = sum(1 for off in week_offsets if (w0_start + timedelta(days=off)) >= d0)
+    per_week = len(week_offsets)
+
+    w = 0
+    count_before = 0
+    if safe_target_date > w0_start + timedelta(days=7 * rule.interval):
+        safe_w = max(0, (safe_target_date - w0_start).days // (7 * rule.interval) - 1)
+        if safe_w >= 1:
+            occ_before_safe_w = c0 + (safe_w - 1) * per_week
+            if rule.count is not None and occ_before_safe_w >= rule.count:
+                return rule.count
+            w = safe_w
+            count_before = occ_before_safe_w
+
+    while True:
+        w_start = w0_start + timedelta(days=w * 7 * rule.interval)
+        occ_idx = 0 if w == 0 else c0 + (w - 1) * per_week
+        stop = False
+        for off in week_offsets:
+            cand_date = w_start + timedelta(days=off)
+            if w == 0 and cand_date < d0:
+                continue
+            idx = occ_idx
+            occ_idx += 1
+            if rule.count is not None and idx >= rule.count:
+                stop = True
+                break
+            cand_dt = (
+                None if all_day else _normalize_in_zone(cand_date, anchor_time, tz)
+            )
+            if not _within_until(cand_date, cand_dt):
+                stop = True
+                break
+            if not _is_before_split(cand_date, cand_dt):
+                stop = True
+                break
+            count_before = idx + 1
+        if stop:
+            break
+        w += 1
+
+    return count_before
+
+
+def split_rrule_at(
+    rule: LocalRecurrenceRule,
+    *,
+    anchor_start: str | date | datetime,
+    split_start: str | date | datetime,
+    all_day: bool,
+    tz: tzinfo,
+    civil_tz: tzinfo,
+) -> tuple[LocalRecurrenceRule | None, LocalRecurrenceRule]:
+    """Split ``rule`` at ``split_start`` into ``(parent_rule, child_rule)``.
+
+    Returns ``(None, rule)`` when ``split_start <= anchor_start`` so callers can
+    update the master series in place without emitting an invalid ``UNTIL < d0``.
+    """
+    if rule.complex_clauses:
+        raise CalendarValidationError(
+            "Cannot split recurrence with unsupported complex clauses"
+        )
+    if rule.count is not None and rule.until is not None:
+        raise CalendarValidationError("RRULE cannot specify both COUNT and UNTIL")
+
+    if all_day:
+        anchor_date = _normalize_civil_date(anchor_start, civil_tz)
+        split_date = _normalize_civil_date(split_start, civil_tz)
+        if split_date <= anchor_date:
+            return None, rule
+        parent_until: date | datetime = split_date - timedelta(days=1)
+        if rule.until is not None:
+            _, existing_until_date = _normalize_rule_until(
+                rule.until, all_day=True, tz=tz, civil_tz=civil_tz
+            )
+            if existing_until_date is not None and existing_until_date < parent_until:
+                parent_until = existing_until_date
+    else:
+        anchor_utc = resolve_timed_temporal(anchor_start, tz).astimezone(timezone.utc)
+        split_utc = resolve_timed_temporal(split_start, tz).astimezone(timezone.utc)
+        if split_utc <= anchor_utc:
+            return None, rule
+        parent_until_dt = (split_utc - timedelta(seconds=1)).astimezone(timezone.utc)
+        parent_until = parent_until_dt
+        if rule.until is not None:
+            existing_until_utc, existing_until_date = _normalize_rule_until(
+                rule.until, all_day=False, tz=tz, civil_tz=civil_tz
+            )
+            if existing_until_utc is not None and existing_until_utc < parent_until_dt:
+                parent_until = existing_until_utc
+            elif (
+                existing_until_date is not None
+                and parent_until_dt.astimezone(tz).date() > existing_until_date
+            ):
+                parent_until = existing_until_date
+
+    parent_rule = LocalRecurrenceRule(
+        freq=rule.freq,
+        interval=rule.interval,
+        count=None,
+        until=parent_until,
+        wkst=rule.wkst,
+        byday=rule.byday,
+    )
+
+    if rule.count is not None:
+        consumed = count_rule_occurrences_before(
+            rule,
+            anchor_start=anchor_start,
+            split_start=split_start,
+            all_day=all_day,
+            tz=tz,
+            civil_tz=civil_tz,
+        )
+        child_count: int | None = max(1, rule.count - consumed)
+        child_until: date | datetime | None = None
+    else:
+        child_count = None
+        child_until = rule.until
+
+    child_rule = LocalRecurrenceRule(
+        freq=rule.freq,
+        interval=rule.interval,
+        count=child_count,
+        until=child_until,
+        wkst=rule.wkst,
+        byday=rule.byday,
+    )
+    return parent_rule, child_rule
+
+
+def partition_temporal_list(
+    values: Sequence[str] | None,
+    *,
+    split_start: str | date | datetime,
+    all_day: bool,
+    tz: tzinfo,
+    civil_tz: tzinfo,
+    exclude_equal_from_after: bool = False,
+) -> tuple[list[str], list[str]]:
+    """Partition ``rdate``/``exdate`` strings into ``(before_split, at_or_after_split)``."""
+    if not values:
+        return [], []
+
+    before: list[str] = []
+    after: list[str] = []
+
+    if all_day:
+        split_date = _normalize_civil_date(split_start, civil_tz)
+        for raw in values:
+            entry_date = _normalize_civil_date(raw, civil_tz)
+            if entry_date < split_date:
+                before.append(raw)
+            elif entry_date == split_date:
+                if not exclude_equal_from_after:
+                    after.append(raw)
+            else:
+                after.append(raw)
+        return before, after
+
+    split_dt = resolve_timed_temporal(split_start, tz).astimezone(tz)
+    split_utc = split_dt.astimezone(timezone.utc)
+    split_local_date = split_dt.date()
+
+    for raw in values:
+        parsed, is_date_only = parse_temporal_value(raw)
+        if is_date_only:
+            assert isinstance(parsed, date)
+            if parsed < split_local_date:
+                before.append(raw)
+            elif parsed == split_local_date:
+                if not exclude_equal_from_after:
+                    after.append(raw)
+            else:
+                after.append(raw)
+        else:
+            assert isinstance(parsed, datetime)
+            aware = parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=tz)
+            entry_utc = aware.astimezone(timezone.utc)
+            if entry_utc < split_utc:
+                before.append(raw)
+            elif entry_utc == split_utc:
+                if not exclude_equal_from_after:
+                    after.append(raw)
+            else:
+                after.append(raw)
+
+    return before, after
