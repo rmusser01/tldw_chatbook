@@ -64,7 +64,7 @@ Four app faults are fixed. The first one is in a module function that only tests
 
 **Time limits that only stop a hang, raised**
 
-- `test_mobile_consolidation_admission.py` 10 to 300 s, two waits in `test_native_credential_runner.py` 5 to 120 s, and the profile setup for `test_mobile_live_completion.py` 180 to 900 s (727 s measured at a load of about 120). The admission test and the live-completion module carry their own pytest limits, because the default of 300 s (600 s in the nightly) would end them first.
+- `test_mobile_consolidation_admission.py` 10 to 300 s, and two waits in `test_native_credential_runner.py` 5 to 120 s. The admission test and the live-completion module carry their own pytest limits, because the default of 300 s (600 s in the nightly) would end them first. The setup limit of `test_mobile_live_completion.py` stays at 180 s for each of two steps. That is not enough on this Mac at a load of about 120, where the setup took 727 s.
 
 **Known limits**
 
@@ -72,6 +72,8 @@ Four app faults are fixed. The first one is in a module function that only tests
 - Without PR 4355 (TASK-48412) the slow tests can stop with `sqlite_resource_limit`, a fixed 30 seconds of wall-clock time. The native lineage, captured authority, built-in package, empty history, geometry and captured content tests were verified with that PR merged into a scratch copy.
 - The geometry test passes from a short pytest folder. The allowance is still tight for long paths (TASK-48534).
 - `test_research_quick_note_sync.py` was already fixed by PR 4356.
+- Found by the PR's CI: three files start a nested pytest with `--no-cov`, which is an unknown option where pytest-cov is not installed; the flag did nothing and is gone. `test_mobile_live_completion.py` could not run on Linux because its setup needs a private temporary root and `/tmp` is shared; it now gets its own.
+- `test_mobile_served_console_browser.py` has the same rule and also needs Playwright, so it cannot run in the PR tier. It is unchanged here.
 - The slow rollback, lineage and geometry tests were run with `--timeout=3400`: 11 to 30 minutes each on this overloaded Mac. The default 300 s is not enough there.
 - `test_full_discovered_target_...` was not on the list and also fails on `dev` (TASK-48535).
 <!-- SECTION:NOTES:END -->
