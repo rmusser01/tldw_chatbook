@@ -32,7 +32,11 @@ from tldw_chatbook.Chat.console_queued_delegation import (
     read_queued_launch_outcome,
     settle_queued_projection,
 )
-from tldw_chatbook.Chat.console_queued_projection import project_queued_delegation
+from tldw_chatbook.Chat.console_queued_projection import (
+    QueuedProjectionElsewhere,
+    project_queued_delegation,
+)
+from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparationState
 
 if TYPE_CHECKING:
     from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
@@ -55,13 +59,15 @@ LAUNCH_UNCONFIRMED_NOTICE = (
     "Could not confirm whether the agent started. Nothing new was started."
 )
 ROW_UNSAVED_NOTICE = (
-    "The agent started, but its request is not in the chat yet. Resume tries again."
+    "The agent started, but its request is not in the chat yet. Resume tries again "
+    "from the message it was asked at. Manage, Clear gives up on adding it."
 )
 RECONCILED_NOTICE = "Checked the last agent. Resume to continue the queue."
 #: What to change before "Try again" can work, by launch refusal code.
 REFUSAL_COPY = {
     "agent_runtime_off": "agents are not available in this chat",
     "background_agents_off": "background agents are off in config.toml [agents]",
+    "chat_moved_on": "this chat was changed in another window. Close and reopen it",
     "chat_not_saved": "this chat is not saved yet",
     "chat_saving": "this chat is being saved",
     "child_start_hook_refused": "a hook blocked this agent",
@@ -71,6 +77,8 @@ REFUSAL_COPY = {
     "project_binding_required": "choose this chat's project folder first",
     "project_instructions_declined": "project instructions were declined",
     "provider_unavailable": "this chat's model is not ready",
+    "queued_acceptance_rolled_back": "it could not be saved. If that repeats, restart Chatbook",
+    "send_blocked": "this chat's last send is blocked. Resolve it first",
     "skill_task_unsupported": "agents cannot run skills",
     "staged_sources": "remove attachments or staged sources first",
     "tool_overrides_unavailable": "this chat's tool settings cannot be read",
@@ -180,12 +188,17 @@ class QueuedDispatch:
         to whether an agent started.
         """
         queue, entry_id = self._queue, claim.prompt.entry_id
-        staged = queue._has_staged_rider(session_id)
-        self._refused(session_id, claim.prompt, "staged_sources" if staged else "")
+        code = (
+            "staged_sources"
+            if queue._has_staged_rider(session_id)
+            # Its unsent message is the chat's last row, and may yet be removed.
+            else "send_blocked" if self.blocked_send(session_id) else ""
+        )
+        self._refused(session_id, claim.prompt, code)
         if (
             self._host is None
             or not queue.can_delegate(session_id, entry_id)
-            or staged
+            or code
         ):
             self._return(session_id, entry_id, PromptQueuePauseReason.DISPATCH_REFUSED)
             return False
@@ -203,6 +216,19 @@ class QueuedDispatch:
             ) and task.result():
                 self._stop_after(session_id)  # It answered too late to be told.
             raise
+
+    def blocked_send(self, session_id: str, entry_id: str | None = None) -> bool:
+        """Whether a send to Main waits for the user, for one entry or at all."""
+        found = (
+            self._host.store.preparation_for_session(session_id)
+            if self._host is not None
+            else None
+        )
+        return (
+            found is not None
+            and found.state is ConsoleTurnPreparationState.PAUSED
+            and entry_id in (None, found.queue_entry_id)
+        )
 
     def refusal(self, session_id: str) -> str:
         """Why the head prompt's agent was refused, or "" when that is not known."""
@@ -449,7 +475,8 @@ class QueuedDispatch:
     def _signal(self, session_id: str, wait: _Wait) -> None:
         if wait.blocker == "primary" and (
             self._queue._run_status(session_id) in _LIVE
-            or not self._queue._can_reacquire_slot(session_id)
+            or not self._queue.registry.head_is_named(session_id)
+            and not self._queue._can_reacquire_slot(session_id)
         ):
             return
         wait.signals += 1
@@ -548,21 +575,23 @@ class QueuedDispatch:
 
     def _write_row(
         self, session_id: str, review: _Review, *, adopt_only: bool = False
-    ) -> None:
+    ) -> bool:
         store = self._host.store
         if (
             store._session_or_raise(session_id).incarnation_id
             != review.attempt.session_incarnation
         ):
             raise RuntimeError("queued request belongs to a closed chat")
-        project_queued_delegation(
+        row = project_queued_delegation(
             store,
             session_id,
             review.result.receipt,
             expected_native_leaf_id=review.attempt.source_leaf_id,
             text=review.prompt.text,
+            agent=review.prompt.target_display_name,
             adopt_only=adopt_only,
         )
+        return row is not None
 
     def _project(self, session_id: str, review: _Review) -> bool:
         """Write the accepted request's row, or keep it for Resume or Clear."""
@@ -573,10 +602,17 @@ class QueuedDispatch:
                 "delegated request row was not written error_type={}",
                 type(exc).__name__,
             )
+            # Until it is there, no branch can show its result either.
+            self._unwritten.add(review.result.receipt.run_id)
             self._review(session_id, review)
             return False
+        self._unwritten.discard(review.result.receipt.run_id)
         settle_queued_projection(review.result)
         return True
+
+    @property
+    def _unwritten(self) -> set[str]:
+        return self._host._fleet_wake.unwritten_requests
 
     def _end_review(self, session_id: str) -> PromptQueueMutationResult:
         queue = self._queue
@@ -652,8 +688,12 @@ class QueuedDispatch:
         review = self._reviews.get(session_id)
         if cleared.status not in _ANSWERED or review is None or review.result is None:
             return cleared
+        run_id = review.result.receipt.run_id
         try:
-            self._write_row(session_id, review, adopt_only=True)
+            if self._write_row(session_id, review, adopt_only=True):
+                self._unwritten.discard(run_id)
+        except QueuedProjectionElsewhere:
+            self._unwritten.discard(run_id)  # Saved; another branch shows it.
         except Exception as exc:  # noqa: BLE001 - it may have been saved
             logger.warning(
                 "delegated request row could not be read error_type={}",
@@ -693,8 +733,13 @@ class QueuedDispatch:
         if result.receipt is None:
             return
         review.result = result
-        with suppress(Exception):
+        try:
             self._write_row(session_id, review)
+        except Exception:  # noqa: BLE001 - the chat is closing
+            if review.attempt.save_hold is None:  # A private chat is gone for good.
+                self._unwritten.add(result.receipt.run_id)
+        else:
+            self._unwritten.discard(result.receipt.run_id)
         settle_queued_projection(result)
 
 

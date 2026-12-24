@@ -7,6 +7,7 @@ import sqlite3
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -34,6 +35,7 @@ from tldw_chatbook.Chat.console_queued_delegation import (
     _source_parent,
 )
 from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
+from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparationState
 from tldw_chatbook.Chat.message_metadata import is_delegated_message
 
 pytestmark = [
@@ -323,6 +325,93 @@ async def test_clear_at_zero_unsent_reconciles_entered_projection(
     assert not coordinator.controls_generation(rig.session.id)
     assert _contents(rig)[1:] == (["only task"] if committed else [])
     assert agent.calls == ["only task"]
+    # Without its row the result has no branch, so its delivery will say so.
+    unwritten = rig.controller._fleet_wake.unwritten_requests
+    assert len(unwritten) == (0 if committed else 1)
+
+
+# --- a send to Main that waits for the user ----------------------------------
+
+
+def _blocked_main_send(rig, entry_id):
+    """While active, Main's own send of this entry waits at a decision card."""
+    waiting = SimpleNamespace(
+        state=ConsoleTurnPreparationState.PAUSED, queue_entry_id=entry_id
+    )
+    return patch.object(
+        rig.store, "preparation_for_session", lambda _session_id: waiting
+    )
+
+
+async def test_a_blocked_send_to_main_cannot_become_an_agents(rig):
+    coordinator = rig.controller.prompt_queue_coordinator
+    blocked, other = _queue(rig, "ask Main", "ask Main later")
+
+    def give(entry_id):
+        return coordinator.set_target(
+            rig.session.id, entry_id=entry_id, definition_id=rig.definition_id,
+            display_name="reviewer", expected_revision=_snapshot(rig).revision,
+        )
+
+    with _blocked_main_send(rig, blocked):
+        refused = give(blocked)
+        assert give(other).applied
+    assert refused.status is QueueMutationStatus.INVALID and refused.detail
+    assert _snapshot(rig).entries[0].target_definition_id is None
+    assert give(blocked).applied
+
+
+async def test_continue_never_sends_an_agents_prompt_to_main(rig):
+    [entry_id] = _queue(rig, "@review the parser")
+    before = _snapshot(rig)
+    coordinator = rig.controller.prompt_queue_coordinator
+    assert coordinator.reclaim_prepared_entry(rig.session.id, entry_id, "p") is None
+    assert _snapshot(rig) == before
+
+
+async def test_no_agent_starts_behind_a_blocked_send(rig, agent):
+    _queue(rig, "@review the parser")
+    with _blocked_main_send(rig, "another-entry"):
+        await _resume(rig)
+    snapshot = _snapshot(rig)
+    assert agent.calls == []
+    assert (snapshot.mode, snapshot.waiting_count) == (PromptQueueMode.PAUSED, 1)
+    assert "blocked" in rig.controller.prompt_queue_coordinator.delegations.refusal(
+        rig.session.id
+    )
+
+
+async def test_an_error_in_a_launchs_own_bookkeeping_pauses_the_queue(
+    rig, agent, monkeypatch
+):
+    _queue(rig, "@first task", "@second task")
+    coordinator = rig.controller.prompt_queue_coordinator
+
+    def broken(*_args):
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(coordinator.delegations, "_project", broken)
+    with pytest.raises(RuntimeError):
+        await _resume(rig)
+    assert _snapshot(rig).mode is PromptQueueMode.PAUSED
+    assert rig.session.id not in coordinator._chains
+
+
+async def test_an_agents_prompt_does_not_wait_for_a_slot_of_mains(
+    rig, agent, monkeypatch
+):
+    """Its wait began behind this chat's own reply; other chats fill Main's slots."""
+    coordinator = rig.controller.prompt_queue_coordinator
+    status = [ConsoleRunStatus.STREAMING]
+    monkeypatch.setattr(coordinator, "_run_status", lambda _session_id: status[0])
+    monkeypatch.setattr(coordinator, "_can_reacquire_slot", lambda _session_id: False)
+    _queue(rig, "@first task")
+    await _resume(rig)
+    assert agent.calls == [] and coordinator.delegations.waiting(rig.session.id)
+    status[0] = ConsoleRunStatus.COMPLETED
+    coordinator.delegations.notify_primary()
+    await _idle(rig)
+    assert agent.calls == ["first task"]
 
 
 # --- waiting for capacity ---------------------------------------------------
@@ -657,10 +746,12 @@ async def test_every_refusal_the_user_can_act_on_has_words():
                     codes |= words(keyword.value) if keyword.arg == "reason" else set()
     unexplained = {
         "conversation_closing", "queued_launch_failed", "queued_launch_stopped",
-        "emergency_stop", "queued_acceptance_rolled_back",
+        "emergency_stop",
         "override_disabled",  # Only for a model's own spawn arguments.
     }
-    assert codes - unexplained == set(dispatch.REFUSAL_COPY) - {"staged_sources"}
+    assert codes - unexplained == set(dispatch.REFUSAL_COPY) - {
+        "staged_sources", "send_blocked",  # The queue's own checks.
+    }
 
 
 async def test_cancelled_drain_keeps_the_launch_and_pauses_the_rest(rig, agent):

@@ -117,19 +117,21 @@ class QueuedRunReceipts:
                           c.conversation_id AS root_conversation_id, c.allowance_root_chain_id,
                           EXISTS(SELECT 1 FROM automatic_work_chains WHERE root_submission_id=?)
                               AS submission_exists
-                   FROM automatic_work_runtime_owner AS o
+                   FROM (SELECT 1)
+                   LEFT JOIN automatic_work_runtime_owner AS o ON o.singleton=1
                    LEFT JOIN agent_runs AS r ON r.queued_entry_id=? OR r.id=?
-                   LEFT JOIN automatic_work_chains AS c ON c.id=r.work_chain_id
-                   WHERE o.singleton=1""",
+                   LEFT JOIN automatic_work_chains AS c ON c.id=r.work_chain_id""",
                 (root_submission, entry_id, run_id),
             ).fetchall()
-        if len(rows) != 1 or rows[0]["current_owner"] != runtime_owner_id:
+        if len(rows) != 1:
             raise ValueError("queued launch observation unavailable")
         row = rows[0]
         if row["id"] is None:
             if row["submission_exists"]:
                 raise ValueError("queued chain exists without its receipt")
-            return None
+            return None  # No row is no row, whoever owns the runtime now.
+        if row["current_owner"] != runtime_owner_id:
+            raise ValueError("queued launch observation unavailable")
         if (
             row["launch_origin"], row["agent_kind"], row["parent_run_id"],
             row["queued_entry_id"], row["id"], row["conversation_id"],
@@ -167,28 +169,35 @@ class QueuedRunReceipts:
         """
         from .AgentRuns_DB import _now_iso
 
-        root_submission_id = _identity(
-            f"{QUEUED_WORK_SUBMISSION_PREFIX}{_identity(entry_id)}"
-        )
-        for value in (
-            run_id,
-            conversation_id,
-            runtime_owner_id,
-            definition_id,
-            definition_fingerprint,
-            owner_message_id,
-        ):
-            _identity(value)
-        if source_parent_message_id is not None:
-            _identity(source_parent_message_id)
-        if not isinstance(run_fields, Mapping) or set(run_fields) - set(_RUN_FIELDS):
-            raise ValueError("unsupported queued run fields")
-        fields = dict(run_fields)
-        if fields.get("budget") is not None:
-            fields["budget"] = json.dumps(fields["budget"])
-        fields.setdefault("active_fallback_index", 0)
-        limits = AutomaticWorkLimits.from_settings()
-        ledger = self.automatic_work
+        try:
+            root_submission_id = _identity(
+                f"{QUEUED_WORK_SUBMISSION_PREFIX}{_identity(entry_id)}"
+            )
+            for value in (
+                run_id,
+                conversation_id,
+                runtime_owner_id,
+                definition_id,
+                definition_fingerprint,
+                owner_message_id,
+            ):
+                _identity(value)
+            if source_parent_message_id is not None:
+                _identity(source_parent_message_id)
+            if not isinstance(run_fields, Mapping) or set(run_fields) - set(
+                _RUN_FIELDS
+            ):
+                raise ValueError("unsupported queued run fields")
+            fields = dict(run_fields)
+            if fields.get("budget") is not None:
+                fields["budget"] = json.dumps(fields["budget"])
+            fields.setdefault("active_fallback_index", 0)
+            limits = AutomaticWorkLimits.from_settings()
+            ledger = self.automatic_work
+        except BaseException:
+            if on_rolled_back is not None:
+                on_rolled_back()  # No transaction began.
+            raise
         with _proving_rollback(ledger, on_rolled_back) as conn:
             ledger._check_runtime_owner(conn, runtime_owner_id, required=True)
             existing = _receipt_row(conn, entry_id)

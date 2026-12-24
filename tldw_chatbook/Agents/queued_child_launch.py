@@ -139,6 +139,13 @@ class QueuedAcceptance:
                 self.handle_id, status, error="queued launch not started"
             )
             service._fleet_cancels.pop(self.handle_id, None)
+            if self.receipt is None and (
+                self.attempt.writer_rollback_observation()
+                or self.stopped is not None
+                and self.stopped.status != "unconfirmed"
+            ):
+                # The prompt is back in the queue: no failed agent to show.
+                service._fleet.forget(self.handle_id)
         if self.receipt is not None:
             run_id = self.receipt.run_id
             service._set_terminal_status(run_id, status)

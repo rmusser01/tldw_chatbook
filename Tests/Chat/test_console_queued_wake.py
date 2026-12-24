@@ -139,13 +139,15 @@ async def test_a_confirmed_result_wakes_its_chat_once(rig, status):
     assert rig.db.undelivered_wake_runs(rig.session.id) == []
 
 
-async def test_an_unconfirmed_end_wakes_nothing(rig):
+async def test_an_unconfirmed_end_wakes_nothing_and_is_shown_for_review(rig):
     asked = ask(rig)
     settle(rig, asked, confirmed=False)
     assert await _quiet(lambda: rig.gateway.payloads or attempts(rig.db), 0.7)
     assert await _settle(lambda: not rig.wake.has_pending(rig.session.id))
+    # As after a restart: its end is said to need a look, not silently lost.
     chain = rig.db.automatic_work.snapshot(asked.receipt.work_chain_id)
-    assert chain.status == "active"  # nothing was claimed, so nothing to review
+    assert (chain.status, chain.pause_reason) == ("review_required", "interrupted_work")
+    assert rig.wake.pause_reason(rig.session.id) == "interrupted_work"
 
 
 async def test_stored_results_need_the_same_confirmation(rig):
@@ -613,6 +615,33 @@ async def test_a_wake_left_for_review_does_not_hold_back_the_next_result(
     assert await _settle(lambda: delivered(rig, later.run_id))
     assert not delivered(rig, first.run_id)
     await gateway.aclose()
+
+
+async def test_a_result_whose_request_was_given_up_is_shown_for_review(rig):
+    """Clear ended "request not saved": no branch will ever show the request."""
+    run_id = uuid4().hex
+    receipt, _ = rig.db.accept_queued_child(
+        entry_id=uuid4().hex, run_id=run_id, conversation_id=rig.session.id,
+        runtime_owner_id=rig.wake.runtime_owner_id, definition_id="definition",
+        definition_fingerprint="fingerprint", owner_message_id="never-written",
+        source_parent_message_id=rig.first.persisted_message_id,
+        run_fields={"task": "t", "budget": {"max_steps": 4}},
+    )
+    rig.wake.unwritten_requests.add(run_id)
+    # Its agent still runs: nothing may stop it before it has answered.
+    assert rig.db.automatic_work.snapshot(receipt.work_chain_id).status == "active"
+    settle(rig, SimpleNamespace(run_id=run_id, receipt=receipt))
+    assert not rig.wake.held_for_queue(rig.session.id)
+    assert await _settle(
+        lambda: rig.wake.pause_reason(rig.session.id) == "queued_request_missing"
+    )
+    assert not delivered(rig, run_id) and not rig.gateway.payloads
+
+
+async def test_a_closed_chat_leaves_no_branch_to_watch(rig):
+    rig.wake._off_branch[rig.session.id] = {"run": frozenset({"row"})}
+    rig.wake.fence_conversation(rig.session.id, generation=1)
+    assert rig.wake._off_branch == {}
 
 
 async def test_a_busy_chat_only_delays_a_result(rig):

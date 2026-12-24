@@ -111,6 +111,8 @@ TEMPLATE_KINDS: frozenset[str] = frozenset({"", "character_greeting"})
 MESSAGE_ORIGIN_AGENT_WAKE = "agent_wake"
 MESSAGE_ORIGIN_AGENT_CHAT_START = "agent_chat_start"
 MESSAGE_ORIGIN_QUEUED_DELEGATION = "queued_delegation"
+#: Agent names are slugs of at most this many characters.
+MAX_DELEGATED_AGENT_LENGTH = 64
 MESSAGE_ORIGIN_UNTRUSTED = "untrusted"
 
 
@@ -447,6 +449,7 @@ class MessageMetadata:
             original in-memory reasoning prefill for exact replay.
         delegated_run_id: The agent run started for a ``queued_delegation``
             row. Copies of that row keep the origin without the link.
+        delegated_agent: The display name that agent had when it was chosen.
 
     Raises:
         ValueError: If ``transcript_status`` or ``origin`` is outside its
@@ -471,6 +474,7 @@ class MessageMetadata:
     mixin_snapshot_schema_version: int | None = None
     reasoning_prefill_retry_required: bool = False
     delegated_run_id: str | None = None
+    delegated_agent: str = ""
 
     def __post_init__(self) -> None:
         if (self.origin == MESSAGE_ORIGIN_AGENT_CHAT_START) != isinstance(
@@ -482,6 +486,12 @@ class MessageMetadata:
             or not _valid_run_id(self.delegated_run_id)
         ):
             raise ValueError("delegated_run_id requires a delegated row's run")
+        if self.delegated_agent and (
+            self.origin != MESSAGE_ORIGIN_QUEUED_DELEGATION
+            or not isinstance(self.delegated_agent, str)
+            or len(self.delegated_agent) > MAX_DELEGATED_AGENT_LENGTH
+        ):
+            raise ValueError("delegated_agent requires a delegated row's agent name")
         if self.transcript_status not in TRANSCRIPT_STATUSES:
             raise ValueError(
                 "transcript_status must be one of "
@@ -567,6 +577,8 @@ class MessageMetadata:
             del payload["agent_chat_start"]
         if self.delegated_run_id is None:
             del payload["delegated_run_id"]
+        if not self.delegated_agent:
+            del payload["delegated_agent"]
         if self.mixin_attempt_id is None:
             del payload["mixin_attempt_id"]
             del payload["mixin_snapshot_schema_version"]
@@ -670,10 +682,18 @@ class MessageMetadata:
                     and _valid_run_id(run_id)
                     else None
                 ),
+                delegated_agent=(
+                    _as_text(data.get("delegated_agent"))[:MAX_DELEGATED_AGENT_LENGTH]
+                    if data.get("origin") == MESSAGE_ORIGIN_QUEUED_DELEGATION
+                    else ""
+                ),
             )
         except ValueError:
             # Direct construction remains strict. Stored data is an untrusted
             # compatibility boundary and must never prevent conversation load.
+            if data.get("origin") == MESSAGE_ORIGIN_QUEUED_DELEGATION:
+                # A damaged neighbour must not hand an agent's request to Main.
+                return cls(origin=MESSAGE_ORIGIN_QUEUED_DELEGATION)
             return None
 
 
@@ -686,6 +706,8 @@ def handoff_speaker_label(
             return "Agent handoff"
         if metadata.origin == MESSAGE_ORIGIN_UNTRUSTED:
             return "Unverified handoff"
+        if metadata.origin == MESSAGE_ORIGIN_QUEUED_DELEGATION:
+            return f"Delegated to {metadata.delegated_agent or 'an agent'}"
     return user_label
 
 

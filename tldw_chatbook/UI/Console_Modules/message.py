@@ -1630,6 +1630,17 @@ class ConsoleMessageController:
             )
             return True
 
+        if action_id == "agent-run":
+            self._pending_console_delete_message_id = None
+            run_id = getattr(message.metadata, "delegated_run_id", None)
+            if self._screen._agent._drill_into_console_agent_subagent(run_id or ""):
+                self._screen._agent._reveal_agent_detail()
+            else:
+                self.app_instance.notify(
+                    "This agent's run is no longer available.", severity="warning"
+                )
+            return True
+
         if action_id not in CONSOLE_DELETE_ACTION_IDS:
             self._pending_console_delete_message_id = None
         else:
@@ -3206,6 +3217,7 @@ class ConsoleMessageController:
             ("console-message-action-variant-next-", "variant-next"),
             ("console-message-action-keep-", "keep"),
             ("console-message-action-review-changes-", "review-changes"),
+            ("console-message-action-agent-run-", "agent-run"),
             ("console-message-action-save-as-", "save-as"),
             ("console-message-action-save-transcript-note-", "save-transcript-note"),
             ("console-message-action-summarize-note-", "summarize-note"),

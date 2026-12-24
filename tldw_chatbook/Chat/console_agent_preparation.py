@@ -662,9 +662,10 @@ def _prepare_native_reply(
         light_surface=light_surface,
         session_disabled_tools=session_disabled_tools,
     )
-    self._remember_tool_surface(
-        session_id, first_request_plan, light_surface=light_surface
-    )
+    if _queued_launch is None:  # An agent's tools are not what Main sends next.
+        self._remember_tool_surface(
+            session_id, first_request_plan, light_surface=light_surface
+        )
     if on_tool_surface_selected is not None:
         on_tool_surface_selected(
             len(first_request_plan.schemas.runtime_schemas)

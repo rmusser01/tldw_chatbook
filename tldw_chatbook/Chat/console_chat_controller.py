@@ -6090,7 +6090,11 @@ class ConsoleChatController:
         if not task.cancelled():
             # A cancelled caller may no longer await the shielded native call.
             # Retrieve failures without changing normal await propagation.
-            task.exception()
+            if (failure := task.exception()) is not None:
+                logger.warning(
+                    "Console background task failed error_type={}",
+                    type(failure).__name__,
+                )
 
     def maintenance_resume(self) -> None:
         """Reopen intake and only restart queues suspended by maintenance."""

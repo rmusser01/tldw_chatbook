@@ -94,6 +94,33 @@ def test_resume_launch_readback_is_read_only(
         assert snapshot() == before
 
 
+@pytest.mark.parametrize("earlier_owner", [None, "earlier-process"])
+def test_a_store_this_app_run_never_claimed_refuses_provably(tmp_path, earlier_owner):
+    """The start-up audit failed: nothing can be written, and that is known."""
+    with closing(AgentRunsDB(tmp_path / "runs.sqlite")) as db:
+        if earlier_owner is not None:
+            db.automatic_work.recover(current_owner_id=earlier_owner)
+        service, chat, fleet = make_service(db, [])
+        result = launch(service, make_attempt(db))
+        assert (result.status, result.reason) == (
+            "refused", "queued_acceptance_rolled_back",
+        )
+        assert db.list_runs("conversation") == [] == chat.calls
+        assert_idle(service, fleet)
+
+
+def test_fields_refused_before_the_transaction_are_a_proved_rollback(tmp_path):
+    with closing(AgentRunsDB(tmp_path / "runs.sqlite")) as db:
+        db.automatic_work.recover(current_owner_id="owner")
+        rolled_back = []
+        with pytest.raises(ValueError):
+            accept(
+                db, run_fields={"status": "done"},
+                on_rolled_back=lambda: rolled_back.append(True),
+            )
+        assert rolled_back == [True]
+
+
 RESEARCHER = AgentDefinition(name="researcher", instructions="Cite every source.")
 
 
@@ -351,6 +378,38 @@ def test_thread_that_never_starts_settles_the_accepted_receipt(runs, monkeypatch
     assert_idle(service, fleet)
 
 
+@pytest.mark.parametrize("case", ["stopped", "rolled back"])
+def test_a_launch_that_wrote_nothing_leaves_no_failed_agent(runs, monkeypatch, case):
+    service, chat, fleet = make_service(runs, [])
+    attempt, freed = make_attempt(runs), []
+    fleet.subscribe_availability(lambda: freed.append(True))
+    if case == "stopped":
+        attempt.cancel.set()
+        monkeypatch.setattr(attempt.cancel, "is_set", _second_time_on())
+    else:
+        def refuse(*_args, on_rolled_back, **_kwargs):
+            on_rolled_back()
+            raise sqlite3.OperationalError("disk")
+
+        monkeypatch.setattr(runs, "accept_queued_child", refuse)
+    result = launch(service, attempt)
+    assert result.status == "refused"
+    assert fleet.snapshot() == []  # what the Inspector lists
+    assert freed  # and the slot's release was still announced
+    assert_idle(service, fleet)
+
+
+def _second_time_on():
+    """A Stop that lands after the launch's own first check."""
+    seen = []
+
+    def is_set():
+        seen.append(True)
+        return len(seen) > 1
+
+    return is_set
+
+
 def test_start_error_after_worker_entry_retains_capacity(runs, monkeypatch):
     entered, release = Event(), Event()
     real_start = threading.Thread.start
@@ -461,6 +520,40 @@ async def test_child_hooks_narrow_the_budget_and_observe_the_settled_run(runs, t
     assert [event["event"] for event in events] == ["SubagentStart", "SubagentStop"]
     assert events[1]["data"]["child_run_id"] == "queued-run"
     assert_idle(service, fleet)
+
+
+@pytest.mark.asyncio
+async def test_hooks_observe_the_accepted_run_when_its_body_never_begins(
+    runs, monkeypatch
+):
+    from Tests.Agents.test_hooks_v2_execution import command
+
+    service, chat, fleet = make_service(runs, [])
+    engine = _hooked(
+        service,
+        command(
+            'print(\'{"version":2,"decision":"pass"}\')',
+            name="SubagentStop", effects=[], id="stop",
+        ),
+    )
+    stopped = []
+    monkeypatch.setattr(
+        service, "_install_child_stop",
+        lambda child, status, parent, cancel: stopped.append((child, status, parent)),
+    )
+
+    def fail(**_kwargs):
+        raise RuntimeError("no body")
+
+    monkeypatch.setattr(service, "_run_owned", fail)
+    try:
+        result = await _launch_hooked(service, runs)
+    finally:
+        await engine.close()
+    assert result.status == "accepted"
+    assert stopped == [("queued-run", "error", "queued-run")]
+    assert runs.get_run("queued-run")["status"] == "error"
+    assert fleet.live_count() == 0
 
 
 @pytest.mark.asyncio

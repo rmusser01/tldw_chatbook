@@ -324,6 +324,9 @@ class ConsoleFleetWakeCoordinator:
         #: Per conversation, the news its last delivery left waiting for another
         #: branch, with the messages that branch must show (TASK-41283).
         self._off_branch: dict[str, dict[str, frozenset[str] | None]] = {}
+        #: Queued agents whose request never reached the chat, so no branch
+        #: can show it. Kept until it does, or their result says so.
+        self.unwritten_requests: set[str] = set()
         #: Results that exist only in a Temporary Chat's memory (TASK-41285).
         self.private = PrivateNews(self)
         self._coalesce_until: dict[str, float] = {}
@@ -599,8 +602,8 @@ class ConsoleFleetWakeCoordinator:
         # ponytail: an agent started by an agent-result reply has no request row,
         # so its branch is not seen here; ``queued_wake_sources`` could tell.
         return bool(
-            runs
-            and runs - off_branch_runs(self._controller.store, session_id)
+            runs - self.unwritten_requests
+            - off_branch_runs(self._controller.store, session_id)
             and autowake_enabled()
             and session_id not in self.delivering_session_ids()
             and self._recovery_failure_reason is None
@@ -1336,7 +1339,7 @@ class ConsoleFleetWakeCoordinator:
                     store = self.private.store_of(conversation_id, next(iter(private)))
                     if store is not None:
                         stores.append((store, private))
-            rows = []
+            rows, unproven = [], set()
             for owner, pending in stores:
                 rows += await self._agent_runs_call(
                     "delivery",
@@ -1345,6 +1348,11 @@ class ConsoleFleetWakeCoordinator:
                     conversation_id,
                     pending,
                     database=owner,
+                    unproven=unproven,
+                )
+            for chain in unproven:  # The restart audit's word for it, at once.
+                await self._pause(
+                    conversation_id, chain, "interrupted_work", review=True
                 )
             rows.sort(key=lambda row: (row.get("updated_at") or "", str(row["id"])))
             eligible = []
@@ -1365,6 +1373,7 @@ class ConsoleFleetWakeCoordinator:
                     conversation_id,
                     tuple(str(row["id"]) for row in eligible if row["id"] in pending),
                 )
+            sources |= dict.fromkeys(self.unwritten_requests & sources.keys())
             store = self._controller.store
             lost = {
                 row["work_chain_id"]: owner.automatic_work
@@ -2013,6 +2022,7 @@ class ConsoleFleetWakeCoordinator:
                 return
             self._conversation_fences[conversation_id] = generation
             self._pending_reviews.pop(conversation_id, None)
+            self._off_branch.pop(conversation_id, None)
             self.private.retire(conversation_id)
             run_ids = tuple((self._pending.pop(conversation_id, None) or {}).keys())
             self._pending_progress.pop(conversation_id, None)
@@ -2092,6 +2102,7 @@ class ConsoleFleetWakeCoordinator:
                 return
             self._disposed = True
             self._pending_reviews.clear()
+            self._off_branch.clear()
             self._pending.clear()
             self._pending_progress.clear()
             self._progress_owners.clear()
@@ -2196,7 +2207,14 @@ class ConsoleFleetWakeCoordinator:
             return None
         return getattr(bridge, "runs_db", None)
 
-    def _rows_for(self, conversation_id: str, bucket: Mapping[str, str], *, database=None) -> list[dict]:
+    def _rows_for(
+        self,
+        conversation_id: str,
+        bucket: Mapping[str, str],
+        *,
+        database=None,
+        unproven: set[str] | None = None,
+    ) -> list[dict]:
         """Read the pending runs' rows; synthesize an honest stand-in for
         a row that cannot be read (a wiped runs DB must not strand the
         pending entry forever). A run the durable ledger already shows
@@ -2211,7 +2229,10 @@ class ConsoleFleetWakeCoordinator:
         ``get_run_metadata``/``get_run_metadata_fresh`` (metadata-only,
         no step-log parse at all) over ``get_run``/``get_run_fresh``,
         via ``getattr`` so a test double that only implements the older
-        methods (pre-dating this change) keeps working unchanged."""
+        methods (pre-dating this change) keeps working unchanged.
+
+        ``unproven`` collects the chains of queued agents that ended without
+        proof. Their rows are dropped, so the caller has to say so."""
         with self._registry_lock:
             if self._disposed or conversation_id in self._conversation_fences:
                 return []
@@ -2267,13 +2288,17 @@ class ConsoleFleetWakeCoordinator:
                 stale.append(run_id)
                 excluded.append(run_id)
                 continue
-            if row is not None and (
-                row.get("wake_delivered_at")
-                # A queued agent's end nobody confirmed (TASK-41283).
-                or row.get("launch_origin") == "queued_user"
-                and not row.get("queued_settled_at")
-            ):
+            if row is not None and row.get("wake_delivered_at"):
                 stale.append(run_id)
+                continue
+            if (
+                row is not None
+                and row.get("launch_origin") == "queued_user"
+                and not row.get("queued_settled_at")
+            ):  # A queued agent's end nobody confirmed (TASK-41283).
+                stale.append(run_id)
+                if unproven is not None:
+                    unproven.add(row["work_chain_id"])
                 continue
             rows.append(
                 row

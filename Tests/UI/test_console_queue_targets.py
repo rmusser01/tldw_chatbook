@@ -198,7 +198,7 @@ async def test_the_strip_shows_the_chosen_agent_only_when_there_is_one() -> None
             _registry_with_chain().snapshot("other"), _activity(), next_agent="Scout"
         )
         summary, _preview, buttons = await _shelf_text(app, pilot, idle)
-        assert summary == "Scout needs a running turn"
+        assert summary == "Scout takes prompts only during a reply"
         assert buttons == ["Change", "Use Main"]
 
         # Regenerate, Continue and agent-result replies open no queue.
@@ -350,12 +350,12 @@ async def test_a_choice_made_after_a_chat_switch_belongs_to_the_first_chat() -> 
     fake = _TargetController(accepted=True)
 
     async def agents():
-        fake.store.create_session(title="B", session_id="session-b")
         return _AGENTS
 
     screen = _picker_screen(fake, agents)
     await choose_draft_agent(screen, "session-a")
     [(_modal, apply)] = screen.seen.pushed
+    fake.store.create_session(title="B", session_id="session-b")
     apply(("agent-2", "Hunter"))
     assert fake.target == "agent-2"
     other = fake.store.session_input_snapshot("session-b")
@@ -364,6 +364,19 @@ async def test_a_choice_made_after_a_chat_switch_belongs_to_the_first_chat() -> 
     # Closing the chat under the list drops the choice, not the app.
     fake.store.close_session("session-a")
     apply(("agent-1", "Researcher"))
+
+
+@pytest.mark.asyncio
+async def test_the_list_does_not_open_over_another_chat() -> None:
+    fake = _TargetController(accepted=True)
+
+    async def agents():
+        fake.store.create_session(title="B", session_id="session-b")
+        return _AGENTS
+
+    screen = _picker_screen(fake, agents)
+    await choose_draft_agent(screen, "session-a")
+    assert screen.seen.pushed == [] == screen.seen.notified
 
 
 @pytest.mark.asyncio

@@ -52,6 +52,11 @@ from ..Chat.chat_conversation_service import ChatConversationService
 from ..Chat.citation_service_factory import (
     build_local_citation_conversation_service,
 )
+from ..Chat.message_metadata import (
+    MAX_DELEGATED_AGENT_LENGTH,
+    MESSAGE_ORIGIN_QUEUED_DELEGATION,
+    MessageMetadata,
+)
 from ..Provider_Contract.provider_continuation import (
     ProviderContinuationCheckpoint,
     dump_provider_continuation_json,
@@ -1729,6 +1734,11 @@ class ChatbookImporter:
                                             "role": msg["role"],
                                         }
                                     )
+                                    if "delegated_to" in msg:
+                                        msg_dict["metadata_json"] = MessageMetadata(
+                                            origin=MESSAGE_ORIGIN_QUEUED_DELEGATION,
+                                            delegated_agent=msg["delegated_to"],
+                                        ).to_json()
                                     continuation = self._imported_continuation_json(
                                         msg,
                                         ordinal=ordinal,
@@ -2339,6 +2349,12 @@ class ChatbookImporter:
                 or type(raw.get("is_selected_variant")) is not bool
                 or type(raw.get("total_variants")) is not int
                 or raw["total_variants"] < 1
+            ):
+                raise ValueError("Invalid V2 conversation graph.")
+            if "delegated_to" in raw and (
+                role != "user"
+                or not isinstance(raw["delegated_to"], str)
+                or len(raw["delegated_to"]) > MAX_DELEGATED_AGENT_LENGTH
             ):
                 raise ValueError("Invalid V2 conversation graph.")
             total_id_chars += len(message_id)

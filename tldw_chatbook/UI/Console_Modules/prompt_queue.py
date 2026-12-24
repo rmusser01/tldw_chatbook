@@ -318,7 +318,12 @@ def derive_prompt_queue_presentation(
     else:
         send_label = "Send"
         send_enabled = True
-        send_tooltip = "Send the active Console session draft."
+        send_tooltip = (
+            "The chosen agent can take a prompt only while one of yours is being "
+            "answered. Use Main to send this one now."
+            if next_agent
+            else "Send the active Console session draft."
+        )
 
     if snapshot.mode is PromptQueueMode.PAUSED:
         if (
@@ -401,7 +406,7 @@ def derive_prompt_queue_presentation(
             if queue_owned
             else f"{next_agent} can't be queued during this reply"
             if activity.occupies_slot
-            else f"{next_agent} needs a running turn"
+            else f"{next_agent} takes prompts only during a reply"
         )
         pause_label = "Use Main"
         primary_action = "draft-agent"

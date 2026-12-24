@@ -1456,10 +1456,12 @@ def _launch_prepared_child_result(
                     self._set_terminal_status(settled_id, status)
                     self._install_child_stop(settled_id, status, run_id, should_cancel)
                 elif queued is not None and self._hooks_v2_engine is not None:
-                    # No parent run holds the result: observe the child's own id.
-                    self._set_terminal_status(settled_id, status)
+                    # No parent run holds the result: observe the child's own id,
+                    # which acceptance reserved even if its body never began.
+                    accepted_id = queued.receipt.run_id
+                    self._set_terminal_status(accepted_id, status)
                     self._install_child_stop(
-                        settled_id, status, settled_id, should_cancel
+                        accepted_id, status, accepted_id, should_cancel
                     )
                 fleet.finish(
                     handle.handle_id,

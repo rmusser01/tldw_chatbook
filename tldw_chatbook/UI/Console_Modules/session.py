@@ -4877,7 +4877,7 @@ class ConsoleSessionController:
                 session_id,
             )
         except TemporarySaveBlocked as error:
-            self.app_instance.notify(str(error), severity="warning")
+            self.app_instance.notify(str(error), severity="warning", markup=False)
             return
         except Exception:
             logger.opt(exception=True).warning("Saving the temporary chat failed")

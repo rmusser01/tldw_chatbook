@@ -35,6 +35,7 @@ from ..DB.assistant_generation_state import normalize_assistant_generation_state
 from ..Chat.citation_service_factory import (
     build_local_citation_conversation_service,
 )
+from ..Chat.message_metadata import MessageMetadata, is_delegated_message_json
 from ..Provider_Contract.provider_continuation import (
     dump_provider_continuation_json,
     parse_provider_continuation_json,
@@ -1051,7 +1052,8 @@ class ChatbookCreator:
                    image_data, image_mime_type, timestamp, role, deleted,
                    variant_of, variant_number, is_selected_variant,
                    total_variants, provider_continuation_json,
-                   thinking_blocks_json, assistant_generation_state
+                   thinking_blocks_json, assistant_generation_state,
+                   metadata_json
               FROM messages
              WHERE conversation_id = ?
              ORDER BY timestamp ASC, rowid ASC
@@ -1126,6 +1128,10 @@ class ChatbookCreator:
                 "is_selected_variant": bool(msg.get("is_selected_variant")),
                 "total_variants": int(msg.get("total_variants") or 1),
             }
+            if is_delegated_message_json(msg.get("metadata_json")):
+                # Its agent's run stays here; that it was not Main's turn does not.
+                delegated = MessageMetadata.from_json(msg["metadata_json"])
+                message_data["delegated_to"] = delegated.delegated_agent
             private_json = msg.get("provider_continuation_json")
             checkpoint = None
             if private_json is not None:

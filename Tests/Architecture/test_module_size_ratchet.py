@@ -575,7 +575,9 @@ _BUDGETS: dict[str, int] = {
     # TASK-41285: 29300 -> 29305, exact.
     # 2026-12-23, TASK-41286 (owner rule: raise by the change's own lines):
     # 29305 -> 29317 (+12), exact. A queued prompt keeps the agent picked for it.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29317,
+    # 2026-12-23 whole-branch review: 29317 -> 29321 (+4), a failed background
+    # task is logged by type instead of retrieved in silence.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29321,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -2615,7 +2617,9 @@ _BUDGETS: dict[str, int] = {
     # limits, exact measurement): #4162 (4,063) + #4116 (+132) = 4,195.
     # PR #4103 shares the conversation projection with Chatbook export.
     # Removing redundant and content-bearing import logs reduced it to 4,167.
-    "tldw_chatbook/Chatbooks/chatbook_importer.py": 4167,
+    # 2026-12-23 queued delegation: 4167 -> 4183 (+16), the delegated-request
+    # mark is validated and restored on import.
+    "tldw_chatbook/Chatbooks/chatbook_importer.py": 4183,
     # 2026-12-13, PR #4140 (owner rule: expand limits, exact measurement):
     # sync_state_repository.py crossed the 4,000-line guard with seven-family
     # portable sync state; pinned at exact measured size (4,172).

@@ -215,7 +215,9 @@ async def test_save_button_explains_the_wait(chat):
     )
     chat.store.temporary_save_fence.hold(chat.session.id)
     await ConsoleSessionController._promote_console_temporary_session(screen)
-    assert notices == [(TEMPORARY_SAVE_BLOCKED_COPY, {"severity": "warning"})]
+    assert notices == [
+        (TEMPORARY_SAVE_BLOCKED_COPY, {"severity": "warning", "markup": False})
+    ]
     assert chat.session.ephemeral
 
 

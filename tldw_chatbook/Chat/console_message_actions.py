@@ -552,6 +552,7 @@ class ConsoleMessageActionService:
     _VIEW_ORIGINAL_ATTEMPT_ACTION: tuple[tuple[str, str], ...] = (
         ("view-original-attempt", "View original attempt"),
     )
+    _AGENT_RUN_ACTION: tuple[tuple[str, str], ...] = (("agent-run", "View agent"),)
     #: What only a turn of the main model offers, never a request to an agent.
     _MAIN_TURN_ACTION_IDS = frozenset({"edit", "resend", "continue", "regenerate"})
     _PRIMARY_ACTION_IDS = frozenset(
@@ -565,6 +566,7 @@ class ConsoleMessageActionService:
             "retry",
             "resend",
             "continue",
+            "agent-run",
         }
     )
     _SPECIALIZED_ACTION_IDS = frozenset(
@@ -835,6 +837,8 @@ class ConsoleMessageActionService:
                 for action_id, label in completed_actions
                 if action_id not in self._MAIN_TURN_ACTION_IDS
             ]
+            if message.metadata.delegated_run_id:  # Copies have no run to show.
+                completed_actions += self._AGENT_RUN_ACTION
         elif resend_available and message.role is ConsoleMessageRole.USER:
             # TASK-33661: a broken last user turn swaps the disabled ♻ for
             # Resend and drops Continue, mirroring the failed-assistant swap

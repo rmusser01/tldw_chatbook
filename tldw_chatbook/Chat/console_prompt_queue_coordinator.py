@@ -74,7 +74,9 @@ _AUTHORIZATION_KEY = object()
 CONTEXT_CHANGED_REVIEW_NOTICE = (
     "The conversation has changed. Review it before the queue continues."
 )
-UNFINISHED_AGENT_REFUSAL = "Resume the queue first to settle its last agent."
+UNFINISHED_AGENT_REFUSAL = (
+    "The last agent's request is not settled. Resume the queue, or open Manage."
+)
 
 
 #: The setup probe scope's module name (TASK-34100.28): looked up, never imported.
@@ -1654,6 +1656,13 @@ class ConsolePromptQueueCoordinator:
             return PromptQueueMutationResult(
                 QueueMutationStatus.INVALID, self.registry.snapshot(session_id)
             )
+        if self.delegations.blocked_send(session_id, entry_id):
+            # Continue would still send it to Main.
+            return PromptQueueMutationResult(
+                QueueMutationStatus.INVALID,
+                self.registry.snapshot(session_id),
+                detail="This prompt's send to Main is blocked; resolve it first.",
+            )
         result = self.registry.set_target(
             session_id,
             entry_id=entry_id,
@@ -2067,7 +2076,12 @@ class ConsolePromptQueueCoordinator:
                 chain.continuation = chain.machine_receipt = None
                 chain.continuation_started = None
                 self._changed(session_id)
-                if await self.delegations.dispatch(session_id, claim):
+                try:
+                    goes_on = await self.delegations.dispatch(session_id, claim)
+                except Exception:
+                    self._pause_after_exception(session_id)
+                    raise
+                if goes_on:
                     continue
                 return
             self.delegations.forget_refusal(session_id)
@@ -2413,6 +2427,8 @@ class ConsolePromptQueueCoordinator:
     ) -> QueueGenerationAuthorization | None:
         """Resume and reclaim the exact head entry owned by a paused preparation."""
 
+        if self.registry.head_is_named(session_id):
+            return None  # An agent's prompt is never Main's to send.
         resumed = self.resume(session_id)
         if not resumed.applied:
             return None

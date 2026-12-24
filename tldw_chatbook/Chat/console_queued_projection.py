@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.message_metadata import (
+    MAX_DELEGATED_AGENT_LENGTH,
     MESSAGE_ORIGIN_QUEUED_DELEGATION,
     MessageMetadata,
 )
@@ -25,6 +26,22 @@ class QueuedProjectionConflict(RuntimeError):
     """The chat no longer has the place this request was accepted for."""
 
 
+class QueuedProjectionElsewhere(QueuedProjectionConflict):
+    """The row is saved, but on a branch the chat does not show now."""
+
+
+def chat_moved_on(conn: Any, conversation_id: str, leaf_id: str | None) -> bool:
+    """Whether another window moved the saved chat past ``leaf_id``.
+
+    An unset cursor says nothing: older chats never stored one.
+    """
+    row = conn.execute(
+        "SELECT active_leaf_message_id FROM conversations WHERE id = ? AND deleted = 0",
+        (conversation_id,),
+    ).fetchone()
+    return row is None or row[0] not in (None, leaf_id)
+
+
 def project_queued_delegation(
     store: ConsoleChatStore,
     session_id: str,
@@ -32,6 +49,7 @@ def project_queued_delegation(
     *,
     expected_native_leaf_id: str | None,
     text: str,
+    agent: str = "",
     adopt_only: bool = False,
 ) -> ConsoleChatMessage | None:
     """Append the accepted request under its reserved ID, once.
@@ -46,6 +64,7 @@ def project_queued_delegation(
         expected_native_leaf_id: The chat's last message at acceptance, not
             counting unsaved System rows.
         text: The exact request text.
+        agent: The agent's display name, for the row's label.
         adopt_only: Show a row an earlier try saved, but write none.
 
     Returns:
@@ -60,7 +79,9 @@ def project_queued_delegation(
     session = store._session_or_raise(session_id)
     message_id = receipt.owner_message_id
     metadata = MessageMetadata(
-        origin=MESSAGE_ORIGIN_QUEUED_DELEGATION, delegated_run_id=receipt.run_id
+        origin=MESSAGE_ORIGIN_QUEUED_DELEGATION,
+        delegated_run_id=receipt.run_id,
+        delegated_agent=agent[:MAX_DELEGATED_AGENT_LENGTH],
     )
     conversation_id = session.persisted_conversation_id
     db = None if session.ephemeral else getattr(store.persistence, "db", None)
@@ -89,8 +110,10 @@ def project_queued_delegation(
         try:
             with db.transaction(immediate=True) if db else nullcontext() as conn:
                 saved = conn is not None and _saved_row_exists(conn, receipt, text)
-                if adopt_only and (moved_on or not saved):
-                    return None  # A saved row off this path shows on reload.
+                if adopt_only and not saved:
+                    return None
+                if adopt_only and moved_on:
+                    raise QueuedProjectionElsewhere("saved_off_path")  # Reload shows it.
                 if conn is not None and not saved:
                     _require_cursor(conn, receipt)
                 store.append_message(
@@ -189,10 +212,6 @@ def _cursor(conn: Any, receipt: QueuedChildReceipt) -> tuple[str | None, str | N
 
 
 def _require_cursor(conn: Any, receipt: QueuedChildReceipt) -> None:
-    """Refuse when another window moved the saved chat.
-
-    An unset cursor is allowed: older chats never stored one.
-    """
-    leaf, _before = _cursor(conn, receipt)
-    if leaf not in (None, receipt.source_parent_message_id):
+    """Refuse when another window moved the saved chat."""
+    if chat_moved_on(conn, receipt.conversation_id, receipt.source_parent_message_id):
         raise QueuedProjectionConflict("chat_moved_on")

@@ -345,6 +345,7 @@ def test_the_request_can_be_copied_but_not_changed_or_sent_again(linked):
     }
     refused = {"edit", "resend", "continue", "regenerate"}
     assert not offered & refused
+    assert ("agent-run" in offered) is linked
     assert {"copy", "delete", "fork"} <= offered
     assert service.dispatch("copy", request).clipboard_text == TASK
     for action_id in refused - {"regenerate"}:
@@ -354,6 +355,69 @@ def test_the_request_can_be_copied_but_not_changed_or_sent_again(linked):
     assert {"edit", "continue"} <= {
         action.action_id for action in service.available_actions(ordinary)
     }
+
+
+@pytest.mark.parametrize(
+    ("agent", "label"),
+    [("bug-hunter", "Delegated to bug-hunter"), ("", "Delegated to an agent")],
+)
+def test_the_request_is_labelled_wherever_it_is_shown_or_copied(agent, label):
+    from tldw_chatbook.Chat.console_roleplay_identity import (
+        ConsolePresentationContext,
+        resolve_console_message_presentation,
+    )
+    from tldw_chatbook.Chat.message_metadata import handoff_speaker_label
+
+    metadata = MessageMetadata(origin="queued_delegation", delegated_agent=agent)
+    assert MessageMetadata.from_json(metadata.to_json()) == metadata
+    shown = resolve_console_message_presentation(
+        ConsoleChatMessage(role=USER, content=TASK, metadata=metadata),
+        ConsolePresentationContext(user_name="Robin"),
+    )
+    assert shown.speaker_label == label
+    assert handoff_speaker_label(metadata) == label
+
+
+def test_a_damaged_field_does_not_turn_the_request_into_a_user_turn():
+    raw = json.dumps({"origin": "queued_delegation", "mixin_attempt_id": "a"})
+    row = ConsoleChatMessage(
+        role=USER, content=TASK, metadata=MessageMetadata.from_json(raw)
+    )
+    assert is_delegated_message(row) and not is_user_turn(row)
+    assert MessageMetadata.from_json(json.dumps({"mixin_attempt_id": "a"})) is None
+
+
+@pytest.mark.parametrize("found", [True, False])
+@pytest.mark.asyncio
+async def test_view_agent_shows_that_run_where_runs_are_shown(rig, found):  # noqa: F811
+    from textual.widgets import Button
+
+    from tldw_chatbook.UI.Console_Modules.message import ConsoleMessageController
+
+    seen = []
+    row = _delegated(rig)
+    controller = SimpleNamespace(
+        _console_speech_states={},
+        _pending_console_delete_message_id=None,
+        _ensure_console_chat_store=lambda: rig.store,
+        _parse_console_message_action_button_id=(
+            ConsoleMessageController._parse_console_message_action_button_id
+        ),
+        app_instance=SimpleNamespace(notify=lambda text, **_k: seen.append(text)),
+        _screen=SimpleNamespace(
+            _agent=SimpleNamespace(
+                _drill_into_console_agent_subagent=lambda run: seen.append(run) or found,
+                _reveal_agent_detail=lambda: seen.append("shown"),
+            ),
+        ),
+    )
+    button = Button("View agent", id=f"console-message-action-agent-run-{row.id}")
+    assert await ConsoleMessageController.handle_console_message_action(
+        controller, Button.Pressed(button)
+    )
+    assert seen == [
+        "run-1", "shown" if found else "This agent's run is no longer available."
+    ]
 
 
 @both

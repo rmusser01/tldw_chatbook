@@ -178,6 +178,51 @@ async def test_saved_chat_entry_starts_its_named_agent(rig):
     assert [row.id for row in rig.store.messages_for_session(rig.session.id)] == before
 
 
+async def test_no_agent_starts_from_a_copy_another_window_moved_on(rig):
+    """Its request could never be added after the message shown here."""
+    conversation = rig.session.persisted_conversation_id
+    db = rig.store.persistence.db
+    newer = db.add_message(
+        {"conversation_id": conversation, "sender": "user", "content": "elsewhere"}
+    )
+    db.set_conversation_active_leaf(conversation, newer)
+    result = await rig.controller.submit_queued_agent(**_claim(rig))
+    await _finish()
+    _assert_refused(rig, result, "chat_moved_on")
+
+
+async def test_a_launch_waits_for_the_start_up_audit(rig, monkeypatch):
+    """Until the audit has claimed the store, an acceptance would be refused."""
+    from tldw_chatbook.Chat import console_queued_delegation as delegation
+
+    order, read = [], delegation._read_definition
+
+    async def audited():
+        order.append("audit")
+        return True
+
+    def reading(*args):
+        order.append("agent")
+        return read(*args)
+
+    monkeypatch.setattr(rig.controller._fleet_wake, "wait_for_recovery", audited)
+    monkeypatch.setattr(delegation, "_read_definition", reading)
+    result = await rig.controller.submit_queued_agent(**_claim(rig))
+    await _finish()
+    assert result.status == "accepted" and order[0] == "audit"
+
+
+async def test_an_agents_tools_are_not_remembered_as_mains(rig, monkeypatch):
+    """What Main is shown as sending next is Main's own tool list."""
+    remembered = []
+    monkeypatch.setattr(
+        rig.bridge, "_remember_tool_surface", lambda *a, **k: remembered.append(a)
+    )
+    result = await rig.controller.submit_queued_agent(**_claim(rig))
+    await _finish()
+    assert result.status == "accepted" and remembered == []
+
+
 async def test_child_gets_the_sessions_tools(rig):
     """Nothing is offered on trust: the same composition as a reply is used."""
     from tldw_chatbook.Chat import console_provider_composition as composition

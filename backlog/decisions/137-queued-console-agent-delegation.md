@@ -255,12 +255,16 @@ retains its native resource and settlement owners; no alternate dispatcher is ad
 ### Keep controls and projections honest
 
 At acceptance, show a user-request record labeled with its delegated agent and
-run link. Exclude this record from pending Main-agent provider prompts to prevent
+run link. A Chatbook export keeps the label and drops the link, so an imported
+request still stays out of Main's prompts. Exclude this record from pending Main-agent provider prompts to prevent
 duplicate execution. Preserve origin through history and export. Repair a missing
 projection while the exact live text and source are still available. After
 restart only an existing projection matching receipt and source can reconcile.
 Keep a receipt/result with missing or unverifiable projection review-only when
-the live text is gone. AgentRunsDB's redacted task summary stays bounded and
+the live text is gone. Clearing an unwritten projection does the same: the agent
+keeps running, and its result is listed for review instead of waiting for a branch
+that cannot exist. Check the saved chat's cursor before launch, so a copy that
+another window moved on starts no agent. AgentRunsDB's redacted task summary stays bounded and
 serves as a label. Transcript and run storage keep their separate transactions.
 The receipt's message ID is the durable transcript row ID for a saved Chat.
 The transcript write compares the expected cursor and updates it with the row.
@@ -294,6 +298,13 @@ fingerprint in the same observation. A matching commit goes to projection.
 Only proved rollback or no write allows the original entry to return to paused
 waiting. A read failure or conflict retains review. The reconciliation press
 cannot start a worker or reserve capacity.
+
+A queued prompt whose send to Main is paused for the user's decision keeps Main as
+its target, Continue never sends a named entry to Main, and no named entry starts
+while such a send is unresolved.
+
+A result whose end could not be proved is not delivered. Its chain goes to review
+in the running session, exactly as the restart audit would report it.
 
 Unsent queues keep ADR-098's memory-only lifetime. Accepted persistent work uses
 existing run/result storage and conservative recovery, with no automatic replay

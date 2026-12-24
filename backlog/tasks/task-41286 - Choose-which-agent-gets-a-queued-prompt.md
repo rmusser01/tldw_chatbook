@@ -54,6 +54,17 @@ Reviewed twice by an independent reviewer on 2026-12-23; every finding is fixed.
 
 Two faults were found only in the running app and now have tests: the stale screen above, and an agent list that was always empty because it read a bridge attribute that does not exist.
 
+**Whole-branch review, 2026-12-23** (TASK-41278 to TASK-41286, three independent reviewers: 5 important findings, 14 minor, all fixed):
+
+- A queued prompt whose send to Main waited for a decision could be given to an agent and still went to Main. It now keeps its target until the send is resolved, and no agent starts behind it.
+- An agent started from a chat that another window had changed could never add its request, and after Clear its result vanished. No agent starts from such a copy now, and a result whose request was given up is listed for review.
+- After a failed start-up audit a refused launch read as "not known whether the agent started" for good. It is now a refusal and the prompt stays queued.
+- The request looked like an ordinary user message. It is now labelled "Delegated to <agent>", also when copied or exported, and **View agent** shows its run in the Context rail's Agent section. (The first version opened the Inspector, on the other side; only the running app showed that.)
+- A Chatbook export dropped the mark, so Main read the request in the imported chat.
+- Minor: an end nobody could confirm goes to review at once and not only after a restart; a launch that wrote nothing leaves no failed agent in the Inspector; stop hooks see the accepted run; an agent's tools are not remembered as Main's; damaged metadata keeps the mark; the agent list does not open over another chat; clearer wording.
+
+Checked again in the running app (disposable profile, stand-in model): choosing an agent, the hand-off, the label, Main's next prompt without the request, the result, and **View agent** with the rail open, closed and after a restart.
+
 Files: `Widgets/Console/console_queue_agent_modal.py` (new), `Widgets/Console/console_prompt_queue_modal.py`, `Widgets/Console/console_composer_menu_modal.py`, `UI/Console_Modules/prompt_queue.py`, `composer_run_controls.py`, `wiring.py`, `UI/Screens/chat_screen.py`, `UI/console_command_provider.py`, `Chat/console_queued_dispatch.py`, `console_chat_store.py`, `console_chat_controller.py`, `console_fleet_wake.py`, `console_received_intent.py`, `console_queued_wake.py`, `console_turn_resend.py`, `console_prompt_queue_coordinator.py`.
 
 Checked on `feat/queued-delegation`, 2026-12-23, in the running app with a disposable profile and a local stand-in model: choosing by mouse and keyboard, hand-off without a Main call, three agents with a limit of two, a limit of one (refused with the reason), pause, stop, resume, leaving the Console and returning, and a kill and restart while an agent ran. Repeated after the review fixes: choosing, the queue entry and its name, the hand-off and one delivery to Main, and a chosen agent turned off before reopening the list. Not checked with a real provider.

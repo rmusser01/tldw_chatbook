@@ -245,6 +245,7 @@ _ACTION_TOOLTIPS = {
     "tool-output": "Show or hide this tool call's full result (o).",
     "review-changes": "Open the Change Review screen for this turn (v).",
     "retry": "Retry the failed response.",
+    "agent-run": "Show what this agent did, in the Agent section.",
     "resend": "Re-run this turn in place: clear the broken reply, send again (r).",
     "regenerate": "Generate another assistant variant for this turn.",
     "continue": "Continue and extend the selected message.",

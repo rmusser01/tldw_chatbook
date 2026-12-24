@@ -2587,7 +2587,7 @@ class ConsoleAgentController:
             return row_id
         return None
 
-    def _drill_into_console_agent_subagent(self, row_id: str) -> None:
+    def _drill_into_console_agent_subagent(self, row_id: str) -> bool:
         """Drill into ONE specific sub-agent row's transcript (TASK-4).
 
         Replaces the old cycling toggle (``_toggle_console_agent_drilldown_
@@ -2601,11 +2601,11 @@ class ConsoleAgentController:
         No-ops when the row cannot be resolved to a run belonging to the
         active conversation -- the rail simply stays on whatever it was
         already showing, the same defensive posture the old cycling method
-        had for an empty run list.
+        had for an empty run list. Returns whether it drilled in.
         """
         target_run_id = self._console_agent_drilldown_target_run_id(row_id)
         if not target_run_id:
-            return
+            return False
         conversation_id = self._current_console_rail_conversation_id() or ""
         self._console_agent_drilldown_run_id = target_run_id
         self._console_agent_drilldown_conversation_id = conversation_id
@@ -2614,6 +2614,7 @@ class ConsoleAgentController:
             exclusive=True,
             group="console-sync",
         )
+        return True
 
     def open_fleet_section_for_rows(
         self, fleet_section: ConsoleInspectorSection, body: Any

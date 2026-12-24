@@ -178,6 +178,8 @@ class PrivateNews:
             found = self._found.pop(conversation_id, None)
             if found is None:
                 return
+            wake._off_branch.pop(conversation_id, None)
+            wake.unwritten_requests.difference_update(found.ids)
             bucket = wake._pending.get(conversation_id, {})
             for item in found.ids:
                 bucket.pop(item, None)

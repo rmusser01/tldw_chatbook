@@ -28,7 +28,10 @@ MAX_CONSOLE_QUEUE_ENTRIES = 10
 MAX_CONSOLE_QUEUED_PROMPT_LENGTH = 100_000
 PROMPT_PREVIEW_CELL_BUDGET = 96
 MAIN_QUEUE_TARGET_LABEL = "Main agent"
-NAMED_QUEUE_REQUIRES_ACTIVE_QUEUE = "The queue ended. Your draft and agent selection are still here."
+NAMED_QUEUE_REQUIRES_ACTIVE_QUEUE = (
+    "An agent can take a prompt only while one of yours is being answered. "
+    "Your draft and agent choice are still here."
+)
 _ELLIPSIS = "\N{HORIZONTAL ELLIPSIS}"
 
 # OSC comes first so the generic two-byte escape form cannot consume only its

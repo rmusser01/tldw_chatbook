@@ -10,6 +10,7 @@ from tldw_chatbook.Agents.agent_models import QueuedChildReceipt
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_queued_projection import (
     QueuedProjectionConflict,
+    QueuedProjectionElsewhere,
     project_queued_delegation,
 )
 from tldw_chatbook.Chat.message_metadata import MessageMetadata
@@ -36,9 +37,10 @@ def chat(tmp_path, request):
         source_parent_message_id=first.persisted_message_id or first.id,
     )
 
-    def project(text=TEXT):
+    def project(text=TEXT, **over):
         return project_queued_delegation(
-            store, session.id, receipt, expected_native_leaf_id=first.id, text=text
+            store, session.id, receipt, expected_native_leaf_id=first.id, text=text,
+            agent="bug-hunter", **over,
         )
 
     return SimpleNamespace(
@@ -74,6 +76,7 @@ def test_projection_writes_one_exact_row_and_a_retry_adopts_it(chat):
         )
         assert row.metadata.origin == "queued_delegation"
         assert row.metadata.delegated_run_id == "run-1"
+        assert row.metadata.delegated_agent == "bug-hunter"
         assert _native(chat) == [chat.first.id, "delegated-1"]
     if not chat.saved:
         assert _saved_row(chat) is None
@@ -147,6 +150,12 @@ def test_a_row_saved_before_its_failure_is_adopted_not_written_twice(chat):
             origin="queued_delegation", delegated_run_id="run-1"
         ).to_json(),
     )
+    chat.db.set_conversation_active_leaf(conversation, "delegated-1")
+    # Giving up on it is not losing it, even from a chat that moved on.
+    chat.store.set_active_leaf(chat.session.id, None)
+    with pytest.raises(QueuedProjectionElsewhere):
+        chat.project(adopt_only=True)
+    chat.store.set_active_leaf(chat.session.id, chat.first.id)
     chat.db.set_conversation_active_leaf(conversation, "delegated-1")
     row = chat.project()
     assert row.persisted_message_id == "delegated-1"

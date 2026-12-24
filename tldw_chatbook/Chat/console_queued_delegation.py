@@ -17,6 +17,7 @@ from loguru import logger
 
 from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
 from tldw_chatbook.Agents.queued_child_launch import launch_queued_child
+from tldw_chatbook.DB.base_db import run_owned_db_call
 
 if TYPE_CHECKING:
     from tldw_chatbook.Agents.agent_models import AgentDefinition, QueuedChildReceipt
@@ -535,6 +536,12 @@ def _read_definition(
     return definition if definition is not None and definition.enabled else None
 
 
+def _chat_moved_on(chat: Any, conversation_id: str, leaf_id: str | None) -> bool:
+    from tldw_chatbook.Chat.console_queued_projection import chat_moved_on
+
+    return chat_moved_on(chat.get_connection(), conversation_id, leaf_id)
+
+
 async def submit_queued_agent(
     controller: ConsoleChatController,
     *,
@@ -576,7 +583,13 @@ async def submit_queued_agent(
         return QueuedChildLaunchResult("refused", reason="chat_not_saved")
     conversation_id = controller._agent_conversation_id(session_id)
     stops = bridge.starting_launches.stops(conversation_id)
-    definition = await asyncio.to_thread(_read_definition, bridge, definition_id)
+    if not session.ephemeral:
+        # The start-up audit claims the saved store for this app run. If it
+        # failed, acceptance writes nothing and the prompt is handed back.
+        await controller._fleet_wake.wait_for_recovery()
+    definition = await run_owned_db_call(
+        bridge._db, _read_definition, bridge, definition_id
+    )
     if definition is None:
         return QueuedChildLaunchResult("refused", reason="definition_unavailable")
 
@@ -599,6 +612,11 @@ async def submit_queued_agent(
             and controller.store.local_command_anchor_leaf(session_id) == leaf_id
         )
 
+    chat = None if session.ephemeral else getattr(controller.store.persistence, "db", None)
+    if chat is not None and await run_owned_db_call(
+        chat, _chat_moved_on, chat, conversation_id, source_parent
+    ):  # Its request could not be added, so no agent is started for it.
+        return QueuedChildLaunchResult("refused", reason="chat_moved_on")
     if not claim_current():
         return QueuedChildLaunchResult("refused", reason="queued_claim_changed")
     fence, holds = controller.store.temporary_save_fence, []

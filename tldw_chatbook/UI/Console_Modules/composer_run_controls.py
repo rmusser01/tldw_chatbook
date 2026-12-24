@@ -856,8 +856,8 @@ async def choose_draft_agent(screen: Any, session_id: str) -> None:
         logger.warning("queue agents unavailable error_type={}", type(exc).__name__)
         screen.app_instance.notify("Agents could not be read.", severity="warning")
         return
-    if not screen._console_may_open_dialog():
-        return
+    if store.active_session_id != session_id or not screen._console_may_open_dialog():
+        return  # Over another chat, the list would seem to choose for that one.
 
     def apply(choice: tuple[str | None, str] | None) -> None:
         if choice is not None:
@@ -1163,7 +1163,7 @@ async def _dispatch_console_draft_send(
                 or str(error) == NAMED_QUEUE_REQUIRES_ACTIVE_QUEUE
             ):
                 copy = str(error)
-            self.app_instance.notify(copy, severity="warning")
+            self.app_instance.notify(copy, severity="warning", markup=False)
             return False
         if received is not None:
             if not received:

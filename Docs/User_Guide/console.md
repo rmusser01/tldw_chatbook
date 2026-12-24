@@ -1651,13 +1651,19 @@ keeps the current choice. Agents are added and turned on in Settings, under Agen
   queued it has **Change** and **Use Main** buttons; otherwise open the **Menu** again to
   change it. The choice belongs to that chat's draft: it is still there after you
   switch chats, or if the prompt is refused, and goes back to Main once the prompt is
-  queued. With nothing running and nothing queued the strip says the agent "needs a
-  running turn"; the prompt is not sent to Main instead. A reply from Regenerate or
+  queued. With nothing running and nothing queued the strip says the agent "takes
+  prompts only during a reply"; the prompt is not sent to Main instead. A reply from Regenerate or
   Continue, or one about an agent's result, takes no queued prompts, and the strip says
   so.
 - The strip and **Manage** show the agent's name as it was when you chose it.
 - The agent gets only the text of your prompt, not the conversation. It works in the
   background, so the next queued prompt starts without waiting for it to finish.
+- When the agent starts, your request is added to the chat under "Delegated to" and the
+  agent's name. Main does not see it; Main gets the agent's result. You can copy the
+  request, but not edit, resend or continue it. **View agent** on it shows what the
+  agent did, in the Context rail's **Agent** section.
+- That message stays on this device: it is not synced. In a Chatbook export it keeps its
+  label, without the link to the agent's run.
 - To change who gets a waiting prompt, open **Manage**, select it, and press **a** or
   **Agent**. Automatic prompts always go to Main.
 - While the queue waits, the strip gives the reason: "Waiting for a free agent" or
@@ -1671,8 +1677,14 @@ keeps the current choice. Agents are added and turned on in Settings, under Agen
   Main in **Manage**. Attachments and staged sources stop a prompt for Main too, so
   remove those first.
 - "Agent request not saved" means the agent started but its request could not be added to
-  the chat. **Resume** tries again. **Manage** → **Clear** gives up on it instead and
-  also removes every waiting prompt; the agent keeps running.
+  the chat. **Resume** tries again; it works only while the chat shows the message you
+  asked at. **Manage** → **Clear** gives up on it instead and also removes every waiting
+  prompt; the agent keeps running. Its result is then not sent to Main: the chat says
+  "Delegated request could not be restored" and lists it under **View all runs**.
+- If the chat was changed in another Chatbook window, no agent is started from the older
+  copy. Close the chat and open it again first.
+- A prompt whose send to Main is waiting for your decision cannot be given to an agent,
+  and no agent starts in that chat until you have answered.
 - "Agent start not confirmed" means it is not known whether the agent started.
   **Resume** checks again; it does not start a second one. Both messages and their
   buttons stay when nothing else is queued.

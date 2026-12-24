@@ -702,6 +702,21 @@ class FleetCoordinator:
                 self._retain_locked(handle_id, transcript)
         self._notify_available()
 
+    def forget(self, handle_id: str) -> None:
+        """Drop a finished handle whose child never existed, with no trace.
+
+        ``finish`` comes first, so the slot's release is announced as usual.
+        """
+        with self._lock:
+            if handle_id in self._live_ids:
+                return
+            self._handles.pop(handle_id, None)
+            self._steering.pop(handle_id, None)
+            self._revoked_message_handles.discard(handle_id)
+            self._events = [
+                event for event in self._events if event.handle_id != handle_id
+            ]
+
     def subscribe_availability(
         self, callback: Callable[[], None]
     ) -> Callable[[], None]:
