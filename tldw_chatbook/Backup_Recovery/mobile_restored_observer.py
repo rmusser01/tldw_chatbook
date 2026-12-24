@@ -112,6 +112,15 @@ def _physical(targets, installed, artifacts, budget, custody):
             ):
                 raise ValueError("mobile_restored_ancestor_changed")
         with custody.pinned_directory(path.parent) as parent:
+            # The folder actually pinned must be the recorded one, not a swap.
+            info = os.fstat(parent)
+            for recorded in target.witnesses[-2:-1]:
+                if (info.st_dev, info.st_ino, info.st_mode) != (
+                    recorded.device,
+                    recorded.inode,
+                    recorded.mode,
+                ):
+                    raise ValueError("mobile_restored_ancestor_changed")
             current = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
             if (
                 not stat.S_ISREG(current.st_mode)

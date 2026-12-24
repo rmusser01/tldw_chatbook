@@ -334,16 +334,23 @@ def assert_actual_restored_gate_controls(
     )
 
 
-@pytest.mark.parametrize("change", [None, "ancestor"])
+@pytest.mark.parametrize(
+    "change", [None, "ancestor", "not_sticky", "symlink", "swapped_parent"]
+)
 def test_restored_target_accepts_only_its_recorded_shared_sticky_ancestor(
-    tmp_path, change
+    tmp_path, monkeypatch, change
 ):
     """TASK-48504: a profile below /tmp or /Users/Shared rolled back, then never opened."""
     from tldw_chatbook.Backup_Recovery.mobile_consolidation import _path_witnesses
+    from tldw_chatbook.Utils.private_paths import PrivatePathError
 
     shared = tmp_path / "shared"
     shared.mkdir()
-    shared.chmod(0o1777)
+    shared.chmod(0o777 if change == "not_sticky" else 0o1777)
+    if change == "symlink":
+        link = tmp_path / "link"
+        link.symlink_to(shared, target_is_directory=True)
+        shared = link
     folder = shared / "profile"
     folder.mkdir(mode=0o700)
     path = folder / "core.db"
@@ -377,8 +384,27 @@ def test_restored_target_accepts_only_its_recorded_shared_sticky_ancestor(
                 targets, installed, artifacts, _TraceReadBudget(), custody
             )
             assert [row[0] for row in states] == [str(path)]
+        elif change in {"not_sticky", "symlink"}:
+            # The records match; the safety walk to the parent must still refuse.
+            reason = "shared_writable_parent" if change == "not_sticky" else "link"
+            with pytest.raises(PrivatePathError, match=reason):
+                restored._physical(
+                    targets, installed, artifacts, _TraceReadBudget(), custody
+                )
         else:
-            shared.chmod(0o700)
+            if change == "ancestor":
+                shared.chmod(0o700)
+            else:
+                pin = custody.pinned_directory
+
+                def swapped(root):
+                    # Another folder, holding the recorded file, after the first look.
+                    folder.rename(shared / "moved")
+                    folder.mkdir(mode=0o700)
+                    (shared / "moved" / path.name).rename(path)
+                    return pin(root)
+
+                monkeypatch.setattr(custody, "pinned_directory", swapped)
             with pytest.raises(ValueError, match="^mobile_restored_ancestor_changed$"):
                 restored._physical(
                     targets, installed, artifacts, _TraceReadBudget(), custody
