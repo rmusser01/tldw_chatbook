@@ -88,7 +88,8 @@ class BuddySpeechCoordinator:
                     if self.notice == _POLL_UNAVAILABLE:
                         self.notice = ""
                 except Exception:  # noqa: BLE001 - preserve execution, expose no private errors
-                    self.notice = _POLL_UNAVAILABLE
+                    # Keep an instruction the user still has to act on.
+                    self.notice = self.notice or _POLL_UNAVAILABLE
                 await asyncio.sleep(1.0)
         finally:
             self._poller = None

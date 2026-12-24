@@ -50,4 +50,5 @@ The crash was hiding a second fault. A workspace Buddy's first poll raises "Load
 - Also probed once, not committed: with a durable profile, saved replies, a real skill-install approval round and a real workspace receipt were all spoken. The TTS handler was a fake throughout; no audio was played and the app was not run.
 - Not changed: hook reviews and agent chat-creation confirms are never announced. Hook-review payloads carry no `round_id`/`request_id`, and chat-creation rounds are kept outside the interrupt host's maps that `_capture` reads.
 - One line in `backlog/docs/lessons-testing-evidence.md` about the made-up stand-in attribute.
+- Code review (Opus): a poll that failed once replaced "Confirm the speech destination...", and the next good poll then cleared it for good. A failed poll now only sets its notice when no other notice is showing.
 <!-- SECTION:NOTES:END -->

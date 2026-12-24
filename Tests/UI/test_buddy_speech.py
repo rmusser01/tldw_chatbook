@@ -145,6 +145,30 @@ async def test_unavailable_notice_clears_once_a_later_poll_succeeds(monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_a_failed_poll_keeps_the_instruction_the_user_still_needs(monkeypatch):
+    app, _store, owner, *_ = setup()
+    speech = BuddySpeechCoordinator(app)
+    refresh, polls = speech.refresh, 0
+
+    async def flaky():
+        nonlocal polls
+        polls += 1
+        if polls == 2:
+            raise RuntimeError("transient")
+        await refresh()
+
+    monkeypatch.setattr(speech, "refresh", flaky)
+    speech.configure(BuddyBinding.for_session(owner), True)
+    try:
+        await wait_until(lambda: "Confirm" in speech.notice)
+        await wait_until(lambda: polls >= 4)
+        assert speech.needs_consent
+        assert "Confirm" in speech.notice
+    finally:
+        await speech.aclose()
+
+
+@pytest.mark.asyncio
 async def test_no_destination_consent_means_no_synthesis_or_background_modal():
     app, _store, owner, _, _, handler = setup()
     app.push_screen = lambda *_args: pytest.fail(
