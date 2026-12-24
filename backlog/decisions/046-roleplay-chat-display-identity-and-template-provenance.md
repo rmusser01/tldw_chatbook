@@ -135,8 +135,13 @@ amendment). The dialog's third choice stays "Stay".
 Text typed into a lore or dictionary entry form and not yet added is now one of
 the aggregate snapshot's domains (`entry_draft`), so every guard above asks
 about it. Save adds an entry, or updates the one the form was filled from when
-its keys or pattern are unchanged. Replacing the form inside the open item
-(picking another row, Delete, Move, Revert) still does not ask.
+its keys or pattern are unchanged.
+
+### 2026-12-23 amendment: in-item actions ask too (TASK-33910.68)
+
+Picking another entry, Delete and Move ask the same Save / Discard / Stay
+question, limited to the entry text: the item's settings draft is not touched.
+Revert replaces every entry, so its own confirmation names the loss instead.
 
 ## Context
 

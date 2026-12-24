@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from textual.message import Message
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from tldw_chatbook.UI.Persona_Modules.roleplay_list_window_state import WindowIntent
 
 
@@ -258,10 +260,33 @@ class PersonaMarksChanged(Message):
         self.marks = marks
 
 
+class EntryDraftAtRisk(Message):
+    """An action inside the open item would drop unadded entry text.
+
+    Args:
+        detail: The detail widget whose entry form holds the text.
+        proceed: Carries the action out; called once the text is stored or
+            dropped, and never on Stay.
+        deletes_entry: The action deletes the entry the form shows.
+    """
+
+    def __init__(
+        self, detail: Any, proceed: Callable[[], object], *, deletes_entry: bool
+    ) -> None:
+        super().__init__()
+        self.detail = detail
+        self.proceed = proceed
+        self.deletes_entry = deletes_entry
+        #: What entry ids meant when the action was chosen.
+        self.ids_version = detail.ids_version
+        self.stale = detail.entries_stale
+
+
 __all__ = [
     "ActorPackExportActorKind",
     "AlsoInRequested",
     "ActorPackExportRequested",
+    "EntryDraftAtRisk",
     "PersonaAction",
     "PersonaActionRequested",
     "PersonaBuddyAction",

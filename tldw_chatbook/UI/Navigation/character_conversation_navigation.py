@@ -236,7 +236,11 @@ class RoleplayDraftSnapshot:
 
 
 class RoleplayDraftNavigationDialog(ModalScreen[str | None]):
-    """Exactly-three-choice aggregate draft veto owned by app navigation."""
+    """Ask Save / Discard / Stay before Roleplay drafts are left or replaced.
+
+    App navigation, quitting, and actions inside an open item share it. Save is
+    left out when ``can_save`` is False.
+    """
 
     BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "stay", "Stay", show=False)]
     BUNDLED_CSS = """
@@ -250,7 +254,9 @@ class RoleplayDraftNavigationDialog(ModalScreen[str | None]):
     """
 
     AUTO_FOCUS = "#roleplay-draft-stay"
+    heading: str = "Finish Roleplay drafts before leaving"
     item_name: str = ""
+    can_save: bool = True
 
     def __init__(self, domains: tuple[str, ...]) -> None:
         super().__init__()
@@ -258,7 +264,7 @@ class RoleplayDraftNavigationDialog(ModalScreen[str | None]):
 
     def compose(self) -> ComposeResult:
         with Container(id="roleplay-draft-navigation-dialog"):
-            yield Static("Finish Roleplay drafts before leaving")
+            yield Static(self.heading, markup=False)
             if self.item_name:
                 yield Static(
                     self.item_name,
@@ -271,11 +277,12 @@ class RoleplayDraftNavigationDialog(ModalScreen[str | None]):
                 id="roleplay-draft-navigation-domains",
             )
             with Vertical(classes="roleplay-draft-navigation-dialog-vertical"):
-                yield Button(
-                    "Save and continue",
-                    id="roleplay-draft-save-continue",
-                    classes="roleplay-draft-navigation-dialog-button",
-                )
+                if self.can_save:
+                    yield Button(
+                        "Save and continue",
+                        id="roleplay-draft-save-continue",
+                        classes="roleplay-draft-navigation-dialog-button",
+                    )
                 yield Button(
                     "Discard and continue",
                     id="roleplay-draft-discard-continue",

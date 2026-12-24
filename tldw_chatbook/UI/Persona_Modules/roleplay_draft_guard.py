@@ -55,6 +55,7 @@ from .roleplay_frame_state import roleplay_has_unsaved_work
 from .roleplay_work_area import aggregate_draft_snapshot
 
 if TYPE_CHECKING:
+    from ...Widgets.Persona_Widgets.personas_messages import EntryDraftAtRisk
     from ..Screens.personas_screen import PersonasScreen
 
 logger = logger.bind(module="PersonasScreen")
@@ -303,6 +304,69 @@ async def _entry_write_done(
 ) -> None:
     async with detail.entry_write:
         pass
+
+
+async def resolve_entry_draft(
+    screen: PersonasScreen, message: EntryDraftAtRisk, ask: AskPrompt
+) -> None:
+    """Ask about unadded entry text, then carry out the action that would drop it.
+
+    Only the entry form is involved: the item's settings draft stays as it is.
+    Whenever the text or the action is left undone, other than by Stay, the
+    status line says why.
+
+    Args:
+        screen: The Roleplay screen, whose ``_guard_active`` the caller set.
+        message: The action, and the form it would replace.
+        ask: Awaits one prompt and returns its answer (``None`` is Stay).
+    """
+    detail = message.detail
+
+    def outdated() -> bool:
+        if detail.ids_version != message.ids_version:
+            # The action may name another entry now.
+            detail.set_status("The entry list changed. Choose the action again.")
+            return True
+        # The failed reload has already said so.
+        return detail.entries_stale and not message.stale
+
+    try:
+        await _entry_write_done(detail)
+        if outdated():
+            return
+        if detail.entry_draft:
+            dialog = RoleplayDraftNavigationDialog((detail.entry_draft,))
+            dialog.heading = "Unadded entry text"
+            dialog.item_name = screen.state.selected_entity_name
+            dialog.can_save = not (message.deletes_entry and detail.draft_entry_id)
+            choice = await ask(dialog)
+            if choice not in ("save", "discard"):
+                return
+            await _entry_write_done(detail)
+            if outdated():
+                return
+            if choice == "discard":
+                detail.discard_entry()
+            elif detail.entry_draft:  # another write may have stored it by now
+                submitted = detail.entry_snapshot()
+                await _save_entry_draft(screen, detail)
+                if detail.entries_stale:
+                    return  # stored but not shown: the failed reload says so
+                if detail.entry_draft:
+                    if detail.entry_stored(submitted):
+                        detail.set_status(
+                            "Saved, but not the text typed since."
+                            " Choose the action again."
+                        )
+                    return  # otherwise refused, which gives its own reason
+                if outdated():  # the reload renumbered an out-of-date list
+                    return
+        if detail.is_attached:
+            message.proceed()
+    except Exception:  # noqa: BLE001 - keep the draft on failure
+        logger.opt(exception=True).warning("Could not settle the entry draft")
+    finally:
+        screen._guard_active = False
 
 
 async def _await_roleplay_save_owners(screen: PersonasScreen) -> None:
