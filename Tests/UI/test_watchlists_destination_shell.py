@@ -467,6 +467,7 @@ async def test_subscriptions_alias_preserves_watchlists_navigation_context(monke
 
     class FakeOutgoingScreen:
         screen_name = "home"
+        refresh = Mock()
 
         def refresh(self, **_kwargs):
             """The tab change refreshes the app's current screen."""
@@ -1877,6 +1878,15 @@ async def test_read_mode_class_is_set_before_each_section_layout_swap():
         assert screen.query_one("#wl-region-right_rail") is right
 
 
+async def _wait_for_scope(pilot, screen, kind: str) -> None:
+    """Read commits a new scope only once that scope's articles have loaded."""
+    for _ in range(100):
+        if screen.selected_scope.kind == kind:
+            return
+        await pilot.pause(0.02)
+    raise AssertionError(f"the scope never became {kind!r}")
+
+
 @pytest.mark.asyncio
 async def test_tree_selection_sets_the_screen_scope():
     from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import (
@@ -2028,6 +2038,10 @@ async def test_source_scope_narrows_to_exactly_one():
 # Every pre-existing mirror-clear test writes `screen.selected_*` directly and
 # never drives a pane into a selected state, which is exactly why the pane-side
 # resurrection below shipped. These drive the pane.
+
+
+#: Re-run is offered only for a failed check that can be retried.
+_RETRYABLE_FAILURE = {"status": "failed", "failure_category": "connection_failure"}
 
 
 def _running_run_row() -> dict[str, Any]:
@@ -2207,6 +2221,13 @@ async def test_a_running_run_poll_cannot_resurrect_a_cleared_tree_scope():
         )
 
 
+@pytest.mark.parametrize(
+    ("run_fields", "button_id"),
+    [
+        ({"status": "running"}, "#runs-cancel-button"),
+        (_RETRYABLE_FAILURE, "#runs-rerun-button"),
+    ],
+)
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("run", "button"),

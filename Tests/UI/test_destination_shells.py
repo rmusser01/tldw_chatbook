@@ -1452,7 +1452,7 @@ async def test_watchlists_collections_service_failure_uses_recovery_copy():
             in _visible_text(screen)
         )
         assert button.disabled is True
-        assert "Watchlists services are unavailable" in str(button.tooltip)
+        assert "Retry the source summary" in str(button.tooltip)
 
 
 @pytest.mark.asyncio
@@ -2473,7 +2473,6 @@ KNOWN_MISSING_TOOLTIPS = {
         "scheduling-detail-runs-on-retry",
         "scheduling-manage-briefings",
     },
-    "watchlists_collections": {"wc-setup-briefing"},
 }
 
 

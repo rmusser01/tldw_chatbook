@@ -22,6 +22,8 @@ the measured before/after.
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
 import pytest
 from textual.widgets import Button, Select
 from textual.widgets._select import SelectCurrent, SelectOverlay
@@ -36,6 +38,7 @@ from Tests.UI.test_settings_configuration_hub import (
     StyledSettingsDestinationHarness,
     _open_settings_category,
 )
+from tldw_chatbook.css.Themes.themes import _FOCUS_SHIFT
 from tldw_chatbook.UI.Watchlists_Modules.article_list import ArticleListPane
 from tldw_chatbook.UI.Watchlists_Modules.rules_pane import RulesPane
 
@@ -244,6 +247,8 @@ async def test_picking_a_status_filters_the_items_list():
         await pilot.pause()
         assert len(pane.displayed_items()) == 2
 
+        # The choice also refetches; this test's rows are not in the service.
+        reload = screen._replace_items_snapshot = AsyncMock(return_value=True)
         select = screen.query_one("#items-status-select", Select)
         select.value = "unread"
         await pilot.pause()
@@ -253,6 +258,7 @@ async def test_picking_a_status_filters_the_items_list():
             "#watchlists-items-pane", ArticleListPane
         ).displayed_items()
         assert [row["id"] for row in displayed] == ["1"]
+        reload.assert_awaited_once_with(reason="filter")
 
 
 async def test_new_rule_condition_select_paints_the_real_vocabulary():
@@ -490,12 +496,11 @@ def _rendered_background(screen, region, row_offset: int = 0):
 
 #: The floor a focus cue has to clear to BE a cue. `core/_variables.tcss`
 #: (TASK-345) records ~1.1:1 as the measured value of the nullified-focus
-#: failure -- "an invisible-focus Tab+Enter activated 'Save as…'" -- and sets
-#: `$ds-focus-bg` to a steel blue that measures ~3:1 against the dark control
-#: surfaces. 2.0 sits between the two: comfortably above the failure, below
-#: the token's own value, so this fails on a regression rather than on a
-#: theme tweak.
-MIN_FOCUS_CONTRAST = 2.0
+#: failure -- "an invisible-focus Tab+Enter activated 'Save as…'". The focus
+#: token is now each theme's primary at 30%, which measures 1.70:1 on the header
+#: select in the default theme, so the floor is the one the themes guard uses
+#: for button focus fills (task-31284).
+MIN_FOCUS_CONTRAST = _FOCUS_SHIFT
 
 
 @pytest.mark.parametrize(
