@@ -19,6 +19,7 @@ from Tests.UI.roleplay_frame_harness import (
     painted_text,
     select_roleplay_item,
     start_new,
+    wait_until,
 )
 from tldw_chatbook.Widgets.Persona_Widgets.personas_dictionary_detail import (
     DictionaryEntryAddRequested,
@@ -1306,8 +1307,9 @@ class TestDictionarySettings:
             tabs.active = "personas-dict-tab-settings"
             await pilot.pause()
             screen.query_one("#personas-dict-name", Input).value = "Half-renamed"
-            await pilot.pause()
-            assert screen.state.has_unsaved_changes is True
+            await wait_until(
+                pilot, lambda: screen.state.has_unsaved_changes, what="the dirty flag"
+            )
             # Roleplay frame B1: the header's unsaved chip (spec R24).
             assert screen.query_one("#personas-header-unsaved").display is True
 
@@ -1328,13 +1330,17 @@ class TestDictionarySettings:
             name_input = screen.query_one("#personas-dict-name", Input)
             original = name_input.value
             name_input.value = "Half-renamed"
-            await pilot.pause()
-            assert screen.state.has_unsaved_changes is True
+            await wait_until(
+                pilot, lambda: screen.state.has_unsaved_changes, what="the dirty flag"
+            )
             chip = screen.query_one("#personas-header-unsaved")
             assert chip.display is True
             name_input.value = original
-            await pilot.pause()
-            assert screen.state.has_unsaved_changes is False
+            await wait_until(
+                pilot,
+                lambda: not screen.state.has_unsaved_changes,
+                what="the dirty flag to clear",
+            )
             assert chip.display is False
 
     async def test_conflict_surfaces_status_not_crash(

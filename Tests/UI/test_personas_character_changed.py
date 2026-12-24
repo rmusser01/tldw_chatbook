@@ -191,6 +191,10 @@ class _Pane:
         pass
 
 
+# The raw form as submitted; the worker needs it to spot edits made mid-save.
+_SNAPSHOT = ("Aria",)
+
+
 def _save_screen(changed_ids):
     screen, calls = _screen(7)
     calls["saves"] = []
@@ -201,12 +205,19 @@ def _save_screen(changed_ids):
     screen._edit_mode = "edit"
     screen._validate_character = lambda data: ()
     screen.query_one = lambda *_a, **_k: _Pane()
-    screen._save_character_worker = lambda data, sid, mode: calls["saves"].append(sid)
+
+    def _save_worker(data, sid, mode, *, submitted_snapshot):
+        calls["saves"].append((sid, submitted_snapshot))
+
+    screen._save_character_worker = _save_worker
     return screen, calls
 
 
 def _save(screen):
-    PersonasScreen._handle_save_requested(screen, CharacterSaveRequested({"name": "Aria"}))
+    PersonasScreen._handle_save_requested(
+        screen,
+        CharacterSaveRequested({"name": "Aria"}, submitted_snapshot=_SNAPSHOT),
+    )
 
 
 async def test_first_save_after_a_console_change_is_refused_with_a_way_forward():
@@ -222,13 +233,13 @@ async def test_second_deliberate_save_after_a_console_change_proceeds():
     _save(screen)
     screen._character_save_inflight = False
     _save(screen)
-    assert calls["saves"] == ["7"]
+    assert calls["saves"] == [("7", _SNAPSHOT)]
 
 
 async def test_save_without_a_console_change_is_normal():
     screen, calls = _save_screen(set())
     _save(screen)
-    assert calls["saves"] == ["7"] and calls["notice"] == []
+    assert calls["saves"] == [("7", _SNAPSHOT)] and calls["notice"] == []
 
 
 async def test_cancel_after_a_console_change_loads_the_new_version():
