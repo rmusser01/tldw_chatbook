@@ -174,7 +174,10 @@ async def test_return_refuses_a_changed_authority(request):
             lambda: screen._evidence.origin is None,
             message="the stale return was not dropped",
         )
-        await pilot.pause()
+        for _ in range(15):
+            await pilot.pause(0.02)
+        viewer = screen.query_one("#library-media-viewer")
+        assert screen.focused and viewer in screen.focused.ancestors, screen.focused
         assert screen._library_selected_row_id == "browse-media"
         assert not button.display
         assert any(
