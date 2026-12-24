@@ -24,7 +24,6 @@ def test_runtime_iterator_custody(tmp_path, monkeypatch, mode):
                 "-q",
                 "--tb=short",
                 "--show-capture=no",
-                "--no-cov",
                 "--basetemp",
                 str(tmp_path / "child"),
                 __file__ + "::test_runtime_iterator_custody[" + mode + "]",
