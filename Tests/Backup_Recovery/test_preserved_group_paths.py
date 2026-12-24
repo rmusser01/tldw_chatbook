@@ -447,6 +447,63 @@ def test_full_discovered_cohort_still_refuses_locator_change(
         check(plan, final, selector)
 
 
+@pytest.mark.parametrize("change", ["none", "moved", "store_gone"])
+@pytest.mark.parametrize("seeded", [False, True], ids=["absent", "seeded"])
+def test_full_discovered_legacy_mobile_rows_are_rediscovered(
+    normalized_case, seeded, change
+):
+    """TASK-48535: inventory, not the owners, declares the legacy mobile files."""
+    from Tests.agent_runs_owner import owned_agent_runs_db
+    from Tests.Backup_Recovery.mobile_consolidation_fixture import seed_legacy_mobile
+    from tldw_chatbook.Backup_Recovery.inventory import discover
+    from tldw_chatbook.Backup_Recovery.profile_paths import (
+        canonical_console_paths,
+        legacy_mobile_dir,
+    )
+
+    plan, data, selector = normalized_case
+    source = legacy_mobile_dir(data)
+    if seeded:
+        artifact = seed_legacy_mobile(source)["artifact_file"]
+        # Run logs without the profile's own run database are refused as missing.
+        owned_agent_runs_db(canonical_console_paths(data)[2]).close()
+        with _preview_reads():
+            target = discover((selector,))
+        assert any(
+            item.path == artifact and item.status == "included" for item in target.items
+        )
+        plan = replace(plan, target=target)
+    legacy = [
+        item for item in plan.target.items if item.logical_id.endswith(":legacy-mobile")
+    ]
+    assert {item.path.name for item in legacy} == {
+        "chat.db",
+        "workspaces.db",
+        "runs.db",
+    }
+    assert {item.status for item in legacy} == {"included" if seeded else "unused"}
+    final = deepcopy(data)
+    final["ui"]["theme"] = "new"
+    if change == "moved":
+        # Only the legacy rows and the config row are under test: every other
+        # store would already refuse the new user folder.
+        config = next(item for item in plan.target.items if item.owner == "config")
+        plan = replace(plan, target=replace(plan.target, items=(config, *legacy)))
+        final["general"]["users_name"] = "Other"
+    elif change == "store_gone":
+        if seeded:
+            (source / "runs.db").unlink()
+        else:
+            source.mkdir(mode=0o700)
+            (source / "runs.db").write_bytes(b"arrived later")
+    with _preview_reads():
+        if change == "none":
+            check(plan, final, selector)
+        else:
+            with pytest.raises(ValueError, match="preserved_group_path_changed:"):
+                check(plan, final, selector)
+
+
 def test_full_discovered_multiple_profiles_allow_unchanged_shared_paths(
     normalized_case,
 ):

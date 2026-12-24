@@ -246,6 +246,7 @@ def check_preserved_group_paths(plan, final_config: Mapping, config_path: Path) 
         # of configuration. Settings cannot change their selected locator.
         if item.owner != "external.files":
             grouped.setdefault(item.owner, []).append(item)
+    mobile = None
     for owner_id, expected in grouped.items():
         group = group_for_owner(owner_id)
         owner = owners.get(owner_id)
@@ -286,6 +287,17 @@ def check_preserved_group_paths(plan, final_config: Mapping, config_path: Path) 
                 if item.owner != owner_id or item.logical_id in actual:
                     raise ValueError("invalid_owner_evidence")
                 actual[item.logical_id] = item
+            if any(item.logical_id not in actual for item in expected):
+                # Inventory adds the legacy mobile rows itself, beside each
+                # owner's own discovery. Ask that same source again; as there,
+                # an owner's own row wins (TASK-48535).
+                if mobile is None:
+                    from .mobile_consolidation import mobile_inventory
+
+                    mobile = mobile_inventory(configured)
+                for item in mobile:
+                    if item.owner == owner_id:
+                        actual.setdefault(item.logical_id, item)
             if any(
                 item.logical_id not in actual
                 or _path_evidence(actual[item.logical_id]) != _path_evidence(item)

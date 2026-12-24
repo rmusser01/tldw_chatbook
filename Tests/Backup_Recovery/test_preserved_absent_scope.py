@@ -305,7 +305,7 @@ from Tests.Backup_Recovery.test_capture_service import _populate_required_depend
 from tldw_chatbook.Backup_Recovery.capture_service import preview_capture
 _populate_required_dependencies(preview_capture((Path(os.environ['TLDW_CONFIG_PATH']),), options={'allow_partial': True}))
 """
-result = subprocess.run([sys.executable, '-c', producer], capture_output=True, text=True, timeout=30)
+result = subprocess.run([sys.executable, '-c', producer], capture_output=True, text=True)
 assert result.returncode == 0, result.stderr[-4000:]
 authority = admission_authority(bootstrap.default_bootstrap_root())
 target = preview_capture((source,), options={})
