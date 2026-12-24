@@ -997,12 +997,9 @@ def test_finish_before_publication_needs_the_calendar_wal_in_place(
         operation = pending[0]["operation_id"]
         # The guide tells the reader to recognise this state by this name.
         assert _records(tmp_path, operation)[-1].event == "rollback_verified"
-        old = backend.values[_CALDAV_KEY]
         backend.values[_CALDAV_KEY] = "someone-elses-new-secret"
         with pytest.raises(ValueError, match="^credential_sidecar_unprocessed$"):
             _recover(tmp_path, operation)
-        # This backup holds the same password, so Finish needs the old entry back.
-        backend.values[_CALDAV_KEY] = old
         if moved:
             for suffix in ("-wal", "-shm"):
                 Path(str(live) + suffix).rename(tmp_path / ("moved" + suffix))
