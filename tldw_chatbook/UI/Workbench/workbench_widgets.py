@@ -427,11 +427,16 @@ class CommandStrip(Horizontal):
         `WorkbenchAction` is a frozen dataclass, so tuple equality covers
         every attribute the button sync writes -- label, disabled, tooltip,
         primary -- and the button IDs are derived from the same IDs, so the
-        `_button_ids_by_action_id` map is already correct too.
+        `_button_ids_by_action_id` map is already correct too. Also a no-op,
+        with nothing recorded as pushed, on a detached strip (TASK-48180).
         """
         actions = tuple(actions)
         self.actions = actions
         if actions == self._synced_actions:
+            return
+        # TASK-48180: once the app is exiting every node is detached and `mount`
+        # raises. Change nothing and record nothing, so a later sync redoes it.
+        if not self.is_attached:
             return
         actions_by_id = {action.id: action for action in actions}
         desired_button_ids = {action.id: self._button_id(action) for action in actions}
@@ -542,11 +547,16 @@ class ModeStrip(Horizontal):
 
         A no-op once the same modes have already been pushed (task-15452):
         `WorkbenchMode` is frozen, so tuple equality covers label, active
-        and status -- everything `_sync_mode_label` writes.
+        and status -- everything `_sync_mode_label` writes. Also a no-op,
+        with nothing recorded as pushed, on a detached strip (TASK-48180).
         """
         modes = tuple(modes)
         self.modes = modes
         if modes == self._synced_modes:
+            return
+        # TASK-48180: once the app is exiting every node is detached and `mount`
+        # raises. Change nothing and record nothing, so a later sync redoes it.
+        if not self.is_attached:
             return
         modes_by_id = {mode.id: mode for mode in modes}
         mounted = 0
@@ -790,6 +800,10 @@ class WorkbenchFrame(Vertical):
 
     def _sync_panes(self, panes: tuple[WorkbenchPaneState, ...]) -> None:
         region = self.query_one("#workbench-pane-region", Vertical)
+        # TASK-48180: once the app is exiting every node is detached and `mount`
+        # raises. Change nothing and record nothing, so a later sync redoes it.
+        if not region.is_attached:
+            return
         panes_by_id = {pane.id: pane for pane in panes}
         mounted = 0
         removed = 0

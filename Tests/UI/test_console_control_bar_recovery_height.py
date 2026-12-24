@@ -1,4 +1,8 @@
-"""Recovery geometry stays correct without restyling an unchanged control bar."""
+"""The Console control bar: recovery geometry and its lifecycle edges.
+
+Recovery geometry stays correct without restyling an unchanged bar, and a
+sync that lands once quit has started changes nothing (TASK-48180).
+"""
 
 from __future__ import annotations
 
@@ -12,6 +16,7 @@ from textual.widgets import Button
 import tldw_chatbook.app  # noqa: F401
 from Tests.UI.consolidated_css import BUNDLED_STYLESHEET
 from tldw_chatbook.Chat.console_display_state import ConsoleControlState
+from tldw_chatbook.UI.Workbench.workbench_state import WorkbenchAction
 from tldw_chatbook.Widgets.Console.console_control_bar import ConsoleControlBar
 
 # Real config readers in CompactModelBar keep their source-bound sandbox for
@@ -183,3 +188,43 @@ async def test_a_bar_pruned_while_a_compact_select_composes_never_exits_the_app(
         await pilot.pause()
         assert not app.query(ConsoleControlBar)
         assert app.is_running
+
+
+@pytest.mark.asyncio
+async def test_top_actions_mount_nothing_once_the_app_is_exiting() -> None:
+    """TASK-48180: once ``App._exit`` is set Textual reports every node as
+    detached and ``mount`` raises MountError. A sync that changes the visible
+    top actions then must change nothing and raise nothing, and must not
+    record the actions, so the same sync on a live bar still applies them.
+    """
+    app = ControlBarHarness()
+    async with app.run_test(size=(120, 10)) as pilot:
+        await pilot.pause()
+        row = app.bar.query_one("#console-control-action-row", Horizontal)
+
+        def top_ids() -> list[str]:
+            # A removed button leaves `children` only once its prune ends.
+            return [
+                getattr(child, "_workbench_action_id", "")
+                for child in row.children
+                if getattr(child, "_workbench_action_id", "") and not child._pruning
+            ]
+
+        before_ids, before_actions = top_ids(), app.bar.actions
+        # No id in common with the fallback row: sync_actions removes and
+        # remounts the whole row, and a shared id would collide in that tick.
+        only_new_tab = (WorkbenchAction(id="new-tab", label="New tab"),)
+        assert "new-tab" not in before_ids
+        app._exit = True
+        try:
+            app.bar.sync_actions(only_new_tab)
+        finally:
+            app._exit = False
+        # A removal only posts a Prune, so check that none was started.
+        assert not any(child._pruning for child in row.children)
+        assert top_ids() == before_ids
+        assert app.bar.actions == before_actions
+
+        app.bar.sync_actions(only_new_tab)
+        await pilot.pause()
+        assert top_ids() == ["new-tab"]

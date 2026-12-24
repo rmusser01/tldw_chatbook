@@ -1410,6 +1410,9 @@ Tests/UI/test_internal_prompts_editor_modal.py
 Tests/UI/test_roleplay_item_list.py
 Tests/UI/test_chat_search_enhanced.py
 Tests/UI/test_workbench_fitted_text.py
+# TASK-48180: the whole file (19 tests, about 12 s here), for the shared
+# Workbench strips' quit-time mount pin; nothing else in it was laned.
+Tests/UI/test_workbench_widgets.py
 Tests/UI/test_server_chatbook_service_lease.py
 Tests/UI/test_screen_footer_hints.py::test_settings_registration_updates_the_screens_own_footer
 # TASK-33007.6: Advanced's one-row disclosures -- order, titles that say their
