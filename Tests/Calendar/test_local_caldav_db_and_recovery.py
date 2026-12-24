@@ -1708,8 +1708,17 @@ def test_backup_credential_replace_mode_caldav_create_and_reuse(tmp_path, monkey
         apply_replacement_credential(record, plan)
     assert ctx["backend"].values[(CALENDAR_CALDAV_KEYRING_SERVICE, new_ref)] == "foreign"
 
+    # While the target slot is empty, a changed shared slot refuses the reviewed plan.
+    values = ctx["backend"].values
+    values.pop((CALENDAR_CALDAV_KEYRING_SERVICE, new_ref))
+    shared_slot = (CALENDAR_CALDAV_KEYRING_SERVICE, ctx["active_ref"])
+    values[shared_slot] = "changed"
+    with pytest.raises(ValueError, match="^credential_scope_changed$"):
+        apply_replacement_credential(record, plan)
+    assert (CALENDAR_CALDAV_KEYRING_SERVICE, new_ref) not in values
+    values[shared_slot] = ctx["active_secret"]
+
     # Empty target slot installs cleanly and verifies identically.
-    ctx["backend"].values.pop((CALENDAR_CALDAV_KEYRING_SERVICE, new_ref))
     proof = apply_replacement_credential(record, plan)
     assert proof["record_id"] == record_id
     assert proof["action"] == "create"
@@ -1720,6 +1729,13 @@ def test_backup_credential_replace_mode_caldav_create_and_reuse(tmp_path, monkey
         == ctx["active_secret"]
     )
     assert verify_replacement_credential(record, plan) == proof
+    # The restored account uses only the new slot now: the shared one may change.
+    values[shared_slot] = "changed"
+    assert verify_replacement_credential(record, plan) == proof
+    values[shared_slot] = ctx["active_secret"]
+    # Without a journaled intent, even the right value in the new slot is foreign.
+    with pytest.raises(ValueError, match="^credential_scope_changed$"):
+        check_replacement_credential(record, plan, allow_existing=False)
 
     # 2. Reuse plan (fresh=False when keyring matches)
     reuse_map = plan_credential_scopes(ctx["staging"], isolated=False, fresh=False)
@@ -1742,6 +1758,11 @@ def test_backup_credential_replace_mode_caldav_create_and_reuse(tmp_path, monkey
     assert reuse_proof["purpose"] == ctx["active_ref"]
     assert verify_replacement_credential(record, reuse_plan) == reuse_proof
     assert ctx["backend"].writes == []
+    # The restored account really uses this slot, so a changed one still refuses.
+    values[shared_slot] = "changed"
+    for recheck in (apply_replacement_credential, verify_replacement_credential):
+        with pytest.raises(ValueError, match="^credential_scope_changed$"):
+            recheck(record, reuse_plan)
 
     # Tampered target_ref rejected for both create and reuse.
     bad_reuse = {**reuse_plan, "target_ref": "caldav:" + "9" * 32}
