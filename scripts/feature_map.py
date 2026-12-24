@@ -458,8 +458,15 @@ def run_journeys_cli(
                 proc = subprocess.run(
                     cmd,
                     cwd=REPO_ROOT,
-                    env=child_env
-                    | {"TMPDIR": child_tmp, "TEMP": child_tmp, "TMP": child_tmp},
+                    # ``isolate_profile`` moves HOME and pins the null keyring in the
+                    # child before it imports the app. A dict display, not ``|``,
+                    # so Tests/test_keyring_isolation.py can read this mapping.
+                    env={
+                        **child_env,
+                        "TMPDIR": child_tmp,
+                        "TEMP": child_tmp,
+                        "TMP": child_tmp,
+                    },
                     capture_output=True,
                     text=True,
                     timeout=timeout_s,
