@@ -13,6 +13,7 @@ from textual.widgets import Button, DataTable, Input, Select, Static, TextArea
 from Tests.app_module_patches import patch_app_global
 from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
+from Tests.Watchlists.waits import until
 from tldw_chatbook.Subscriptions.noise_defaults import default_ignore_selectors_text
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.UI.Screens.watchlists_collections_screen import (
@@ -1862,16 +1863,18 @@ async def test_tree_selection_sets_the_screen_scope():
     )
 
     app = _build_test_app()
+    # Made before the screen opens: its opening tree load resets a scope whose
+    # watchlist it did not find.
+    watchlist = app.watchlist_bundle_service.create("Morning AI Brief")
+    scope = TreeScope(kind="watchlist", watchlist_id=watchlist["id"])
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=7))
-        )
-        await pilot.pause()
-        assert screen.selected_scope.kind == "watchlist"
-        assert screen.selected_scope.watchlist_id == 7
+        # On Read a move commits when its items load lands, so wait for it.
+        screen.post_message(TreeScopeChanged(scope))
+        await until(pilot, lambda: screen.tree_scope == scope, "the move to commit")
+        assert screen.selected_scope == scope
 
 
 @pytest.mark.asyncio
@@ -1882,17 +1885,20 @@ async def test_scope_survives_a_region_toggle():
     )
 
     app = _build_test_app()
+    # Made before the screen opens: its opening tree load resets a scope whose
+    # watchlist it did not find.
+    watchlist = app.watchlist_bundle_service.create("Morning AI Brief")
+    scope = TreeScope(kind="watchlist", watchlist_id=watchlist["id"])
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=7))
-        )
-        await pilot.pause()
+        # On Read a move commits when its items load lands, so wait for it.
+        screen.post_message(TreeScopeChanged(scope))
+        await until(pilot, lambda: screen.tree_scope == scope, "the move to commit")
         await pilot.press("[")
         await pilot.pause()
-        assert screen.selected_scope.watchlist_id == 7, (
+        assert screen.selected_scope == scope, (
             "scope lives on the screen, so a workbench recompose must not lose it"
         )
 
@@ -1935,13 +1941,12 @@ async def test_scoped_rows_follow_the_tree_scope():
         screen = host.screen_stack[-1]
 
         screen.post_message(TreeScopeChanged(TreeScope(kind="all")))
-        await pilot.pause()
+        await until(pilot, screen.scoped_source_rows, "the opening tree load")
         all_rows = screen.scoped_source_rows()
 
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=1))
-        )
-        await pilot.pause()
+        scope = TreeScope(kind="watchlist", watchlist_id=1)
+        screen.post_message(TreeScopeChanged(scope))
+        await until(pilot, lambda: screen.tree_scope == scope, "the move to commit")
         scoped_rows = screen.scoped_source_rows()
 
         assert scoped_rows != all_rows or all_rows == [], (
@@ -1980,10 +1985,9 @@ async def test_source_scope_narrows_to_exactly_one():
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="source", watchlist_id=1, source_id=10))
-        )
-        await pilot.pause()
+        scope = TreeScope(kind="source", watchlist_id=1, source_id=10)
+        screen.post_message(TreeScopeChanged(scope))
+        await until(pilot, lambda: screen.tree_scope == scope, "the move to commit")
         rows = screen.scoped_source_rows()
         assert len(rows) <= 1
         assert all(int(r["id"]) == 10 for r in rows)
@@ -2063,6 +2067,8 @@ async def test_a_running_run_poll_cannot_resurrect_a_cleared_tree_scope():
             for worker in host.workers
         ), "the running-run poll must be live, or this test proves nothing"
 
+        # The watchlist's name comes from the opening tree load.
+        await until(pilot, lambda: screen._tree_watchlists, "the opening tree load")
         screen.post_message(
             TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=1))
         )
@@ -2778,15 +2784,16 @@ async def test_tree_expansion_survives_a_section_switch():
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
 
-        screen.query_one("#wl-tree-expand-1", Button).press()
-        await pilot.pause()
-        source_node = f"#wl-tree-node-source-1-{arxiv}"
-        assert screen.query(source_node), "precondition: the watchlist expanded"
-
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="source", watchlist_id=1, source_id=arxiv))
+        await until(
+            pilot, lambda: screen.query("#wl-tree-expand-1"), "the opening tree load"
         )
-        await pilot.pause()
+        screen.query_one("#wl-tree-expand-1", Button).press()
+        source_node = f"#wl-tree-node-source-1-{arxiv}"
+        await until(pilot, lambda: screen.query(source_node), "the watchlist to expand")
+
+        scope = TreeScope(kind="source", watchlist_id=1, source_id=arxiv)
+        screen.post_message(TreeScopeChanged(scope))
+        await until(pilot, lambda: screen.tree_scope == scope, "the move to commit")
 
         screen.query_one("#wl-tab-runs", Button).press()
         await pilot.pause(0.2)
@@ -2814,8 +2821,18 @@ async def test_tree_tag_filter_survives_a_section_switch():
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
 
+        await until(
+            pilot, lambda: screen.query("#wl-tree-tag-0"), "the opening tree load"
+        )
         screen.query_one("#wl-tree-tag-0", Button).press()
-        await pilot.pause()
+        await until(
+            pilot,
+            lambda: (
+                screen.query("#wl-tree-node-watchlist-1")
+                and not screen.query("#wl-tree-node-watchlist-2")
+            ),
+            "the tag filter to apply",
+        )
         tree = screen.query_one("#wl-tree", WatchlistTree)
         assert tree.active_tag == "ai", "precondition: the tag filter applied"
         assert screen.query("#wl-tree-node-watchlist-1")
@@ -2848,14 +2865,25 @@ async def test_tree_expansion_survives_a_tree_data_reload():
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
+        await until(
+            pilot, lambda: screen.query("#wl-tree-expand-1"), "the opening tree load"
+        )
         screen.query_one("#wl-tree-expand-1", Button).press()
-        await pilot.pause()
-        assert screen.query(f"#wl-tree-node-source-1-{arxiv}")
+        source_node = f"#wl-tree-node-source-1-{arxiv}"
+        await until(pilot, lambda: screen.query(source_node), "the watchlist to expand")
 
+        before = screen.query_one("#wl-tree", WatchlistTree)
         screen._load_tree_data()
-        await pilot.pause(0.2)
+        await until(
+            pilot,
+            lambda: any(
+                tree is not before and tree.is_mounted
+                for tree in screen.query("#wl-tree")
+            ),
+            "the reload to rebuild the rail",
+        )
 
-        assert screen.query(f"#wl-tree-node-source-1-{arxiv}"), (
+        assert screen.query(source_node), (
             "reloading tree data must not collapse what the user expanded"
         )
         assert screen.query_one("#wl-tree", WatchlistTree).expanded == frozenset({1})
@@ -3652,10 +3680,11 @@ async def test_a_background_tree_reload_repaints_the_artifacts_scope_note():
         await pilot.pause(0.2)
         screen = host.screen_stack[-1]
 
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=watchlist["id"]))
-        )
-        await pilot.pause()
+        # The watchlist's name comes from the opening tree load.
+        await until(pilot, lambda: screen._tree_watchlists, "the opening tree load")
+        scope = TreeScope(kind="watchlist", watchlist_id=watchlist["id"])
+        screen.post_message(TreeScopeChanged(scope))
+        await until(pilot, lambda: screen.tree_scope == scope, "the move to commit")
         screen.active_section = "artifacts"
         for _ in range(1000):
             await pilot.pause(0.01)
