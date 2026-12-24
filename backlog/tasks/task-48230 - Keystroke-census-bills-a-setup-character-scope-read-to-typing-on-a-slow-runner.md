@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-21 19:42'
-updated_date: '2026-12-22 15:00'
+updated_date: '2026-12-24 19:00'
 labels:
   - performance
   - console
@@ -31,7 +31,7 @@ Each failure blocks an unrelated PR until its job is re-run.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 Work that Console setup starts before the typing burst is not billed to typing, however slowly it runs.
+- [x] #1 Work in the Console's finite worker groups that setup starts before the typing burst is not billed to typing. If it does not settle within 60 s, the census fails and names the groups.
 - [x] #2 A census failure names the application code that caused the billed unit, not only the DB layer.
 - [x] #3 The census still passes locally with its existing ceilings unchanged, and fails no phase that unchanged dev passes under the same load.
 - [x] #4 The first enrolled-Notes deletion poll that launch schedules is not billed to typing, however late it fires.
@@ -74,7 +74,7 @@ Before typing, the census now waits until no worker in the Console's finite grou
 - Unchanged dev fails with CI's exact message, `typing (whole burst) helper_spawns: 1 > ceiling 0`, and the same DB-only caller stack.
 - With the round-0 fix (one more group) and the same delay, it passes.
 - With the round-1 form and the same delay, typing passed. That run then failed the census's `credential poll (per tick)` `storage_admissions == 0` check (0.5 per tick, 4 admissions over 8 ticks), a check dev passed in its delayed run. I did not trace which worker paid them.
-- I repeated the delayed run twice on the round-3 code change (run as 9087af1087; the same patch is a1bca4e3ae on this branch after the later rebases), at load average about 80-88:
+- I repeated the delayed run twice on the round-3 code change (run as 9087af1087; it is this branch's "review r3 (ordering comment reason, settle rename)" commit, whose sha changes with each rebase), at load average about 80-88:
   - run 1 passed;
   - run 2 failed only `visit helper_spawns: 10 > ceiling 9`, the overshoot unchanged dev also shows under load.
   In both runs typing billed 0 helper spawns and the credential-poll check passed, so that earlier failure did not recur.
@@ -83,7 +83,7 @@ Before typing, the census now waits until no worker in the Console's finite grou
 - The wider wait lengthens a settle exactly when a newly covered read is still running, which is the case being fixed. The extra time is bounded by that read.
 - It cannot hang. Review round 2 traced every group in `_GROUPS`, and each worker is finite. No running timer starts a covered group:
   - the census stops the credential poll and parks the draft refresh, and the transcript poll runs only during a run;
-  - the intervals that keep running (the environment poll, the cost-TTL repaint, the 0.5 s progress sweeps) start none of these groups.
+  - the intervals that keep running (the environment poll, the cost-TTL repaint, the 0.5 s progress sweeps, and the 0.5 s Access poll dev added in TASK-659) start none of these groups. The Access poll awaits its read in the timer callback, so this settle does not wait for it: check it first if the burst count rises again.
 - Reads that expire on a TTL are started only by syncs, and they publish only on a change, so each chain ends.
 - So the settle must stay after the credential poll stops. At rest a tick returns at its pre-gate. A tick whose readiness snapshot moved runs the settings-summary and control-bar syncs, which can re-ask those re-reads, and a cold-config tick past the pre-gate can start a `console-readiness-config` worker. If the settle ran first, such a tick before the stop would start work that lands in the burst. A comment at the call says so.
 - Observed: four timed settles (scratch print, polled every 0.05 s) took 0.30-3.02 s. The only busy entries seen were `console-context-publication` and an in-progress sync, which the old five already covered.
@@ -117,6 +117,7 @@ The one settle that runs with counting on is in `test_typing_census_excludes_ela
 - With that first fix, the whole census file passed on f556b7508b, 11 of 11, at a load average of about 55.
 - 236068f548 is f556b7508b rebased onto dev ea7c6ad61f, with an identical patch. These runs were not repeated on the rebased head.
 - The required check also failed on this PR while `Tests/Performance/test_console_native_pause_probe.py` was red on dev (TASK-46509). PR 4185 fixed that on 2026-12-24.
+- After the 2026-12-24 rebase (d830514472 on dev 6d349024f3), both storage variants run locally at a load average of 130-177 were cut off by the 310 s child limit in the visit phase, so they did not pass locally. The local passes AC #3 refers to are on the earlier bases above. In CI, Perf Guard run 51645002640 on d830514472 passed the keystroke census and the storage-unit ratchet.
 
 **Other launch timers, not changed here.** The census does not hold at least two more launch timers: `schedule_media_cleanup` arms change-review and sync-log retention at 65 s, and both run on executor threads and can open owned connections. They did not reach the burst in CI's runs, which took about 30 s each, though nothing caps the time before the burst below 65 s. A run slow enough to pass 65 s could bill them to a phase after the burst. The visit overshoot below is consistent with that but was not traced to it.
 
