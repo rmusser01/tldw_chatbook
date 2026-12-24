@@ -10750,12 +10750,13 @@ async def test_summary_primary_first_run_exit_buttons_set_expected_routes():
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         # task-32072 added "Add your first document" and task-32140 added
-        # "Write your first note"; the Summary has offered five exits across
-        # two docked rows since. The ordered label list below is the real
+        # "Write your first note"; TASK-47876 added "Build something" on a
+        # third docked row. The ordered label list below is the real
         # contract (it pins the reading order too) -- keep it exhaustive.
         assert {b.id for b in step.query(Button)} == {
             "setup-exit-chat",
             "setup-exit-library",
+            "setup-exit-build",
             "setup-exit-library-notes",
             "setup-exit-home",
             "setup-exit-settings",
@@ -10766,6 +10767,7 @@ async def test_summary_primary_first_run_exit_buttons_set_expected_routes():
             "Write your first note",
             "Explore Home",
             "Review settings",
+            "Build something",
         ]
         # Direct handler call, not pilot.click(): the actions row sits below
         # what fits in this fixed 120x40 test viewport (same clipping the
@@ -10812,11 +10814,12 @@ async def test_summary_primary_rerun_complete_actions_start_chatting():
             ):
                 break
             await pilot.pause(0.05)
-        # Same five exits as the first-run case (task-32072, task-32140);
-        # only the primary's label differs on a complete rerun.
+        # Same six exits as the first-run case (task-32072, task-32140,
+        # TASK-47876); only the primary's label differs on a complete rerun.
         assert {b.id for b in step.query(Button)} == {
             "setup-exit-chat",
             "setup-exit-library",
+            "setup-exit-build",
             "setup-exit-library-notes",
             "setup-exit-home",
             "setup-exit-settings",
@@ -10827,6 +10830,7 @@ async def test_summary_primary_rerun_complete_actions_start_chatting():
             "Write your first note",
             "Explore Home",
             "Review settings",
+            "Build something",
         ]
         # See the comment in the first-run-exit test above: direct handler
         # call, not pilot.click() -- the actions row is clipped below this
@@ -10835,6 +10839,134 @@ async def test_summary_primary_rerun_complete_actions_start_chatting():
         await pilot.pause()
         assert step.get_step_data() == {"exit_route": TAB_CHAT}
         wizard.advance_programmatically.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("complete", [True, False], ids=["complete", "incomplete"])
+async def test_summary_build_exit_asks_console_for_a_workspace(complete):
+    """TASK-47876: no Summary exit led to building in a folder. "Build
+    something" finishes into Console, as Start chatting does, and asks it to
+    open the New workspace dialog; with no provider and model yet it opens
+    provider setup instead, as the primary does, and asks nothing."""
+    from tldw_chatbook.Constants import TAB_CHAT
+
+    handoffs = PendingHandoffStore()
+    wizard = SimpleNamespace(
+        app_instance=MagicMock(app_config={}, pending_handoffs=handoffs),
+        commit_config=AsyncMock(return_value=True),
+        rerun=True,
+        wizard_data={"welcome": {"track": "quick"}},
+        advance_programmatically=MagicMock(),
+        review_provider_setup=MagicMock(),
+    )
+    saved = {
+        "api_settings": {"openai": {"api_key": "test-key"}},
+        "chat_defaults": {"provider": "openai", "model": "model-a"},
+    }
+    step = SummaryStep(
+        wizard=wizard,
+        config=WizardStepConfig(id="summary", title="Summary", step_number=9),
+        load_config=lambda: saved if complete else {},
+        rag_deps_installed=lambda: False,
+        speech_installed=lambda: False,
+        speech_runtime_installed=lambda: False,
+    )
+    app = _StepHost(step)
+    async with app.run_test(size=(120, 40)) as pilot:
+        step.on_show()
+        for _ in range(40):
+            if step._render_worker is not None and not step._render_running():
+                break
+            await pilot.pause(0.05)
+        assert step.provider_model_complete is complete
+        # Review r1: incomplete, Build does what the primary does, and its
+        # tooltip says so (the primary's label and tooltip change; Build's
+        # said nothing).
+        build_tip = str(step.query_one("#setup-exit-build", Button).tooltip)
+        primary_tip = str(step.query_one("#setup-exit-chat", Button).tooltip)
+        step._exit_build()
+        await pilot.pause()
+        asked = handoffs.has_pending(HandoffChannel.CONSOLE_WORKSPACE_SETUP)
+        if complete:
+            assert step.get_step_data() == {"exit_route": TAB_CHAT}
+            wizard.advance_programmatically.assert_called_once()
+            assert asked
+            # Another exit pressed after a failed finish takes the ask back.
+            step._exit_home()
+            await pilot.pause()
+            assert not handoffs.has_pending(HandoffChannel.CONSOLE_WORKSPACE_SETUP)
+        else:
+            wizard.review_provider_setup.assert_called_once()
+            wizard.advance_programmatically.assert_not_called()
+            assert not asked
+    if complete:
+        assert build_tip == "Open Console's New workspace dialog to build in a folder."
+    else:
+        assert build_tip == f"Needs a provider and model first. {primary_tip}"
+        assert primary_tip.startswith("Return to ")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("track", "tools", "offered"),
+    [
+        ("quick", {}, True),
+        ("full", {}, False),  # the Full track has its own Tools step
+        ("quick", {"full_agent_tools_enabled": True}, False),  # already on
+    ],
+    ids=["quick", "full", "already-on"],
+)
+async def test_quick_summary_turns_on_workspace_file_tools_in_one_tick(
+    track, tools, offered
+):
+    """TASK-47877 AC#1: Quick setup has no Tools step, and the Summary only
+    named a five-level path to the gate that lets chat work on files in a
+    workspace folder. The Quick Summary now offers that switch as one box;
+    ticked, finishing setup saves it."""
+    from tldw_chatbook.Agents.plain_chat_tool_surface import (
+        FULL_AGENT_TOOLS_BLURB,
+        FULL_AGENT_TOOLS_GATE_KEY,
+        FULL_AGENT_TOOLS_TITLE,
+    )
+
+    wizard = SimpleNamespace(
+        app_instance=MagicMock(app_config={}),
+        commit_config=AsyncMock(return_value=True),
+        rerun=False,
+        wizard_data={"welcome": {"track": track}},
+        advance_programmatically=MagicMock(),
+    )
+    step = SummaryStep(
+        wizard=wizard,
+        config=WizardStepConfig(id="summary", title="Summary", step_number=9),
+        load_config=lambda: {"tools": dict(tools)},
+        rag_deps_installed=lambda: False,
+        speech_installed=lambda: False,
+        speech_runtime_installed=lambda: False,
+    )
+    app = _StepHost(step)
+    async with app.run_test(size=(120, 40)) as pilot:
+        step.on_show()
+        for _ in range(40):
+            if step._render_worker is not None and not step._render_running():
+                break
+            await pilot.pause(0.05)
+        await pilot.pause()
+        box = step.query_one("#setup-summary-file-tools", Checkbox)
+        assert box.display is offered
+        assert box.value is False
+        blurb = step.query_one("#setup-summary-file-tools-blurb", Static)
+        # Review r1: the box turns on every agent group, not just file
+        # tools, so it reads as the Full track's own row does.
+        assert str(box.label) == FULL_AGENT_TOOLS_TITLE
+        assert str(blurb.render()) == FULL_AGENT_TOOLS_BLURB
+        assert blurb.display is offered
+        box.value = True
+        ok, _error = await step.commit()
+
+    assert ok
+    saved = [call.args[0] for call in wizard.commit_config.await_args_list]
+    assert ({"tools": {FULL_AGENT_TOOLS_GATE_KEY: True}} in saved) is offered
 
 
 @pytest.mark.asyncio
@@ -11934,9 +12066,19 @@ async def test_model_step_says_a_listed_pick_is_not_added_to_the_saved_model_lis
         await pilot.pause(0.3)
         assert bool(list(step.query("#setup-model-option-0"))) is rows
         subtitle = str(step.query_one("#setup-model-provider-line", Static).render())
-    line = "Models for Anthropic."
-    assert subtitle == (f"{line} {listed_pick_note()}" if note else line)
-    assert "(F4)" not in subtitle  # the wizard has no Settings key
+        # TASK-47877 AC#2 rewrote this on purpose: the note sat on the
+        # subtitle mid-setup; it is now behind a collapsed disclosure.
+        disclosure = step.query_one("#setup-model-list-note", Collapsible)
+        shown = disclosure.display
+        collapsed = disclosure.collapsed
+        disclosed = str(
+            disclosure.query_one("#setup-model-list-note-text", Static).render()
+        )
+    assert subtitle == "Models for Anthropic."
+    assert shown is note
+    assert collapsed
+    assert disclosed == listed_pick_note()
+    assert "(F4)" not in disclosed  # the wizard has no Settings key
 
 
 @pytest.mark.asyncio
@@ -13350,18 +13492,27 @@ class TestComposeCrashPolicy:
 
 @pytest.mark.asyncio
 async def test_welcome_exit_paths_state_their_consequences():
-    """Welcome has one Skip action; later steps expose one Exit action."""
+    """One Exit setup action on every step; Welcome's says what it does.
+
+    TASK-47877 AC#4 rewrote this on purpose: Welcome's button read "Skip
+    setup" and every later step's "Exit setup" for the same button. Both now
+    read "Exit setup"; Welcome's tooltip (and its dialog) still say that
+    exiting there stops setup showing at launch."""
+    from tldw_chatbook.UI.Wizards.first_run_welcome_step import WELCOME_PITCH
+
+    assert "build" in WELCOME_PITCH  # AC#4: the opener names building
     wizard = _make_wizard()
     app = _HostApp(wizard)
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause(0.2)
         cancel = wizard.query_one("#wizard-cancel", Button)
-        assert str(cancel.label) == "Skip setup"
+        assert str(cancel.label) == "Exit setup"
+        assert "stop showing it at launch" in str(cancel.tooltip)
         assert cancel.variant == "default"
         assert len(wizard.query("#setup-skip-entirely")) == 0
 
         hints = wizard.query_one("#setup-key-hints", Static)
-        assert "Esc skip setup" in str(hints.render())
+        assert "Esc exit setup" in str(hints.render())
 
         container = wizard.query_one(SetupWizardContainer)
         provider_index = container._step_index_for_id(STEP_PROVIDER)

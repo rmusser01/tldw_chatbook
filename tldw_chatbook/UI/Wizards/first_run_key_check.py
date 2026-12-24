@@ -254,12 +254,12 @@ def mark_unchecked_listing_keys(
     rows: tuple[Any, ...],
     *,
     key_verified_for: Callable[[str], bool] | None = None,
-    provider: str | None = None,
+    provider: str,
 ) -> tuple[Any, ...]:
     """The Summary's Provider row never reads ✓ for a key nothing checked.
 
     A configured provider whose model list answers without a valid key reads
-    '– Provider -- nvidia (key not checked)', matching Settings' 'models
+    '– Provider -- NVIDIA NIM (key not checked)', matching Settings' 'models
     listed; key not checked': always when it has no key endpoint (NVIDIA
     NIM, Novita), and for OpenRouter and Hugging Face unless
     ``key_verified_for`` says their key check actually passed.
@@ -268,13 +268,12 @@ def mark_unchecked_listing_keys(
         rows: The Summary rows.
         key_verified_for: The recorded verdict for a provider
             (``listing_key_verified``); None means nothing was recorded.
-        provider: The provider the Provider row names. None reads it from
-            the row's detail, where ``build_summary_rows`` writes the bare
-            ``[chat_defaults]`` provider. A row whose detail is copy (a Model
-            skip's 'NVIDIA NIM (connection saved)') must name it here, or
-            the mark never fires (TASK-34100.7 code review, item 1); its note
-            then joins that parenthetical: '(connection saved; key not
-            checked)'.
+        provider: The provider key the Provider row names. The row's detail
+            is copy (TASK-47875: ``build_summary_rows`` writes the display
+            name; a Model skip writes 'NVIDIA NIM (connection saved)'), so
+            the key is passed, never parsed from it (TASK-34100.7 code
+            review, item 1); a note on a detail that ends in a parenthetical
+            joins it: '(connection saved; key not checked)'.
 
     Returns:
         The rows, with an unchecked Provider row marked.
@@ -285,21 +284,20 @@ def mark_unchecked_listing_keys(
     )
 
     def unchecked(row: Any) -> bool:
-        named = getattr(row, "detail", "") if provider is None else provider
         if not (
             getattr(row, "label", "") == "Provider"
             and getattr(row, "state", "") == ROW_CONFIGURED
-            and _public_listing(named)
+            and _public_listing(provider)
         ):
             return False
-        if not key_can_be_checked(named):
+        if not key_can_be_checked(provider):
             return True
-        return not (key_verified_for is not None and key_verified_for(named))
+        return not (key_verified_for is not None and key_verified_for(provider))
 
     def noted(detail: str) -> str:
         # Re-review item 3: a named row's copy ends in its own parenthetical
         # ('NVIDIA NIM (connection saved)'), which takes the note inside it.
-        if provider is not None and detail.endswith(")"):
+        if detail.endswith(")"):
             return f"{detail[:-1]}; {_UNCHECKED_NOTE})"
         return f"{detail} {_UNCHECKED_SUFFIX}"
 

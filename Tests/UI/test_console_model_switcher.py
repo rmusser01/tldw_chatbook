@@ -579,6 +579,86 @@ async def test_a_typed_model_id_applies_as_a_pair_and_bad_ids_never_do() -> None
     assert recorder.submissions[0].draft.settings.provider == "llama_cpp"
 
 
+async def test_find_highlights_the_best_ready_match_over_a_setup_row() -> None:
+    """TASK-47872 AC#1: 'Qwen' put the cursor on a Not-ready provider's row
+    whose id starts with it, over the only ready match, whose path holds it."""
+    recorder = Recorder()
+    models = {**PROVIDERS_MODELS, "OpenAI": ["qwen-coder"], "Llama_cpp": ["lib/Qwen.gguf"]}
+    app = SwitcherHarness()
+    async with app.run_test(size=(211, 44)) as pilot:
+        switcher = await open_switcher(
+            app, pilot, build_switcher(recorder, providers_models=models)
+        )
+        switcher.query_one("#console-popover-find", Input).value = "qwen"
+        await _settle(app, pilot)
+        kinds = {(row.kind, row.provider) for row in switcher._rows}
+        row = switcher.highlighted_row()
+
+    assert ("setup", "openai") in kinds  # the Not-ready match is still listed
+    assert (row.kind, row.provider, row.model) == ("pair", "llama_cpp", "lib/Qwen.gguf")
+
+
+async def test_no_typed_id_row_for_a_provider_that_is_not_ready() -> None:
+    """TASK-47872 AC#3: a typed id is offered only to a provider that can send
+    it; this chat's OpenAI has no key."""
+    recorder = Recorder()
+    app = SwitcherHarness()
+    async with app.run_test(size=(211, 44)) as pilot:
+        switcher = await open_switcher(
+            app, pilot, build_switcher(recorder, draft=_draft("openai", "gpt-5.1"))
+        )
+        switcher.query_one("#console-popover-find", Input).value = "private/model-id"
+        await _settle(app, pilot)
+        typed = [row for row in switcher._rows if row.kind == "typed"]
+
+    assert typed == []
+
+
+async def test_a_typed_id_stays_but_cannot_be_picked_while_the_key_is_unreadable() -> None:
+    """TASK-47872 review r1: a saved key still encrypted (a locked session)
+    is not a missing key, but the typed-id row vanished as if Find had found
+    nothing. The row stays, unpickable, and says what to check."""
+    from tldw_chatbook.Chat.console_session_settings import (
+        ConsoleSessionSettings,
+        build_console_settings_readiness,
+    )
+    from tldw_chatbook.config import ENCRYPTED_CONFIG_VALUE_PREFIX
+
+    locked = build_console_settings_readiness(
+        ConsoleSessionSettings(provider="openai", model="gpt-5.1"),
+        app_config={
+            "api_settings": {"openai": {"api_key": f"{ENCRYPTED_CONFIG_VALUE_PREFIX}x"}}
+        },
+        environ={},
+    )
+    assert locked.blocker == "credential_missing"  # the switcher's only signal
+    recorder = Recorder()
+    recorder.readiness = lambda provider, model: locked if provider == "openai" else NO_KEY
+    app = SwitcherHarness()
+    async with app.run_test(size=(211, 44)) as pilot:
+        switcher = await open_switcher(
+            app, pilot, build_switcher(recorder, draft=_draft("openai", "gpt-5.1"))
+        )
+        switcher.query_one("#console-popover-find", Input).value = "private/model-id"
+        await _settle(app, pilot)
+        typed = [row for row in switcher._rows if row.kind == "typed"]
+        line = line_with(list_lines(app, switcher), "private/model-id")
+        lines = list_lines(app, switcher)
+        after = switcher._rows[switcher._rows.index(typed[0]) + 1]
+
+    assert [(row.provider, row.model) for row in typed] == [("openai", "private/model-id")]
+    assert not switcher._selectable(typed[0])
+    assert line.rstrip().endswith("key not readable"), line
+    # Review r2: a disabled row has no focus or tooltip, and Find filters out
+    # the NEEDS SETUP row, so a full-width row under it names the remedy.
+    remedy = (
+        "OpenAI · Saved API key is still encrypted · re-enter it in "
+        "Settings ▸ Providers & Models"
+    )
+    assert (after.kind, after.text.strip()) == ("info", remedy)
+    assert any(remedy in text for text in lines), lines
+
+
 async def test_loading_empty_and_unavailable_catalogs_each_show_a_row() -> None:
     """AC#9: a provider never silently shows no rows."""
     release = asyncio.Event()
@@ -1599,7 +1679,11 @@ async def test_find_with_an_unused_legacy_alias_id_ranks_as_any_text(
             *expected,
         )
         typed = [(r.provider, r.model) for r in switcher._rows if r.kind == "typed"]
-        assert typed == [(draft.settings.provider, "mistral")]
+        # TASK-47872 AC#3 rewrote the Ollama case on purpose: its server's own
+        # listing (mistral:7b, mistral:instruct) names every id it serves, so
+        # "mistral" is no typed id to offer it.
+        listed = "served_models" in extra
+        assert typed == ([] if listed else [(draft.settings.provider, "mistral")])
         await pilot.press("enter")
         await pilot.pause()
     assert [

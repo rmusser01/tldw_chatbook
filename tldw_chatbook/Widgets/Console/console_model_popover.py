@@ -26,7 +26,9 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from math import isfinite
+from types import SimpleNamespace
 from typing import Any, ClassVar, Literal, Protocol
+from urllib.parse import urlparse
 from uuid import uuid4
 
 from rich.cells import cell_len
@@ -301,6 +303,14 @@ class SwitcherRow:
     @property
     def key(self) -> tuple[str, str, str | None]:
         return (self.kind, self.provider, self.model)
+
+
+#: Review r1: a typed id's note while its provider's saved key is unreadable
+#: (the note column fits ~20 cells). r2: a disabled row takes no focus and
+#: shows no tooltip, and Find filters out the NEEDS SETUP row, so a
+#: full-width info row under it names the remedy.
+_UNREADABLE_KEY_NOTE = "key not readable"
+_UNREADABLE_KEY_REMEDY = "re-enter it in Settings ▸ Providers & Models"
 
 
 def switcher_readiness_words(
@@ -1273,6 +1283,47 @@ class ConsoleModelPopover(
             return None
         return _server_listing(readiness, *known)
 
+    def _unlisted(self, key: str, model: str) -> bool:
+        """Whether a server's whole listing (under its bound) leaves ``model``
+        out: that server serves only what it listed (TASK-47872)."""
+        from tldw_chatbook.Chat.local_server_discovery import MODEL_IDS_MAX_COUNT
+        from tldw_chatbook.Chat.provider_test_evidence import model_listed
+
+        listed = self._listing(key)
+        return (
+            listed is not None
+            and len(listed) < MODEL_IDS_MAX_COUNT
+            and not model_listed(model, listed)
+        )
+
+    def _demoted(self, row: SwitcherRow) -> bool:
+        """TASK-47872: a match that is not a ready provider's pair (a NEEDS
+        SETUP row, a typed id, a pair whose readiness is unknown or Not
+        ready) ranks after every ready pair, and among those by score as
+        before; the provider Find names exactly (score -1) keeps its lead
+        (TASK-33641.9)."""
+        ready = _is_ready(self._readiness.get(provider_key(row.provider)))
+        return row.score >= 0 and not (row.kind == "pair" and ready)
+
+    def _can_take_a_typed_id(self, key: str) -> bool:
+        """Ready, or needing only the model a typed id supplies; unknown
+        while its readiness is still being read."""
+        readiness = self._readiness.get(key)
+        return readiness is None or _is_ready(readiness) or _only_needs_a_model(readiness)
+
+    def _key_unreadable(self, key: str) -> bool:
+        """Review r1: a saved key still encrypted (a locked session) is not a
+        missing one; its typed id stays, unpickable, saying what to check.
+        Readiness carries the reason only in its detail text."""
+        from tldw_chatbook.Chat.provider_readiness import STILL_ENCRYPTED_REASON
+
+        readiness = self._readiness.get(key)
+        return (
+            readiness is not None
+            and readiness.blocker == "credential_missing"
+            and STILL_ENCRYPTED_REASON in readiness.detail
+        )
+
     # -- rows -----------------------------------------------------------
 
     def _pair_score(
@@ -1447,7 +1498,12 @@ class ConsoleModelPopover(
 
         members = []
         for use in self._recent:
-            if (provider_key(use.provider), use.model) in shown:
+            if (provider_key(use.provider), use.model) in shown or (
+                # TASK-47872: a server that lists its models no longer serves
+                # this one (its endpoint moved); this chat's own stays.
+                self._unlisted(provider_key(use.provider), use.model)
+                and not self._is_current(use.provider, use.model)
+            ):
                 continue
             score = self._pair_score(query, tokens, use.provider, use.model)
             if score is None:
@@ -1493,7 +1549,9 @@ class ConsoleModelPopover(
         setup_extra = 0
         not_running: list[str] = []
         used = self._used_provider_keys()
-        for rank, key in enumerate(self._visible_providers()):
+        visible_keys = self._visible_providers()
+        folded, where = self._one_row_per_server(visible_keys, used, query)
+        for rank, key in enumerate(visible_keys):
             readiness = self._readiness.get(key)
             if readiness is None:
                 continue
@@ -1501,6 +1559,8 @@ class ConsoleModelPopover(
                 if self._pair_score(query, tokens, key, "") is not None:
                     unchecked = " (not checked)" if key in _UNPROBED_SERVERS else ""
                     not_running.append(self._display(key) + unchecked)
+                continue
+            if key in folded:
                 continue
             models = list(self._models_for(key))
             if key == current_key and current_model:
@@ -1515,7 +1575,9 @@ class ConsoleModelPopover(
                     for index, model in enumerate(models):
                         score = self._pair_score(query, tokens, key, model)
                         if score is not None and (key, model) not in shown:
-                            row = self._pair_row("pair", key, model, score=score)
+                            row = self._pair_row(
+                                "pair", key, model, where.get(key, ""), score
+                            )
                             matches.append((score, rank, index, row))
                     if not models and (
                         self._returned_to(key) or self._names(query, key)
@@ -1533,7 +1595,7 @@ class ConsoleModelPopover(
                     lead = bool(visible) and self._is_current(key, visible[0])
                     visible.insert(int(lead), default)
                 ready_rows.extend(
-                    self._pair_row("pair", key, model)
+                    self._pair_row("pair", key, model, where.get(key, ""))
                     for model in visible[:TOP_MODELS_PER_PROVIDER]
                 )
                 more = len(visible) - TOP_MODELS_PER_PROVIDER
@@ -1618,6 +1680,46 @@ class ConsoleModelPopover(
         )
         rows.extend(self._typed_rows(tokens))
         return rows
+
+    def _one_row_per_server(
+        self, keys: Sequence[str], used: set[str], query: str
+    ) -> tuple[set[str], dict[str, str]]:
+        """TASK-47871: untouched shipped defaults on one server are one row.
+
+        llama.cpp, Strata, PolyStrata and TabbyAPI all ship on :8080 and are
+        all probed (TASK-33005.6 AC#3), so one running server read Ready four
+        times. A configured provider's server is claimed first and is never
+        folded; an untouched default on a server already listed folds into
+        that row, as first-run discovery merges them (``one_server_per_port``).
+
+        Returns:
+            The folded keys, and the ``host:port`` each untouched default
+            left standing answered on (its rows say where).
+        """
+        from tldw_chatbook.Chat.local_server_discovery import one_server_per_port
+
+        configured: list[SimpleNamespace] = []
+        untouched: list[SimpleNamespace] = []
+        for key in keys:
+            readiness = self._readiness.get(key)
+            if not _is_ready(readiness) or readiness.endpoint != "reachable":
+                continue
+            connection = readiness.connection
+            if connection is None or connection.custom_endpoint_id is not None:
+                continue
+            server = SimpleNamespace(key=key, base_url=connection.connection_identity[1])
+            folds = (
+                key not in used
+                and not self._names(query, key)
+                and provider_left_at_shipped_default(self._app_config, key)
+            )
+            (untouched if folds else configured).append(server)
+        kept = {server.key for server in one_server_per_port([*configured, *untouched])}
+        where = {}
+        for server in untouched:
+            parts = urlparse(server.base_url)
+            where[server.key] = f"{parts.hostname}:{parts.port}" if parts.port else ""
+        return {server.key for server in untouched} - kept, where
 
     def _not_running(
         self, key: str, readiness: ConsoleSettingsReadiness, used: set[str]
@@ -1782,18 +1884,31 @@ class ConsoleModelPopover(
             or "[" in typed
             or typed in self._models_for(provider)
             or self._is_current(provider, typed)
+            # TASK-47872: only a provider that can send it, and not a server
+            # whose listing names every id it serves. While its readiness is
+            # still unknown the row stays; the commit checks readiness.
+            or not (
+                self._can_take_a_typed_id(provider) or self._key_unreadable(provider)
+            )
+            or self._unlisted(provider, typed)
         ):
             return []
-        return [
+        note = (
+            _UNREADABLE_KEY_NOTE
+            if self._key_unreadable(provider)
+            else "typed id · in no catalog"
+        )
+        rows = [
             SwitcherRow("header", "TYPED MODEL ID · not in any catalog"),
-            SwitcherRow(
-                "typed",
-                provider=provider,
-                model=typed,
-                note="typed id · in no catalog",
-                score=98,
-            ),
+            SwitcherRow("typed", provider=provider, model=typed, note=note, score=98),
         ]
+        if note == _UNREADABLE_KEY_NOTE:
+            from tldw_chatbook.Chat.provider_readiness import STILL_ENCRYPTED_REASON
+
+            # Info rows render as plain Text: a provider's name is not markup.
+            remedy = f"{STILL_ENCRYPTED_REASON} · {_UNREADABLE_KEY_REMEDY}"
+            rows.append(SwitcherRow("info", f"    {self._display(provider)} · {remedy}"))
+        return rows
 
     def _context_label(self, provider: str, model: str) -> str:
         cache_key = (provider, model)
@@ -1915,9 +2030,11 @@ class ConsoleModelPopover(
         self.call_after_refresh(self._sync_list_height)
 
     def _selectable(self, row: SwitcherRow) -> bool:
-        """Headers and info rows never; NEEDS SETUP rows not while picking."""
+        """Headers and info rows never; NEEDS SETUP rows not while picking; a
+        typed id not while its provider's key is unreadable."""
         return row.kind not in {"header", "info"} and not (
-            self._pick_only and row.kind == "setup"
+            (self._pick_only and row.kind == "setup")
+            or (row.kind == "typed" and row.note == _UNREADABLE_KEY_NOTE)
         )
 
     def _returned_models_arriving(self) -> bool:
@@ -1988,7 +2105,16 @@ class ConsoleModelPopover(
                 return None
             ranked = [index for index in selectable if self._rows[index].kind != "more"]
             if ranked:
-                return min(ranked, key=lambda index: (self._rows[index].score, index))
+                # TASK-47872: the best ready match, before a better-scored
+                # NEEDS SETUP row, typed id or Not-ready provider's pair.
+                return min(
+                    ranked,
+                    key=lambda index: (
+                        self._demoted(self._rows[index]),
+                        self._rows[index].score,
+                        index,
+                    ),
+                )
         previous = self._previous
         if previous is not None and not query:
             for index in selectable:

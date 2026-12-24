@@ -392,6 +392,7 @@ same one of five things for the same connection:
 |---|---|
 | **Ready · not tested** | Nothing blocks a send, and nothing has been checked this session. |
 | **Ready · reachable 14:01** | A local, URL or custom endpoint answered its model listing at that local time. A cloud key check that accepted the key but did not list this model reads this too. |
+| **Ready · reachable 14:01 · model not listed** | A local server answered, but its model list names other models and not your default one. Sending is not blocked, since some servers answer whatever model name they are sent; if replies fail, pick a listed model in Switch model. Chat settings' Model row reads "Selected — not in this server's model list". Ollama lists a model by its tag, so `llama3.2` counts as listed when the list names `llama3.2:latest`, whichever provider reached the server (Custom OpenAI on Ollama's `/v1` too); a tagged id such as `llama3.2:1b` must match exactly. |
 | **Key verified 14:01** | The provider accepted a cloud key at that local time, through an authenticated model listing that listed this model or the provider's own key check. Nothing was generated, so this proves the key, not a reply. In Switch model each row reads its own model this way, so one key check can show some of a provider's rows Key verified and others reachable. |
 | **Ready · verified 14:01** | A paid generation test of this model succeeded at that time. A test of one model never verifies another. |
 | **Not ready · \<reason\>** | A setup blocker or a known failure, such as "no key", "key rejected", "refused :9099", "timed out", "untrusted cert" (the server's certificate isn't trusted — add your CA in Settings ▸ Network), "plain http" (an https address on a plain-HTTP server), "no model", "window too small", "model not found" or "no reply" (the model's last first reply never started; see below). A setup blocker is named before a failed test: with no model chosen, a refused server still reads "no model". |
@@ -1043,7 +1044,14 @@ Models ▸ Custom endpoints**.
 For a faster switch, **Alt+M** opens **Switch model**, a 140-column list of
 provider·model pairs; every row is a pair, so you never pick a provider
 without a model. Model ids are never shortened: on a very long id, the
-row's notes and readiness words give way first. Provider names show whole
+row's notes and readiness words give way first. On the Model chip and the
+status strip, a model whose id is a file path, as llama.cpp names the
+`.gguf` it loaded, reads as the file's name without its extension (a
+generic name such as `model.gguf`, or the `ggml-model-q4_0.gguf` that
+llama.cpp's quantize writes, keeps its folder: `Q4/model`,
+`7B/ggml-model-q4_0`); this
+list and the Inspector's Run recipe show the exact id, which is what every
+request sends. Provider names show whole
 while the list has room for the whole row; only in a narrower window, or
 beside a very long model id, is a long one shortened in the middle, as "Custom OpenAI-co… #2". The Provider and Model chips, the rail's **Change  Alt+M**,
 the palette's "Console: Switch model…" and `/model` open it too. `/model
@@ -1055,7 +1063,9 @@ the palette's "Console: Switch model…" and `/model` open it too. `/model
 - **PREVIOUS**, highlighted when the list opens, so **Alt+M** then **Enter**
   swaps back to the model you used before.
 - **RECENT**, your recently used pairs, with **● CURRENT** on this chat's
-  pair and when each was last used.
+  pair and when each was last used. A pair whose local server now lists
+  other models (its address moved, say) is left out; this chat's own pair
+  always stays.
 - **READY PROVIDERS**, the first three models of each provider with no known
   blocker, never repeating a pair PREVIOUS or RECENT already lists: this
   chat's model first when it is that provider's and RECENT does not list it,
@@ -1067,7 +1077,13 @@ the palette's "Console: Switch model…" and `/model` open it too. `/model
   its draft's model in place of this chat's. Find's matches are ranked by
   what you type; the saved default does not move them. A provider with its
   key saved and no model chosen is listed here too once its cached catalog
-  lists a model: it is checked again with the first one.
+  lists a model: it is checked again with the first one. Several providers
+  still at their shipped settings can point at one address (llama.cpp,
+  Strata, PolyStrata and TabbyAPI all ship on `:8080`); when that server
+  answers, it is listed once, under the first of them, and its rows end with
+  the address it answered on (such as `localhost:8080`). A provider you set
+  up or used always keeps its own rows, and typing a provider's name in
+  Find lists it.
 - **NEEDS SETUP**, providers with a blocker such as a missing key. **Enter**
   on one never applies it: it closes the list and opens **Settings ▸
   Providers & Models** at that provider, with its key, endpoint or model
@@ -1174,7 +1190,9 @@ and cached models. A server on a carrier-grade NAT address
 (100.64.0.0/10, as some VPNs use) counts as public and is not checked. Cloud providers, a server on a public address or host name, and
 any endpoint that would send a key are never contacted automatically.
 Typing filters every provider's listed, saved and cached models in memory
-and highlights the best match; it never starts a model listing or a network
+and highlights the best match from a provider that is ready to send; a
+NEEDS SETUP row or a not-ready provider's RECENT pair is highlighted only
+when nothing ready matches. It never starts a model listing or a network
 call. Typing exactly a provider's name or id (`OpenAI`, `llama_cpp`) lists
 that provider's own rows first in their group and highlights the first of
 them, ahead of an aggregator's ids that start with the name (OpenRouter's
@@ -1183,7 +1201,13 @@ highlight: READY PROVIDERS opens with its own "no models reported" line,
 and nothing is highlighted. A model id that no list has
 appears under **TYPED MODEL ID** for this chat's provider; type a
 provider's name first ("Ollama qwen3:32b") to pair the id with that
-provider. That row is the last in the list, and
+provider. It is offered only for a provider that is ready (or needs only a
+model), and never for a local server whose own listing names the models it
+serves: pick one of those instead. While a provider's saved key is still
+encrypted (a locked session), the row stays but cannot be picked and reads
+"key not readable", and a line under it reads "Saved API key is still
+encrypted · re-enter it in Settings ▸ Providers & Models". The typed row
+comes last in the list (that line aside), and
 any listed row that holds every word you typed, in its model id or its
 provider's name, is highlighted ahead of it, so **Down** may be needed to
 reach it. A provider whose list is still loading,

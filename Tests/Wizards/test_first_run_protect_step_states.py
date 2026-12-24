@@ -790,8 +790,9 @@ async def test_skip_setup_offers_exit_without_saving_when_completion_cannot_save
         await pilot.press("escape")
         await _until(
             pilot,
-            lambda: _confirm_label(app, wizard) == "Skip setup",
-            what="the Skip setup dialog",
+            # TASK-47877: one "Exit setup" label on every step.
+            lambda: _confirm_label(app, wizard) == "Exit setup",
+            what="Welcome's Exit setup dialog",
         )
         await pilot.pause(0.6)  # past the dialog's double-Escape grace
         app.screen.query_one("#confirm-button", Button).press()

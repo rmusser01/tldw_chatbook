@@ -19,7 +19,7 @@ Already in Console? If the message box is ready, start at step 3. If you see **G
 
 ## Keep a note without a model
 
-1. On the wizard's **Welcome** screen, choose **Skip setup** and confirm. Open **Library** with **Ctrl+3** and choose **New note**. If you have already reached **Summary**, **Write your first note** takes you straight there.
+1. On the wizard's **Welcome** screen, choose **Exit setup** and confirm. Open **Library** with **Ctrl+3** and choose **New note**. If you have already reached **Summary**, **Write your first note** takes you straight there.
 2. Select **Blank note**. Give it the title *Reading journal* and type one question in the body. Choose **Save** and look for **Saved** above the editor.
 3. In **Library** ▸ **Browse** ▸ **Notes**, open *Reading journal*. Your question should still be there. When you have a model connected, **Use in Console** lets you bring the note into a chat and review the draft before sending. [Library notes](library/notes.md)
 

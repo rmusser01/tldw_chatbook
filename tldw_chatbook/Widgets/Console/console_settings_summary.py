@@ -260,6 +260,7 @@ def build_console_readiness_presentation(
             "missing": "Missing",
             "confirmed": "Confirmed",
             "unconfirmed": "Selected — not verified at this endpoint",
+            "unlisted": "Selected — not in this server's model list",
         }[readiness.model]
 
     if readiness.generation == "failed":

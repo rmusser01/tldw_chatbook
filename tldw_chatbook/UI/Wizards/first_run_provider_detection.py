@@ -31,6 +31,21 @@ from tldw_chatbook.UI.Wizards.first_run_setup_widgets import SetupStep
 from tldw_chatbook.UI.Wizards.first_run_step_guard import run_wizard_worker
 
 
+def endpoint_field_label(base_url_label: str | None, locality: str) -> str:
+    """The provider form's address-field label; hints that name it use this.
+
+    Args:
+        base_url_label: The provider's own label for a per-account URL.
+        locality: ``local`` or ``cloud`` (the provider's setup facts).
+
+    Returns:
+        The label, else "Server address" for a local engine, else "Endpoint".
+    """
+    if base_url_label:
+        return base_url_label
+    return "Server address" if locality == "local" else "Endpoint"
+
+
 class ProviderEndpointCandidateOption(Option):
     """One detected endpoint or a disabled result-list heading/status row."""
 
@@ -193,9 +208,17 @@ class ProviderDetectionStep(SetupStep):
             except AttributeError:
                 app_config = {}
             app_config = app_config or {}
+            # Review r1: name the field as the form labels it (no key yet: a
+            # local engine's), not "Endpoint".
+            facts = self._setup_facts(key) if key else None
+            field = endpoint_field_label(
+                getattr(facts, "base_url_label", None),
+                getattr(facts, "locality", "local"),
+            )
             text.update(
                 f"Looked on this computer at {checked_addresses(app_config)} — "
-                "nothing answered."
+                "nothing answered. On another port? Pick its engine, type its "
+                f"address in {field} and press Test connection."
             )
         text.display = self._no_server_shown
         self._sync_check_again()
@@ -323,10 +346,7 @@ class ProviderDetectionStep(SetupStep):
         from tldw_chatbook.Provider_Contract.provider_setup_facts import endpoint_example
 
         facts = self._setup_facts(provider_key)
-        if facts.base_url_label:
-            label = facts.base_url_label
-        else:
-            label = "Server address" if facts.locality == "local" else "Endpoint"
+        label = endpoint_field_label(facts.base_url_label, facts.locality)
         example = endpoint_example(facts)
         try:
             self.query_one("#setup-provider-endpoint-label", Label).update(label)

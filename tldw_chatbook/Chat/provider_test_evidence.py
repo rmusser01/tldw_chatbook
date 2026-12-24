@@ -30,7 +30,7 @@ EndpointFacet = Literal[
     "model_listing_unavailable",
     "changed_since_test",
 ]
-ModelFacet = Literal["missing", "confirmed", "unconfirmed"]
+ModelFacet = Literal["missing", "confirmed", "unconfirmed", "unlisted"]
 #: TASK-33005.3: "listing_accepted" -- the provider's authenticated model
 #: listing accepted the key; "authenticated" -- a paid generation succeeded.
 CredentialFacet = Literal[
@@ -92,7 +92,7 @@ _EVIDENCE_ENDPOINT_FACETS = _ENDPOINT_FACETS - {"changed_since_test"}
 _PROBE_ENDPOINT_FACETS = frozenset(
     {"reachable", "unreachable", "model_listing_unavailable"}
 )
-_MODEL_FACETS = frozenset({"missing", "confirmed", "unconfirmed"})
+_MODEL_FACETS = frozenset({"missing", "confirmed", "unconfirmed", "unlisted"})
 _CREDENTIAL_FACETS = frozenset(get_args(CredentialFacet))
 #: Providers whose model listing answers without a valid key (ADR-012
 #: amendment, spec §5). TASK-34100.2 (gap-01): one set, on the provider
@@ -255,6 +255,25 @@ def console_generation_test_availability(
     return ConsoleGenerationTestAvailability.UNSUPPORTED
 
 
+def model_listed(model: str, model_ids: Collection[str]) -> bool:
+    """Whether a server's listing names ``model`` (TASK-47879 review r1/r2).
+
+    Ollama serves an untagged ``llama3.2`` as ``llama3.2:latest``, whichever
+    provider reached it (Custom OpenAI on ``:11434/v1`` too); a tagged id is
+    matched exactly.
+
+    Args:
+        model: The model id a chat would send.
+        model_ids: The ids the server's listing returned.
+
+    Returns:
+        True when the listing names the model or its ``:latest`` tag.
+    """
+    return model in model_ids or (
+        ":" not in model and f"{model}:latest" in model_ids
+    )
+
+
 def model_facet(
     model: object, endpoint: str, model_ids: Collection[str]
 ) -> ModelFacet:
@@ -266,13 +285,18 @@ def model_facet(
         model_ids: The models that evidence's listing returned.
 
     Returns:
-        ``confirmed`` only for a model a reached listing returned.
+        ``confirmed`` only for a model a reached listing returned;
+        ``unlisted`` (TASK-47879) when that listing, read whole (under
+        ``_MAX_MODEL_IDS``), names other models only. Neither blocks a send:
+        llama.cpp answers whatever name it is sent.
     """
     model_id = model.strip() if isinstance(model, str) else ""
     if not model_id:
         return "missing"
-    if endpoint == "reachable" and model_id in model_ids:
+    if endpoint == "reachable" and model_listed(model_id, model_ids):
         return "confirmed"
+    if endpoint == "reachable" and 0 < len(model_ids) < _MAX_MODEL_IDS:
+        return "unlisted"
     return "unconfirmed"
 
 

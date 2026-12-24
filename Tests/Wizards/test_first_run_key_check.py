@@ -402,24 +402,25 @@ def test_the_summary_never_ticks_a_key_nothing_checked() -> None:
         SummaryRow,
     )
 
+    # TASK-47875: the row shows the display name; the key is passed.
     rows = (
-        SummaryRow("Provider", ROW_CONFIGURED, "nvidia"),
+        SummaryRow("Provider", ROW_CONFIGURED, "NVIDIA NIM"),
         SummaryRow("Default model", ROW_CONFIGURED, "meta/llama-3.1-8b"),
     )
-    checked = (SummaryRow("Provider", ROW_CONFIGURED, "openrouter"),)
+    checked = (SummaryRow("Provider", ROW_CONFIGURED, "OpenRouter"),)
 
-    marked = key_check.mark_unchecked_listing_keys(rows)
+    marked = key_check.mark_unchecked_listing_keys(rows, provider="nvidia")
 
     assert marked[0].glyph == "–"
-    assert marked[0].detail == "nvidia (key not checked)"
+    assert marked[0].detail == "NVIDIA NIM (key not checked)"
     assert marked[1] == rows[1]
     # OpenRouter has a key endpoint, but only a recorded pass ticks it.
     assert key_check.mark_unchecked_listing_keys(
-        checked, key_verified_for=lambda _provider: True
+        checked, key_verified_for=lambda _provider: True, provider="openrouter"
     ) == checked
-    assert key_check.mark_unchecked_listing_keys(checked)[0].detail == (
-        "openrouter (key not checked)"
-    )
+    assert key_check.mark_unchecked_listing_keys(checked, provider="openrouter")[
+        0
+    ].detail == ("OpenRouter (key not checked)")
 
 
 def test_the_model_step_says_analysis_follows_the_chat_model() -> None:
@@ -478,7 +479,8 @@ async def test_the_mounted_summary_reads_key_not_checked_for_nvidia() -> None:
         await app.workers.wait_for_complete()
         rendered = str(step.query_one("#setup-summary-rows", Static).render())
 
-    assert "nvidia (key not checked)" in rendered
+    # TASK-47875: the display name, never the config key.
+    assert "Provider — NVIDIA NIM (key not checked)" in rendered
     assert "✓ Provider" not in rendered
 
 
@@ -560,7 +562,7 @@ def _openrouter_draft():
 
 @pytest.mark.parametrize(
     ("key_verified", "expected"),
-    [(True, "openrouter"), (False, "openrouter (key not checked)")],
+    [(True, "OpenRouter"), (False, "OpenRouter (key not checked)")],
 )
 def test_the_summary_ticks_a_listing_key_only_when_its_check_passed(
     key_verified: bool, expected: str
@@ -588,13 +590,14 @@ def test_the_summary_ticks_a_listing_key_only_when_its_check_passed(
         staged_provider_draft=draft,
         _first_run_selected_provider_outcomes={discovery_key: outcome},
     )
-    rows = (SummaryRow("Provider", ROW_CONFIGURED, "openrouter"),)
+    rows = (SummaryRow("Provider", ROW_CONFIGURED, "OpenRouter"),)
 
     marked = key_check.mark_unchecked_listing_keys(
         rows,
         key_verified_for=lambda provider: key_check.listing_key_verified(
             wizard, provider
         ),
+        provider="openrouter",
     )
 
     assert marked[0].detail == expected

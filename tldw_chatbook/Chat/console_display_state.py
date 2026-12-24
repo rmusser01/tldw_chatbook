@@ -26,7 +26,7 @@ from tldw_chatbook.Chat.console_rail_state import (
     CONSOLE_ROW_EVIDENCE,
     CONSOLE_ROW_PROVIDER,
 )
-from tldw_chatbook.Chat.provider_catalog import provider_display_name
+from tldw_chatbook.Chat.provider_catalog import provider_display_name, readable_model_name
 from tldw_chatbook.Chat.rag_scope import EffectiveScope, RagScope
 from tldw_chatbook.RAG_Search.local_citation_capture import (
     LocalEvidenceContext,
@@ -1116,7 +1116,7 @@ class ConsoleControlState:
         provider_name = provider_display_name(_clean(provider, ""), app_config)
         return cls(
             provider_label=f"Provider: {_clean(provider_name, 'not selected')}",
-            model_label=f"Model: {_clean(model, 'not selected')}",
+            model_label=f"Model: {_clean(readable_model_name(model), 'not selected')}",
             assistant_label=assistant_label,
             rag_label=library_display.chip_label,
             sources_label=f"Sources: {staged_source_count}",

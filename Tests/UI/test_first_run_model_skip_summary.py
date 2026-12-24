@@ -127,7 +127,7 @@ async def test_a_skip_beside_a_default_that_can_chat_keeps_that_default(monkeypa
         await wait_for_step(pilot, wizard, STEP_VOICE)
 
         rows = await _to_summary(pilot, wizard)
-        assert f"✓ Provider — {before[0]}" in rows, rows
+        assert f"✓ Provider — {provider_display_name(before[0])}" in rows, rows
         assert (
             f"✓ Default model — {provider_display_name(before[0])} · {before[1]} "
             "(unchanged; Anthropic saved with no model)" in rows
@@ -160,7 +160,7 @@ async def test_a_skip_on_the_defaults_provider_keeps_that_default_and_says_it_wa
         await wait_for_step(pilot, wizard, STEP_VOICE)
 
         rows = await _to_summary(pilot, wizard)
-        assert f"✓ Provider — {before[0]}" in rows, rows
+        assert f"✓ Provider — {provider_display_name(before[0])}" in rows, rows
         assert (
             f"✓ Default model — {before[1]} (already the default; you skipped "
             "choosing one)" in rows
@@ -381,7 +381,7 @@ async def test_a_key_removed_after_the_skip_is_not_ticked_as_saved(
         assert "saved with no model" not in rows, rows
         review = wizard.query_one("#setup-exit-chat", Button)
         if keyed_default:
-            assert f"✓ Provider — {before[0]}" in rows.splitlines(), rows
+            assert f"✓ Provider — {provider_display_name(before[0])}" in rows.splitlines(), rows
             assert (
                 f"✓ Default model — {provider_display_name(before[0])} · {before[1]} "
                 "(unchanged)" in rows.splitlines()

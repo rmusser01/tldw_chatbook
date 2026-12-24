@@ -8,7 +8,10 @@ underlying config/readiness keys are never changed by this module.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
+from pathlib import PurePosixPath
+from typing import Any
 
 from tldw_chatbook.provider_registry import ALL_RECORDS, normalize_provider_config_key
 
@@ -152,3 +155,42 @@ def provider_display_name(
         if entry is not None:
             return entry.display_name
     return PROVIDER_DISPLAY_NAMES.get(normalize_provider_config_key(key), key)
+
+
+#: TASK-47873: model files a local server may name its model by.
+_MODEL_FILE_SUFFIXES = frozenset({".gguf", ".ggml", ".bin", ".safetensors", ".llamafile"})
+#: Review r1: stems that tell no two model files apart ("Q4/model", "Q8/model");
+#: r2: llama.cpp's quantize writes ggml-model-<type> ("7B/ggml-model-q4_0").
+_GENERIC_MODEL_STEMS = frozenset({"model", "main"})
+_GENERIC_MODEL_STEM_PREFIX = "ggml-model"
+
+
+def readable_model_name(model: Any) -> str:
+    """A model id that is a file path, as its file stem; any other id as is.
+
+    llama.cpp names its model by the path it loaded, so the chip read
+    '../../Language_Models/Qwen-38-27B/RVN-Q8_0-multilingual-mtp.gguf' and
+    pushed context and cost off the status strip. Display only: requests
+    send the exact id, and Switch model and the Inspector show it whole.
+    A repository id ('meta-llama/Llama-3.1-8B') is no path and stays. A
+    generic stem ('model', 'main', 'ggml-model*') keeps its folder: 'Q4/model'.
+
+    Args:
+        model: The model id, or None.
+
+    Returns:
+        The short name, the id unchanged, or "" for none.
+    """
+    text = "" if model is None else str(model).strip()
+    path = PurePosixPath(text.replace("\\", "/"))
+    path_like = (
+        path.suffix.lower() in _MODEL_FILE_SUFFIXES
+        or text.startswith(("/", "./", "../", "~/"))
+        or re.match(r"[A-Za-z]:[\\/]", text) is not None
+    )
+    name = path.stem if path.suffix.lower() in _MODEL_FILE_SUFFIXES else path.name
+    stem = name.casefold()
+    generic = stem in _GENERIC_MODEL_STEMS or stem.startswith(_GENERIC_MODEL_STEM_PREFIX)
+    if generic and path.parent.name:
+        name = f"{path.parent.name}/{name}"
+    return (name or text) if path_like else text

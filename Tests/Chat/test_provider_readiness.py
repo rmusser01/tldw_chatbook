@@ -743,7 +743,7 @@ def test_provider_readiness_snapshot_confirms_only_returned_model_choice():
             evidence=evidence,
             current_identity=identity,
         ).model
-        == "unconfirmed"
+        == "unlisted"  # TASK-47879: the whole listing names other models
     )
     assert (
         readiness.snapshot(

@@ -331,14 +331,12 @@ async def test_card_choose_model_opens_switch_model_and_sets_the_new_chat_defaul
         assert (row.kind, row.provider, row.model) == ("pair", "llama_cpp", "model-a")
 
         # A typed id on a provider with no key: never the new-chat default.
+        # TASK-47872 AC#3 rewrote this on purpose: such a provider is offered
+        # no TYPED MODEL ID row at all (it was offered one, which Enter then
+        # refused as "Unavailable: ...").
         find.value = "OpenAI typed-model"
         await pilot.pause()
-        row = switcher.highlighted_row()
-        assert (row.kind, row.provider, row.model) == ("typed", "openai", "typed-model")
-        await pilot.press("enter")
-        await pilot.pause()
-        error = switcher.query_one("#console-popover-error", Static)
-        assert error.display and str(error.render()).startswith("Unavailable: ")
+        assert not [row for row in switcher._rows if row.kind == "typed"]
         assert harness.screen is switcher
         assert _pair(console) == ("llama_cpp", None)
         assert _config_bytes() == before

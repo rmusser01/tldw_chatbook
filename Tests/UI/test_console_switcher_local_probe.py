@@ -26,6 +26,7 @@ from Tests.UI.pump_probe import console_attach_ended
 from Tests.UI.console_fixture_ownership import owned_console_apps  # noqa: F401
 from Tests.UI.test_console_model_switcher import (
     SwitcherHarness,
+    _Use,
     _draft,
     _rebase,
     _settle,
@@ -159,6 +160,7 @@ def build(
     prober=True,
     pair=("ollama", "qwen3:4b"),
     served_models=None,
+    **extra,
 ) -> ConsoleModelPopover:
     """The switcher as Alt+M opens it, minus the screen, on an Ollama chat
     (this chat's own row shows CURRENT, not a hint)."""
@@ -183,6 +185,7 @@ def build(
         setup_opener=lambda provider, model: app.setup.append((provider, model)),
         connection_prober=switcher_connection_prober(app, config) if prober else None,
         served_models=served_models,
+        **extra,
     )
     return switcher
 
@@ -844,6 +847,103 @@ async def test_an_untouched_shipped_default_that_runs_reads_reachable(servers):
 
     assert "tabbyapi" in ready
     assert word.startswith("Ready · reachable ")
+
+
+_ON_8080 = ("llama_cpp", "strata", "polystrata", "tabbyapi")
+
+
+async def _ready_on_8080(servers, config) -> tuple[list[str], list[str]]:
+    """The READY providers on the shipped :8080 defaults, and the lines."""
+    servers.up = {TABBY}
+    models = {**SHIPPED_MODELS, "llama_cpp": [], "strata": [], "polystrata": []}
+    app = _harness()
+    async with app.run_test(size=(211, 44)) as pilot:
+        switcher = build(app, config=config, providers_models=models)
+        await app.push_screen(switcher)
+        await _settle(app, pilot)
+        ready = [row.provider for row in _group(switcher, "READY PROVIDERS")]
+        lines = list_lines(app, switcher)
+    return [key for key in dict.fromkeys(ready) if key in _ON_8080], lines
+
+
+async def test_untouched_defaults_on_one_server_are_one_row(servers):
+    """TASK-47871 AC#1: llama.cpp, Strata, PolyStrata and TabbyAPI all ship on
+    :8080, and are all probed (TASK-33005.6 AC#3), so one server read Ready
+    four times. Untouched, they are one row, which says where it answered."""
+    ready, lines = await _ready_on_8080(servers, _with_shipped(*_ON_8080))
+
+    assert len(ready) == 1, ready
+    line_with(lines, "model-a", ":8080")
+
+
+async def test_a_configured_provider_on_that_server_keeps_its_row(servers):
+    """TASK-47871 AC#2: a provider the user configured is never hidden, even
+    beside another configured one on the same port; the untouched ones fold
+    into theirs."""
+    config = _with_shipped(*_ON_8080)
+    config["api_settings"]["strata"]["model"] = "model-a"
+    config["api_settings"]["polystrata"]["model"] = "model-a"
+
+    ready, _lines = await _ready_on_8080(servers, config)
+
+    assert ready == ["strata", "polystrata"] or ready == ["polystrata", "strata"]
+
+
+async def test_recent_and_typed_rows_follow_what_the_server_lists(servers):
+    """TASK-47872 AC#2/AC#3: llama.cpp's endpoint moved to a server that lists
+    new-model. RECENT still offered the old-model chats used, and Find
+    offered 'Qwen' as a typed id to a server whose listing names its models."""
+    from datetime import timedelta
+
+    servers.up = {LLAMA}
+    servers.listing = {LLAMA: ["new-model"]}
+
+    async def recent():
+        return (
+            _Use("llama_cpp", "old-model", timedelta(hours=1)),
+            _Use("llama_cpp", "new-model", timedelta(hours=2)),
+        )
+
+    app = _harness()
+    async with app.run_test(size=(211, 44)) as pilot:
+        switcher = build(
+            app, pair=("llama_cpp", "new-model"), recent_pairs_loader=recent
+        )
+        await app.push_screen(switcher)
+        await _settle(app, pilot)
+        listed = [(row.provider, row.model) for row in _group(switcher, "RECENT")]
+        switcher.query_one("#console-popover-find", Input).value = "Qwen"
+        await _settle(app, pilot)
+        typed = [row for row in switcher._rows if row.kind == "typed"]
+
+    assert listed == [("llama_cpp", "new-model")]
+    assert typed == []
+
+
+async def test_an_ollama_listing_keeps_an_untagged_recent_and_typed_id(servers):
+    """TASK-47872 review r1: Ollama lists ``llama3.2:latest`` for the
+    ``llama3.2`` first-run saved, and the switcher hid that RECENT pair and the
+    typed id as if the server did not serve them."""
+    from datetime import timedelta
+
+    servers.up = {OLLAMA}
+    servers.listing = {OLLAMA: ["llama3.2:latest", "qwen3:4b"]}
+
+    async def recent():
+        return (_Use("ollama", "llama3.2", timedelta(hours=1)),)
+
+    app = _harness()
+    async with app.run_test(size=(211, 44)) as pilot:
+        switcher = build(app, recent_pairs_loader=recent)
+        await app.push_screen(switcher)
+        await _settle(app, pilot)
+        listed = [(row.provider, row.model) for row in _group(switcher, "RECENT")]
+        switcher.query_one("#console-popover-find", Input).value = "llama3.2"
+        await _settle(app, pilot)
+        typed = [(row.provider, row.model) for row in switcher._rows if row.kind == "typed"]
+
+    assert listed == [("ollama", "llama3.2")]
+    assert typed == [("ollama", "llama3.2")]
 
 
 @pytest.mark.parametrize(

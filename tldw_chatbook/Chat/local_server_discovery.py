@@ -71,7 +71,8 @@ LOCAL_DISCOVERY_PROVIDER_KEYS = (
     "custom",
     "custom_2",
 )
-_OLLAMA_PROVIDER_KEYS = frozenset({"ollama", "local_ollama"})
+#: The Ollama family's provider keys (one set; review r2).
+OLLAMA_PROVIDER_KEYS = frozenset({"ollama", "local_ollama"})
 _LOCALHOST_HOSTNAMES = frozenset({"127.0.0.1", "localhost"})
 _ENDPOINT_CONFIG_KEYS = (
     "api_url",
@@ -706,7 +707,7 @@ async def probe_models_endpoint(
             timeout,
             display,
         )
-        if model_ids is None and contract_provider in _OLLAMA_PROVIDER_KEYS:
+        if model_ids is None and contract_provider in OLLAMA_PROVIDER_KEYS:
             models_suffix = "/v1/models"
             root = resolution.models_url.removesuffix(models_suffix)
             fallback_ids, _fallback_detail = await _get_models_payload(
@@ -804,7 +805,9 @@ def one_server_per_port(servers: Sequence[DiscoveredLocalServer]) -> tuple:
             port = parts.port
         except ValueError:
             continue
-        if host in _LOCALHOST_HOSTNAMES or host == "::1":
+        # Review r1: "0.0.0.0" (a server's bind address, saved as its URL)
+        # merges too; it is never probed (``_LOCALHOST_HOSTNAMES``).
+        if host in _LOCALHOST_HOSTNAMES or host in {"::1", "0.0.0.0"}:
             host = "127.0.0.1"
         if (host, port) in seen:
             continue

@@ -84,6 +84,7 @@ from tldw_chatbook.Chat.provider_test_evidence import (
     ProviderReadinessSnapshot,
     ProviderTestEvidence,
     connection_credential_revision,
+    model_facet,
     provider_readiness_verdict,
 )
 from tldw_chatbook.provider_registry import CONSOLE_EXECUTION_PROVIDER_KEYS
@@ -337,7 +338,7 @@ _ENDPOINT_FAILURE_CATEGORY_VALUES = frozenset(
         "connection_error",
     }
 )
-_MODEL_VALUES = frozenset({"missing", "confirmed", "unconfirmed"})
+_MODEL_VALUES = frozenset({"missing", "confirmed", "unconfirmed", "unlisted"})
 _GENERATION_VALUES = frozenset(
     {"not_tested", "testing", "succeeded", "failed", "changed_since_test"}
 )
@@ -3015,6 +3016,7 @@ def _endpoint_failure_blocker(
 # status chip, rail, setup card, switcher rows, Chat settings, Settings' test
 # result -- reads its word from these maps; nothing else spells one.
 READY_NOT_TESTED = "Ready · not tested"
+_UNLISTED_NOTE = " · model not listed"  # TASK-47879: the listing names others
 #: "Not ready · <reason>" per blocker. Tests/Chat/test_readiness_words.py
 #: fails for a blocker without one; the longest fits the switcher's column.
 _NOT_READY_REASONS: Mapping[str, str] = MappingProxyType(
@@ -3261,9 +3263,7 @@ def model_readiness_words(
         tested.generation,
         readiness.observed_at,
         tested.generation_observed_at,
-        "confirmed"
-        if readiness.endpoint == "reachable" and model in evidence.model_ids
-        else "unconfirmed",
+        model_facet(model, readiness.endpoint, evidence.model_ids),
     )
 
 
@@ -3316,8 +3316,8 @@ def _ready_words(
         if model == "confirmed":
             return f"Key verified {when}"
         return f"Ready · reachable {when}"
-    if endpoint == "reachable" and local:
-        return f"Ready · reachable {when}"
+    if endpoint == "reachable" and local:  # TASK-47879: says so, never blocks
+        return f"Ready · reachable {when}" + (_UNLISTED_NOTE if model == "unlisted" else "")
     return READY_NOT_TESTED
 
 

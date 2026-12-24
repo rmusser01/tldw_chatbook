@@ -15286,8 +15286,8 @@ class SettingsScreen(BaseAppScreen):
         )
 
     def _provider_credential_env_var(self, provider: str) -> str:
-        env_var = self._provider_config(provider).get("api_key_env_var", "")
-        return str(env_var or "").strip()
+        table = self._provider_config(provider)  # TASK-47878: keyless names no var
+        return "" if table.get("credential_source") == "none" else str(table.get("api_key_env_var") or "").strip()
 
     def _provider_api_key_value(self, provider: str) -> str:
         api_key = self._provider_config(provider).get("api_key", "")
@@ -17400,7 +17400,8 @@ class SettingsScreen(BaseAppScreen):
                 getattr(evidence, "category", None), cloud=cloud
             )
 
-        unlisted = bool(model_ids) and listing == "reachable" and model not in model_ids
+        facet = model_facet(model, listing, model_ids)
+        unlisted = bool(model_ids) and listing == "reachable" and facet != "confirmed"
         if not model:
             model_text = "not set — choose a default model"
         else:
@@ -17450,8 +17451,7 @@ class SettingsScreen(BaseAppScreen):
         word = verdict_readiness_words(
             ProviderReadinessSnapshot(
                 configuration=readiness.configuration_facet,
-                endpoint=listing,
-                model=model_facet(model, listing, model_ids),  # TASK-33005.10
+                endpoint=listing, model=facet,  # TASK-33005.10; :latest tags
                 category=(
                     getattr(evidence, "category", None)
                     if listing in {"unreachable", "model_listing_unavailable"}

@@ -2,7 +2,7 @@
 
 Choose **Quick setup** for your first chat. Have your provider's API key ready, or start your local model server before you reach **Provider**. Select a model on **Model** and use **Start chatting** on **Summary**. If Chatbook opens directly in Console, you can start there. [Your first session](getting-started.md#have-your-first-conversation)
 
-For notes, you can leave setup on **Welcome** with **Skip setup**, then open **Library** with **Ctrl+3**. If you're already on **Summary**, choose **Write your first note**. [Keep a note without a model](getting-started.md#keep-a-note-without-a-model)
+For notes, you can leave setup on **Welcome** with **Exit setup**, then open **Library** with **Ctrl+3**. If you're already on **Summary**, choose **Write your first note**. [Keep a note without a model](getting-started.md#keep-a-note-without-a-model)
 
 For details, see [the two tracks](#the-two-tracks), [local servers](#local-servers), [API keys and checks](#api-keys-and-checks), or [running setup again](#running-it-again).
 
@@ -34,8 +34,8 @@ and Next goes on without a provider, as if you had skipped the step. A
 failure after the new provider is already selected leaves it selected, and
 the line then names no other provider.
 
-While a Next is saving, **← Back**, **Next →** and **Skip setup** / **Exit
-setup** are disabled and drawn dimmed. A Next that is still working after
+While a Next is saving, **← Back**, **Next →** and **Exit setup** are
+disabled and drawn dimmed. A Next that is still working after
 about half a second also shows a line just above them that names the work:
 "Preparing the Full setup…" after Welcome, "Saving the OpenAI connection…"
 after Provider, "Saving the provider and model…" after Model, "Saving voice
@@ -63,13 +63,13 @@ provider, address and key (a key you typed counts once setup saves it), so a
 refused test reads Not ready in Console too.
 
 A model you pick from the server's list becomes the default that setup saves,
-but it is not added to the provider's saved model list, and the line under
-**Pick a default model** says so after "Models for *Provider*.". To add one
+but it is not added to the provider's saved model list; the collapsed
+**Saved model list** under the model name field says so. To add one
 later, use Settings ▸ Providers & Models ▸ Advanced ▸ Saved model list: after
 **Discover models**, a model chosen in **Default model** joins the list when
 **s** saves, and **Add to model list** adds the models you check. When the
 server listed nothing and the step offers the provider's saved model list
-instead, the line names only the provider.
+instead, that disclosure is not shown.
 
 Select a model from the list or enter its name, even when setup recommends a
 single model; the line above the list reads "Pick a model for new chats. With
@@ -210,8 +210,10 @@ Committing setup for **Custom OpenAI API 2** saves the address its Endpoint
 field shows into `[api_settings.custom_2] api_url`, so after that the older
 `[API] custom_openai2_api_ip` is no longer read.
 
-When nothing answers, the step says which addresses it checked, offers
-**Check again**, and has a collapsed **Don't have a local server yet?** with
+When nothing answers, the step says which addresses it checked, how to
+reach a server on another port (pick its engine, type its address in
+**Server address** and press **Test connection**, which checks that address),
+offers **Check again**, and has a collapsed **Don't have a local server yet?** with
 a pointer to this section, the set-it-up-now path (pick your engine, press
 Next, and type the model you'll run), and **Use llama3.2 with Ollama — I'll
 start it later**, which picks Ollama and starts the Model step with
@@ -337,10 +339,15 @@ the terminal before the app opens.
   time, calculator and ask-you-a-question — Library searched only when you
   ask, and the default theme). Each is called a default only while it still
   is one: a setting changed on an earlier run, such as Library search on every
-  message, is stated on its own with where to change it. The
+  message, is stated on its own with where to change it. Quick setup has no
+  Tools step, so while Full agent tools is off its Summary offers one box,
+  **Full agent tools**, described as on the Full track's Tools step (it adds
+  sub-agents, skills, web, Watchlists, workspace tools, characters, Canvas
+  and chatbook's own MCP tools); ticked, finishing setup turns it on (tools
+  that read or change files still ask before they run). The
   step count never changes mid-run — the key-protection step is always shown,
-  and simply says so when there is nothing to protect (the progress tracker
-  then marks it – instead of ✓).
+  and reads "Nothing to protect — step skipped" when there is nothing to
+  protect (the progress tracker then marks it – instead of ✓).
 - **Full setup** — adds search, dictation, tools and appearance (ten steps).
   Every added step starts on "leave as is": pressing Next without changing
   anything writes nothing. The one exception is Appearance on a terminal that
@@ -378,8 +385,8 @@ valid key. Some providers need more than that:
 - **NVIDIA NIM** and **Novita AI**: the model list answers without a valid
   key and there is no key endpoint, so the key is not checked until your
   first message. Setup says the list "can't confirm this one here" and never
-  shows ✓; the summary reads "– Provider — nvidia (key not checked)", or
-  "– Provider — NVIDIA NIM (connection saved; key not checked)" after a
+  shows ✓; the summary reads "– Provider — NVIDIA NIM (key not checked)",
+  or "– Provider — NVIDIA NIM (connection saved; key not checked)" after a
   skipped Model step.
 
 The summary's Provider row shows ✓ for OpenRouter and Hugging Face only when
@@ -642,9 +649,11 @@ says what it holds:
   not count as saving its replacement. Encrypting saved keys also leaves this
   warning visible until Model saves the new draft. Only the key typed for the provider you
   last chose counts: switching to a provider that needs no key drops it.
-- **Keys only from environment variables** — it names them (for example
-  `OPENAI_API_KEY`) and says config.toml holds no key to encrypt.
-- **No key at all** — "Nothing to protect".
+- **Keys only from environment variables** — "Nothing to protect — step
+  skipped": it names them (for example `OPENAI_API_KEY`), says config.toml
+  holds no key to encrypt, and that Next goes on.
+- **No key at all** — "Nothing to protect — step skipped". The step stays in
+  the count so the tracker's numbers never shift.
 - **A saved key that can't be read** (encryption is off, but a value is still
   encrypted with an earlier master password) — it names up to three such
   values, providers' keys first, then "and N more", and says where to
@@ -668,15 +677,17 @@ Every state says where to change this later: Settings ▸ Privacy & Security ▸
 
 If **Exit setup** cannot save where you are in setup, it offers **Exit
 without saving progress**: settings you already saved stay saved, and setup
-just won't resume from that step. **Skip setup** on the first step does the
+just won't resume from that step. **Exit setup** on the first step does the
 same when it cannot record that setup is finished; exiting then means setup
 opens again the next time chatbook starts.
 
-Skipping or exiting a first-run setup lands on Console, with its **Get
-started** card. After **Skip setup**, later launches open Console too. **Exit
-setup** leaves setup unfinished, so when it saved where you were, the next
-launch opens Home and asks "Continue setup?". **Skip setup** also records the
-Summary's default answer to the online model-list question (off), so skipping
+Every step's cancel button reads **Exit setup**; on the first step (Welcome)
+its tooltip and confirmation say it also stops setup showing at launch.
+Exiting a first-run setup lands on Console, with its **Get started** card.
+After **Exit setup** on Welcome, later launches open Console too. On a later
+step it leaves setup unfinished, so when it saved where you were, the next
+launch opens Home and asks "Continue setup?". **Exit setup** on Welcome also
+records the Summary's default answer to the online model-list question (off), so skipping
 never raises "Check model lists online?" afterwards; turn the check on any
 time in Settings.
 
@@ -728,7 +739,11 @@ The Summary's exits are **Review provider setup** (it opens the Model step
 when only the default model is missing), **Add your first document**
 (lands on Library's Import canvas — this is where your content lives),
 **Write your first note** (lands on Library's New note view — no provider
-needed), **Explore Home**, and **Review settings**.
+needed), **Explore Home**, **Review settings**, and, on a row of its own,
+**Build something**: it opens Console as **Start chatting** does, then its
+**New workspace** dialog, where you choose the project folder to build in
+(without a provider and model it opens provider setup instead, and its
+tooltip says so).
 
 Finishing with **Start chatting** opens Console on the provider and model you
 just saved, in one chat tab, with no warning. The empty transcript says what
@@ -1044,7 +1059,7 @@ once. The full setup is still in Settings ▸ Diagnostics ▸ Run setup wizard.
 - Command palette: "Setup: Run setup wizard…", or
 - the hint beside Console's composer when sending is blocked on provider setup (click it).
 
-Cancelling a re-run (**Exit setup**, or **Skip setup** on its first step)
+Cancelling a re-run (**Exit setup**, on any step)
 returns to the screen you opened it from. Only one setup can be open: asking
 again while it is open keeps you where you are and says "Setup is already
 open."

@@ -52,8 +52,9 @@ WELCOME_TIME_LINE = (
 #: D1's pitch: privacy is scoped to where the model runs, never "nothing
 #: leaves your machine" while cloud voices and model-list refresh exist.
 WELCOME_PITCH = (
-    "Chat with cloud or local AI models, keep notes, and work with your own "
-    "documents — all in your terminal. With a model running on this "
+    "Chat with cloud or local AI models, build things in your project "
+    "folders, keep notes, and work with your own documents — all in your "
+    "terminal. With a model running on this "
     "computer, your messages are answered on it."
 )
 #: What the Full track adds to today's Quick track (Voice and key protection

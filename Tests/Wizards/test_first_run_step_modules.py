@@ -172,6 +172,7 @@ _BASE_ON_HANDLERS = {
     ),
     "ProtectKeysStep": ("_on_set_password",),
     "SummaryStep": (
+        "_exit_build",  # TASK-47876
         "_exit_chat", "_exit_home", "_exit_library", "_exit_library_notes",
         "_exit_settings",
     ),
