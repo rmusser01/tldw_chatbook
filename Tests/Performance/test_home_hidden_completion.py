@@ -52,6 +52,18 @@ class _CompletionReceiver:
         self.cache_ready = True
         return self.cache_changed
 
+    # PR 4207 and PR 4326 added three calls to on_screen_resume. The real
+    # bodies need a mounted screen (its size, its worker manager), which this
+    # receiver is not, so they are recorded like the other resume dispatches.
+    def _sync_home_responsive_layout(self):
+        self.dispatches.append("layout")
+
+    def _refresh_home_kanban_widget(self):
+        self.dispatches.append("kanban")
+
+    def _refresh_home_calendar_upcoming(self):
+        self.dispatches.append("calendar")
+
     def _sync_home_triage(self):
         assert self.cache_ready, "dashboard entered a cold synchronous cache read"
         self.paints.append(self._home_content_snapshot)
@@ -94,7 +106,15 @@ async def test_hidden_completion_replays_after_return_and_cache_warm(kind):
     receiver.cache_entered.clear()
     receiver.release_cache.clear()
     HomeScreen.on_screen_resume(receiver)
-    assert receiver.dispatches == ["artifacts", "content", "cache", "timer"]
+    assert receiver.dispatches == [
+        "layout",
+        "artifacts",
+        "content",
+        "cache",
+        "kanban",
+        "timer",
+        "calendar",
+    ]
     assert receiver.paints == [], "resume entered synchronous dashboard reads"
 
     warmer = asyncio.create_task(

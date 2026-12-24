@@ -530,9 +530,14 @@ class _HomeHeaderHost(ConsolidatedCSSApp):
     """The bundled stack, so ``#home-header-line``'s real rules decide its
     geometry: ``css/features/_home.tcss`` pins the row's height and
     min-height to ``$ds-home-compact-row-height`` and leaves the width to
-    the parent fill."""
+    the parent fill. Those rules are generated into the Home screen's own
+    sheet (a screen-owned split in ``build_css.py``), so it is loaded here as
+    the Home route loads it."""
 
-    CSS_PATH = BUNDLED_STYLESHEET
+    CSS_PATH = [
+        BUNDLED_STYLESHEET,
+        BUNDLED_STYLESHEET.parent / "screen_feature_home.tcss",
+    ]
 
     def compose(self) -> ComposeResult:
         yield Static("", id="home-header-line")
