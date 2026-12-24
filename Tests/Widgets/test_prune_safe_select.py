@@ -36,6 +36,7 @@ import pytest
 from textual import events
 from textual.app import App, ComposeResult
 from textual.css.query import NoMatches
+from textual.widget import Widget
 from textual.widgets import Select
 from textual.widgets._select import SelectCurrent
 
@@ -404,25 +405,18 @@ async def test_the_approval_cards_decision_choice_survives_a_prune_mid_mount(
         assert select.value == "all"
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "dialog",
-    (
-        "FileOpen",
-        "SelectDirectory",
-        "EnhancedFileOpen",
-        "EnhancedFileSave",
-        "EnhancedSelectDirectory",
-    ),
+_FILE_PICKERS = (
+    "FileOpen",
+    "FileSave",
+    "SelectDirectory",
+    "EnhancedFileOpen",
+    "EnhancedFileSave",
+    "EnhancedSelectDirectory",
 )
-async def test_a_file_picker_dismissed_while_mounting_does_not_crash(dialog, tmp_path):
-    """Closing a picker before its children mount must not end the app.
 
-    Its stock sort Selects raised `NoMatches` for `SelectOverlay`, and its
-    `on_mount` for the navigation (2026-12-24 CI,
-    test_original_file_menu_stages_the_picker_result_without_inserting_its_text).
-    The dismissal is swept across the mount, one event-loop turn at a time.
-    """
+
+def _new_file_picker(dialog, location):
+    """Build the named picker, with a filter drop-down where it has one."""
     from tldw_chatbook.Third_Party import textual_fspicker
     from tldw_chatbook.Widgets import enhanced_file_picker
 
@@ -434,10 +428,23 @@ async def test_a_file_picker_dismissed_while_mounting_does_not_crash(dialog, tmp
         if "Directory" in dialog
         else {"filters": textual_fspicker.Filters(("All", lambda _path: True))}
     )
+    return picker_class(str(location), **filters)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dialog", _FILE_PICKERS)
+async def test_a_file_picker_dismissed_while_mounting_does_not_crash(dialog, tmp_path):
+    """Closing a picker before its children mount must not end the app.
+
+    Its stock sort Selects raised `NoMatches` for `SelectOverlay`, and its
+    `on_mount` for the navigation (2026-12-24 CI,
+    test_original_file_menu_stages_the_picker_result_without_inserting_its_text).
+    The dismissal is swept across the mount, one event-loop turn at a time.
+    """
     app = App()
     async with app.run_test() as pilot:
         for turns in range(10):  # Failed at turns 0-5 before the fix.
-            picker = picker_class(str(tmp_path), **filters)
+            picker = _new_file_picker(dialog, tmp_path)
             app.push_screen(picker)
             while app.screen is not picker:
                 await asyncio.sleep(0)
@@ -446,3 +453,36 @@ async def test_a_file_picker_dismissed_while_mounting_does_not_crash(dialog, tmp
             picker.dismiss(None)
             await pilot.pause()
             assert app._exception is None, (turns, app._exception)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dialog", _FILE_PICKERS)
+async def test_a_file_picker_still_mounting_when_the_app_exits_does_not_raise(
+    monkeypatch, dialog, tmp_path
+):
+    """TASK-48461: past `App._exit` nothing mounts, but `Mount` still runs.
+
+    The picker is neither pruning nor closing then, so its mount handlers need
+    the exit half of the guard that `PruneSafeSelect` already has (TASK-40323).
+    """
+    picker = _new_file_picker(dialog, tmp_path)
+    real_compose = Widget._compose
+    exiting = []
+
+    async def compose_as_exit_begins(widget):
+        if not exiting and widget in picker.query("*"):
+            exiting.append(widget)
+            widget.app._exit = True  # What App.exit and TldwCli._shutdown set.
+        await real_compose(widget)
+
+    monkeypatch.setattr(Widget, "_compose", compose_as_exit_begins)
+    app = App()
+    async with app.run_test() as pilot:
+        try:
+            app.push_screen(picker)
+            await pilot.pause()
+            assert exiting and not exiting[0].children
+            assert not picker._pruning and not picker._closing, "exit alone"
+            assert app._exception is None
+        finally:
+            app._exit = False  # Let run_test's own teardown run as usual.

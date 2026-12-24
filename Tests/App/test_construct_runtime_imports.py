@@ -86,7 +86,7 @@ ALLOWED_CONSTRUCT_IMPORTS: frozenset[str] = frozenset(
         # Console screen imports it at module level too.
         "tldw_chatbook.Chat.console_preparation_reads",
         # _open_profile_chachanotes: every open checks the installed catalog
-        # (installed_history, which holds the known schemas), then a sync-era
+        # (installed_history, against recovery_core_schema), then a sync-era
         # store gets its replica triggers and the restore gate that keeps
         # purged notes unreadable. None can wait for first use (15616628ee).
         "tldw_chatbook.DB.chachanotes_chat_capture",

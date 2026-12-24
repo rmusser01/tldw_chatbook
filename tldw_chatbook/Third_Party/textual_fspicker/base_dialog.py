@@ -730,12 +730,15 @@ class FileSystemPickerScreen(SafeModalDismissMixin, ModalScreen[Path | None]):
         yield Footer()
 
     async def on_event(self, event: Event) -> None:
-        """Drop the Mount of a dialog that began closing before it composed.
+        """Drop the Mount of a dialog going away before it composed.
 
-        Textual mounts no children into a pruning screen but still sends it
-        Mount, and every mount handler in this family queries those children.
+        Textual mounts no children into a pruning screen, or into any screen
+        once the app is exiting, but still sends it Mount, and every mount
+        handler in this family queries those children.
         """
-        if isinstance(event, Mount) and (self._pruning or self._closing):
+        if isinstance(event, Mount) and (
+            self._pruning or self._closing or self.app._exit
+        ):
             return
         await super().on_event(event)
 
