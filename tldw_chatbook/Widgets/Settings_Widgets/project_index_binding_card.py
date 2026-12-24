@@ -388,19 +388,31 @@ class ProjectIndexBindingCard(Vertical):
                 self._inspect_semantic_destination, semantic.settings.model_id
             )
         except Exception:
+            selected = None
+        # TASK-47125: removal drops the feedback row before Unmount cancels this.
+        if self._pruning or self._closing:
+            return
+        if selected is None:
             self._feedback("Could not inspect the current destination. Check model configuration.")
             return
         if selected != replace(semantic.settings, approved_destination_fingerprint=None):
             self._feedback("The model destination changed. Stage the current destination first.")
             return
-        approved = await self.app.push_screen_wait(
-            ConfirmationDialog(
-                title="Approve project text disclosure?",
-                message=f"File text will be embedded by {destination}. Approve this folder and destination only.",
-                confirm_label="Approve destination",
-            )
+        dialog = ConfirmationDialog(
+            title="Approve project text disclosure?",
+            message=f"File text will be embedded by {destination}. Approve this folder and destination only.",
+            confirm_label="Approve destination",
         )
-        if approved and self.is_mounted:
+        try:
+            approved = await self.app.push_screen_wait(dialog)
+        except asyncio.CancelledError:
+            # TASK-47125: a re-render removing the card cancels this worker at
+            # the shielded wait; close its dialog rather than leave a dead
+            # Approve up (not at app exit, and never a screen pushed above it).
+            if self.app.is_running and dialog.is_active:
+                dialog.dismiss(None)
+            raise
+        if approved and not (self._pruning or self._closing):
             self.post_message(self.SemanticActionRequested(
                 self.binding_id, self.workspace_id, status, semantic,
                 "approve", semantic.settings.model_id,
@@ -566,7 +578,8 @@ class ProjectIndexBindingCard(Vertical):
                         self.semantic_status = replace(self.semantic_status, close_pending=True)
             finally:
                 self._pending -= 1
-            if not self.is_mounted or token != (
+            # TASK-47110: removal drops the rows before on_unmount bumps _visit.
+            if not self.is_mounted or self._pruning or self._closing or token != (
                 self._visit,
                 self._request,
                 self.workspace_id,

@@ -221,6 +221,54 @@ class ProviderCheckStep(ProviderListStep):
         self._key_check_requested = True
         self._begin_selected_provider_discovery(self._effective_provider_draft())
 
+    def _paint_selected_discovery(
+        self,
+        provider_key: str,
+        provider_result: tuple[Any, ...],
+        models: tuple[str, ...],
+        *,
+        failed: bool,
+        attempted: bool,
+        outcome: object,
+        draft: object,
+    ) -> None:
+        """Paint a settled selected-provider check the step already recorded.
+
+        TASK-47110: a step being removed (the wizard closing, or a retry
+        replacing it) paints nothing; its children are already leaving.
+
+        Args:
+            provider_key: The provider the check was for.
+            provider_result: What the selected provider's discovery found.
+            models: The model ids the listing returned.
+            failed: Whether the listing failed.
+            attempted: Whether any listing was attempted.
+            outcome: The typed listing result, if any.
+            draft: The provider draft the check used.
+        """
+        if self._pruning or self._closing:
+            return
+        from tldw_chatbook.Chat.provider_catalog import provider_display_name
+
+        discovered_server = next(
+            (
+                item
+                for item in provider_result
+                if getattr(item, "provider_key", None) == provider_key
+                and getattr(item, "base_url", None)
+            ),
+            None,
+        )
+        if discovered_server is not None:
+            self._apply_discovered_server(discovered_server)
+        self._sync_check_again(failed=failed and not models)
+        self._render_discovery_outcome(
+            provider_display_name(provider_key), models, failed=failed,
+            attempted=attempted, outcome=outcome, draft=draft,
+        )
+        if callable(rebuild := getattr(self.wizard, "_rebuild_progress", None)):
+            rebuild()  # provider-03: a failure flips the tracker at once
+
     def _render_discovery_outcome(
         self,
         display: str,

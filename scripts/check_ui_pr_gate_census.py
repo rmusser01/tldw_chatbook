@@ -1708,6 +1708,13 @@ MINIMUM_FILES = 3356
 # ownership UI suites; 3338 + 3.
 # Batch merge 2026-12-23: this PR joined after the PRs above (its own floor read 3,341); the floor is the measured entry count.
 MINIMUM_FILES = 3359
+# TASK-47110 (2026-12-14), its reviews 1-4, TASK-47125 and TASK-47500,
+# rebased onto dev b62ea6090f (2026-12-21): lane the removal-window Pilots and
+# pins by node, the newly green files whole, and the MCP audit selection file
+# by node. No test leaves a lane. test_speech_profile_navigation.py stays
+# unlaned: ten of its tests fail on Linux CI (TASK-47545). 3338 + 25.
+# Batch merge 2026-12-23: this PR joined after the PRs above (its own floor read 3,363); the floor is the measured entry count.
+MINIMUM_FILES = 3384
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

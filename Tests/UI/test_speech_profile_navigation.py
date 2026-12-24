@@ -439,11 +439,14 @@ async def test_voice_mixer_opens_as_an_ordinary_view_without_back() -> None:
         blends_action = screen.query_one("#voice-blends", Button)
         blends_action.focus()
         blends_action.press()
+        # The pane composes its rows after it mounts (raced under load;
+        # TASK-47110 review 3), so wait for the heading it reads.
         await _wait_until(
             pilot,
             lambda: (
                 screen.stts_window.current_view == "blends"
                 and len(screen.query(VoiceMixerPane)) == 1
+                and len(screen.query("VoiceMixerPane .speech-pane-title")) == 1
             ),
         )
 
@@ -917,10 +920,13 @@ async def test_profile_test_cancel_retires_context_and_restores_library(
             assert profile_library_module._profile_test_context_count() == 1
 
             screen.stts_window.select_view("profiles")
+            # A mounted library is queryable before it composes: wait for the
+            # table this test reads, too (TASK-47110 review 4).
             await _wait_until(
                 pilot,
                 lambda: (
                     len(screen.query(STTSProfileLibrary)) == 1
+                    and len(screen.query("#stts-profile-table")) == 1
                     and profile_library_module._profile_test_context_count() == 0
                 ),
             )

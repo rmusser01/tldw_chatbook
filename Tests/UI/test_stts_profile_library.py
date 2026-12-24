@@ -4649,3 +4649,56 @@ async def test_unmount_invalidates_handle_returned_by_late_inspection(
 
         assert bundle_service.commit_calls == []
         assert len(app.screen.query("#stts-bundle-review-confirm")) == 0
+
+
+@pytest.mark.asyncio
+async def test_first_page_request_due_after_removal_began_paints_nothing():
+    """TASK-47110 review 3: the library queues its first page request with
+    ``call_after_refresh`` on mount. A Speech view switch that removed it
+    before that refresh ran the request in the removal window (``_live``
+    fell only at ``on_unmount``), and its action sync queried the dropped Edit
+    button; from a screen callback, that ``NoMatches`` ended the app
+    (test_speech_profile_navigation's main-navigation node, under load).
+    The request goes through Textual's own hop (InvokeLater, then the
+    screen's after-refresh callbacks); the removal begins before that
+    refresh. Without the fix the request runs while the library is pruning:
+    it ends the app, or, when the buttons have not left yet, it still asks
+    the service for a page."""
+    from Tests.UI.removal_window import hold_exit, until
+
+    service = _ControlledProfileService()
+
+    async def _loader() -> object:
+        return service
+
+    class _Host(App[None]):
+        def compose(self) -> ComposeResult:
+            yield Vertical(id="profile-library-host")
+
+    app = _Host()
+    hold = asyncio.Event()
+    async with app.run_test(size=(120, 40)) as pilot:
+        library = STTSProfileLibrary(_loader)
+        # Record when the deferred request runs (and whether removal had
+        # begun); the real call_after_refresh hop schedules it.
+        ran: list[bool] = []
+        queue_page_request = library._queue_page_request
+
+        def recording(*args: object) -> None:
+            ran.append(library._pruning)
+            queue_page_request(*args)
+
+        library._queue_page_request = recording  # type: ignore[method-assign]
+        await app.query_one("#profile-library-host").mount(library)
+        # Begin the removal before the next screen refresh runs the request.
+        hold_exit(library.query_one("#stts-profile-table"), hold)
+        done = library.remove()
+        try:
+            await until(lambda: ran, "the deferred page request never ran")
+        finally:
+            hold.set()
+        assert ran == [True]
+        await done
+        await pilot.pause()
+        assert service.list_calls == []
+        assert app.is_running
